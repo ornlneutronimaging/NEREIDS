@@ -68,7 +68,7 @@ pub fn run_pipeline(state: &mut AppState, from_step: GuidedStep) -> Result<(), S
                 // channel for completion.  Dirty state is cleared in
                 // poll_pending_tasks on success; on error/cancel it stays
                 // dirty so the user can re-run.
-                crate::guided::analyze::run_spatial_map(state);
+                crate::guided::analyze::run(state, crate::guided::analyze::Selection::Map);
                 return Ok(());
             }
             // Other stages (Configure, Load, Bin, Results, etc.) are either

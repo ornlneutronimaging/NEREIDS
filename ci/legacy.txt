@@ -1,6 +1,5 @@
 apps/gui/src/app.rs
 apps/gui/src/file_dialog.rs
-apps/gui/src/guided/analyze.rs
 apps/gui/src/guided/bin.rs
 apps/gui/src/guided/configure.rs
 apps/gui/src/guided/detectability.rs

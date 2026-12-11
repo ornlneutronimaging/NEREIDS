@@ -112,13 +112,21 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
 
 pub(crate) fn transmission(state: &AppState) -> TransmissionSettings {
     let mut panel = state.transmission_settings.clone();
-    panel.spectrum = spectrum(state, &panel.spectrum, state.lm_background_enabled);
-    if state.lm_background_enabled
+    let had_background = panel.background[..3]
+        .iter()
+        .any(|p| matches!(p, Free { .. }));
+    let amplitude = if had_background == state.transmission_background {
+        matches!(panel.spectrum.normalization[0], Free { .. })
+    } else {
+        state.transmission_background
+    };
+    panel.spectrum = spectrum(state, &panel.spectrum, amplitude);
+    if state.transmission_background
         != panel.background[..3]
             .iter()
             .any(|p| matches!(p, Free { .. }))
     {
-        panel.background[..3].fill(if state.lm_background_enabled {
+        panel.background[..3].fill(if state.transmission_background {
             Free {
                 start: 0.,
                 lower: None,
@@ -160,6 +168,14 @@ pub(crate) fn counts(state: &AppState) -> CountsSettings {
     panel
 }
 
+pub(crate) fn initialize(state: &mut AppState) {
+    if !state.panels_initialized {
+        state.transmission_settings = transmission(state);
+        state.counts_settings = counts(state);
+        state.panels_initialized = true;
+    }
+}
+
 pub(crate) fn capture(state: &mut AppState) {
     match state.fit_input {
         FitInput::RawCounts => state.counts_settings = counts(state),
@@ -179,13 +195,20 @@ pub(crate) fn apply(state: &mut AppState) {
     state.baseline_enabled = s.normalization[1..]
         .iter()
         .any(|p| matches!(p, Free { .. }));
-    state.lm_background_enabled = state.transmission_settings.background[..3]
-        .iter()
-        .any(|p| matches!(p, Free { .. }));
-    state.counts_fit_anorm = matches!(state.counts_settings.spectrum.normalization[0], Free { .. });
-    state.counts_max_iterations = state.counts_settings.max_iterations;
-    state.fit_energy_scale = matches!(state.transmission_settings.time_zero_us, Some(Free { .. }))
-        || matches!(state.transmission_settings.flight_path_m, Some(Free { .. }));
+    match state.fit_input {
+        FitInput::RawCounts => {
+            state.counts_fit_anorm = matches!(s.normalization[0], Free { .. });
+            state.counts_max_iterations = state.counts_settings.max_iterations;
+        }
+        FitInput::NormalizedTransmission => {
+            state.transmission_background = state.transmission_settings.background[..3]
+                .iter()
+                .any(|p| matches!(p, Free { .. }));
+            state.fit_energy_scale =
+                matches!(state.transmission_settings.time_zero_us, Some(Free { .. }))
+                    || matches!(state.transmission_settings.flight_path_m, Some(Free { .. }));
+        }
+    }
     for e in &mut state.isotope_entries {
         let group = s.groups.iter().find(|g| g.name == e.symbol);
         e.enabled = group.is_some();

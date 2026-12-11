@@ -17,6 +17,25 @@ pub(crate) struct Settings {
     layout: Layout,
     scale: EnergyScale,
 }
+pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
+    let geometry_changed = state.calibration.is_none()
+        && ui
+            .checkbox(
+                &mut state.fit_energy_scale,
+                "Fit detector time offset and flight path",
+            )
+            .changed();
+    let background_changed = ui
+        .checkbox(
+            &mut state.transmission_background,
+            "Fit normalization constant and additive background",
+        )
+        .changed();
+    if geometry_changed || background_changed {
+        state.clear_analyze_downstream();
+    }
+}
+
 fn parameter(p: FitParameter) -> Parameter {
     match p {
         FitParameter::Fixed(x) => Fixed(x),
@@ -68,7 +87,13 @@ impl Settings {
             flight_path_m: state.beamline.flight_path_m,
         };
         let times: Vec<_> = energies.iter().map(|&e| scale.tof_us(e)).collect();
-        let panel = crate::panel_settings::transmission(state);
+        let panel = if state.panels_initialized
+            && state.fit_input != crate::state::FitInput::NormalizedTransmission
+        {
+            state.transmission_settings.clone()
+        } else {
+            crate::panel_settings::transmission(state)
+        };
         let spectrum = panel.spectrum;
         if !spectrum.excluded.is_empty() && spectrum.excluded.len() != times.len() {
             return Err("Transmission exclusion mask length differs from the data".into());
@@ -130,6 +155,14 @@ impl Settings {
             scale,
         })
     }
+    pub(crate) fn names(&self) -> &[String] {
+        &self.names
+    }
+    pub(crate) fn exclude(&mut self, missing: &[bool]) {
+        for (excluded, missing) in self.excluded.iter_mut().zip(missing) {
+            *excluded |= missing;
+        }
+    }
     fn groups(&self) -> Vec<Vec<(&ResonanceData, f64)>> {
         self.members
             .iter()
@@ -164,7 +197,7 @@ impl Settings {
         let densities: Vec<_> = self.layout.densities.iter().copied().map(value).collect();
         let reference = Reference {
             densities: &densities,
-            temperature_k: state.temperature_k,
+            temperature_k: value(self.layout.temperature_k),
         };
         let mut layout = self.layout.clone();
         let t = self.scale.t0_us;
@@ -451,7 +484,7 @@ mod tests {
             fit_energy_scale: true,
             fit_energy_range: Some((4., 16.)),
             baseline_enabled: true,
-            lm_background_enabled: true,
+            transmission_background: true,
             isotope_entries: vec![IsotopeEntry {
                 z: 26,
                 a: 56,

@@ -1062,7 +1062,7 @@ pub(crate) fn build_fit_line(
 
 /// Collect all resonance data and density mapping from enabled isotopes + groups.
 ///
-/// Order matches `build_fit_config()`: individuals first, then group members.
+/// Individual isotopes precede group members.
 /// Returns:
 /// - `all_rd`: flat list of ResonanceData (one per individual isotope + one per group member)
 /// - `density_indices`: maps each rd to a density parameter index

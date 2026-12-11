@@ -57,12 +57,12 @@ pub struct SessionCache {
     /// Whether the sidebar is collapsed (icon-only mode).
     #[serde(default)]
     pub sidebar_collapsed: bool,
-    /// LM background enabled (SAMMY 4-param).
+    /// Vary the transmission amplitude and additive background.
     #[serde(default, alias = "background_enabled")]
-    pub lm_background_enabled: bool,
+    pub transmission_background: bool,
     #[serde(default, alias = "kl_background_enabled")]
     pub counts_fit_anorm: bool,
-    /// Bounded multiplicative baseline enabled (issue #635).
+    /// Vary the multiplicative baseline.
     #[serde(default)]
     pub baseline_enabled: bool,
     #[serde(default)]
@@ -165,7 +165,7 @@ impl SessionCache {
             rebin_factor: state.rebin_factor,
             rebin_applied: state.rebin_applied,
             sidebar_collapsed: state.sidebar_collapsed,
-            lm_background_enabled: state.lm_background_enabled,
+            transmission_background: state.transmission_background,
             counts_fit_anorm: state.counts_fit_anorm,
             baseline_enabled: state.baseline_enabled,
             counts_charge_ratio_override: state.counts_charge_ratio_override,
@@ -251,7 +251,8 @@ impl SessionCache {
             "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
             "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
             "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
-            _ => nereids_io::endf::EndfLibrary::EndfB8_0,
+            "ENDF/B-VIII.0" => nereids_io::endf::EndfLibrary::EndfB8_0,
+            _ => nereids_io::endf::EndfLibrary::default(),
         };
 
         state.fit_input = self.fit_input;
@@ -285,7 +286,7 @@ impl SessionCache {
         state.sidebar_collapsed = self.sidebar_collapsed;
 
         // Restore background normalization state
-        state.lm_background_enabled = self.lm_background_enabled;
+        state.transmission_background = self.transmission_background;
         state.counts_fit_anorm = self.counts_fit_anorm;
         state.baseline_enabled = self.baseline_enabled;
         state.counts_charge_ratio_override = self
@@ -693,6 +694,7 @@ pub struct CachedResiduals {
 pub struct AppState {
     pub transmission_settings: nereids_io::project::settings::TransmissionSettings,
     pub counts_settings: nereids_io::project::settings::CountsSettings,
+    pub panels_initialized: bool,
     // -- Data loading --
     pub input_mode: InputMode,
     pub sample_path: Option<PathBuf>,
@@ -787,7 +789,7 @@ pub struct AppState {
     // -- Background normalization --
     /// LM background: SAMMY 4-param model.
     /// Model: Anorm * T_inner(E) + BackA + BackB/sqrt(E) + BackC*sqrt(E)
-    pub lm_background_enabled: bool,
+    pub transmission_background: bool,
     /// KL background: SAMMY 4-term wrapper (joint-Poisson compatible).
     /// Model: Anorm * T_inner(E) + BackA + BackB/sqrt(E) + BackC*sqrt(E)
     pub counts_fit_anorm: bool,
@@ -796,7 +798,7 @@ pub struct AppState {
     /// Bounded multiplicative baseline (issue #635):
     /// B(E) = b0 + b1·ln(E/E_ref) + b2·ln²(E/E_ref), applied OUTERMOST.
     /// When combined with a background, Anorm is held fixed (b0/Anorm are
-    /// degenerate normalizations) — `build_fit_config` wires that.
+    /// degenerate normalizations).
     pub baseline_enabled: bool,
 
     // -- Pixel / ROI selection --
@@ -1286,6 +1288,7 @@ impl AppState {
 
     pub(crate) fn set_fit_input(&mut self, input: FitInput) {
         if self.fit_input != input {
+            crate::panel_settings::initialize(self);
             crate::panel_settings::capture(self);
             self.fit_input = input;
             crate::panel_settings::apply(self);
@@ -1302,7 +1305,7 @@ impl AppState {
         }
     }
 
-    fn cancel_spatial_map(&mut self) {
+    pub(crate) fn cancel_spatial_map(&mut self) {
         if let Some(progress) = self.fitting_progress.take() {
             progress.cancel.store(true, Ordering::Relaxed);
         }
@@ -1625,6 +1628,7 @@ impl Default for AppState {
         Self {
             transmission_settings: Default::default(),
             counts_settings: Default::default(),
+            panels_initialized: false,
             input_mode: InputMode::TiffPair,
             sample_path: None,
             open_beam_path: None,
@@ -1652,7 +1656,7 @@ impl Default for AppState {
 
             isotope_entries: Vec::new(),
             isotope_groups: Vec::new(),
-            endf_library: EndfLibrary::EndfB8_0,
+            endf_library: EndfLibrary::default(),
 
             resolution_enabled: false,
             resolution_mode: ResolutionMode::default(),
@@ -1666,7 +1670,7 @@ impl Default for AppState {
             fit_energy_range: None,
             show_advanced_solver: false,
             uncertainty_is_estimated: false,
-            lm_background_enabled: false,
+            transmission_background: false,
             counts_fit_anorm: false,
             baseline_enabled: false,
             counts_charge_ratio_override: None,
@@ -1735,7 +1739,7 @@ impl Default for AppState {
             map_display_isotope: 0,
 
             fm_isotope_entries: Vec::new(),
-            fm_endf_library: EndfLibrary::EndfB8_0,
+            fm_endf_library: EndfLibrary::default(),
             pending_fm_endf: None,
             is_fetching_fm_endf: false,
             fm_temperature_k: 296.0,
@@ -1756,7 +1760,7 @@ impl Default for AppState {
             detect_results: Vec::new(),
             pending_detect_endf: None,
             is_fetching_detect_endf: false,
-            detect_endf_library: EndfLibrary::EndfB8_0,
+            detect_endf_library: EndfLibrary::default(),
             detect_temperature_k: 296.0,
             detect_resolution_enabled: false,
             detect_resolution_mode: ResolutionMode::default(),

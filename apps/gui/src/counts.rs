@@ -22,6 +22,41 @@ pub(crate) struct Acquisition {
 
 pub(crate) type PixelFits = Array2<Option<Result<CountsFit, CountsError>>>;
 
+pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
+    if ui
+        .checkbox(
+            &mut state.counts_fit_anorm,
+            "Fit sample normalization constant",
+        )
+        .changed()
+    {
+        state.clear_analyze_downstream();
+    }
+    ui.horizontal(|ui| {
+        ui.label("Sample / open-beam exposure");
+        let mut ratio = state.counts_charge_ratio();
+        if ui
+            .add(
+                egui::DragValue::new(&mut ratio)
+                    .speed(0.01)
+                    .range(f64::MIN_POSITIVE..=f64::MAX),
+            )
+            .changed()
+        {
+            state.set_counts_charge_ratio_override(Some(ratio));
+        }
+        if ui
+            .add_enabled(
+                state.counts_charge_ratio_override.is_some(),
+                egui::Button::new("Use default"),
+            )
+            .clicked()
+        {
+            state.set_counts_charge_ratio_override(None);
+        }
+    });
+}
+
 fn parameter(p: FitParameter) -> Parameter {
     match p {
         FitParameter::Fixed(x) => Parameter::fixed(x),
@@ -73,7 +108,12 @@ impl Acquisition {
             resolution,
         );
         let calibration = state.calibration.clone().unwrap_or(calibration);
-        let panel = crate::panel_settings::counts(state);
+        let panel =
+            if state.panels_initialized && state.fit_input != crate::state::FitInput::RawCounts {
+                state.counts_settings.clone()
+            } else {
+                crate::panel_settings::counts(state)
+            };
         let spec = panel.spectrum;
         let mut config = CountsConfig {
             reference_energy_ev: spec.reference_ev,
@@ -151,6 +191,11 @@ impl Acquisition {
         })
     }
 
+    pub(crate) fn shape(&self) -> (usize, usize) {
+        let (_, h, w) = self.sample.dim();
+        (h, w)
+    }
+
     fn region(&self, pixels: &[(usize, usize)]) -> Result<CountsData, String> {
         let mut d = self.template.clone();
         let (bins, height, width) = self.sample.dim();
@@ -170,6 +215,11 @@ impl Acquisition {
                     sum = sum.checked_add(v as u64).ok_or("ROI counts overflow")?;
                 }
                 dest.push(sum);
+            }
+        }
+        for background in d.background.iter_mut().flatten() {
+            for b in background {
+                *b *= pixels.len() as f64;
             }
         }
         Ok(d)
@@ -234,7 +284,7 @@ impl Acquisition {
     pub(crate) fn map(
         &self,
         mask: Option<&Array2<bool>>,
-        progress: &dyn Fn(usize, usize),
+        progress: &dyn Fn(usize, usize) -> bool,
     ) -> Result<(MapDisplay, PixelFits), String> {
         let (_, h, w) = self.sample.dim();
         if mask.is_some_and(|m| m.dim() != (h, w)) {
@@ -244,14 +294,37 @@ impl Acquisition {
             .flat_map(|y| (0..w).map(move |x| (y, x)))
             .filter(|p| mask.is_none_or(|m| !m[*p]))
             .collect();
-        let cube = CountsCube {
-            regions: coords
-                .iter()
-                .map(|p| self.region(std::slice::from_ref(p)))
-                .collect::<Result<_, _>>()?,
-        };
-        let fitted = map_counts(&cube, &self.calibration, &self.config, progress)
+        let mut config = self.config.clone();
+        if progress(0, coords.len()) {
+            return Err("Map cancelled".into());
+        }
+        if coords.is_empty() {
+            return Err("No usable detector pixels".into());
+        }
+        if config.shared_beam_shape && matches!(config.beam, nereids_counts::Beam::Free) {
+            let pooled = self.region(&coords)?;
+            let fitted =
+                fit_counts(&pooled, &self.calibration, &config).map_err(|e| e.to_string())?;
+            config.beam = nereids_counts::Beam::FixedShape(fitted.beam_coefficients);
+        }
+        let mut fits = Vec::with_capacity(coords.len());
+        for chunk in coords.chunks(8) {
+            if progress(fits.len(), coords.len()) {
+                return Err("Map cancelled".into());
+            }
+            let cube = CountsCube {
+                regions: chunk
+                    .iter()
+                    .map(|p| self.region(std::slice::from_ref(p)))
+                    .collect::<Result<_, _>>()?,
+            };
+            let base = fits.len();
+            let part = map_counts(&cube, &self.calibration, &config, &|n, _| {
+                progress(base + n, coords.len());
+            })
             .map_err(|e| e.to_string())?;
+            fits.extend(part.fits);
+        }
         let empty = || Array2::from_elem((h, w), f64::NAN);
         let mut results = Array2::from_elem((h, w), None);
         let mut spatial = MapDisplay {
@@ -277,7 +350,7 @@ impl Acquisition {
             n_converged: 0,
             n_failed: 0,
         };
-        for (p, fit) in coords.into_iter().zip(fitted.fits) {
+        for (p, fit) in coords.into_iter().zip(fits) {
             if let Ok(f) = &fit {
                 spatial.converged_map[p] = true;
                 spatial.n_converged += 1;
@@ -308,62 +381,136 @@ impl Acquisition {
     }
 }
 
-pub(crate) fn single(state: &mut AppState, pixels: &[(usize, usize)]) {
-    let result = Acquisition::new(state).and_then(|a| {
-        let region = a.region(pixels)?;
-        let fit = fit_counts(&region, &a.calibration, &a.config).map_err(|e| e.to_string())?;
-        Ok((fit, region, a.names))
-    });
-    match result {
-        Err(e) => {
-            state.status_message = e.clone();
-            state.last_fit_feedback = Some(crate::state::FitFeedback {
-                success: false,
-                summary: e,
-                densities: vec![],
-                temperature_k: None,
-                warnings: vec![],
-            });
+impl Acquisition {
+    pub(crate) fn single(self, state: &mut AppState, pixels: &[(usize, usize)]) {
+        let result = self.region(pixels).and_then(|region| {
+            let fit =
+                fit_counts(&region, &self.calibration, &self.config).map_err(|e| e.to_string())?;
+            Ok((fit, region, self.names))
+        });
+        match result {
+            Err(e) => {
+                state.status_message = e.clone();
+                state.last_fit_feedback = Some(crate::state::FitFeedback {
+                    success: false,
+                    summary: e,
+                    densities: vec![],
+                    temperature_k: None,
+                    warnings: vec![],
+                });
+            }
+            Ok((f, region, names)) => {
+                state.status_message = format!(
+                    "Half deviance {:.4}, {} degrees of freedom",
+                    f.half_deviance, f.degrees_of_freedom
+                );
+                state.last_fit_feedback = Some(crate::state::FitFeedback {
+                    success: true,
+                    summary: state.status_message.clone(),
+                    densities: names.into_iter().zip(f.densities.iter().copied()).collect(),
+                    temperature_k: Some(f.temperature_k),
+                    warnings: vec![],
+                });
+                state.pixel_fit_result = Some(SpectrumDisplay {
+                    densities: f.densities.clone(),
+                    uncertainties: Some(
+                        f.density_errors
+                            .iter()
+                            .map(|v| v.unwrap_or(f64::NAN))
+                            .collect(),
+                    ),
+                    reduced_chi_squared: f64::NAN,
+                    converged: true,
+                    iterations: f.iterations,
+                    temperature_k: Some(f.temperature_k),
+                    temperature_k_unc: f.temperature_error,
+                    anorm: f.normalization[0],
+                    background: [0.0; 3],
+                    back_d: None,
+                    back_f: None,
+                    t0_us: None,
+                    l_scale: None,
+                    energy_scale_flight_path_m: None,
+                    baseline: Some(f.normalization),
+                    baseline_e_ref_ev: Some(f.reference_energy_ev),
+                    warnings: vec![],
+                });
+                state.counts_pixel = Some(f);
+                state.counts_observed = Some(region);
+                state.fit_result_gen = state.fit_result_gen.wrapping_add(1);
+            }
         }
-        Ok((f, region, names)) => {
-            state.status_message = format!(
-                "Half deviance {:.4}, {} degrees of freedom",
-                f.half_deviance, f.degrees_of_freedom
-            );
-            state.last_fit_feedback = Some(crate::state::FitFeedback {
-                success: true,
-                summary: state.status_message.clone(),
-                densities: names.into_iter().zip(f.densities.iter().copied()).collect(),
-                temperature_k: Some(f.temperature_k),
-                warnings: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{EndfStatus, IsotopeEntry};
+    use nereids_endf::resonance::ResonanceData;
+    use nereids_io::project::settings::FitParameter::{Fixed, Free};
+
+    #[test]
+    fn counts_configuration_from_panel() {
+        let mut state = AppState {
+            spectrum_values: Some(Arc::new(vec![100., 101., 105.])),
+            spectrum_unit: SpectrumUnit::TofMicroseconds,
+            spectrum_kind: SpectrumValueKind::BinEdges,
+            sample_data: Some(Arc::new(Array3::ones((2, 1, 1)))),
+            open_beam_data: Some(Arc::new(Array3::ones((2, 1, 1)))),
+            isotope_entries: vec![IsotopeEntry {
+                z: 26,
+                a: 56,
+                symbol: "Fe-56".into(),
+                initial_density: 0.125,
+                enabled: true,
+                endf_status: EndfStatus::Loaded,
+                resonance_data: Some(ResonanceData {
+                    isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
+                    za: 26056,
+                    awr: 55.,
+                    ranges: vec![],
+                    smooth: Default::default(),
+                }),
+            }],
+            ..Default::default()
+        };
+        state.counts_settings.spectrum.temperature = Free {
+            start: 350.,
+            lower: Some(200.),
+            upper: Some(500.),
+        };
+        state
+            .counts_settings
+            .spectrum
+            .groups
+            .push(nereids_io::project::settings::FitGroup {
+                name: "Fe-56".into(),
+                members: vec![(26, 56, 1.)],
+                density: Fixed(0.125),
             });
-            state.pixel_fit_result = Some(SpectrumDisplay {
-                densities: f.densities.clone(),
-                uncertainties: Some(
-                    f.density_errors
-                        .iter()
-                        .map(|v| v.unwrap_or(f64::NAN))
-                        .collect(),
-                ),
-                reduced_chi_squared: f64::NAN,
-                converged: true,
-                iterations: f.iterations,
-                temperature_k: Some(f.temperature_k),
-                temperature_k_unc: f.temperature_error,
-                anorm: f.normalization[0],
-                background: [0.0; 3],
-                back_d: None,
-                back_f: None,
-                t0_us: None,
-                l_scale: None,
-                energy_scale_flight_path_m: None,
-                baseline: Some(f.normalization),
-                baseline_e_ref_ev: Some(f.reference_energy_ev),
-                warnings: vec![],
-            });
-            state.counts_pixel = Some(f);
-            state.counts_observed = Some(region);
-            state.fit_result_gen = state.fit_result_gen.wrapping_add(1);
-        }
+        state.counts_settings.spectrum.excluded = vec![true, false];
+        state.counts_settings.spectrum.reference_ev = Some(5.);
+        state.counts_settings.background_scales = [Fixed(1.5), Fixed(2.)];
+        state.counts_settings.beam_shape = Some(vec![1., 2.]);
+        state.counts_settings.nodes_per_bin = 8;
+        state.transmission_settings.spectrum.temperature = Fixed(777.);
+        crate::panel_settings::apply(&mut state);
+        let a = Acquisition::new(&state).unwrap();
+        assert_eq!(
+            (
+                a.config.temperature.initial,
+                a.config.temperature.lower,
+                a.config.temperature.upper
+            ),
+            (350., 200., 500.)
+        );
+        assert_eq!(a.config.groups[0].density.lower, 0.125);
+        assert_eq!(a.config.groups[0].density.upper, 0.125);
+        assert_eq!(a.config.nodes_per_bin, 8);
+        assert_eq!(a.config.reference_energy_ev, Some(5.));
+        assert_eq!(a.template.excluded, Some(vec![true, false]));
+        assert_eq!(a.config.background_scales.map(|p| p.initial), [1.5, 2.]);
+        assert!(matches!(a.config.beam,nereids_counts::Beam::FixedShape(ref b) if b == &[1.,2.]));
     }
 }

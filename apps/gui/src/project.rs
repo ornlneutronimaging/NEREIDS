@@ -267,12 +267,14 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
     };
 
     ProjectSnapshot {
-        transmission: if state.fit_input == FitInput::NormalizedTransmission {
+        transmission: if !state.panels_initialized
+            || state.fit_input == FitInput::NormalizedTransmission
+        {
             crate::panel_settings::transmission(state)
         } else {
             state.transmission_settings.clone()
         },
-        counts: if state.fit_input == FitInput::RawCounts {
+        counts: if !state.panels_initialized || state.fit_input == FitInput::RawCounts {
             crate::panel_settings::counts(state)
         } else {
             state.counts_settings.clone()
@@ -904,7 +906,8 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
         "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
         "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
         "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
-        _ => nereids_io::endf::EndfLibrary::EndfB8_0,
+        "ENDF/B-VIII.0" => nereids_io::endf::EndfLibrary::EndfB8_0,
+        _ => nereids_io::endf::EndfLibrary::default(),
     };
 
     // 7. ENDF cache priority — build lookup from snapshot
@@ -993,6 +996,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     state.fit_energy_scale = snap.fit_energy_scale.unwrap_or(false);
     state.fit_energy_range = snap.fit_energy_range;
     state.uncertainty_is_estimated = snap.uncertainty_is_estimated.unwrap_or(false);
+    state.panels_initialized = true;
     state.transmission_settings = snap.transmission;
     state.counts_settings = snap.counts;
     crate::panel_settings::apply(state);
