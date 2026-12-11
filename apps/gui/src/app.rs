@@ -402,6 +402,10 @@ fn poll_pending_tasks(state: &mut AppState) {
                 .fm_isotope_entries
                 .iter()
                 .any(|e| e.enabled && e.resonance_data.is_none())
+                && state
+                    .fm_groups
+                    .iter()
+                    .all(|g| !g.enabled || g.overall_status() == EndfStatus::Loaded)
             {
                 state.status_message = "FM: all ENDF data loaded".into();
             }
@@ -487,12 +491,18 @@ fn poll_pending_tasks(state: &mut AppState) {
                 .iter()
                 .filter(|t| t.resonance_data.is_some())
                 .count();
-            let total_matrix = state.detect_matrix_entries.len();
+            let group_members = state
+                .detect_groups
+                .iter()
+                .filter(|g| g.enabled)
+                .flat_map(|g| &g.members);
+            let total_matrix = state.detect_matrix_entries.len() + group_members.clone().count();
             let loaded_matrix = state
                 .detect_matrix_entries
                 .iter()
                 .filter(|m| m.resonance_data.is_some())
-                .count();
+                .count()
+                + group_members.filter(|m| m.resonance_data.is_some()).count();
 
             if loaded_matrix == total_matrix && loaded_traces == total_traces {
                 state.status_message = "Detect: all ENDF data loaded".into();

@@ -260,6 +260,16 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
 
 /// Hero spectrum plot with energy/TOF axis and per-isotope contribution lines.
 pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
+    if state
+        .fm_groups
+        .iter()
+        .any(|g| g.enabled && g.overall_status() != EndfStatus::Loaded)
+    {
+        state.fm_spectrum = None;
+        state.fm_per_isotope_spectra.clear();
+        ui.label("All members of an enabled group need ENDF data.");
+        return;
+    }
     let enabled: Vec<_> = state
         .fm_isotope_entries
         .iter()

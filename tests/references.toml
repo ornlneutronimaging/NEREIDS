@@ -1568,7 +1568,7 @@ source = "Cancelling one of two runs gives token values [true,false]. All analys
 
 ["nereids-gui::bin/nereids-gui::guided::analyze::run::tests::region_excludes_empty_bins"]
 kind = "closed-form"
-source = "Weights 1 and 1/4 for observations 0 and 1 give T=1/5 and sigma=sqrt(4/5). No valid weights excludes a bin."
+source = "Observations 0 and 1 with errors 1 and 2 have mean 1/2 and propagated error sqrt(5)/2. The sum of sample counts 1+9 divided by beam counts 2+10 and a charge ratio of two gives 5/12."
 
 ["nereids-gui::bin/nereids-gui::counts::tests::counts_configuration_from_panel"]
 kind = "closed-form"
@@ -1918,19 +1918,19 @@ source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model pr
 
 ["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_cards"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3, AccessKit Click on each named workflow button opens the TIFF pair form with three named file pickers."
+source = "egui_kittest 0.34.3, AccessKit Click on each named workflow button opens the TIFF pair form with three named file pickers. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=mL²/[2(t-0.25 microseconds)²]."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::measured_tiff_axis_and_normalization"]
 kind = "closed-form"
-source = "Seed 1947, Beer–Lambert attenuation with two s-wave Breit–Wigner lines and Gaussian time resolution. Independent rand_distr 0.5.1 Poisson draws. T=S/O and var(T)=T²(1/S+1/O). Each frame energy is the geometric mean of its edge energies, E=mL²/(2t²)."
+source = "Seed 1947, Beer–Lambert attenuation with two s-wave Breit–Wigner lines and Gaussian time resolution. Independent rand_distr 0.5.1 Poisson draws. T=(S/O)(Q_open/Q_sample) and var(T)=T²(1/S+1/O). Each frame energy is the geometric mean of its edge energies, E=mL²/(2t²)."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::configured_single_and_natural_group"]
 kind = "closed-form"
-source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 25 m flight path and 2 μs time zero. GUI fixture uses 48 and 58 eV single-level resonances."
+source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 25 m flight path and 2 μs time zero. GUI fixture uses 48 and 58 eV single-level resonances. Normalized natural abundances sum to one for every tabulated element."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::both_panels_fit_and_restore_a_pixel"]
 kind = "closed-form"
-source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates."
+source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. One zero open-beam bin reduces the usable observations from 16 to 15 in one pixel. Export labels Hf, Fe-56 and W correspond to map values 1, 2 and 3."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_region_on_measured_edges"]
 kind = "closed-form"
@@ -1949,7 +1949,7 @@ tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::forward_and_trace_tools"]
 kind = "closed-form"
-source = "One-barn constant cross sections: T=exp(-N), contrast=exp(-N)[1-exp(-N*ppm/1e6)], SNR=contrast sqrt(I0/T). Constant-cross-section Maxwellian factor 1+kT/(2AE) for E much greater than kT/A; forward N=0.4, matrix N=0.005 atoms/barn, trace 1000 ppm."
+source = "Beer–Lambert optical depth is 0.4 + 0.25(0.4 + 2×0.6) = 0.8 for one- and two-barn members with common mass. Matrix density is 0.65 atoms/barn and trace density is 1000 ppm of the matrix. Maxwellian factor is 1+kT/(2AE), SNR=contrast sqrt(I0/T)."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::counts_pixel_region_and_map"]
 kind = "closed-form"

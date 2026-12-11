@@ -479,6 +479,8 @@ fn both_panels_fit_and_restore_a_pixel() {
     state.spatial_result = Some(crate::fit_display::MapDisplay {
         isotope_labels: ["Hf", "Fe-56", "W"].map(String::from).to_vec(),
         density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
+        uncertainty_maps: vec![ndarray::arr2(&[[0.1]]); 3],
+        chi_squared_map: ndarray::arr2(&[[1.]]),
         converged_map: ndarray::arr2(&[[true]]),
         ..Default::default()
     });
@@ -502,6 +504,25 @@ fn both_panels_fit_and_restore_a_pixel() {
     assert!(report.contains("| Hf | 1.000000e0 |"));
     assert!(report.contains("| Fe-56 | 2.000000e0 |"));
     assert!(report.contains("| W | 3.000000e0 |"));
+    state.export_format = crate::state::ExportFormat::Hdf5;
+    crate::guided::result_widgets::run_export(state);
+    let tree =
+        nereids_io::nexus::list_hdf5_tree(&dir.path().join("nereids_results.hdf5"), 2).unwrap();
+    for label in ["Hf", "Fe-56", "W"] {
+        for group in ["density", "uncertainty"] {
+            assert!(
+                tree.iter()
+                    .any(|entry| entry.path == format!("/{group}/{label}"))
+            );
+        }
+    }
+    state.spatial_result.as_mut().unwrap().isotope_labels[1] = "Hf".into();
+    state.export_format = crate::state::ExportFormat::Tiff;
+    let clean = tempfile::tempdir().unwrap();
+    state.export_directory = Some(clean.path().to_owned());
+    crate::guided::result_widgets::run_export(state);
+    assert!(state.export_status.as_ref().unwrap().contains("duplicate"));
+    assert_eq!(std::fs::read_dir(clean.path()).unwrap().count(), 0);
 }
 
 mod experiment;
@@ -542,6 +563,11 @@ fn forward_and_trace_tools() {
             .map(|(z, a, ratio)| {
                 let mut material = fe.clone();
                 material.isotope = nereids_core::types::Isotope::new(z, a).unwrap();
+                if z == 9 {
+                    for (_, value) in &mut material.smooth.get_mut(&1).unwrap().points {
+                        *value *= 2.;
+                    }
+                }
                 crate::state::GroupMemberState {
                     z,
                     a,
@@ -563,7 +589,7 @@ fn forward_and_trace_tools() {
         .iter()
         .zip(state.fm_energies.as_ref().unwrap())
     {
-        assert!((v - (-0.65 * sigma(fe.awr, state.fm_temperature_k, e)).exp()).abs() < 1e-9);
+        assert!((v - (-0.8 * sigma(fe.awr, state.fm_temperature_k, e)).exp()).abs() < 1e-9);
     }
     press(&mut gui, "Push to Config");
     assert_eq!(gui.state().state.isotope_groups[0].members[1].ratio, 0.6);
@@ -588,7 +614,7 @@ fn forward_and_trace_tools() {
     assert_eq!(report.energies.len(), 100);
     let matrix = 0.65_f64;
     let ppm = 1000.;
-    let base = (-matrix * sigma(fe.awr, 296., 1.)).exp();
+    let base = (-0.8 * sigma(fe.awr, 296., 1.)).exp();
     let contrast = base * (-(-ppm * 1e-6 * matrix * sigma(19., 296., 1.)).exp_m1());
     let snr = contrast * (s.detect_i0 / base).sqrt();
     assert!((report.peak_snr - snr).abs() < 1e-9);
