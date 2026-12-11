@@ -17,6 +17,8 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
@@ -28,7 +30,7 @@ jobs:
       - id: python-tests
         run: echo "needed=$(python3 scripts/branch_tests.py needs-python)" >> "$GITHUB_OUTPUT"
       - if: steps.python-tests.outputs.needed == 'true'
-        run: python3 -m pip install '.[mcp]' pytest pytest-timeout
+        run: python3 -m pip install --config-settings='maturin.build-args=--profile dev' '.[mcp]' pytest pytest-timeout
       - run: python3 scripts/branch_tests.py lean
 
   build:
