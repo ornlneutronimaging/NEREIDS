@@ -1,3 +1,5 @@
+mod geometry;
+
 use super::*;
 use crate::{Instrument, Normalization, detectability::*};
 use Parameter::{Fixed, Free};
@@ -431,9 +433,7 @@ fn excluded_resonance_is_unidentifiable() {
     ));
 }
 
-#[test]
-#[ignore = "slow: repeated joint thermometry fits"]
-fn density_temperature_coverage() {
+fn sample_thermometry(draws: usize, mut check: impl FnMut(TransmissionFit, [f64; 2])) {
     let m = resonance();
     let cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -455,8 +455,6 @@ fn density_temperature_coverage() {
         seed ^= seed << 17;
         ((seed >> 12) as f64 + 0.5) / (1u64 << 52) as f64
     };
-    let mut inside = [0; 2];
-    let draws = 160;
     for _ in 0..draws {
         let y: Vec<_> = mean
             .iter()
@@ -466,16 +464,33 @@ fn density_temperature_coverage() {
             })
             .collect();
         let fit = fit_transmission(&spectrum(&times, &y, &sigma), &cfg).unwrap();
+        check(fit, truth);
+    }
+}
+
+#[test]
+fn noisy_thermometry_termination() {
+    sample_thermometry(1, |fit, _| {
+        assert_eq!(fit.termination, Termination::Statistical);
+    });
+}
+
+#[test]
+#[ignore = "slow: repeated joint thermometry fits"]
+fn density_temperature_coverage() {
+    let mut inside = [0; 2];
+    let draws = 160;
+    sample_thermometry(draws, |fit, truth| {
         for (j, &x) in truth.iter().enumerate() {
             let p = &fit.parameters[j];
             inside[j] += i32::from((p.value - x).abs() <= p.standard_error.unwrap());
         }
-    }
+    });
     let p = 0.682689492_f64;
     for count in inside {
         assert!(
-            (f64::from(count) - f64::from(draws) * p).abs()
-                <= 3.5 * (f64::from(draws) * p * (1. - p)).sqrt(),
+            (f64::from(count) - draws as f64 * p).abs()
+                <= 3.5 * (draws as f64 * p * (1. - p)).sqrt(),
             "{count}/{draws}"
         );
     }

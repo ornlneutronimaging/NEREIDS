@@ -45,8 +45,15 @@ pub(crate) struct LmState {
     pub(crate) active_bounds: Vec<ActiveBound>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Termination {
+    Statistical,
+    StepSize,
+}
+
 #[derive(Debug)]
 pub(crate) struct LmFit {
+    pub(crate) termination: Termination,
     pub(crate) state: LmState,
     pub(crate) degrees_of_freedom: usize,
     /// Inverse weighted normal matrix in ascending free-parameter order.
@@ -173,6 +180,38 @@ impl Linearization {
         Ok(lower)
     }
 
+    fn convergence_bounds(
+        &self,
+        free: &[usize],
+        parameters: &[f64],
+        trial: &[f64],
+        predicted: f64,
+        gradient_roundoff: &[f64],
+        variance: f64,
+    ) -> (Option<f64>, Option<f64>) {
+        let xtol = f64::EPSILON.sqrt();
+        let mut radius = 0.0_f64;
+        let mut step = 0.0_f64;
+        let mut gradient = 0.0_f64;
+        let mut predicted_roundoff = 0.0;
+        for &j in free {
+            let delta = (trial[j] - parameters[j]) * self.scales[j];
+            radius = radius.hypot(xtol * parameters[j] * self.scales[j]);
+            step = step.hypot(delta);
+            gradient = gradient.hypot(self.gradient[j]);
+            predicted_roundoff += 2.0 * delta.abs() * gradient_roundoff[j];
+        }
+        let statistical = 1e-8 * variance;
+        let statistical_passes = predicted.abs() <= statistical
+            && (predicted >= 0.0 || -predicted <= predicted_roundoff);
+        // For unit-column B and ‖s‖ ≤ R, |2gᵀs − ‖Bs‖²| ≤ 2‖g‖R + nR² since ‖B‖₂ ≤ √n.
+        let step_bound = radius * (2.0 * gradient + free.len() as f64 * radius);
+        (
+            statistical_passes.then_some(statistical),
+            (step <= radius && step_bound.is_finite()).then_some(step_bound),
+        )
+    }
+
     fn covariance(&self, free: &[usize]) -> Result<Vec<Vec<f64>>, LmError> {
         let factor = self.factor(free, 0.0)?;
         let mut covariance = Vec::new();
@@ -252,6 +291,23 @@ struct Trial {
     cost: f64,
     reduction: f64,
     predicted: f64,
+}
+
+impl Trial {
+    fn termination(
+        &self,
+        statistical: Option<f64>,
+        step_size: Option<f64>,
+        roundoff: f64,
+    ) -> Option<Termination> {
+        let acceptable = |bound: &f64| (-(bound + roundoff)..=roundoff).contains(&self.reduction);
+        match (statistical.filter(acceptable), step_size.filter(acceptable)) {
+            (Some(t), Some(_)) if t < roundoff => Some(Termination::StepSize),
+            (Some(_), _) => Some(Termination::Statistical),
+            (_, Some(_)) => Some(Termination::StepSize),
+            _ => None,
+        }
+    }
 }
 
 fn solve(
@@ -361,38 +417,36 @@ fn solve(
             .zip(&residuals)
             .map(|(e, r)| e * (2.0 * r.abs() + e))
             .sum();
-        // The χ² tolerance is the larger of the residual-variance criterion and data round-off.
-        let tolerance = (1e-8 * variance).max(roundoff);
-        // For scaled step s, the linear term 2 sᵀg has uncertainty at most 2 Σ |sⱼ| δgⱼ.
-        let predicted_roundoff = |trial: &[f64]| {
-            2.0 * free
-                .iter()
-                .map(|&j| {
-                    ((trial[j] - parameters[j]) * linear.scales[j]).abs() * gradient_roundoff[j]
-                })
-                .sum::<f64>()
-        };
         let undamped = step(0.0);
         let singular = matches!(undamped, Err(LmError::SingularNormalMatrix));
-        if let Ok((parameters_gn, predicted)) = undamped
-            && predicted.abs() <= tolerance
-            && (predicted >= 0.0 || -predicted <= predicted_roundoff(&parameters_gn))
-            && let Ok(trial) = evaluate((parameters_gn, predicted))
-        {
-            if (-(tolerance + roundoff)..=roundoff).contains(&trial.reduction) {
-                free.retain(|&j| active_bounds[j] == ActiveBound::Free);
-                let covariance = linear.covariance(&free)?;
-                return Ok(LmFit {
-                    state: state(active_bounds),
-                    degrees_of_freedom: included - free.len(),
-                    covariance,
-                });
-            }
-            if trial.reduction > roundoff && iterations < limit {
-                parameters = trial.parameters;
-                residuals = trial.residuals;
-                cost = trial.cost;
-                continue;
+        if let Ok((parameters_gn, predicted)) = undamped {
+            let (statistical, step_size) = linear.convergence_bounds(
+                &free,
+                &parameters,
+                &parameters_gn,
+                predicted,
+                &gradient_roundoff,
+                variance,
+            );
+            if (statistical.is_some() || step_size.is_some())
+                && let Ok(trial) = evaluate((parameters_gn, predicted))
+            {
+                if let Some(termination) = trial.termination(statistical, step_size, roundoff) {
+                    free.retain(|&j| active_bounds[j] == ActiveBound::Free);
+                    let covariance = linear.covariance(&free)?;
+                    return Ok(LmFit {
+                        termination,
+                        state: state(active_bounds),
+                        degrees_of_freedom: included - free.len(),
+                        covariance,
+                    });
+                }
+                if trial.reduction > roundoff && iterations < limit {
+                    parameters = trial.parameters;
+                    residuals = trial.residuals;
+                    cost = trial.cost;
+                    continue;
+                }
             }
         }
         if iterations == limit {

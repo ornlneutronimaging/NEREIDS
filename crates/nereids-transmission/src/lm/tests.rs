@@ -373,3 +373,21 @@ fn exact_straight_line() {
     assert!(fit.state.iterations <= 8);
     eprintln!("exact line: {:?}", fit.state);
 }
+
+#[test]
+fn relative_step_uphill_bound() {
+    for jump in [2e-9, 1e-3] {
+        let model = Curve {
+            x: vec![0.; 2],
+            equation: |_, p: &[f64]| (if p[0] > 1. { p[0] + jump } else { p[0] }, vec![1.]),
+        };
+        let fit = least_squares(&model, &[Some(1. + 1e-9); 2], &[1.; 2], &[1.], &[OPEN]);
+        if jump == 2e-9 {
+            let fit = fit.unwrap();
+            assert_eq!(fit.termination, Termination::StepSize);
+            assert_eq!(fit.state.iterations, 0);
+        } else {
+            assert!(matches!(fit, Err(LmError::IterationLimit(_))));
+        }
+    }
+}

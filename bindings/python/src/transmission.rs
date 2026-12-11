@@ -308,6 +308,7 @@ fn parameters<const N: usize>(values: Vec<Limits>) -> PyResult<[Parameter; N]> {
 /// Weighted transmission fit with parameter estimates and covariance.
 #[pyclass(name = "TransmissionFit", get_all, frozen)]
 struct PyFit {
+    termination: &'static str,
     predicted: Vec<f64>,
     densities: Vec<f64>,
     uncertainties: Vec<Option<f64>>,
@@ -329,6 +330,10 @@ struct PyFit {
 impl From<TransmissionFit> for PyFit {
     fn from(f: TransmissionFit) -> Self {
         let mut out = Self {
+            termination: match f.termination {
+                Termination::Statistical => "statistical",
+                Termination::StepSize => "step_size",
+            },
             predicted: f.predicted,
             densities: vec![],
             uncertainties: vec![],
