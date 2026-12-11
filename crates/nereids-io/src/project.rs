@@ -247,6 +247,8 @@ pub struct ProjectSnapshot {
     // -- endf_cache --
     /// (symbol, resonance_data) pairs for offline loading.
     pub endf_cache: Vec<(String, ResonanceData)>,
+    /// Cache notices from loading this snapshot.
+    pub endf_cache_notices: Vec<String>,
 
     // -- provenance --
     /// (timestamp, kind, message) triples.
@@ -348,6 +350,7 @@ impl Default for ProjectSnapshot {
             baseline_enabled: None,
             counts_charge_ratio_override: None,
             endf_cache: vec![],
+            endf_cache_notices: vec![],
             provenance: vec![],
         }
     }
@@ -2003,6 +2006,21 @@ fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoE
     Ok(())
 }
 
+fn has_obsolete_rml(json: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return false;
+    };
+    value["ranges"].as_array().is_some_and(|ranges| {
+        ranges.iter().any(|range| {
+            let rml = &range["rml"];
+            range["formalism"] == "RMatrixLimited"
+                && rml["particle_pairs"].is_array()
+                && rml["krm"].is_u64()
+                && rml.get("reduced_widths").is_none()
+        })
+    })
+}
+
 fn read_endf_cache_into(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoError> {
     let cache = file
         .group("endf_cache")
@@ -2022,9 +2040,15 @@ fn read_endf_cache_into(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result
         let json: VarLenUnicode = ds
             .read_scalar()
             .map_err(|e| hdf5_err(&format!("/endf_cache/{name}/resonance_data"), e))?;
-        let rd: ResonanceData = serde_json::from_str(json.as_str())
-            .map_err(|e| hdf5_err(&format!("deserialize /endf_cache/{name}"), e))?;
-        snap.endf_cache.push((name.clone(), rd));
+        match serde_json::from_str(json.as_str()) {
+            Ok(rd) => snap.endf_cache.push((name.clone(), rd)),
+            Err(_) if has_obsolete_rml(json.as_str()) => {
+                snap.endf_cache_notices.push(format!(
+                    "Dropped the obsolete LRF=7 cache for {name}. Its ENDF data will be fetched when needed."
+                ));
+            }
+            Err(e) => return Err(hdf5_err(&format!("deserialize /endf_cache/{name}"), e)),
+        }
     }
 
     Ok(())
@@ -2068,6 +2092,9 @@ fn read_provenance_into(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod cache_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2221,6 +2248,7 @@ mod tests {
             baseline_enabled: None,
             counts_charge_ratio_override: None,
             endf_cache: vec![],
+            endf_cache_notices: vec![],
             provenance: vec![],
         }
     }

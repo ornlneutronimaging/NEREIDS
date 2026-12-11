@@ -40,6 +40,13 @@ def owner(entry, name):
     return source
 
 
+def package_args(names):
+    args = [arg for name in names for arg in ("-p", name)]
+    if "nereids-io" in names:
+        args.extend(["--features", "nereids-io/hdf5"])
+    return args
+
+
 def rust_cases(files):
     packages = {}
     for p in metadata():
@@ -48,7 +55,7 @@ def rust_cases(files):
             packages[p["id"]] = p
     if not packages:
         return {}
-    args = [arg for p in packages.values() for arg in ("-p", p["name"])]
+    args = package_args([p["name"] for p in packages.values()])
     listing = subprocess.check_output(["cargo", "nextest", "list", "--build-jobs", "2", *args,
                                        "--message-format", "json"], text=True)
     cases = {}
@@ -91,7 +98,7 @@ def run(rust, python):
             pattern = re.escape(name).replace("/", r"\/")
             filters.append(f"(binary_id(={binary}) & test(/^{pattern}$/))")
         packages = sorted({binary.split(":")[0] for binary, _ in selected})
-        args = [arg for package in packages for arg in ("-p", package)]
+        args = package_args(packages)
         subprocess.run(["cargo", "nextest", "run", "--profile", "lean", "--build-jobs", "2", "-j", "2",
                         *args, "-E", " | ".join(filters)], check=True)
     if python:

@@ -760,3 +760,7 @@ kind = "other-implementation"
 fixture = "tests/data/rml/charged-level.csv"
 generator = "scripts/rml_reference.py, single-level collision matrix with Coulomb and Whittaker radial functions"
 version = "mpmath 1.3.0, 70 decimal digits"
+
+["nereids-io::project::cache_tests::obsolete_rml_cache_drops_only_its_isotope"]
+kind = "closed-form"
+source = "Set difference on two cached isotopes: retain Fe-56 and report only W-182. tests/data/rml/W-182-cache.json is the layout serialized by ee2cf88f from W-182-lrf7.endf with PNT=0 for the photon pair."

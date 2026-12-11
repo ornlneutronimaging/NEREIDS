@@ -403,6 +403,7 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         single_fit_baseline,
         single_fit_baseline_e_ref_ev,
         endf_cache,
+        endf_cache_notices: Vec::new(),
         provenance,
     }
 }
@@ -1393,7 +1394,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     if !missing.is_empty() {
         status.push_str(&format!(" (missing files: {})", missing.join(", ")));
     }
-    for msg in &mask_notices {
+    for msg in mask_notices.iter().chain(&snap.endf_cache_notices) {
         status.push_str(&format!(" — WARNING: {msg}"));
     }
     if let Some(ref msg) = detected_drift {

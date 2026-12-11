@@ -1,0 +1,93 @@
+{
+  "isotope": {
+    "z": 74,
+    "a": 182
+  },
+  "za": 74182,
+  "awr": 180.3852,
+  "ranges": [
+    {
+      "energy_low": 0.00001,
+      "energy_high": 90000.0,
+      "resolved": true,
+      "formalism": "RMatrixLimited",
+      "target_spin": 0.0,
+      "scattering_radius": 0.0,
+      "naps": 1,
+      "ap_table": null,
+      "l_groups": [],
+      "rml": {
+        "target_spin": 0.0,
+        "awr": 180.3852,
+        "scattering_radius": 0.0,
+        "krm": 3,
+        "particle_pairs": [
+          {
+            "ma": 0.0,
+            "mb": 181.3852,
+            "za": 0.0,
+            "zb": 74.0,
+            "ia": 1.0,
+            "ib": 0.0,
+            "q": 0.0,
+            "pnt": 0,
+            "shf": 0,
+            "mt": 102,
+            "pa": 0.0,
+            "pb": 0.0
+          },
+          {
+            "ma": 1.0,
+            "mb": 180.3852,
+            "za": 0.0,
+            "zb": 74.0,
+            "ia": 0.5,
+            "ib": 0.0,
+            "q": 0.0,
+            "pnt": 0,
+            "shf": 0,
+            "mt": 2,
+            "pa": 0.0,
+            "pb": 1.0
+          }
+        ],
+        "spin_groups": [
+          {
+            "j": 0.5,
+            "parity": 1.0,
+            "channels": [
+              {
+                "particle_pair_idx": 0,
+                "l": 0,
+                "channel_spin": 0.0,
+                "boundary": 0.0,
+                "effective_radius": 0.0,
+                "true_radius": 0.0
+              }
+            ],
+            "resonances": [
+              {
+                "energy": 4.150017,
+                "widths": [
+                  0.04507779
+                ],
+                "gamma_gamma": 0.001566199
+              },
+              {
+                "energy": 21.05962,
+                "widths": [
+                  0.06145
+                ],
+                "gamma_gamma": 0.03921942
+              }
+            ],
+            "has_background_correction": false
+          }
+        ]
+      },
+      "urr": null,
+      "r_external": []
+    }
+  ],
+  "smooth": {}
+}
