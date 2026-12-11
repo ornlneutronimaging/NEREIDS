@@ -151,6 +151,10 @@ file; real experiments normally do.
 
 ## Supported Workflow Inputs
 
+Counts manifests accept `open_beam_background_shape` and `sample_background_shape` in
+`fit`, with one background count per measured bin. Set `open_beam_background_scale`
+and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` triples.
+
 `single_spectrum` fits one spectrum. It supports:
 
 - `counts_npz` or `counts`: a `.npz` file with `sample_counts`,

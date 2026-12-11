@@ -149,7 +149,8 @@ Provide nonnegative integer counts in increasing detector time and one more meas
 | `density_bounds`, `density_free` | Bounds and fit flags in component order. |
 | `fit_temperature` | Fit temperature together with the densities. |
 | `fixed_log_beam` | Supply spline coefficients for a fixed shape with a free gain. |
-| `background_shapes`, `background_scales` | Supply separate open and sample templates and their scale triples (initial, lower, upper). |
+| `open_beam_background_shape`, `sample_background_shape` | Additive background counts per measured bin for each arm. |
+| `open_beam_background_scale`, `sample_background_scale` | A fixed multiplier or (initial, lower, upper) for the corresponding template. Both default to one. |
 | `fit_anorm`, `baseline` | Fit sample normalization and configure the quadratic baseline in log energy. |
 | `excluded` | One boolean per detector bin. True excludes both arms. |
 | `flight_path_m`, `t0_us`, `resolution` | Fixed instrument calibration. A resolution object supplies its own flight path. |

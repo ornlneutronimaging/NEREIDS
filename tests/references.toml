@@ -1,3 +1,4 @@
+"tests/test_counts.py::test_named_arm_backgrounds" = { kind = "closed-form", source = "Means equal 100 plus each arm template times its known scale." }
 "tests/test_counts.py::test_calibration_option_conflicts" = { kind = "closed-form", source = "Reference geometry and manual instrument parameters are mutually exclusive; reference temperature is known." }
 "tests/test_counts.py::test_reference_resolution_arguments" = { kind = "closed-form", source = "Held Gaussian widths and tabulated reference energies survive reference calibration." }
 "tests/test_nereids.py::test_readers_release_gil" = { kind = "closed-form", source = "A runnable Python thread can execute during native file reads." }

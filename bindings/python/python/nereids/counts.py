@@ -28,8 +28,7 @@ def _run(
     single, sample, open_beam, edges, isotopes, *, groups=None, initial_densities=None,
     density_free=None, density_bounds=None, fix_densities=False,
     temperature_k=293.6, fit_temperature=False, temperature_bounds=(0.0, np.inf),
-    c=1.0, excluded=None, background_shapes=(None, None),
-    background_scales=((1.0, 1.0, 1.0), (1.0, 1.0, 1.0)),
+    c=1.0, excluded=None, background,
     fixed_log_beam=None, interior_knots=0, max_iter=200, nodes_per_bin=4, shared_beam_shape=False,
     reference_energy_ev=None,
     baseline=False, fit_b0=True, fit_b1=True, fit_b2=True,
@@ -77,11 +76,16 @@ def _run(
         calibration = Calibration.from_dict(calibration)
     return _counts(
         single, sample, open_beam, edges, c, excluded,
-        background_shapes, background_scales, isotopes, groups, densities,
+        background[0], background[1], isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
         fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
         flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference,
     )
+
+
+def _background(open_shape, open_scale, sample_shape, sample_scale):
+    from .transmission import _limits
+    return (open_shape, sample_shape), (_limits(open_scale), _limits(sample_scale))
 
 
 def _check_axes(edges, kwargs):
@@ -91,13 +95,17 @@ def _check_axes(edges, kwargs):
         raise CountsFitError("use calibrate_counts to fit the energy scale on a reference sample")
 
 
-def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, **kwargs):
+def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *,
+               open_beam_background_shape=None, open_beam_background_scale=1.,
+               sample_background_shape=None, sample_background_scale=1., **kwargs):
     """Fit paired one-dimensional count spectra in increasing detector-time order."""
     _check_axes(bin_edges_us, kwargs)
     sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
     if sample.ndim != 1 or open_beam.ndim != 1:
         raise CountsFitError("one-dimensional spectra are required")
-    return _run(True, sample[None, :], open_beam[None, :], bin_edges_us, isotopes, **kwargs)[0][0]
+    return _run(True, sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
+                background=_background(open_beam_background_shape, open_beam_background_scale,
+                                       sample_background_shape, sample_background_scale), **kwargs)[0][0]
 
 
 @dataclass
@@ -133,7 +141,9 @@ class CountsMap:
         return self.n_converged + self.n_failed
 
 
-def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None, **kwargs):
+def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None,
+               open_beam_background_shape=None, open_beam_background_scale=1.,
+               sample_background_shape=None, sample_background_scale=1., **kwargs):
     """Fit paired cubes with axes (time bin, row, column)."""
     _check_axes(bin_edges_us, kwargs)
     sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
@@ -147,7 +157,9 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
         if live.all():
             return cube.reshape((cube.shape[0], -1)).T
         return cube[:, live].T
-    rows = _run(False, spectra(sample), spectra(open_beam), bin_edges_us, isotopes, **kwargs)
+    rows = _run(False, spectra(sample), spectra(open_beam), bin_edges_us, isotopes,
+                background=_background(open_beam_background_shape, open_beam_background_scale,
+                                       sample_background_shape, sample_background_scale), **kwargs)
     size = len(kwargs["groups"]) if isotopes is None else len(isotopes)
     densities = np.full((size, *shape), np.nan)
     errors = np.full_like(densities, np.nan)
@@ -173,7 +185,9 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
 
 def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=None, *,
                      t0_us, flight_path_m=None, family=None, shape=None,
-                     grid=None, width_reference_ev=1.0, **kwargs):
+                     grid=None, width_reference_ev=1.0,
+                     open_beam_background_shape=None, open_beam_background_scale=1.,
+                     sample_background_shape=None, sample_background_scale=1., **kwargs):
     """Fit an instrument to reference counts on measured time-bin edges."""
     from .transmission import _check_calibration, _limits, _resolution_shape
 
@@ -193,4 +207,5 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
     kwargs.setdefault("fix_densities", "density_free" not in kwargs)
     return _run(True, sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
                 t0_us=t0[0], flight_path_m=None if kwargs.get("resolution") else path[0],
-                reference=reference, **kwargs)
+                reference=reference, background=_background(open_beam_background_shape, open_beam_background_scale,
+                                       sample_background_shape, sample_background_scale), **kwargs)

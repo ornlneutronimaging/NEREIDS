@@ -528,7 +528,9 @@ def calibrate_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, t0_us: float | tuple[float, float, float],
     flight_path_m: float | tuple[float, float, float] | None=None, family: str | None=None, shape=None,
-    grid: tuple[float, float, int, int] | None=None, width_reference_ev: float=1.0, **kwargs: Any,
+    grid: tuple[float, float, int, int] | None=None, width_reference_ev: float=1.0, open_beam_background_shape: ArrayLike | None=None,
+    open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
+    sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,
 ) -> Calibration:
     """Fit an instrument to reference counts on measured time-bin edges."""
     ...
@@ -590,7 +592,9 @@ def energy_to_tof(energy_ev: float, flight_path_m: float) -> float:
 
 def fit_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, open_beam_background_shape: ArrayLike | None=None,
+    open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
+    sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,
 ) -> CountsFit:
     """Fit paired one-dimensional count spectra in increasing detector-time order."""
     ...
@@ -665,7 +669,9 @@ def load_tiff_stack(path: str, pixel_policy: str = 'reject') -> NDArray[np.float
 def map_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, dead_pixels: ArrayLike | None=None,
-    **kwargs: Any,
+    open_beam_background_shape: ArrayLike | None=None,
+    open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
+    sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,
 ) -> CountsMap:
     """Fit paired cubes with axes (time bin, row, column)."""
     ...

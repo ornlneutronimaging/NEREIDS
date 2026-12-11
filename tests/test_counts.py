@@ -143,3 +143,20 @@ def test_calibration_option_conflicts():
                       (nereids.calibrate_transmission, ([100.], [1.], [.01], []))]:
         with pytest.raises(ValueError, match="known temperature"):
             fit(*args, t0_us=0., flight_path_m=10., fit_temperature=True)
+
+
+def test_named_arm_backgrounds():
+    sample, beam = np.array([115, 103, 106]), np.array([102, 104, 108])
+    options = dict(flight_path_m=10., fixed_log_beam=[0.] * 4, fix_densities=True,
+                   temperature_k=0., open_beam_background_shape=[1., 2., 4.],
+                   open_beam_background_scale=2., sample_background_shape=[5., 1., 2.],
+                   sample_background_scale=3.)
+    args = ([100., 101., 102., 103.], [(_isotope(), 0.)])
+    single = nereids.fit_counts(sample, beam, *args, **options)
+    mapped = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, **options)
+    for fit in [single, mapped.fits[0, 0]]:
+        np.testing.assert_allclose(fit.expected_open, beam, rtol=1e-7)
+        np.testing.assert_allclose(fit.expected_sample, sample, rtol=1e-7)
+        assert fit.fitted_background == pytest.approx([2., 3.])
+    cal = nereids.calibrate_counts(sample, beam, *args, t0_us=0., **options)
+    assert cal.flight_path_m == 10.
