@@ -1358,3 +1358,7 @@ source = "Cubic splines have four plus the number of interior knots coefficients
 ["nereids-counts::model_tests::map_masks_progress_and_spectra"]
 kind = "consistency"
 source = "One pooled fit and three regions yield four callbacks. Cancellation before the last region retains two regional outcomes, including the masked region error."
+
+["nereids-counts::poisson::tests::backtrack_at_model_domain_boundary"]
+kind = "closed-form"
+source = "For mu = exp(p) and y = 4, the first Fisher step from zero is 3 and crosses the domain p < 2. The maximum likelihood estimate is ln(4)."

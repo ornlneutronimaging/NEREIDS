@@ -495,3 +495,33 @@ fn transient_zero_column() {
     let err = super::fit_poisson(&Product, &observed, &[0., 1.], &bounds, 0).unwrap_err();
     assert!(matches!(err, PoissonError::IterationLimit(_)));
 }
+
+#[test]
+fn backtrack_at_model_domain_boundary() {
+    struct Restricted(crate::CountsError);
+    impl PoissonModel for Restricted {
+        fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+            if p[0] >= 2. {
+                return Err(PoissonError::Model(self.0.clone()));
+            }
+            Ok(vec![p[0].exp()])
+        }
+        fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+            Ok(vec![vec![p[0].exp()]])
+        }
+    }
+    let bounds = [(-10., 10.)];
+    for error in [
+        crate::CountsError::InvalidInput("outside time domain"),
+        crate::CountsError::Physics("nonpositive flight time".into()),
+        crate::CountsError::Spline(crate::SplineError::NonFiniteKnot),
+    ] {
+        let model = Restricted(error.clone());
+        let fit = fit_poisson(&model, &[Some(4)], &[0.], &bounds).unwrap();
+        close(fit.parameters[0], 4_f64.ln(), 1e-8);
+        assert_eq!(
+            fit_poisson(&model, &[Some(4)], &[2.], &bounds).unwrap_err(),
+            PoissonError::Model(error)
+        );
+    }
+}
