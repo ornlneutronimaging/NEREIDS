@@ -231,6 +231,10 @@ fn measured_tiff_axis_and_normalization() {
     assert!((gui.state().state.energies.as_ref().unwrap()[0] / energy - 4.).abs() < 1e-10);
     activate(&mut gui, Role::Link, "Analyze");
     experiment::region(&mut gui);
+    let selected = gui.state().state.rois[0];
+    gui.state_mut().state.rois.push(selected);
+    gui.run_steps(2);
+    gui.get_by_label("Union of 2 regions");
 }
 
 fn number(gui: &mut Gui, label: &str, value: f64) {
@@ -410,6 +414,11 @@ fn both_panels_fit_and_restore_a_pixel() {
     }
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("pixel.nrd.h5");
+    gui.state_mut().state.resolution_enabled = false;
+    gui.state_mut().state.resolution_mode = crate::state::ResolutionMode::Gaussian {
+        delta_t_us: 2.5,
+        delta_l_m: 0.014,
+    };
     save(&mut gui, &saved);
     let before = gui.state().state.pixel_fit_result.as_ref().unwrap().clone();
     if gui.query_by_label("Close window").is_some() {
@@ -425,6 +434,14 @@ fn both_panels_fit_and_restore_a_pixel() {
     drop(gui);
     let mut gui = start();
     pick(&mut gui, "📂 Open", &saved);
+    assert!(!gui.state().state.resolution_enabled);
+    assert!(matches!(
+        gui.state().state.resolution_mode,
+        crate::state::ResolutionMode::Gaussian {
+            delta_t_us: 2.5,
+            delta_l_m: 0.014
+        }
+    ));
     let restored = gui.state().state.pixel_fit_result.as_ref().unwrap();
     assert_eq!(restored.densities, before.densities);
     assert_eq!(restored.uncertainties, before.uncertainties);
@@ -491,16 +508,43 @@ fn forward_and_trace_tools() {
         );
     }
     eprintln!("Forward transmission = {}", curve[0]);
+    let group = crate::state::IsotopeGroupEntry {
+        z: 26,
+        name: "mixture".into(),
+        initial_density: 0.25,
+        enabled: true,
+        members: [(26, 56, 0.4), (9, 19, 0.6)]
+            .map(|(z, a, ratio)| {
+                let mut material = fe.clone();
+                material.isotope = nereids_core::types::Isotope::new(z, a).unwrap();
+                crate::state::GroupMemberState {
+                    z,
+                    a,
+                    ratio,
+                    symbol: format!("{}-{a}", endf_mat::element_symbol(z).unwrap()),
+                    endf_status: crate::state::EndfStatus::Loaded,
+                    resonance_data: Some(material),
+                }
+            })
+            .to_vec(),
+    };
+    gui.state_mut().state.isotope_groups.push(group);
+    press(&mut gui, "Copy from Config");
+    let state = &gui.state().state;
+    for (&v, &e) in state
+        .fm_spectrum
+        .as_ref()
+        .unwrap()
+        .iter()
+        .zip(state.fm_energies.as_ref().unwrap())
+    {
+        assert!((v - (-0.65 * sigma(fe.awr, state.fm_temperature_k, e)).exp()).abs() < 1e-9);
+    }
+    press(&mut gui, "Push to Config");
+    assert_eq!(gui.state().state.isotope_groups[0].members[1].ratio, 0.6);
     activate(&mut gui, Role::Link, "Detectability");
-    press(&mut gui, "Add Matrix Isotope...");
-    press(&mut gui, "Fe");
-    press(&mut gui, "Fe-56 (91.75%)");
-    finish_selection(
-        &mut gui,
-        "Add Selected (1)",
-        FetchTarget::DetectMatrix,
-        fe.clone(),
-    );
+    press(&mut gui, "Copy matrix from Config");
+    assert_eq!(gui.state().state.detect_groups[0].members[0].ratio, 0.4);
     press(&mut gui, "Add Trace...");
     press(&mut gui, "F");
     press(&mut gui, "F-19 (100.00%)");
@@ -517,7 +561,7 @@ fn forward_and_trace_tools() {
     let (symbol, report) = &s.detect_results[0];
     assert_eq!(symbol, "F-19");
     assert_eq!(report.energies.len(), 100);
-    let matrix = 0.005_f64;
+    let matrix = 0.65_f64;
     let ppm = 1000.;
     let base = (-matrix * sigma(fe.awr, 296., 1.)).exp();
     let contrast = base * (-(-ppm * 1e-6 * matrix * sigma(19., 296., 1.)).exp_m1());

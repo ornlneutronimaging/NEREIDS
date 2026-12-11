@@ -172,6 +172,7 @@ pub(crate) struct AppState {
     pub(crate) map_display_isotope: usize,
 
     pub(crate) fm_isotope_entries: Vec<IsotopeEntry>,
+    pub(crate) fm_groups: Vec<IsotopeGroupEntry>,
     pub(crate) fm_endf_library: EndfLibrary,
     pub(crate) pending_fm_endf: Option<mpsc::Receiver<EndfFetchResult>>,
     pub(crate) is_fetching_fm_endf: bool,
@@ -184,6 +185,7 @@ pub(crate) struct AppState {
     pub(crate) fm_resolution_mode: ResolutionMode,
 
     pub(crate) detect_matrix_entries: Vec<IsotopeEntry>,
+    pub(crate) detect_groups: Vec<IsotopeGroupEntry>,
     pub(crate) detect_trace_entries: Vec<DetectTraceEntry>,
     pub(crate) detect_snr_threshold: f64,
     pub(crate) detect_i0: f64,
@@ -338,7 +340,7 @@ impl AppState {
                 e.endf_status = EndfStatus::Pending;
             }
         }
-        for g in &mut self.isotope_groups {
+        for g in self.isotope_groups.iter_mut().chain(&mut self.fm_groups).chain(&mut self.detect_groups) {
             for m in &mut g.members {
                 if m.endf_status == EndfStatus::Fetching {
                     m.endf_status = EndfStatus::Pending;
@@ -666,6 +668,7 @@ impl Default for AppState {
             map_display_isotope: 0,
 
             fm_isotope_entries: Vec::new(),
+            fm_groups: Vec::new(),
             fm_endf_library: EndfLibrary::default(),
             pending_fm_endf: None,
             is_fetching_fm_endf: false,
@@ -678,6 +681,7 @@ impl Default for AppState {
             fm_resolution_mode: ResolutionMode::default(),
 
             detect_matrix_entries: Vec::new(),
+            detect_groups: Vec::new(),
             detect_trace_entries: Vec::new(),
             detect_snr_threshold: 3.0,
             detect_i0: 100_000.0,

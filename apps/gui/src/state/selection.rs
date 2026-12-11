@@ -44,6 +44,7 @@ impl IsotopeEntry {
 }
 
 /// A group of isotopes sharing one density parameter (e.g., all natural W).
+#[derive(Clone)]
 pub(crate) struct IsotopeGroupEntry {
     pub(crate) z: u32,
     pub(crate) name: String,
@@ -53,6 +54,7 @@ pub(crate) struct IsotopeGroupEntry {
 }
 
 /// State for a single member of an isotope group.
+#[derive(Clone)]
 pub(crate) struct GroupMemberState {
     pub(crate) z: u32,
     pub(crate) a: u32,

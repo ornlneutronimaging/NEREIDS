@@ -16,25 +16,13 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         ResolutionMode::Gaussian {
             delta_t_us: dt,
             delta_l_m: dl,
-        } => {
-            if state.resolution_enabled {
-                ("gaussian", Some(*dt), Some(*dl), None)
-            } else {
-                ("none", None, None, None)
-            }
-        }
-        ResolutionMode::Tabulated { path, .. } => {
-            if state.resolution_enabled {
-                (
-                    "tabulated",
-                    None,
-                    None,
-                    Some(path.to_string_lossy().into_owned()),
-                )
-            } else {
-                ("none", None, None, None)
-            }
-        }
+        } => ("gaussian", Some(*dt), Some(*dl), None),
+        ResolutionMode::Tabulated { path, .. } => (
+            "tabulated",
+            None,
+            None,
+            Some(path.to_string_lossy().into_owned()),
+        ),
     };
 
     let rois: Vec<[u64; 4]> = state

@@ -77,12 +77,34 @@ fn roi_mean_at(data: &ndarray::Array3<f64>, i: usize, roi: RoiSelection) -> f64 
     if n == 0 { f64::NAN } else { sum / n as f64 }
 }
 
+pub(super) fn region_transmission(
+    state: &AppState,
+    norm: &nereids_io::reduce::NormalizedData,
+) -> Vec<f64> {
+    let (_, h, w) = norm.transmission.dim();
+    let mask = super::run::region_mask(state, h, w);
+    let pixels = mask
+        .indexed_iter()
+        .filter_map(|(p, &masked)| (!masked).then_some(p))
+        .collect::<Vec<_>>();
+    let (mut values, _, missing) = super::run::region(norm, &pixels);
+    for (value, excluded) in values.iter_mut().zip(missing) {
+        if excluded {
+            *value = f64::NAN;
+        }
+    }
+    values
+}
+
 pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let selection = active_spectrum_selection(state);
 
     ui.horizontal(|ui| {
         ui.label("Selection:");
         match selection {
+            Some(SpectrumSelection::Roi { .. }) if state.rois.len() > 1 => {
+                ui.label(format!("Union of {} regions", state.rois.len()));
+            }
             Some(SpectrumSelection::Roi { index, roi }) => {
                 ui.label(format!(
                     "ROI {}  y:{}-{} x:{}-{}",
@@ -232,12 +254,14 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             })
             .collect()
     } else {
+        let region = matches!(selection, SpectrumSelection::Roi { .. })
+            .then(|| region_transmission(state, norm));
         (0..n_plot)
             .filter(|&i| x_values[i].is_finite())
             .map(|i| {
                 let y_value = match selection {
                     SpectrumSelection::Pixel { y, x } => norm.transmission[[i, y, x]],
-                    SpectrumSelection::Roi { roi, .. } => roi_mean_at(&norm.transmission, i, roi),
+                    SpectrumSelection::Roi { .. } => region.as_ref().unwrap()[i],
                 };
                 [x_values[i], y_value]
             })

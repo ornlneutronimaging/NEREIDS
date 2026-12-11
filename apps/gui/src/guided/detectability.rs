@@ -1,6 +1,7 @@
 //! Detectability tool — multi-matrix + trace isotope analysis with resolution broadening,
 //! verdict badges, hero stats, and delta-T spectrum plot.
 
+use super::tool_groups;
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
 use crate::widgets::design;
 use egui_plot::{HLine, Line, Plot, PlotPoints};
@@ -18,6 +19,15 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     });
     ui.horizontal(|ui| {
         design::teleport_pill(ui, "← Configure", GuidedStep::Configure, state);
+        if ui
+            .add_enabled(
+                !state.is_fetching_endf && !state.is_fetching_detect_endf,
+                egui::Button::new("Copy matrix from Config"),
+            )
+            .clicked()
+        {
+            copy_config_to_detect_matrix(state);
+        }
     });
 
     ui.add_space(8.0);
@@ -68,6 +78,7 @@ pub(crate) fn detect_library_selector(ui: &mut egui::Ui, state: &mut AppState, l
         });
     });
     if state.detect_endf_library != prev_lib {
+        tool_groups::clear(&mut state.detect_groups);
         for m in &mut state.detect_matrix_entries {
             m.resonance_data = None;
             m.endf_status = EndfStatus::Pending;
@@ -154,6 +165,14 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                     }
                 });
             });
+        }
+        if ui
+            .add_enabled_ui(!locked, |ui| {
+                tool_groups::controls(ui, &mut state.detect_groups)
+            })
+            .inner
+        {
+            state.detect_results.clear();
         }
         if let Some(idx) = matrix_remove {
             state.detect_matrix_entries.remove(idx);
@@ -328,7 +347,8 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
                     egui::DragValue::new(&mut state.detect_n_energy_points)
                         .speed(10.0)
                         .range(100..=50000),
-                ).labelled_by(label.id);
+                )
+                .labelled_by(label.id);
             });
             ui.horizontal(|ui| {
                 ui.label("Temperature (K):");
@@ -361,20 +381,13 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             .detect_trace_entries
             .iter()
             .any(|t| t.endf_status == EndfStatus::Pending);
-    if has_pending && !state.is_fetching_detect_endf {
+    if (has_pending || tool_groups::pending(&state.detect_groups)) && !state.is_fetching_detect_endf
+    {
         detect_fetch_endf_data(state);
     }
 
     ui.horizontal(|ui| {
-        let can_run = !state.detect_matrix_entries.is_empty()
-            && state
-                .detect_matrix_entries
-                .iter()
-                .all(|m| m.endf_status == EndfStatus::Loaded)
-            && state
-                .detect_trace_entries
-                .iter()
-                .any(|t| t.endf_status == EndfStatus::Loaded);
+        let can_run = tool_groups::detect_ready(state);
 
         ui.add_enabled_ui(can_run, |ui| {
             if design::btn_primary(ui, "Run Analysis").clicked() {
@@ -569,7 +582,9 @@ fn run_detectability(state: &mut AppState) {
     let matrix_isotopes: Vec<_> = state
         .detect_matrix_entries
         .iter()
+        .filter(|e| e.enabled)
         .filter_map(|e| e.resonance_data.clone().map(|rd| (rd, e.initial_density)))
+        .chain(tool_groups::materials(&state.detect_groups).map(|(_, rd, n)| (rd.clone(), n)))
         .collect();
 
     if matrix_isotopes.is_empty() {
@@ -657,29 +672,7 @@ fn run_detectability(state: &mut AppState) {
     }
 }
 
-/// Copy main Configure isotopes into the Detectability matrix list.
-///
-/// When the main config uses a different ENDF library, trace entries are
-/// invalidated (resonance data cleared, status reset to Pending) to prevent
-/// mixed-library detectability runs.
-pub(crate) fn copy_config_to_detect_matrix(state: &mut AppState) {
-    let library_changed = state.endf_library != state.detect_endf_library;
-
-    state.detect_matrix_entries = state
-        .isotope_entries
-        .iter()
-        .map(|e| e.clone_with_normalized_status())
-        .collect();
-    state.detect_endf_library = state.endf_library;
-    state.detect_results.clear();
-
-    if library_changed {
-        for t in &mut state.detect_trace_entries {
-            t.resonance_data = None;
-            t.endf_status = EndfStatus::Pending;
-        }
-    }
-}
+pub(crate) use tool_groups::copy_config_to_detect_matrix;
 
 /// Fetch ENDF data for matrix + trace isotopes.
 ///
@@ -761,6 +754,12 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
         state.detect_trace_entries[i].endf_status = EndfStatus::Failed;
     }
 
+    tool_groups::enqueue(
+        &mut state.detect_groups,
+        state.detect_endf_library,
+        FetchTarget::DetectMatrix,
+        &mut work,
+    );
     if work.is_empty() {
         state.status_message =
             "No supported isotopes found \u{2014} none have MAT numbers in the ENDF database"

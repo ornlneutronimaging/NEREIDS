@@ -202,6 +202,7 @@ pub(super) fn state_from_snapshot(
 
     state.resolution_enabled = snap.resolution_enabled;
     state.resolution_mode = match snap.resolution_kind.as_str() {
+        "none" => ResolutionMode::default(),
         "tabulated" => {
             if let Some(p) = snap.tabulated_path {
                 ResolutionMode::Tabulated {

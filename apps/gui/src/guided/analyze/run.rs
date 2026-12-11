@@ -99,11 +99,6 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
         return Err("Dead-pixel mask dimensions differ from the detector".into());
     }
     let valid = |y, x| state.dead_pixels.as_ref().is_none_or(|m| !m[[y, x]]);
-    let mask = || {
-        Array2::from_shape_fn((h, w), |(y, x)| {
-            !valid(y, x) || !state.rois.is_empty() && !state.rois.iter().any(|r| r.contains(y, x))
-        })
-    };
     let pixels = match selection {
         Selection::Pixel => {
             let (y, x) = state.selected_pixel.ok_or("Select a pixel")?;
@@ -116,7 +111,7 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
             if state.rois.is_empty() {
                 return Err("Select a region".into());
             }
-            let pixels: Vec<_> = mask()
+            let pixels: Vec<_> = region_mask(state, h, w)
                 .indexed_iter()
                 .filter_map(|(p, &masked)| (!masked).then_some(p))
                 .collect();
@@ -126,11 +121,18 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
             pixels
         }
         Selection::Map => {
-            let excluded = mask();
+            let excluded = region_mask(state, h, w);
             launch(state, panel, excluded);
             return Ok(());
         }
     };
+    match selection {
+        Selection::Region => {
+            state.selected_roi.get_or_insert(0);
+        }
+        Selection::Pixel => state.selected_roi = None,
+        Selection::Map => unreachable!(),
+    }
     match panel {
         Panel::Counts(a) => a.single(state, &pixels),
         Panel::Transmission(mut settings, norm) => {
@@ -169,7 +171,20 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     Ok(())
 }
 
-fn region(norm: &NormalizedData, pixels: &[(usize, usize)]) -> (Vec<f64>, Vec<f64>, Vec<bool>) {
+pub(super) fn region_mask(state: &AppState, height: usize, width: usize) -> Array2<bool> {
+    Array2::from_shape_fn((height, width), |(y, x)| {
+        state
+            .dead_pixels
+            .as_ref()
+            .is_some_and(|m| m.get((y, x)) == Some(&true))
+            || !state.rois.is_empty() && !state.rois.iter().any(|r| r.contains(y, x))
+    })
+}
+
+pub(super) fn region(
+    norm: &NormalizedData,
+    pixels: &[(usize, usize)],
+) -> (Vec<f64>, Vec<f64>, Vec<bool>) {
     let bins = norm.transmission.dim().0;
     let mut t = vec![0.; bins];
     let mut sigma = vec![0.; bins];
@@ -274,6 +289,23 @@ mod tests {
             uncertainty: ndarray::arr3(&[[[1., 2.]], [[f64::INFINITY, 0.]]]),
         };
         let (t, s, missing) = region(&norm, &[(0, 0), (0, 1)]);
+        let mut state = AppState::default();
+        state.rois = [0..1, 0..2]
+            .map(|x| crate::state::RoiSelection {
+                x_start: x.start,
+                x_end: x.end,
+                y_start: 0,
+                y_end: 1,
+            })
+            .to_vec();
+        let plotted = super::super::spectrum::region_transmission(&state, &norm);
+        assert_eq!(plotted[0], 0.2);
+        assert!(plotted[1].is_nan());
+        state.dead_pixels = Some(ndarray::arr2(&[[true, false]]));
+        assert_eq!(
+            super::super::spectrum::region_transmission(&state, &norm)[0],
+            1.
+        );
         assert_eq!(missing, [false, true]);
         assert_eq!(t[0], 0.2);
         assert!((s[0] - (4_f64 / 5.).sqrt()).abs() < 1e-14);

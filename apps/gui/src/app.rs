@@ -367,6 +367,8 @@ fn poll_pending_tasks(state: &mut AppState) {
         loop {
             match rx.try_recv() {
                 Ok(fetch) => {
+                    crate::guided::tool_groups::receive(&mut state.fm_groups, &fetch);
+                    state.fm_spectrum = None;
                     if let Some(entry) = state
                         .fm_isotope_entries
                         .iter_mut()
@@ -426,6 +428,8 @@ fn poll_pending_tasks(state: &mut AppState) {
             match rx.try_recv() {
                 Ok(fetch) => match fetch.target {
                     FetchTarget::DetectMatrix => {
+                        crate::guided::tool_groups::receive(&mut state.detect_groups, &fetch);
+                        state.detect_results.clear();
                         if let Some(entry) = state
                             .detect_matrix_entries
                             .iter_mut()
