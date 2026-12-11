@@ -21,3 +21,40 @@ fn excluded_times_and_bin_edges() {
         assert!(fit.predicted[0].is_nan() && fit.predicted[2].is_nan());
     }
 }
+
+#[test]
+fn infinite_sigma_per_pixel() {
+    let m = flat(1.);
+    let cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: layout(),
+    };
+    let inf = f64::INFINITY;
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 3,
+        times_us: &[400., 410.],
+        bin_edges_us: None,
+        incident_flux: None,
+        excluded: None,
+        transmission: &[f64::NAN, 0.8, 0.6, 0., 0., 0.],
+        sigma: &[inf, 0.1, 0.1, inf, inf, inf],
+    };
+    let map = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    for (i, transmission) in [0.8_f64, 0.6].into_iter().enumerate() {
+        let fit = map.pixels[i].as_ref().unwrap();
+        assert_eq!(fit.dropped_infinite_sigma, 1);
+        assert!((fit.parameters[0].value + transmission.ln()).abs() < 1e-10);
+    }
+    assert!(matches!(
+        map.pixels[2],
+        Err(TransmissionError::InsufficientPoints { included: 0, .. })
+    ));
+}

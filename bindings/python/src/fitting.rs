@@ -272,6 +272,7 @@ impl PyCalibration {
 
 #[pyclass(name = "TransmissionFit", get_all, frozen)]
 struct PyFit {
+    dropped_infinite_sigma: usize,
     bin_averaged: bool,
     refinement_level: usize,
     max_grid_shift: f64,
@@ -297,6 +298,7 @@ struct PyFit {
 impl From<TransmissionFit> for PyFit {
     fn from(f: TransmissionFit) -> Self {
         let mut out = Self {
+            dropped_infinite_sigma: f.dropped_infinite_sigma,
             bin_averaged: f.bin_averaged,
             termination: match f.termination {
                 Termination::Statistical => "statistical",
@@ -426,17 +428,18 @@ fn _transmission(
         _ => return Err(PyValueError::new_err("unknown resolution family")),
     };
     let mut window_mask = vec![true; times.len()];
-    if let Some(mask) = &excluded {
-        if times.is_empty() || !mask.len().is_multiple_of(times.len()) {
-            return Err(PyValueError::new_err("mask length must match spectra"));
-        }
-        for pixel in mask.chunks_exact(times.len()) {
-            for (a, b) in window_mask.iter_mut().zip(pixel) {
-                *a &= *b;
-            }
-        }
-    } else {
-        window_mask.fill(false);
+    if times.is_empty()
+        || sigma.len() != values.len()
+        || !sigma.len().is_multiple_of(times.len())
+        || excluded.as_ref().is_some_and(|m| m.len() != sigma.len())
+    {
+        return Err(PyValueError::new_err(
+            "mask and uncertainty lengths must match spectra",
+        ));
+    }
+    for (i, &s) in sigma.iter().enumerate() {
+        window_mask[i % times.len()] &=
+            s == f64::INFINITY || excluded.as_ref().is_some_and(|m| m[i]);
     }
     let mut layout = Layout {
         densities: options

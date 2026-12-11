@@ -1354,3 +1354,7 @@ source = "Beer-Lambert attenuation for unit cross section on two disjoint bins."
 ["tests/test_transmission.py::test_energy_window_before_origin"]
 kind = "closed-form"
 source = "Single-level Breit-Wigner attenuation restricted to positive flight times."
+
+["nereids-transmission::fit::tests::observations::infinite_sigma_per_pixel"]
+kind = "closed-form"
+source = "Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission."

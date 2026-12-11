@@ -64,6 +64,7 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub dropped_infinite_sigma: usize,
     pub bin_averaged: bool,
     pub refinement_level: usize,
     pub max_grid_shift: f64,
@@ -389,6 +390,7 @@ impl<'a> Prepared<'a> {
             }
         }
         Ok(TransmissionFit {
+            dropped_infinite_sigma: 0,
             bin_averaged: data.bin_edges_us.is_some(),
             refinement_level: level,
             max_grid_shift,
@@ -458,14 +460,39 @@ pub fn fit_transmission(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'_>,
 ) -> Result<TransmissionFit, TransmissionError> {
-    fit_cached(data, config, &mut Vec::new())
+    fit_cached(data, config, &mut Vec::new(), &mut Vec::new())
 }
 
 fn fit_cached<'a>(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'a>,
     levels: &mut Vec<Prepared<'a>>,
+    previous: &mut Vec<bool>,
 ) -> Result<TransmissionFit, TransmissionError> {
+    let n = data.times_us.len();
+    if data.sigma.len() != n
+        || data.transmission.len() != n
+        || data.excluded.is_some_and(|m| m.len() != n)
+    {
+        return Err(TransmissionError::InvalidInput);
+    }
+    let mut dropped = 0;
+    let mask: Vec<_> = (0..n)
+        .map(|i| {
+            let excluded = data.excluded.is_some_and(|m| m[i]);
+            let infinite = data.sigma[i] == f64::INFINITY;
+            dropped += usize::from(infinite && !excluded);
+            excluded || infinite
+        })
+        .collect();
+    if *previous != mask {
+        levels.clear();
+        *previous = mask;
+    }
+    let data = &TransmissionData {
+        excluded: Some(previous),
+        ..*data
+    };
     if levels.is_empty() {
         levels.push(Prepared::at_level(
             data.times_us,
@@ -477,7 +504,9 @@ fn fit_cached<'a>(
         )?);
     }
     levels[0].validate(data)?;
-    checked_fit(data, config, levels)
+    let mut fit = checked_fit(data, config, levels)?;
+    fit.dropped_infinite_sigma = dropped;
+    Ok(fit)
 }
 
 pub struct TransmissionCube<'a> {
@@ -539,18 +568,14 @@ pub fn map_transmission(
         }
     };
     let mut levels = Vec::new();
-    let mut previous = None;
+    let mut previous = Vec::new();
     let mut pixels = Vec::new();
     for i in 0..count {
         if (progress.cancel)(i, count) {
             break;
         }
         let data = pixel(i);
-        if previous != data.excluded {
-            levels.clear();
-        }
-        previous = data.excluded;
-        pixels.push(fit_cached(&data, config, &mut levels));
+        pixels.push(fit_cached(&data, config, &mut levels, &mut previous));
     }
     Ok(TransmissionMap {
         rows: cube.rows,
