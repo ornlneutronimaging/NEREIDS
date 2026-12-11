@@ -392,16 +392,24 @@ impl ResonanceData {
 }
 
 impl ResonanceRange {
-    /// Reports whether the resonance evaluator supports this range.
+    /// Reports whether the resonance evaluator supports this range at the lab energy in eV.
     ///
-    /// A Breit-Wigner range with LRX=1 requires a competitive channel. The evaluator skips its resonance contribution.
-    pub fn is_evaluable(&self) -> bool {
+    /// A Breit-Wigner range is supported while all its competitive channels are closed.
+    pub fn is_evaluable(&self, energy_ev: f64) -> bool {
         match self.formalism {
             ResonanceFormalism::Unresolved => self.urr.is_some(),
             ResonanceFormalism::RMatrixLimited => self.resolved && self.rml.is_some(),
             ResonanceFormalism::ReichMoore => self.resolved,
             ResonanceFormalism::SLBW | ResonanceFormalism::MLBW => {
-                self.resolved && self.l_groups.iter().all(|group| group.lrx == 0)
+                self.resolved
+                    && self.l_groups.iter().all(|group| match group.lrx {
+                        0 => true,
+                        // ENDF-102 §D.3.1.A, Eqs. (D.123–124): Γx = 0 below E* = −QX (AWRI + 1) / AWRI.
+                        1 => {
+                            group.awr > 0.0 && energy_ev < -group.qx * (group.awr + 1.0) / group.awr
+                        }
+                        _ => false,
+                    })
             }
         }
     }

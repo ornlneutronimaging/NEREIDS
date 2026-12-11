@@ -133,9 +133,17 @@ source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i 
 kind = "closed-form"
 source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
 
-["nereids-physics::competitive_range::competitive_width_range_is_skipped"]
+["nereids-physics::competitive_range::closed_competitive_channel_preserves_the_isolated_peak"]
 kind = "closed-form"
-source = "The sum over zero supported ranges is zero. ENDF-102 Appendix D.3.1 defines the LRX=1 competitive width."
+source = "ENDF-102 D.2, D.4 and D.124 at E=Er=4 eV, spin weight 1 and zero phase shift: 4 pi Gn/(k² G). CODATA 2018 gives k=0.00035148923025358825 fm⁻¹ for AWRI=4."
+
+["nereids-physics::competitive_range::first_open_competitive_group_is_reported_at_threshold"]
+kind = "published"
+source = "ENDF-102 Appendix D.3.1.A, Eqs. D.123–124. For QX=-8 eV and AWRI=4 the lab threshold is exactly 10 eV. The evaluator omits open competitive channels."
+
+["nereids-physics::competitive_range::mixed_ranges_recover_the_u238_peak"]
+kind = "closed-form"
+source = "ENDF-102 D.2 and D.4 at Er=6.674 eV, g=1: 4 pi/k² [sin²(ka) + Gn/G cos(2ka)] = 23994.27212570158 barns for AWR=236.006, a=9.4285 fm, Gn=0.001493 and Gg=0.023 eV."
 
 ["nereids-endf::parser::records::tests::endf_number_fields"]
 kind = "published"

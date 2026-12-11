@@ -41,7 +41,7 @@ application, and Python bindings.
 | `nereids-python` | PyO3 Python bindings (not published to crates.io) |
 | `nereids-gui` | egui desktop application (not published to crates.io) |
 
-The parser retains File 3 cross sections by reaction MT. The resonance evaluator skips a Breit-Wigner range when LRX=1 declares a competitive width. A zero resonance contribution in that interval can indicate an unsupported range.
+The parser retains File 3 cross sections by reaction MT. For a Breit-Wigner range with LRX=1, the evaluator includes the resonances below the lowest competitive threshold. At and above that threshold it omits the range. A nonzero `CrossSections::skipped_ranges` marks a partial result at that energy.
 
 ## Data Flow
 

@@ -299,9 +299,9 @@ fn precompute_jgroups_3ch(
 }
 
 /// Cross-section results at a single energy point.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct CrossSections {
-    /// Total cross-section (barns).
+    /// Total cross-section in barns from the evaluated ranges.
     pub total: f64,
     /// Elastic scattering cross-section (barns).
     pub elastic: f64,
@@ -309,6 +309,32 @@ pub struct CrossSections {
     pub capture: f64,
     /// Fission cross-section (barns).
     pub fission: f64,
+    /// Number of matching ranges omitted from these cross sections at this energy.
+    pub skipped_ranges: usize,
+}
+
+impl CrossSections {
+    fn add_range(&mut self, plan: &PrecomputedRangeData<'_>, energy_ev: f64, awr: f64) {
+        if !plan.range.is_evaluable(energy_ev) {
+            self.skipped_ranges += 1;
+            return;
+        }
+        let (total, elastic, capture, fission) = evaluate_precomputed_range(plan, energy_ev, awr);
+        self.total += total;
+        self.elastic += elastic;
+        self.capture += capture;
+        self.fission += fission;
+    }
+}
+
+fn next_owns_boundary(data: &ResonanceData, range_idx: usize) -> bool {
+    data.ranges.get(range_idx + 1).is_some_and(|next| {
+        next.energy_low == data.ranges[range_idx].energy_high
+            && match next.formalism {
+                ResonanceFormalism::SLBW | ResonanceFormalism::MLBW => next.resolved,
+                _ => next.is_evaluable(next.energy_low),
+            }
+    })
 }
 
 /// Compute cross-sections at a single energy.
@@ -363,22 +389,10 @@ pub fn cross_sections_at_energy(data: &ResonanceData, energy_ev: f64) -> CrossSe
 
     let awr = data.awr;
 
-    let mut total = 0.0;
-    let mut elastic = 0.0;
-    let mut capture = 0.0;
-    let mut fission = 0.0;
+    let mut xs = CrossSections::default();
 
     for (range_idx, range) in data.ranges.iter().enumerate() {
-        // Cheap interval check FIRST — precompute is O(n_resonances) per range,
-        // so building a plan for a range that doesn't cover `energy_ev` wastes
-        // meaningful work on multi-range isotopes or energies outside the
-        // resolved band.  The `next_starts_here` logic here must match
-        // `precompute_range_data` exactly (same half-open convention).
-        let next_starts_here = data
-            .ranges
-            .get(range_idx + 1)
-            .is_some_and(|next| next.energy_low == range.energy_high && next.is_evaluable());
-        let in_range = if next_starts_here {
+        let in_range = if next_owns_boundary(data, range_idx) {
             energy_ev >= range.energy_low && energy_ev < range.energy_high
         } else {
             energy_ev >= range.energy_low && energy_ev <= range.energy_high
@@ -388,19 +402,10 @@ pub fn cross_sections_at_energy(data: &ResonanceData, energy_ev: f64) -> CrossSe
         }
 
         let plan = precompute_range_data(range, range_idx, data, awr);
-        let (t, e, c, f) = evaluate_precomputed_range(&plan, energy_ev, awr);
-        total += t;
-        elastic += e;
-        capture += c;
-        fission += f;
+        xs.add_range(&plan, energy_ev, awr);
     }
 
-    CrossSections {
-        total,
-        elastic,
-        capture,
-        fission,
-    }
+    xs
 }
 
 /// Compute cross-sections over a grid of energies.
@@ -459,34 +464,21 @@ pub fn cross_sections_on_grid(data: &ResonanceData, energies: &[f64]) -> Vec<Cro
     energies
         .iter()
         .map(|&energy_ev| {
-            let mut total = 0.0;
-            let mut elastic = 0.0;
-            let mut capture = 0.0;
-            let mut fission = 0.0;
+            let mut xs = CrossSections::default();
 
             for pc in &precomputed {
                 let in_range = if pc.half_open_upper {
-                    energy_ev >= pc.energy_low && energy_ev < pc.energy_high
+                    energy_ev >= pc.range.energy_low && energy_ev < pc.range.energy_high
                 } else {
-                    energy_ev >= pc.energy_low && energy_ev <= pc.energy_high
+                    energy_ev >= pc.range.energy_low && energy_ev <= pc.range.energy_high
                 };
                 if !in_range {
                     continue;
                 }
 
-                let (t, e, c, f) = evaluate_precomputed_range(pc, energy_ev, awr);
-                total += t;
-                elastic += e;
-                capture += c;
-                fission += f;
+                xs.add_range(pc, energy_ev, awr);
             }
-
-            CrossSections {
-                total,
-                elastic,
-                capture,
-                fission,
-            }
+            xs
         })
         .collect()
 }
@@ -549,8 +541,7 @@ struct PrecomputedSlbwLGroupData {
 /// Wraps the formalism-specific precomputed L-group data plus the
 /// energy interval metadata needed for range dispatch.
 struct PrecomputedRangeData<'a> {
-    energy_low: f64,
-    energy_high: f64,
+    range: &'a ResonanceRange,
     half_open_upper: bool,
     kind: PrecomputedRangeKind<'a>,
 }
@@ -608,20 +599,13 @@ fn precompute_range_data<'a>(
     data: &'a ResonanceData,
     awr: f64,
 ) -> PrecomputedRangeData<'a> {
-    // Half-open upper bound logic (same as cross_sections_at_energy).
-    let next_starts_here = data
-        .ranges
-        .get(range_idx + 1)
-        .is_some_and(|next| next.energy_low == range.energy_high && next.is_evaluable());
-
     let make = |kind| PrecomputedRangeData {
-        energy_low: range.energy_low,
-        energy_high: range.energy_high,
-        half_open_upper: next_starts_here,
+        range,
+        half_open_upper: next_owns_boundary(data, range_idx),
         kind,
     };
 
-    if !range.is_evaluable() {
+    if !range.is_evaluable(range.energy_low) {
         return make(PrecomputedRangeKind::Skip);
     }
 
