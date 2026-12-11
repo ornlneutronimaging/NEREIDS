@@ -1240,3 +1240,15 @@ source = "At nominal path 20 m and time zero 2 microseconds, the 4 to 16 eV fit 
 ["tests/test_transmission.py::test_mcp_reference_calibration"]
 kind = "other-implementation"
 source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), and closed-form single-level Breit-Wigner transmission at 10 m and zero time offset."
+
+["nereids-transmission::lm::tests::exact_exponential_amplitudes"]
+kind = "closed-form"
+source = "y(x) = 2 (1/2)^x + 3 (4/5)^x for x = 0 through 7, including an upper bound of 3 on the second amplitude."
+
+["nereids-transmission::lm::tests::exact_straight_line"]
+kind = "closed-form"
+source = "y = 4 + 2x at x = -1, 0, 1 has exactly zero residual."
+
+["nereids-transmission::fit::tests::exact_two_group_densities"]
+kind = "closed-form"
+source = "Beer–Lambert product exp(-2500 n1) exp(-1000 E n2) at n1 = 0.00012 and n2 = 0.00003 atoms/barn."

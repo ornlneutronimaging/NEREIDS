@@ -356,7 +356,13 @@ fn solve(
         };
         let dof = included - free.len();
         let variance = if dof == 0 { 1.0 } else { cost / dof as f64 };
-        let tolerance = 1e-8 * variance;
+        let roundoff: f64 = residual_roundoff
+            .iter()
+            .zip(&residuals)
+            .map(|(e, r)| e * (2.0 * r.abs() + e))
+            .sum();
+        // The χ² tolerance is the larger of the residual-variance criterion and data round-off.
+        let tolerance = (1e-8 * variance).max(roundoff);
         // For scaled step s, the linear term 2 sᵀg has uncertainty at most 2 Σ |sⱼ| δgⱼ.
         let predicted_roundoff = |trial: &[f64]| {
             2.0 * free
@@ -368,17 +374,11 @@ fn solve(
         };
         let undamped = step(0.0);
         let singular = matches!(undamped, Err(LmError::SingularNormalMatrix));
-        // A predicted χ² reduction ≤ 10⁻⁸ s² bounds linearized corrections to 10⁻⁴ residual-scaled standard errors.
         if let Ok((parameters_gn, predicted)) = undamped
             && predicted.abs() <= tolerance
             && (predicted >= 0.0 || -predicted <= predicted_roundoff(&parameters_gn))
             && let Ok(trial) = evaluate((parameters_gn, predicted))
         {
-            let roundoff: f64 = residual_roundoff
-                .iter()
-                .zip(&residuals)
-                .map(|(e, r)| e * (2.0 * r.abs() + e))
-                .sum();
             if (-(tolerance + roundoff)..=roundoff).contains(&trial.reduction) {
                 free.retain(|&j| active_bounds[j] == ActiveBound::Free);
                 let covariance = linear.covariance(&free)?;
