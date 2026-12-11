@@ -2869,6 +2869,11 @@ dependencies = [
 [[package]]
 name = "nereids-transmission"
 version = "0.3.0"
+dependencies = [
+ "nereids-core",
+ "nereids-endf",
+ "nereids-physics",
+]
 
 [[package]]
 name = "new_debug_unreachable"

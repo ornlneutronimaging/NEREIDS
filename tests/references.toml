@@ -974,3 +974,36 @@ source = "A clamped cubic over d distinct breakpoints needs d+2 finite coefficie
 ["nereids-counts::beam_spline::tests::nonfinite_log_flux"]
 kind = "closed-form"
 source = "IEEE 754 binary64 overflow in the computed basis-weighted sum makes log intensity non-finite."
+
+["nereids-transmission::model::tests::beer_lambert_group_and_baseline"]
+kind = "closed-form"
+source = "Beer-Lambert T=N exp(-n(0.25*2+0.75*6))+B, dT/dn=-5N exp(-5n); N=c0+c1 ln(E/8)+c2 ln(E/8)^2 and B=A+B1/sqrt(E)+C sqrt(E)+D exp(-F/sqrt(E))."
+
+["nereids-transmission::model::tests::gaussian_line_quadrature"]
+kind = "closed-form"
+source = "Convolution of A exp(-((E-c)/w)^2) with a unit-mass Gaussian of width W gives width hypot(w,W) and amplitude A*w/hypot(w,W); sampled linear segments allow absolute error 5e-5."
+
+["nereids-transmission::model::tests::fitted_flight_times_and_width"]
+kind = "closed-form"
+source = "Two Gaussian transmission dips under Gaussian convolution with w_total^2=w_line^2+w_kernel^2, CODATA kinetic energy, and deterministic sinusoidal observation residuals."
+
+["nereids-transmission::model::tests::derivative_consistency"]
+kind = "other-implementation"
+source = "Consistency only: symmetric prediction differences independently assembled in the test, against each observation-major Jacobian column."
+validation = "consistency"
+
+["nereids-transmission::model::sammy::tr007"]
+kind = "other-implementation"
+source = "SAMMY SAMTRY TR007, tests/data/samtry/tr007_fe56_transmission_doppler_resolution/answers/raa.plt Th_initial at seven evenly spaced rank octiles. Apparent total cross section gives T=exp(-n*Th_initial); retain the 4% mean relative apparent-cross-section envelope for finite energy sampling and broadening."
+
+["nereids-transmission::model::sammy::tr022"]
+kind = "other-implementation"
+source = "SAMMY SAMTRY TR022, tests/data/samtry/tr022_fe56_transmission_exp_tail/answers/raa.plt Th_initial at seven evenly spaced rank octiles. Apparent total cross section gives T=exp(-n*Th_initial); retain the 2% mean relative apparent-cross-section envelope for finite energy sampling and broadening."
+
+["nereids-transmission::model::sammy::tr047"]
+kind = "other-implementation"
+source = "SAMMY SAMTRY TR047, tests/data/samtry/tr047_fe56_transmission_cooled/answers/raa.plt Th_initial at seven evenly spaced rank octiles. Apparent total cross section gives T=exp(-n*Th_initial); retain the 3% mean relative apparent-cross-section envelope for finite energy sampling and broadening."
+
+["nereids-transmission::model::tests::rebound_kernel_delay"]
+kind = "closed-form"
+source = "A normalized triangular kernel of mean delay 1 us maps T(t)=0.6+0.01(t-100) to T(t-1); subtract the detector origin of 1 us separately at the fitted path of 30 m."

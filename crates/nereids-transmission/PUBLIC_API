@@ -114,3 +114,172 @@ fn free_standard_deviations(fit: &LmFit) -> Vec<f64> {
     fit.covariance.iter().enumerate().map(|(j, row)| row[j].sqrt()).collect()
 }
 ```
+
+## model
+
+```rust
+use nereids_transmission::model::Parameter;
+assert!(matches!(Parameter::density(0.02), Parameter::Free { lower: 0.0, .. }));
+```
+
+## Parameter
+
+```rust
+use nereids_transmission::Parameter;
+let density = Parameter::Free { start: 0.0, lower: -0.01, upper: 0.2 };
+```
+
+## density
+
+```rust
+use nereids_transmission::Parameter;
+assert!(matches!(Parameter::density(0.1), Parameter::Free { start: 0.1, lower: 0.0, .. }));
+```
+
+## Normalization
+
+```rust
+use nereids_transmission::{Normalization, Parameter::Fixed};
+let flat = Normalization { reference_ev: 10.0, coefficients: [Fixed(1.0), Fixed(0.0), Fixed(0.0)] };
+```
+
+## Layout
+
+```rust
+use nereids_transmission::{Instrument, Layout, Normalization, Parameter::{self,Fixed}};
+let layout = Layout {
+    densities: vec![Parameter::density(0.1)], temperature_k: Fixed(293.0),
+    normalization: Normalization { reference_ev: 10.0, coefficients: [Fixed(1.0), Fixed(0.0), Fixed(0.0)] },
+    background: [Fixed(0.0); 5], time_zero_us: Fixed(0.0), path_m: Fixed(25.0),
+    instrument: Instrument::Gaussian([Fixed(0.2), Fixed(0.0), Fixed(0.0)]),
+};
+assert_eq!(layout.free_parameters().len(), 1);
+```
+
+## Instrument
+
+```rust
+use nereids_transmission::{Instrument, Parameter::Fixed};
+let timing = Instrument::Gaussian([Fixed(0.25), Fixed(0.0), Fixed(0.0)]);
+```
+
+## Role
+
+```rust
+use nereids_transmission::Role;
+assert_ne!(Role::Density(0), Role::Density(1));
+```
+
+## free_parameters
+
+```rust
+use nereids_transmission::Layout;
+fn bounds(layout: &Layout) -> Vec<(f64,f64)> {
+    layout.free_parameters().into_iter().map(|(_, _, bounds)| bounds).collect()
+}
+```
+
+## TransmissionModel
+
+```rust
+use nereids_transmission::{Model, TransmissionModel};
+fn as_model<'a>(model: &'a TransmissionModel<'_>) -> &'a dyn Model { model }
+```
+
+## new
+
+```rust
+use nereids_transmission::{Layout, ModelError, TransmissionModel};
+fn empty_detector(layout: Layout) {
+    assert!(matches!(TransmissionModel::new(&[], &[], layout), Err(ModelError::InvalidTimes)));
+}
+```
+
+## predict
+
+```rust
+use nereids_transmission::{ModelError, TransmissionModel};
+fn fixed_spectrum(model: &TransmissionModel<'_>) -> Result<Vec<f64>, ModelError> {
+    model.predict(&[])
+}
+```
+
+## jacobian
+
+```rust
+use nereids_transmission::{ModelError, TransmissionModel};
+fn columns(model: &TransmissionModel<'_>, parameters: &[f64]) -> Result<Vec<f64>, ModelError> {
+    model.jacobian(parameters)
+}
+```
+
+## ModelError
+
+```rust
+use nereids_transmission::{ModelError, Role};
+let error = ModelError::OutsideBounds(Role::FlightPath);
+assert!(matches!(error, ModelError::OutsideBounds(Role::FlightPath)));
+```
+
+## densities
+
+```rust
+use nereids_transmission::{Layout, Parameter};
+fn setting(config: &Layout) -> &Vec<Parameter> { &config.densities }
+```
+
+## temperature_k
+
+```rust
+use nereids_transmission::{Layout, Parameter};
+fn setting(config: &Layout) -> &Parameter { &config.temperature_k }
+```
+
+## normalization
+
+```rust
+use nereids_transmission::{Layout, Parameter, Normalization};
+fn setting(config: &Layout) -> &Normalization { &config.normalization }
+```
+
+## background
+
+```rust
+use nereids_transmission::{Layout, Parameter};
+fn setting(config: &Layout) -> &[Parameter;5] { &config.background }
+```
+
+## time_zero_us
+
+```rust
+use nereids_transmission::{Layout, Parameter};
+fn setting(config: &Layout) -> &Parameter { &config.time_zero_us }
+```
+
+## path_m
+
+```rust
+use nereids_transmission::{Layout, Parameter};
+fn setting(config: &Layout) -> &Parameter { &config.path_m }
+```
+
+## instrument
+
+```rust
+use nereids_transmission::{Layout, Parameter, Instrument};
+fn setting(config: &Layout) -> &Instrument { &config.instrument }
+```
+
+## reference_ev
+
+```rust
+use nereids_transmission::{Normalization, Parameter};
+fn setting(config: &Normalization) -> &f64 { &config.reference_ev }
+```
+
+## coefficients
+
+```rust
+use nereids_transmission::{Normalization, Parameter};
+fn setting(config: &Normalization) -> &[Parameter;3] { &config.coefficients }
+```

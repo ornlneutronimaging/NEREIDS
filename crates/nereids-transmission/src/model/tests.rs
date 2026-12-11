@@ -1,0 +1,288 @@
+use super::*;
+use Parameter::{Fixed, Free};
+use nereids_core::types::Isotope;
+use nereids_endf::resonance::{ResonanceData, Tab1};
+
+fn material(points: Vec<(f64, f64)>) -> ResonanceData {
+    let n = points.len();
+    ResonanceData {
+        isotope: Isotope::new(26, 56).unwrap(),
+        za: 26056,
+        awr: 55.419792158976,
+        ranges: Vec::new(),
+        smooth: [(
+            1,
+            Tab1 {
+                boundaries: vec![n],
+                interp_codes: vec![2],
+                points,
+            },
+        )]
+        .into_iter()
+        .collect(),
+    }
+}
+
+fn layout() -> Layout {
+    Layout {
+        densities: vec![Parameter::density(1.0)],
+        temperature_k: Fixed(0.0),
+        normalization: Normalization {
+            reference_ev: 8.0,
+            coefficients: [Fixed(1.0), Fixed(0.0), Fixed(0.0)],
+        },
+        background: [Fixed(0.0); 5],
+        time_zero_us: Fixed(0.),
+        path_m: Fixed(25.),
+        instrument: Instrument::Gaussian([Fixed(0.0); 3]),
+    }
+}
+
+fn times(e: &[f64]) -> Vec<f64> {
+    e.iter()
+        .map(|&e| EnergyScale::nominal(25.).tof_us(e))
+        .collect()
+}
+
+#[test]
+fn beer_lambert_group_and_baseline() {
+    let make = |s| material(vec![(0.1, s), (100., s)]);
+    let a = make(2.);
+    let b = make(6.);
+    let avg = make(5.);
+    let mut config = layout();
+    config.normalization.coefficients = [Fixed(1.1), Fixed(0.1), Fixed(0.02)];
+    config.background = [
+        Fixed(0.03),
+        Fixed(0.04),
+        Fixed(-0.005),
+        Fixed(0.01),
+        Fixed(0.3),
+    ];
+    config.densities = vec![Free {
+        start: 0.0,
+        lower: -0.1,
+        upper: 1.0,
+    }];
+    let e = [10., 8., 6.];
+    let t = times(&e);
+    let group =
+        TransmissionModel::new(&t, &[vec![(&a, 0.25), (&b, 0.75)]], config.clone()).unwrap();
+    let single = TransmissionModel::new(&t, &[vec![(&avg, 1.0)]], config).unwrap();
+    for density in [-0.02, 0.2] {
+        let y = group.predict(&[density]).unwrap();
+        let other = single.predict(&[density]).unwrap();
+        let jac = group.jacobian(&[density]).unwrap();
+        for (i, &energy) in e.iter().enumerate() {
+            let z = (energy / 8.).ln();
+            let norm = 1.1 + 0.1 * z + 0.02 * z * z;
+            let bg = 0.03 + 0.04 / energy.sqrt() - 0.005 * energy.sqrt()
+                + 0.01 * (-0.3 / energy.sqrt()).exp();
+            let direct = norm * (-5.0 * density).exp();
+            assert!((y[i] - other[i]).abs() < 1e-14);
+            assert!((y[i] - direct - bg).abs() < 1e-14);
+            assert!((jac[i] + 5.0 * direct).abs() < 1e-14);
+        }
+    }
+}
+
+fn dip(energy: f64, center: f64, width: f64, depth: f64) -> f64 {
+    depth * (-((energy - center) / width).powi(2)).exp()
+}
+
+#[test]
+fn gaussian_line_quadrature() {
+    let center = 10.;
+    let timing = 0.02;
+    let width = 2. * center * timing / EnergyScale::nominal(25.).tof_us(center);
+    let energy: Vec<_> = (-160..=160)
+        .map(|i| center + width * f64::from(i) / 40.)
+        .collect();
+    let m = material(
+        (-400..=400)
+            .map(|i| {
+                let e = center + width * f64::from(i) / 40.;
+                (e, -(-dip(e, center, width, 0.5)).ln_1p())
+            })
+            .collect(),
+    );
+    let mut l = layout();
+    l.instrument = Instrument::Gaussian([Fixed(timing), Fixed(0.), Fixed(0.)]);
+    let model = TransmissionModel::new(&times(&energy), &[vec![(&m, 1.)]], l).unwrap();
+    let y = model.predict(&[1.]).unwrap();
+    for (i, &e) in energy.iter().enumerate() {
+        let kernel = 2. * e * timing / EnergyScale::nominal(25.).tof_us(e);
+        let combined = width.hypot(kernel);
+        let expected = 1. - dip(e, center, combined, 0.5 * width / combined);
+        assert!((y[i] - expected).abs() < 5e-5);
+    }
+}
+
+#[test]
+fn derivative_consistency() {
+    let m = material(vec![(0.01, 1.0), (100.0, 25.0)]);
+    let signed = |v| Free {
+        start: v,
+        lower: -100.,
+        upper: 100.,
+    };
+    let positive = |v| Free {
+        start: v,
+        lower: 0.,
+        upper: 1000.,
+    };
+    let mut l = layout();
+    l.temperature_k = positive(300.);
+    l.normalization.coefficients = [signed(1.), signed(0.1), signed(0.01)];
+    l.background = [
+        signed(0.01),
+        signed(0.02),
+        signed(0.03),
+        signed(0.04),
+        signed(0.5),
+    ];
+    l.time_zero_us = signed(1.);
+    l.path_m = positive(25.);
+    l.instrument = Instrument::Gaussian([positive(0.5), positive(0.001), positive(0.05)]);
+    let p: Vec<_> = l.free_parameters().iter().map(|e| e.1).collect();
+    let t = times(&[9., 8., 7., 6.]);
+    let model = TransmissionModel::new(&t, &[vec![(&m, 1.)]], l).unwrap();
+    let jac = model.jacobian(&p).unwrap();
+    for (j, &v) in p.iter().enumerate() {
+        let h = 2e-5 * v.abs().max(1e-2);
+        let mut q = p.clone();
+        q[j] += h;
+        let hi = model.predict(&q).unwrap();
+        q[j] -= 2. * h;
+        let lo = model.predict(&q).unwrap();
+        for i in 0..t.len() {
+            let expected = (hi[i] - lo[i]) / (2. * h);
+            let d = jac[i * p.len() + j];
+            assert!(
+                (expected - d).abs() < 5e-7 * (1. + expected.abs()),
+                "column {j}: {d} vs {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fitted_flight_times_and_width() {
+    let scale = EnergyScale {
+        flight_path_m: 25.05,
+        t0_us: 0.7,
+    };
+    let timing = 1.7;
+    let peaks = [(6.4, 0.06, 0.6), (10.3, 0.08, 0.55)];
+    let m = material(
+        (0..=5700)
+            .map(|i| {
+                let e = 5.8 + f64::from(i) * 0.001;
+                let deficit: f64 = peaks.iter().map(|&(c, w, a)| dip(e, c, w, a)).sum();
+                (e, -(-deficit).ln_1p())
+            })
+            .collect(),
+    );
+    let energy: Vec<_> = (0..=340).map(|i| 6. + 0.014 * f64::from(i)).collect();
+    let t = times(&energy);
+    let y: Vec<_> = t
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| {
+            let e = scale.energy_ev(t);
+            let kernel = 2. * e * timing / (t - scale.t0_us);
+            let deficit: f64 = peaks
+                .iter()
+                .map(|&(c, w, a)| {
+                    let combined = f64::hypot(w, kernel);
+                    dip(e, c, combined, a * w / combined)
+                })
+                .sum();
+            Some(1. - deficit + 1e-4 * (1.2 * i as f64).sin())
+        })
+        .collect();
+    let mut l = layout();
+    l.densities = vec![Fixed(1.)];
+    l.time_zero_us = Free {
+        start: 0.5,
+        lower: -10.,
+        upper: 10.,
+    };
+    l.path_m = Free {
+        start: 25.04,
+        lower: 24.,
+        upper: 26.,
+    };
+    l.instrument = Instrument::Gaussian([
+        Free {
+            start: 1.5,
+            lower: 0.1,
+            upper: 3.,
+        },
+        Fixed(0.),
+        Fixed(0.),
+    ]);
+    let model = TransmissionModel::new(&t, &[vec![(&m, 1.)]], l).unwrap();
+    assert!(matches!(
+        model.predict(&[0.5, 26.1, 1.5]),
+        Err(ModelError::OutsideBounds(Role::FlightPath))
+    ));
+    let fit = crate::least_squares(
+        &model,
+        &y,
+        &vec![1e-4; t.len()],
+        &[0.5, 25.04, 1.5],
+        &[(-10., 10.), (24., 26.), (0.1, 3.)],
+    )
+    .unwrap();
+    eprintln!(
+        "time fit {:?} chi-square {} iterations {}",
+        fit.state.parameters, fit.state.chi_square, fit.state.iterations
+    );
+    for ((actual, expected), budget) in fit
+        .state
+        .parameters
+        .iter()
+        .zip([scale.t0_us, scale.flight_path_m, timing])
+        .zip([0.1, 0.005, 0.15])
+    {
+        assert!((actual - expected).abs() < budget);
+    }
+}
+
+#[test]
+fn rebound_kernel_delay() {
+    use nereids_physics::resolution::TabulatedResolution;
+    use std::sync::Arc;
+    let path = 30.0;
+    let scale = EnergyScale::nominal(path);
+    let times: Vec<_> = (0..=40).map(|i| 100.0 + f64::from(i) * 0.1).collect();
+    let points = (-501..=1001)
+        .rev()
+        .map(|i| {
+            let t = 100. + 0.01 * f64::from(i);
+            (scale.energy_ev(t), -(0.6 + 0.01 * (t - 100.)).ln())
+        })
+        .collect();
+    let m = material(points);
+    let mut l = layout();
+    l.path_m = Free {
+        start: 25.,
+        lower: 20.,
+        upper: 40.,
+    };
+    l.time_zero_us = Fixed(1.);
+    l.densities = vec![Fixed(1.)];
+    l.instrument = Instrument::Tabulated {
+        base: Arc::new(
+            TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap(),
+        ),
+        reference_ev: 8.,
+        width: [Fixed(1.), Fixed(0.)],
+    };
+    let model = TransmissionModel::new(&times, &[vec![(&m, 1.)]], l).unwrap();
+    for (t, value) in times.iter().zip(model.predict(&[path]).unwrap()) {
+        let expected = 0.6 + 0.01 * (t - 1. - 1. - 100.);
+        assert!((value - expected).abs() < 1e-5, "{value} vs {expected}");
+    }
+}
