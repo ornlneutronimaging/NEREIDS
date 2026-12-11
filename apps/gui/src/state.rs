@@ -155,7 +155,6 @@ pub(crate) struct AppState {
     pub(crate) event_height: usize,
     pub(crate) event_width: usize,
 
-    pub(crate) analysis_mode: AnalysisMode,
     pub(crate) fit_input: FitInput,
     pub(crate) normalize_spectrum_source: SpectrumDataSource,
     pub(crate) normalize_spectrum_axis: SpectrumAxis,
@@ -650,7 +649,6 @@ impl Default for AppState {
             event_height: 512,
             event_width: 512,
 
-            analysis_mode: AnalysisMode::FullSpatialMap,
             fit_input: FitInput::default(),
             normalize_spectrum_source: SpectrumDataSource::FullImage,
             normalize_spectrum_axis: SpectrumAxis::EnergyEv,

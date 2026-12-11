@@ -16,7 +16,7 @@ use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 
 use crate::state::{
-    AnalysisMode, AppState, DataType, EndfStatus, FitFeedback, FitInput, FittingType,
+    AppState, DataType, EndfStatus, FitFeedback, FitInput, FittingType,
     GroupMemberState, GuidedStep, InputMode, IsotopeEntry, IsotopeGroupEntry, ProvenanceEvent,
     ProvenanceEventKind, ResolutionMode, RoiSelection, SaveDataMode, UiMode,
 };

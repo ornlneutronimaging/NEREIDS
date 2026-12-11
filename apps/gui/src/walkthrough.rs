@@ -183,6 +183,8 @@ fn measured_tiff_axis_and_normalization() {
     press(&mut gui, "Normalize");
     let state = &gui.state().state;
     let norm = state.normalized.as_ref().unwrap();
+    assert!(gui.query_by_label("Spatial Binning").is_none());
+    assert!(gui.query_by_label("ROI → Single Spectrum").is_none());
     let energy = |t: f64| 0.5 * 1.67492749804e-27 * (25e6 / t).powi(2) / 1.602176634e-19;
     for (i, &actual) in state.energies.as_ref().unwrap().iter().enumerate() {
         let expected = (energy(fixture::edge(i)) * energy(fixture::edge(i + 1))).sqrt();

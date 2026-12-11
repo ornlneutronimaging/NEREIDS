@@ -1,7 +1,7 @@
-//! Step 3: Normalize — transmission computation, preview, and analysis mode selection.
+//! Step 3: Normalize — transmission computation and preview.
 
 use crate::state::{
-    AnalysisMode, AppState, EndfStatus, InputMode, ProvenanceEventKind, SpectrumAxis,
+    AppState, EndfStatus, InputMode, ProvenanceEventKind, SpectrumAxis,
     SpectrumDataSource,
 };
 use crate::widgets::design::{self, NavAction};
@@ -15,7 +15,7 @@ use std::sync::Arc;
 pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
     let subtitle = match state.input_mode {
         InputMode::TiffPair => "Normalize raw data and preview transmission",
-        _ => "Preview transmission and select analysis mode",
+        _ => "Preview transmission",
     };
     design::content_header(ui, "Normalize", subtitle);
 
@@ -24,8 +24,6 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
     normalization_controls_card(ui, state);
 
     if has_data {
-        analysis_mode_card(ui, state);
-
         if let (Some(norm), Some(energies)) = (&state.normalized, &state.energies) {
             let shape = norm.transmission.shape();
             let bins = format!("{}", shape[0]);
@@ -345,54 +343,6 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 design::draw_resonance_dips(plot_ui, &all_rd, &x_values);
             }
         });
-}
-
-fn analysis_mode_card(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card_with_header(ui, "Analysis Mode", None, |ui| {
-        ui.horizontal(|ui| {
-            let is_spatial = state.analysis_mode == AnalysisMode::FullSpatialMap;
-            if ui.radio(is_spatial, "Full Spatial Map").clicked() {
-                state.analysis_mode = AnalysisMode::FullSpatialMap;
-            }
-            ui.label(
-                egui::RichText::new("Fit every pixel independently.")
-                    .small()
-                    .weak(),
-            );
-
-            ui.add_space(16.0);
-
-            let is_roi = state.analysis_mode == AnalysisMode::RoiSingleSpectrum;
-            if ui.radio(is_roi, "ROI \u{2192} Single Spectrum").clicked() {
-                state.analysis_mode = AnalysisMode::RoiSingleSpectrum;
-            }
-            ui.label(egui::RichText::new("Average ROI, fit once.").small().weak());
-
-            ui.add_space(16.0);
-
-            let is_binning = matches!(state.analysis_mode, AnalysisMode::SpatialBinning(_));
-            if ui.radio(is_binning, "Spatial Binning").clicked() && !is_binning {
-                state.analysis_mode = AnalysisMode::SpatialBinning(2);
-            }
-            if is_binning {
-                let mut bin_size = match state.analysis_mode {
-                    AnalysisMode::SpatialBinning(n) => n,
-                    _ => 2,
-                };
-                egui::ComboBox::from_id_salt("bin_size")
-                    .selected_text(format!("{}x{}", bin_size, bin_size))
-                    .width(50.0)
-                    .show_ui(ui, |ui| {
-                        for &n in &[2u8, 4, 8] {
-                            ui.selectable_value(&mut bin_size, n, format!("{}x{}", n, n));
-                        }
-                    });
-                state.analysis_mode = AnalysisMode::SpatialBinning(bin_size);
-            } else {
-                ui.label(egui::RichText::new("Bin NxN, fit map.").small().weak());
-            }
-        });
-    });
 }
 
 /// Standard normalization: sample + open beam → transmission.
