@@ -258,6 +258,7 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     });
     state.status_message = summary;
     state.map_cursor = None;
+    state.pixel_changed = false;
     state.pixel_fit_result = Some(result);
     state.guided_step = crate::state::GuidedStep::Results;
     state.results_tab = 0;
@@ -268,6 +269,7 @@ fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
     let (fitting, progress) = crate::state::FittingProgress::new(live);
     let cancel = Arc::clone(&fitting.cancel);
     let (tx, rx) = mpsc::channel();
+    state.pending_changed = false;
     state.pending_spatial = Some(rx);
     state.is_fitting = true;
     state.fitting_rois = state.rois.clone();

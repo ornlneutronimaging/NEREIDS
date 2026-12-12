@@ -228,7 +228,10 @@ pub(crate) enum PeriodicTableTarget {
 #[derive(Clone, Debug)]
 pub(crate) enum ResolutionMode {
     /// Analytical Gaussian: Δt (μs) and ΔL (m).
-    Gaussian { delta_t_us: f64, delta_l_m: f64 },
+    Gaussian {
+        delta_t_us: Option<f64>,
+        delta_l_m: Option<f64>,
+    },
     /// Tabulated from a VENUS/FTS resolution file.
     Tabulated {
         path: PathBuf,
@@ -274,8 +277,8 @@ impl PartialEq for ResolutionMode {
 impl Default for ResolutionMode {
     fn default() -> Self {
         Self::Gaussian {
-            delta_t_us: 0.0,
-            delta_l_m: 0.0,
+            delta_t_us: None,
+            delta_l_m: None,
         }
     }
 }

@@ -69,6 +69,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         run_selected(state);
         return;
     }
+    super::changed_notice(ui, state);
     ui.add_space(8.);
     if ui.available_width() < 1100. {
         ui.horizontal_top(|ui| {
@@ -103,6 +104,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
 
 fn options(ui: &mut egui::Ui, state: &mut AppState) {
     design::card(ui, |ui| {
+        ui.spacing_mut().interact_size.y = 25.;
         ui.horizontal_wrapped(|ui| {
             let previous = state.target;
             design::field(ui, "Fit target", "", "", |ui| {
@@ -135,7 +137,7 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
                 } else {
                     None
                 };
-                state.clear_analyze_downstream();
+                state.settings_changed();
             }
         });
         fit_controls(ui, state);
@@ -288,7 +290,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
             changed |= design::field(ui, "Temperature", "K", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.temperature_k)
-                        .range(0.0..=f64::INFINITY)
+                        .range(defaults::MIN_TEMPERATURE_K..=f64::INFINITY)
                         .speed(0.1)
                         .min_decimals(1),
                 )
@@ -364,7 +366,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
         }
     }
     if changed {
-        state.clear_analyze_downstream();
+        state.settings_changed();
     }
 }
 
@@ -399,6 +401,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         }
         match calibrate_pixel(state) {
             Ok((c, quality)) => {
+                state.before_calibration.get_or_insert(state.geometry);
                 state.geometry.time_zero_us = Some(c.energy_scale.t0_us);
                 state.geometry.flight_path_m = Some(c.energy_scale.flight_path_m);
                 state.calibration = Some(c);
@@ -419,6 +422,9 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(c) = &state.calibration {
         results::calibration_summary(ui, c);
         if ui.button("Clear reference calibration").clicked() {
+            if let Some(geometry) = state.before_calibration.take() {
+                state.geometry = geometry;
+            }
             state.calibration = None;
             state.calibration_report = None;
             super::normalize::beamline_changed(state);
@@ -597,15 +603,16 @@ mod fit_input_tests {
             state.set_counts_charge_ratio_override(Some(1.0));
             assert!(state.pending_spatial.is_some());
             edit(&mut state);
-            assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+            assert!(!cancel.load(std::sync::atomic::Ordering::Relaxed));
             assert!(
                 !state
                     .cancel_token
                     .load(std::sync::atomic::Ordering::Relaxed)
             );
-            assert!(state.pending_spatial.is_none());
-            assert!(!state.is_fitting);
-            assert!(state.fitting_progress.is_none());
+            assert!(state.pending_changed && state.is_fitting);
+            assert!(state.pending_spatial.is_some());
+            state.invalidate_results();
+            assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
             assert!(
                 tx.send(Err(nereids_analysis::AnalysisError::Cancelled))
                     .is_err()

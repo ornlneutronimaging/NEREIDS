@@ -16,7 +16,12 @@ const KINDS: [(InputMode, &str); 4] = [
 ];
 
 pub(crate) fn open_data(state: &mut AppState) {
+    state.kind_override = None;
     state.guided_step = GuidedStep::Load;
+    choose_sample(state);
+}
+
+fn choose_sample(state: &mut AppState) {
     state.file_dialogs.pick_file(
         DialogIntent::OpenData,
         DialogOptions {
@@ -31,6 +36,7 @@ pub(crate) fn open_data(state: &mut AppState) {
 }
 
 fn select_kind(state: &mut AppState, kind: InputMode) {
+    state.cached_session = None;
     state.invalidate_results();
     state.target = super::analyze::Selection::Pixel;
     state.input_mode = kind;
@@ -77,15 +83,24 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase();
-    if name.ends_with(".tiff") || name.ends_with(".tif") || path.is_dir() {
+    let tiff = name.ends_with(".tiff") || name.ends_with(".tif") || path.is_dir();
+    if state
+        .kind_override
+        .is_some_and(|k| matches!(k, InputMode::TiffPair | InputMode::TransmissionTiff) != tiff)
+    {
+        state.status_message =
+            "Choose a file matching the selected input kind or change Input kind.".into();
+        return;
+    }
+    if tiff {
         let transmission = name.contains("transmission") || name.contains("normalized");
         select_kind(
             state,
-            if transmission {
+            state.kind_override.unwrap_or(if transmission {
                 InputMode::TransmissionTiff
             } else {
                 InputMode::TiffPair
-            },
+            }),
         );
         state.spectrum_path = None;
         on_tiff_sample_picked(state, path);
@@ -97,11 +112,11 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
             .is_some_and(|m| m.has_events && !m.has_histogram);
         select_kind(
             state,
-            if events {
+            state.kind_override.unwrap_or(if events {
                 InputMode::Hdf5Event
             } else {
                 InputMode::Hdf5Histogram
-            },
+            }),
         );
     }
     state.guided_step = GuidedStep::Load;
@@ -123,6 +138,7 @@ pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
                 return;
             }
             state.invalidate_fit_results();
+            state.uncertainty_is_estimated = false;
             state.uncertainties = Some(Arc::new(cube));
             state.unweighted = false;
             state.status_message = format!(
@@ -150,6 +166,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                 .response
         });
         if kind != state.input_mode {
+            state.kind_override = Some(kind);
             select_kind(state, kind);
         }
         let tiff = matches!(kind, InputMode::TiffPair | InputMode::TransmissionTiff);
@@ -166,7 +183,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
         });
         ui.horizontal(|ui| {
             if design::field(ui, "Sample", "", "", |ui| ui.button("Choose sample")).clicked() {
-                open_data(state);
+                choose_sample(state);
             }
             if tiff && ui.button("Sample folder").clicked() {
                 state
@@ -177,7 +194,16 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
         });
         if kind != InputMode::TransmissionTiff {
             ui.horizontal(|ui| {
-                if design::field(ui, "Open beam", "", "", |ui| ui.button("Choose open beam"))
+                let selected = state.open_beam_path.is_some()
+                    || state.hdf5_ob_path.is_some()
+                    || state.open_beam_data.is_some();
+                if selected && !tiff {
+                    if design::field(ui, "Open beam", "", "", |ui| ui.button("Clear open beam"))
+                        .clicked()
+                    {
+                        clear_beam(state);
+                    }
+                } else if design::field(ui, "Open beam", "", "", |ui| ui.button("Choose open beam"))
                     .clicked()
                 {
                     if tiff {
@@ -197,6 +223,9 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .file_dialogs
                         .pick_folder(DialogIntent::TiffOpenBeam, Default::default());
                 }
+                if tiff && selected && ui.button("Clear open beam").clicked() {
+                    clear_beam(state);
+                }
                 ui.label(filename(if tiff {
                     &state.open_beam_path
                 } else {
@@ -204,9 +233,18 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                 }));
             });
         }
+        let protected = state.normalized.is_some() || state.has_results();
+        if protected
+            && kind != InputMode::Hdf5Event
+            && (state.sample_path.is_some() || state.hdf5_path.is_some())
+            && ui.button("Reload files").clicked()
+        {
+            tiff::reload(state);
+        }
         if tiff {
             spectrum_section(ui, state);
-            if state.sample_path.is_some()
+            if !protected
+                && state.sample_path.is_some()
                 && state.spectrum_path.is_some()
                 && (kind == InputMode::TransmissionTiff || state.open_beam_path.is_some())
                 && (state.sample_data.is_none()
@@ -234,6 +272,8 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .is_some_and(|(u, s)| u.dim() != s.dim())
                     {
                         ui.label("Supply one uncertainty per observation.");
+                    } else if state.uncertainty_is_estimated {
+                        ui.label("Estimated uncertainties");
                     } else if state.uncertainties.is_some()
                         || state.normalized.is_some() && !state.unweighted
                     {
@@ -247,6 +287,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .changed()
                     {
                         state.uncertainties = None;
+                        state.uncertainty_is_estimated = false;
                         state.invalidate_fit_results();
                     }
                 });
@@ -257,7 +298,8 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             }
         } else {
             show_nexus_metadata(ui, state);
-            if kind == InputMode::Hdf5Histogram
+            if !protected
+                && kind == InputMode::Hdf5Histogram
                 && state
                     .nexus_metadata
                     .as_ref()
@@ -379,12 +421,26 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
             .color(tc.fg2),
         );
     }
-    if state.expert && ui.button("Reload").clicked() {
+    if state.expert
+        && !state.has_results()
+        && state.normalized.is_none()
+        && ui.button("Reload files").clicked()
+    {
         state.sample_data = None;
         state.open_beam_data = None;
         state.load_error = false;
         state.invalidate_results();
     }
+}
+
+fn clear_beam(state: &mut AppState) {
+    state.invalidate_fit_results();
+    state.hdf5_ob_path = None;
+    state.open_beam_path = None;
+    state.open_beam_data = None;
+    state.open_beam_tof_axis = None;
+    state.load_error = false;
+    state.status_message = "Open beam cleared.".into();
 }
 
 /// Select an open beam for normalization and counts fitting.

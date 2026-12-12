@@ -9,6 +9,18 @@ use std::time::{Duration, Instant};
 
 type Gui = Harness<'static, NereidsApp>;
 
+pub(crate) fn copy_fixture(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let file = root.join(name);
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data")
+            .join(name),
+        &file,
+    )
+    .unwrap();
+    file
+}
+
 fn start() -> Gui {
     Harness::builder()
         .with_size([1440., 1000.])
@@ -118,12 +130,34 @@ fn accessible_workflow_steps() {
     assert_eq!(gui.state().state.guided_step, GuidedStep::Load);
     shortcut(&mut gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
     assert_eq!(gui.state().state.guided_step, GuidedStep::Landing);
-    let histogram =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/offset-histogram.h5");
+    let data = tempfile::tempdir().unwrap();
+    let histogram = copy_fixture(data.path(), "offset-histogram.h5");
     pick(&mut gui, "Open data", &histogram);
     assert!(gui.state().state.normalized.is_none());
     pick(&mut gui, "Choose open beam", &histogram);
     press(&mut gui, "Continue to Set up");
+    gui.get(By::new().role(Role::SpinButton).label("Flight path"))
+        .click();
+    gui.run_steps(4);
+    assert!(
+        gui.state()
+            .state
+            .egui_ctx
+            .as_ref()
+            .unwrap()
+            .text_edit_focused()
+    );
+    shortcut(&mut gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
+    assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
+    shortcut(&mut gui, egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(
+        !gui.state()
+            .state
+            .egui_ctx
+            .as_ref()
+            .unwrap()
+            .text_edit_focused()
+    );
     add_iron(&mut gui);
     press(&mut gui, "Continue to Normalize");
     press(&mut gui, "Normalize");
@@ -148,9 +182,13 @@ fn accessible_workflow_steps() {
 fn missing_flight_path(gui: &mut Gui) {
     use crate::guided::analyze::{Selection, run};
     use crate::state::{FitInput, InputMode};
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-    let file = dir.join("missing-flight-path.h5");
-    pick(gui, "Open project", &dir.join("single-pixel.h5"));
+    let dir = tempfile::tempdir().unwrap();
+    let file = copy_fixture(dir.path(), "missing-flight-path.h5");
+    pick(
+        gui,
+        "Open project",
+        &copy_fixture(dir.path(), "single-pixel.h5"),
+    );
     for mode in [InputMode::Hdf5Histogram, InputMode::Hdf5Event] {
         let s = &mut gui.state_mut().state;
         s.event_tof_min_us = 400.;
@@ -236,7 +274,7 @@ fn pick_path(gui: &mut Gui, label: &str, path: &std::path::Path) {
         .as_mut()
         .unwrap()
         .push_back(path.to_owned());
-    if label == "Open project" {
+    if label == "Open project" && gui.state().state.guided_step != GuidedStep::Landing {
         shortcut(gui, egui::Modifiers::COMMAND, egui::Key::O);
     } else {
         dispatch(gui, Role::Button, label);
@@ -289,8 +327,15 @@ fn measured_tiff_axis_and_normalization() {
         let state = &mut gui.state_mut().state;
         assert!(state.preparation_error.is_some());
         if mode == crate::state::InputMode::Hdf5Histogram {
-            state.input_mode = crate::state::InputMode::TransmissionTiff;
-            state.preparation_error = None;
+            step(&mut gui, GuidedStep::Load);
+            combo(&mut gui, "Input kind", "Pre-normalized transmission");
+            let state = &mut gui.state_mut().state;
+            assert!(state.sample_data.is_none() && state.preparation_error.is_none());
+            state.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
+                (2, 1, 1),
+                0.5,
+            )));
+            state.axis.values = vec![100., 200., 300.];
         } else {
             let mut session = crate::state::SessionCache::from_state(state).unwrap();
             session.input_mode = crate::state::InputMode::TransmissionTiff;
@@ -313,16 +358,15 @@ fn measured_tiff_axis_and_normalization() {
     let edges = fixture::normalization_files(dir.path());
     let wrong = dir.path().join("wrong.txt");
     std::fs::write(&wrong, "221\n222\n223\n").unwrap();
-    let state = &mut gui.state_mut().state;
-    state.invalidate_results();
-    state.input_mode = crate::state::InputMode::TiffPair;
-    state.data_type = Some(crate::state::DataType::PreNormalized);
-
-    state.sample_data = None;
-    state.guided_step = GuidedStep::Load;
-    gui.run_steps(2);
-
     step(&mut gui, GuidedStep::Load);
+    combo(&mut gui, "Input kind", "Image stack");
+    combo(&mut gui, "Input kind", "Pre-normalized transmission");
+    pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
+    assert_eq!(
+        gui.state().state.input_mode,
+        crate::state::InputMode::TransmissionTiff
+    );
+    combo(&mut gui, "Input kind", "Image stack");
     pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     pick_path(&mut gui, "Spectrum file", &wrong);
@@ -359,6 +403,8 @@ fn measured_tiff_axis_and_normalization() {
         "reference-open.tif"
     );
     assert!(gui.state().state.open_beam_data.is_some());
+    press(&mut gui, "Clear open beam");
+    assert!(gui.state().state.open_beam_data.is_none() && gui.state().state.sample_data.is_some());
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     press(&mut gui, "Continue to Set up");
     number(&mut gui, "Flight path", fixture::PATH_M);
@@ -366,8 +412,15 @@ fn measured_tiff_axis_and_normalization() {
     add_iron(&mut gui);
     step(&mut gui, GuidedStep::Normalize);
     press(&mut gui, "Normalize");
+    let data = gui.state().state.normalized.clone().unwrap();
+    let events = gui.state().state.provenance_log.len();
+    step(&mut gui, GuidedStep::Load);
+    step(&mut gui, GuidedStep::Normalize);
+    gui.run_steps(3);
     let state = &gui.state().state;
     let norm = state.normalized.as_ref().unwrap();
+    assert!(std::sync::Arc::ptr_eq(norm, &data));
+    assert_eq!(state.provenance_log.len(), events);
     assert!(gui.query_by_label("Spatial Binning").is_none());
     assert!(gui.query_by_label("ROI → Single Spectrum").is_none());
     let energy = |t: f64| 0.5 * 1.67492749804e-27 * (25e6 / t).powi(2) / 1.602176634e-19;
@@ -488,12 +541,27 @@ fn configure(gui: &mut Gui) {
     step(gui, GuidedStep::Configure);
     number(gui, "Flight path", fixture::PATH_M);
     number(gui, "Time origin", fixture::T0_US);
+    combo(gui, "Family", "Gaussian");
+    for name in ["Timing width", "Path width"] {
+        assert_eq!(
+            gui.get(By::new().role(Role::SpinButton).label(name))
+                .value()
+                .as_deref(),
+            Some("Enter value")
+        );
+    }
+    shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowRight);
+    assert!(
+        gui.state()
+            .state
+            .status_message
+            .contains("both timing and path widths")
+    );
+    number(gui, "Timing width", 1.);
+    number(gui, "Path width", 0.01);
     if !gui.state().state.expert {
         activate(gui, Role::CheckBox, "Expert");
     }
-    combo(gui, "Family", "Gaussian");
-    number(gui, "Timing width", 1.);
-    number(gui, "Path width", 0.01);
     press(gui, "Add Isotope...");
     press(gui, "Fe");
     press(gui, "Fe-56 (91.75%)");
@@ -518,8 +586,8 @@ fn configure(gui: &mut Gui) {
     assert!(matches!(
         s.resolution_mode,
         crate::state::ResolutionMode::Gaussian {
-            delta_t_us: 1.0,
-            delta_l_m: 0.01
+            delta_t_us: Some(1.0),
+            delta_l_m: Some(0.01)
         }
     ));
 }
@@ -609,7 +677,8 @@ fn save(gui: &mut Gui, saved: &std::path::Path) {
 fn both_panels_fit_and_restore_a_pixel() {
     surface::defaults(1);
     let mut gui = start();
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    let data = tempfile::tempdir().unwrap();
+    let path = copy_fixture(data.path(), "single-pixel.h5");
     pick(&mut gui, "Open project", &path);
     step(&mut gui, GuidedStep::Analyze);
     for panel in ["Normalized transmission", "Raw counts"] {
@@ -641,8 +710,8 @@ fn both_panels_fit_and_restore_a_pixel() {
     let saved = dir.path().join("pixel.nrd.h5");
     gui.state_mut().state.resolution_enabled = false;
     gui.state_mut().state.resolution_mode = crate::state::ResolutionMode::Gaussian {
-        delta_t_us: 2.5,
-        delta_l_m: 0.014,
+        delta_t_us: Some(2.5),
+        delta_l_m: Some(0.014),
     };
     save(&mut gui, &saved);
     let before = gui.state().state.pixel_fit_result.as_ref().unwrap().clone();
@@ -660,8 +729,8 @@ fn both_panels_fit_and_restore_a_pixel() {
     assert!(matches!(
         gui.state().state.resolution_mode,
         crate::state::ResolutionMode::Gaussian {
-            delta_t_us: 2.5,
-            delta_l_m: 0.014
+            delta_t_us: Some(2.5),
+            delta_l_m: Some(0.014)
         }
     ));
     let restored = gui.state().state.pixel_fit_result.as_ref().unwrap();

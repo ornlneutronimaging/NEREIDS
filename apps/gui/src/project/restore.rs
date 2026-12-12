@@ -12,6 +12,10 @@ pub(super) fn state_from_snapshot(
         .map(crate::project_calibration::load)
         .transpose()
         .map_err(|e| nereids_io::error::IoError::Hdf5Error(format!("calibration: {e}")))?;
+    state.before_calibration = None;
+    state.kind_override = None;
+    state.map_changed = false;
+    state.pixel_changed = false;
     state.calibration = calibration;
     state.calibration_report = snap.reports.calibration;
     state.unweighted = snap.unweighted;
@@ -271,14 +275,14 @@ pub(super) fn state_from_snapshot(
                 }
             } else {
                 ResolutionMode::Gaussian {
-                    delta_t_us: snap.delta_t_us.unwrap_or(0.0),
-                    delta_l_m: snap.delta_l_m.unwrap_or(0.0),
+                    delta_t_us: snap.delta_t_us,
+                    delta_l_m: snap.delta_l_m,
                 }
             }
         }
         _ => ResolutionMode::Gaussian {
-            delta_t_us: snap.delta_t_us.unwrap_or(0.0),
-            delta_l_m: snap.delta_l_m.unwrap_or(0.0),
+            delta_t_us: snap.delta_t_us,
+            delta_l_m: snap.delta_l_m,
         },
     };
 

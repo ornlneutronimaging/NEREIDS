@@ -1,7 +1,7 @@
 use super::{analyze, landing, result_widgets};
 use crate::state::{AppState, Colormap};
 use crate::widgets::{design, image_view};
-use egui_plot::{Line, PlotPoints};
+use egui_plot::Line;
 
 pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(map) = &state.spatial_result
@@ -34,6 +34,7 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         }
     }
     ui.add_space(8.);
+    super::changed_notice(ui, state);
     ui.horizontal_wrapped(|ui| {
         if state.pixel_fit_result.is_some() && state.spatial_result.is_some() {
             let map = state.map_cursor.is_some();
@@ -126,17 +127,36 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
             if let Some(rms) = residuals.rms {
                 ui.label(format!("Root mean square residual   {rms:.4e}"));
             }
-            let points: PlotPoints = residuals
-                .values
-                .iter()
-                .enumerate()
-                .filter_map(|(i, v)| Some([i as f64, (*v)?]))
+            let source = &report.provenance;
+            let Some(energies) = nereids_analysis::energy_scale(source.geometry, false)
+                .ok()
+                .and_then(|scale| source.axis.energies(scale).ok())
+            else {
+                ui.label("Energy axis unavailable.");
+                return;
+            };
+            let points: Vec<[f64; 2]> = energies
+                .into_iter()
+                .zip(&residuals.values)
+                .filter_map(|(energy, v)| Some([energy, (*v)?]))
                 .collect();
+            if state.expert
+                && let Some(max) = residuals.max_abs
+            {
+                ui.label(format!(
+                    "Maximum absolute residual   {max:.4e}   ·   {} points",
+                    points.len()
+                ));
+            }
+            let zero = ui.visuals().weak_text_color();
             design::plot(ui, "residuals")
                 .height(height)
-                .x_axis_label("Detector bin")
+                .x_axis_label("Energy (eV)")
                 .y_axis_label("Residual")
-                .show(ui, |plot| plot.line(Line::new("Residual", points)));
+                .show(ui, |plot| {
+                    plot.hline(egui_plot::HLine::new("Zero", 0.).color(zero));
+                    plot.line(Line::new("Residual", points));
+                });
         } else {
             ui.label("Select a fitted pixel to view residuals.");
         }
@@ -215,10 +235,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
     if map.report.is_some() {
         labels.push("Fit quality".into());
     }
-    if labels.is_empty() {
-        ui.label("No density maps available.");
-        return;
-    }
+    labels.push("Fit status".into());
     let index = &mut state.map_display_isotope;
     *index = (*index).min(labels.len() - 1);
     design::field(ui, "Map", "", "", |ui| {
@@ -231,9 +248,10 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
             })
             .response
     });
-    let quality = map.report.is_some() && *index == labels.len() - 1;
+    let status = *index == labels.len() - 1;
+    let quality = map.report.is_some() && *index == labels.len() - 2;
     let i = if quality { n + 1 } else { *index };
-    let data = if quality {
+    let data = if quality || status {
         Some(&map.chi_squared_map)
     } else if i < n {
         map.density_plane(i, false)
@@ -243,7 +261,9 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
     let Some(data) = data else {
         return;
     };
-    let label = if quality {
+    let label = if status {
+        "fit-status"
+    } else if quality {
         "fit-quality"
     } else if i < n {
         labels[i].as_str()
@@ -254,7 +274,9 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
         .tile_display
         .get(i)
         .map_or(Colormap::Viridis, |tile| tile.colormap);
-    ui.label(if quality {
+    ui.label(if status {
+        "Fit status"
+    } else if quality {
         if state.counts_spatial.is_some() {
             "Deviance per degree of freedom"
         } else {
@@ -272,27 +294,42 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
         } else {
             360.
         };
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width() - 90., height),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                if let Some(pixel) = image_view::show_colormapped_image_with_roi(
-                    ui, data, label, cmap, map, selected,
-                )
-                .0
-                {
-                    if state.pixel_fit_result.is_some() {
-                        state.map_cursor = Some(pixel);
-                    } else {
-                        state.selected_pixel = Some(pixel);
-                        state.selected_roi = None;
+        let size = ui
+            .allocate_ui_with_layout(
+                egui::vec2(ui.available_width() - 90., height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    let (pixel, rect) = image_view::show_colormapped_image_with_roi(
+                        ui,
+                        data,
+                        label,
+                        cmap,
+                        map,
+                        selected,
+                        &state.fitting_rois,
+                    );
+                    if let Some(pixel) = pixel {
+                        if state.pixel_fit_result.is_some() {
+                            state.map_cursor = Some(pixel);
+                        } else {
+                            state.selected_pixel = Some(pixel);
+                            state.selected_roi = None;
+                        }
                     }
-                }
-            },
-        );
-        result_widgets::draw_colorbar(ui, data, cmap);
+                    rect.height()
+                },
+            )
+            .inner;
+        if !status {
+            result_widgets::draw_colorbar(ui, data, cmap, size);
+        }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        if status {
+            let (r, g, b) = image_view::FITTED;
+            ui.colored_label(egui::Color32::from_rgb(r, g, b), "■");
+            ui.label("Fitted");
+        }
         for ((r, g, b), label) in [
             (image_view::FAILED, "Failed"),
             (image_view::MASKED, "Masked"),
@@ -302,7 +339,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(label);
         }
     });
-    if state.expert {
+    if state.expert && !status {
         result_widgets::tile_toolbelt(
             ui,
             i,

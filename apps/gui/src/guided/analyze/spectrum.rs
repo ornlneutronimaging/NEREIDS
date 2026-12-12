@@ -193,7 +193,25 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    let show_counts = display_as_counts(state);
+    let show_counts = if state.guided_step == crate::state::GuidedStep::Results {
+        let path = if state.inspecting_map() {
+            state
+                .spatial_result
+                .as_ref()
+                .and_then(|m| m.report.as_ref().map(|r| r.provenance.settings.path))
+        } else {
+            state
+                .pixel_fit_result
+                .as_ref()
+                .and_then(|f| f.report.as_ref().map(|r| r.provenance.settings.path))
+        };
+        path.map_or_else(
+            || display_as_counts(state),
+            |p| p == nereids_analysis::FitPath::Counts,
+        )
+    } else {
+        display_as_counts(state)
+    };
 
     let observed = state
         .counts_pixel
@@ -222,6 +240,9 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             sample.clone(),
             nereids_analysis::scaled_open(open, state.counts_charge_ratio()),
         )
+    } else if show_counts {
+        ui.label("Reload files on Load to inspect the measured counts.");
+        return;
     } else {
         (data.plot_values(), vec![])
     };
@@ -235,7 +256,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .radius(1.4_f32)
         .color(crate::theme::semantic::RED);
 
-    let ob_line = if show_counts {
+    let ob_line = if show_counts && counts_scale.len() >= n_plot {
         let pts: PlotPoints = (0..n_plot)
             .filter(|&i| x_values[i].is_finite())
             .map(|i| [x_values[i], counts_scale[i]])
@@ -248,7 +269,12 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let fit_result_for_overlay = match selection {
         SpectrumSelection::Pixel { y, x } => selected_pixel_fit_result_for_overlay(state, y, x),
         SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
-    };
+    }
+    .filter(|fit| {
+        fit.report.as_ref().is_none_or(|report| {
+            (report.provenance.settings.path == nereids_analysis::FitPath::Counts) == show_counts
+        })
+    });
     let fit_line = if show_counts {
         let fitted = fit_result_for_overlay
             .as_ref()

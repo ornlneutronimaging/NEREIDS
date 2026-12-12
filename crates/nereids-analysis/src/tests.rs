@@ -336,7 +336,10 @@ fn embedded_project_matches_library_calls() {
     use nereids_transmission::{Instrument, Layout, Normalization, Parameter as T, Role};
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../apps/gui/tests/data/single-pixel.h5");
-    let mut project = load_project(&fixture).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("single-pixel.h5");
+    std::fs::copy(fixture, &copy).unwrap();
+    let mut project = load_project(&copy).unwrap();
     let sample = Arc::new(project.sample_data.clone().unwrap());
     let open = Arc::new(project.open_beam_data.clone().unwrap());
     let edges = project.measured_edges_us.clone().unwrap();
@@ -713,7 +716,6 @@ fn embedded_project_matches_library_calls() {
     assert!(fit(&corrupt, &pixel, &isotopes, c, None, &no_progress).is_err());
     assert!(fit(&corrupt, &pixel, &isotopes, t, None, &no_progress).is_ok());
     project.reports.fit = Some(Arc::new(tf));
-    let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fit.h5");
     save_project(&path, &project).unwrap();
     if let Some(output) = std::env::var_os("NEREIDS_SCHEMA_FIXTURE") {

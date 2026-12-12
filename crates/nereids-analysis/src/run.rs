@@ -467,7 +467,11 @@ pub fn map_with_region(
             FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
         }
     }
-    let unvisited = out.status.iter().filter(|&&s| s == 8).count();
+    let unvisited = out
+        .status
+        .iter()
+        .filter(|&&s| s == crate::pixel_status::UNVISITED)
+        .count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);
     Ok((out, region))

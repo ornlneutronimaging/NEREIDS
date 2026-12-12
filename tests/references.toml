@@ -1551,7 +1551,7 @@ source = "Sample/open exposure 12/2 gives ratio 6."
 
 ["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::invalidated_fit_discards_pending_spatial_map"]
 kind = "closed-form"
-source = "Invalidating analysis closes the receiver and signals its map token."
+source = "Editing fit settings preserves the map receiver and token. Replacing data closes the receiver and signals the token."
 
 ["nereids-gui::bin/nereids-gui::guided::analyze::run::tests::map_tokens_and_library_defaults"]
 kind = "closed-form"
@@ -1905,7 +1905,7 @@ source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model pr
 
 ["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_steps"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3, AccessKit navigation and file pickers in the six-step flow. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=mL²/[2(t-0.25 microseconds)²]. A histogram and event fixture omits the flight path. After entry of 12.5 m, its first energy is the energy of the midpoint at 405 us."
+source = "egui_kittest 0.34.3, AccessKit navigation and file pickers on Home and the five numbered steps. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=mL²/[2(t-0.25 microseconds)²]. A histogram and event fixture omits the flight path. After entry of 12.5 m, its first energy is the energy of the midpoint at 405 us."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::measured_tiff_axis_and_normalization"]
 kind = "closed-form"

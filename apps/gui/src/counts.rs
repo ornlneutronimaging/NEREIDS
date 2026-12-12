@@ -8,7 +8,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
         )
         .changed()
     {
-        state.clear_analyze_downstream();
+        state.settings_changed();
     }
     ui.horizontal(|ui| {
         let mut ratio = state.counts_charge_ratio();

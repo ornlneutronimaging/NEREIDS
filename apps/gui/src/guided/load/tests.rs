@@ -2,8 +2,13 @@ use super::*;
 
 #[test]
 fn open_beam_grid_in_either_load_order() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("angles.h5");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),
+        &path,
+    )
+    .unwrap();
     for beam_first in [true, false] {
         let mut state = AppState::default();
         if beam_first {

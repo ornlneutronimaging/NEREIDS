@@ -18,7 +18,7 @@ pub(crate) fn can_save(state: &AppState) -> bool {
     state.has_results() || state.normalized.is_some() || load::has_required_data(state)
 }
 
-fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str> {
+pub(crate) fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str> {
     use GuidedStep::*;
     if step == Results {
         return (!state.has_results()).then_some("Run a fit in Analyze first.");
@@ -47,6 +47,20 @@ fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str> {
     }
     if let Some(reason) = state.fit_path_requirement() {
         return Some(reason);
+    }
+    if state.resolution_enabled {
+        match &state.resolution_mode {
+            crate::state::ResolutionMode::Gaussian {
+                delta_t_us,
+                delta_l_m,
+            } if delta_t_us.is_none() || delta_l_m.is_none() => {
+                return Some("Enter both timing and path widths in Set up.");
+            }
+            crate::state::ResolutionMode::Tabulated { data: None, .. } => {
+                return Some("Load a pulse file in Set up.");
+            }
+            _ => {}
+        }
     }
     let entries = state
         .isotope_entries
@@ -190,15 +204,32 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
         }
     } else if key(Modifiers::COMMAND, Key::O) {
         crate::project::load_project_dialog(state);
+    } else if ctx.text_edit_focused() {
+        return;
     } else if key(Modifiers::ALT, Key::ArrowLeft) {
         state.nav_prev();
     } else if key(Modifiers::ALT, Key::ArrowRight) {
         advance(state);
-    } else if key(Modifiers::NONE, Key::Escape) && state.is_fitting {
+    } else if state.is_fitting && key(Modifiers::NONE, Key::Escape) {
         state.cancel_spatial_map();
         state.status_message = crate::state::MAP_CANCELLED.into();
     } else if state.guided_step == GuidedStep::Analyze && key(Modifiers::COMMAND, Key::Enter) {
         analyze::run_selected(state);
+    }
+}
+
+fn changed_notice(ui: &mut egui::Ui, state: &AppState) {
+    let pixel = state.pixel_changed && state.pixel_fit_result.is_some();
+    let map = state.map_changed && state.spatial_result.is_some();
+    let changed = if state.guided_step == GuidedStep::Analyze {
+        pixel || map
+    } else if state.inspecting_map() {
+        map
+    } else {
+        pixel
+    };
+    if changed {
+        ui.strong("Settings changed since this result was computed");
     }
 }
 
@@ -230,7 +261,7 @@ pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
         Results => results::results_step(ui, state),
         tool => {
             if ui
-                .button(format!("Back to {}", state.tool_origin.label()))
+                .button(format!("Back to {}", state.previous().label()))
                 .clicked()
             {
                 state.nav_prev();

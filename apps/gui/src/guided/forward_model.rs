@@ -64,7 +64,6 @@ pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::ForwardModel,
-        true,
     );
     if res.changed {
         state.fm_spectrum = None;
@@ -404,8 +403,10 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
     state.temperature_k = state.fm_temperature_k;
     state.resolution_enabled = state.fm_resolution_enabled;
     state.resolution_mode = state.fm_resolution_mode.clone();
-    state.spatial_result = None;
-    state.pixel_fit_result = None;
+    state.clear_analyze_downstream();
+    if state.tool_origin == crate::state::GuidedStep::Results {
+        state.tool_origin = crate::state::GuidedStep::Configure;
+    }
     state.mark_dirty(crate::state::GuidedStep::Analyze);
 }
 

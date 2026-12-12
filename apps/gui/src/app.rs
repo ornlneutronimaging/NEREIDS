@@ -11,6 +11,30 @@ use crate::widgets;
 pub(crate) struct NereidsApp {
     pub(crate) state: AppState,
     pub(crate) memory: crate::telemetry::MemoryTelemetry,
+    preferences: Preferences,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Preferences {
+    expert: bool,
+    theme: crate::state::ThemePreference,
+    recent: Vec<std::path::PathBuf>,
+}
+
+impl Preferences {
+    fn read(state: &AppState) -> Self {
+        Self {
+            expert: state.expert,
+            theme: state.theme_preference,
+            recent: state.recent.clone(),
+        }
+    }
+    fn changed(&self, state: &AppState) -> bool {
+        self.expert != state.expert
+            || self.theme != state.theme_preference
+            || self.recent != state.recent
+    }
 }
 
 const SESSION_CACHE_KEY: &str = "nereids_session_cache";
@@ -39,29 +63,30 @@ impl NereidsApp {
             state.cached_session = Some(cache);
         }
 
-        if let Some((expert, theme, recent)) =
-            storage.and_then(|s| eframe::get_value(s, "preferences"))
-        {
-            state.expert = expert;
-            state.theme_preference = theme;
-            state.recent = recent;
-        }
+        let preferences = storage
+            .and_then(|s| {
+                eframe::get_value::<Preferences>(s, "preferences").or_else(|| {
+                    let (expert, theme, recent) = eframe::get_value(s, "preferences")?;
+                    Some(Preferences {
+                        expert,
+                        theme,
+                        recent,
+                    })
+                })
+            })
+            .unwrap_or_default();
+        state.expert = preferences.expert;
+        state.theme_preference = preferences.theme;
+        state.recent = preferences.recent.clone();
         Self {
+            preferences,
             state,
             memory: crate::telemetry::MemoryTelemetry::new(),
         }
     }
 
     fn save_session_cache(&self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(
-            storage,
-            "preferences",
-            &(
-                self.state.expert,
-                self.state.theme_preference,
-                &self.state.recent,
-            ),
-        );
+        eframe::set_value(storage, "preferences", &Preferences::read(&self.state));
         if let Some(cache) =
             SessionCache::from_state(&self.state).or_else(|| self.state.cached_session.clone())
         {
@@ -69,6 +94,7 @@ impl NereidsApp {
         } else {
             storage.set_string(SESSION_CACHE_KEY, String::new());
         }
+        storage.flush();
     }
 
     fn wait_for_background_save(&mut self) {
@@ -83,9 +109,6 @@ impl eframe::App for NereidsApp {
         self.wait_for_background_save();
 
         crate::logging::shutdown();
-
-        #[cfg(target_os = "macos")]
-        std::process::exit(0);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -93,9 +116,6 @@ impl eframe::App for NereidsApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        #[cfg(not(target_os = "macos"))]
-        let _ = frame;
-
         let ctx = ui.ctx().clone();
 
         let resolved = theme::resolve_dark_mode(&ctx, self.state.theme_preference);
@@ -109,16 +129,6 @@ impl eframe::App for NereidsApp {
         poll_pending_tasks(&mut self.state);
 
         self.memory.refresh(ctx.input(|i| i.time));
-
-        #[cfg(target_os = "macos")]
-        if ctx.input(|i| i.viewport().close_requested()) {
-            if let Some(storage) = frame.storage_mut() {
-                self.save_session_cache(storage);
-            }
-            self.wait_for_background_save();
-            crate::logging::shutdown();
-            std::process::exit(0);
-        }
 
         if self.state.pending_spatial.is_some()
             || self.state.is_fetching_endf
@@ -170,6 +180,13 @@ impl eframe::App for NereidsApp {
 
         self.state.file_dialogs.update(&ctx);
         crate::file_dialog::dispatch_results(&mut self.state);
+        if self.preferences.changed(&self.state)
+            && let Some(storage) = frame.storage_mut()
+        {
+            self.preferences = Preferences::read(&self.state);
+            eframe::set_value(storage, "preferences", &self.preferences);
+            storage.flush();
+        }
     }
 }
 
@@ -218,6 +235,7 @@ fn poll_pending_tasks(state: &mut AppState) {
                 let count = result.density_count();
                 state.selected_roi = None;
                 state.clear_spectrum_fit();
+                state.map_changed = state.pending_changed;
                 state.spatial_result = Some(result);
                 state.init_tile_display(count);
                 state.results_tab = 0;

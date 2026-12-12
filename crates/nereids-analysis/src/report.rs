@@ -68,9 +68,9 @@ pub(crate) fn residuals(values: impl Iterator<Item = Option<f64>>) -> Residuals 
 pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)]) -> MapReport {
     let (_, h, w) = input.dataset.shape();
     let shape = (h, w);
-    let mut status = Array2::zeros(shape);
+    let mut status = Array2::from_elem(shape, pixel_status::MASKED);
     for &p in coords {
-        status[p] = 8;
+        status[p] = pixel_status::UNVISITED;
     }
     MapReport {
         complete: false,
@@ -148,14 +148,14 @@ pub(crate) fn store_pixel(
             }
             out.max_shift[p] = f.grid.max_shift.unwrap_or(f64::NAN);
             out.reference_ev[p] = f.reference_energy_ev;
-            (1, "fitted")
+            (pixel_status::FITTED, "fitted")
         }
         Err(AnalysisError::Input(_)) => (2, "input"),
         Err(AnalysisError::Geometry(_)) => (3, "geometry"),
         Err(AnalysisError::Model { .. }) => (4, "model"),
         Err(AnalysisError::Io(_)) => (5, "io"),
         Err(AnalysisError::Convergence { .. }) => (6, "convergence"),
-        Err(AnalysisError::Cancelled) => (7, "cancelled"),
+        Err(AnalysisError::Cancelled) => (pixel_status::CANCELLED, "cancelled"),
     };
     out.status[p] = code;
     *out.status_counts.entry(label.into()).or_default() += 1;
@@ -230,11 +230,18 @@ pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
                 .unwrap_or(f64::NAN)
         }),
         Array2::from_shape_fn(report.status.dim(), |p| {
-            if report.status[p] == 1 {
+            if report.status[p] == pixel_status::FITTED {
                 report.degrees_of_freedom[p] as f64
             } else {
                 f64::NAN
             }
         }),
     )
+}
+
+pub mod pixel_status {
+    pub const MASKED: u8 = 0;
+    pub const FITTED: u8 = 1;
+    pub const CANCELLED: u8 = 7;
+    pub const UNVISITED: u8 = 8;
 }

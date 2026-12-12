@@ -435,6 +435,7 @@ fn reference_calibration_in_both_panels() {
     ] {
         checkbox(&mut gui, "Calibrate time origin", time);
         checkbox(&mut gui, "Calibrate flight path", !time);
+        let before = gui.state().state.geometry;
         check_calibration_status(&mut gui, "chi-square");
         let state = &gui.state().state;
         let calibration = state.calibration.as_ref().unwrap();
@@ -489,7 +490,7 @@ fn reference_calibration_in_both_panels() {
             choose_panel(&mut gui, "Normalized transmission");
             reference(&mut gui);
             press(&mut gui, "Clear reference calibration");
-            number(&mut gui, "Time origin", fixture::T0_US);
+            assert_eq!(gui.state().state.geometry, before);
         }
     }
     let saved_calibration =
@@ -614,7 +615,8 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
         }
     }
     std::fs::write(&axis, (1..=5).map(|i| format!("{i}\n")).collect::<String>()).unwrap();
-    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    let temp = tempfile::tempdir().unwrap();
+    let project = copy_fixture(temp.path(), "single-pixel.h5");
     pick(gui, "Open project", &project);
     step(gui, GuidedStep::Configure);
     number(gui, "Flight path", 0.);

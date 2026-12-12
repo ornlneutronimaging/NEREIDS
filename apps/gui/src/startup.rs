@@ -1,13 +1,13 @@
 use crate::app::NereidsApp;
 use crate::guided::analyze::{Selection, run};
 use crate::state::FitInput;
-use std::path::Path;
 
 #[test]
 fn fits_embedded_project_in_both_panels() {
     let mut app = NereidsApp::new(&egui::Context::default(), None);
     let state = &mut app.state;
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = crate::walkthrough::copy_fixture(temp.path(), "single-pixel.h5");
     crate::project::load_project_from_path(state, &fixture);
     assert_eq!(state.fit_input, FitInput::NormalizedTransmission);
     state.selected_pixel = Some((0, 0));

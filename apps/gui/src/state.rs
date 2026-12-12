@@ -36,6 +36,11 @@ pub(crate) struct AppState {
     pub(crate) counts_settings: nereids_analysis::FitSettings,
     pub(crate) panels_initialized: bool,
     pub(crate) input_mode: InputMode,
+    pub(crate) kind_override: Option<InputMode>,
+    pub(crate) pixel_changed: bool,
+    pub(crate) map_changed: bool,
+    pub(crate) pending_changed: bool,
+    pub(crate) before_calibration: Option<Geometry>,
     pub(crate) sample_path: Option<PathBuf>,
     pub(crate) open_beam_path: Option<PathBuf>,
     pub(crate) sample_data: Option<Arc<Array3<f64>>>,
@@ -299,7 +304,7 @@ impl AppState {
             self.fit_input = input;
             crate::panel_settings::apply(self);
             self.mark_dirty(GuidedStep::Analyze);
-            self.clear_analyze_downstream();
+            self.settings_changed();
         }
     }
 
@@ -307,7 +312,7 @@ impl AppState {
         let previous = self.counts_charge_ratio();
         self.counts_charge_ratio_override = ratio;
         if self.counts_charge_ratio() != previous {
-            self.clear_analyze_downstream();
+            self.settings_changed();
             if self.normalized.is_some()
                 && self.sample_data.is_some()
                 && self.open_beam_data.is_some()
@@ -330,11 +335,14 @@ impl AppState {
         self.pending_spatial = None;
     }
 
+    pub(crate) fn settings_changed(&mut self) {
+        self.pixel_changed = self.pixel_fit_result.is_some();
+        self.map_changed = self.spatial_result.is_some();
+        self.pending_changed = self.pending_spatial.is_some();
+    }
+
     pub(crate) fn clear_analyze_downstream(&mut self) {
-        if self.pending_spatial.is_some() {
-            self.discard_spatial_map();
-            self.status_message = MAP_CANCELLED.into();
-        }
+        self.pending_changed = self.pending_spatial.is_some();
         self.map_cursor = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
@@ -506,11 +514,21 @@ impl AppState {
         self.pixel_fit_result.is_some() || self.spatial_result.is_some()
     }
 
-    pub(crate) fn nav_prev(&mut self) {
-        self.guided_step = match self.guided_step {
+    pub(crate) fn previous(&self) -> GuidedStep {
+        let target = match self.guided_step {
             GuidedStep::ForwardModel | GuidedStep::Detectability => self.tool_origin,
             step => GuidedStep::STEPS[(step as usize).saturating_sub(1)],
         };
+        GuidedStep::STEPS[..=target as usize]
+            .iter()
+            .rev()
+            .copied()
+            .find(|step| crate::guided::blocked(self, *step).is_none())
+            .unwrap_or(GuidedStep::Landing)
+    }
+
+    pub(crate) fn nav_prev(&mut self) {
+        self.guided_step = self.previous();
     }
 
     /// Allocate display entries for the current result tiles.
@@ -535,6 +553,11 @@ impl Default for AppState {
             ),
             panels_initialized: false,
             input_mode: InputMode::TiffPair,
+            kind_override: None,
+            before_calibration: None,
+            pixel_changed: false,
+            map_changed: false,
+            pending_changed: false,
             sample_path: None,
             open_beam_path: None,
             sample_data: None,

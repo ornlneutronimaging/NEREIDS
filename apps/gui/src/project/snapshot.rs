@@ -16,7 +16,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         ResolutionMode::Gaussian {
             delta_t_us: dt,
             delta_l_m: dl,
-        } => ("gaussian", Some(*dt), Some(*dl), None),
+        } => ("gaussian", *dt, *dl, None),
         ResolutionMode::Tabulated { path, .. } => (
             "tabulated",
             None,

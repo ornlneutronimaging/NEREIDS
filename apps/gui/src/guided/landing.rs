@@ -22,6 +22,19 @@ pub(crate) fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
         ui.label("Saved projects will appear here.");
     }
     for path in state.recent.clone() {
+        if !path.is_file() {
+            ui.horizontal(|ui| {
+                ui.label(format!(
+                    "{} · File missing",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ))
+                .on_hover_text(path.display().to_string());
+                if ui.button("Remove").clicked() {
+                    state.recent.retain(|p| p != &path);
+                }
+            });
+            continue;
+        }
         if ui
             .add(
                 egui::Button::new(path.file_name().unwrap_or_default().to_string_lossy())
@@ -33,7 +46,12 @@ pub(crate) fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
             crate::project::load_project_from_path(state, &path);
         }
     }
-    if let Some(cache) = &state.cached_session
+    if state.sample_data.is_none()
+        && state.normalized.is_none()
+        && !state.has_results()
+        && !state.is_fitting
+        && state.project_file_path.is_none()
+        && let Some(cache) = &state.cached_session
         && ui
             .link(format!("Resume settings · {}", cache.summary()))
             .clicked()

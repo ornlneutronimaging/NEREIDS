@@ -382,7 +382,7 @@ fn independent_panel_settings_and_session_calibration() {
     state.calibration = Some(cal);
     save_project(&path, &snapshot_from_state(&state)).unwrap();
     let external = dir.path().join("external.h5");
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    let fixture = crate::walkthrough::copy_fixture(dir.path(), "single-pixel.h5");
     let mut snapshot = load_project(&fixture).unwrap();
     snapshot.flight_path_m = 0.;
     snapshot.delay_us = 0.;

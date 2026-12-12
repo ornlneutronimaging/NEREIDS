@@ -73,6 +73,12 @@ pub(super) fn layout(gui: &Gui) {
         }
     }
     if step == GuidedStep::Analyze {
+        for (l, r) in &metrics.fields {
+            assert!(
+                (l.center().y - r.center().y).abs() < 1. && (r.height() - 25.).abs() < 1.,
+                "{l:?} {r:?}"
+            );
+        }
         let rect = metrics.plot.unwrap();
         eprintln!("Spectrum {rect:?}");
         assert!(
@@ -158,12 +164,14 @@ pub(super) fn layout(gui: &Gui) {
             "Analyze rows {rows:?} {controls:?}"
         );
     }
+    let nav = ctx
+        .data(|d| d.get_temp::<std::ops::Range<f32>>(egui::Id::new("navigation")))
+        .unwrap();
     let count = controls
         .iter()
-        .filter(|(name, r)| {
-            !(r.top() < 48. && (name == "Home" || name.chars().any(|c| c.is_ascii_digit())))
-        })
+        .filter(|(_, r)| r.top() >= 48. || !nav.contains(&r.center().x))
         .count();
+    assert_eq!(controls.len() - count, 6);
     assert!((1..=14).contains(&count), "{step:?}: {count} {controls:?}");
     eprintln!(
         "{:?} {step:?} controls={count} filled={filled}",
@@ -172,10 +180,9 @@ pub(super) fn layout(gui: &Gui) {
 }
 
 fn flow(gui: &mut Gui, kind: InputMode) {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let path = fixtures.join("missing-flight-path.h5");
+    let path = copy_fixture(root, "missing-flight-path.h5");
     let is_transmission = kind == InputMode::TransmissionTiff;
     let stack = |name: &str, value: f32| {
         let file = root.join(name);
@@ -233,6 +240,14 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         pick(gui, "Choose open beam", &open);
         if kind == InputMode::Hdf5Event {
             press(gui, "Bin events");
+            let sample = gui.state().state.sample_data.clone().unwrap();
+            number(gui, "Bins", 24.);
+            assert!(std::sync::Arc::ptr_eq(
+                &sample,
+                gui.state().state.sample_data.as_ref().unwrap()
+            ));
+            assert!(gui.state().state.open_beam_data.is_some());
+            number(gui, "Bins", 16.);
         }
     }
     assert_eq!(gui.state().state.input_mode, kind);
@@ -253,6 +268,13 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
         assert!(!gui.state().state.has_results());
     }
+    let set_temperature = kind == InputMode::Hdf5Histogram;
+    if set_temperature {
+        gui.get_by_label("Calibrate from a reference sample")
+            .click_accesskit();
+        gui.run_steps(12);
+        number(gui, "Temperature", 305.);
+    }
     press(gui, "Continue to Normalize");
     layout(gui);
     press(
@@ -271,8 +293,25 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         FitInput::RawCounts
     };
     assert_eq!(gui.state().state.fit_input, expected);
-    check_defaults(gui);
+    if !set_temperature {
+        check_defaults(gui);
+    }
     layout(gui);
+    let preview = |gui: &Gui| {
+        gui.output()
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                    Some(mesh.texture_id)
+                }
+                _ => None,
+            })
+            .expect("Analyze preview texture")
+    };
+    let texture = preview(gui);
+    gui.run_steps(2);
+    assert_eq!(preview(gui), texture);
     press(gui, "Fit pixel");
     assert_eq!(
         gui.state().state.guided_step,
@@ -281,7 +320,68 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         gui.state().state.status_message
     );
     layout(gui);
+    if set_temperature {
+        assert_eq!(
+            gui.state()
+                .state
+                .pixel_fit_result
+                .as_ref()
+                .unwrap()
+                .report
+                .as_ref()
+                .unwrap()
+                .provenance
+                .settings
+                .spectrum
+                .temperature
+                .start(),
+            305.
+        );
+    }
     round_trip(gui, root);
+    if kind == InputMode::TransmissionTiff {
+        let linked = root.join("linked.nrd.h5");
+        crate::project::on_save_project_picked(
+            &mut gui.state_mut().state,
+            linked.clone(),
+            crate::state::SaveDataMode::Linked,
+        );
+        let start = Instant::now();
+        while gui.state().state.is_saving {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            gui.step();
+        }
+        std::fs::rename(&sample, root.join("moved.tif")).unwrap();
+        pick(gui, "Open project", &linked);
+        let state = &gui.state().state;
+        assert!(state.has_results() && state.sample_data.is_none());
+        let result = state
+            .pixel_fit_result
+            .as_ref()
+            .unwrap()
+            .report
+            .clone()
+            .unwrap();
+        shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
+        for _ in 0..3 {
+            shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
+        }
+        assert_eq!(gui.state().state.guided_step, GuidedStep::Load);
+        gui.get_by_label("Reload files");
+        press(gui, "Reload files");
+        let state = &gui.state().state;
+        assert!(state.status_message.contains("File missing"));
+        assert!(std::sync::Arc::ptr_eq(
+            &result,
+            state
+                .pixel_fit_result
+                .as_ref()
+                .unwrap()
+                .report
+                .as_ref()
+                .unwrap()
+        ));
+    }
 }
 
 pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
@@ -296,7 +396,20 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
     press(gui, "Export");
     pick(gui, "Choose export folder", root);
     press(gui, "Export results");
-    assert!(root.join("fit.json").is_file());
+    let exported: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("fit.json")).unwrap()).unwrap();
+    let fit = gui
+        .state()
+        .state
+        .pixel_fit_result
+        .as_ref()
+        .unwrap()
+        .report
+        .as_ref()
+        .unwrap();
+    let expected: serde_json::Value =
+        serde_json::from_slice(&serde_json::to_vec(fit).unwrap()).unwrap();
+    assert_eq!(exported, expected);
     let saved = root.join("fit.nrd.h5");
     save(gui, &saved);
     for _ in 0..5 {
@@ -336,6 +449,7 @@ fn input_round_trips() {
 fn extras(gui: &mut Gui) {
     for name in ["Residuals", "Provenance", "Export"] {
         press(gui, name);
+        layout(gui);
     }
     press(gui, "Fit");
     tools::tool_round_trip(gui, |_, _| {});
@@ -356,11 +470,25 @@ fn extras(gui: &mut Gui) {
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
     layout(gui);
     combo(gui, "Map", "Fit quality");
-    press(gui, "Summary");
+    combo(gui, "Map", "Fit status");
+    layout(gui);
+    for name in ["Residuals", "Provenance", "Export", "Summary"] {
+        press(gui, name);
+        layout(gui);
+    }
+    prev(gui);
+    number(gui, "Temperature", 315.);
+    let label = "Settings changed since this result was computed";
+    gui.get_by_label(label);
+    assert!(gui.state().state.spatial_result.is_some());
+    shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowRight);
+    gui.get_by_label(label);
     prev(gui);
     combo(gui, "Fit target", "Pixel");
     press(gui, "Fit pixel");
+    assert!(gui.query_by_label(label).is_none());
     press(gui, "Inspect map");
+    gui.get_by_label(label);
     assert!(gui.state().state.inspecting_map());
     press(gui, "Single fit");
     assert!(!gui.state().state.inspecting_map());
@@ -382,7 +510,7 @@ fn extras(gui: &mut Gui) {
 
 pub(super) fn preferences() {
     use crate::state::ThemePreference;
-    struct Storage(std::collections::HashMap<String, String>);
+    struct Storage(std::collections::HashMap<String, String>, bool);
     impl eframe::Storage for Storage {
         fn get_string(&self, key: &str) -> Option<String> {
             self.0.get(key).cloned()
@@ -390,14 +518,23 @@ pub(super) fn preferences() {
         fn set_string(&mut self, key: &str, value: String) {
             self.0.insert(key.into(), value);
         }
-        fn flush(&mut self) {}
+        fn flush(&mut self) {
+            self.1 = true;
+        }
     }
-    let mut storage = Storage(Default::default());
+    let mut storage = Storage(Default::default(), false);
     let mut gui = start();
+    let dir = tempfile::tempdir().unwrap();
+    gui.state_mut().state.remember(dir.path().join("gone.h5"));
+    gui.run_steps(2);
+    gui.get_by_label("gone.h5 · File missing");
+    press(&mut gui, "Remove");
+    assert!(gui.state().state.recent.is_empty());
     activate(&mut gui, Role::CheckBox, "Expert");
     press(&mut gui, "Help");
     press(&mut gui, "Dark");
     eframe::App::save(gui.state_mut(), &mut storage);
+    assert!(storage.1);
     let saved = NereidsApp::new(&egui::Context::default(), Some(&storage));
     assert!(saved.state.expert);
     assert_eq!(saved.state.theme_preference, ThemePreference::Dark);

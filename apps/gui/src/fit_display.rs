@@ -159,6 +159,7 @@ impl MapDisplay {
     pub(crate) fn from_report(
         map: std::sync::Arc<nereids_analysis::MapReport>,
     ) -> (Self, Option<crate::counts::PixelFits>) {
+        use nereids_analysis::pixel_status as code;
         let shape = map.status.dim();
         let labels = map
             .provenance
@@ -174,9 +175,9 @@ impl MapDisplay {
             .then(|| map.clone());
         let view = Self {
             chi_squared_map: map.reduced_statistics(),
-            converged_map: map.status.mapv(|s| s == 1),
+            converged_map: map.status.mapv(|s| s == code::FITTED),
             grid: Array2::from_shape_fn(shape, |p| {
-                (map.status[p] == 1).then(|| GridDiagnostics {
+                (map.status[p] == code::FITTED).then(|| GridDiagnostics {
                     bin_averaged: map.provenance.axis.kind
                         == nereids_io::spectrum::SpectrumValueKind::BinEdges,
                     level: usize::from(map.refinement_level[p]),
@@ -188,7 +189,12 @@ impl MapDisplay {
             n_failed: map
                 .status
                 .iter()
-                .filter(|&&code| (2..=7).contains(&code))
+                .filter(|&&s| {
+                    !matches!(
+                        s,
+                        code::FITTED | code::MASKED | code::UNVISITED | code::CANCELLED
+                    )
+                })
                 .count(),
             isotope_labels: labels,
             report: Some(map.clone()),

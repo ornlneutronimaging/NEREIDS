@@ -3,7 +3,8 @@ use super::*;
 fn forward_and_trace_tools() {
     use crate::state::FetchTarget;
     let mut gui = start();
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    let dir = tempfile::tempdir().unwrap();
+    let path = copy_fixture(dir.path(), "single-pixel.h5");
     pick(&mut gui, "Open project", &path);
     step(&mut gui, GuidedStep::Landing);
     tool_round_trip(&mut gui, |_, _| {});

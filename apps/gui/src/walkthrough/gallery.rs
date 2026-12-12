@@ -145,6 +145,8 @@ pub(super) fn capture() {
         visit(&mut gui, "map");
         combo(&mut gui, "Map", "Fit quality");
         visit(&mut gui, "fit-quality");
+        combo(&mut gui, "Map", "Fit status");
+        visit(&mut gui, "fit-status");
         press(&mut gui, "Summary");
         visit(&mut gui, "summary");
         if counts {

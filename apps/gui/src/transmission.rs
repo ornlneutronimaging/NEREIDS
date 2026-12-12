@@ -29,7 +29,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
     if changed {
-        state.clear_analyze_downstream();
+        state.settings_changed();
     }
 }
 

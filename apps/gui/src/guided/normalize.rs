@@ -379,13 +379,8 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 /// Standard normalization: sample + open beam → transmission.
-///
-/// Public within the crate so the pipeline executor can call it for TiffPair
-/// re-runs without going through the UI.
 pub(crate) fn normalize_data(state: &mut AppState) {
-    state.cancel_pending_tasks();
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
+    state.settings_changed();
 
     let sample = match state.sample_data {
         Some(ref d) => Arc::clone(d),
@@ -491,9 +486,7 @@ fn prepare(state: &mut AppState) -> Result<(), String> {
 
 /// Normalize sample counts by open-beam counts with Poisson uncertainty.
 fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<(), String> {
-    state.cancel_pending_tasks();
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
+    state.settings_changed();
 
     let sample_arc = state
         .sample_data
@@ -551,7 +544,7 @@ pub(crate) fn charges_changed(state: &mut AppState) {
     state.preparation_error = None;
     if state.input_mode != InputMode::TransmissionTiff {
         state.normalized = None;
-        state.clear_analyze_downstream();
+        state.settings_changed();
         state.mark_dirty(crate::state::GuidedStep::Normalize);
     }
 }
@@ -560,7 +553,7 @@ pub(crate) fn beamline_changed(state: &mut AppState) {
     state.fm_spectrum = None;
     state.fm_per_isotope_spectra.clear();
     state.detect_results.clear();
-    state.clear_analyze_downstream();
+    state.settings_changed();
     state.mark_dirty(crate::state::GuidedStep::Normalize);
     state.preparation_error = None;
     if let Some(norm) = &state.normalized {

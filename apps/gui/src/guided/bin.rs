@@ -17,13 +17,6 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(egui::RichText::new("Choose a file containing event data.").color(tc.fg2));
         });
     } else {
-        let before = (
-            state.event_n_bins,
-            state.event_tof_min_us,
-            state.event_tof_max_us,
-            state.event_height,
-            state.event_width,
-        );
         design::card_with_header(ui, "Event binning", None, |ui| {
             ui.horizontal_wrapped(|ui| {
                 design::field(ui, "Bins", "", "", |ui| {
@@ -42,20 +35,6 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.add(egui::DragValue::new(&mut state.event_width).range(1..=4096))
                 });
             });
-            if before
-                != (
-                    state.event_n_bins,
-                    state.event_tof_min_us,
-                    state.event_tof_max_us,
-                    state.event_height,
-                    state.event_width,
-                )
-            {
-                state.invalidate_results();
-                state.sample_data = None;
-                state.open_beam_data = None;
-                state.open_beam_tof_axis = None;
-            }
             ui.add_space(4.0);
             let valid_range = state.event_tof_min_us < state.event_tof_max_us;
             ui.add_enabled_ui(valid_range, |ui| {
@@ -81,8 +60,6 @@ fn histogram_events(state: &mut AppState) {
         None => return,
     };
 
-    state.invalidate_results();
-
     let params = nereids_io::nexus::EventBinningParams {
         n_bins: state.event_n_bins,
         tof_min_us: state.event_tof_min_us,
@@ -93,6 +70,9 @@ fn histogram_events(state: &mut AppState) {
 
     match nereids_io::nexus::load_nexus_events(&path, &params) {
         Ok(data) => {
+            state.invalidate_results();
+            state.open_beam_data = None;
+            state.open_beam_tof_axis = None;
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
             if let Some(nereids_io::nexus::EventRetentionStats {

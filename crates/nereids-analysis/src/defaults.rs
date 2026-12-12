@@ -39,6 +39,19 @@ const fn policy() -> Policy {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PulseFamily {
+    None,
+    Gaussian,
+    Tabulated,
+}
+
+pub const PULSE_FAMILIES: [PulseFamily; 3] = [
+    PulseFamily::None,
+    PulseFamily::Gaussian,
+    PulseFamily::Tabulated,
+];
+pub const MIN_TEMPERATURE_K: f64 = 1.;
 pub const TEMPERATURE_K: f64 = policy().temperature;
 pub const INITIAL_DENSITY: f64 = policy().density;
 pub(crate) const TRANSMISSION_ITERATIONS: usize = policy().transmission_iterations;
@@ -60,7 +73,7 @@ pub fn density(start: f64) -> Param {
 
 pub fn temperature(start: f64, vary: bool) -> Param {
     if vary {
-        free(start, Some(1.), None)
+        free(start, Some(MIN_TEMPERATURE_K), None)
     } else {
         Param::Fixed(start)
     }

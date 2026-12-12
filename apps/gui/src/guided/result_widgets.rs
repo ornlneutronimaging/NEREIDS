@@ -189,7 +189,7 @@ pub(crate) fn save_tile_png(
             .tile_display
             .get(tile_idx)
             .map_or(Colormap::Viridis, |t| t.colormap);
-        let rgba = render_to_rgba(data, colormap, Some(result));
+        let rgba = render_to_rgba(data, colormap, Some(result), false);
         let (h, w) = (data.shape()[0] as u32, data.shape()[1] as u32);
         match image::save_buffer(path, &rgba, w, h, image::ColorType::Rgba8) {
             Ok(()) => format!("Saved PNG: {}", path.display()),
@@ -200,9 +200,13 @@ pub(crate) fn save_tile_png(
 }
 
 /// Draw a vertical colorbar gradient strip next to an image.
-pub(crate) fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colormap: Colormap) {
+pub(crate) fn draw_colorbar(
+    ui: &mut egui::Ui,
+    data: &ndarray::Array2<f64>,
+    colormap: Colormap,
+    bar_height: f32,
+) {
     let bar_width = 16.0;
-    let bar_height = 128.0;
     let n_steps = 64;
 
     let (vmin, vmax) = data_range(data);

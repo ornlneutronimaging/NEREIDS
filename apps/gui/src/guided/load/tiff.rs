@@ -230,3 +230,29 @@ pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf)
     state.normalized = None;
     state.load_error = false;
 }
+
+pub(super) fn reload(state: &mut AppState) {
+    if let Some(path) = [
+        &state.sample_path,
+        &state.open_beam_path,
+        &state.spectrum_path,
+        &state.hdf5_path,
+        &state.hdf5_ob_path,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|p| !p.exists())
+    {
+        state.status_message = format!("File missing · {}", path.display());
+        return;
+    }
+    state.load_error = false;
+    state.sample_data = None;
+    state.open_beam_data = None;
+    state.open_beam_tof_axis = None;
+    if state.input_mode == InputMode::Hdf5Histogram {
+        super::load_hdf5_histogram(state);
+    } else {
+        load_all_data(state);
+    }
+}

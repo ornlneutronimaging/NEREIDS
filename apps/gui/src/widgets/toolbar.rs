@@ -25,6 +25,8 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                 .fit_to_exact_size(egui::vec2(22.0, 22.0));
                 ui.add(logo);
 
+                #[cfg(test)]
+                let start = ui.next_widget_position().x;
                 if ui
                     .add(egui::Button::new("Home").frame(false))
                     .on_hover_text("NEREIDS Home")
@@ -34,9 +36,23 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                 }
 
                 crate::guided::step_bar(ui, state);
+                #[cfg(test)]
+                {
+                    let end = ui.next_widget_position().x;
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("navigation"), start..end));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     help_menu(&ctx, ui, state);
                     ui.checkbox(&mut state.expert, "Expert");
+                    if !state.expert {
+                        let n = advanced_count(state);
+                        if n > 0 {
+                            ui.label(format!(
+                                "{n} advanced {} changed",
+                                if n == 1 { "setting" } else { "settings" }
+                            ));
+                        }
+                    }
                     if crate::guided::can_save(state)
                         && ui
                             .add_enabled(!state.is_saving, egui::Button::new("Save"))
@@ -123,5 +139,73 @@ fn reveal_log_in_file_manager(file: &std::path::Path, dir: &std::path::Path) {
     }
     if let Err(open_err) = opener::open(dir) {
         tracing::error!(error = %open_err, "opener::open failed");
+    }
+}
+
+fn advanced_count(state: &AppState) -> usize {
+    use crate::state::{FitInput, GuidedStep, SpectrumAxis, SpectrumDataSource};
+    use nereids_analysis::{Param, defaults};
+    let count = |flags: &[bool]| flags.iter().filter(|b| **b).count();
+    match state.guided_step {
+        GuidedStep::Load => usize::from(state.rebin_applied),
+        GuidedStep::Normalize => count(&[
+            state.normalize_spectrum_source != SpectrumDataSource::FullImage,
+            state.normalize_spectrum_axis != SpectrumAxis::EnergyEv,
+            state.show_resonance_dips,
+        ]),
+        GuidedStep::Analyze => {
+            let common = count(&[
+                state.baseline_enabled,
+                state.normalization_reference_ev.is_some(),
+                state.analyze_spectrum_axis != SpectrumAxis::EnergyEv,
+                state.analyze_tof_slice_index != 0,
+            ]);
+            let counts = state.fit_input == FitInput::RawCounts;
+            let s = if counts {
+                &state.counts_settings
+            } else {
+                &state.transmission_settings
+            };
+            let default = defaults::fit(vec![], s.path);
+            common
+                + if counts {
+                    count(&[
+                        !state.counts_fit_anorm,
+                        s.interior_knots != default.interior_knots,
+                        s.shared_beam_shape != default.shared_beam_shape,
+                        state.counts_max_iterations != default.max_iterations,
+                        state.counts_charge_ratio_override.is_some(),
+                    ])
+                } else {
+                    count(&[
+                        state.fit_energy_scale,
+                        !matches!(s.spectrum.normalization[0], Param::Free { .. }),
+                        s.max_iterations != default.max_iterations,
+                    ]) + s
+                        .background
+                        .iter()
+                        .zip(default.background)
+                        .filter(|(a, b)| **a != *b)
+                        .count()
+                }
+        }
+        GuidedStep::Results => count(&[
+            state.analyze_spectrum_axis != SpectrumAxis::EnergyEv,
+            state
+                .tile_display
+                .iter()
+                .any(|t| t.colormap != crate::state::Colormap::Viridis),
+        ]),
+        GuidedStep::ForwardModel => usize::from(state.fm_resolution_enabled),
+        GuidedStep::Detectability => count(&[
+            state.detect_resolution_enabled,
+            state.detect_snr_threshold != defaults::TRACE_THRESHOLD,
+            state.detect_i0 != defaults::INCIDENT_COUNTS,
+            state.detect_energy_min != defaults::TOOL_ENERGY_RANGE.0,
+            state.detect_energy_max != defaults::TOOL_ENERGY_RANGE.1,
+            state.detect_n_energy_points != defaults::TOOL_GRID_POINTS,
+            state.detect_temperature_k != defaults::TEMPERATURE_K,
+        ]),
+        _ => 0,
     }
 }

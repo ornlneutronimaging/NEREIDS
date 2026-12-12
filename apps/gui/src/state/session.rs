@@ -30,6 +30,8 @@ pub(crate) struct SessionCache {
     pub(crate) resolution_delta_t_us: f64,
     /// Gaussian ΔL (m), only used when resolution_kind == "gaussian".
     pub(crate) resolution_delta_l_m: f64,
+    #[serde(default)]
+    widths_unset: [bool; 2],
     /// Tabulated resolution file path (if applicable).
     pub(crate) resolution_path: Option<String>,
     /// Energy rebin factor (1 = no rebinning).
@@ -130,12 +132,19 @@ impl SessionCache {
                 ResolutionMode::Gaussian { .. } => "gaussian".to_string(),
                 ResolutionMode::Tabulated { .. } => "tabulated".to_string(),
             },
+            widths_unset: match &state.resolution_mode {
+                ResolutionMode::Gaussian {
+                    delta_t_us,
+                    delta_l_m,
+                } => [delta_t_us.is_none(), delta_l_m.is_none()],
+                _ => [true, true],
+            },
             resolution_delta_t_us: match &state.resolution_mode {
-                ResolutionMode::Gaussian { delta_t_us, .. } => *delta_t_us,
+                ResolutionMode::Gaussian { delta_t_us, .. } => delta_t_us.unwrap_or_default(),
                 _ => 0.0,
             },
             resolution_delta_l_m: match &state.resolution_mode {
-                ResolutionMode::Gaussian { delta_l_m, .. } => *delta_l_m,
+                ResolutionMode::Gaussian { delta_l_m, .. } => delta_l_m.unwrap_or_default(),
                 _ => 0.0,
             },
             resolution_path: match &state.resolution_mode {
@@ -181,6 +190,7 @@ impl SessionCache {
         state.data_type = self.data_type;
         state.preparation_error = None;
         state.input_mode = self.input_mode;
+        state.kind_override = None;
         state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
         state.geometry.time_zero_us = self.delay_us;
         state.temperature_k = self.temperature_k;
@@ -246,14 +256,14 @@ impl SessionCache {
                 }
             } else {
                 ResolutionMode::Gaussian {
-                    delta_t_us: self.resolution_delta_t_us,
-                    delta_l_m: self.resolution_delta_l_m,
+                    delta_t_us: (!self.widths_unset[0]).then_some(self.resolution_delta_t_us),
+                    delta_l_m: (!self.widths_unset[1]).then_some(self.resolution_delta_l_m),
                 }
             }
         } else {
             ResolutionMode::Gaussian {
-                delta_t_us: self.resolution_delta_t_us,
-                delta_l_m: self.resolution_delta_l_m,
+                delta_t_us: (!self.widths_unset[0]).then_some(self.resolution_delta_t_us),
+                delta_l_m: (!self.widths_unset[1]).then_some(self.resolution_delta_l_m),
             }
         };
 

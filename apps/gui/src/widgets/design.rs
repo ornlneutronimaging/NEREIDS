@@ -20,6 +20,8 @@ pub(crate) fn field(
     control: impl FnOnce(&mut Ui) -> Response,
 ) -> Response {
     ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = 25.;
+        ui.set_min_height(25.);
         let width = match label {
             "Fit target" | "Fit path" => 68.,
             "Z" | "A" => 16.,
@@ -35,7 +37,10 @@ pub(crate) fn field(
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.set_min_width(width);
-                    ui.label(label)
+                    ui.add_sized(
+                        [width, 25.],
+                        egui::Label::new(label).halign(egui::Align::Min),
+                    )
                 },
             )
             .inner;
@@ -51,6 +56,44 @@ pub(crate) fn field(
         r
     })
     .inner
+}
+
+pub(crate) fn optional_number(
+    ui: &mut Ui,
+    value: &mut Option<f64>,
+    speed: f64,
+    range: std::ops::RangeInclusive<f64>,
+) -> Response {
+    let empty = value.is_none();
+    let mut number = value.unwrap_or_default();
+    let positive = *range.start() > 0.;
+    let widget = egui::DragValue::from_get_set(|new| {
+        if let Some(v) = new {
+            number = v;
+            *value = (v.is_finite() && (!positive || v > 0.)).then_some(v);
+        }
+        number
+    })
+    .speed(speed)
+    .range((*range.start()).min(0.)..=*range.end())
+    .custom_formatter(move |v, decimals| {
+        if empty {
+            "Enter value".into()
+        } else {
+            egui::emath::format_with_decimals_in_range(v, decimals)
+        }
+    });
+    let r = ui.add(widget);
+    if empty
+        && !positive
+        && ui.input(|i| {
+            i.accesskit_action_requests(r.id, egui::accesskit::Action::SetValue)
+                .any(|r| matches!(r.data, Some(egui::accesskit::ActionData::NumericValue(0.))))
+        })
+    {
+        *value = Some(0.);
+    }
+    r
 }
 
 pub(crate) fn density(value: f64) -> String {
@@ -337,35 +380,40 @@ pub(crate) fn resolution_card(
     flight_path_m: f64,
     dialogs: &mut crate::file_dialog::FileDialogs,
     target: crate::file_dialog::ResolutionTarget,
-    expert: bool,
 ) -> ResolutionCardResult {
     let mut changed = false;
 
     card_with_header(ui, "Pulse family", None, |ui| {
+        use nereids_analysis::defaults::{PULSE_FAMILIES, PulseFamily as Family};
+        let name = |f| match f {
+            Family::None => "None",
+            Family::Gaussian => "Gaussian",
+            Family::Tabulated => "From file",
+        };
         let mut choice = if !*enabled {
-            "None"
+            Family::None
         } else if matches!(mode, ResolutionMode::Gaussian { .. }) {
-            "Gaussian"
+            Family::Gaussian
         } else {
-            "From file"
+            Family::Tabulated
         };
         let previous = choice;
         field(ui, "Family", "", "", |ui| {
             egui::ComboBox::from_id_salt("family")
-                .selected_text(choice)
+                .selected_text(name(choice))
                 .show_ui(ui, |ui| {
-                    for item in ["None", "Gaussian", "From file"] {
-                        ui.selectable_value(&mut choice, item, item);
+                    for item in PULSE_FAMILIES {
+                        ui.selectable_value(&mut choice, item, name(item));
                     }
                 })
                 .response
         });
         if choice != previous {
-            *enabled = choice != "None";
-            if choice == "Gaussian" {
+            *enabled = choice != Family::None;
+            if choice == Family::Gaussian {
                 *mode = ResolutionMode::default();
             }
-            if choice == "From file" {
+            if choice == Family::Tabulated {
                 *mode = ResolutionMode::Tabulated {
                     path: Default::default(),
                     data: None,
@@ -379,40 +427,22 @@ pub(crate) fn resolution_card(
         }
         if !flight_path_m.is_finite() || flight_path_m <= 0. {
             ui.label(crate::state::BROADENING_PATH_REQUIRED);
-            return;
-        }
-        if !expert && matches!(mode, ResolutionMode::Gaussian { .. }) {
-            ui.label("Use Expert to edit the pulse widths.");
-            return;
         }
         match mode {
             ResolutionMode::Gaussian {
                 delta_t_us,
                 delta_l_m,
             } => {
-                ui.horizontal(|ui| {
-                    ui.label(format!("Flight path: {flight_path_m:.2} m"));
-                });
-                let prev_dt = *delta_t_us;
-                let prev_dl = *delta_l_m;
-                field(ui, "Timing width", "µs", "", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut *delta_t_us)
-                            .speed(0.1)
-                            .range(0.0..=100.),
-                    )
-                })
-                .on_hover_text("Gaussian width W = √2 σ");
-                field(ui, "Path width", "m", "", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut *delta_l_m)
-                            .speed(0.001)
-                            .range(0.0..=1.),
-                    )
-                })
-                .on_hover_text("Gaussian width W = √2 σ");
-                if *delta_t_us != prev_dt || *delta_l_m != prev_dl {
-                    changed = true;
+                for (label, unit, width, speed) in [
+                    ("Timing width", "µs", delta_t_us, 0.1),
+                    ("Path width", "m", delta_l_m, 0.001),
+                ] {
+                    let previous = *width;
+                    field(ui, label, unit, "", |ui| {
+                        optional_number(ui, width, speed, 0.0..=f64::MAX)
+                    })
+                    .on_hover_text("Gaussian width W = √2 σ");
+                    changed |= *width != previous;
                 }
             }
             ResolutionMode::Tabulated { path, data, error } => {

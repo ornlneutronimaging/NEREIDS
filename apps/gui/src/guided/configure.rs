@@ -22,38 +22,20 @@ fn geometry_field(
         "entered"
     };
     let length = unit == "m";
-    let empty = value.is_none();
-    let mut current = value.unwrap_or_default();
-    let widget = egui::DragValue::from_get_set(|new| {
-        if let Some(v) = new {
-            current = v;
-            *value = (v.is_finite() && (!length || v > 0.)).then_some(v);
-        }
-        current
-    })
-    .range(if length {
-        0.0..=f64::MAX
-    } else {
-        f64::MIN..=f64::MAX
-    })
-    .speed(0.1)
-    .custom_formatter(move |v, decimals| {
-        if empty {
-            "Enter value".into()
-        } else {
-            egui::emath::format_with_decimals_in_range(v, decimals)
-        }
+    let previous = *value;
+    design::field(ui, label, unit, hint, |ui| {
+        design::optional_number(
+            ui,
+            value,
+            0.1,
+            if length {
+                f64::MIN_POSITIVE..=f64::MAX
+            } else {
+                f64::MIN..=f64::MAX
+            },
+        )
     });
-    let response = design::field(ui, label, unit, hint, |ui| ui.add(widget));
-    let entered_zero = empty
-        && ui.input(|i| {
-            i.accesskit_action_requests(response.id, egui::accesskit::Action::SetValue)
-                .any(|r| matches!(r.data, Some(egui::accesskit::ActionData::NumericValue(0.))))
-        });
-    if !length && entered_zero {
-        *value = Some(current);
-    }
-    if response.changed() || empty && value.is_some() {
+    if *value != previous {
         *recorded = None;
     }
 }
@@ -80,6 +62,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             state.calibration.is_some(),
         );
         if previous_beamline != state.geometry {
+            state.before_calibration = None;
             state.calibration = None;
             state.calibration_report = None;
             super::normalize::beamline_changed(state);
@@ -158,7 +141,41 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         }
         ui.add_space(8.0);
 
-        let chip_result = isotope_chips_flow(ui, state);
+        let compact = !state.expert
+            && (!state.isotope_entries.is_empty() || !state.isotope_groups.is_empty());
+        let chip_result = if compact {
+            let names = state
+                .isotope_entries
+                .iter()
+                .map(|e| (&e.symbol, e.initial_density, e.enabled, e.endf_status))
+                .chain(
+                    state
+                        .isotope_groups
+                        .iter()
+                        .map(|g| (&g.name, g.initial_density, g.enabled, g.overall_status())),
+                )
+                .map(|(label, density, enabled, status)| {
+                    let state = if !enabled {
+                        "Off"
+                    } else if status == EndfStatus::Loaded {
+                        "✓ ENDF"
+                    } else if status == EndfStatus::Failed {
+                        "Failed"
+                    } else {
+                        "Loading"
+                    };
+                    format!("{label}  {}  {state}", design::density(density))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            ui.menu_button(format!("Edit isotopes   {names} ▾"), |ui| {
+                isotope_chips_flow(ui, state)
+            })
+            .inner
+            .unwrap_or(ChipFlowResult { changed: false })
+        } else {
+            isotope_chips_flow(ui, state)
+        };
         if chip_result.changed {
             state.clear_analyze_downstream();
         }
@@ -168,7 +185,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         let any_fetch_active =
             state.is_fetching_endf || state.is_fetching_fm_endf || state.is_fetching_detect_endf;
         ui.add_enabled_ui(!state.is_fetching_endf, |ui| {
-            ui.horizontal(|ui| {
+            let add = |ui: &mut egui::Ui| {
                 if ui.button("Add Isotope...").clicked() {
                     state.periodic_table_open = true;
                     state.periodic_table_target = PeriodicTableTarget::Configure;
@@ -186,7 +203,12 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                         install_local_endf_dialog(state);
                     }
                 });
-            });
+            };
+            if compact {
+                ui.menu_button("Add isotope or element ▾", add);
+            } else {
+                ui.horizontal(add);
+            }
         });
 
         let has_pending = state
@@ -247,16 +269,27 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::Configure,
-        state.expert,
     );
     if res.changed {
+        state.before_calibration = None;
         state.calibration = None;
         state.calibration_report = None;
         state.transmission_settings.instrument = None;
         state.counts_settings.instrument = None;
-        state.clear_analyze_downstream();
+        state.settings_changed();
     }
     ui.collapsing("Calibrate from a reference sample", |ui| {
+        if design::field(ui, "Temperature", "K", "", |ui| {
+            ui.add(
+                egui::DragValue::new(&mut state.temperature_k)
+                    .range(nereids_analysis::defaults::MIN_TEMPERATURE_K..=f64::MAX)
+                    .speed(0.1),
+            )
+        })
+        .changed()
+        {
+            state.settings_changed();
+        }
         super::analyze::reference(ui, state);
     });
 }
