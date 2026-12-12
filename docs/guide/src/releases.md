@@ -6,10 +6,14 @@ versions to the intended stable version before cutting a candidate. Both
 
 ## Cut a candidate
 
+For both candidate and stable tags, the tagged commit must have been the
+head of a push to `next` with a successful CI run. An intermediate commit
+in a multi-commit push gets no CI run of its own. The release workflow also
+runs the local reachability, Clippy and rustdoc checks and the cask update test.
+
 After the server tests and push CI pass on `next`, hold that commit while QA
-evaluates it. Both candidate and stable tags require a green `next` CI run
-for that exact commit, Clippy and the cask update test. Fast-forward `qa` and
-push a lightweight candidate tag together. For example:
+evaluates it. Fast-forward `qa` and push a lightweight candidate tag together.
+For example, use these commands for the first 0.4.0 candidate.
 
 ```sh
 git fetch origin &&

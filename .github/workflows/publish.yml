@@ -71,7 +71,11 @@ jobs:
             echo "::error::Require successful next CI for $sha"
             exit 1
           fi
-      - run: cargo clippy --locked --workspace --exclude nereids-python --all-targets -j 2 -- -D warnings
+      - name: Check reachability, Clippy and rustdoc
+        env:
+          RUST_TEST_THREADS: 2
+          CARGO_BUILD_JOBS: 2
+        run: python3 scripts/check_reachability.py
       - run: python3 scripts/test_update_cask.py
 
   # ── Library wheels (Python bindings) ──────────────────────────────────
