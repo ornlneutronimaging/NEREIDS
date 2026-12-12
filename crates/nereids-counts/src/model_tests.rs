@@ -287,6 +287,53 @@ fn map_and_invalid_acquisitions() {
     let map = map_counts(&cube, &c, &cfg, &|_, _| false).unwrap();
     assert_eq!(map.fits[0].as_ref().unwrap_err(), &CountsError::NoCounts);
     assert!(map.fits[1].as_ref().unwrap().expected_open.is_empty());
+    let mut pixels = vec![data(8); 8];
+    pixels[2].sample[1] = 1000;
+    pixels[2].excluded = Some((0..8).map(|i| i == 1).collect());
+    pixels[4].sample.fill(0);
+    pixels[4].open.fill(0);
+    let selected = [0, 2, 3, 4, 5, 6, 7];
+    let run = |threads, stop| {
+        let mut results = Vec::new();
+        visit_counts_pixels(
+            selected.len(),
+            &c,
+            &cfg,
+            &FitControl {
+                threads: Some(threads),
+                ..FitControl::new(cfg.max_iterations)
+            },
+            &|done, _| done == stop,
+            |i| Ok::<_, CountsError>(&pixels[selected[i]]),
+            |i, result| {
+                results.push((
+                    selected[i],
+                    result.and_then(|(_, fit)| fit).map(|f| {
+                        (
+                            f.densities[0].to_bits(),
+                            f.density_errors[0].map(f64::to_bits),
+                            f.half_deviance.to_bits(),
+                            f.degrees_of_freedom,
+                            f.iterations,
+                        )
+                    }),
+                ));
+            },
+        )
+        .unwrap();
+        results
+    };
+    for stop in [selected.len(), 5] {
+        let serial = run(1, stop);
+        assert_eq!(serial, run(3, stop));
+        assert_eq!(serial.len(), stop);
+        assert!(serial.iter().all(|(pixel, _)| *pixel != 1));
+        assert_eq!(serial[3], (4, Err(CountsError::NoCounts)));
+        assert_eq!(
+            serial[1].1.as_ref().unwrap().3 + 2,
+            serial[0].1.as_ref().unwrap().3
+        );
+    }
     cfg.beam = Beam::Free;
     cfg.shared_beam_shape = true;
     let calls = std::cell::RefCell::new(vec![]);

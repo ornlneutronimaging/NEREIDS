@@ -14,6 +14,8 @@ pub struct LastIterate {
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransmissionError {
+    #[error(transparent)]
+    WorkerStopped(#[from] nereids_core::solver::PixelWorkerStopped),
     #[error("The fit is pressing against the pre-origin limit. {0}")]
     PreOriginLimit(nereids_physics::resolution::ResolutionError),
     #[error("Check the lengths and values of the transmission inputs.")]

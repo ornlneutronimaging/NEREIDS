@@ -494,14 +494,18 @@ pub fn map_counts(
 }
 
 /// Fit spectra on common bin edges with any shared beam shape already determined.
-pub fn visit_counts_pixels<'a, D: std::borrow::Borrow<CountsData> + Send, E: Send>(
+pub fn visit_counts_pixels<
+    'a,
+    D: std::borrow::Borrow<CountsData> + Send,
+    E: Send + From<nereids_core::solver::PixelWorkerStopped>,
+>(
     count: usize,
     calibration: &Calibration,
     config: &'a CountsConfig,
     control: &FitControl,
     progress: &Progress<'_>,
     read: impl Fn(usize) -> Result<D, E> + Sync,
-    mut store: impl FnMut(usize, Result<(D, Result<CountsFit, CountsError>), E>),
+    store: impl FnMut(usize, Result<(D, Result<CountsFit, CountsError>), E>),
 ) -> Result<(), CountsError> {
     if config
         .moderator
@@ -547,10 +551,7 @@ pub fn visit_counts_pixels<'a, D: std::borrow::Borrow<CountsData> + Send, E: Sen
             });
             Ok((pixel, result))
         },
-        |i, result| {
-            store(i, result);
-            true
-        },
+        store,
     );
     Ok(())
 }

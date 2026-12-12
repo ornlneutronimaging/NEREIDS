@@ -529,19 +529,56 @@ pub(super) fn parallel_maps(
     isotopes: &Isotopes,
     settings: &FitSettings,
 ) {
+    let mut selected = mask.clone();
+    selected[[0, 1]] = false;
+    let mut exclusions = ndarray::Array3::from_elem(d.shape(), false);
+    exclusions[[1, 0, 2]] = true;
+    let excluded = (settings.path == FitPath::Transmission).then_some(&exclusions);
     let run = |threads, stop| {
         let mut settings = settings.clone();
         settings.threads = Some(threads);
         let last = std::cell::Cell::new(0);
-        map(d, mask, isotopes, &settings, None, &|done, total, _| {
-            assert_eq!(total, 9);
-            assert!(last.replace(done) <= done);
-            done == stop
-        })
-        .unwrap()
+        let (report, _) = map_with_region(
+            d,
+            &selected,
+            isotopes,
+            &settings,
+            None,
+            &|done, total, _| {
+                assert_eq!(total, 8);
+                assert!(last.replace(done) <= done);
+                done == stop
+            },
+            excluded,
+        )
+        .unwrap();
+        report
     };
-    let serial = run(1, usize::MAX);
-    let parallel = run(3, usize::MAX);
+    for stop in [usize::MAX, 5] {
+        let serial = run(1, stop);
+        let parallel = run(3, stop);
+        assert_eq!(serial.complete, stop == usize::MAX);
+        assert_eq!(serial.status_counts["masked"], 1);
+        assert!(serial.pixel(0, 1).is_none());
+        assert!(serial.pixel(0, 4).unwrap().is_err());
+        assert_eq!(
+            serial.status_counts["fitted"],
+            if serial.complete { 7 } else { 4 }
+        );
+        if !serial.complete {
+            assert!(serial.status.row(0).iter().skip(6).all(|&v| v == UNVISITED));
+        }
+        if excluded.is_some() {
+            assert_eq!(
+                serial.degrees_of_freedom[[0, 2]] + 1,
+                serial.degrees_of_freedom[[0, 0]]
+            );
+        }
+        same_map(&serial, &parallel);
+    }
+}
+
+fn same_map(serial: &MapReport, parallel: &MapReport) {
     let bits = |plane: &Array2<f64>| plane.mapv(f64::to_bits);
     assert_eq!(serial.complete, parallel.complete);
     assert_eq!(serial.status, parallel.status);
@@ -580,9 +617,4 @@ pub(super) fn parallel_maps(
         assert_eq!(a.bound, b.bound);
         assert_eq!(a.determined, b.determined);
     }
-    let stopped = run(3, 2 + usize::from(settings.path == FitPath::Transmission));
-    assert!(!stopped.complete);
-    assert_eq!(stopped.status_counts["fitted"], 2);
-    assert_eq!(stopped.status[[0, 0]], serial.status[[0, 0]]);
-    assert_eq!(stopped.status[[0, 1]], serial.status[[0, 1]]);
 }

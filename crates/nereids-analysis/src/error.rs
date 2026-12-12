@@ -110,6 +110,15 @@ impl From<String> for IoFailure {
     }
 }
 
+impl From<nereids_core::solver::PixelWorkerStopped> for AnalysisError {
+    fn from(error: nereids_core::solver::PixelWorkerStopped) -> Self {
+        Self::Model {
+            message: error.to_string().into(),
+            context: Box::default(),
+        }
+    }
+}
+
 impl From<nereids_io::error::IoError> for AnalysisError {
     fn from(error: nereids_io::error::IoError) -> Self {
         use nereids_io::error::IoError;

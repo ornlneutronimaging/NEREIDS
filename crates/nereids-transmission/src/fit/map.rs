@@ -296,24 +296,20 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send
             let result = fit_cached(&data, config, levels, Some(&domain), local);
             Ok((values, result))
         },
-        |i, result: Result<_, TransmissionError>| {
-            match result {
-                Ok((_, Err(TransmissionError::IterationLimit(s)))) if s.cancelled => return false,
-                Ok((values, fit)) => sink(i, &data(&axis, &values), fit),
-                Err(error) => sink(
-                    i,
-                    &TransmissionData {
-                        times_us: axis.times,
-                        bin_edges_us: axis.edges,
-                        incident_flux: axis.flux,
-                        transmission: &[],
-                        sigma: &[],
-                        excluded: None,
-                    },
-                    Err(error),
-                ),
-            }
-            true
+        |i, result: Result<_, TransmissionError>| match result {
+            Ok((values, fit)) => sink(i, &data(&axis, &values), fit),
+            Err(error) => sink(
+                i,
+                &TransmissionData {
+                    times_us: axis.times,
+                    bin_edges_us: axis.edges,
+                    incident_flux: axis.flux,
+                    transmission: &[],
+                    sigma: &[],
+                    excluded: None,
+                },
+                Err(error),
+            ),
         },
     );
     Ok((region_fit, held_nuisance))

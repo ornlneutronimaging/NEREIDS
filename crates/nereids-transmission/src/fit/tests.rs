@@ -162,29 +162,25 @@ fn mapped_spectra_and_cancellation() {
     .unwrap();
     assert!(!partial.complete);
     assert_eq!(partial.pixels.len(), 2);
-    let starts = std::cell::Cell::new(0);
     let control = FitControl {
         threads: Some(3),
         max_iterations: 500,
-        progress: &|i, _, _| {
-            if i == 0 {
-                starts.set(starts.get() + 1);
-            }
-            starts.get() == 2
-        },
+        progress: &|_, _, _| panic!("unexpected pixel iteration"),
     };
     let partial = map_transmission_with_control(
         &cube,
         &cfg,
         &Progress {
-            cancel: &|_, _| false,
+            cancel: &|done, _| done == 2,
         },
         None,
         &control,
     )
     .unwrap();
     assert!(!partial.complete);
+    assert_eq!(partial.pixels.len(), 2);
     assert!(partial.pixels.last().is_some_and(Result::is_err));
+    observations::worker_failure();
 }
 
 #[test]
