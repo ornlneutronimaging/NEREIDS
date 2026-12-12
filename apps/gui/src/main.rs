@@ -39,11 +39,7 @@ fn main() -> eframe::Result {
             egui_extras::install_image_loaders(&cc.egui_ctx);
             theme::configure_fonts(&cc.egui_ctx);
             let mut app = app::NereidsApp::new(&cc.egui_ctx, cc.storage);
-            if let Some(report) = logging::take_crash(&logging::log_dir()) {
-                app.state
-                    .notices
-                    .fail(nereids_analysis::Operation::Crash, report);
-            }
+            app.state.notices.previous_crash(&logging::log_dir());
             if let Some(ref path) = project_arg {
                 project::load_project_from_path(&mut app.state, path);
             }

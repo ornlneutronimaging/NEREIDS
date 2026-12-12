@@ -223,7 +223,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .filter_map(|e| {
             Some((
                 e.symbol.as_str(),
-                e.resonance_data.as_ref()?,
+                e.resonance_data.as_deref()?,
                 e.initial_density,
             ))
         })
@@ -241,7 +241,13 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    if state.fm_spectrum.is_none() || state.fm_stale {
+    if (state.fm_spectrum.is_none() || state.fm_stale)
+        && !tool_groups::pending(&state.fm_groups)
+        && !state
+            .fm_isotope_entries
+            .iter()
+            .any(|e| e.enabled && e.endf_status == EndfStatus::Pending)
+    {
         let retry = state.paused == Some(nereids_analysis::Operation::Forward);
         if state.job.is_none() && (!retry || ui.button("Run again").clicked()) {
             crate::jobs::start(
@@ -368,29 +374,21 @@ pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
     use nereids_core::types::Isotope;
     use nereids_io::endf as retrieval;
 
+    let mut missing = Vec::new();
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_indices: Vec<usize> = Vec::new();
     for (i, entry) in state.fm_isotope_entries.iter().enumerate() {
         if entry.enabled && entry.endf_status == EndfStatus::Pending {
             let isotope = match Isotope::new(entry.z, entry.a) {
                 Ok(iso) => iso,
-                Err(e) => {
-                    state.notices.fail(
-                        nereids_analysis::Operation::Fetch,
-                        format!("Invalid isotope {}: {}", entry.symbol, e),
-                    );
+                Err(_) => {
+                    missing.push(entry.symbol.clone());
                     failed_indices.push(i);
                     continue;
                 }
             };
             if retrieval::mat_number(&isotope, state.endf_library).is_none() {
-                state.notices.fail(
-                    nereids_analysis::Operation::Fetch,
-                    format!(
-                        "Unavailable isotope {} — isotope not in database",
-                        entry.symbol
-                    ),
-                );
+                missing.push(entry.symbol.clone());
                 failed_indices.push(i);
                 continue;
             }
@@ -409,15 +407,13 @@ pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
     }
 
     tool_groups::enqueue(
-        &mut state.notices,
+        &mut missing,
         &mut state.fm_groups,
         state.endf_library,
         FetchTarget::ForwardModel,
         &mut work,
     );
-    if !work.is_empty() {
-        crate::jobs::fetch(state, work);
-    }
+    crate::jobs::fetch(state, work, missing);
 }
 
 pub(crate) fn predict_spectrum(state: &mut AppState) {
@@ -428,7 +424,7 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
         .filter_map(|e| {
             Some((
                 e.symbol.as_str(),
-                e.resonance_data.as_ref()?,
+                e.resonance_data.as_deref()?,
                 e.initial_density,
             ))
         })
@@ -450,9 +446,20 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
     ) {
         Ok(instrument) => instrument,
         Err(message) => {
+            let e = match state.fm_resolution_mode {
+                crate::state::ResolutionMode::Gaussian {
+                    delta_t_us: None, ..
+                }
+                | crate::state::ResolutionMode::Gaussian {
+                    delta_l_m: None, ..
+                } if state.geometry.flight_path_m.is_some_and(|p| p > 0.) => {
+                    nereids_analysis::AnalysisError::missing_widths()
+                }
+                _ => nereids_analysis::AnalysisError::Input(message),
+            };
             state
                 .notices
-                .fail(nereids_analysis::Operation::Forward, message);
+                .analysis(nereids_analysis::Operation::Forward, e);
             return;
         }
     };
@@ -469,12 +476,13 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
             instrument.as_ref(),
         )
         .map(|r| r.predicted)
-        .map_err(|e| e.to_string())
     };
     match predict(&isotopes) {
         Ok(combined) => state.fm_spectrum = Some(combined),
         Err(e) => {
-            state.notices.fail(nereids_analysis::Operation::Forward, e);
+            state
+                .notices
+                .analysis(nereids_analysis::Operation::Forward, e);
             return;
         }
     }
@@ -485,7 +493,11 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
         }
         match predict(std::slice::from_ref(material)) {
             Ok(t) => state.fm_per_isotope_spectra.push(((*symbol).into(), t)),
-            Err(e) => return state.notices.fail(nereids_analysis::Operation::Forward, e),
+            Err(e) => {
+                return state
+                    .notices
+                    .analysis(nereids_analysis::Operation::Forward, e);
+            }
         }
     }
 

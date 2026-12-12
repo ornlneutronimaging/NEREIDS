@@ -11,6 +11,12 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         let (h, w) = map.converged_map.dim();
         state.selected_pixel = Some((h / 2, w / 2));
     }
+    if state.inspecting_map() {
+        state
+            .notices
+            .active
+            .retain(|n| !matches!(n.action, Some(crate::notice::Action::ExportAs(_))));
+    }
     let exporting = state.results_tab == 3;
     let disabled = if exporting && state.export_directory.is_none() {
         Some("Choose an export folder.")
@@ -165,7 +171,10 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 raw
             };
             if let Some(rms) = residuals.rms {
-                ui.label(format!("Root mean square residual   {rms:.4e}"));
+                ui.label(format!(
+                    "Root mean square residual   {}",
+                    design::number(rms)
+                ));
             }
             let source = &report.provenance;
             let Some(energies) = nereids_analysis::energy_scale(source.geometry, false)
@@ -188,7 +197,8 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 && let Some(max) = residuals.max_abs
             {
                 ui.label(format!(
-                    "Maximum absolute residual   {max:.4e}   ·   {} points",
+                    "Maximum absolute residual   {}   ·   {} points",
+                    design::number(max),
                     points.len()
                 ));
             }
@@ -409,6 +419,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
             label,
             &mut state.tile_display,
             &mut state.file_dialogs,
+            state.job.is_some(),
         );
     }
     for warning in &map.warnings {

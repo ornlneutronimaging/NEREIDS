@@ -8,16 +8,35 @@ pub(super) fn export(s: &mut crate::state::AppState) {
     crate::jobs::wait(s);
 }
 pub(super) fn settle(gui: &mut Gui) {
+    let map = gui
+        .state()
+        .state
+        .job
+        .as_ref()
+        .is_some_and(|job| job.op == Map);
     let start = Instant::now();
-    while gui.state().state.job.is_some() || gui.state().state.confirm.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(15));
+    let interval = Duration::from_millis(if map { 10 } else { 1 });
+    for _ in 0..24000 {
+        if gui.state().state.job.is_none()
+            && gui.state().state.confirm.is_none()
+            && gui.state().state.retiring.is_empty()
+        {
+            gui.step();
+            if gui.state().state.job.is_none()
+                && gui.state().state.confirm.is_none()
+                && gui.state().state.retiring.is_empty()
+            {
+                return;
+            }
+        }
         if let Some(b) = gui.query_by_label("Replace") {
             b.click_accesskit();
         }
-        std::thread::sleep(Duration::from_millis(1));
+        assert!(start.elapsed() < Duration::from_secs(if map { 240 } else { 20 }));
+        std::thread::sleep(interval);
         gui.step();
     }
-    gui.step();
+    panic!("Job still running after 24000 frames");
 }
 
 pub(super) fn pick(gui: &mut Gui, label: &str, path: &std::path::Path) {
@@ -90,42 +109,21 @@ fn source(op: Operation) -> GuidedStep {
     }
 }
 
-fn submit(s: &mut AppState, op: Operation, root: &std::path::Path, bad: bool) {
+fn submit(s: &mut AppState, op: Operation, root: &std::path::Path) {
     let root = root.to_owned();
-    let file = if bad {
-        root.join("missing.h5")
-    } else {
-        root.join("missing-flight-path.h5")
-    };
-    let data = if bad {
-        root.join("missing.tif")
-    } else {
-        root.join("sample.tif")
-    };
+    let file = root.join("missing-flight-path.h5");
+    let data = root.join("sample.tif");
     s.guided_step = source(op);
     s.notices.source = s.guided_step;
     let job = crate::jobs::start;
     match op {
         Open => {
             s.unsaved = false;
-            crate::project::load_project_from_path(
-                s,
-                &if bad {
-                    file
-                } else {
-                    root.join("single-pixel.h5")
-                },
-            );
+            crate::project::load_project_from_path(s, &root.join("single-pixel.h5"));
         }
-        Save => crate::project::on_save_project_picked(
-            s,
-            if bad {
-                file.join("project")
-            } else {
-                root.join("saved")
-            },
-            SaveDataMode::Embedded,
-        ),
+        Save => {
+            crate::project::on_save_project_picked(s, root.join("saved"), SaveDataMode::Embedded)
+        }
         _ => job(s, op, move |s: &mut AppState| match op {
             Tiff | Axis => {
                 s.sample_data = None;
@@ -134,11 +132,7 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path, bad: bool) {
                 } else {
                     data
                 });
-                s.spectrum_path = Some(if bad {
-                    root.join("missing.txt")
-                } else {
-                    root.join("edges.txt")
-                });
+                s.spectrum_path = Some(root.join("edges.txt"));
                 s.open_beam_path = None;
                 s.open_beam_data = None;
                 guided::load::load_all_data(s);
@@ -160,11 +154,8 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path, bad: bool) {
             Uncertainty => guided::load::uncertainties(s, data),
             Rebin => {
                 s.rebin_factor = 2;
-                if bad {
-                    s.axis.values.clear();
-                }
                 if let Err(e) = guided::rebin::apply_rebin(s) {
-                    s.notices.fail(op, e);
+                    s.notices.analysis(op, e);
                 }
             }
             Pulse => crate::file_dialog::on_resolution_file_picked(
@@ -173,31 +164,9 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path, bad: bool) {
                 root.join("missing-pulse.txt"),
             ),
             Normalize => {
-                if bad {
-                    s.axis.values.clear();
-                }
                 guided::normalize::normalize_data(s);
             }
             Pixel | Region | Map => {
-                if bad && op == Map {
-                    for cube in [&mut s.sample_data, &mut s.open_beam_data] {
-                        let original = cube.as_ref().unwrap();
-                        let (n, h, w) = original.dim();
-                        let two = ndarray::Array3::from_shape_fn((n, 1, 2), |(i, _, _)| {
-                            original[[i, h / 2, w / 2]]
-                        });
-                        *cube = Some(Arc::new(two));
-                    }
-                    Arc::make_mut(s.sample_data.as_mut().unwrap())[[0, 0, 1]] = -1.;
-                    s.rois.clear();
-                    s.dead_pixels = None;
-                    s.selected_pixel = Some((0, 0));
-                } else if bad {
-                    s.normalization_reference_ev = Some(-1.);
-                    s.geometry.flight_path_m = None;
-                    s.energies = None;
-                    s.axis.values.clear();
-                }
                 let target = match op {
                     Pixel => Selection::Pixel,
                     Region => Selection::Region,
@@ -208,37 +177,26 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path, bad: bool) {
                 }
             }
             Calibrate => {
-                if bad {
-                    s.selected_pixel = None;
-                }
                 if let Err(e) = guided::analyze::calibrate_pixel(s) {
-                    s.notices.fail(op, e);
+                    s.notices.analysis(op, e);
                 }
             }
             Forward => {
                 guided::forward_model::copy_config_to_fm(s);
-                if bad {
-                    s.fm_resolution_enabled = true;
-                    s.fm_resolution_mode = crate::state::ResolutionMode::default();
-                }
                 guided::forward_model::predict_spectrum(s);
             }
             Detect => {
-                if !bad {
-                    guided::detectability::copy_config_to_detect_matrix(s);
-                    s.detect_trace_entries.push(crate::state::DetectTraceEntry {
-                        z: 9,
-                        a: 19,
-                        symbol: "F-19".into(),
-                        concentration_ppm: 1000.,
-                        resonance_data: Some(fixture::material(9, 19)),
-                        endf_status: crate::state::EndfStatus::Loaded,
-                    });
-                    s.detect_n_energy_points = 100;
-                } else {
-                    s.detect_matrix_entries.clear();
-                    s.detect_groups.clear();
-                }
+                guided::detectability::copy_config_to_detect_matrix(s);
+                s.detect_trace_entries.push(crate::state::DetectTraceEntry {
+                    z: 9,
+                    a: 19,
+                    symbol: "F-19".into(),
+                    concentration_ppm: 1000.,
+                    resonance_data: Some((fixture::material(9, 19)).into()),
+                    endf_status: crate::state::EndfStatus::Loaded,
+                });
+                s.detect_n_energy_points = 100;
+
                 guided::detectability::run_detectability(s);
             }
             Fetch => crate::jobs::receive(
@@ -248,108 +206,15 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path, bad: bool) {
                     a: 56,
                     symbol: "Fe-56".into(),
                     target: crate::state::FetchTarget::Configure,
-                    result: if bad {
-                        Err("Unavailable offline".into())
-                    } else {
-                        Ok(fixture::material(26, 56))
-                    },
+                    result: Ok(fixture::material(26, 56)),
                 },
             ),
             Export => {
-                s.export_directory = Some(if bad { file } else { root });
+                s.export_directory = Some(root);
                 guided::result_widgets::run_export(s);
             }
             _ => unreachable!(),
         }),
-    }
-}
-
-pub(super) fn failures(
-    gui: &mut Gui,
-    root: &std::path::Path,
-    mut visit: impl FnMut(&mut Gui, &str),
-) {
-    let _log = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_writer(|| crate::logging::Recent)
-            .with_ansi(false)
-            .finish(),
-    );
-    for op in JOBS.into_iter().chain([Save, Crash]) {
-        let s = &mut gui.state_mut().state;
-        s.notices = Default::default();
-        if op == Crash {
-            let path = root.join("interrupted.log");
-            std::fs::write(&path, "Unexpected shutdown").unwrap();
-            s.guided_step = GuidedStep::Landing;
-            s.notices
-                .fail(op, crate::logging::take_crash(root).unwrap());
-            assert!(crate::logging::take_crash(root).is_none());
-        } else {
-            submit(s, op, root, true);
-            crate::jobs::wait(s);
-        }
-        gui.run_steps(2);
-        let n = &gui.state().state.notices.latest;
-        assert!(n.severity == Severity::Error, "{op:?} {}", n.detail);
-        assert_eq!(n.operation, Some(op));
-        if op == Map {
-            assert!(n.summary.contains("total 1,"), "{}", n.summary);
-            assert_eq!(
-                gui.state()
-                    .state
-                    .spatial_result
-                    .as_ref()
-                    .unwrap()
-                    .n_converged,
-                1
-            );
-        }
-        assert_eq!(n.step, gui.state().state.guided_step);
-        eprintln!("Report | {} | {}", op.label(), n.summary);
-        gui.get_by_label(&n.summary);
-        gui.get_by_label("Show log");
-        gui.get_by_label("Copy report");
-        assert!(n.summary.matches('.').count() <= 2);
-        for bad in [
-            "{",
-            "}",
-            "Some(",
-            "Err(",
-            "IoError",
-            "AnalysisError",
-            "MAT number",
-            "Method 2",
-        ] {
-            assert!(!n.summary.contains(bad));
-        }
-        assert!(
-            [
-                "Check", "Choose", "Select", "Supply", "Adjust", "Retry", "Reopen", "Fix", "Refine"
-            ]
-            .iter()
-            .any(|v| n.summary.contains(v)),
-            "{}",
-            n.summary
-        );
-        assert!(
-            n.lines
-                .lines()
-                .any(|line| line.contains(op.label()) && line.contains("ERROR")),
-            "{}",
-            n.lines
-        );
-        let mut report = n.clone();
-        let user = std::env::var("USER").unwrap_or_else(|_| "testperson".into());
-        report.detail.push_str(&format!(
-            " {user} /private/example data/hidden/file.tif C:\\folder\\more\\beam.tif"
-        ));
-        let copy = report.copy_report();
-        for forbidden in ["/", "\\", &user, "hidden", "folder\\more"] {
-            assert!(!copy.contains(forbidden), "{copy}");
-        }
-        assert!(copy.contains("file.tif") && copy.contains("beam.tif"));
-        visit(gui, &format!("failure-{}", op.label()));
     }
 }
 
@@ -363,7 +228,9 @@ fn reports_and_actions() {
     pick(&mut gui, "Open project", &path);
     step(&mut gui, GuidedStep::Analyze);
     press(&mut gui, "Fit pixel");
+    let temperature = gui.state().state.temperature_k;
     history(&mut gui, &path);
+    gui.state_mut().state.temperature_k = temperature;
     let s = &mut gui.state_mut().state;
     s.notices = Default::default();
     s.notices.source = GuidedStep::Load;
@@ -381,9 +248,7 @@ fn reports_and_actions() {
     gui.get_by_label("Check the file picker.");
     press(&mut gui, "Dismiss");
     assert!(gui.query_by_label("Check the file picker.").is_none());
-    failures(&mut gui, root, |_, _| {});
-    dispatch(&mut gui, Role::Button, "Show log");
-    assert!(gui.state().state.notices.log.is_some());
+    super::failures::exercise(&mut gui, root, |_, _| {});
 }
 
 fn timed(gui: &mut Gui, op: Operation) {
@@ -405,14 +270,64 @@ fn jobs(gui: &mut Gui, root: &std::path::Path) {
         x_end: s.sample_data.as_ref().unwrap().dim().2,
         y_end: s.sample_data.as_ref().unwrap().dim().1,
     }];
+    s.fm_spectrum = Some(vec![0.5]);
+    s.detect_results.push((
+        "Fe-56".into(),
+        nereids_analysis::DetectabilityReport {
+            energies: vec![1.],
+            delta_t_spectrum: vec![0.],
+            peak_delta_t_per_ppm: 0.,
+            peak_energy_ev: 1.,
+            peak_snr: 0.,
+            detectable: false,
+            opaque_fraction: 0.,
+            threshold: 3.,
+            opaque: false,
+        },
+    ));
+    s.spatial_result = Some(Arc::new(crate::fit_display::MapDisplay::default()));
     s.pause_publish = true;
     let original = s.sample_data.clone().unwrap();
     let normalized = s.normalized.clone().unwrap();
     let result = s.pixel_fit_result.as_ref().unwrap().report.clone().unwrap();
     let regions = s.rois.clone();
+    let geometry = s.geometry;
+    let calibration = s.calibration.as_ref().map(crate::project_calibration::save);
+    let pulse = (s.resolution_enabled, s.resolution_mode.clone());
+    let map = s.spatial_result.clone();
+    let forward = s.fm_spectrum.clone();
+    let traces = serde_json::to_vec(&s.detect_results).unwrap();
+    let isotopes = |s: &AppState| {
+        s.isotope_entries
+            .iter()
+            .chain(&s.fm_isotope_entries)
+            .chain(&s.detect_matrix_entries)
+            .map(|e| {
+                (
+                    e.z,
+                    e.a,
+                    e.symbol.clone(),
+                    e.enabled,
+                    e.endf_status,
+                    e.resonance_data.as_ref().map(Arc::as_ptr),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = isotopes(s);
+    let files = || {
+        std::fs::read_dir(root)
+            .unwrap()
+            .map(|f| {
+                let f = f.unwrap();
+                (f.file_name(), f.metadata().unwrap().len())
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = files();
     for op in JOBS.into_iter().chain([Save]) {
         let t = Instant::now();
-        submit(&mut gui.state_mut().state, op, root, false);
+        submit(&mut gui.state_mut().state, op, root);
         assert!(t.elapsed() < Duration::from_millis(50), "{op:?}");
         timed(gui, op);
         let home = source(op) != GuidedStep::Landing;
@@ -467,6 +382,19 @@ fn jobs(gui: &mut Gui, root: &std::path::Path) {
                 .unwrap()
         ));
         assert_eq!(s.rois, regions);
+        assert_eq!(s.geometry, geometry);
+        assert_eq!(
+            s.calibration.as_ref().map(crate::project_calibration::save),
+            calibration
+        );
+        assert_eq!((s.resolution_enabled, s.resolution_mode.clone()), pulse);
+        assert_eq!(
+            s.spatial_result.as_ref().map(Arc::as_ptr),
+            map.as_ref().map(Arc::as_ptr)
+        );
+        assert_eq!(s.fm_spectrum, forward);
+        assert_eq!(serde_json::to_vec(&s.detect_results).unwrap(), traces);
+        assert_eq!(isotopes(s), expected);
         assert!(
             s.notices
                 .active
@@ -475,6 +403,23 @@ fn jobs(gui: &mut Gui, root: &std::path::Path) {
         );
         assert!(!root.join("saved.nrd.h5").exists() && !root.join("fit.json").exists());
     }
+    settle(gui);
+    assert_eq!(files(), before);
+    let original = std::mem::take(&mut gui.state_mut().state);
+    for op in JOBS.into_iter().chain([Save]) {
+        let mut fresh = crate::jobs::snapshot(&original)();
+        fresh.file_dialogs.test_picks = Some(Default::default());
+        submit(&mut fresh, op, root);
+        fresh.guided_step = GuidedStep::Landing;
+        gui.state_mut().state = fresh;
+        let start = Instant::now();
+        while gui.state().state.job.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(240));
+            std::thread::sleep(Duration::from_millis(if op == Map { 10 } else { 1 }));
+            timed(gui, op);
+        }
+    }
+    gui.state_mut().state = original;
 }
 
 #[test]
@@ -523,6 +468,45 @@ fn responsive_jobs() {
     step(&mut gui, GuidedStep::Analyze);
     press(&mut gui, "Fit pixel");
     jobs(&mut gui, root);
+    let s = &mut gui.state_mut().state;
+    s.pause_publish = false;
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::jobs::start(s, Export, move |w| {
+        w.progress.publish().unwrap();
+        tx.send(()).unwrap();
+    });
+    rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(!crate::jobs::cancel(s));
+    assert!(!s.allow_close && s.job.is_some());
+    crate::jobs::wait(s);
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::jobs::start(s, Nexus, move |_| {
+        let _ = rx.recv_timeout(Duration::from_secs(2));
+    });
+    crate::jobs::cancel(s);
+    crate::jobs::start(s, Nexus, |_| panic!("Duplicate reader"));
+    assert!(s.job.is_none() && s.notices.latest.summary.contains("still stopping"));
+    tx.send(()).unwrap();
+    settle(&mut gui);
+    let s = &mut gui.state_mut().state;
+    let interface = std::thread::current().id();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_owned();
+    crate::jobs::start(s, Nexus, move |_| {
+        crate::logging::record_crash(interface, &path, "Interrupted");
+        panic!("Reader stopped")
+    });
+    settle(&mut gui);
+    let s = &gui.state().state;
+    assert!(s.notices.latest.severity == Severity::Error);
+    assert_eq!(
+        s.notices.latest.summary,
+        "The worker stopped unexpectedly. Retry the operation or reopen the project."
+    );
+    assert!(crate::logging::take_crash(dir.path()).is_none());
+    let dir = tempfile::tempdir().unwrap();
+    fixture::normalization_files(dir.path());
+    super::failures::inputs(&mut gui, dir.path(), &mut |_, _| {});
 }
 
 #[test]
@@ -593,6 +577,13 @@ fn history(gui: &mut Gui, path: &std::path::Path) {
         assert_eq!(gui.state().state.rois, next);
     }
     let s = &mut gui.state_mut().state;
+    s.unsaved = false;
+    let was = s.selected_pixel;
+    let prior = edits::before(s);
+    s.selected_pixel = None;
+    edits::after(s, prior, false);
+    assert!(!s.unsaved);
+    s.selected_pixel = was;
     let single = s.pixel_fit_result.as_ref().unwrap().report.clone().unwrap();
     s.target = Selection::Map;
     guided::analyze::run(s, Selection::Map);
@@ -691,4 +682,19 @@ fn history(gui: &mut Gui, path: &std::path::Path) {
         }
         assert!(!gui.state().state.allow_close);
     }
+}
+
+pub(super) fn focused_escape(gui: &mut Gui) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::jobs::start(
+        &mut gui.state_mut().state,
+        nereids_analysis::Operation::Inspect,
+        move |_| {
+            let _ = rx.recv_timeout(Duration::from_secs(2));
+        },
+    );
+    shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(gui.state().state.job.is_some());
+    tx.send(()).unwrap();
+    feedback::settle(gui);
 }

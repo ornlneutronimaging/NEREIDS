@@ -226,7 +226,7 @@ pub(crate) fn member(
     state: &AppState,
     z: u32,
     a: u32,
-) -> Result<&nereids_endf::resonance::ResonanceData, String> {
+) -> Result<&std::sync::Arc<nereids_endf::resonance::ResonanceData>, String> {
     state
         .isotope_entries
         .iter()
@@ -280,6 +280,6 @@ pub(crate) fn isotopes(
         .groups
         .iter()
         .flat_map(|g| g.members.iter())
-        .map(|&(z, a, _)| Ok(((z, a), std::sync::Arc::new(member(state, z, a)?.clone()))))
+        .map(|&(z, a, _)| Ok(((z, a), member(state, z, a)?.clone())))
         .collect()
 }

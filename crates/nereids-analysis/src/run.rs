@@ -250,6 +250,11 @@ impl<'a> Inputs<'a> {
             &settings.spectrum.excluded,
             settings.spectrum.energy_range_ev,
         )?;
+        if settings.spectrum.energy_range_ev.is_some() && excluded.iter().all(|v| *v) {
+            return Err(AnalysisError::Input(
+                "The fit window contains no usable bins. Widen the fit window.".into(),
+            ));
+        }
         let edges = dataset.axis.bin_edges_us(scale)?;
         let spec = &settings.spectrum;
         if settings.path == FitPath::Transmission && spec.groups.is_empty() {
@@ -560,7 +565,15 @@ pub fn predict_pixel_with_exclusions(
     };
     match (&mut measurement, provenance.exposure) {
         (Measurement::Counts { exposure, .. }, Some(stored)) => *exposure = stored,
-        (Measurement::Transmission { .. }, None) => {}
+        (Measurement::Transmission { uncertainty, .. }, None) => {
+            if map.unweighted {
+                *uncertainty = Uncertainty::Unweighted;
+            } else if observed && matches!(uncertainty, Uncertainty::Unweighted) {
+                return Err(AnalysisError::Input(
+                    "Supply the uncertainties used when fitting this map.".into(),
+                ));
+            }
+        }
         _ => {
             return Err(AnalysisError::Input(
                 "Supply the measurement used for this map.".into(),

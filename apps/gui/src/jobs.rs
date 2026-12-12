@@ -1,4 +1,4 @@
-use crate::notice::{Action, Severity};
+use crate::notice::Severity;
 use crate::state::{AppState, EndfFetchResult, EndfStatus, FetchTarget, GuidedStep};
 use nereids_analysis::Operation::{self, *};
 use std::sync::{
@@ -38,7 +38,7 @@ impl Progress {
         if let Some(paused) = &self.paused {
             paused.store(true, Relaxed);
             let start = Instant::now();
-            while !self.stopped() && start.elapsed().as_secs() < 2 {
+            while !self.stopped() && start.elapsed().as_secs() < 20 {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
@@ -78,7 +78,7 @@ impl Job {
     pub(crate) fn text(&self) -> String {
         let total = self.progress.total.load(Relaxed);
         let n = self.progress.done();
-        let name = self.op.label();
+        let name = crate::notice::operation_name(self.op);
         if n > 0 && total > 0 {
             format!("{name} · {n} of {total}")
         } else {
@@ -106,6 +106,8 @@ macro_rules! session {
             pixel_changed,
             map_changed,
             panels_initialized,
+            computed,
+            uncertainty_revision,
             input_mode,
             kind_override,
             before_calibration,
@@ -188,7 +190,7 @@ macro_rules! session {
     };
 }
 
-fn snapshot(s: &AppState) -> impl FnOnce() -> AppState + Send + 'static {
+pub(crate) fn snapshot(s: &AppState) -> impl FnOnce() -> AppState + Send + 'static {
     macro_rules! copy {
         ($state:ident, $($field:ident),*) => {{
             $(let $field=$state.$field.clone();)*
@@ -253,7 +255,22 @@ fn snapshot(s: &AppState) -> impl FnOnce() -> AppState + Send + 'static {
     }
 }
 
-fn commit(w: AppState, op: Operation, source: GuidedStep) -> Apply {
+fn commit(
+    mut w: AppState,
+    op: Operation,
+    source: GuidedStep,
+    log_len: usize,
+    initial_view: (usize, Option<(usize, usize)>),
+) -> Apply {
+    let added = if matches!(
+        op,
+        Pixel | Region | Map | Normalize | Calibrate | Export | Fetch | Save
+    ) {
+        w.provenance_log
+            .split_off(log_len.min(w.provenance_log.len()))
+    } else {
+        Vec::new()
+    };
     macro_rules! apply {
         ($state:ident,$($field:ident),*) => {{
             Box::new(move |s:&mut AppState| {$(s.$field=$state.$field;)*}) as Apply
@@ -277,40 +294,28 @@ fn commit(w: AppState, op: Operation, source: GuidedStep) -> Apply {
         Box::new(|_| {})
     } else {
         match op {
-            Pixel | Region => apply!(
-                w,
-                pixel_fit_result,
-                counts_pixel,
-                last_fit_feedback,
-                selected_roi,
-                map_cursor,
-                results_tab
-            ),
+            Pixel | Region => apply!(w, pixel_fit_result, counts_pixel, last_fit_feedback),
             Inspect => apply!(w, map_pixel_cache),
             Map => apply!(
                 w,
                 map_inputs,
                 map_pixel_cache,
-                provenance_log,
                 spatial_result,
-                counts_spatial,
-                tile_display,
-                map_cursor,
-                results_tab,
-                selected_roi
+                counts_spatial
             ),
             Forward => apply!(w, fm_spectrum, fm_per_isotope_spectra, fm_energies),
             Detect => apply!(w, detect_results),
             Fetch => apply!(
                 w,
+                fm_stale,
+                detect_stale,
                 isotope_entries,
                 isotope_groups,
                 fm_groups,
                 fm_isotope_entries,
                 detect_groups,
                 detect_matrix_entries,
-                detect_trace_entries,
-                provenance_log
+                detect_trace_entries
             ),
             Pulse => apply!(
                 w,
@@ -323,6 +328,8 @@ fn commit(w: AppState, op: Operation, source: GuidedStep) -> Apply {
             ),
             Normalize | Calibrate => apply!(
                 w,
+                fm_stale,
+                detect_stale,
                 normalized,
                 energies,
                 detected_dead_pixels,
@@ -331,11 +338,30 @@ fn commit(w: AppState, op: Operation, source: GuidedStep) -> Apply {
                 geometry,
                 calibration,
                 calibration_report,
-                before_calibration,
-                provenance_log
+                before_calibration
             ),
-            Export => apply!(w, provenance_log),
-            Save => apply!(w, project_file_path, last_save_mode, provenance_log),
+            Export => Box::new(|_| {}),
+            Save => apply!(w, project_file_path, last_save_mode),
+            Open => {
+                let tools = apply!(
+                    w,
+                    fm_spectrum,
+                    fm_per_isotope_spectra,
+                    fm_energies,
+                    fm_isotope_entries,
+                    fm_groups,
+                    detect_trace_entries,
+                    detect_matrix_entries,
+                    detect_groups,
+                    detect_results,
+                    map_pixel_cache
+                );
+                let project = session!(apply, w);
+                Box::new(move |s| {
+                    tools(s);
+                    project(s);
+                })
+            }
             _ => session!(apply, w),
         }
     };
@@ -351,7 +377,30 @@ fn commit(w: AppState, op: Operation, source: GuidedStep) -> Apply {
             if matches!(op, Calibrate | Pulse) {
                 crate::edits::checkpoint(s);
             }
+            let stale = (s.fm_stale, s.detect_stale);
             update(s);
+            if matches!(op, Fetch | Normalize | Calibrate | Pulse) {
+                s.fm_stale |= stale.0;
+                s.detect_stale |= stale.1;
+            }
+            s.provenance_log.extend(added);
+            if op == Map
+                && let Some(map) = &s.spatial_result
+            {
+                s.init_tile_display(map.density_count());
+            }
+            if s.guided_step == source
+                && !failed
+                && matches!(op, Pixel | Region | Map)
+                && initial_view == (s.results_tab, s.map_cursor)
+            {
+                s.map_cursor = if op == Map {
+                    s.selected_pixel.or(Some((0, 0)))
+                } else {
+                    None
+                };
+                s.results_tab = 0;
+            }
             if s.guided_step == source
                 && !failed
                 && matches!(op, Pixel | Region | Map | Open | Tiff | Nexus)
@@ -387,7 +436,6 @@ fn commit(w: AppState, op: Operation, source: GuidedStep) -> Apply {
                 } else {
                     s.fm_stale = true;
                     s.detect_stale = true;
-                    crate::edits::restored(s);
                 }
                 s.notices.active.retain(|v| v.operation == Some(Crash));
             }
@@ -417,14 +465,40 @@ fn commit(w: AppState, op: Operation, source: GuidedStep) -> Apply {
     })
 }
 
+pub(crate) fn busy(s: &mut AppState) -> bool {
+    if let Some(job) = &s.job {
+        s.notices.info(format!(
+            "{} is running. Wait for it to finish or cancel it, then try again.",
+            crate::notice::operation_name(job.op)
+        ));
+        return true;
+    }
+    false
+}
+
+fn reap(s: &mut AppState) {
+    s.retiring
+        .retain(|j| matches!(j.rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+}
+
 pub(crate) fn start(
     s: &mut AppState,
     op: Operation,
     work: impl FnOnce(&mut AppState) + Send + 'static,
 ) {
-    if s.job.is_some() {
+    if busy(s) {
         return;
     }
+    reap(s);
+    if s.retiring.iter().any(|j| j.op == op) {
+        s.notices.info(format!(
+            "{} is still stopping. Wait a moment and try again.",
+            crate::notice::operation_name(op)
+        ));
+        return;
+    }
+    let log_len = s.provenance_log.len();
+    let initial_view = (s.results_tab, s.map_cursor);
     let source = s.guided_step;
     s.notices
         .active
@@ -475,7 +549,7 @@ pub(crate) fn start(
             w.progress.rendezvous();
         }
         if !w.progress.stopped() {
-            let _ = tx.send(commit(w, op, source));
+            let _ = tx.send(commit(w, op, source, log_len, initial_view));
         }
         if let Some(ctx) = ctx {
             ctx.request_repaint();
@@ -487,8 +561,10 @@ pub(crate) fn start(
 }
 
 fn reset(s: &mut AppState) {
+    if s.job.as_ref().is_some_and(|j| j.op == Save) {
+        s.save_join_handle = None;
+    }
     s.job = None;
-    s.save_join_handle = None;
     s.is_fitting = false;
     s.is_saving = false;
     s.is_fetching_endf = false;
@@ -497,6 +573,7 @@ fn reset(s: &mut AppState) {
 }
 
 pub(crate) fn poll(s: &mut AppState) {
+    reap(s);
     let Some(job) = &s.job else {
         return;
     };
@@ -513,14 +590,15 @@ pub(crate) fn poll(s: &mut AppState) {
             s.paused = Some(op);
             s.close_after_save = false;
             s.notices.source = source;
-            s.notices.fail(op, "The worker stopped unexpectedly.");
+            s.notices
+                .analysis(op, nereids_analysis::AnalysisError::worker_stopped());
         }
     }
 }
 
-pub(crate) fn cancel(s: &mut AppState) {
+pub(crate) fn cancel(s: &mut AppState) -> bool {
     let Some(job) = &s.job else {
-        return;
+        return true;
     };
     if job
         .progress
@@ -528,16 +606,18 @@ pub(crate) fn cancel(s: &mut AppState) {
         .compare_exchange(RUNNING, CANCELLED, Relaxed, Relaxed)
         .is_err()
     {
-        return;
+        return false;
     }
     s.paused = Some(job.op);
     s.close_after_save = false;
     s.notices.info(if job.op == Map {
         crate::state::MAP_CANCELLED.into()
     } else {
-        format!("{} cancelled", job.op.label())
+        format!("{} cancelled", crate::notice::operation_name(job.op))
     });
+    s.retiring.push(s.job.take().unwrap());
     reset(s);
+    true
 }
 
 pub(crate) fn receive(s: &mut AppState, f: EndfFetchResult) {
@@ -557,7 +637,7 @@ pub(crate) fn receive(s: &mut AppState, f: EndfFetchResult) {
         for t in &mut s.detect_trace_entries {
             if (t.z, t.a) == (f.z, f.a) {
                 t.endf_status = status;
-                t.resonance_data = f.result.clone().ok();
+                t.resonance_data = f.result.clone().ok().map(Arc::new);
             }
         }
     } else {
@@ -565,41 +645,66 @@ pub(crate) fn receive(s: &mut AppState, f: EndfFetchResult) {
         for e in entries {
             if (e.z, e.a) == (f.z, f.a) {
                 e.endf_status = status;
-                e.resonance_data = f.result.clone().ok();
+                e.resonance_data = f.result.clone().ok().map(Arc::new);
             }
         }
     }
-    if let Err(error) = f.result {
-        s.notices.fail(Fetch, format!("{} · {error}", f.symbol));
-    } else {
+    if f.result.is_ok() {
+        match f.target {
+            FetchTarget::Configure => {}
+            FetchTarget::ForwardModel => s.fm_stale = true,
+            FetchTarget::DetectMatrix | FetchTarget::DetectTrace => s.detect_stale = true,
+        }
         s.notices.info(format!("Loaded {}", f.symbol));
     }
 }
 
-pub(crate) fn fetch(s: &mut AppState, work: Vec<crate::widgets::design::EndfWorkItem>) {
-    let total = work.len();
+pub(crate) fn fetch(
+    s: &mut AppState,
+    work: Vec<crate::widgets::design::EndfWorkItem>,
+    mut missing: Vec<String>,
+) {
+    let target = s.guided_step;
+    let (entries, groups) = match target {
+        GuidedStep::ForwardModel => (&s.fm_isotope_entries, &s.fm_groups),
+        GuidedStep::Detectability => (&s.detect_matrix_entries, &s.detect_groups),
+        _ => (&s.isotope_entries, &s.isotope_groups),
+    };
+    let loaded = entries
+        .iter()
+        .any(|e| e.enabled && e.endf_status == EndfStatus::Loaded)
+        || groups
+            .iter()
+            .any(|g| g.enabled && g.overall_status() == EndfStatus::Loaded);
+    missing.sort();
+    missing.dedup();
+    if work.is_empty() {
+        if !missing.is_empty() {
+            s.notices.unavailable(&missing.join(", "), loaded, None);
+        }
+        return;
+    }
     start(s, Fetch, move |w| {
         let (tx, rx) = mpsc::channel();
         crate::widgets::design::endf_fetch_worker(work, w.progress.clone(), tx);
-        let mut failed = vec![];
+        let mut detail = vec![];
+        let mut partial = loaded;
         for f in rx {
-            if let Err(e) = &f.result {
-                failed.push(format!("{} · {e}", f.symbol));
+            match &f.result {
+                Err(error) => {
+                    missing.push(f.symbol.clone());
+                    detail.push(error.clone());
+                }
+                Ok(_) => partial = true,
             }
             receive(w, f);
         }
-        if !failed.is_empty() {
-            let detail = failed.join("\n");
-            if failed.len() < total {
-                w.notices.active.clear();
-                w.notices.warn(
-                    "Some nuclear data are unavailable. Retry or remove the affected isotopes.",
-                    detail,
-                    Action::Log,
-                );
-            } else {
-                w.notices.fail(Fetch, detail);
-            }
+        if !missing.is_empty() {
+            w.notices.unavailable(
+                &missing.join(", "),
+                partial,
+                (!detail.is_empty()).then(|| detail.join("\n")),
+            );
         }
     });
 }

@@ -124,13 +124,13 @@ pub(crate) fn load_all_data(state: &mut AppState) {
     if let (Some(sample), Some(ob)) = (&state.sample_data, &state.open_beam_data)
         && sample.dim() != ob.dim()
     {
-        state.notices.fail(
+        state.notices.io(
             nereids_analysis::Operation::Beam,
-            format!(
-                "Sample dimensions {:?} differ from open beam {:?}",
-                sample.dim(),
-                ob.dim()
-            ),
+            nereids_io::error::IoError::ShapeMismatch(format!(
+                "Sample dimensions {} differ from open beam {}",
+                crate::fit_display::dimensions(sample.shape()),
+                crate::fit_display::dimensions(ob.shape())
+            )),
         );
         state.open_beam_data = None;
         state.open_beam_tof_axis = None;
@@ -317,9 +317,9 @@ pub(super) fn reload(state: &mut AppState) {
             .as_ref()
             .is_some_and(|m| m.converged_map.dim() != (h, w))
     {
-        state.notices.fail(
+        state.notices.io(
             nereids_analysis::Operation::Tiff,
-            "Reload cancelled. Sample dimensions changed.",
+            nereids_io::error::IoError::ChangedDimensions,
         );
         return;
     }
@@ -346,5 +346,43 @@ pub(super) fn load_status_ui(ui: &mut egui::Ui, state: &mut AppState) {
     if (state.load_error || state.paused.is_some()) && ui.button("Retry").clicked() {
         state.load_error = false;
         state.paused = None;
+    }
+}
+
+pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
+    let options = nereids_io::tiff::TiffOptions {
+        pixel_policy: nereids_io::tiff::PixelValuePolicy::Allow,
+        sum_chunks: false,
+    };
+    match nereids_io::tiff::load_with_progress(&path, None, &options, &|n, total| {
+        state.progress.update(n, total)
+    }) {
+        Ok((cube, _)) => {
+            if state
+                .sample_data
+                .as_ref()
+                .is_some_and(|s| s.dim() != cube.dim())
+            {
+                state.notices.io(
+                    nereids_analysis::Operation::Uncertainty,
+                    nereids_io::error::IoError::ShapeMismatch(
+                        "Supply one uncertainty per observation.".into(),
+                    ),
+                );
+                return;
+            }
+            state.invalidate_fit_results();
+            state.uncertainty_is_estimated = false;
+            state.uncertainty_revision += 1;
+            state.uncertainties = Some(Arc::new(cube));
+            state.unweighted = false;
+            state.notices.info(format!(
+                "Uncertainties loaded from {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
+        Err(e) => state
+            .notices
+            .io(nereids_analysis::Operation::Uncertainty, e),
     }
 }

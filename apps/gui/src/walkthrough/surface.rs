@@ -343,6 +343,9 @@ fn flow(gui: &mut Gui, kind: InputMode) {
             305.
         );
     }
+    if is_transmission {
+        std::fs::write(root.join("fit.json"), b"existing report").unwrap();
+    }
     round_trip(gui, root);
     assert!(!gui.state().state.pixel_changed);
     if kind == InputMode::Hdf5Event {
@@ -365,11 +368,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         assert!(state.is_fitting, "{}", state.notices.latest.detail);
         state.rois.clear();
         state.settings_changed();
-        let start = Instant::now();
-        while gui.state().state.is_fitting {
-            assert!(start.elapsed() < Duration::from_secs(2));
-            gui.step();
-        }
+        feedback::settle(gui);
         gui.run_steps(3);
         let state = &gui.state().state;
         assert_eq!(state.spatial_result.as_ref().unwrap().rois, [roi]);
@@ -399,11 +398,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
             linked.clone(),
             crate::state::SaveDataMode::Linked,
         );
-        let start = Instant::now();
-        while gui.state().state.is_saving {
-            assert!(start.elapsed() < Duration::from_secs(2));
-            gui.step();
-        }
+        feedback::settle(gui);
         std::fs::rename(&sample, root.join("moved.tif")).unwrap();
         pick(gui, "Open project", &linked);
         let state = &gui.state().state;
@@ -476,9 +471,21 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
         .clone();
     press(gui, "Export");
     pick(gui, "Choose export folder", root);
+    let original = root.join("fit.json");
+    let earlier = std::fs::read(&original).ok();
     press(gui, "Export results");
+    let file = if let Some(earlier) = earlier {
+        gui.get_by_label("Nothing was exported because fit.json already exists.");
+        layout(gui);
+        assert_eq!(std::fs::read(&original).unwrap(), earlier);
+        press(gui, "Export as fit-2.json");
+        assert_eq!(std::fs::read(&original).unwrap(), earlier);
+        root.join("fit-2.json")
+    } else {
+        original
+    };
     let exported: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(root.join("fit.json")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     let fit = gui
         .state()
         .state
@@ -488,6 +495,13 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
         .report
         .as_ref()
         .unwrap();
+    assert_eq!(
+        exported["provenance"]["settings"]["path"],
+        match fit.provenance.settings.path {
+            nereids_analysis::FitPath::Counts => "Counts",
+            nereids_analysis::FitPath::Transmission => "Transmission",
+        }
+    );
     let estimates = exported["estimates"].as_array().unwrap();
     assert!(!fit.provenance.settings.spectrum.groups.is_empty());
     for group in &fit.provenance.settings.spectrum.groups {
@@ -553,11 +567,7 @@ fn extras(gui: &mut Gui) {
     activate(gui, Role::CheckBox, "Expert");
     combo(gui, "Fit target", "Map");
     press(gui, "Fit map");
-    let start = Instant::now();
-    while gui.state().state.is_fitting {
-        assert!(start.elapsed() < Duration::from_secs(2));
-        gui.step();
-    }
+    feedback::settle(gui);
     gui.run_steps(3);
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
     layout(gui);

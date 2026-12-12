@@ -221,7 +221,9 @@ fn continue_to(ui: &mut egui::Ui, state: &mut AppState, next: GuidedStep) {
 
 pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
     use egui::{Key, Modifiers};
-    if state.confirm.is_some()
+    if state.text_was_focused
+        || ctx.text_edit_focused()
+        || state.confirm.is_some()
         || state.notices.log.is_some()
         || state.file_dialogs.dialog_in_flight()
         || state.periodic_table_open
@@ -233,7 +235,10 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
     let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
     if state.job.is_some() && key(Modifiers::NONE, Key::Escape) {
         crate::jobs::cancel(state);
-    } else if state.job.is_none() && key(Modifiers::COMMAND, Key::S) {
+    } else if key(Modifiers::COMMAND, Key::S) {
+        if crate::jobs::busy(state) {
+            return;
+        }
         if !can_save(state) {
             state
                 .notices
@@ -243,10 +248,11 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
         } else {
             crate::project::save_project_quick(state);
         }
-    } else if state.job.is_none() && key(Modifiers::COMMAND, Key::O) {
+    } else if key(Modifiers::COMMAND, Key::O) {
+        if crate::jobs::busy(state) {
+            return;
+        }
         crate::project::load_project_dialog(state);
-    } else if ctx.text_edit_focused() {
-        return;
     } else if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::CTRL, Key::Y) {
         crate::edits::undo(state, true);
     } else if key(Modifiers::COMMAND, Key::Z) {

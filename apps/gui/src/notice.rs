@@ -9,11 +9,23 @@ pub(crate) enum Severity {
     Error,
 }
 
+impl Severity {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Error => "⚠ Error",
+            Self::Warning => "⚠ Check",
+            Self::Info => "✓ Ready",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Action {
     Fit,
     Review,
     Log,
+    LocalData,
+    ExportAs(usize),
 }
 
 #[derive(Clone)]
@@ -27,9 +39,35 @@ pub(crate) struct Notice {
     pub(crate) lines: String,
 }
 
+pub(crate) fn operation_name(operation: Operation) -> &'static str {
+    match operation {
+        Operation::Tiff => "Load TIFF",
+        Operation::Nexus => "Load NeXus",
+        Operation::Events => "Bin events",
+        Operation::Beam => "Load open beam",
+        Operation::Axis => "Load spectrum",
+        Operation::Uncertainty => "Load uncertainties",
+        Operation::Rebin => "Rebin",
+        Operation::Normalize => "Normalize",
+        Operation::Pixel => "Fit pixel",
+        Operation::Region => "Fit region",
+        Operation::Map => "Fit map",
+        Operation::Calibrate => "Calibrate reference",
+        Operation::Forward => "Forward model",
+        Operation::Detect => "Detectability",
+        Operation::Fetch => "Load nuclear data",
+        Operation::Pulse => "Load pulse",
+        Operation::Export => "Export",
+        Operation::Open => "Open project",
+        Operation::Save => "Save project",
+        Operation::Crash => "Unexpected shutdown",
+        Operation::Inspect => "Inspect pixel",
+    }
+}
+
 impl Notice {
     fn name(&self) -> &'static str {
-        self.operation.map_or("Session", Operation::label)
+        self.operation.map_or("Session", operation_name)
     }
 
     pub(crate) fn copy_report(&self) -> String {
@@ -48,31 +86,55 @@ impl Notice {
     }
 }
 
+pub(crate) fn redact_user(text: &str, name: &str) -> String {
+    let boundary = |c: char| !c.is_alphanumeric() && c != '_';
+    let mut safe = String::new();
+    let mut start = 0;
+    for (at, word) in text.match_indices(name) {
+        let end = at + word.len();
+        if text[..at].chars().next_back().is_none_or(boundary)
+            && text[end..].chars().next().is_none_or(boundary)
+        {
+            safe.push_str(&text[start..at]);
+            safe.push_str("[user]");
+            start = end;
+        }
+    }
+    safe.push_str(&text[start..]);
+    safe
+}
+
 fn redact(text: &str) -> String {
     let mut safe = text
         .lines()
         .map(|line| {
-            let mut out = String::new();
-            for word in line.split_whitespace() {
-                if !out.is_empty() {
-                    out.push(' ');
+            let mut words = line.split_whitespace().peekable();
+            let mut out = Vec::new();
+            while let Some(word) = words.next() {
+                let Some((dir, mut file)) = word.rsplit_once(['/', '\\']) else {
+                    out.push(word);
+                    continue;
+                };
+                if !dir.contains(['/', '\\', ':', '='])
+                    && !dir.is_empty()
+                    && !dir.starts_with(['.', '~', '"', '\''])
+                    && !file.contains('.')
+                {
+                    out.push(word);
+                    continue;
                 }
-                if let Some((_, name)) = word.rsplit_once(['/', '\\']) {
-                    if word.starts_with(['/', '\\', '~'])
-                        || word.contains(":/")
-                        || word.contains(":\\")
-                        || word.contains("=/")
-                    {
-                        out.truncate(out.rfind(char::is_whitespace).map_or(0, |i| i + 1));
-                    } else if !word.starts_with("http") {
-                        out.clear();
-                    }
-                    out.push_str(name);
-                } else {
-                    out.push_str(word);
+                if !file.contains('.')
+                    && let Some(next) = words.peek()
+                    && !next.starts_with(['/', '\\'])
+                    && !next.contains(':')
+                    && let Some((_, last)) = next.rsplit_once(['/', '\\'])
+                {
+                    file = last;
+                    words.next();
                 }
+                out.push(file);
             }
-            out
+            out.join(" ")
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -84,7 +146,7 @@ fn redact(text: &str) -> String {
         .chain(home)
     {
         if !name.is_empty() {
-            safe = safe.replace(&name, "[user]");
+            safe = redact_user(&safe, &name);
         }
     }
     safe
@@ -119,6 +181,12 @@ impl Default for Notices {
 }
 
 impl Notices {
+    pub(crate) fn previous_crash(&mut self, dir: &std::path::Path) {
+        if let Some(report) = crate::logging::take_crash(dir) {
+            self.fail(Operation::Crash, report);
+        }
+    }
+
     pub(crate) fn route(&mut self, mut n: Notice) {
         if n.lines.is_empty() {
             let step = n.step.label();
@@ -159,14 +227,38 @@ impl Notices {
             summary: summary.into(),
             detail,
             severity: Severity::Warning,
-            operation: None,
+            operation: match action {
+                Action::ExportAs(_) => Some(Operation::Export),
+                Action::LocalData => Some(Operation::Fetch),
+                _ => None,
+            },
             action: Some(action),
             lines: String::new(),
         });
     }
 
+    pub(crate) fn unavailable(&mut self, symbols: &str, partial: bool, detail: Option<String>) {
+        let error = if detail.is_some() {
+            AnalysisError::fetch_failed(symbols)
+        } else {
+            AnalysisError::unavailable_isotope(symbols)
+        };
+        let summary = error.summary(Operation::Fetch);
+        let detail = format!("{symbols}\n{}", detail.unwrap_or_else(|| error.to_string()));
+        if partial {
+            let action = if self.source == GuidedStep::Configure {
+                Action::LocalData
+            } else {
+                Action::Log
+            };
+            self.warn(&summary, detail, action);
+        } else {
+            self.error(Operation::Fetch, summary, detail);
+        }
+    }
+
     pub(crate) fn fail(&mut self, op: Operation, detail: impl ToString) {
-        self.error(op, op.failure().into(), detail.to_string());
+        self.analysis(op, AnalysisError::Input(detail.to_string()));
     }
 
     pub(crate) fn analysis(&mut self, op: Operation, error: AnalysisError) {
@@ -185,13 +277,13 @@ impl Notices {
             .unwrap_or_default();
         self.error(
             op,
-            error.summary(op).into(),
+            error.summary(op),
             format!("{error}\n{fields}").trim_end().into(),
         );
     }
 
     pub(crate) fn io(&mut self, op: Operation, error: IoError) {
-        self.error(op, error.summary().into(), error.to_string());
+        self.error(op, op.io_summary(&error).into(), error.to_string());
     }
 
     pub(crate) fn error(&mut self, op: Operation, summary: String, detail: String) {
@@ -204,6 +296,62 @@ impl Notices {
             action: None,
             lines: String::new(),
         });
+    }
+}
+
+fn recovery(ui: &mut egui::Ui, state: &mut AppState, op: Operation) {
+    use crate::file_dialog::DialogIntent;
+    use Operation::*;
+    match op {
+        Fetch
+            if state.guided_step == GuidedStep::Configure
+                && ui.button("Load local data").clicked() =>
+        {
+            crate::guided::configure::install_local_endf_dialog(state)
+        }
+        Export if state.results_tab == 3 && ui.button("Choose another folder").clicked() => state
+            .file_dialogs
+            .pick_folder(DialogIntent::ExportDirectory, Default::default()),
+        Open | Crash if ui.button("Choose project").clicked() => {
+            crate::project::load_project_dialog(state)
+        }
+        Pulse if ui.button("Choose another pulse file").clicked() => {
+            let target = match state.guided_step {
+                GuidedStep::ForwardModel => crate::file_dialog::ResolutionTarget::ForwardModel,
+                GuidedStep::Detectability => crate::file_dialog::ResolutionTarget::Detectability,
+                _ => crate::file_dialog::ResolutionTarget::Configure,
+            };
+            state
+                .file_dialogs
+                .pick_file(DialogIntent::ResolutionFile(target), Default::default());
+        }
+        Save if ui.button("Save as").clicked() => crate::project::save_project_dialog(state),
+        Tiff | Nexus | Events if ui.button("Choose another sample").clicked() => {
+            crate::guided::load::choose_sample(state)
+        }
+        Axis | Rebin if ui.button("Choose another spectrum").clicked() => state
+            .file_dialogs
+            .pick_file(DialogIntent::SpectrumFile, Default::default()),
+        Beam if ui.button("Choose another beam").clicked() => {
+            crate::guided::load::choose_beam(state)
+        }
+        Uncertainty if ui.button("Choose uncertainties").clicked() => state
+            .file_dialogs
+            .pick_file(DialogIntent::Uncertainties, Default::default()),
+        Pixel | Region
+            if state.fit_energy_range.is_some() && ui.button("Use full range").clicked() =>
+        {
+            state.fit_energy_range = None
+        }
+        Pixel | Region | Map | Calibrate
+            if !state.expert && ui.button("Show fit settings").clicked() =>
+        {
+            state.expert = true
+        }
+        Normalize if ui.button("Review input files").clicked() => {
+            state.guided_step = GuidedStep::Load
+        }
+        _ => {}
     }
 }
 
@@ -220,32 +368,41 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(n) = notice {
         let mut dismiss = false;
         if n.severity == Severity::Error {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.heading(n.name());
-                    ui.label(&n.summary);
-                    ui.horizontal(|ui| {
-                        ui.add_space(((ui.available_width() - 268.) / 2.).max(0.));
-                        if ui.button("Show log").clicked() {
-                            state.notices.log = Some(n.clone());
+            ui.vertical(|ui| {
+                ui.strong(format!("{} · {}", n.severity.label(), n.name()));
+                ui.label(&n.summary);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_enabled_ui(state.job.is_none(), |ui| {
+                        if let Some(op) = n.operation {
+                            recovery(ui, state, op);
                         }
-                        if ui.button("Copy report").clicked() {
-                            ui.ctx().copy_text(n.copy_report());
-                        }
-                        dismiss = ui.button("Dismiss").clicked();
                     });
+                    if ui.button("Show log").clicked() {
+                        state.notices.log = Some(n.clone());
+                    }
+                    if ui.button("Copy report").clicked() {
+                        ui.ctx().copy_text(n.copy_report());
+                    }
+                    dismiss = ui.button("Dismiss").clicked();
                 });
             });
+            ui.separator();
         } else {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(&n.summary).on_hover_text(&n.detail);
+                let export_label;
                 let label = match n.action {
+                    Some(Action::ExportAs(number)) => {
+                        export_label = format!("Export as fit-{number}.json");
+                        &export_label
+                    }
                     Some(Action::Fit)
                         if matches!(step, GuidedStep::ForwardModel | GuidedStep::Detectability) =>
                     {
                         "Recalculate"
                     }
                     Some(Action::Fit) => "Fit again",
+                    Some(Action::LocalData) => "Load local data",
                     Some(Action::Review) => "Review settings",
                     _ => "Show log",
                 };
@@ -254,6 +411,14 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                     .clicked()
                 {
                     match n.action {
+                        Some(Action::ExportAs(number)) => {
+                            crate::jobs::start(state, Operation::Export, move |s| {
+                                crate::guided::result_widgets::run_export_as(s, number)
+                            })
+                        }
+                        Some(Action::LocalData) => {
+                            crate::guided::configure::install_local_endf_dialog(state)
+                        }
                         Some(Action::Fit) => crate::edits::refit(state),
                         Some(Action::Review) => state.guided_step = GuidedStep::Configure,
                         _ => state.notices.log = Some(n.clone()),

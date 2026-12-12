@@ -219,7 +219,17 @@ pub(crate) fn shutdown() {
     }
 }
 
+pub(crate) fn record_crash(interface: std::thread::ThreadId, dir: &std::path::Path, message: &str) {
+    if std::thread::current().id() == interface {
+        let _ = std::fs::write(
+            dir.join("interrupted.log"),
+            format!("{message}\n{}", tail()),
+        );
+    }
+}
+
 fn install_panic_hook() {
+    let interface = std::thread::current().id();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let backtrace = std::backtrace::Backtrace::force_capture();
@@ -238,10 +248,7 @@ fn install_panic_hook() {
             backtrace = %backtrace,
             "panic: {payload}"
         );
-        let _ = std::fs::write(
-            log_dir().join("interrupted.log"),
-            format!("{location} {payload}\n{}", tail()),
-        );
+        record_crash(interface, &log_dir(), &format!("{location} {payload}"));
         previous(info);
     }));
 }

@@ -151,7 +151,7 @@ pub(super) fn state_from_snapshot(
                 a: snap.isotope_a[i],
                 symbol,
                 initial_density: snap.isotope_density.get(i).copied().unwrap_or(0.0),
-                resonance_data: rd,
+                resonance_data: rd.map(Arc::new),
                 enabled: snap.isotope_enabled.get(i).copied().unwrap_or(true),
                 endf_status: status,
             }
@@ -180,7 +180,7 @@ pub(super) fn state_from_snapshot(
                         a,
                         symbol,
                         ratio,
-                        resonance_data: rd,
+                        resonance_data: rd.map(Arc::new),
                         endf_status: status,
                     }
                 },
@@ -205,7 +205,7 @@ pub(super) fn state_from_snapshot(
                 initial_density: 0.,
                 enabled: false,
                 endf_status: EndfStatus::Loaded,
-                resonance_data: Some(data.clone()),
+                resonance_data: Some(Arc::new(data.clone())),
             });
         }
     }
@@ -372,8 +372,8 @@ pub(super) fn state_from_snapshot(
             .normalized_uncertainty
             .unwrap_or_else(|| ndarray::Array3::zeros(shape));
         state.normalized = Some(Arc::new(NormalizedData {
-            transmission,
-            uncertainty,
+            transmission: transmission.into(),
+            uncertainty: uncertainty.into(),
         }));
     }
     state.energies = snap.energies;
@@ -601,37 +601,67 @@ pub(super) fn state_from_snapshot(
     if let Some(map) = snap.reports.map {
         state.map_changed = changed(&map.provenance);
         let (mut view, counts) = MapDisplay::from_report(map);
-        view.rois = state.rois.clone();
+        view.rois = snap
+            .reports
+            .inputs
+            .as_ref()
+            .and_then(|v| v.map.as_ref())
+            .map_or_else(
+                || state.rois.clone(),
+                |c| {
+                    c.regions
+                        .iter()
+                        .map(|&[y_start, y_end, x_start, x_end]| RoiSelection {
+                            y_start,
+                            y_end,
+                            x_start,
+                            x_end,
+                        })
+                        .collect()
+                },
+            );
         state.init_tile_display(view.density_count());
         state.spatial_result = Some(Arc::new(view));
         state.counts_spatial = counts;
     }
     if let Some(fit) = snap.reports.fit {
         state.pixel_changed = changed(&fit.provenance);
-        match &fit.selection {
-            nereids_analysis::Selection::Pixel(y, x) => {
-                state.selected_pixel = Some((*y, *x));
-                state.selected_roi = None;
-            }
-            nereids_analysis::Selection::Region(rects) => {
-                state.rois = rects
-                    .iter()
-                    .map(|r| crate::state::RoiSelection {
-                        y_start: r.y_start,
-                        y_end: r.y_end,
-                        x_start: r.x_start,
-                        x_end: r.x_end,
-                    })
-                    .collect();
-                state.selected_roi = Some(0);
+        if snap.reports.inputs.is_some() {
+            if matches!(fit.selection, nereids_analysis::Selection::Region(_)) {
                 state.target = crate::guided::analyze::Selection::Region;
+                state.selected_roi = (!state.rois.is_empty()).then_some(0);
             }
-            nereids_analysis::Selection::Map(_) => {}
+        } else {
+            match &fit.selection {
+                nereids_analysis::Selection::Pixel(y, x) => {
+                    state.selected_pixel = Some((*y, *x));
+                    state.selected_roi = None;
+                }
+                nereids_analysis::Selection::Region(rects) => {
+                    state.rois = rects
+                        .iter()
+                        .map(|r| crate::state::RoiSelection {
+                            y_start: r.y_start,
+                            y_end: r.y_end,
+                            x_start: r.x_start,
+                            x_end: r.x_end,
+                        })
+                        .collect();
+                    state.selected_roi = Some(0);
+                    state.target = crate::guided::analyze::Selection::Region;
+                }
+                nereids_analysis::Selection::Map(_) => {}
+            }
         }
         state.counts_pixel = fit.counts.clone();
         state.pixel_fit_result = Some(crate::fit_display::SpectrumDisplay::from_report(fit));
     }
 
+    if let Some(saved) = snap.reports.inputs.as_ref() {
+        state.selected_pixel = saved.selected_pixel;
+        state.uncertainty_revision = saved.uncertainty_revision;
+    }
+    crate::edits::restored(state, snap.reports.inputs.as_ref());
     state.provenance_log = snap
         .provenance
         .iter()
@@ -709,10 +739,17 @@ pub(super) fn state_from_snapshot(
     if let Some(ref msg) = detected_drift {
         status.push_str(&format!(" — WARNING: {msg}"));
     }
-    if status.contains("WARNING") || status.contains("missing files") || status.contains("required")
-    {
+    let warning = unnormalized_counts
+        || !geometry_notices.is_empty()
+        || !missing.is_empty()
+        || !mask_notices.is_empty()
+        || !snap.endf_cache_notices.is_empty()
+        || snap.load_notice.is_some()
+        || detected_drift.is_some();
+    if warning {
         state.notices.warn(
-            "The project needs attention. Review its inputs.",
+            &nereids_analysis::AnalysisError::project_warning()
+                .summary(nereids_analysis::Operation::Open),
             status,
             crate::notice::Action::Review,
         );

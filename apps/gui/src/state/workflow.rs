@@ -290,6 +290,6 @@ pub(crate) struct DetectTraceEntry {
     pub(crate) a: u32,
     pub(crate) symbol: String,
     pub(crate) concentration_ppm: f64,
-    pub(crate) resonance_data: Option<ResonanceData>,
+    pub(crate) resonance_data: Option<Arc<ResonanceData>>,
     pub(crate) endf_status: EndfStatus,
 }

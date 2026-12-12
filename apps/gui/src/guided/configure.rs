@@ -388,29 +388,21 @@ fn fetch_endf_data(state: &mut AppState) {
     use nereids_core::types::Isotope;
     use nereids_io::endf as retrieval;
 
+    let mut missing = Vec::new();
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_indices: Vec<usize> = Vec::new();
     for (i, entry) in state.isotope_entries.iter().enumerate() {
         if entry.enabled && entry.endf_status == EndfStatus::Pending {
             let isotope = match Isotope::new(entry.z, entry.a) {
                 Ok(iso) => iso,
-                Err(e) => {
-                    state.notices.fail(
-                        nereids_analysis::Operation::Fetch,
-                        format!("Invalid isotope {}: {}", entry.symbol, e),
-                    );
+                Err(_) => {
+                    missing.push(entry.symbol.clone());
                     failed_indices.push(i);
                     continue;
                 }
             };
             if retrieval::mat_number(&isotope, state.endf_library).is_none() {
-                state.notices.fail(
-                    nereids_analysis::Operation::Fetch,
-                    format!(
-                        "Unavailable isotope {} — isotope not in database",
-                        entry.symbol
-                    ),
-                );
+                missing.push(entry.symbol.clone());
                 failed_indices.push(i);
                 continue;
             }
@@ -439,23 +431,14 @@ fn fetch_endf_data(state: &mut AppState) {
             }
             let isotope = match Isotope::new(member.z, member.a) {
                 Ok(iso) => iso,
-                Err(e) => {
-                    state.notices.fail(
-                        nereids_analysis::Operation::Fetch,
-                        format!("Invalid isotope {}: {}", member.symbol, e),
-                    );
+                Err(_) => {
+                    missing.push(member.symbol.clone());
                     failed_group_members.push((gi, mi));
                     continue;
                 }
             };
             if retrieval::mat_number(&isotope, state.endf_library).is_none() {
-                state.notices.fail(
-                    nereids_analysis::Operation::Fetch,
-                    format!(
-                        "Unavailable isotope {} \u{2014} isotope not in database",
-                        member.symbol
-                    ),
-                );
+                missing.push(member.symbol.clone());
                 failed_group_members.push((gi, mi));
                 continue;
             }
@@ -473,9 +456,7 @@ fn fetch_endf_data(state: &mut AppState) {
         state.isotope_groups[gi].members[mi].endf_status = EndfStatus::Failed;
     }
 
-    if !work.is_empty() {
-        crate::jobs::fetch(state, work);
-    }
+    crate::jobs::fetch(state, work, missing);
 }
 
 /// Return distinct enabled isotopes whose fetch failed, including group members.
@@ -578,7 +559,7 @@ fn render_failed_cache_hint(ui: &mut egui::Ui, state: &AppState) {
 }
 
 /// Open a local ENDF picker for the currently selected library.
-fn install_local_endf_dialog(state: &mut AppState) {
+pub(crate) fn install_local_endf_dialog(state: &mut AppState) {
     state.file_dialogs.pick_file(
         crate::file_dialog::DialogIntent::InstallLocalEndf {
             library: state.endf_library,

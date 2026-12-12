@@ -23,11 +23,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64
                     .find(|n| n.severity == Severity::Error)
                     .or_else(|| state.notices.active.last())
                     .unwrap_or(&state.notices.latest);
-                let word = match n.severity {
-                    Severity::Error => "⚠ Error",
-                    Severity::Warning => "⚠ Check",
-                    Severity::Info => "✓ Ready",
-                };
+                let word = n.severity.label();
                 if ui
                     .add(egui::Label::new(word).sense(egui::Sense::click()))
                     .on_hover_text(&n.summary)

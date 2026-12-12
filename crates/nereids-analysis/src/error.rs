@@ -152,32 +152,6 @@ pub enum Operation {
 }
 
 impl Operation {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Tiff => "Load TIFF",
-            Self::Nexus => "Load NeXus",
-            Self::Events => "Bin events",
-            Self::Beam => "Load open beam",
-            Self::Axis => "Load spectrum",
-            Self::Uncertainty => "Load uncertainties",
-            Self::Rebin => "Rebin",
-            Self::Normalize => "Normalize",
-            Self::Pixel => "Fit pixel",
-            Self::Region => "Fit region",
-            Self::Map => "Fit map",
-            Self::Calibrate => "Calibrate reference",
-            Self::Forward => "Forward model",
-            Self::Detect => "Detectability",
-            Self::Fetch => "Load nuclear data",
-            Self::Pulse => "Load pulse",
-            Self::Export => "Export",
-            Self::Open => "Open project",
-            Self::Save => "Save project",
-            Self::Crash => "Unexpected shutdown",
-            Self::Inspect => "Inspect pixel",
-        }
-    }
-
     pub fn failure(self) -> &'static str {
         match self {
             Self::Tiff => {
@@ -236,19 +210,142 @@ impl Operation {
 }
 
 impl AnalysisError {
-    pub fn summary(&self, action: Operation) -> &'static str {
-        match self {
+    pub fn summary(&self, action: Operation) -> String {
+        let message = match self {
             Self::Cancelled => "Analysis cancelled. Run again to finish.",
-            Self::Geometry(_) => {
-                "The geometry is invalid. Check the flight path and time origin in Set up."
+            Self::Io(_) if action == Operation::Open => {
+                "The project archive could not be read. Choose an intact project file."
+            }
+            Self::Convergence { iterations: 1, .. } => {
+                "The fit stopped after one iteration. Increase the iteration limit."
+            }
+            Self::Convergence { iterations, .. } if *iterations > 1 => {
+                return format!(
+                    "The fit stopped after {iterations} iterations. Increase the iteration limit or adjust the starting values."
+                );
             }
             Self::Convergence { .. } => {
                 "The fit did not converge. Adjust the starting values or increase the iteration limit."
+            }
+            Self::Geometry(s) | Self::Input(s) | Self::Model { message: s, .. }
+                if actionable(s) =>
+            {
+                s
+            }
+            Self::Geometry(_) => {
+                "The geometry is invalid. Check the flight path and time origin in Set up."
             }
             Self::Model { .. } => {
                 "The model could not predict the measurements. Check the fit range and pulse settings."
             }
             _ => action.failure(),
+        };
+        message.to_owned()
+    }
+
+    pub fn unavailable_isotope(symbol: &str) -> Self {
+        Self::Input(format!(
+            "The selected library has no data for {symbol}. Choose another library or remove the isotope."
+        ))
+    }
+
+    pub fn worker_stopped() -> Self {
+        Self::Input(
+            "The worker stopped unexpectedly. Retry the operation or reopen the project.".into(),
+        )
+    }
+
+    pub fn project_warning() -> Self {
+        Self::Input("The project needs attention. Review its inputs.".into())
+    }
+
+    pub fn fetch_failed(symbols: &str) -> Self {
+        Self::Input(format!(
+            "Nuclear data could not be retrieved for {symbols}. Retry or choose another library."
+        ))
+    }
+
+    pub fn missing_beam() -> Self {
+        Self::Input(
+            "An open beam is required to normalize and fit counts. Load an open beam.".into(),
+        )
+    }
+
+    pub fn missing_edges() -> Self {
+        Self::Input("Rebinning requires bin edges. Supply the edges instead of the centers.".into())
+    }
+
+    pub fn missing_widths() -> Self {
+        Self::Input(
+            "The Gaussian pulse widths are incomplete. Enter both timing and path widths.".into(),
+        )
+    }
+}
+
+fn actionable(s: &str) -> bool {
+    s.len() <= 190
+        && s.split(". ").count() <= 2
+        && s.ends_with('.')
+        && !s.contains(['{', '}', '/', '\\', '\n', '#', ':'])
+        && ![
+            "Some(",
+            "Err(",
+            "Error(",
+            "Method ",
+            "MAT number",
+            "Stationary Poisson",
+        ]
+        .iter()
+        .any(|v| s.contains(v))
+        && s.split(". ").any(|sentence| {
+            [
+                "Retry ",
+                "Review ",
+                "Run ",
+                "Check ",
+                "Free ",
+                "Enter ",
+                "Use ",
+                "Increase ",
+                "Reduce ",
+                "Fix ",
+                "Widen ",
+                "Supply ",
+                "Select ",
+                "Choose ",
+                "Include ",
+                "Adjust ",
+                "Load ",
+                "Narrow ",
+            ]
+            .iter()
+            .any(|verb| sentence.starts_with(verb))
+        })
+}
+
+impl Operation {
+    pub fn io_summary(self, error: &nereids_io::error::IoError) -> &'static str {
+        use nereids_io::error::IoError::*;
+        match (self, error) {
+            (Self::Beam, ShapeMismatch(_)) => {
+                "The open beam and sample have different dimensions. Choose an open beam with the same shape."
+            }
+            (Self::Axis, ShapeMismatch(_)) => {
+                "The spectrum length does not match the frame count. Supply one center per frame or all bin edges."
+            }
+            (Self::Uncertainty, ShapeMismatch(_)) => {
+                "The uncertainty stack has a different shape. Supply one uncertainty per observation."
+            }
+            (Self::Pulse, InvalidParameter(_)) => {
+                "The pulse file has invalid data. Choose a valid tabulated pulse file."
+            }
+            (Self::Events, FileNotFound(_, e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                "The event file is missing. Choose the event file again before binning."
+            }
+            (Self::Nexus, Hdf5Error(_)) => {
+                "The NeXus archive could not be read. Choose an intact NeXus file."
+            }
+            _ => error.summary(),
         }
     }
 }

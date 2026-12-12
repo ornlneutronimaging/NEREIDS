@@ -48,7 +48,7 @@ fn active_spectrum_selection(state: &AppState) -> Option<SpectrumSelection> {
 #[cfg(test)]
 pub(super) fn region_transmission(
     state: &AppState,
-    norm: &nereids_io::reduce::NormalizedData,
+    norm: &crate::state::NormalizedData,
 ) -> Result<Vec<f64>, String> {
     Ok(super::run::region_data(state, norm)?.plot_values())
 }
@@ -172,7 +172,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     };
 
-    let selection = match selection {
+    let selection = match active_spectrum_selection(state) {
         Some(selection) => selection,
         None => {
             ui.label("Select a pixel or ROI to view its spectrum.");
@@ -213,10 +213,25 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         display_as_counts(state)
     };
 
+    let matches_selection = |report: &nereids_analysis::FitReport| {
+        use nereids_analysis::Selection;
+        match (selection, &report.selection) {
+            (SpectrumSelection::Pixel { y, x }, Selection::Pixel(row, col)) => {
+                (y, x) == (*row, *col)
+            }
+            (SpectrumSelection::Roi { .. }, Selection::Region(rects)) => {
+                matches!(super::run::selected_region(state), Selection::Region(current) if current == *rects)
+            }
+            _ => false,
+        }
+    };
     let observed = state
-        .counts_pixel
+        .pixel_fit_result
         .as_ref()
-        .filter(|_| !state.inspecting_map());
+        .filter(|_| !state.inspecting_map())
+        .and_then(|fit| fit.report.as_deref())
+        .filter(|r| matches_selection(r))
+        .and_then(|r| r.counts.as_ref());
     let data = match selection {
         SpectrumSelection::Pixel { y, x } => {
             super::run::display_spectrum(state, norm, nereids_analysis::Selection::Pixel(y, x))
@@ -230,15 +245,15 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             return;
         }
     };
-    let (measured, counts_scale) = if show_counts && let Some(f) = observed {
-        (
-            f.sample.iter().map(|&v| v as f64).collect(),
-            f.scaled_open.clone(),
-        )
-    } else if show_counts && let Some([sample, open]) = &data.counts {
+    let (measured, counts_scale) = if show_counts && let Some([sample, open]) = &data.counts {
         (
             sample.clone(),
             nereids_analysis::scaled_open(open, state.counts_charge_ratio()),
+        )
+    } else if show_counts && let Some(f) = observed {
+        (
+            f.sample.iter().map(|&v| v as f64).collect(),
+            f.scaled_open.clone(),
         )
     } else if show_counts {
         ui.label("Reload files on Load to inspect the measured counts.");
@@ -272,7 +287,9 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     }
     .filter(|fit| {
         fit.report.as_ref().is_none_or(|report| {
-            (report.provenance.settings.path == nereids_analysis::FitPath::Counts) == show_counts
+            matches_selection(report)
+                && (report.provenance.settings.path == nereids_analysis::FitPath::Counts)
+                    == show_counts
         })
     });
     let fit_line = if show_counts {

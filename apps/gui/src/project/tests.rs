@@ -171,8 +171,8 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
             .is_none()
     );
     state.normalized = Some(Arc::new(NormalizedData {
-        transmission: sample.clone(),
-        uncertainty: Array3::ones(sample.dim()),
+        transmission: sample.clone().into(),
+        uncertainty: Array3::ones(sample.dim()).into(),
     }));
     state.uncertainty_is_estimated = true;
     let at_save_mask = refit_active_mask(&state).unwrap();

@@ -21,7 +21,7 @@ pub(crate) fn open_data(state: &mut AppState) {
     choose_sample(state);
 }
 
-fn choose_sample(state: &mut AppState) {
+pub(crate) fn choose_sample(state: &mut AppState) {
     state.file_dialogs.pick_file(
         DialogIntent::OpenData,
         DialogOptions {
@@ -134,40 +134,7 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
     state.guided_step = GuidedStep::Load;
 }
 
-pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
-    let options = nereids_io::tiff::TiffOptions {
-        pixel_policy: nereids_io::tiff::PixelValuePolicy::Allow,
-        sum_chunks: false,
-    };
-    match nereids_io::tiff::load_with_progress(&path, None, &options, &|n, total| {
-        state.progress.update(n, total)
-    }) {
-        Ok((cube, _)) => {
-            if state
-                .sample_data
-                .as_ref()
-                .is_some_and(|s| s.dim() != cube.dim())
-            {
-                state.notices.fail(
-                    nereids_analysis::Operation::Uncertainty,
-                    "Supply one uncertainty per observation.",
-                );
-                return;
-            }
-            state.invalidate_fit_results();
-            state.uncertainty_is_estimated = false;
-            state.uncertainties = Some(Arc::new(cube));
-            state.unweighted = false;
-            state.notices.info(format!(
-                "Uncertainties loaded from {}",
-                path.file_name().unwrap_or_default().to_string_lossy()
-            ));
-        }
-        Err(e) => state
-            .notices
-            .io(nereids_analysis::Operation::Uncertainty, e),
-    }
-}
+pub(crate) use tiff::uncertainties;
 
 pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
     super::continue_to(ui, state, GuidedStep::Configure);
@@ -226,22 +193,12 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                     if design::field(ui, "Open beam", "", "", |ui| ui.button("Clear open beam"))
                         .clicked()
                     {
-                        crate::edits::replace(state, "clear the open beam".into(), clear_beam);
+                        confirm_clear_beam(state);
                     }
                 } else if design::field(ui, "Open beam", "", "", |ui| ui.button("Choose open beam"))
                     .clicked()
                 {
-                    if tiff {
-                        state.file_dialogs.pick_file(
-                            DialogIntent::TiffOpenBeam,
-                            DialogOptions {
-                                filters: vec![("TIFF", &["tif", "tiff"])],
-                                ..Default::default()
-                            },
-                        );
-                    } else {
-                        hdf5_ob_picker(state);
-                    }
+                    choose_beam(state);
                 }
                 if tiff && ui.button("Open beam folder").clicked() {
                     state
@@ -249,7 +206,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .pick_folder(DialogIntent::TiffOpenBeam, Default::default());
                 }
                 if tiff && selected && ui.button("Clear open beam").clicked() {
-                    crate::edits::replace(state, "clear the open beam".into(), clear_beam);
+                    confirm_clear_beam(state);
                 }
                 ui.label(filename(if tiff {
                     &state.open_beam_path
@@ -465,6 +422,14 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
+fn confirm_clear_beam(state: &mut AppState) {
+    crate::edits::request(
+        state,
+        true,
+        "Clear the open beam, normalization and fit results?".into(),
+        clear_beam,
+    );
+}
 fn clear_beam(state: &mut AppState) {
     state.clear_analyze_downstream();
     state.history = Default::default();
@@ -476,6 +441,20 @@ fn clear_beam(state: &mut AppState) {
     state.open_beam_tof_axis = None;
     state.load_error = false;
     state.notices.info("Open beam cleared.".into());
+}
+
+pub(crate) fn choose_beam(state: &mut AppState) {
+    if state.input_mode == InputMode::TiffPair {
+        state.file_dialogs.pick_file(
+            DialogIntent::TiffOpenBeam,
+            DialogOptions {
+                filters: vec![("TIFF", &["tif", "tiff"])],
+                ..Default::default()
+            },
+        );
+    } else {
+        hdf5_ob_picker(state);
+    }
 }
 
 /// Select an open beam for normalization and counts fitting.

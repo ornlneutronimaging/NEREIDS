@@ -25,8 +25,27 @@ fn pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     step(gui, GuidedStep::Analyze);
     for panel in ["Normalized transmission", "Raw counts"] {
         choose_panel(gui, panel);
-        number(gui, "Temperature", fixture::TEMPERATURE_K);
+        set_temperature(gui, fixture::TEMPERATURE_K);
     }
+}
+
+pub(super) fn set_temperature(gui: &mut Gui, value: f64) {
+    let menu = By::new().role(Role::Button).label("Temperature");
+    let compact = gui.query(menu.clone()).is_some();
+    if compact {
+        press(gui, "Temperature");
+    }
+    number(gui, "Temperature", value);
+    if compact {
+        shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);
+        assert!(
+            gui.get(menu)
+                .value()
+                .unwrap()
+                .starts_with(&format!("{value} K"))
+        );
+    }
+    assert_eq!(gui.state().state.temperature_k, value);
 }
 
 pub(super) fn ready() -> (Gui, tempfile::TempDir) {
@@ -159,11 +178,7 @@ fn advanced(gui: &mut Gui) {
 }
 
 fn launch_map(gui: &mut Gui) {
-    let start = Instant::now();
-    while gui.state().state.job.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(20));
-        gui.step();
-    }
+    feedback::settle(gui);
     step(gui, GuidedStep::Analyze);
     if gui.state().state.target != crate::guided::analyze::Selection::Map {
         combo(gui, "Fit target", "Map");
@@ -181,6 +196,18 @@ fn reference(gui: &mut Gui) {
 }
 
 fn map(gui: &mut Gui, cancel: bool) {
+    use crate::guided::analyze::{map_pixel, selected_pixel_fit_result_for_overlay as overlay};
+    use std::sync::Arc;
+    let initial = &gui.state().state;
+    let single = initial
+        .pixel_fit_result
+        .as_ref()
+        .unwrap()
+        .report
+        .clone()
+        .unwrap();
+    let counts = initial.counts_pixel.clone();
+    let region = !initial.rois.is_empty();
     if !gui.state().state.rois.is_empty() {
         press(gui, "⊘");
     }
@@ -198,10 +225,7 @@ fn map(gui: &mut Gui, cancel: bool) {
             gui.state().state.notices.latest.detail,
             "Spatial mapping cancelled."
         );
-        while gui.state().state.job.is_some() {
-            assert!(started.elapsed() < Duration::from_secs(20));
-            gui.step();
-        }
+        feedback::settle(gui);
         let state = &gui.state().state;
         assert!(state.spatial_result.is_none());
         assert_eq!(state.notices.latest.detail, "Spatial mapping cancelled.");
@@ -211,14 +235,7 @@ fn map(gui: &mut Gui, cancel: bool) {
         launch_map(gui);
     }
     let since = Instant::now();
-    while gui.state().state.is_fitting {
-        assert!(
-            since.elapsed() < Duration::from_secs(20),
-            "map exceeded twenty seconds"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-        gui.step();
-    }
+    feedback::settle(gui);
     let state = &gui.state().state;
     let results = state
         .spatial_result
@@ -228,8 +245,32 @@ fn map(gui: &mut Gui, cancel: bool) {
     assert_eq!(results.n_total, fixture::SIDE * fixture::SIDE);
     assert_eq!(results.n_converged, results.n_total);
     assert!(!results.partial());
-    assert!(state.pixel_fit_result.is_none() && state.counts_pixel.is_none());
-    let selected = state.selected_pixel.unwrap();
+    assert!(state.inspecting_map());
+    assert_eq!(crate::edits::stale(state), None);
+    assert!(Arc::ptr_eq(
+        &single,
+        state
+            .pixel_fit_result
+            .as_ref()
+            .unwrap()
+            .report
+            .as_ref()
+            .unwrap()
+    ));
+    assert_eq!(state.counts_pixel.is_some(), counts.is_some());
+    if let Some(counts) = counts {
+        assert!(Arc::ptr_eq(&counts, state.counts_pixel.as_ref().unwrap()));
+    }
+    let selected = state.display_pixel().unwrap();
+    let replay = map_pixel(state, selected.0, selected.1).unwrap();
+    let displayed = |gui: &Gui| {
+        overlay(&gui.state().state, selected.0, selected.1)
+            .unwrap()
+            .report
+            .unwrap()
+    };
+    assert!(!Arc::ptr_eq(&single, &replay));
+    assert!(Arc::ptr_eq(&displayed(gui), &replay));
     eprintln!(
         "Map elapsed {:?}, levels {:?}..{:?}, largest shift {:?}",
         since.elapsed(),
@@ -304,6 +345,18 @@ fn map(gui: &mut Gui, cancel: bool) {
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
     gui.get_by_label(selected_reason);
     check_grid(gui, grid);
+    press(gui, "Single fit");
+    assert!(Arc::ptr_eq(&displayed(gui), &single));
+    assert_eq!(
+        crate::edits::stale(&gui.state().state),
+        region.then_some("Regions")
+    );
+    if region {
+        gui.get_by_label("Regions changed since this fit.");
+    }
+    press(gui, "Inspect map");
+    assert!(Arc::ptr_eq(&displayed(gui), &replay));
+    assert_eq!(crate::edits::stale(&gui.state().state), None);
 
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("map.nrd.h5");
@@ -534,7 +587,7 @@ fn check_calibration_status(gui: &mut Gui, label: &str) {
     let before = Instant::now();
     gui.get_by_label("Calibrate reference pixel")
         .click_accesskit();
-    gui.run_steps(2);
+    feedback::settle(gui);
     assert!(before.elapsed() < Duration::from_secs(20));
     let message = gui
         .state()
@@ -571,11 +624,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
         f64::INFINITY
     );
     launch_map(gui);
-    let start = Instant::now();
-    while gui.state().state.is_fitting {
-        assert!(start.elapsed() < Duration::from_secs(2));
-        gui.step();
-    }
+    feedback::settle(gui);
     let maps = gui.state().state.spatial_result.as_ref().unwrap();
     assert_eq!(maps.n_converged, 2, "{:?}", maps.warnings);
     for &density in maps.density_plane(0, false).unwrap() {
@@ -603,11 +652,12 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
         if escape {
             shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);
         } else {
-            press(gui, "Cancel");
+            gui.get_by_label("Cancel").click_accesskit();
+            gui.step();
         }
         assert!(!gui.state().state.is_fitting);
         drop(tx);
-        gui.step();
+        feedback::settle(gui);
         let state = &gui.state().state;
         assert_eq!(state.notices.latest.detail, "Spatial mapping cancelled.");
         assert!(state.job.is_none());
@@ -634,11 +684,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
             .label("Transmission at the selected time bin"),
     );
     press(gui, "Fit map");
-    let start = Instant::now();
-    while gui.state().state.job.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(2));
-        gui.step();
-    }
+    feedback::settle(gui);
     let state = &gui.state().state;
     assert_eq!(state.guided_step, GuidedStep::Results);
     let restarted = state.spatial_result.as_ref().unwrap();

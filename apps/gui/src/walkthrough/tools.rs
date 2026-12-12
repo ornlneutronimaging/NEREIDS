@@ -10,7 +10,8 @@ fn forward_and_trace_tools() {
     tool_round_trip(&mut gui, |_, _| {});
     let fe = gui.state().state.isotope_entries[0]
         .resonance_data
-        .clone()
+        .as_deref()
+        .cloned()
         .unwrap();
     step(&mut gui, GuidedStep::Landing);
     activate(&mut gui, Role::Button, "Forward model");
@@ -50,7 +51,7 @@ fn forward_and_trace_tools() {
                     ratio,
                     symbol: format!("{}-{a}", endf_mat::element_symbol(z).unwrap()),
                     endf_status: crate::state::EndfStatus::Loaded,
-                    resonance_data: Some(material),
+                    resonance_data: Some((material).into()),
                 }
             })
             .to_vec(),

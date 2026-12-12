@@ -522,7 +522,12 @@ pub(crate) fn run_detectability(state: &mut AppState) {
         .detect_matrix_entries
         .iter()
         .filter(|e| e.enabled)
-        .filter_map(|e| e.resonance_data.clone().map(|rd| (rd, e.initial_density)))
+        .filter_map(|e| {
+            e.resonance_data
+                .as_deref()
+                .cloned()
+                .map(|rd| (rd, e.initial_density))
+        })
         .chain(tool_groups::materials(&state.detect_groups).map(|(_, rd, n)| (rd.clone(), n)))
         .collect();
 
@@ -543,7 +548,7 @@ pub(crate) fn run_detectability(state: &mut AppState) {
             Err(e) => {
                 state
                     .notices
-                    .fail(nereids_analysis::Operation::Detect, e.to_string());
+                    .analysis(nereids_analysis::Operation::Detect, e);
                 return;
             }
         };
@@ -564,7 +569,7 @@ pub(crate) fn run_detectability(state: &mut AppState) {
     let traces = state.detect_trace_entries.iter().filter_map(|e| {
         Some((
             e.symbol.clone(),
-            e.resonance_data.clone()?,
+            e.resonance_data.as_deref().cloned()?,
             e.concentration_ppm,
         ))
     });
@@ -627,6 +632,7 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
     use nereids_core::types::Isotope;
     use nereids_io::endf as retrieval;
 
+    let mut missing = Vec::new();
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_matrix: Vec<usize> = Vec::new();
     let mut failed_trace: Vec<usize> = Vec::new();
@@ -645,24 +651,12 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
                             library: state.endf_library,
                         });
                     } else {
-                        state.notices.fail(
-                            nereids_analysis::Operation::Fetch,
-                            format!(
-                                "Unavailable isotope matrix {} \u{2014} isotope not in database",
-                                entry.symbol
-                            ),
-                        );
+                        missing.push(entry.symbol.clone());
                         failed_matrix.push(i);
                     }
                 }
-                Err(e) => {
-                    state.notices.fail(
-                        nereids_analysis::Operation::Fetch,
-                        format!(
-                            "Matrix isotope Z={} A={} is not supported: {}",
-                            entry.z, entry.a, e
-                        ),
-                    );
+                Err(_) => {
+                    missing.push(entry.symbol.clone());
                     failed_matrix.push(i);
                 }
             }
@@ -683,21 +677,12 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
                             library: state.endf_library,
                         });
                     } else {
-                        state.notices.fail(
-                            nereids_analysis::Operation::Fetch,
-                            format!(
-                                "Unavailable isotope {} \u{2014} isotope not in database",
-                                entry.symbol
-                            ),
-                        );
+                        missing.push(entry.symbol.clone());
                         failed_trace.push(i);
                     }
                 }
-                Err(e) => {
-                    state.notices.fail(
-                        nereids_analysis::Operation::Fetch,
-                        format!("Invalid isotope {}: {}", entry.symbol, e),
-                    );
+                Err(_) => {
+                    missing.push(entry.symbol.clone());
                     failed_trace.push(i);
                 }
             }
@@ -711,13 +696,11 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
     }
 
     tool_groups::enqueue(
-        &mut state.notices,
+        &mut missing,
         &mut state.detect_groups,
         state.endf_library,
         FetchTarget::DetectMatrix,
         &mut work,
     );
-    if !work.is_empty() {
-        crate::jobs::fetch(state, work);
-    }
+    crate::jobs::fetch(state, work, missing);
 }

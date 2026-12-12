@@ -512,7 +512,7 @@ fn embedded_project_matches_library_calls() {
     };
     let weighted = fit(&unit, &selection, &isotopes, t, None, &no_progress).unwrap();
     unit.measurement = Measurement::Transmission {
-        values: observed,
+        values: observed.clone(),
         uncertainty: Uncertainty::Unweighted,
     };
     let unweighted = fit(&unit, &selection, &isotopes, t, None, &no_progress).unwrap();
@@ -595,6 +595,21 @@ fn embedded_project_matches_library_calls() {
     assert_eq!(arms.expected_open, direct.expected_open);
     assert_eq!(arms.expected_sample, direct.expected_sample);
     let mask = Array2::from_elem((1, 1), true);
+    let unweighted_map = map(&unit, &mask, &isotopes, t, None, &no_progress).unwrap();
+    let replay = |data: &Dataset| {
+        predict_pixel(data, &isotopes, &unweighted_map, 0, 0)
+            .unwrap()
+            .standardized_residuals
+            .unwrap()
+            .values
+    };
+    let reference = replay(&unit);
+    let sigma = ndarray::Array3::from_elem(observed.dim(), 2.);
+    unit.measurement = Measurement::Transmission {
+        values: observed,
+        uncertainty: Uncertainty::Supplied(Arc::new(sigma)),
+    };
+    assert_eq!(replay(&unit), reference);
     for (config, single) in [(t, &tf), (c, &cf)] {
         let m = map(&d, &mask, &isotopes, config, None, &no_progress).unwrap();
         let pixel = predict_pixel(&d, &isotopes, &m, 0, 0).unwrap();
@@ -652,6 +667,7 @@ fn embedded_project_matches_library_calls() {
     };
     *sample = Arc::new(sample.broadcast((times.len(), 1, 9)).unwrap().to_owned());
     *open_beam = Arc::new(open_beam.broadcast((times.len(), 1, 9)).unwrap().to_owned());
+    let tile_mask = Array2::from_elem((1, 9), true);
     let mut map_config = c.clone();
     map_config.beam_shape = None;
     map_config.spectrum.groups[0].density = Param::Fixed(0.4);
@@ -660,7 +676,7 @@ fn embedded_project_matches_library_calls() {
         let calls = std::cell::RefCell::new(Vec::new());
         let map = map(
             &tiled,
-            &Array2::from_elem((1, 9), true),
+            &tile_mask,
             &isotopes,
             &map_config,
             None,
@@ -685,51 +701,34 @@ fn embedded_project_matches_library_calls() {
         unreachable!()
     };
     Arc::make_mut(sample)[[0, 0, 4]] = -1.;
-    let partial = map(
-        &corrupt,
-        &Array2::from_elem((1, 9), true),
-        &isotopes,
-        &map_config,
-        None,
-        &no_progress,
-    )
-    .unwrap();
+    let corrupt_map = |settings| {
+        map(
+            &corrupt,
+            &tile_mask,
+            &isotopes,
+            settings,
+            None,
+            &no_progress,
+        )
+        .unwrap()
+    };
+    let partial = corrupt_map(&map_config);
     assert_eq!(partial.status_counts["fitted"], 8);
     assert!(map_failure(&partial).unwrap().contains("total 1,"));
     assert!(partial.pixel(0, 4).unwrap().is_err());
+    let masked = Array2::from_elem((1, 1), false);
     for settings in [t, c] {
-        let stopped = map(
-            &tiled,
-            &Array2::from_elem((1, 9), true),
-            &isotopes,
-            settings,
-            None,
-            &|i, _, _| i == 2,
-        )
+        let stopped = map(&tiled, &tile_mask, &isotopes, settings, None, &|i, _, _| {
+            i == 2
+        })
         .unwrap();
         assert!(!stopped.complete);
         assert_eq!(stopped.status_counts["fitted"], 2);
-        let bad = map(
-            &corrupt,
-            &Array2::from_elem((1, 9), true),
-            &isotopes,
-            settings,
-            None,
-            &no_progress,
-        )
-        .unwrap();
+        let bad = corrupt_map(settings);
         assert!(bad.complete);
         assert!(bad.pixel(0, 4).unwrap().is_err());
         assert_eq!(bad.status_counts["fitted"], 8);
-        let empty = map(
-            &d,
-            &Array2::from_elem((1, 1), false),
-            &isotopes,
-            settings,
-            None,
-            &no_progress,
-        )
-        .unwrap();
+        let empty = map(&d, &masked, &isotopes, settings, None, &no_progress).unwrap();
         assert_eq!(empty.status_counts["masked"], 1);
         assert!(empty.pixel(0, 0).is_none());
     }

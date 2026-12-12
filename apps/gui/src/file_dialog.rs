@@ -603,9 +603,14 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
         OpenProject => return crate::project::load_project_from_path(state, &path),
         SaveProjectAs { mode } => return crate::project::on_save_project_picked(state, path, mode),
         ExportDirectory => {
+            state
+                .notices
+                .active
+                .retain(|n| n.operation != Some(Op::Export));
             state.export_directory = Some(path);
             return;
         }
+        SaveTilePng { .. } if crate::jobs::busy(state) => return,
         SaveTilePng { .. } => Op::Export,
         InstallLocalEndf { .. } => Op::Fetch,
         ResolutionFile(_) => Op::Pulse,
@@ -672,7 +677,14 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
             }
         })
     };
-    if replace {
+    if replace && op == Op::Uncertainty {
+        crate::edits::request(
+            state,
+            true,
+            format!("Replace the uncertainty data with {name} and clear the normalization?"),
+            run,
+        );
+    } else if replace {
         crate::edits::replace(state, format!("load {name}"), run);
     } else {
         run(state);
@@ -713,9 +725,10 @@ pub(crate) fn on_resolution_file_picked(
             ..
         } = mode
         {
-            state
-                .notices
-                .fail(nereids_analysis::Operation::Pulse, message);
+            state.notices.io(
+                nereids_analysis::Operation::Pulse,
+                nereids_io::error::IoError::InvalidParameter(message.clone()),
+            );
             return;
         }
         invalidate(state);

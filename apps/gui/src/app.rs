@@ -136,7 +136,10 @@ impl eframe::App for NereidsApp {
             );
         }
         widgets::statusbar::status_bar(ui, &mut self.state, self.memory.rss_bytes);
-        let before = crate::edits::before(&self.state);
+        let before = ctx
+            .input(|i| !i.events.is_empty() || i.pointer.any_down())
+            .then(|| crate::edits::before(&self.state))
+            .flatten();
         guided::history_window(&ctx, &mut self.state);
         egui::CentralPanel::default().show_inside(ui, |ui| {
             egui::ScrollArea::vertical()
@@ -161,6 +164,7 @@ impl eframe::App for NereidsApp {
         );
         crate::edits::prompts(&ctx, &mut self.state);
         crate::notice::log_view(&ctx, &mut self.state);
+        self.state.text_was_focused = ctx.text_edit_focused();
         if self.preferences.changed(&self.state)
             && let Some(storage) = frame.storage_mut()
         {

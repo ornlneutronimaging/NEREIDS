@@ -1,8 +1,8 @@
 use super::{AppState, Arc, display_as_counts};
 use crate::state::FitFeedback;
 
+use crate::state::NormalizedData;
 use nereids_analysis::{Dataset, FitPath, FitSettings, Isotopes, Measurement, Selection as Target};
-use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_physics::calibration::Calibration;
 
@@ -33,7 +33,7 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
         let norm =
             norm.ok_or_else(|| nereids_analysis::AnalysisError::missing_spectrum().to_string())?;
         let uncertainty = nereids_analysis::transmission_uncertainty(
-            (!state.uncertainty_is_estimated).then(|| Arc::new(norm.uncertainty.clone())),
+            (!state.uncertainty_is_estimated).then(|| norm.uncertainty.clone()),
             state.unweighted,
         )
         .map_err(|e| e.to_string())?;
@@ -45,7 +45,7 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
                     state.input_mode == crate::state::InputMode::TransmissionTiff
                         && v.dim() == norm.transmission.dim()
                 })
-                .unwrap_or_else(|| Arc::new(norm.transmission.clone())),
+                .unwrap_or_else(|| norm.transmission.clone()),
             uncertainty,
         }
     };
@@ -93,6 +93,14 @@ pub(crate) fn inspect(
     let inputs = if let Some(inputs) = state.map_inputs.as_ref() {
         inputs.clone()
     } else {
+        if !map.unweighted
+            && map.provenance.exposure.is_none()
+            && crate::edits::map_uncertainty_changed(state)
+        {
+            return Err(AnalysisError::Input(
+                "Supply the original uncertainties or fit the map again.".into(),
+            ));
+        }
         let data = dataset(state, state.normalized.as_deref()).map_err(AnalysisError::Input)?;
         let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings)
             .map_err(AnalysisError::Input)?;
@@ -142,16 +150,17 @@ impl Panel {
 
 pub(crate) fn calibrate_pixel(
     state: &AppState,
-) -> Result<(Calibration, nereids_analysis::CalibrationReport), String> {
+) -> Result<(Calibration, nereids_analysis::CalibrationReport), nereids_analysis::AnalysisError> {
+    use nereids_analysis::AnalysisError;
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
-        return Err(format!(
+        return Err(AnalysisError::Geometry(format!(
             "{reason} Check time origin and flight path in Set up."
-        ));
+        )));
     }
     let (y, x) = state
         .selected_pixel
-        .ok_or_else(|| nereids_analysis::AnalysisError::missing_reference_pixel().to_string())?;
-    let p = Panel::new(state)?;
+        .ok_or_else(AnalysisError::missing_reference_pixel)?;
+    let p = Panel::new(state).map_err(AnalysisError::Input)?;
     let r = nereids_analysis::calibrate(
         &p.dataset,
         &Target::Pixel(y, x),
@@ -159,15 +168,14 @@ pub(crate) fn calibrate_pixel(
         &p.settings,
         p.calibration.as_ref(),
         &|_, _, _| state.progress.stopped(),
-    )
-    .map_err(|e| e.to_string())?;
+    )?;
     Ok((
-        nereids_analysis::calibration::load(r.calibration.clone()).map_err(|e| e.to_string())?,
+        nereids_analysis::calibration::load(r.calibration.clone())?,
         r,
     ))
 }
 
-fn selected_region(state: &AppState) -> Target {
+pub(super) fn selected_region(state: &AppState) -> Target {
     Target::Region(
         state
             .rois
@@ -206,8 +214,8 @@ pub(crate) fn display_spectrum(
             &measured_axis(state)?,
             state.dead_pixels.as_ref(),
             &selection,
-            norm,
-            state.uncertainty_is_estimated,
+            &norm.transmission,
+            (!state.uncertainty_is_estimated).then_some(&norm.uncertainty),
         )
         .map_err(|e| e.to_string());
     }
@@ -352,8 +360,8 @@ mod tests {
     #[test]
     fn region_excludes_empty_bins() {
         let norm = NormalizedData {
-            transmission: ndarray::arr3(&[[[0., 1.]], [[1., 1.]]]),
-            uncertainty: ndarray::arr3(&[[[1., 2.]], [[f64::INFINITY, 0.]]]),
+            transmission: ndarray::arr3(&[[[0., 1.]], [[1., 1.]]]).into(),
+            uncertainty: ndarray::arr3(&[[[1., 2.]], [[f64::INFINITY, 0.]]]).into(),
         };
         let mut state = AppState {
             energies: Some(vec![1., 2.]),

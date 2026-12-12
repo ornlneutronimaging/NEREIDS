@@ -63,7 +63,7 @@ fn check_status(gui: &Gui) {
 fn dispatch(gui: &mut Gui, role: Role, label: &str) {
     let since = Instant::now();
     gui.get(By::new().role(role).label(label)).click_accesskit();
-    gui.run_steps(4);
+    gui.run_steps(3);
     if label != "Fit map" {
         feedback::settle(gui);
     }
@@ -158,7 +158,7 @@ fn accessible_workflow_steps() {
     );
     shortcut(&mut gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
     assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
-    shortcut(&mut gui, egui::Modifiers::NONE, egui::Key::Escape);
+    feedback::focused_escape(&mut gui);
     assert!(
         !gui.state()
             .state
@@ -596,6 +596,7 @@ fn configured_single_and_natural_group() {
     press(&mut gui, "Normalize");
     press(&mut gui, "Continue to Analyze");
     surface::layout(&gui);
+    experiment::set_temperature(&mut gui, 299.);
     gui.set_size(egui::vec2(1440., 1000.));
     activate(&mut gui, Role::CheckBox, "Expert");
     step(&mut gui, GuidedStep::Configure);
@@ -652,11 +653,7 @@ fn save(gui: &mut Gui, saved: &std::path::Path) {
         .label()
         .unwrap();
     pick(gui, &label, saved);
-    let start_time = Instant::now();
-    while gui.state().state.is_saving {
-        assert!(start_time.elapsed() < Duration::from_secs(2));
-        gui.step();
-    }
+    feedback::settle(gui);
     assert!(
         saved.is_file(),
         "{}",
@@ -785,6 +782,7 @@ fn both_panels_fit_and_restore_a_pixel() {
 }
 
 mod experiment;
+mod failures;
 mod feedback;
 mod gallery;
 

@@ -7,7 +7,7 @@ mod controls;
 mod fields;
 mod map;
 mod reports;
-pub use reports::ProjectReports;
+pub use reports::{ProjectReports,ResultInputs,FitContext,PulseInput};
 mod read_config;
 mod read_data;
 mod read_results;

@@ -11,7 +11,19 @@ use nereids_analysis::Geometry;
 use nereids_endf::resonance::ResonanceData;
 use nereids_io::endf::EndfLibrary;
 use nereids_io::nexus::{Hdf5TreeEntry, NexusMetadata};
-use nereids_io::reduce::NormalizedData;
+pub(crate) struct NormalizedData {
+    pub(crate) transmission: Arc<Array3<f64>>,
+    pub(crate) uncertainty: Arc<Array3<f64>>,
+}
+
+impl From<nereids_io::reduce::NormalizedData> for NormalizedData {
+    fn from(data: nereids_io::reduce::NormalizedData) -> Self {
+        Self {
+            transmission: data.transmission.into(),
+            uncertainty: data.uncertainty.into(),
+        }
+    }
+}
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 
 mod session;
@@ -138,6 +150,8 @@ pub(crate) struct AppState {
     #[cfg(test)]
     pub(crate) pause_publish: bool,
     pub(crate) progress: crate::jobs::Progress,
+    pub(crate) computed: crate::edits::Computed,
+    pub(crate) uncertainty_revision: u64,
     pub(crate) history: crate::edits::History,
     pub(crate) confirm: Option<crate::edits::Confirm>,
     pub(crate) unsaved: bool,
@@ -242,6 +256,8 @@ pub(crate) struct AppState {
     pub(crate) last_save_mode: SaveDataMode,
     /// Whether a background save is in progress.
     pub(crate) is_saving: bool,
+    pub(crate) text_was_focused: bool,
+    pub(crate) retiring: Vec<crate::jobs::Job>,
     pub(crate) save_join_handle: Option<std::thread::JoinHandle<()>>,
 
     /// Cached session from a previous run (loaded at startup, cleared on use).
@@ -577,6 +593,8 @@ impl Default for AppState {
             #[cfg(test)]
             pause_publish: false,
             progress: Default::default(),
+            computed: Default::default(),
+            uncertainty_revision: 0,
             history: Default::default(),
             confirm: None,
             unsaved: false,
@@ -660,6 +678,8 @@ impl Default for AppState {
             save_data_mode: SaveDataMode::Linked,
             last_save_mode: SaveDataMode::Linked,
             is_saving: false,
+            text_was_focused: false,
+            retiring: Vec::new(),
             save_join_handle: None,
 
             cached_session: None,

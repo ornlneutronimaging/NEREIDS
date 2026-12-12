@@ -96,6 +96,17 @@ pub(crate) fn optional_number(
     r
 }
 
+pub(crate) fn number(value: f64) -> String {
+    if !value.is_finite() {
+        return "—".into();
+    }
+    if value != 0. && !(0.01..10000.).contains(&value.abs()) {
+        format!("{value:.2e}")
+    } else {
+        format!("{value:.2}")
+    }
+}
+
 pub(crate) fn density(value: f64) -> String {
     format!("{value:.3e}")
 }

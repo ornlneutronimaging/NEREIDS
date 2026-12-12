@@ -52,7 +52,7 @@ pub(super) fn pending(groups: &[IsotopeGroupEntry]) -> bool {
 }
 
 pub(super) fn enqueue(
-    notices: &mut crate::notice::Notices,
+    missing: &mut Vec<String>,
     groups: &mut [IsotopeGroupEntry],
     library: EndfLibrary,
     target: FetchTarget,
@@ -66,18 +66,12 @@ pub(super) fn enqueue(
     {
         let Ok(isotope) = Isotope::new(member.z, member.a) else {
             member.endf_status = EndfStatus::Failed;
-            notices.fail(
-                nereids_analysis::Operation::Fetch,
-                format!("Data unavailable for {}", member.symbol),
-            );
+            missing.push(member.symbol.clone());
             continue;
         };
         if endf::mat_number(&isotope, library).is_none() {
             member.endf_status = EndfStatus::Failed;
-            notices.fail(
-                nereids_analysis::Operation::Fetch,
-                format!("Data unavailable for {}", member.symbol),
-            );
+            missing.push(member.symbol.clone());
             continue;
         }
 
@@ -103,7 +97,7 @@ pub(crate) fn receive(groups: &mut [IsotopeGroupEntry], fetch: &EndfFetchResult)
         .flat_map(|g| &mut g.members)
         .filter(|m| (m.z, m.a) == (fetch.z, fetch.a))
     {
-        member.resonance_data = fetch.result.as_ref().ok().cloned();
+        member.resonance_data = fetch.result.as_ref().ok().cloned().map(std::sync::Arc::new);
         member.endf_status = if fetch.result.is_ok() {
             EndfStatus::Loaded
         } else {
@@ -122,7 +116,7 @@ pub(super) fn materials(
             g.members.iter().filter_map(move |m| {
                 Some((
                     m.symbol.as_str(),
-                    m.resonance_data.as_ref()?,
+                    m.resonance_data.as_deref()?,
                     nereids_analysis::member_density(g.initial_density, m.ratio),
                 ))
             })
@@ -139,7 +133,7 @@ pub(crate) fn copy_config_to_detect_matrix(state: &mut AppState) {
     state.detect_stale = true;
 }
 
-pub(super) fn detect_ready(state: &AppState) -> bool {
+pub(crate) fn detect_ready(state: &AppState) -> bool {
     (state.detect_matrix_entries.iter().any(|e| e.enabled)
         || state.detect_groups.iter().any(|g| g.enabled))
         && state

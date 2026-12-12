@@ -157,7 +157,7 @@ fn preview_image_panel(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 pub(crate) struct PreviewSpectrum {
-    normalized: std::sync::Weak<nereids_io::reduce::NormalizedData>,
+    normalized: std::sync::Weak<crate::state::NormalizedData>,
     sample: std::sync::Weak<ndarray::Array3<f64>>,
     open: std::sync::Weak<ndarray::Array3<f64>>,
     source: SpectrumDataSource,
@@ -358,17 +358,17 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
             if state.show_resonance_dips && state.normalize_spectrum_axis == SpectrumAxis::EnergyEv
             {
-                let mut all_rd: Vec<nereids_endf::resonance::ResonanceData> = state
+                let mut all_rd: Vec<&nereids_endf::resonance::ResonanceData> = state
                     .isotope_entries
                     .iter()
                     .filter(|e| e.enabled && e.resonance_data.is_some())
-                    .filter_map(|e| e.resonance_data.clone())
+                    .filter_map(|e| e.resonance_data.as_deref())
                     .collect();
                 for g in &state.isotope_groups {
                     if g.enabled && g.overall_status() == EndfStatus::Loaded {
                         for m in &g.members {
                             if let Some(rd) = &m.resonance_data {
-                                all_rd.push(rd.clone());
+                                all_rd.push(rd);
                             }
                         }
                     }
@@ -420,7 +420,7 @@ pub(crate) fn normalize_data(state: &mut AppState) {
                 }
             }
 
-            state.normalized = Some(Arc::new(norm));
+            state.normalized = Some(Arc::new(norm.into()));
             state.uncertainty_is_estimated = false;
             state.log_provenance(ProvenanceEventKind::Normalized, "Normalization complete");
             if let Some(e) = mask_err {
@@ -434,10 +434,9 @@ pub(crate) fn normalize_data(state: &mut AppState) {
             }
         }
         Err(e) => {
-            state.notices.fail(
-                nereids_analysis::Operation::Normalize,
-                format!("Normalization error: {}", e),
-            );
+            state
+                .notices
+                .analysis(nereids_analysis::Operation::Normalize, e);
         }
     }
 }
@@ -447,32 +446,32 @@ pub(crate) fn prepare_transmission(state: &mut AppState) {
     {
         return;
     }
-    if let Err(message) = prepare(state) {
+    if let Err(error) = prepare(state) {
+        state.preparation_error = Some(error.to_string());
         state
             .notices
-            .fail(nereids_analysis::Operation::Normalize, &message);
-        state.preparation_error = Some(message);
+            .analysis(nereids_analysis::Operation::Normalize, error);
     }
 }
 
-fn prepare(state: &mut AppState) -> Result<(), String> {
+fn prepare(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> {
     if state.input_mode != InputMode::TransmissionTiff && state.open_beam_data.is_none() {
-        return Err("An open beam is required to normalize and fit counts.".into());
+        return Err(nereids_analysis::AnalysisError::missing_beam());
     }
     let sample = state
         .sample_data
         .as_deref()
-        .ok_or("Load sample data first.")?;
-    let energies = compute_energies(state, sample.dim().0)?;
+        .ok_or_else(|| nereids_analysis::AnalysisError::Input("Load sample data first.".into()))?;
+    let energies = compute_energies(state, sample.dim().0)
+        .map_err(nereids_analysis::AnalysisError::Geometry)?;
     if state.input_mode != InputMode::TransmissionTiff {
         return normalize_hdf5_with_ob(state, energies);
     }
 
     let uncertainty =
-        nereids_analysis::transmission_uncertainty(state.uncertainties.clone(), state.unweighted)
-            .map_err(|e| e.to_string())?;
+        nereids_analysis::transmission_uncertainty(state.uncertainties.clone(), state.unweighted)?;
     state.normalized = Some(Arc::new(
-        nereids_analysis::prepare_transmission(&uncertainty, sample).map_err(|e| e.to_string())?,
+        nereids_analysis::prepare_transmission(&uncertainty, sample)?.into(),
     ));
     state.energies = Some(energies);
     if let Some(message) = state.set_detected_dead_pixels(None) {
@@ -495,18 +494,21 @@ fn prepare(state: &mut AppState) -> Result<(), String> {
 }
 
 /// Normalize sample counts by open-beam counts with Poisson uncertainty.
-fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<(), String> {
+fn normalize_hdf5_with_ob(
+    state: &mut AppState,
+    energies: Vec<f64>,
+) -> Result<(), nereids_analysis::AnalysisError> {
     state.settings_changed();
 
     let sample_arc = state
         .sample_data
         .as_ref()
-        .ok_or("Load sample data first.")?
+        .ok_or_else(|| nereids_analysis::AnalysisError::Input("Load sample data first.".into()))?
         .clone();
     let ob_arc = state
         .open_beam_data
         .as_ref()
-        .ok_or("Load open beam data first.")?
+        .ok_or_else(|| nereids_analysis::AnalysisError::Input("Load open beam data first.".into()))?
         .clone();
 
     if sample_arc.shape() != ob_arc.shape() {
@@ -518,16 +520,11 @@ fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<()
         state.open_beam_data = None;
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
-        return Err(message);
+        return Err(nereids_analysis::AnalysisError::Input(message));
     }
 
-    let result = nereids_analysis::normalize(
-        &sample_arc,
-        &ob_arc,
-        state.exposure().map_err(|e| e.to_string())?,
-        state.detect_pixels,
-    )
-    .map_err(|e| format!("Normalization failed: {e}"))?;
+    let result =
+        nereids_analysis::normalize(&sample_arc, &ob_arc, state.exposure()?, state.detect_pixels)?;
     let normalized = result.data;
     let (mask_notice, mask_err) = match result.detected {
         Ok(detected) => (state.set_detected_dead_pixels(Some(detected)), None),
@@ -538,7 +535,7 @@ fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<()
     }
 
     state.energies = Some(energies);
-    state.normalized = Some(Arc::new(normalized));
+    state.normalized = Some(Arc::new(normalized.into()));
     state.uncertainty_is_estimated = false;
     state.log_provenance(
         ProvenanceEventKind::Normalized,

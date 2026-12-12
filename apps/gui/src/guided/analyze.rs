@@ -176,7 +176,7 @@ fn target_name(target: Selection) -> &'static str {
 }
 
 pub(crate) fn run_selected(state: &mut AppState) {
-    if state.job.is_some() {
+    if crate::jobs::busy(state) {
         return;
     }
     if let Some(message) = super::blocked(state, crate::state::GuidedStep::Analyze) {
@@ -277,8 +277,8 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
             }
             ui.separator();
         }
-        let label = format!(
-            "Temperature   {} K · {} ▾",
+        let value = format!(
+            "{} K · {}",
             state.temperature_k,
             if state.fit_temperature {
                 "Free"
@@ -301,7 +301,12 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 .changed();
         };
         if settings.spectrum.groups.len() > 1 && !state.expert {
-            ui.menu_button(label, temperature);
+            let menu = ui.menu_button(format!("Temperature   {value} ▾"), temperature);
+            ui.ctx().accesskit_node_builder(menu.response.id, |node| {
+                node.set_label("Temperature");
+                node.set_value(value);
+                node.set_expanded(menu.inner.is_some());
+            });
         } else {
             temperature(ui);
         }
@@ -426,7 +431,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
                 }
                 Err(e) => state
                     .notices
-                    .fail(nereids_analysis::Operation::Calibrate, e),
+                    .analysis(nereids_analysis::Operation::Calibrate, e),
             }
         });
     }
@@ -574,13 +579,15 @@ mod fit_input_tests {
                 enabled: true,
                 initial_density: 0.001,
                 endf_status: EndfStatus::Loaded,
-                resonance_data: Some(nereids_endf::resonance::ResonanceData {
-                    isotope: nereids_core::types::Isotope::new(73, 181).unwrap(),
-                    za: 73181,
-                    awr: 179.4,
-                    ranges: vec![],
-                    smooth: Default::default(),
-                }),
+                resonance_data: Some(std::sync::Arc::new(
+                    nereids_endf::resonance::ResonanceData {
+                        isotope: nereids_core::types::Isotope::new(73, 181).unwrap(),
+                        za: 73181,
+                        awr: 179.4,
+                        ranges: vec![],
+                        smooth: Default::default(),
+                    },
+                )),
             }],
             ..AppState::default()
         };

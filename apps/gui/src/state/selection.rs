@@ -17,7 +17,7 @@ pub(crate) struct IsotopeEntry {
     pub(crate) a: u32,
     pub(crate) symbol: String,
     pub(crate) initial_density: f64,
-    pub(crate) resonance_data: Option<ResonanceData>,
+    pub(crate) resonance_data: Option<Arc<ResonanceData>>,
     pub(crate) enabled: bool,
     pub(crate) endf_status: EndfStatus,
 }
@@ -61,7 +61,7 @@ pub(crate) struct GroupMemberState {
     pub(crate) a: u32,
     pub(crate) symbol: String,
     pub(crate) ratio: f64,
-    pub(crate) resonance_data: Option<ResonanceData>,
+    pub(crate) resonance_data: Option<Arc<ResonanceData>>,
     pub(crate) endf_status: EndfStatus,
 }
 

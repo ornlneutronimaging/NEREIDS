@@ -3,8 +3,32 @@ use crate::records::{CalibrationReport, FitReport, MapReport};
 use serde::{Serialize, de::DeserializeOwned};
 use std::sync::Arc;
 
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+pub enum PulseInput {
+    Gaussian(Option<f64>, Option<f64>),
+    Tabulated(String),
+}
+
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+pub struct FitContext {
+    pub library: crate::endf::EndfLibrary,
+    pub pulse: Option<PulseInput>,
+    pub unweighted: bool,
+    pub uncertainty_revision: u64,
+    pub regions: Vec<[usize; 4]>,
+}
+
+#[derive(Debug, Default, Serialize, serde::Deserialize)]
+pub struct ResultInputs {
+    pub selected_pixel: Option<(usize, usize)>,
+    pub uncertainty_revision: u64,
+    pub single: Option<FitContext>,
+    pub map: Option<FitContext>,
+}
+
 #[derive(Debug, Default)]
 pub struct ProjectReports {
+    pub inputs: Option<ResultInputs>,
     pub fit: Option<Arc<FitReport>>,
     pub map: Option<Arc<MapReport>>,
     pub calibration: Option<CalibrationReport>,
@@ -119,6 +143,7 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<Option<T>,
 
 pub(super) fn save(file: &hdf5::File, r: &ProjectReports) -> Result<(), IoError> {
     validate(r)?;
+    write(file, "results/inputs", r.inputs.as_ref())?;
     write(file, "results/fit_report", r.fit.as_deref())?;
     if let Some(map) = &r.map {
         super::map::save(file, map)?;
@@ -128,6 +153,7 @@ pub(super) fn save(file: &hdf5::File, r: &ProjectReports) -> Result<(), IoError>
 
 pub(super) fn load(file: &hdf5::File) -> Result<ProjectReports, IoError> {
     let reports = ProjectReports {
+        inputs: read(file, "results/inputs")?,
         fit: read(file, "results/fit_report")?,
         map: super::map::read(file)?.map(Arc::new),
         calibration: read(file, "results/calibration_report")?,

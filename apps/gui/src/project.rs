@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::fit_display::MapDisplay;
+use crate::state::NormalizedData;
 use nereids_endf::resonance::ResonanceData;
 use nereids_io::project::{EmbeddedData, PROJECT_SCHEMA_VERSION, ProjectSnapshot};
-use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 
 use crate::state::{
@@ -246,10 +246,11 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
 
     let path = path.to_path_buf();
     crate::jobs::start(state, nereids_analysis::Operation::Save, move |state| {
-        let save = || -> Result<(), String> {
+        use nereids_io::error::IoError;
+        let save = || -> Result<(), IoError> {
             let snap = snapshot_from_state(state);
             let dir = path.parent().unwrap_or_else(|| Path::new("."));
-            let stage = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+            let stage = tempfile::tempdir_in(dir).map_err(IoError::Destination)?;
             let file = stage.path().join("project.nrd.h5");
             let data = EmbeddedData {
                 sample: state.sample_data.as_deref(),
@@ -260,10 +261,16 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
                 nereids_io::project::save_project_with_data(&file, &snap, Some(&data))
             } else {
                 nereids_io::project::save_project(&file, &snap)
+            }?;
+            #[cfg(unix)]
+            match std::fs::metadata(&path) {
+                Ok(meta) => std::fs::set_permissions(&file, meta.permissions())
+                    .map_err(IoError::Destination)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(IoError::Destination(e)),
             }
-            .map_err(|e| e.to_string())?;
-            state.progress.publish()?;
-            std::fs::rename(file, &path).map_err(|e| e.to_string())
+            state.progress.publish().map_err(IoError::WriteError)?;
+            std::fs::rename(file, &path).map_err(IoError::Destination)
         };
         match save() {
             Ok(()) => {
@@ -272,7 +279,7 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
                 state.notices.info("Project saved".into());
                 state.log_provenance(ProvenanceEventKind::ProjectSaved, "Project saved");
             }
-            Err(e) => state.notices.fail(nereids_analysis::Operation::Save, e),
+            Err(e) => state.notices.io(nereids_analysis::Operation::Save, e),
         }
     });
 }

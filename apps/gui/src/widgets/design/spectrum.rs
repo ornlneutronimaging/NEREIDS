@@ -58,7 +58,7 @@ pub(crate) fn build_spectrum_x_axis(
 /// for collecting resonance data from both individual entries and group members.
 pub(crate) fn draw_resonance_dips(
     plot_ui: &mut egui_plot::PlotUi,
-    all_resonance_data: &[nereids_endf::resonance::ResonanceData],
+    all_resonance_data: &[&nereids_endf::resonance::ResonanceData],
     x_values: &[f64],
 ) {
     let (x_min, x_max) = x_values
