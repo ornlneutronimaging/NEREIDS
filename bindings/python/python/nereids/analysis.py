@@ -180,9 +180,9 @@ def _isotopes(items):
 class FitSettings(_Record):
     """Editable fit settings with the project record field names.
 
-    Calibration fits scalar geometry and family widths unless a triple holds companion scalars.
-    Supply a starting width for a parametric family. Resolution objects stay constant.
-    At least one geometry or pulse parameter must vary.
+    Calibration fits scalar geometry and widths unless triples hold companion scalars.
+    Gaussian timing fits require a positive start. Tables start as measured.
+    Resolution objects stay constant. At least one geometry or pulse parameter must vary.
     """
 
     def __init__(self, path, **fields):
@@ -353,6 +353,9 @@ def map(dataset, mask, isotopes, settings=None, calibration=None, progress=None)
 
 
 def calibrate(dataset, selection, reference, settings=None, progress=None, *, calibration=None):
+    """Start from the dataset's time origin and flight path, holding any supplied calibration's
+    pulse kernel constant and using its energy scale for bin selection.
+    """
     return CalibrationReport(**_run("calibrate", dataset, selection, reference, settings, calibration, progress),
                              detected_count=dataset.detected_count, exposure_source=dataset.exposure_source)
 

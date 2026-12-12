@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Fitted time origin and path are absolute as in Python and MCP. The GUI reported an offset and a ratio.
 - MCP model grids use 2,000 points and detectability uses 100,000 incident counts, aligned with the shared tool defaults. MCP used 1,000 points and 1,000,000 counts.
 - `tof_to_energy_centers` requires `delay_us`. It returns the energy at each time midpoint, which differs from the geometric mean of edge energies.
-- Reference calibration holds a supplied resolution object or a kernel selected with `family="fixed"`. Supply starting widths for a parametric family. Scalar widths follow the same rule with or without a family name. Any explicit instrument triple holds companion scalars. At least one instrument parameter must vary.
+- Reference calibration holds a supplied resolution object or a kernel selected with `family="fixed"`. Supply a positive starting time width to fit Gaussian timing. Tabulated widths start at scale 1 and exponent 0. Scalar widths follow the same rule with or without a family name. Any explicit instrument triple holds companion scalars. At least one instrument parameter must vary.
 - `CountsFitError` aliases `AnalysisError`. An `except CountsFitError` clause catches analysis errors from both fitting paths.
 - `map_counts` detects and masks dead and hot pixels by default. Use `detect_pixels=False` to disable detection. Results report `detected_count` and `exposure_source`. Invalid charges raise an error when used to derive exposure.
 - Map summaries omit lazy fits. Legacy error entries are strings and unavailable diagnostic values are NaN. A replayed pixel has `covariance=None`. Fit a single spectrum for full covariance.

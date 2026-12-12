@@ -45,6 +45,11 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
                                         **options, **instrument)[0].as_dict()
     gaussian = calibrate(flight_path_m=10., delta_t_us=.6, delta_l_m=.01, delta_e_us=.7)
     assert gaussian["gaussian"] == pytest.approx([.6, .01, .7])
+    path_only = calibrate(flight_path_m=10., delta_t_us=0., delta_l_m=.01)
+    assert path_only["gaussian"] == [0., .01, 0.]
+    assert path_only["covariance_roles"] == ["TimeZero"]
+    with pytest.raises(nereids.AnalysisError, match="starting Gaussian"):
+        calibrate(flight_path_m=10., delta_t_us=(0., 0., 1.), delta_l_m=.01)
     import h5py
     project_path = Path(__file__).resolve().parents[1] / "crates/nereids-io/tests/data/project-v21.h5"
     with h5py.File(project_path) as project:
@@ -61,8 +66,20 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     assert held["covariance_roles"] == ["TimeZero"] and held["moderator"][1] == .25
     assert record["flight_path_m"] == 10.
     assert record["ref_energies"] == [50., 100.]
-    with pytest.raises(nereids.AnalysisError, match="starting width"):
-        calibrate(resolution=resolution, family="tabulated")
+    assert calibrate(resolution=resolution, family="tabulated") == calibrate(
+        resolution=resolution, family="tabulated", shape=(1., 0.))
+    material = nereids.create_resonance_data(26, 56, 55., 1e-5,
+        [(50., .5, .15, .8), (92., .5, .15, .8)], formalism="slbw")
+    times = np.r_[np.linspace(71., 80., 20), np.linspace(97., 107., 21)]
+    sigma = np.full_like(times, .001)
+    pulse = dict(isotopes=[(material, .00015)], t0_us=0., temperature_k=0., resolution=resolution,
+                 family="tabulated", normalization=[1., 0., 0.], width_reference_ev=70.)
+    reference = nereids.fit_transmission(times, np.ones_like(times), sigma, fix_densities=True,
+                                         shape=(1., 0.), **pulse)
+    table_fit, _ = nereids.calibrate_transmission(times, reference.predicted, sigma, **pulse)
+    explicit, _ = nereids.calibrate_transmission(times, reference.predicted, sigma, shape=(1., 0.), **pulse)
+    assert table_fit.covariance_roles == ["TimeZero", "FlightPath", "WidthScale", "WidthExponent"]
+    assert table_fit.as_dict() == explicit.as_dict()
     with pytest.raises(nereids.AnalysisError, match="starting Gaussian"):
         calibrate(flight_path_m=10., family="gaussian")
     with pytest.raises(nereids.AnalysisError, match="moderator family.*counts"):

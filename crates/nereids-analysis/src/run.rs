@@ -385,6 +385,8 @@ pub fn fit(
     }
 }
 
+/// Start from the dataset's time origin and flight path, holding any supplied calibration's
+/// pulse kernel constant and using its energy scale for bin selection.
 pub fn calibrate(
     dataset: &Dataset,
     selection: &Selection,

@@ -210,6 +210,11 @@ def test_calibration_exchange():
     direct = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
     assert direct.calibration.as_dict() == c.as_dict()
     assert direct.statistic == stats["deviance"]
+    prior = nereids.Calibration.from_dict(c.as_dict() | {"t0_us": .1, "flight_path_m": 10.1})
+    settings.instrument = {"Gaussian": [a.Param.free(.3, .2, .8), a.Param.fixed(0.), a.Param.fixed(.3)]}
+    repeated = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings, calibration=prior)
+    assert repeated.calibration.as_dict() == c.as_dict()
+    assert repeated.statistic == direct.statistic
     assert stats["deviance"] >= 0 and stats["termination"] == "stationary"
     assert c.t0_us == pytest.approx(0., abs=2e-6)
     result = nereids.fit_transmission(times, np.full_like(times, .8), sigma, [(isotope[0][0], 0.)],

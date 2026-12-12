@@ -70,9 +70,9 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
                      isotopes: list[dict], config: dict) -> dict:
     """Calibrate paired counts on measured bin edges in microseconds.
 
-    Supply initial_density or density in atoms/barn. Calibration fits scalar geometry and family widths.
-    Supply starting widths. Explicit triples hold companion scalars. Resolution objects stay constant.
-    Vary at least one parameter. The moderator family is unavailable."""
+    Supply initial_density or density in atoms/barn. Fit scalar geometry and widths. Triples hold companion
+    scalars. Gaussian timing requires positive starts. Tables start as measured. Resolution objects stay
+    constant. Vary a parameter. Moderator calibration is unavailable."""
     calibration, statistics = nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
                                    **_reference_options(isotopes, config))
     return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
@@ -83,9 +83,9 @@ def calibrate_transmission(times_us: list[float], transmission: list[float], sig
                            isotopes: list[dict], config: dict) -> dict:
     """Calibrate transmission on detector times in microseconds.
 
-    Supply sigma or choose config.unweighted=true with null sigma. Supply initial_density or density in atoms/barn.
-    Calibration fits scalar geometry and family widths. Supply starting widths. Explicit triples hold
-    companion scalars. Resolution objects stay constant."""
+    Supply sigma or config.unweighted=true with null sigma. Supply initial_density or density in atoms/barn.
+    Fit scalar geometry and widths. Triples hold companion scalars. Gaussian timing requires positive starts.
+    Tables start as measured. Resolution objects stay constant."""
     calibration, statistics = nereids.calibrate_transmission(times_us, transmission, sigma,
                                          **_reference_options(isotopes, config))
     return {"calibration": calibration.as_dict(), "fit_statistics": statistics}

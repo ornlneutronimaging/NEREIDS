@@ -49,10 +49,10 @@ def _instrument(settings, time, path, resolution, family, shape, grid, reference
             if "Tabulated" not in saved:
                 raise _input("Supply a tabulated resolution.")
             table = saved["Tabulated"]
-            if shape is None and not calibrating:
+            if shape is None:
                 shape = _policy["table"]
-            if shape is None or len(shape) != 2:
-                raise _input("Supply a starting width scale and exponent for the tabulated family.")
+            if len(shape) != 2:
+                raise _input("Supply a scale and exponent for the tabulated shape.")
             width = parameters(shape)
             settings.instrument = {"Tabulated": dict(table, reference_ev=reference, width=width)}
         elif family in (None, "fixed") and (shape is None or len(shape) == 0):
@@ -65,7 +65,7 @@ def _instrument(settings, time, path, resolution, family, shape, grid, reference
     elif family == "moderator":
         raise _input("Supply starting moderator parameters and a synthesis grid.")
     elif family == "tabulated":
-        raise _input("Supply the table and starting width scale and exponent.")
+        raise _input("Supply a table for the tabulated family.")
     elif family not in (None, "gaussian"):
         raise _input("Supply a resolution object or a complete pulse family.")
     elif specified or shape is not None or family is not None:

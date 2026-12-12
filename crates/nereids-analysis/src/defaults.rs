@@ -138,11 +138,6 @@ pub fn reference(
     let mut explicit = settings.time_zero_us.is_some() || settings.flight_path_m.is_some();
     let widths: &mut [Param] = match &mut settings.instrument {
         Some(Gaussian(p)) => {
-            if p[0].start() <= 0. {
-                return Err(Input(
-                    "Supply a positive starting Gaussian time width in microseconds.".into(),
-                ));
-            }
             explicit |= p.iter().any(is_free);
             if !explicit {
                 p[0] = free(p[0].start(), Some(0.), Some(20.));
@@ -180,6 +175,13 @@ pub fn reference(
         *p = pinned(*p);
     }
     let mut varied = widths.iter().any(is_free);
+    if let Some(Gaussian(p)) = &settings.instrument
+        && ((is_free(&p[0]) && p[0].start() <= 0.) || p.iter().all(|v| v.start() == 0.))
+    {
+        return Err(Input(
+            "Supply a positive starting Gaussian time width in microseconds.".into(),
+        ));
+    }
     let spec = &mut settings.spectrum;
     for (slot, vary, default) in [
         (&mut settings.time_zero_us, spec.calibrate_time_zero, time),
