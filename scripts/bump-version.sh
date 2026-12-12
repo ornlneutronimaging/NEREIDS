@@ -185,24 +185,17 @@ apply_sed "$REPO_ROOT/pyproject.toml" \
 apply_sed "$REPO_ROOT/apps/gui/pyproject.toml" \
     "s/^version = \"$CURRENT_RE\"/version = \"$NEW_VERSION\"/"
 
-# 5. pyproject.toml — gui optional dependency version
 apply_sed "$REPO_ROOT/pyproject.toml" \
     "s/nereids-gui==$CURRENT_RE/nereids-gui==$NEW_VERSION/"
 
-# 6. CITATION.cff — version + date-released
-#    `^version:` is anchored so it never matches the `cff-version:` line.
-#    The date-released line is rewritten in place and must already exist (it
-#    does as of v0.1.8). If the field is absent the sed is a silent no-op — the
-#    script does NOT insert it, so the date simply would not be stamped.
+# The version anchor excludes cff-version. The release date field must exist.
 apply_sed "$REPO_ROOT/CITATION.cff" \
     "s/^version: $CURRENT_RE$/version: $NEW_VERSION/"
 apply_sed "$REPO_ROOT/CITATION.cff" \
     "s/^date-released:.*/date-released: $RELEASE_DATE/"
 
-# 7. CHANGELOG.md — roll [Unreleased] to the new dated version + link-refs
 roll_changelog "$REPO_ROOT/CHANGELOG.md"
 
-# 8. Cargo.lock — regenerate from updated Cargo.toml
 if ! $DRY_RUN; then
     echo "  updating Cargo.lock..."
     (cd "$REPO_ROOT" && cargo update --workspace 2>/dev/null)
