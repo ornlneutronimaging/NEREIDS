@@ -17,7 +17,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
         if let Some(n) = n_bins {
             ui.label(format!("Current bins: {n}"));
         } else {
-            ui.label(egui::RichText::new("No spectrum data available.").color(tc.fg3));
+            ui.label(egui::RichText::new("No spectrum data available.").color(tc.fg2));
             return;
         }
         let n = n_bins.unwrap();
@@ -56,7 +56,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 .iter()
                 .any(|n| n.operation == Some(nereids_analysis::Operation::Rebin))
             {
-                ui.label(egui::RichText::new(message.to_string()).color(tc.fg3));
+                ui.label(egui::RichText::new(message.to_string()).color(tc.fg2));
             }
         } else {
             ui.horizontal(|ui| {
@@ -82,7 +82,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 let n_new = n.div_ceil(state.rebin_factor);
                 ui.label(
                     egui::RichText::new(format!("{n} \u{2192} {n_new} bins"))
-                        .size(12.0)
+                        .size(crate::theme::size(ui, 12.0))
                         .color(tc.fg2),
                 );
             }
@@ -100,7 +100,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
 
     if let Some(n) = n_bins {
         let label = format!("{n}");
-        design::stat_row(ui, &[(&label, "energy bins")]);
+        design::stat_row(ui, &[(&label, crate::quantity::ENERGY_BINS)]);
     }
 }
 
@@ -127,14 +127,14 @@ fn rebin_inputs(state: &AppState) -> Result<(), nereids_analysis::AnalysisError>
         || (state.input_mode == InputMode::TiffPair && state.open_beam_data.is_none())
     {
         return Err(nereids_analysis::AnalysisError::Input(
-            "Rebinning requires sample and open-beam counts.".into(),
+            crate::quantity::REBIN_REQUIRES.into(),
         ));
     }
     if state.axis.kind != SpectrumValueKind::BinEdges {
         return Err(nereids_analysis::AnalysisError::missing_edges());
     }
     let sample = state.sample_data.as_ref().ok_or_else(|| {
-        nereids_analysis::AnalysisError::Input("Load sample counts to rebin.".into())
+        nereids_analysis::AnalysisError::Input(crate::quantity::REBIN_SAMPLE.into())
     })?;
     let edges = state
         .spectrum_values()

@@ -1,3 +1,4 @@
+use crate::quantity as q;
 use crate::state::{AppState, Colormap, ExportFormat, ProvenanceEventKind, TileDisplayState};
 use crate::widgets::design::{self, BadgeVariant};
 use crate::widgets::image_view::{apply_colormap, data_range, render_to_rgba};
@@ -5,8 +6,7 @@ use nereids_io::error::IoError;
 
 /// Summary statistics card showing convergence and density stats.
 ///
-/// When `uncertainty_is_estimated` is true, chi-squared values are displayed
-/// with a warning badge since they are based on estimated (not measured) uncertainty.
+/// When uncertainty is estimated from residuals, the fit has no quality judgement.
 pub(crate) fn summary_card(
     ui: &mut egui::Ui,
     result: &crate::fit_display::MapDisplay,
@@ -29,51 +29,39 @@ pub(crate) fn summary_card(
     design::card_with_header(
         ui,
         "Summary Statistics",
-        Some((&format!("{:.0}%", pct), conv_badge)),
+        Some((
+            &format!("{} · {}%", q::judgement(convergence), q::NUMBER.value(pct)),
+            conv_badge,
+        )),
         |ui| {
             if result.partial() {
                 ui.label(crate::state::MAP_CANCELLED);
             }
             ui.label(format!(
-                "Converged: {} / {} ({:.1}%)",
-                result.n_converged, result.n_total, pct
+                "Converged: {} / {} ({}%)",
+                result.n_converged,
+                result.n_total,
+                q::NUMBER.value(pct)
             ));
 
-            let gof_label = if counts.is_some() {
-                "Fit quality (deviance per degree of freedom)"
-            } else {
-                "Fit quality (reduced chi-square)"
-            };
             if let Some(mean_chi2) =
                 nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
             {
                 ui.horizontal(|ui| {
-                    if uncertainty_is_estimated {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Mean {}: {:.4} (approx.)",
-                                gof_label, mean_chi2
-                            ))
-                            .color(crate::theme::semantic::ORANGE),
-                        );
-                    } else {
-                        ui.label(format!("Mean {}: {:.4}", gof_label, mean_chi2));
-                    }
-                    let quality = nereids_analysis::Quality::from_reduced(
-                        Some(mean_chi2),
-                        uncertainty_is_estimated && counts.is_none(),
-                    );
-                    if quality == nereids_analysis::Quality::Unweighted {
-                        ui.label("Not judged: unweighted fit");
-                    } else {
-                        design::badge(ui, &format!("{mean_chi2:.2}"), badge(quality));
-                    }
+                    ui.label(format!(
+                        "Mean {}",
+                        q::quality(
+                            counts.is_some(),
+                            Some(mean_chi2),
+                            uncertainty_is_estimated && counts.is_none()
+                        )
+                    ));
                 });
                 if uncertainty_is_estimated {
                     ui.label(
                         egui::RichText::new("Standard errors scaled by the residual variance")
                             .small()
-                            .color(crate::theme::semantic::ORANGE),
+                            .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),
                     );
                 }
             }
@@ -82,7 +70,11 @@ pub(crate) fn summary_card(
                 .temperature_plane()
                 .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
             {
-                ui.label(format!("Mean temperature: {mean_t:.1} K"));
+                ui.label(format!(
+                    "Mean {} {}",
+                    q::TEMPERATURE.name,
+                    q::TEMPERATURE.with_unit(mean_t)
+                ));
             }
             for (i, label) in result.isotope_labels.iter().enumerate() {
                 if let Some(mean) = result
@@ -90,8 +82,9 @@ pub(crate) fn summary_card(
                     .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
                 {
                     ui.label(format!(
-                        "{label}: mean density = {} atoms/barn",
-                        design::density(mean)
+                        "{label} · Mean {} {}",
+                        q::DENSITY.name,
+                        q::DENSITY.with_unit(mean)
                     ));
                 }
             }
@@ -234,6 +227,7 @@ pub(crate) fn save_tile_png(
 
 /// Draw a vertical colorbar gradient strip next to an image.
 pub(crate) fn draw_colorbar(
+    quantity: q::Quantity,
     ui: &mut egui::Ui,
     data: &ndarray::Array2<f64>,
     colormap: Colormap,
@@ -260,13 +254,16 @@ pub(crate) fn draw_colorbar(
             egui::pos2(bar_rect.left(), y0),
             egui::Vec2::new(bar_width, step_height),
         );
-        painter.rect_filled(step_rect, 0.0, egui::Color32::from_rgb(r, g, b));
+        painter.rect_filled(step_rect, 0.0, crate::theme::map_color((r, g, b)));
     }
 
     painter.rect_stroke(
         bar_rect,
         0.0,
-        egui::Stroke::new(1.0_f32, egui::Color32::GRAY),
+        egui::Stroke::new(
+            1.0_f32,
+            crate::theme::ThemeColors::from_ctx(ui.ctx()).border,
+        ),
         egui::StrokeKind::Outside,
     );
 
@@ -274,15 +271,15 @@ pub(crate) fn draw_colorbar(
     painter.text(
         egui::pos2(label_x, bar_rect.top()),
         egui::Align2::LEFT_TOP,
-        design::density(vmax),
-        egui::FontId::proportional(10.0),
+        quantity.value(vmax),
+        egui::FontId::proportional(crate::theme::size(ui, 10.0)),
         ui.visuals().text_color(),
     );
     painter.text(
         egui::pos2(label_x, bar_rect.bottom()),
         egui::Align2::LEFT_BOTTOM,
-        design::density(vmin),
-        egui::FontId::proportional(10.0),
+        quantity.value(vmin),
+        egui::FontId::proportional(crate::theme::size(ui, 10.0)),
         ui.visuals().text_color(),
     );
 }
@@ -304,14 +301,10 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
         return;
     }
 
-    use crate::widgets::image_view::{MASKED, UNFITTED, status_color};
-    if let Some(color) = status_color(result, y, x) {
-        let status = match color {
-            MASKED => "Masked",
-            UNFITTED => "Unfitted",
-            _ => "Failed",
-        };
-        ui.label(format!("Pixel ({y}, {x}) · {status}"));
+    use crate::widgets::image_view::{pixel_word, status_color};
+    let color = status_color(result, y, x);
+    ui.label(format!("Pixel ({y}, {x}) · {}", pixel_word(color)));
+    if color.is_some() {
         if let Some(Err(error)) = result.report.as_ref().and_then(|r| r.pixel(y, x)) {
             ui.label(error.to_string());
         }
@@ -429,9 +422,7 @@ fn write_export(
 ) -> Result<String, IoError> {
     let labels = &maps.isotope_labels;
     if labels.len() != maps.density_count() {
-        return Err(IoError::ExportData(
-            "Every density map requires a fit-result label".into(),
-        ));
+        return Err(IoError::ExportData(q::MISSING_LABEL.into()));
     }
     let mut seen = std::collections::HashSet::new();
     for label in labels {
@@ -568,7 +559,8 @@ fn export_tiff(
     for (map, label) in density_maps.iter().zip(labels) {
         if dir.join(format!("{label}_density.tiff")).exists() {
             return Err(IoError::ExportData(format!(
-                "Duplicate density filename for {label}"
+                "Duplicate {} filename for {label}",
+                q::DENSITY.name.to_lowercase()
             )));
         }
         nereids_io::export::export_density_tiff(dir, map, label)?;
@@ -638,6 +630,7 @@ fn export_markdown(
 }
 
 pub(crate) fn fit_status(
+    ui: &egui::Ui,
     result: &crate::fit_display::SpectrumDisplay,
 ) -> (&'static str, egui::Color32) {
     if let Some(message) = result
@@ -645,29 +638,27 @@ pub(crate) fn fit_status(
         .as_deref()
         .and_then(nereids_analysis::fit_caution)
     {
-        (message, crate::theme::semantic::ORANGE)
+        (
+            message,
+            crate::theme::ThemeColors::from_ctx(ui.ctx()).warning,
+        )
     } else if result.converged {
-        ("Converged", crate::theme::semantic::GREEN)
+        (
+            "Converged",
+            crate::theme::ThemeColors::from_ctx(ui.ctx()).success,
+        )
     } else {
-        ("NOT converged", crate::theme::semantic::RED)
+        (
+            "NOT converged",
+            crate::theme::ThemeColors::from_ctx(ui.ctx()).error,
+        )
     }
 }
 
 pub(crate) fn quality(report: &nereids_analysis::FitReport) -> String {
-    use nereids_analysis::{Quality, Statistic};
-    let reduced = report.statistic.reduced(report.degrees_of_freedom);
-    let metric = match report.statistic {
-        Statistic::ChiSquare(_) => "χ²",
-        Statistic::Deviance(_) => "deviance",
-    };
-    let judgement = match Quality::from_reduced(reduced, report.errors_scaled_by_residual_variance)
-    {
-        Quality::Good => "Good",
-        Quality::Caution => "Caution",
-        Quality::Poor => "Poor",
-        Quality::Unknown => "Unknown",
-        Quality::Unweighted => "Unweighted · not judged",
-    };
-    let value = reduced.map_or_else(|| "—".into(), |x| format!("{x:.3}"));
-    format!("Fit quality   {judgement}   ·   {metric} per degree of freedom   {value}")
+    q::quality(
+        matches!(report.statistic, nereids_analysis::Statistic::Deviance(_)),
+        report.statistic.reduced(report.degrees_of_freedom),
+        report.errors_scaled_by_residual_variance,
+    )
 }

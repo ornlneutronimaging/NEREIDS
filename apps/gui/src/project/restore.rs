@@ -1,4 +1,5 @@
 use super::*;
+use crate::quantity as q;
 /// Apply a [`ProjectSnapshot`] to [`AppState`], restoring the full session.
 pub(super) fn state_from_snapshot(
     mut snap: ProjectSnapshot,
@@ -236,14 +237,14 @@ pub(super) fn state_from_snapshot(
     let mut geometry_notices = Vec::new();
     for (name, unit, saved, current) in [
         (
-            "time origin",
-            "µs",
+            q::ORIGIN.name.to_lowercase(),
+            q::ORIGIN.unit,
             saved_time,
             state.transmission_settings.time_zero_us,
         ),
         (
-            "flight path",
-            "m",
+            q::PATH.name.to_lowercase(),
+            q::PATH.unit,
             saved_path,
             state.transmission_settings.flight_path_m,
         ),
@@ -254,8 +255,15 @@ pub(super) fn state_from_snapshot(
                     lower: Some(lo),
                     upper: Some(hi),
                     ..
-                }) => format!("Replaced custom {name} fit bounds with {lo} to {hi} {unit}."),
-                _ => format!("Cleared {name} fit bounds because the flight path is unset."),
+                }) => format!(
+                    "Replaced custom {name} fit bounds with {} to {} {unit}.",
+                    q::for_unit(unit).value(lo),
+                    q::for_unit(unit).value(hi)
+                ),
+                _ => format!(
+                    "Cleared {name} fit bounds because the {} is unset.",
+                    q::PATH.name.to_lowercase()
+                ),
             };
             geometry_notices.push(message);
         }
@@ -565,20 +573,14 @@ pub(super) fn state_from_snapshot(
                 .zip(result.densities.iter())
                 .map(|(s, &d)| (s.clone(), d))
                 .collect();
-            let chi2_suffix = if state.uncertainty_is_estimated {
-                " (approx.)"
-            } else {
-                ""
-            };
-            let summary = if result.converged && !result.reduced_chi_squared.is_finite() {
-                "Converged".to_string()
-            } else if result.converged {
-                format!(
-                    "Converged, fit quality = {:.4}{}",
-                    result.reduced_chi_squared, chi2_suffix
+            let summary = if result.converged {
+                q::quality(
+                    state.fit_input == crate::state::FitInput::RawCounts,
+                    Some(result.reduced_chi_squared),
+                    state.uncertainty_is_estimated,
                 )
             } else {
-                "Did not converge".to_string()
+                "Did not converge".into()
             };
             state.last_fit_feedback = Some(FitFeedback {
                 success: result.converged,
@@ -710,7 +712,7 @@ pub(super) fn state_from_snapshot(
     }
     status.push_str(&format!("Project loaded from {}", path.display()));
     if unnormalized_counts {
-        status.push_str(" — An open beam is required to normalize and fit counts.");
+        status.push_str(q::OPEN_BEAM_REQUIRED);
     }
     if !missing.is_empty() {
         status.push_str(&format!(" (missing files: {})", missing.join(", ")));

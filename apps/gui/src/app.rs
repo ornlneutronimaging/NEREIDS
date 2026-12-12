@@ -10,6 +10,7 @@ pub(crate) struct NereidsApp {
     pub(crate) state: AppState,
     pub(crate) memory: crate::telemetry::MemoryTelemetry,
     preferences: Preferences,
+    dialog_focus: Option<Option<egui::Id>>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -17,6 +18,7 @@ pub(crate) struct NereidsApp {
 struct Preferences {
     expert: bool,
     theme: crate::state::ThemePreference,
+    display: theme::Display,
     recent: Vec<std::path::PathBuf>,
 }
 
@@ -25,12 +27,14 @@ impl Preferences {
         Self {
             expert: state.expert,
             theme: state.theme_preference,
+            display: state.display,
             recent: state.recent.clone(),
         }
     }
     fn changed(&self, state: &AppState) -> bool {
         self.expert != state.expert
             || self.theme != state.theme_preference
+            || self.display != state.display
             || self.recent != state.recent
     }
 }
@@ -69,15 +73,18 @@ impl NereidsApp {
                         expert,
                         theme,
                         recent,
+                        display: Default::default(),
                     })
                 })
             })
             .unwrap_or_default();
         state.expert = preferences.expert;
+        state.display = preferences.display;
         state.theme_preference = preferences.theme;
         state.recent = preferences.recent.clone();
         Self {
             preferences,
+            dialog_focus: None,
             state,
             memory: crate::telemetry::MemoryTelemetry::new(),
         }
@@ -112,8 +119,10 @@ impl eframe::App for NereidsApp {
         let ctx = ui.ctx().clone();
 
         let resolved = theme::resolve_dark_mode(&ctx, self.state.theme_preference);
-        if self.state.last_applied_dark_mode != Some(resolved) {
-            theme::apply_theme(&ctx, self.state.theme_preference);
+        if self.state.last_applied_dark_mode != Some(resolved)
+            || theme::settings(&ctx) != self.state.display
+        {
+            theme::apply_theme(&ctx, resolved, self.state.display);
             self.state.last_applied_dark_mode = Some(resolved);
         }
 
@@ -124,6 +133,13 @@ impl eframe::App for NereidsApp {
         self.memory.refresh(ctx.input(|i| i.time));
         if self.state.job.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
+        }
+        let focus = ctx.memory(|m| m.focused());
+        if self.dialog_focus.is_some()
+            && focus.is_none()
+            && ctx.memory(|m| m.top_modal_layer().is_some())
+        {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::Next));
         }
         guided::shortcuts(&ctx, &mut self.state);
         widgets::toolbar::toolbar(ui, &mut self.state);
@@ -151,6 +167,7 @@ impl eframe::App for NereidsApp {
                 });
         });
 
+        widgets::toolbar::about(&ctx, &mut self.state);
         crate::project::save_modal(&ctx, &mut self.state);
 
         crate::widgets::periodic_table::periodic_table_modal(&ctx, &mut self.state);
@@ -164,6 +181,34 @@ impl eframe::App for NereidsApp {
         );
         crate::edits::prompts(&ctx, &mut self.state);
         crate::notice::log_view(&ctx, &mut self.state);
+        let s = &self.state;
+        let dialog = s.about
+            || s.show_history_window
+            || s.show_analyze_fit_info
+            || s.show_isotope_track_picker
+            || s.notices.details.is_some()
+            || s.file_dialogs.dialog_in_flight()
+            || s.periodic_table_open
+            || s.show_save_modal
+            || s.confirm.is_some()
+            || s.notices.log.is_some();
+        if dialog && self.dialog_focus.is_none() {
+            self.dialog_focus = Some(focus);
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            ctx.request_repaint();
+        } else if !dialog && self.dialog_focus.is_some() {
+            if ctx.memory(|m| m.top_modal_layer().is_none())
+                && let Some(Some(id)) = self.dialog_focus.take()
+            {
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
+            ctx.request_repaint();
+        }
+        theme::focus_ring(&ctx);
         self.state.text_was_focused = ctx.text_edit_focused();
         if self.preferences.changed(&self.state)
             && let Some(storage) = frame.storage_mut()

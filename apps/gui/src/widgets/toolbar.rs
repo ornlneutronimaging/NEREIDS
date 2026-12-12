@@ -65,44 +65,70 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
         });
 }
 
-/// Show log location and copy-path actions.
+/// Show shortcuts, display settings, documentation and log location actions.
 fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) {
     ui.menu_button("Help", |ui| {
-        ui.strong("Keyboard shortcuts");
-        ui.label("Cmd / Ctrl + Enter    Run fit");
-        ui.label("Esc    Cancel job");
-        ui.label("Cmd / Ctrl + Z    Undo");
-        ui.label("Cmd / Ctrl + Shift + Z    Redo");
-        ui.label("Ctrl + Y    Redo");
-        ui.label("Alt + ← / →    Previous / next step");
-        ui.label("Cmd / Ctrl + S    Save project");
-        ui.label("Cmd / Ctrl + O    Open project");
-        ui.separator();
-        ui.label("Minimum window size  1024 × 700");
-        ui.horizontal(|ui| {
-            for mode in [
-                ThemePreference::Auto,
-                ThemePreference::Light,
-                ThemePreference::Dark,
-            ] {
-                ui.selectable_value(&mut state.theme_preference, mode, format!("{mode:?}"));
-            }
-        });
-        if ui.button("Processing history").clicked() {
-            state.show_history_window = true;
-            ui.close();
-        }
-        if ui.button("Open log folder").clicked() {
-            let file = crate::logging::log_file_path();
-            let dir = crate::logging::log_dir();
-            std::thread::spawn(move || reveal_log_in_file_manager(&file, &dir));
-            ui.close();
-        }
-        if ui.button("Copy log path").clicked() {
-            let path = crate::logging::log_file_path().display().to_string();
-            ctx.copy_text(path);
-            ui.close();
-        }
+        egui::ScrollArea::vertical()
+            .max_height(ctx.content_rect().height() - 70.)
+            .show(ui, |ui| {
+                ui.strong("Keyboard shortcuts");
+                ui.label("Cmd / Ctrl + Enter    Run fit");
+                ui.label("Esc    Cancel job");
+                ui.label("Cmd / Ctrl + Z    Undo");
+                ui.label("Cmd / Ctrl + Shift + Z    Redo");
+                ui.label("Ctrl + Y    Redo");
+                ui.label("Alt + ← / →    Previous / next step");
+                ui.label("Cmd / Ctrl + S    Save project");
+                ui.label("Cmd / Ctrl + O    Open project");
+                ui.separator();
+                ui.label("Minimum window size  1024 × 700");
+                ui.horizontal(|ui| {
+                    for mode in [
+                        ThemePreference::Auto,
+                        ThemePreference::Light,
+                        ThemePreference::Dark,
+                    ] {
+                        ui.selectable_value(&mut state.theme_preference, mode, format!("{mode:?}"));
+                    }
+                });
+                use crate::theme::TextSize;
+                ui.label("Text size");
+                ui.horizontal_wrapped(|ui| {
+                    for size in [
+                        TextSize::Small,
+                        TextSize::Default,
+                        TextSize::Large,
+                        TextSize::Larger,
+                    ] {
+                        ui.selectable_value(&mut state.display.size, size, format!("{size:?}"));
+                    }
+                });
+                ui.checkbox(&mut state.display.contrast, "Increase contrast");
+                ui.checkbox(&mut state.display.reduced_motion, "Reduce motion");
+                ui.hyperlink_to(
+                    "Documentation",
+                    "https://ornlneutronimaging.github.io/NEREIDS/",
+                );
+                if ui.button("About NEREIDS").clicked() {
+                    state.about = true;
+                    ui.close();
+                }
+                if ui.button("Processing history").clicked() {
+                    state.show_history_window = true;
+                    ui.close();
+                }
+                if ui.button("Open log folder").clicked() {
+                    let file = crate::logging::log_file_path();
+                    let dir = crate::logging::log_dir();
+                    std::thread::spawn(move || reveal_log_in_file_manager(&file, &dir));
+                    ui.close();
+                }
+                if ui.button("Copy log path").clicked() {
+                    let path = crate::logging::log_file_path().display().to_string();
+                    ctx.copy_text(path);
+                    ui.close();
+                }
+            });
     });
 }
 
@@ -188,5 +214,33 @@ fn advanced_count(state: &AppState) -> usize {
             state.detect_temperature_k != defaults::TEMPERATURE_K,
         ]),
         _ => 0,
+    }
+}
+
+pub(crate) fn about(ctx: &egui::Context, state: &mut AppState) {
+    if !state.about {
+        return;
+    }
+    let citation = concat!(
+        "Zhang, C., Bilheux, J.-C., Tang, S., & Bilheux, H. (2026). NEREIDS: Neutron Resonance Resolved Imaging Data Analysis System (",
+        env!("CARGO_PKG_VERSION"),
+        "). Zenodo. https://doi.org/10.5281/zenodo.18973054"
+    );
+    let response = egui::Modal::new(egui::Id::new("about")).show(ctx, |ui| {
+        ui.set_max_width(440.);
+        ui.heading(concat!("NEREIDS ", env!("CARGO_PKG_VERSION")));
+        ui.label(citation);
+        ui.label("MIT License");
+        ui.horizontal(|ui| {
+            if ui.button("Copy citation").clicked() {
+                ctx.copy_text(citation.into());
+            }
+            if ui.button("Close").clicked() {
+                state.about = false;
+            }
+        });
+    });
+    if response.should_close() {
+        state.about = false;
     }
 }

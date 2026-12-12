@@ -6,6 +6,7 @@
 //! Forward Model, or Detectability).
 
 use super::design;
+use crate::quantity as q;
 use crate::state::{
     AppState, DetectTraceEntry, EndfStatus, GroupMemberState, IsotopeEntry, IsotopeGroupEntry,
     PeriodicTableTarget,
@@ -13,54 +14,6 @@ use crate::state::{
 use egui::{Color32, CornerRadius};
 use nereids_core::types::Isotope;
 use nereids_io::endf::{self as retrieval};
-
-#[derive(Clone, Copy)]
-enum ElementCategory {
-    AlkaliMetal,
-    AlkalineEarth,
-    TransitionMetal,
-    PostTransitionMetal,
-    Metalloid,
-    NonMetal,
-    Halogen,
-    NobleGas,
-    Lanthanide,
-    Actinide,
-}
-
-impl ElementCategory {
-    fn color(self) -> Color32 {
-        match self {
-            Self::AlkaliMetal => Color32::from_rgb(255, 200, 200),
-            Self::AlkalineEarth => Color32::from_rgb(255, 222, 173),
-            Self::TransitionMetal => Color32::from_rgb(255, 255, 200),
-            Self::PostTransitionMetal => Color32::from_rgb(200, 230, 200),
-            Self::Metalloid => Color32::from_rgb(200, 200, 255),
-            Self::NonMetal => Color32::from_rgb(180, 230, 255),
-            Self::Halogen => Color32::from_rgb(200, 255, 255),
-            Self::NobleGas => Color32::from_rgb(230, 200, 255),
-            Self::Lanthanide => Color32::from_rgb(255, 180, 220),
-            Self::Actinide => Color32::from_rgb(255, 200, 160),
-        }
-    }
-}
-
-fn element_category(z: u32) -> ElementCategory {
-    use ElementCategory::*;
-    match z {
-        3 | 11 | 19 | 37 | 55 | 87 => AlkaliMetal,
-        4 | 12 | 20 | 38 | 56 | 88 => AlkalineEarth,
-        21..=30 | 39..=48 | 72..=80 | 104..=112 => TransitionMetal,
-        13 | 31 | 49 | 50 | 81 | 82 | 83 | 113 | 114 | 115 | 116 => PostTransitionMetal,
-        5 | 14 | 32 | 33 | 51 | 52 | 84 => Metalloid,
-        9 | 17 | 35 | 53 | 85 | 117 => Halogen,
-        2 | 10 | 18 | 36 | 54 | 86 | 118 => NobleGas,
-        57..=71 => Lanthanide,
-        89..=103 => Actinide,
-        1 | 6 | 7 | 8 | 15 | 16 | 34 => NonMetal,
-        _ => TransitionMetal,
-    }
-}
 
 /// Atomic number, row and column, with separate lanthanide and actinide rows.
 const ELEMENT_POSITIONS: [(u32, u32, u32); 118] = [
@@ -200,10 +153,9 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
         return;
     }
 
-    let accent = crate::theme::ThemeColors::from_ctx(ctx).accent;
-    let mut open = true;
+    let c = crate::theme::ThemeColors::from_ctx(ctx);
+    let accent = c.accent;
     egui::Window::new("Periodic Table")
-        .open(&mut open)
         .collapsible(false)
         .resizable(true)
         .default_size([690., 550.])
@@ -211,6 +163,8 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
         .scroll([true, true])
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            let layer = ui.layer_id();
+            ctx.memory_mut(|m| m.set_modal_layer(layer));
             let prev_z = state.periodic_table_selected_z;
             egui::Grid::new("pt_grid")
                 .spacing([2.0, 2.0])
@@ -225,31 +179,60 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                         for col in 0..18 {
                             if let Some(z) = element_at(row, col) {
                                 let sym = endf_mat::element_symbol(z).unwrap_or("??");
-                                let cat = element_category(z);
-                                let bg = cat.color();
+                                let bg = c.bg3;
 
                                 let is_selected = state.periodic_table_selected_z == Some(z);
                                 let btn = egui::Button::new(
-                                    egui::RichText::new(sym).size(10.0).color(Color32::BLACK),
+                                    egui::RichText::new(sym)
+                                        .size(crate::theme::size(ui, 10.0))
+                                        .color(if is_selected { c.on_accent } else { c.fg }),
                                 )
                                 .min_size(egui::vec2(28.0, 28.0))
                                 .fill(if is_selected {
-                                    Color32::from_rgb(100, 149, 237)
+                                    accent
                                 } else {
                                     bg
                                 });
 
-                                if ui.add(btn).clicked() {
+                                let cell = ui.add(btn.selected(is_selected));
+                                ui.ctx().accesskit_node_builder(cell.id, |n| {
+                                    n.set_selected(is_selected)
+                                });
+                                if is_selected {
+                                    let y = cell.rect.bottom() - 4.;
+                                    ui.painter().hline(
+                                        cell.rect.shrink(6.).x_range(),
+                                        y,
+                                        egui::Stroke::new(2_f32, c.on_accent),
+                                    );
+                                }
+                                if cell.clicked() {
                                     state.periodic_table_selected_z = Some(z);
                                 }
                             } else if row == 5 && col == 2 {
-                                ui.label(egui::RichText::new("*").size(10.0).strong());
+                                ui.label(
+                                    egui::RichText::new("*")
+                                        .size(crate::theme::size(ui, 10.0))
+                                        .strong(),
+                                );
                             } else if row == 6 && col == 2 {
-                                ui.label(egui::RichText::new("**").size(10.0).strong());
+                                ui.label(
+                                    egui::RichText::new("**")
+                                        .size(crate::theme::size(ui, 10.0))
+                                        .strong(),
+                                );
                             } else if row == 8 && col == 2 {
-                                ui.label(egui::RichText::new("*").size(10.0).strong());
+                                ui.label(
+                                    egui::RichText::new("*")
+                                        .size(crate::theme::size(ui, 10.0))
+                                        .strong(),
+                                );
                             } else if row == 9 && col == 2 {
-                                ui.label(egui::RichText::new("**").size(10.0).strong());
+                                ui.label(
+                                    egui::RichText::new("**")
+                                        .size(crate::theme::size(ui, 10.0))
+                                        .strong(),
+                                );
                             } else {
                                 ui.allocate_space(egui::vec2(28.0, 28.0));
                             }
@@ -272,7 +255,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                     ui.label(
                         egui::RichText::new(format!("Z={z}  {sym} - {name}"))
                             .strong()
-                            .size(14.0),
+                            .size(crate::theme::size(ui, 14.0)),
                     );
 
                     let lib = state.endf_library;
@@ -292,7 +275,9 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                         ui.label("Natural isotopes in group:");
                         let parts: Vec<String> = natural
                             .iter()
-                            .map(|(iso, frac)| format!("{sym}-{} ({:.2}%)", iso.a(), frac * 100.0))
+                            .map(|(iso, frac)| {
+                                format!("{sym}-{} ({})", iso.a(), q::abundance(*frac))
+                            })
                             .collect();
                         ui.label(parts.join(", "));
 
@@ -311,18 +296,15 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                                     },
                                     missing_list.join(", "),
                                 ))
-                                .color(Color32::from_rgb(0xC0, 0x80, 0x00))
-                                .size(11.0),
+                                .color(c.warning)
+                                .size(crate::theme::size(ui, 11.0)),
                             );
                         }
 
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
-                            design::field(ui, "Density", "atoms/barn", "", |ui| {
-                                ui.add(
-                                    design::density_input(&mut state.periodic_table_density)
-                                        .range(1e-6..=1.),
-                                )
+                            design::field(ui, q::DENSITY.name, q::DENSITY.unit, "", |ui| {
+                                ui.add(design::density_input(&mut state.periodic_table_density))
                             });
                             let fetching = state.is_fetching_endf;
                             ui.label(lib_label);
@@ -340,14 +322,14 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                             if already {
                                 ui.label(
                                     egui::RichText::new("(already added)")
-                                        .size(10.0)
-                                        .color(Color32::GRAY),
+                                        .size(crate::theme::size(ui, 10.0))
+                                        .color(c.fg2),
                                 );
                             } else if !covered {
                                 ui.label(
                                     egui::RichText::new(format!("(not in {lib_label})"))
-                                        .size(10.0)
-                                        .color(Color32::GRAY),
+                                        .size(crate::theme::size(ui, 10.0))
+                                        .color(c.fg2),
                                 );
                             }
                         });
@@ -363,7 +345,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                     ui.label(
                         egui::RichText::new(format!("Z={z}  {sym} - {name}"))
                             .strong()
-                            .size(14.0),
+                            .size(crate::theme::size(ui, 14.0)),
                     );
 
                     let known_mass_numbers = retrieval::known_isotopes_for(z, lib);
@@ -448,12 +430,12 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                             if has_eval {
                                 ui.label(
                                     egui::RichText::new(format!("{lib_label} eval available"))
-                                        .color(Color32::from_rgb(34, 139, 34)),
+                                        .color(c.success),
                                 );
                             } else {
                                 ui.label(
                                     egui::RichText::new(format!("No {lib_label} eval"))
-                                        .color(Color32::from_rgb(200, 130, 0)),
+                                        .color(c.warning),
                                 );
                             }
                         });
@@ -475,20 +457,20 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                         let is_ppm =
                             state.periodic_table_target == PeriodicTableTarget::DetectTrace;
                         if is_ppm {
-                            design::field(ui, "Concentration", "ppm", "", |ui| {
-                                ui.add(
-                                    egui::DragValue::new(&mut state.periodic_table_density)
-                                        .speed(10.)
-                                        .range(0.1..=1e6)
-                                        .max_decimals(1),
-                                )
-                            });
+                            design::field(
+                                ui,
+                                q::CONCENTRATION.name,
+                                q::CONCENTRATION.unit,
+                                "",
+                                |ui| {
+                                    ui.add(q::concentration_input(
+                                        &mut state.periodic_table_density,
+                                    ))
+                                },
+                            );
                         } else {
-                            design::field(ui, "Density", "atoms/barn", "", |ui| {
-                                ui.add(
-                                    design::density_input(&mut state.periodic_table_density)
-                                        .range(1e-6..=1.),
-                                )
+                            design::field(ui, q::DENSITY.name, q::DENSITY.unit, "", |ui| {
+                                ui.add(design::density_input(&mut state.periodic_table_density))
                             });
                         }
                         let fetching = match state.periodic_table_target {
@@ -500,11 +482,9 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                         };
                         ui.label(super::design::library_name(lib));
                         let n_sel = state.periodic_table_selected_isotopes.len();
+                        ui.label(format!("{n_sel} selected"));
                         if ui
-                            .add_enabled(
-                                !fetching,
-                                egui::Button::new(format!("Add Selected ({n_sel})")),
-                            )
+                            .add_enabled(!fetching, egui::Button::new("Add selected"))
                             .clicked()
                         {
                             add_selected_isotopes(state);
@@ -522,7 +502,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
             });
         });
 
-    if !open {
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         close_modal(state);
     }
 }
@@ -544,28 +524,38 @@ fn isotope_chip(
     let selected = state.periodic_table_selected_isotopes.contains(&pair);
 
     let label = match frac {
-        Some(f) => format!("{sym}-{a} ({:.2}%)", f * 100.0),
+        Some(f) => format!("{sym}-{a} ({})", q::abundance(f)),
         None => format!("{sym}-{a}"),
     };
 
-    let bg = if selected {
-        accent
-    } else if frac.is_some() {
-        Color32::from_gray(235)
+    let c = crate::theme::ThemeColors::from_ctx(ui.ctx());
+    let (bg, text_color) = if selected {
+        (accent, c.on_accent)
     } else {
-        Color32::from_gray(220)
+        (c.bg3, c.fg)
     };
-    let text_color = if selected {
-        Color32::WHITE
+    let label = if selected {
+        format!("✓ {label}")
     } else {
-        Color32::BLACK
+        label
     };
+    let btn = egui::Button::new(
+        egui::RichText::new(label)
+            .size(crate::theme::size(ui, 12.0))
+            .color(text_color),
+    )
+    .fill(bg)
+    .corner_radius(CornerRadius::same(12));
 
-    let btn = egui::Button::new(egui::RichText::new(label).size(12.0).color(text_color))
-        .fill(bg)
-        .corner_radius(CornerRadius::same(12));
-
-    if ui.add(btn).clicked() {
+    let chip = ui.add(btn.selected(selected));
+    ui.ctx().accesskit_node_builder(chip.id, |n| {
+        n.set_label(format!("{sym}-{a}"));
+        n.set_selected(selected);
+        if let Some(f) = frac {
+            n.set_value(q::abundance(f));
+        }
+    });
+    if chip.clicked() {
         if selected {
             state
                 .periodic_table_selected_isotopes

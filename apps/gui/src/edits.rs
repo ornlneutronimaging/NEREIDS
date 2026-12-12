@@ -1,5 +1,6 @@
 use crate::guided::analyze::Selection;
 use crate::notice::Action;
+use crate::quantity as q;
 use crate::state::{AppState, FitInput, GuidedStep, ResolutionMode, RoiSelection};
 use nereids_analysis::{FitSettings, Geometry, Operation};
 use nereids_io::project::{FitContext, PulseInput, ResultInputs};
@@ -70,9 +71,14 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
         match &prompt {
             Confirm::Replace(text, _) => {
                 ui.label(text);
-                if ui.button("Replace").clicked() {
-                    choice = 1;
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("Replace").clicked() {
+                        choice = 1;
+                    }
+                    if crate::widgets::design::btn_primary(ui, "Cancel").clicked() {
+                        choice = 4;
+                    }
+                });
             }
             Confirm::Close => {
                 ui.heading("Close project?");
@@ -82,10 +88,10 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                 }
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(
-                            s.job.is_none() && crate::guided::can_save(s),
-                            egui::Button::new("Save"),
-                        )
+                        .add_enabled_ui(s.job.is_none() && crate::guided::can_save(s), |ui| {
+                            crate::widgets::design::btn_primary(ui, "Save")
+                        })
+                        .inner
                         .clicked()
                     {
                         choice = 2;
@@ -99,11 +105,11 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                     {
                         choice = 3;
                     }
+                    if ui.button("Cancel").clicked() {
+                        choice = 4;
+                    }
                 });
             }
-        }
-        if ui.button("Cancel").clicked() {
-            choice = 4;
         }
     });
     match choice {
@@ -180,9 +186,9 @@ impl Inputs {
         let a = &self.settings.spectrum;
         let c = &b.settings.spectrum;
         Some(if self.geometry.flight_path_m != b.geometry.flight_path_m {
-            "Flight path"
+            q::PATH.name
         } else if self.geometry.time_zero_us != b.geometry.time_zero_us {
-            "Time origin"
+            q::ORIGIN.name
         } else if self.calibration != b.calibration {
             "Reference calibration"
         } else if self.library != b.library {
@@ -204,7 +210,7 @@ impl Inputs {
         } else if self.axis != b.axis {
             "Binning"
         } else if a.temperature != c.temperature {
-            "Temperature"
+            q::TEMPERATURE.name
         } else if a.energy_range_ev != c.energy_range_ev {
             "Fit window"
         } else if !a
@@ -215,7 +221,7 @@ impl Inputs {
         {
             "Isotopes"
         } else if a.groups != c.groups {
-            "Density"
+            q::DENSITY.name
         } else if self.settings != b.settings {
             "Fit settings"
         } else if target != Some(Selection::Pixel) && self.rois != b.rois {

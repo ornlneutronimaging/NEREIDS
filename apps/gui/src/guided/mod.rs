@@ -11,8 +11,8 @@ pub(crate) mod result_widgets;
 pub(crate) mod results;
 pub(crate) mod tool_groups;
 use crate::state::{AppState, EndfStatus, GuidedStep};
-use crate::theme::semantic;
-use egui::{Color32, RichText};
+
+use egui::RichText;
 
 pub(crate) fn can_save(state: &AppState) -> bool {
     state.has_results() || state.normalized.is_some() || load::has_required_data(state)
@@ -90,22 +90,14 @@ pub(crate) fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str
 }
 
 pub(crate) fn step_bar(ui: &mut egui::Ui, state: &mut AppState) {
-    let compact = ui.available_width() < 1000. || state.is_fitting;
+    let compact = ui.available_width() < 1000.;
     for (i, step) in GuidedStep::STEPS.into_iter().enumerate().skip(1) {
         let reason = blocked(state, step);
         let current = state.guided_step == step;
         let complete = GuidedStep::STEPS
             .get(i + 1)
             .is_some_and(|&next| blocked(state, next).is_none());
-        let mark = if current {
-            "▶"
-        } else if reason.is_some() {
-            "–"
-        } else if complete {
-            "✓"
-        } else {
-            ""
-        };
+        let mark = step_mark(current, reason.is_some(), complete);
         let name = format!("{i}  {}", step.label());
         let label = if compact {
             format!("{mark}{i}")
@@ -117,12 +109,20 @@ pub(crate) fn step_bar(ui: &mut egui::Ui, state: &mut AppState) {
         } else {
             RichText::new(label)
         };
-        if ui
+        let step_button = ui
             .add_enabled(reason.is_none(), egui::Button::new(text).frame(false))
             .on_hover_text(&name)
-            .on_disabled_hover_text(format!("{name}  ·  {}", reason.unwrap_or_default()))
-            .clicked()
-        {
+            .on_disabled_hover_text(format!("{name}  ·  {}", reason.unwrap_or_default()));
+        ui.ctx().accesskit_node_builder(step_button.id, |n| {
+            let status = match mark {
+                "▶" => "Current",
+                "–" => "Unavailable",
+                "✓" => "Done",
+                _ => "Available",
+            };
+            n.set_label(format!("{name} · {status}"));
+        });
+        if step_button.clicked() {
             state.guided_step = step;
         }
     }
@@ -157,7 +157,11 @@ fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&
             } else {
                 state.guided_step.label()
             };
-            let heading = ui.label(RichText::new(title).size(23.).strong());
+            let heading = ui.label(
+                RichText::new(title)
+                    .size(crate::theme::size(ui, 23.))
+                    .strong(),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let response = ui
                     .add_enabled_ui(reason.is_none(), |ui| {
@@ -221,7 +225,12 @@ fn continue_to(ui: &mut egui::Ui, state: &mut AppState, next: GuidedStep) {
 
 pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
     use egui::{Key, Modifiers};
-    if state.text_was_focused
+    if state.about
+        || state.show_history_window
+        || state.show_analyze_fit_info
+        || state.show_isotope_track_picker
+        || state.notices.details.is_some()
+        || state.text_was_focused
         || ctx.text_edit_focused()
         || state.confirm.is_some()
         || state.notices.log.is_some()
@@ -324,18 +333,18 @@ pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 pub(crate) fn history_window(ctx: &egui::Context, state: &mut AppState) {
-    if !state.show_history_window || state.provenance_log.is_empty() {
+    if !state.show_history_window {
         return;
     }
 
     let mut open = state.show_history_window;
     egui::Window::new("Processing History")
-        .open(&mut open)
         .default_width(420.0)
         .default_height(320.0)
         .resizable(true)
         .collapsible(false)
         .show(ctx, |ui| {
+            open = !crate::widgets::design::dialog_close(ui);
             ui.label(
                 RichText::new(format!("{} events", state.provenance_log.len()))
                     .small()
@@ -349,15 +358,15 @@ pub(crate) fn history_window(ctx: &egui::Context, state: &mut AppState) {
                         let ts = event.formatted_timestamp();
                         let kind = event.kind.label();
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(&ts).size(11.0).weak());
+                            ui.label(RichText::new(&ts).size(crate::theme::size(ui, 11.0)).weak());
                             ui.label(
                                 RichText::new(kind)
-                                    .size(11.0)
+                                    .size(crate::theme::size(ui, 11.0))
                                     .strong()
-                                    .color(kind_color(event.kind)),
+                                    .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).accent),
                             );
                         });
-                        ui.label(RichText::new(&event.message).size(12.0));
+                        ui.label(RichText::new(&event.message).size(crate::theme::size(ui, 12.0)));
                         ui.add_space(4.0);
                     }
                 });
@@ -365,16 +374,14 @@ pub(crate) fn history_window(ctx: &egui::Context, state: &mut AppState) {
     state.show_history_window = open;
 }
 
-/// Map provenance event kind to a display color.
-fn kind_color(kind: crate::state::ProvenanceEventKind) -> Color32 {
-    use crate::state::ProvenanceEventKind::*;
-    match kind {
-        DataLoaded => Color32::from_rgb(0x00, 0x7a, 0xff),
-        ConfigChanged => semantic::YELLOW,
-        Normalized => semantic::GREEN,
-        AnalysisRun => Color32::from_rgb(0xaf, 0x52, 0xde),
-        Exported => semantic::GREEN,
-        ProjectSaved => Color32::from_rgb(0x00, 0x7a, 0xff),
-        ProjectLoaded => Color32::from_rgb(0x00, 0x7a, 0xff),
+pub(crate) fn step_mark(current: bool, blocked: bool, complete: bool) -> &'static str {
+    if current {
+        "▶"
+    } else if blocked {
+        "–"
+    } else if complete {
+        "✓"
+    } else {
+        ""
     }
 }

@@ -368,76 +368,104 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
         .or_else(|| state.notices.active.iter().rev().find(|v| v.step == step))
         .cloned();
     if let Some(n) = notice {
-        let mut dismiss = false;
-        if n.severity == Severity::Error {
-            ui.vertical(|ui| {
-                ui.strong(format!("{} · {}", n.severity.label(), n.name()));
-                ui.label(&n.summary);
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_enabled_ui(state.job.is_none(), |ui| {
-                        if let Some(op) = n.operation {
-                            recovery(ui, state, op);
-                        }
-                    });
-                    if ui.button("Show log").clicked() {
-                        state.notices.log = Some(n.clone());
-                    }
-                    if ui.button("Copy report").clicked() {
-                        ui.ctx().copy_text(n.copy_report());
-                    }
-                    dismiss = ui.button("Dismiss").clicked();
-                });
-            });
-            ui.separator();
+        let id = ui.id().with(("notice", &n.summary));
+        let frame = ui.ctx().cumulative_frame_nr();
+        let now = ui.input(|i| i.time);
+        let start = ui.data_mut(|data| {
+            let (last, first) = data.get_temp::<(u64, f64)>(id).unwrap_or((frame, now));
+            let first = if frame > last + 1 { now } else { first };
+            data.insert_temp(id, (frame, first));
+            first
+        });
+        let alpha = if state.display.reduced_motion {
+            1.
         } else {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(&n.summary).on_hover_text(&n.detail);
-                let export_label;
-                let label = match n.action {
-                    Some(Action::Uncertainties) => "Choose uncertainties",
-                    Some(Action::ExportAs(format, number)) => {
-                        export_label = if format.is_some() {
-                            format!("Export to maps-{number}/")
-                        } else {
-                            format!("Export as fit-{number}.json")
-                        };
-                        &export_label
-                    }
-                    Some(Action::Fit)
-                        if matches!(step, GuidedStep::ForwardModel | GuidedStep::Detectability) =>
-                    {
-                        "Recalculate"
-                    }
-                    Some(Action::Fit) => "Fit again",
-                    Some(Action::LocalData) => "Load local data",
-                    Some(Action::Review) => "Review settings",
-                    _ => "Show log",
-                };
-                if ui
-                    .add_enabled(state.job.is_none(), egui::Button::new(label))
-                    .clicked()
-                {
-                    match n.action {
-                        Some(Action::Uncertainties) => state.file_dialogs.pick_file(
-                            crate::file_dialog::DialogIntent::Uncertainties,
-                            Default::default(),
-                        ),
-                        Some(Action::ExportAs(_, number)) => {
-                            crate::jobs::start(state, Operation::Export, move |s| {
-                                crate::guided::result_widgets::run_export_as(s, number)
-                            })
-                        }
-                        Some(Action::LocalData) => {
-                            crate::guided::configure::install_local_endf_dialog(state)
-                        }
-                        Some(Action::Fit) => crate::edits::refit(state),
-                        Some(Action::Review) => state.guided_step = GuidedStep::Configure,
-                        _ => state.notices.log = Some(n.clone()),
-                    }
-                }
-                dismiss = ui.small_button("Dismiss").clicked();
-            });
+            ((now - start) / 0.15).clamp(0., 1.) as f32
+        };
+        if alpha < 1. {
+            ui.ctx().request_repaint();
         }
+        let mut dismiss = false;
+        egui::Frame::NONE
+            .fill(
+                crate::theme::ThemeColors::from_ctx(ui.ctx())
+                    .bg3
+                    .gamma_multiply(alpha),
+            )
+            .show(ui, |ui| {
+                if n.severity == Severity::Error {
+                    ui.vertical(|ui| {
+                        ui.strong(format!("{} · {}", n.severity.label(), n.name()));
+                        ui.label(&n.summary);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add_enabled_ui(state.job.is_none(), |ui| {
+                                if let Some(op) = n.operation {
+                                    recovery(ui, state, op);
+                                }
+                            });
+                            if ui.button("Show log").clicked() {
+                                state.notices.log = Some(n.clone());
+                            }
+                            if ui.button("Copy report").clicked() {
+                                ui.ctx().copy_text(n.copy_report());
+                            }
+                            dismiss = ui.button("Dismiss").clicked();
+                        });
+                    });
+                    ui.separator();
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(&n.summary).on_hover_text(&n.detail);
+                        let export_label;
+                        let label = match n.action {
+                            Some(Action::Uncertainties) => "Choose uncertainties",
+                            Some(Action::ExportAs(format, number)) => {
+                                export_label = if format.is_some() {
+                                    format!("Export to maps-{number}/")
+                                } else {
+                                    format!("Export as fit-{number}.json")
+                                };
+                                &export_label
+                            }
+                            Some(Action::Fit)
+                                if matches!(
+                                    step,
+                                    GuidedStep::ForwardModel | GuidedStep::Detectability
+                                ) =>
+                            {
+                                "Recalculate"
+                            }
+                            Some(Action::Fit) => "Fit again",
+                            Some(Action::LocalData) => "Load local data",
+                            Some(Action::Review) => "Review settings",
+                            _ => "Show log",
+                        };
+                        if ui
+                            .add_enabled(state.job.is_none(), egui::Button::new(label))
+                            .clicked()
+                        {
+                            match n.action {
+                                Some(Action::Uncertainties) => state.file_dialogs.pick_file(
+                                    crate::file_dialog::DialogIntent::Uncertainties,
+                                    Default::default(),
+                                ),
+                                Some(Action::ExportAs(_, number)) => {
+                                    crate::jobs::start(state, Operation::Export, move |s| {
+                                        crate::guided::result_widgets::run_export_as(s, number)
+                                    })
+                                }
+                                Some(Action::LocalData) => {
+                                    crate::guided::configure::install_local_endf_dialog(state)
+                                }
+                                Some(Action::Fit) => crate::edits::refit(state),
+                                Some(Action::Review) => state.guided_step = GuidedStep::Configure,
+                                _ => state.notices.log = Some(n.clone()),
+                            }
+                        }
+                        dismiss = ui.small_button("Dismiss").clicked();
+                    });
+                }
+            });
         if dismiss {
             if n.action == Some(Action::Fit) {
                 crate::edits::dismiss(state, n.summary.clone());
@@ -457,10 +485,11 @@ pub(crate) fn log_view(ctx: &egui::Context, state: &mut AppState) {
     if let Some(n) = &state.notices.log {
         let mut open = true;
         egui::Window::new("Log")
-            .open(&mut open)
+            .collapsible(false)
             .default_width(640.)
             .vscroll(true)
             .show(ctx, |ui| {
+                open = !crate::widgets::design::dialog_close(ui);
                 ui.strong(format!("{} · {}", n.step.label(), n.name()));
                 ui.label(&n.summary);
                 ui.monospace(&n.detail);

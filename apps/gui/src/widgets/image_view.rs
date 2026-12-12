@@ -103,6 +103,21 @@ pub(crate) fn show_colormapped_image_with_roi(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tex_id)
     });
+    if let Some((y, x)) = selected_pixel {
+        let word = pixel_word(status_color(map, y, x));
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_value(format!("Pixel ({y}, {x}) · {word}"))
+        });
+    }
+    if response.hovered()
+        && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+    {
+        let (y, x) = screen_to_pixel(pos, image_rect, (height, width));
+        response.clone().on_hover_text(format!(
+            "Pixel ({y}, {x}) · {}",
+            pixel_word(status_color(map, y, x))
+        ));
+    }
     for roi in rois {
         draw_roi_overlay(&painter, image_rect, (height, width), roi);
     }
@@ -150,6 +165,11 @@ pub(crate) fn show_image_with_roi_editor(
         egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tex_id)
     });
     let dims = (height, width);
+    if !rois.is_empty() {
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_value(region_state(selected_roi))
+        });
+    }
     let drag_id = response.id;
     let last_pixel_id = drag_id.with("last_drag_pixel");
     let mut result = RoiEditorResult::None;
@@ -420,7 +440,7 @@ fn prepare_image_painter(
         texture.id(),
         image_rect,
         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        egui::Color32::WHITE,
+        crate::theme::LIGHT_INK,
     );
 
     (response, painter, image_rect)
@@ -524,18 +544,17 @@ fn draw_roi_draft_overlay(
 
     let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
 
-    painter.rect_filled(
+    painter.rect_filled(roi_rect, 0.0, crate::theme::LIGHT_INK.gamma_multiply(0.14));
+    painter.rect_stroke(
         roi_rect,
-        0.0,
-        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+        0.,
+        egui::Stroke::new(2.0_f32, crate::theme::DARK_INK),
+        egui::StrokeKind::Inside,
     );
     painter.rect_stroke(
         roi_rect,
         0.0,
-        egui::Stroke::new(
-            1.5_f32,
-            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 180),
-        ),
+        egui::Stroke::new(1.5_f32, crate::theme::LIGHT_INK),
         egui::StrokeKind::Outside,
     );
 }
@@ -626,21 +645,22 @@ fn draw_roi_overlay(
 
     let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
 
-    painter.rect_filled(
+    painter.rect_filled(roi_rect, 0.0, crate::theme::LIGHT_INK.gamma_multiply(0.14));
+    painter.rect_stroke(
         roi_rect,
-        0.0,
-        egui::Color32::from_rgba_unmultiplied(0, 120, 255, 40),
+        0.,
+        egui::Stroke::new(2.0_f32, crate::theme::DARK_INK),
+        egui::StrokeKind::Inside,
     );
     painter.rect_stroke(
         roi_rect,
         0.0,
-        egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(0, 120, 255)),
+        egui::Stroke::new(1.5_f32, crate::theme::LIGHT_INK),
         egui::StrokeKind::Outside,
     );
 }
 
-/// Draw a selected ROI overlay (green border, brighter fill) to distinguish from
-/// unselected ROIs.
+/// Distinguish the selected region with an outlined dot and a double border.
 fn draw_roi_selected_overlay(
     painter: &egui::Painter,
     image_rect: egui::Rect,
@@ -662,20 +682,24 @@ fn draw_roi_selected_overlay(
 
     let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
 
-    painter.rect_filled(
+    painter.circle_filled(roi_rect.left_top(), 6., crate::theme::DARK_INK);
+    painter.circle_filled(roi_rect.left_top(), 4., crate::theme::LIGHT_INK);
+    painter.rect_filled(roi_rect, 0.0, crate::theme::LIGHT_INK.gamma_multiply(0.14));
+    painter.rect_stroke(
         roi_rect,
-        0.0,
-        egui::Color32::from_rgba_unmultiplied(0, 200, 80, 50),
+        0.,
+        egui::Stroke::new(2.0_f32, crate::theme::DARK_INK),
+        egui::StrokeKind::Inside,
     );
     painter.rect_stroke(
         roi_rect,
         0.0,
-        egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(0, 200, 80)),
+        egui::Stroke::new(2.0_f32, crate::theme::LIGHT_INK),
         egui::StrokeKind::Outside,
     );
 }
 
-/// Draw an orange crosshair marker at the specified pixel location.
+/// Draw a crosshair marker at the specified pixel location.
 fn draw_pixel_marker(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -693,32 +717,29 @@ fn draw_pixel_marker(
         rect.top() + frac_y * rect.height(),
     );
     let r = 4.0;
-    let stroke = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 165, 0));
-    painter.circle_stroke(center, r, stroke);
-    painter.line_segment(
-        [
-            egui::pos2(center.x - r * 2.0, center.y),
-            egui::pos2(center.x + r * 2.0, center.y),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            egui::pos2(center.x, center.y - r * 2.0),
-            egui::pos2(center.x, center.y + r * 2.0),
-        ],
-        stroke,
-    );
+    for stroke in [
+        egui::Stroke::new(4.0_f32, crate::theme::DARK_INK),
+        egui::Stroke::new(1.5_f32, crate::theme::LIGHT_INK),
+    ] {
+        painter.circle_stroke(center, r, stroke);
+        painter.line_segment(
+            [
+                egui::pos2(center.x - r * 2.0, center.y),
+                egui::pos2(center.x + r * 2.0, center.y),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                egui::pos2(center.x, center.y - r * 2.0),
+                egui::pos2(center.x, center.y + r * 2.0),
+            ],
+            stroke,
+        );
+    }
 }
 
-mod colormap;
-pub(crate) use colormap::apply_colormap;
-
-pub(crate) const FITTED: (u8, u8, u8) = (48, 164, 121);
-pub(crate) const MASKED: (u8, u8, u8) = (146, 146, 146);
-pub(crate) const FAILED: (u8, u8, u8) = (237, 79, 58);
-pub(crate) const UNFITTED: (u8, u8, u8) = (232, 232, 232);
-
+pub(crate) use crate::theme::colormap::{FAILED, FITTED, MASKED, UNFITTED, apply_colormap};
 pub(crate) fn status_color(
     map: &crate::fit_display::MapDisplay,
     y: usize,
@@ -742,5 +763,20 @@ pub(crate) fn status_color(
                 Some(UNFITTED)
             }
         }
+    }
+}
+
+pub(crate) fn region_state(selected: Option<usize>) -> String {
+    selected.map_or_else(
+        || "No region selected".into(),
+        |i| format!("Region {} selected", i + 1),
+    )
+}
+pub(crate) fn pixel_word(color: Option<(u8, u8, u8)>) -> &'static str {
+    match color {
+        None => "Fitted",
+        Some(MASKED) => "Masked",
+        Some(UNFITTED) => "Unfitted",
+        Some(_) => "Failed",
     }
 }

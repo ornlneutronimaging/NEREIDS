@@ -134,7 +134,7 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     gui.run_steps(3);
     assert!(gui.state().state.notices.details.is_some());
     visit(gui, "status-detail");
-    gui.state_mut().state.notices.details = None;
+    press(gui, "Close");
     let path = copy_fixture(root, "single-pixel.h5");
     crate::project::load_project_from_path(&mut gui.state_mut().state, &path);
     gui.run_steps(3);
@@ -178,6 +178,26 @@ fn running(gui: &mut Gui, button: &str, visit: &mut Visit<'_>) {
     }
     gui.run_steps(2);
     let text = gui.state().state.job.as_ref().unwrap().text();
+    if gui
+        .state()
+        .state
+        .egui_ctx
+        .as_ref()
+        .unwrap()
+        .content_rect()
+        .width()
+        >= 1440.
+    {
+        for (i, step) in GuidedStep::STEPS.into_iter().enumerate().skip(1) {
+            let name = format!("{i}  {}", step.label());
+            assert!(
+                gui.output().shapes.iter().any(
+                    |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains(&name))
+                ),
+                "missing step {name}"
+            );
+        }
+    }
     let map = button == "Fit map";
     assert_eq!(text.contains(" of "), map, "{text}");
     gui.get_by_label("Cancel");
@@ -423,7 +443,7 @@ fn output(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     press(gui, "Save");
     activate(gui, Role::RadioButton, "Embed all data (for sharing)");
     let label = gui
-        .get(By::new().role(Role::Button).label_contains("Save (~"))
+        .get(By::new().role(Role::Button).label("Save project"))
         .accesskit_node()
         .label()
         .unwrap();

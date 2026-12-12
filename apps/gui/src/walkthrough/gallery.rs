@@ -162,12 +162,19 @@ pub(super) fn capture() {
             failures::inputs(&mut gui, root, &mut visit);
         }
     }
+    #[cfg(feature = "gallery")]
+    assert!(
+        index.expected.is_empty(),
+        "Missing tutorial images {:?}",
+        index.expected
+    );
 }
 
 #[cfg(feature = "gallery")]
 struct Index {
     output: std::path::PathBuf,
     file: std::fs::File,
+    expected: std::collections::BTreeSet<&'static str>,
 }
 
 #[cfg(feature = "gallery")]
@@ -179,8 +186,14 @@ impl Index {
         );
         std::fs::create_dir_all(&output).unwrap();
         let mut file = std::fs::File::create(output.join("index.md")).unwrap();
-        writeln!(file,"# NEREIDS desktop screens\n\n16 × 16 pixels · Fe-56 and F-19 · 240 time bins · Poisson noise · seed 1947\n\nThe transmission input and uncertainties come from the counts normalization.\n\n| Path | Screen | Light 1440 | Dark 1440 | Light 1024 | Dark 1024 |\n|---|---|---|---|---|---|").unwrap();
-        Self { output, file }
+        writeln!(file,"# NEREIDS desktop screens\n\n16 × 16 pixels · Fe-56 and F-19 · 240 time bins · Poisson noise · seed 1947\n\nThe transmission input and uncertainties come from the counts normalization.\n\n| Path | Screen | Light 1440 | Dark 1440 | Light 1024 | Dark 1024 | Large light 1440 | Large dark 1440 | Large light 1024 | Large dark 1024 |\n|---|---|---|---|---|---|---|---|---|---|").unwrap();
+        Self {
+            output,
+            file,
+            expected: include_str!("../../tests/guide-images.txt")
+                .lines()
+                .collect(),
+        }
     }
     fn record(&mut self, gui: &mut Gui, path: &str, screen: &str) {
         use crate::state::ThemePreference;
@@ -188,21 +201,68 @@ impl Index {
         let slug = screen.to_lowercase().replace(' ', "-");
         write!(self.file, "| {path} | {screen} |").unwrap();
         gui.remove_cursor();
-        for (width, height) in [(1440, 900), (1024, 700)] {
-            for (theme, preference) in [
-                ("light", ThemePreference::Light),
-                ("dark", ThemePreference::Dark),
-            ] {
-                gui.set_size(egui::vec2(width as f32, height as f32));
-                gui.state_mut().state.theme_preference = preference;
-                gui.run_steps(5);
-                let image = gui.render().unwrap();
-                assert_eq!(image.dimensions(), (width, height));
-                let name = format!("{path}-{slug}-{theme}-{width}.png");
-                image.save(self.output.join(&name)).unwrap();
-                write!(self.file, " [{theme}]({name}) |").unwrap();
+        use crate::theme::TextSize;
+        for size in [TextSize::Default, TextSize::Large] {
+            if size == TextSize::Large
+                && (gui.state().state.expert
+                    || !matches!(
+                        slug.as_str(),
+                        "home"
+                            | "load"
+                            | "setup"
+                            | "setup-empty"
+                            | "normalize"
+                            | "preview"
+                            | "analyze"
+                            | "results"
+                            | "residuals"
+                            | "provenance"
+                            | "export"
+                            | "map"
+                            | "fit-quality"
+                            | "fit-status"
+                            | "summary"
+                            | "forward-model"
+                            | "detectability"
+                            | "home-forward-model"
+                            | "home-detectability"
+                            | "periodic-table"
+                            | "save"
+                    ))
+            {
+                write!(self.file, " — | — | — | — |").unwrap();
+                break;
+            }
+            gui.state_mut().state.display.size = size;
+            for (width, height) in [(1440, 900), (1024, 700)] {
+                for (theme, preference) in [
+                    ("light", ThemePreference::Light),
+                    ("dark", ThemePreference::Dark),
+                ] {
+                    gui.set_size(egui::vec2(width as f32, height as f32));
+                    gui.state_mut().state.theme_preference = preference;
+                    gui.run_steps(5);
+                    let image = gui.render().unwrap();
+                    assert_eq!(image.dimensions(), (width, height));
+                    let suffix = if size == TextSize::Large {
+                        "-large"
+                    } else {
+                        ""
+                    };
+                    let name = format!("{path}-{slug}-{theme}-{width}{suffix}.png");
+                    let file = self.output.join(&name);
+                    image.save(&file).unwrap();
+                    if self.expected.remove(name.as_str())
+                        && let Some(folder) = std::env::var_os("NEREIDS_GUIDE_DIR")
+                    {
+                        std::fs::create_dir_all(&folder).unwrap();
+                        std::fs::copy(file, Path::new(&folder).join(&name)).unwrap();
+                    }
+                    write!(self.file, " [{theme}]({name}) |").unwrap();
+                }
             }
         }
+        gui.state_mut().state.display.size = TextSize::Default;
         writeln!(self.file).unwrap();
         gui.set_size(egui::vec2(1440., 900.));
         gui.run_steps(4);

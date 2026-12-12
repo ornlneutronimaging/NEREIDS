@@ -92,6 +92,8 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            let layer = ui.layer_id();
+            ctx.memory_mut(|m| m.set_modal_layer(layer));
             ui.label("Choose how to store raw data:");
             ui.add_space(8.0);
 
@@ -157,7 +159,7 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
                 if state.data_type == Some(DataType::Events) {
                     ui.add_space(4.0);
                     ui.colored_label(
-                        egui::Color32::YELLOW,
+                        crate::theme::ThemeColors::from_ctx(ui.ctx()).warning,
                         "\u{26A0} Raw event data is very large. Consider linked mode.",
                     );
                 }
@@ -166,15 +168,7 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
             ui.add_space(12.0);
 
             ui.horizontal(|ui| {
-                let label = if state.save_data_mode == SaveDataMode::Embedded && can_embed {
-                    format!(
-                        "Save (~{})",
-                        crate::telemetry::format_bytes(compressed_bytes)
-                    )
-                } else {
-                    "Save".to_string()
-                };
-                if ui.button(label).clicked() {
+                if crate::widgets::design::btn_primary(ui, "Save project").clicked() {
                     action = SaveModalAction::Save;
                 }
                 if ui.button("Cancel").clicked() {
@@ -183,6 +177,9 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
             });
         });
 
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        action = SaveModalAction::Cancel;
+    }
     match action {
         SaveModalAction::Save => {
             state.show_save_modal = false;

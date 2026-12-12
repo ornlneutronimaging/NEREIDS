@@ -1,4 +1,5 @@
 use super::{AppState, Arc, display_as_counts};
+use crate::quantity as q;
 use crate::state::FitFeedback;
 
 use crate::state::NormalizedData;
@@ -152,7 +153,8 @@ pub(crate) fn calibrate_pixel(
     use nereids_analysis::AnalysisError;
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
         return Err(AnalysisError::Geometry(format!(
-            "{reason} Check time origin and flight path in Set up."
+            "{reason} {}",
+            q::CHECK_GEOMETRY
         )));
     }
     let (y, x) = state

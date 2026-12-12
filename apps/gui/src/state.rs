@@ -1,5 +1,6 @@
 //! Application state shared across all GUI panels.
 
+use crate::quantity as q;
 use ndarray::{Array2, Array3};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -143,6 +144,8 @@ pub(crate) struct AppState {
     pub(crate) uncertainties: Option<Arc<Array3<f64>>>,
     pub(crate) guided_step: GuidedStep,
     pub(crate) theme_preference: ThemePreference,
+    pub(crate) display: crate::theme::Display,
+    pub(crate) about: bool,
     /// Cached resolved dark-mode boolean; used to skip redundant `apply_theme`.
     pub(crate) last_applied_dark_mode: Option<bool>,
     pub(crate) notices: crate::notice::Notices,
@@ -280,7 +283,7 @@ impl AppState {
         if path.is_finite() && path > 0. {
             Ok(path)
         } else {
-            Err("A flight path is required. Enter it in Set up.")
+            Err(q::MISSING_PATH)
         }
     }
 
@@ -597,6 +600,8 @@ impl Default for AppState {
             uncertainties: None,
             guided_step: GuidedStep::Landing,
             theme_preference: ThemePreference::Auto,
+            display: Default::default(),
+            about: false,
             last_applied_dark_mode: None,
             notices: Default::default(),
             job: None,

@@ -1,5 +1,6 @@
+use crate::quantity as q;
 use crate::state::{EndfFetchResult, EndfStatus, FetchTarget, ResolutionMode, SpectrumAxis};
-use crate::theme::{ThemeColors, semantic};
+use crate::theme::ThemeColors;
 use egui::{Color32, CornerRadius, Margin, Response, RichText, Shadow, Stroke, Ui};
 use egui_plot::{Line, PlotPoints, VLine};
 use nereids_core::types::Isotope;
@@ -9,8 +10,12 @@ use nereids_physics::resolution::{Resolution, TabulatedResolution};
 
 use std::sync::{Arc, mpsc};
 
-/// Premultiplied color for resonance energy markers.
-pub(crate) const RESONANCE_DIP_COLOR: Color32 = Color32::from_rgba_premultiplied(35, 15, 15, 50);
+pub(crate) fn dialog_close(ui: &mut Ui) -> bool {
+    let layer = ui.layer_id();
+    ui.ctx().memory_mut(|m| m.set_modal_layer(layer));
+    ui.button("Close").clicked()
+        || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
 
 pub(crate) fn field(
     ui: &mut Ui,
@@ -20,17 +25,19 @@ pub(crate) fn field(
     control: impl FnOnce(&mut Ui) -> Response,
 ) -> Response {
     ui.horizontal(|ui| {
-        ui.spacing_mut().interact_size.y = 25.;
-        ui.set_min_height(25.);
+        let height = crate::theme::size(ui, 25.);
+        ui.spacing_mut().interact_size.y = height;
+        ui.set_min_height(height);
         let width = match label {
             "Fit target" | "Fit path" => 68.,
             "Z" | "A" => 16.,
             "Row" | "Column" | "Palette" | "Time bin" | "Map" | "Min" | "Max" | "Start" | "End"
             | "Bins" | "Height" | "Width" => 46.,
-            "Temperature" => 86.,
-            _ if unit == "atoms/barn" => 46.,
+            l if l == q::TEMPERATURE.name => 86.,
+            _ if unit == q::DENSITY.unit => 46.,
             _ => 130.,
         };
+        let width = crate::theme::size(ui, width);
         let l = ui
             .allocate_ui_with_layout(
                 egui::vec2(width, ui.spacing().interact_size.y),
@@ -38,7 +45,7 @@ pub(crate) fn field(
                 |ui| {
                     ui.set_min_width(width);
                     ui.add_sized(
-                        [width, 25.],
+                        [width, height],
                         egui::Label::new(label).halign(egui::Align::Min),
                     )
                 },
@@ -62,6 +69,7 @@ pub(crate) fn optional_number(
     ui: &mut Ui,
     value: &mut Option<f64>,
     speed: f64,
+    quantity: q::Quantity,
     range: std::ops::RangeInclusive<f64>,
 ) -> Response {
     let empty = value.is_none();
@@ -76,11 +84,11 @@ pub(crate) fn optional_number(
     })
     .speed(speed)
     .range((*range.start()).min(0.)..=*range.end())
-    .custom_formatter(move |v, decimals| {
+    .custom_formatter(move |v, _| {
         if empty {
             "Enter value".into()
         } else {
-            egui::emath::format_with_decimals_in_range(v, decimals)
+            quantity.value(v)
         }
     });
     let r = ui.add(widget);
@@ -96,32 +104,17 @@ pub(crate) fn optional_number(
     r
 }
 
-pub(crate) fn number(value: f64) -> String {
-    if !value.is_finite() {
-        return "—".into();
-    }
-    if value != 0. && !(0.01..10000.).contains(&value.abs()) {
-        format!("{value:.2e}")
-    } else {
-        format!("{value:.2}")
-    }
-}
-
-pub(crate) fn density(value: f64) -> String {
-    format!("{value:.3e}")
-}
-
 pub(crate) fn density_input(value: &mut f64) -> egui::DragValue<'_> {
     egui::DragValue::new(value)
         .speed(0.00001)
-        .range(0.0..=f64::INFINITY)
+        .range(q::DENSITY.range())
         .max_decimals(10)
-        .custom_formatter(|v, _| density(v))
+        .custom_formatter(|v, _| q::DENSITY.value(v))
 }
 
 pub(crate) fn plot<'a>(ui: &Ui, name: &'static str) -> egui_plot::Plot<'a> {
     let major = |input: egui_plot::GridInput| {
-        let step = input.base_step_size;
+        let step = input.base_step_size * (65. / 64.);
         let base = 10f64.powf(step.log10().floor());
         let nice = [1., 2., 5., 10.]
             .into_iter()
@@ -143,21 +136,35 @@ pub(crate) fn plot<'a>(ui: &Ui, name: &'static str) -> egui_plot::Plot<'a> {
         .y_axis_formatter(tick)
         .x_grid_spacer(egui_plot::uniform_grid_spacer(major))
         .y_grid_spacer(egui_plot::uniform_grid_spacer(major))
-        .grid_spacing(64.0..=100.)
+        .grid_spacing(64.0..=65.)
         .grid_color(ui.visuals().text_color().gamma_multiply(0.16))
 }
 
 pub(crate) fn key(ui: &mut Ui, color: Color32, label: &str) {
-    ui.colored_label(color, "━");
+    let mark = match label {
+        "Measured" | q::TRANSMISSION => "●",
+        "Open beam (scaled)" | "Threshold" => "╍",
+        "Selected time bin" => "┊",
+        _ => "━",
+    };
+    ui.colored_label(color, mark);
     ui.label(label);
 }
 
-/// Page-level title (22px bold) + subtitle (13px fg2).
+/// Display a bold title and secondary subtitle at 22 and 13 points before scaling.
 pub(crate) fn content_header(ui: &mut Ui, title: &str, subtitle: &str) {
     let tc = ThemeColors::from_ctx(ui.ctx());
-    ui.label(RichText::new(title).size(22.0).strong());
+    ui.label(
+        RichText::new(title)
+            .size(crate::theme::size(ui, 22.0))
+            .strong(),
+    );
     if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).size(13.0).color(tc.fg2));
+        ui.label(
+            RichText::new(subtitle)
+                .size(crate::theme::size(ui, 13.0))
+                .color(tc.fg2),
+        );
     }
     ui.add_space(12.0);
 }
@@ -165,7 +172,7 @@ pub(crate) fn content_header(ui: &mut Ui, title: &str, subtitle: &str) {
 /// Draw a padded card with bottom spacing.
 pub(crate) fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     let tc = ThemeColors::from_ctx(ui.ctx());
-    let shadow_alpha = if ui.style().visuals.dark_mode { 76 } else { 20 };
+
     let card = egui::Frame::NONE
         .fill(tc.bg2)
         .stroke(Stroke::new(1.0_f32, tc.border))
@@ -175,7 +182,7 @@ pub(crate) fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
             offset: [0, 1],
             blur: 3,
             spread: 0,
-            color: Color32::from_black_alpha(shadow_alpha),
+            color: tc.shadow(),
         })
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -196,7 +203,11 @@ pub(crate) fn card_with_header(
 ) {
     card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(title).size(14.0).strong());
+            ui.label(
+                RichText::new(title)
+                    .size(crate::theme::size(ui, 14.0))
+                    .strong(),
+            );
             if let Some((text, variant)) = header_badge {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     badge(ui, text, variant);
@@ -216,32 +227,38 @@ pub(crate) enum BadgeVariant {
     Red,
 }
 
-/// Colored pill badge: 4px radius, 10px bold font, semi-transparent background.
+/// Display a status badge with a four-point radius and bold ten-point text before scaling.
 pub(crate) fn badge(ui: &mut Ui, text: &str, variant: BadgeVariant) {
+    let c = ThemeColors::from_ctx(ui.ctx());
     let fg = match variant {
-        BadgeVariant::Green => semantic::GREEN,
-        BadgeVariant::Orange => semantic::ORANGE,
-        BadgeVariant::Red => semantic::RED,
+        BadgeVariant::Green => c.success,
+        BadgeVariant::Orange => c.warning,
+        BadgeVariant::Red => c.error,
     };
-    let bg = Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 38);
+    let bg = c.bg3;
     egui::Frame::NONE
         .fill(bg)
         .corner_radius(CornerRadius::same(4))
         .inner_margin(Margin::symmetric(7, 2))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(10.0).color(fg).strong());
+            ui.label(
+                RichText::new(text)
+                    .size(crate::theme::size(ui, 10.0))
+                    .color(fg)
+                    .strong(),
+            );
         });
 }
 
-/// Accent-filled action button: white bold text on accent background.
+/// Display a bold primary action on the accent fill.
 pub(crate) fn btn_primary(ui: &mut Ui, text: &str) -> Response {
     let tc = ThemeColors::from_ctx(ui.ctx());
     ui.add(
         egui::Button::new(
             RichText::new(text)
-                .size(14.0)
+                .size(crate::theme::size(ui, 14.0))
                 .strong()
-                .color(Color32::WHITE),
+                .color(tc.on_accent),
         )
         .min_size(egui::vec2(128., 32.))
         .fill(tc.accent)
@@ -249,9 +266,9 @@ pub(crate) fn btn_primary(ui: &mut Ui, text: &str) -> Response {
     )
 }
 
-/// Horizontal row of summary stat boxes: bold value + small label.
+/// Display a horizontal row of bold summary values with small labels.
 ///
-/// Each box: bg3-filled, 6px radius, 12×8 padding.
+/// Each box has a six-point radius and 12 × 8 points of padding.
 pub(crate) fn stat_row(ui: &mut Ui, stats: &[(&str, &str)]) {
     let tc = ThemeColors::from_ctx(ui.ctx());
     ui.horizontal(|ui| {
@@ -262,8 +279,16 @@ pub(crate) fn stat_row(ui: &mut Ui, stats: &[(&str, &str)]) {
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(*value).size(16.0).strong());
-                        ui.label(RichText::new(*label).size(10.0).color(tc.fg3));
+                        ui.label(
+                            RichText::new(*value)
+                                .size(crate::theme::size(ui, 16.0))
+                                .strong(),
+                        );
+                        ui.label(
+                            RichText::new(*label)
+                                .size(crate::theme::size(ui, 10.0))
+                                .color(tc.fg2),
+                        );
                     });
                 });
         }
@@ -299,60 +324,33 @@ pub(crate) fn group_chip(
     id: egui::Id,
 ) -> ChipAction {
     let mut action = ChipAction::None;
-    let label = match status {
-        EndfStatus::Loaded if enabled => "✓ ENDF",
-        EndfStatus::Loaded => "Off",
-        EndfStatus::Failed => "Failed",
-        _ => "Loading",
-    };
+    let label = fetch_label(status, enabled);
     ui.push_id(id, |ui| {
-        ui.menu_button(format!("{name}   {}   {label} ▾", density(value)), |ui| {
-            if ui
-                .button(if enabled { "Disable" } else { "Enable" })
-                .clicked()
-            {
-                action = ChipAction::ToggleEnabled;
-                ui.close();
-            }
-            if ui.button("Remove").clicked() {
-                action = ChipAction::Remove;
-                ui.close();
-            }
-        })
-        .response
-        .on_hover_text(format!("{n} isotope(s) · {} atoms/barn", density(value)));
+        let menu = ui
+            .menu_button(
+                format!("{name}   {}   {label} ▾", q::DENSITY.value(value)),
+                |ui| {
+                    if ui
+                        .button(if enabled { "Disable" } else { "Enable" })
+                        .clicked()
+                    {
+                        action = ChipAction::ToggleEnabled;
+                        ui.close();
+                    }
+                    if ui.button("Remove").clicked() {
+                        action = ChipAction::Remove;
+                        ui.close();
+                    }
+                },
+            )
+            .response
+            .on_hover_text(format!("{n} isotope(s) · {}", q::DENSITY.with_unit(value)));
+        ui.ctx().accesskit_node_builder(menu.id, |node| {
+            node.set_label(format!("{name} · {label}"));
+            node.set_value(q::DENSITY.value(value));
+        });
     });
     action
-}
-
-/// Deterministic dot color for an isotope symbol (hash-based hue).
-pub(crate) fn isotope_dot_color(symbol: &str) -> Color32 {
-    let mut hash: u32 = 5381;
-    for b in symbol.bytes() {
-        hash = hash.wrapping_mul(33).wrapping_add(u32::from(b));
-    }
-    let hue = (hash % 360) as f32;
-    hsl_to_rgb(hue, 0.70, 0.55)
-}
-
-/// Convert HSL to `Color32` (hue in degrees, s/l in 0..1).
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Color32 {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
-    let m = l - c / 2.0;
-    let (r1, g1, b1) = match h as u32 {
-        0..=59 => (c, x, 0.0),
-        60..=119 => (x, c, 0.0),
-        120..=179 => (0.0, c, x),
-        180..=239 => (0.0, x, c),
-        240..=299 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    Color32::from_rgb(
-        ((r1 + m) * 255.0).clamp(0.0, 255.0) as u8,
-        ((g1 + m) * 255.0).clamp(0.0, 255.0) as u8,
-        ((b1 + m) * 255.0).clamp(0.0, 255.0) as u8,
-    )
 }
 
 /// Result from the resolution card widget.
@@ -422,12 +420,12 @@ pub(crate) fn resolution_card(
                 delta_l_m,
             } => {
                 for (label, unit, width, speed) in [
-                    ("Timing width", "µs", delta_t_us, 0.1),
-                    ("Path width", "m", delta_l_m, 0.001),
+                    ("Timing width", q::ORIGIN.unit, delta_t_us, 0.1),
+                    ("Path width", q::PATH.unit, delta_l_m, 0.001),
                 ] {
                     let previous = *width;
                     field(ui, label, unit, "", |ui| {
-                        optional_number(ui, width, speed, 0.0..=f64::MAX)
+                        optional_number(ui, width, speed, q::for_unit(unit), 0.0..=f64::MAX)
                     })
                     .on_hover_text("Gaussian width W = √2 σ");
                     changed |= *width != previous;
@@ -448,7 +446,7 @@ pub(crate) fn resolution_card(
                         ui.label(
                             RichText::new(name.to_string_lossy().to_string())
                                 .monospace()
-                                .size(11.0),
+                                .size(crate::theme::size(ui, 11.0)),
                         );
                     }
                 });
@@ -458,14 +456,16 @@ pub(crate) fn resolution_card(
                     let e_max = tab.ref_energies().last().copied().unwrap_or(0.0);
                     ui.label(
                         RichText::new(format!(
-                            "{n} reference energies, {e_min:.4}\u{2013}{e_max:.1} eV"
+                            "{n} reference energies, {}–{}",
+                            q::ENERGY.value(e_min),
+                            q::ENERGY.with_unit(e_max)
                         ))
-                        .size(11.0)
-                        .color(crate::theme::semantic::GREEN),
+                        .size(crate::theme::size(ui, 11.0))
+                        .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).success),
                     );
                 } else if !path.as_os_str().is_empty() {
                     ui.colored_label(
-                        crate::theme::semantic::RED,
+                        crate::theme::ThemeColors::from_ctx(ui.ctx()).error,
                         "File not loaded \u{2014} select a valid resolution file",
                     );
                 }
@@ -582,3 +582,54 @@ pub(crate) fn endf_fetch_worker(
 
 mod spectrum;
 pub(crate) use spectrum::*;
+pub(crate) fn fetch_label(status: EndfStatus, enabled: bool) -> &'static str {
+    if !enabled {
+        return "Off";
+    }
+    match status {
+        EndfStatus::Loaded => "Loaded",
+        EndfStatus::Failed => "Failed",
+        EndfStatus::Fetching => "Loading",
+        EndfStatus::Pending => "Pending",
+    }
+}
+
+pub(crate) fn spectrum<R>(
+    ui: &mut Ui,
+    name: &'static str,
+    build: impl FnOnce(&mut Ui, egui_plot::Plot<'_>) -> R,
+) -> R {
+    ui.scope(|ui| {
+        let first = ui.next_auto_id();
+        let base = ui.unique_id().value();
+        let graph = plot(ui, name);
+        let result = build(ui, graph);
+        // A plot with one axis per direction allocates three consecutive drag targets.
+        if first == egui::Id::new(base.wrapping_add(1)) {
+            for (offset, target) in [
+                (1, name),
+                (2, "Zoom horizontal axis"),
+                (3, "Zoom vertical axis"),
+            ] {
+                let id = egui::Id::new(base.wrapping_add(offset));
+                if let Some(r) = ui.ctx().read_response(id)
+                    && r.sense.senses_drag()
+                {
+                    ui.ctx()
+                        .accesskit_node_builder(id, |node| node.set_label(target));
+                }
+            }
+        }
+        result
+    })
+    .inner
+}
+
+pub(crate) fn fetch_badge(ui: &mut Ui, status: EndfStatus) {
+    let variant = match status {
+        EndfStatus::Loaded => BadgeVariant::Green,
+        EndfStatus::Failed => BadgeVariant::Red,
+        _ => BadgeVariant::Orange,
+    };
+    badge(ui, fetch_label(status, true), variant);
+}

@@ -2,7 +2,7 @@ use crate::state::AppState;
 pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
     let geometry_changed = state.calibration.is_none()
         && ui
-            .checkbox(&mut state.fit_energy_scale, "Fit energy scale")
+            .checkbox(&mut state.fit_energy_scale, crate::quantity::FIT_ENERGY)
             .changed();
     let mut changed = geometry_changed;
     let settings = &mut state.transmission_settings;

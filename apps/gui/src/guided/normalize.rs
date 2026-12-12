@@ -1,9 +1,10 @@
+use crate::quantity as q;
 use crate::state::{
     AppState, EndfStatus, InputMode, ProvenanceEventKind, SpectrumAxis, SpectrumDataSource,
 };
 use crate::widgets::design;
 use crate::widgets::image_view::show_preview;
-use egui_plot::{Line, PlotPoints, VLine};
+use egui_plot::{PlotPoints, VLine};
 use ndarray::Axis;
 use nereids_io::spectrum::SpectrumUnit;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
         super::continue_to(ui, state, crate::state::GuidedStep::Analyze);
     } else {
         let label = if state.input_mode == InputMode::TransmissionTiff {
-            "Prepare transmission"
+            q::PREPARE
         } else {
             "Normalize"
         };
@@ -37,25 +38,26 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
         ui.add_space(12.);
     }
     normalization_controls_card(ui, state);
-    if has_data && state.expert {
-        if let (Some(norm), Some(energies)) = (&state.normalized, &state.energies) {
-            let shape = norm.transmission.shape();
-            let bins = format!("{}", shape[0]);
-            let pixels = format!("{}", shape[1] * shape[2]);
-            let first = energies.first().copied().unwrap_or_default();
-            let last = energies.last().copied().unwrap_or_default();
-            let e_min = format!("{:.2}", first.min(last));
-            let e_max = format!("{:.2}", first.max(last));
-            design::stat_row(
-                ui,
-                &[
-                    (&bins, "Energy Bins"),
-                    (&pixels, "Pixels"),
-                    (&e_min, "E_min (eV)"),
-                    (&e_max, "E_max (eV)"),
-                ],
-            );
-        }
+    if has_data
+        && state.expert
+        && let (Some(norm), Some(energies)) = (&state.normalized, &state.energies)
+    {
+        let shape = norm.transmission.shape();
+        let bins = format!("{}", shape[0]);
+        let pixels = format!("{}", shape[1] * shape[2]);
+        let first = energies.first().copied().unwrap_or_default();
+        let last = energies.last().copied().unwrap_or_default();
+        let e_min = q::ENERGY.value(first.min(last));
+        let e_max = q::ENERGY.value(first.max(last));
+        design::stat_row(
+            ui,
+            &[
+                (&bins, q::ENERGY_BINS),
+                (&pixels, "Pixels"),
+                (&e_min, &format!("Minimum {}", q::ENERGY.heading())),
+                (&e_max, &format!("Maximum {}", q::ENERGY.heading())),
+            ],
+        );
     }
 
     if has_data && state.normalized.is_some() {
@@ -88,7 +90,8 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
         }
         if state.normalized.is_some() && state.energies.is_some() {
             ui.label(format!(
-                "Transmission ready   ·   {} masked pixels",
+                "{} ready   ·   {} masked pixels",
+                q::TRANSMISSION,
                 state
                     .dead_pixels
                     .as_ref()
@@ -99,7 +102,7 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn transmission_preview_card(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card_with_header(ui, "Transmission Preview", None, |ui| {
+    design::card_with_header(ui, q::PREVIEW, None, |ui| {
         let available_width = ui.available_width();
         if available_width < 760. {
             ui.allocate_ui(egui::vec2(240., 140.), |ui| preview_image_panel(ui, state));
@@ -146,13 +149,15 @@ fn preview_image_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .transmission
         .index_axis(Axis(0), state.tof_slice_index)
         .to_owned();
-    show_preview(ui, &slice, "Transmission preview");
+    show_preview(ui, &slice, q::PREVIEW);
 
     design::field(ui, "Time bin", "", "", |ui| {
-        ui.add(egui::Slider::new(
-            &mut state.tof_slice_index,
-            0..=n_tof.saturating_sub(1),
-        ))
+        let slider = ui.add(
+            egui::Slider::new(&mut state.tof_slice_index, 0..=n_tof.saturating_sub(1))
+                .show_value(false),
+        );
+        ui.label(state.tof_slice_index.to_string());
+        slider
     });
 }
 
@@ -272,15 +277,15 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             ui.selectable_value(
                 &mut state.normalize_spectrum_axis,
                 SpectrumAxis::EnergyEv,
-                "Energy (eV)",
+                q::ENERGY_AXIS,
             );
             ui.selectable_value(
                 &mut state.normalize_spectrum_axis,
                 SpectrumAxis::TofMicroseconds,
-                "TOF (\u{03bc}s)",
+                q::TIME_AXIS,
             );
             ui.separator();
-            ui.checkbox(&mut state.show_resonance_dips, "Resonance dips");
+            ui.checkbox(&mut state.show_resonance_dips, q::MARKERS);
         });
     }
     let norm = match state.normalized {
@@ -318,64 +323,61 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let points: PlotPoints = (0..n_plot)
         .filter_map(|i| nereids_analysis::plot_point(x_values[i], spectrum[i]))
         .collect();
-    let line = Line::new("Transmission", points)
-        .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).accent);
+    let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
+    let line = egui_plot::Points::new(q::TRANSMISSION, points)
+        .radius(1.4_f32)
+        .color(palette.measured());
 
     let tof_marker_x = x_values
         .get(state.tof_slice_index.min(n_plot.saturating_sub(1)))
         .copied();
 
     ui.horizontal(|ui| {
-        design::key(
-            ui,
-            crate::theme::ThemeColors::from_ctx(ui.ctx()).accent,
-            "Transmission",
-        );
-        design::key(
-            ui,
-            egui::Color32::from_rgb(255, 165, 0),
-            "Selected time bin",
-        );
+        design::key(ui, palette.measured(), q::TRANSMISSION);
+        design::key(ui, palette.time_bin(), "Selected time bin");
     });
-    design::plot(ui, "normalize_spectrum_plot")
-        .height(if ui.available_width() < 500. {
-            175.
-        } else {
-            300.
-        })
-        .x_axis_label(x_label)
-        .y_axis_label("Transmission")
-        .show(ui, |plot_ui| {
-            plot_ui.line(line);
+    design::spectrum(ui, q::PREVIEW_SPECTRUM, |ui, graph| {
+        graph
+            .height(if ui.available_width() < 500. {
+                175.
+            } else {
+                300.
+            })
+            .x_axis_label(x_label)
+            .y_axis_label(q::TRANSMISSION)
+            .show(ui, |plot_ui| {
+                plot_ui.points(line);
 
-            if let Some(x) = tof_marker_x {
-                plot_ui.vline(
-                    VLine::new("Selected time bin", x)
-                        .color(egui::Color32::from_rgb(255, 165, 0))
-                        .style(egui_plot::LineStyle::dashed_dense()),
-                );
-            }
+                if let Some(x) = tof_marker_x {
+                    plot_ui.vline(
+                        VLine::new("Selected time bin", x)
+                            .color(palette.time_bin())
+                            .style(egui_plot::LineStyle::dashed_dense()),
+                    );
+                }
 
-            if state.show_resonance_dips && state.normalize_spectrum_axis == SpectrumAxis::EnergyEv
-            {
-                let mut all_rd: Vec<&nereids_endf::resonance::ResonanceData> = state
-                    .isotope_entries
-                    .iter()
-                    .filter(|e| e.enabled && e.resonance_data.is_some())
-                    .filter_map(|e| e.resonance_data.as_deref())
-                    .collect();
-                for g in &state.isotope_groups {
-                    if g.enabled && g.overall_status() == EndfStatus::Loaded {
-                        for m in &g.members {
-                            if let Some(rd) = &m.resonance_data {
-                                all_rd.push(rd);
+                if state.show_resonance_dips
+                    && state.normalize_spectrum_axis == SpectrumAxis::EnergyEv
+                {
+                    let mut all_rd: Vec<&nereids_endf::resonance::ResonanceData> = state
+                        .isotope_entries
+                        .iter()
+                        .filter(|e| e.enabled && e.resonance_data.is_some())
+                        .filter_map(|e| e.resonance_data.as_deref())
+                        .collect();
+                    for g in &state.isotope_groups {
+                        if g.enabled && g.overall_status() == EndfStatus::Loaded {
+                            for m in &g.members {
+                                if let Some(rd) = &m.resonance_data {
+                                    all_rd.push(rd);
+                                }
                             }
                         }
                     }
+                    design::draw_resonance_dips(palette.fg2, plot_ui, &all_rd, &x_values);
                 }
-                design::draw_resonance_dips(plot_ui, &all_rd, &x_values);
-            }
-        });
+            })
+    });
 }
 
 /// Standard normalization: sample + open beam → transmission.
@@ -414,7 +416,7 @@ pub(crate) fn normalize_data(state: &mut AppState) {
                     state.energies = None;
                     state.notices.fail(
                         nereids_analysis::Operation::Normalize,
-                        format!("Energy conversion: {}", e),
+                        format!("{} conversion: {}", q::ENERGY.name, e),
                     );
                     return;
                 }
@@ -480,9 +482,9 @@ fn prepare(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> 
     state.uncertainty_is_estimated = state.unweighted;
     state.notices.info(
         if state.unweighted {
-            "Unweighted transmission ready. Reported errors use the residual variance."
+            q::UNWEIGHTED
         } else {
-            "Transmission ready with supplied uncertainties."
+            q::WEIGHTED
         }
         .into(),
     );
@@ -607,7 +609,8 @@ pub(crate) fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64
 
     if energies.len() != n_tof {
         return Err(format!(
-            "Energy grid has {} points but data has {} frames — check spectrum unit/kind settings",
+            "{} has {} points but data has {} frames — check spectrum unit/kind settings",
+            q::GRID,
             energies.len(),
             n_tof
         ));

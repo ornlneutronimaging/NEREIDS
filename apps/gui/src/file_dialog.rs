@@ -386,7 +386,12 @@ impl FileDialogs {
                         .anchor(egui::Align2::CENTER_TOP, [0.0, 8.0])
                         .show(ctx, |ui| {
                             ui.horizontal(|ui| {
-                                ui.spinner();
+                                if !crate::theme::settings(ui.ctx()).reduced_motion {
+                                    ui.spinner();
+                                } else {
+                                    ui.label(format!("{} s", elapsed.as_secs()));
+                                    ctx.request_repaint_after(std::time::Duration::from_secs(1));
+                                }
                                 ui.label("Waiting for the system file dialog\u{2026}");
                                 if ui.small_button("Use built-in browser").clicked() {
                                     escape = true;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::quantity as q;
 
 fn read_width_flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[bool; 2]>, D::Error> {
     serde::Deserialize::deserialize(d).map(Some)
@@ -300,8 +301,8 @@ impl SessionCache {
     pub(crate) fn summary(&self) -> String {
         let data = match self.data_type {
             Some(DataType::Events) => "Events",
-            Some(DataType::PreNormalized) => "Raw counts",
-            Some(DataType::Transmission) => "Transmission",
+            Some(DataType::PreNormalized) => q::COUNTS,
+            Some(DataType::Transmission) => q::TRANSMISSION,
             None => "Unknown",
         };
         let n_iso = self.isotopes.iter().filter(|i| i.enabled).count();

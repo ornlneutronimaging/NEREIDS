@@ -37,11 +37,13 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64
                 if let Some(n) = state.notices.details.clone() {
                     let mut open = true;
                     egui::Window::new("Status")
-                        .open(&mut open)
+                        .collapsible(false)
                         .show(ui.ctx(), |ui| {
+                            open = !super::design::dialog_close(ui);
                             ui.strong(&n.summary);
                             if n.severity != Severity::Info {
                                 if ui.button("View log entry").clicked() {
+                                    open = false;
                                     state.notices.log = Some(n.clone());
                                 }
                             } else if n.detail != n.summary {
@@ -51,6 +53,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64
                                 && n.severity != Severity::Info
                                 && ui.button(n.step.label()).clicked()
                             {
+                                open = false;
                                 state.guided_step = n.step;
                             }
                             for (label, bytes) in crate::telemetry::memory_breakdown(state) {

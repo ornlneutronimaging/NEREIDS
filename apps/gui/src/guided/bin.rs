@@ -1,3 +1,4 @@
+use crate::quantity as q;
 use std::sync::Arc;
 
 use crate::state::{AppState, ProvenanceEventKind};
@@ -22,10 +23,10 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 design::field(ui, "Bins", "", "", |ui| {
                     ui.add(egui::DragValue::new(&mut state.event_n_bins).range(1..=10000))
                 });
-                design::field(ui, "Start", "µs", "", |ui| {
+                design::field(ui, "Start", q::ORIGIN.unit, "", |ui| {
                     ui.add(egui::DragValue::new(&mut state.event_tof_min_us).speed(10.))
                 });
-                design::field(ui, "End", "µs", "", |ui| {
+                design::field(ui, "End", q::ORIGIN.unit, "", |ui| {
                     ui.add(egui::DragValue::new(&mut state.event_tof_max_us).speed(10.))
                 });
                 design::field(ui, "Height", "px", "", |ui| {
@@ -47,7 +48,7 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.label(
                         egui::RichText::new("TOF min must be less than TOF max")
                             .small()
-                            .color(crate::theme::semantic::RED),
+                            .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).error),
                     );
                 }
             });

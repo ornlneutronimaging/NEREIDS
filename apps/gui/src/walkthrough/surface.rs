@@ -75,14 +75,16 @@ pub(super) fn layout(gui: &Gui) {
     if step == GuidedStep::Analyze {
         for (l, r) in &metrics.fields {
             assert!(
-                (l.center().y - r.center().y).abs() < 1. && (r.height() - 25.).abs() < 1.,
+                (l.center().y - r.center().y).abs() < 1.
+                    && (r.height() - 25. * state.display.size.scale()).abs() < 1.,
                 "{l:?} {r:?}"
             );
         }
         let rect = metrics.plot.unwrap();
         eprintln!("Spectrum {rect:?}");
         assert!(
-            rect.height() >= 240. && rect.bottom() <= 672.,
+            rect.height() >= 240.
+                && rect.bottom() <= state.egui_ctx.as_ref().unwrap().content_rect().bottom() - 28.,
             "plot {rect:?}"
         );
         let image = gui
@@ -93,7 +95,9 @@ pub(super) fn layout(gui: &Gui) {
             )
             .rect();
         assert!(
-            image.top() > action.bottom() && image.bottom() <= rect.top() && image.height() >= 120.,
+            image.top() > action.bottom()
+                && (image.bottom() <= rect.top() || image.right() <= rect.left())
+                && image.height() >= 120.,
             "{image:?}"
         );
     }
@@ -128,7 +132,7 @@ pub(super) fn layout(gui: &Gui) {
             continue;
         }
         let rect = node.rect();
-        let name = n.label().unwrap_or_else(|| format!("{:?}", n.role()));
+        let name = access::name(&node);
         assert!(
             screen.contains_rect(rect) && rect.is_positive(),
             "{step:?}: {name} clipped {rect:?}"
@@ -242,7 +246,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     )
     .unwrap();
     gui.run_steps(3);
-    layout(gui);
+    access::walk(gui);
     pick(gui, "Open data", &sample);
     if kind == InputMode::Hdf5Event {
         combo(gui, "Input kind", "Event file");
@@ -287,9 +291,9 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         }
     }
     assert_eq!(gui.state().state.input_mode, kind);
-    layout(gui);
+    access::walk(gui);
     press(gui, "Continue to Set up");
-    layout(gui);
+    access::walk(gui);
     add_iron(gui);
     number(
         gui,
@@ -301,7 +305,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         },
     );
     number(gui, "Time origin", 0.);
-    layout(gui);
+    access::walk(gui);
     {
         shortcut(gui, egui::Modifiers::COMMAND, egui::Key::S);
         assert!(gui.state().state.show_save_modal);
@@ -326,7 +330,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         number(gui, "Temperature", 305.);
     }
     press(gui, "Continue to Normalize");
-    layout(gui);
+    access::walk(gui);
     press(
         gui,
         if is_transmission {
@@ -335,7 +339,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
             "Normalize"
         },
     );
-    layout(gui);
+    access::walk(gui);
     press(gui, "Continue to Analyze");
     let expected = if is_transmission {
         FitInput::NormalizedTransmission
@@ -346,7 +350,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     if !set_temperature {
         check_defaults(gui);
     }
-    layout(gui);
+    access::walk(gui);
     let preview = |gui: &Gui| {
         gui.output()
             .shapes
@@ -369,7 +373,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         "{}",
         gui.state().state.notices.latest.detail
     );
-    layout(gui);
+    access::walk(gui);
     if set_temperature {
         assert_eq!(
             gui.state()
@@ -537,7 +541,7 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
     press(gui, "Export results");
     let file = if let Some(earlier) = earlier {
         gui.get_by_label("Nothing was exported because fit.json already exists.");
-        layout(gui);
+        access::walk(gui);
         assert_eq!(std::fs::read(&original).unwrap(), earlier);
         assert_eq!(count(), before_export);
         let alternate = if root.join("fit-2.json").exists() {
@@ -635,7 +639,7 @@ fn input_round_trips() {
 fn extras(gui: &mut Gui) {
     for name in ["Residuals", "Provenance", "Export"] {
         press(gui, name);
-        layout(gui);
+        access::walk(gui);
     }
     press(gui, "Fit");
     tools::tool_round_trip(gui, |_, _| {});
@@ -650,13 +654,13 @@ fn extras(gui: &mut Gui) {
     feedback::settle(gui);
     gui.run_steps(3);
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
-    layout(gui);
+    access::walk(gui);
     combo(gui, "Map", "Fit quality");
     combo(gui, "Map", "Fit status");
-    layout(gui);
+    access::walk(gui);
     for name in ["Residuals", "Provenance", "Export", "Summary"] {
         press(gui, name);
-        layout(gui);
+        access::walk(gui);
     }
     prev(gui);
     number(gui, "Temperature", 315.);
@@ -742,10 +746,12 @@ pub(super) fn preferences() {
     activate(&mut gui, Role::CheckBox, "Expert");
     press(&mut gui, "Help");
     press(&mut gui, "Dark");
+    gui.state_mut().state.display.size = crate::theme::TextSize::Large;
     eframe::App::save(gui.state_mut(), &mut storage);
     assert!(storage.1);
     let saved = NereidsApp::new(&egui::Context::default(), Some(&storage));
     assert!(saved.state.expert);
+    assert_eq!(saved.state.display.size, crate::theme::TextSize::Large);
     assert_eq!(saved.state.theme_preference, ThemePreference::Dark);
     let paths = vec![dir.path().join("legacy.h5")];
     eframe::set_value(

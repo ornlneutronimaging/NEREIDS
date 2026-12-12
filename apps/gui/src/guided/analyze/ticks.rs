@@ -1,4 +1,5 @@
 use super::*;
+use crate::quantity as q;
 pub(super) fn draw_aligned_tick_row(
     ui: &mut egui::Ui,
     row_index: usize,
@@ -13,6 +14,13 @@ pub(super) fn draw_aligned_tick_row(
         egui::vec2(available_width, STRIP_HEIGHT),
         egui::Sense::drag(),
     );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Other,
+            response.enabled(),
+            format!("{} · {}", row.label, q::MARKERS),
+        )
+    });
     let plot_frame = *transform.frame();
     let track_left = plot_frame.left().max(response.rect.left());
     let track_right = plot_frame.right().min(response.rect.right());
@@ -88,13 +96,14 @@ pub(super) fn draw_aligned_tick_row(
             egui::pos2(label_rect.left() + 14.0, label_rect.center().y),
             egui::Align2::LEFT_CENTER,
             &row.label,
-            egui::FontId::proportional(12.0),
+            egui::FontId::proportional(crate::theme::size(ui, 12.0)),
             row.color,
         );
     }
     let response = response.on_hover_text(format!(
-        "{} resonance track #{}\nDrag a tick upward to compare it against the spectrum",
+        "{} · {} #{}\nDrag a tick upward to compare it against the spectrum",
         row.label,
+        q::MARKERS,
         row_index + 1
     ));
     dragged_resonance_from_response(ui, response, &candidates, row)
@@ -160,11 +169,15 @@ pub(super) fn draw_dragged_resonance_ruler(
             pos.y.clamp(frame.top() + 14.0, frame.bottom() - 14.0)
         });
     let label = match state.analyze_spectrum_axis {
-        SpectrumAxis::EnergyEv => format!("{}  {:.4} eV", ruler.label, ruler.energy_ev),
+        SpectrumAxis::EnergyEv => {
+            format!("{}  {}", ruler.label, q::ENERGY.with_unit(ruler.energy_ev))
+        }
         SpectrumAxis::TofMicroseconds => {
             format!(
-                "{}  {:.4} \u{03bc}s ({:.4} eV)",
-                ruler.label, ruler.axis_x, ruler.energy_ev
+                "{}  {} ({})",
+                ruler.label,
+                q::ORIGIN.with_unit(ruler.axis_x),
+                q::ENERGY.with_unit(ruler.energy_ev)
             )
         }
     };
@@ -181,7 +194,7 @@ pub(super) fn draw_dragged_resonance_ruler(
         egui::pos2(x + 6.0, pointer_y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(crate::theme::size(ui, 12.0)),
         ruler.color,
     );
 }

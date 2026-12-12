@@ -14,9 +14,9 @@ fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
             suffix.push_str(&format!(", summed {} DAQ chunks ({ids})", info.n_chunks));
         } else {
             suffix.push_str(&format!(
-                ", detected {} DAQ chunks ({ids}) — NOT summed (transmission \
-                 mode); frames are concatenated",
+                ", detected {} DAQ chunks ({ids}) — {} mode, frames concatenated without summing",
                 info.n_chunks,
+                crate::quantity::TRANSMISSION,
             ));
         }
     }

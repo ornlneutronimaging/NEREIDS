@@ -1,6 +1,7 @@
 //! Forward Model tool — independent isotope sandbox with live spectrum preview.
 
 use super::tool_groups;
+use crate::quantity as q;
 use crate::state::{AppState, EndfStatus, FetchTarget, PeriodicTableTarget, SpectrumAxis};
 use crate::widgets::design;
 use egui_plot::{Line, PlotPoints};
@@ -10,7 +11,7 @@ use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 /// Draw the Forward Model tool content.
 pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
-        design::content_header(ui, "Forward Model", "Simulated transmission");
+        design::content_header(ui, "Forward Model", q::SIMULATED);
     });
     ui.horizontal(|ui| {
         ui.add_enabled_ui(
@@ -36,12 +37,12 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
         ui.selectable_value(
             &mut state.fm_spectrum_axis,
             SpectrumAxis::EnergyEv,
-            "Energy (eV)",
+            q::ENERGY_AXIS,
         );
         ui.selectable_value(
             &mut state.fm_spectrum_axis,
             SpectrumAxis::TofMicroseconds,
-            "TOF (\u{03bc}s)",
+            q::TIME_AXIS,
         );
     });
 
@@ -73,24 +74,17 @@ pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-/// Isotopes card: library, temperature, isotope list with density sliders.
+/// Select the library and edit isotope densities and temperature.
 pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
     let isotope_locked = state.is_fetching_fm_endf;
 
     let lib_label = design::library_name(state.endf_library);
-    let header = format!(
-        "Isotopes  \u{2014}  {lib_label}  T={:.0}K",
-        state.fm_temperature_k
-    );
+    let header = format!("Isotopes · {lib_label}");
     design::card_with_header(ui, &header, None, |ui| {
         ui.add_enabled_ui(!isotope_locked, |ui| {
             ui.horizontal(|ui| {
-                if design::field(ui, "Temperature", "K", "", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut state.fm_temperature_k)
-                            .range(1.0..=5000.0)
-                            .speed(1.0),
-                    )
+                if design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
+                    ui.add(q::temperature_input(&mut state.fm_temperature_k))
                 })
                 .changed()
                 {
@@ -110,51 +104,26 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
                     }
                 });
 
-                let dot_color = design::isotope_dot_color(&entry.symbol);
+                let dot_color = crate::theme::ThemeColors::from_ctx(ui.ctx()).series(idx);
                 let (dot_rect, _) =
                     ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
                 ui.add_enabled_ui(!isotope_locked, |ui| {
-                    if design::field(ui, "Density", "atoms/barn", "", |ui| {
+                    if design::field(ui, q::DENSITY.name, q::DENSITY.unit, "", |ui| {
                         ui.add(design::density_input(&mut entry.initial_density))
                     })
                     .changed()
                     {
                         changed = true;
                     }
-
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut entry.initial_density, 1e-6..=0.05)
-                                .logarithmic(true)
-                                .show_value(false)
-                                .clamping(egui::SliderClamping::Edits),
-                        )
-                        .changed()
-                    {
-                        changed = true;
-                    }
                 });
 
-                match entry.endf_status {
-                    EndfStatus::Loaded => {
-                        design::badge(ui, "OK", design::BadgeVariant::Green);
-                    }
-                    EndfStatus::Fetching => {
-                        ui.label("Loading");
-                    }
-                    EndfStatus::Failed => {
-                        design::badge(ui, "ERR", design::BadgeVariant::Red);
-                    }
-                    EndfStatus::Pending => {
-                        design::badge(ui, "...", design::BadgeVariant::Orange);
-                    }
-                }
+                design::fetch_badge(ui, entry.endf_status);
 
                 ui.add_enabled_ui(!isotope_locked, |ui| {
-                    if ui.small_button("\u{00d7}").clicked() {
+                    if ui.small_button("Remove").clicked() {
                         to_remove = Some(idx);
                     }
                 });
@@ -235,7 +204,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(
                 egui::RichText::new("Add isotopes and fetch ENDF data to see the forward model.")
                     .italics()
-                    .color(crate::theme::semantic::ORANGE),
+                    .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),
             );
         });
         return;
@@ -267,9 +236,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         && let Some(reason) =
             nereids_analysis::FlightPathReason::MeasuredTime.missing(state.geometry)
     {
-        ui.label(format!(
-            "{reason} Check time origin and flight path in Set up."
-        ));
+        ui.label(format!("{reason} {}", q::CHECK_GEOMETRY));
         return;
     }
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
@@ -282,50 +249,69 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
         n_tof: plot_energies.len(),
     }) else {
-        ui.label("Check the energy axis and detector geometry.");
+        ui.label(q::AXIS_ERROR);
         return;
     };
 
     let plot_height = ui.available_height().clamp(300.0, 350.0);
+    let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
+    let color = |symbol: &str| {
+        palette.series(
+            state
+                .fm_isotope_entries
+                .iter()
+                .map(|e| &e.symbol)
+                .chain(
+                    state
+                        .fm_groups
+                        .iter()
+                        .flat_map(|group| group.members.iter().map(|member| &member.symbol)),
+                )
+                .position(|s| s == symbol)
+                .unwrap_or_default(),
+        )
+    };
     let combined_color = crate::theme::ThemeColors::from_ctx(ui.ctx()).accent;
     ui.horizontal_wrapped(|ui| {
         design::key(ui, combined_color, "Combined");
         for (symbol, _) in &state.fm_per_isotope_spectra {
-            design::key(ui, design::isotope_dot_color(symbol), symbol);
+            design::key(ui, color(symbol), symbol);
         }
     });
-    design::plot(ui, "fm_spectrum_plot")
-        .height(plot_height)
-        .x_axis_label(x_label)
-        .y_axis_label("Transmission")
-        .show(ui, |plot_ui| {
-            if let Some(ref combined) = state.fm_spectrum {
-                let n_plot = x_values.len().min(combined.len());
-                let points: PlotPoints = (0..n_plot)
-                    .filter(|&i| x_values[i].is_finite())
-                    .map(|i| [x_values[i], combined[i]])
-                    .collect();
-                plot_ui.line(
-                    Line::new("Combined", points)
-                        .color(combined_color)
-                        .width(2.0_f32),
-                );
-            }
+    design::spectrum(ui, "Forward model spectrum", |ui, graph| {
+        graph
+            .height(plot_height)
+            .x_axis_label(x_label)
+            .y_axis_label(q::TRANSMISSION)
+            .show(ui, |plot_ui| {
+                if let Some(ref combined) = state.fm_spectrum {
+                    let n_plot = x_values.len().min(combined.len());
+                    let points: PlotPoints = (0..n_plot)
+                        .filter(|&i| x_values[i].is_finite())
+                        .map(|i| [x_values[i], combined[i]])
+                        .collect();
+                    plot_ui.line(
+                        Line::new("Combined", points)
+                            .color(combined_color)
+                            .width(2.0_f32),
+                    );
+                }
 
-            for (symbol, spectrum) in state.fm_per_isotope_spectra.iter() {
-                let n_plot = x_values.len().min(spectrum.len());
-                let points: PlotPoints = (0..n_plot)
-                    .filter(|&i| x_values[i].is_finite())
-                    .map(|i| [x_values[i], spectrum[i]])
-                    .collect();
-                let color = design::isotope_dot_color(symbol);
-                plot_ui.line(
-                    Line::new(symbol.as_str(), points)
-                        .color(color)
-                        .style(egui_plot::LineStyle::dashed_loose()),
-                );
-            }
-        });
+                for (symbol, spectrum) in state.fm_per_isotope_spectra.iter() {
+                    let n_plot = x_values.len().min(spectrum.len());
+                    let points: PlotPoints = (0..n_plot)
+                        .filter(|&i| x_values[i].is_finite())
+                        .map(|i| [x_values[i], spectrum[i]])
+                        .collect();
+                    let color = color(symbol);
+                    plot_ui.line(
+                        Line::new(symbol.as_str(), points)
+                            .color(color)
+                            .style(egui_plot::LineStyle::dashed_loose()),
+                    );
+                }
+            })
+    });
 }
 
 /// Copy main Configure isotopes + settings into the FM sandbox.
