@@ -10,6 +10,9 @@ publish = false
 name = "nereids-gui"
 path = "src/main.rs"
 
+[features]
+gallery = ["egui_kittest/wgpu"]
+
 [dependencies]
 nereids-analysis = { workspace = true, features = ["hdf5"] }
 endf-mat = { workspace = true }
@@ -35,24 +38,18 @@ tracing-subscriber = { workspace = true }
 time = { workspace = true }
 tempfile = { workspace = true }
 
-# Dialogs: native rfd on every platform, but on Linux only the portal
-# backend (zero link-time C deps: dlopens libdbus, falls back to the
-# zenity CLI) plus the pure-egui in-app fallback tier — this keeps the
-# PyPI wheel manylinux_2_28 with no GTK link and no vendored libraries.
+# The Linux wheel must avoid a link-time GTK dependency.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rfd = { workspace = true, features = ["xdg-portal", "wayland"] }
 egui-file-dialog = { workspace = true }
-# Restore winit's wayland-dlopen. eframe (Cargo.toml) drops wgpu via
-# default-features = false, which also drops eframe's `winit/default` — the
-# sole source of dlopen. Without this, winit hard-links libwayland-client and
-# the manylinux_2_28 wheel re-vendors it (scripts/check_wheel_policy.sh). Pin
-# tracks eframe 0.34.3's winit (0.30.x); features unify across the graph.
+# Load Wayland dynamically to keep the client library out of the wheel.
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen"] }
 
 [dev-dependencies]
+hdf5.workspace = true
 nereids-counts.workspace = true
 nereids-transmission.workspace = true
 tiff.workspace = true

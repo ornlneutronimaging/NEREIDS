@@ -176,6 +176,11 @@ pub(crate) enum ExportFormat {
     Markdown,
 }
 
+pub(crate) struct ExportSuggestion {
+    pub(crate) format: Option<ExportFormat>,
+    pub(crate) name: String,
+}
+
 impl ExportFormat {
     pub(crate) const ALL: [ExportFormat; 3] = [
         ExportFormat::Tiff,
@@ -204,14 +209,12 @@ pub(crate) enum SaveDataMode {
 #[derive(Debug, Clone)]
 pub(crate) struct TileDisplayState {
     pub(crate) colormap: Colormap,
-    pub(crate) show_colorbar: bool,
 }
 
 impl Default for TileDisplayState {
     fn default() -> Self {
         Self {
             colormap: Colormap::Viridis,
-            show_colorbar: false,
         }
     }
 }
@@ -230,7 +233,10 @@ pub(crate) enum PeriodicTableTarget {
 #[derive(Clone, Debug)]
 pub(crate) enum ResolutionMode {
     /// Analytical Gaussian: Δt (μs) and ΔL (m).
-    Gaussian { delta_t_us: f64, delta_l_m: f64 },
+    Gaussian {
+        delta_t_us: Option<f64>,
+        delta_l_m: Option<f64>,
+    },
     /// Tabulated from a VENUS/FTS resolution file.
     Tabulated {
         path: PathBuf,
@@ -276,8 +282,8 @@ impl PartialEq for ResolutionMode {
 impl Default for ResolutionMode {
     fn default() -> Self {
         Self::Gaussian {
-            delta_t_us: 0.0,
-            delta_l_m: 0.0,
+            delta_t_us: None,
+            delta_l_m: None,
         }
     }
 }
@@ -327,31 +333,4 @@ impl FittingProgress {
     pub(crate) fn fraction(&self) -> f32 {
         self.done() as f32 / self.total.max(1) as f32
     }
-}
-
-/// Cached residuals data for the Studio dock, avoiding per-frame model rebuild.
-#[derive(Clone, Debug)]
-pub(crate) struct CachedResiduals {
-    /// Generation counter of the `pixel_fit_result` that produced this cache.
-    pub(crate) fit_gen: u64,
-    /// Selected pixel at cache time.
-    pub(crate) pixel: (usize, usize),
-    /// Resolution enabled flag at cache time.
-    pub(crate) resolution_enabled: bool,
-    /// Resolution mode at cache time (compared via PartialEq).
-    pub(crate) resolution_mode: ResolutionMode,
-    /// Flight path at cache time (affects Gaussian resolution).
-    pub(crate) flight_path_m: f64,
-    /// Effective temperature used for the forward model overlay.
-    pub(crate) temperature_k: f64,
-    /// Reduced chi-squared (stored so display doesn't need to re-extract).
-    pub(crate) chi2_r: f64,
-    /// Residual points: (energy_ev, residual_value).
-    pub(crate) residuals: Vec<(f64, f64)>,
-    /// RMS of residuals.
-    pub(crate) rms: f64,
-    /// Maximum absolute residual.
-    pub(crate) max_abs: f64,
-    /// Number of finite residual points.
-    pub(crate) n_points: usize,
 }

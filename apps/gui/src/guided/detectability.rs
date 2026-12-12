@@ -2,10 +2,10 @@
 //! verdict badges, hero stats, and delta-T spectrum plot.
 
 use super::tool_groups;
-use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
+use crate::state::{AppState, EndfStatus, FetchTarget, PeriodicTableTarget};
 use crate::widgets::design;
-use egui_plot::{HLine, Line, Plot, PlotPoints};
-use nereids_io::endf::EndfLibrary;
+use egui_plot::{HLine, Line, PlotPoints};
+
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -15,11 +15,10 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
         design::content_header(ui, "Detectability", "Trace element sensitivity analysis");
     });
     ui.horizontal(|ui| {
-        design::teleport_pill(ui, "← Configure", GuidedStep::Configure, state);
         if ui
             .add_enabled(
                 !state.is_fetching_endf && !state.is_fetching_detect_endf,
-                egui::Button::new("Copy matrix from Config"),
+                egui::Button::new("Copy matrix from Set up"),
             )
             .clicked()
         {
@@ -30,7 +29,7 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.add_space(8.0);
 
     let isotope_locked = state.is_fetching_detect_endf;
-    detect_library_selector(ui, state, isotope_locked);
+    ui.label(design::library_name(state.endf_library));
 
     ui.add_space(8.0);
 
@@ -40,52 +39,18 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     detect_trace_card(ui, state, isotope_locked);
     ui.add_space(8.0);
 
-    detect_resolution_card(ui, state);
-    ui.add_space(8.0);
+    if state.expert {
+        detect_resolution_card(ui, state);
+        ui.add_space(8.0);
 
-    detect_advanced_config(ui, state);
+        detect_advanced_config(ui, state);
+    }
     ui.add_space(8.0);
 
     detect_action_buttons(ui, state);
     ui.add_space(12.0);
 
     detect_results_panel(ui, state);
-}
-
-/// ENDF library selector, shared by matrix and trace isotopes.
-pub(crate) fn detect_library_selector(ui: &mut egui::Ui, state: &mut AppState, locked: bool) {
-    let prev_lib = state.detect_endf_library;
-    ui.add_enabled_ui(!locked, |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Library:");
-            egui::ComboBox::from_id_salt("detect_endf_lib")
-                .selected_text(design::library_name(state.detect_endf_library))
-                .show_ui(ui, |ui| {
-                    for (val, label) in [
-                        (EndfLibrary::EndfB8_0, "ENDF/B-VIII.0"),
-                        (EndfLibrary::EndfB8_1, "ENDF/B-VIII.1"),
-                        (EndfLibrary::Jeff3_3, "JEFF-3.3"),
-                        (EndfLibrary::Jendl5, "JENDL-5"),
-                        (EndfLibrary::Tendl2023, "TENDL-2023"),
-                        (EndfLibrary::Cendl3_2, "CENDL-3.2"),
-                    ] {
-                        ui.selectable_value(&mut state.detect_endf_library, val, label);
-                    }
-                });
-        });
-    });
-    if state.detect_endf_library != prev_lib {
-        tool_groups::clear(&mut state.detect_groups);
-        for m in &mut state.detect_matrix_entries {
-            m.resonance_data = None;
-            m.endf_status = EndfStatus::Pending;
-        }
-        for t in &mut state.detect_trace_entries {
-            t.resonance_data = None;
-            t.endf_status = EndfStatus::Pending;
-        }
-        state.detect_results.clear();
-    }
 }
 
 /// Card: matrix isotopes list with add/remove, density, ENDF badges.
@@ -101,20 +66,14 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
                 ui.add_enabled_ui(!locked, |ui| {
-                    let z_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut matrix.z)
-                                .prefix("Z=")
-                                .range(1..=118),
-                        )
-                        .changed();
-                    let a_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut matrix.a)
-                                .prefix("A=")
-                                .range(1..=300),
-                        )
-                        .changed();
+                    let z_changed = design::field(ui, "Z", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut matrix.z).range(1..=118))
+                    })
+                    .changed();
+                    let a_changed = design::field(ui, "A", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut matrix.a).range(1..=300))
+                    })
+                    .changed();
                     if z_changed && matrix.z > matrix.a {
                         matrix.a = matrix.z;
                     }
@@ -134,14 +93,10 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                 });
                 ui.label(&matrix.symbol);
                 ui.add_enabled_ui(!locked, |ui| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut matrix.initial_density)
-                                .speed(0.0001)
-                                .range(1e-6..=1.0)
-                                .max_decimals(6),
-                        )
-                        .changed()
+                    if design::field(ui, "Density", "atoms/barn", "", |ui| {
+                        ui.add(design::density_input(&mut matrix.initial_density).range(1e-6..=1.))
+                    })
+                    .changed()
                     {
                         state.detect_results.clear();
                     }
@@ -201,20 +156,14 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
                 ui.add_enabled_ui(!locked, |ui| {
-                    let z_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut entry.z)
-                                .prefix("Z=")
-                                .range(1..=118),
-                        )
-                        .changed();
-                    let a_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut entry.a)
-                                .prefix("A=")
-                                .range(1..=300),
-                        )
-                        .changed();
+                    let z_changed = design::field(ui, "Z", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut entry.z).range(1..=118))
+                    })
+                    .changed();
+                    let a_changed = design::field(ui, "A", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut entry.a).range(1..=300))
+                    })
+                    .changed();
                     if z_changed && entry.z > entry.a {
                         entry.a = entry.z;
                     }
@@ -234,14 +183,14 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                 });
                 ui.label(&entry.symbol);
                 ui.add_enabled_ui(!locked, |ui| {
-                    if ui
-                        .add(
+                    if design::field(ui, "Concentration", "ppm", "", |ui| {
+                        ui.add(
                             egui::DragValue::new(&mut entry.concentration_ppm)
-                                .prefix("ppm=")
-                                .speed(10.0)
+                                .speed(10.)
                                 .range(0.1..=1e6),
                         )
-                        .changed()
+                    })
+                    .changed()
                     {
                         state.detect_results.clear();
                     }
@@ -305,55 +254,48 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
     egui::CollapsingHeader::new("Advanced")
         .default_open(false)
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("SNR threshold:");
+            design::field(ui, "SNR threshold", "", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_snr_threshold)
                         .speed(0.1)
                         .range(0.1..=10.0),
-                );
+                )
             });
-            ui.horizontal(|ui| {
-                ui.label("I\u{2080} (counts/bin):").on_hover_text(
-                    "Expected counts per energy bin. Higher means better Poisson \
-                     statistics and a lower detection threshold (SNR \u{221d} \u{221a}I\u{2080}).",
-                );
+            design::field(ui, "Incident counts", "counts/bin", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_i0)
                         .speed(100.0)
                         .range(1.0..=1e8),
-                );
-            });
-            ui.horizontal(|ui| {
-                ui.label("E_min (eV):");
+                )
+            })
+            .on_hover_text("More counts per bin lower the detection threshold.");
+            design::field(ui, "Minimum energy", "eV", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_energy_min)
                         .speed(0.1)
                         .range(0.001..=1e4),
-                );
-                ui.label("E_max:");
+                )
+            });
+            design::field(ui, "Maximum energy", "eV", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_energy_max)
                         .speed(1.0)
                         .range(0.01..=1e6),
-                );
+                )
             });
-            ui.horizontal(|ui| {
-                let label = ui.label("Energy points:");
+            design::field(ui, "Energy points", "", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_n_energy_points)
                         .speed(10.0)
                         .range(100..=50000),
                 )
-                .labelled_by(label.id);
             });
-            ui.horizontal(|ui| {
-                ui.label("Temperature (K):");
+            design::field(ui, "Temperature", "K", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_temperature_k)
                         .range(1.0..=5000.0)
                         .speed(1.0),
-                );
+                )
             });
         });
 
@@ -539,11 +481,16 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
                     .weak(),
             );
             let plot_height = ui.available_height().clamp(200.0, 300.0);
-            Plot::new("detect_delta_t_plot")
+            ui.horizontal_wrapped(|ui| {
+                design::key(ui, egui::Color32::from_gray(180), "Threshold");
+                for (name, _) in &state.detect_results {
+                    design::key(ui, design::isotope_dot_color(name), name);
+                }
+            });
+            design::plot(ui, "detect_delta_t_plot")
                 .height(plot_height)
                 .x_axis_label("Energy (eV)")
                 .y_axis_label("|\u{0394}T|")
-                .legend(egui_plot::Legend::default())
                 .show(ui, |plot_ui| {
                     let threshold = state.detect_results[0].1.threshold;
                     plot_ui.hline(
@@ -668,14 +615,14 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
         if entry.endf_status == EndfStatus::Pending {
             match Isotope::new(entry.z, entry.a) {
                 Ok(isotope) => {
-                    if retrieval::mat_number(&isotope, state.detect_endf_library).is_some() {
+                    if retrieval::mat_number(&isotope, state.endf_library).is_some() {
                         work.push(design::EndfWorkItem {
                             z: entry.z,
                             a: entry.a,
                             target: FetchTarget::DetectMatrix,
                             isotope,
                             symbol: entry.symbol.clone(),
-                            library: state.detect_endf_library,
+                            library: state.endf_library,
                         });
                     } else {
                         state.status_message = format!(
@@ -700,14 +647,14 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
         if entry.endf_status == EndfStatus::Pending {
             match Isotope::new(entry.z, entry.a) {
                 Ok(isotope) => {
-                    if retrieval::mat_number(&isotope, state.detect_endf_library).is_some() {
+                    if retrieval::mat_number(&isotope, state.endf_library).is_some() {
                         work.push(design::EndfWorkItem {
                             z: entry.z,
                             a: entry.a,
                             target: FetchTarget::DetectTrace,
                             isotope,
                             symbol: entry.symbol.clone(),
-                            library: state.detect_endf_library,
+                            library: state.endf_library,
                         });
                     } else {
                         state.status_message = format!(
@@ -733,7 +680,7 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
 
     tool_groups::enqueue(
         &mut state.detect_groups,
-        state.detect_endf_library,
+        state.endf_library,
         FetchTarget::DetectMatrix,
         &mut work,
     );

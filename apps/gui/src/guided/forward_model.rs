@@ -1,12 +1,10 @@
 //! Forward Model tool — independent isotope sandbox with live spectrum preview.
 
 use super::tool_groups;
-use crate::state::{
-    AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget, SpectrumAxis,
-};
+use crate::state::{AppState, EndfStatus, FetchTarget, PeriodicTableTarget, SpectrumAxis};
 use crate::widgets::design;
-use egui_plot::{Line, Plot, PlotPoints};
-use nereids_io::endf::EndfLibrary;
+use egui_plot::{Line, PlotPoints};
+
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -17,19 +15,16 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
         design::content_header(ui, "Forward Model", "Simulated transmission");
     });
     ui.horizontal(|ui| {
-        design::teleport_pill(ui, "← Configure", GuidedStep::Configure, state);
-        design::teleport_pill(ui, "Analyze →", GuidedStep::Analyze, state);
-        ui.separator();
         ui.add_enabled_ui(
             !state.is_fetching_fm_endf && !state.is_fetching_endf,
             |ui| {
-                if ui.button("Copy from Config").clicked() {
+                if ui.button("Copy from Set up").clicked() {
                     copy_config_to_fm(state);
                 }
             },
         );
         ui.add_enabled_ui(!state.is_fetching_endf, |ui| {
-            if ui.button("Push to Config").clicked() {
+            if ui.button("Apply to Set up").clicked() {
                 push_fm_to_config(state);
             }
         });
@@ -52,7 +47,9 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
     fm_spectrum_panel(ui, state);
     ui.add_space(12.0);
 
-    fm_resolution_card(ui, state);
+    if state.expert {
+        fm_resolution_card(ui, state);
+    }
     ui.add_space(12.0);
 
     fm_isotopes_card(ui, state);
@@ -78,54 +75,28 @@ pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
 pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
     let isotope_locked = state.is_fetching_fm_endf;
 
-    let lib_label = design::library_name(state.fm_endf_library);
+    let lib_label = design::library_name(state.endf_library);
     let header = format!(
         "Isotopes  \u{2014}  {lib_label}  T={:.0}K",
         state.fm_temperature_k
     );
     design::card_with_header(ui, &header, None, |ui| {
-        let prev_lib = state.fm_endf_library;
         ui.add_enabled_ui(!isotope_locked, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Library:");
-                egui::ComboBox::from_id_salt("fm_endf_lib")
-                    .selected_text(design::library_name(state.fm_endf_library))
-                    .show_ui(ui, |ui| {
-                        for (val, label) in [
-                            (EndfLibrary::EndfB8_0, "ENDF/B-VIII.0"),
-                            (EndfLibrary::EndfB8_1, "ENDF/B-VIII.1"),
-                            (EndfLibrary::Jeff3_3, "JEFF-3.3"),
-                            (EndfLibrary::Jendl5, "JENDL-5"),
-                            (EndfLibrary::Tendl2023, "TENDL-2023"),
-                            (EndfLibrary::Cendl3_2, "CENDL-3.2"),
-                        ] {
-                            ui.selectable_value(&mut state.fm_endf_library, val, label);
-                        }
-                    });
-                ui.label("Temp (K):");
-                if ui
-                    .add(
+                if design::field(ui, "Temperature", "K", "", |ui| {
+                    ui.add(
                         egui::DragValue::new(&mut state.fm_temperature_k)
                             .range(1.0..=5000.0)
                             .speed(1.0),
                     )
-                    .changed()
+                })
+                .changed()
                 {
                     state.fm_spectrum = None;
                     state.fm_per_isotope_spectra.clear();
                 }
             });
         });
-        if state.fm_endf_library != prev_lib {
-            tool_groups::clear(&mut state.fm_groups);
-            for e in &mut state.fm_isotope_entries {
-                e.resonance_data = None;
-                e.endf_status = EndfStatus::Pending;
-            }
-            state.fm_spectrum = None;
-            state.fm_per_isotope_spectra.clear();
-        }
-
         ui.add_space(4.0);
 
         let mut to_remove = None;
@@ -133,7 +104,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
         for (idx, entry) in state.fm_isotope_entries.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!isotope_locked, |ui| {
-                    if ui.checkbox(&mut entry.enabled, "").changed() {
+                    if ui.checkbox(&mut entry.enabled, &entry.symbol).changed() {
                         changed = true;
                     }
                 });
@@ -144,17 +115,11 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
-                ui.label(&entry.symbol);
-
                 ui.add_enabled_ui(!isotope_locked, |ui| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut entry.initial_density)
-                                .speed(0.0001)
-                                .range(0.0..=f64::INFINITY)
-                                .max_decimals(6),
-                        )
-                        .changed()
+                    if design::field(ui, "Density", "atoms/barn", "", |ui| {
+                        ui.add(design::density_input(&mut entry.initial_density))
+                    })
+                    .changed()
                     {
                         changed = true;
                     }
@@ -350,7 +315,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             nereids_analysis::FlightPathReason::MeasuredTime.missing(state.geometry)
     {
         ui.label(format!(
-            "{reason} Check Delay (μs) and Flight path in Configure."
+            "{reason} Check time origin and flight path in Set up."
         ));
         return;
     }
@@ -369,11 +334,17 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     };
 
     let plot_height = ui.available_height().clamp(300.0, 350.0);
-    Plot::new("fm_spectrum_plot")
+    let combined_color = crate::theme::ThemeColors::from_ctx(ui.ctx()).accent;
+    ui.horizontal_wrapped(|ui| {
+        design::key(ui, combined_color, "Combined");
+        for (symbol, _) in &state.fm_per_isotope_spectra {
+            design::key(ui, design::isotope_dot_color(symbol), symbol);
+        }
+    });
+    design::plot(ui, "fm_spectrum_plot")
         .height(plot_height)
         .x_axis_label(x_label)
         .y_axis_label("Transmission")
-        .legend(egui_plot::Legend::default())
         .show(ui, |plot_ui| {
             if let Some(ref combined) = state.fm_spectrum {
                 let n_plot = x_values.len().min(combined.len());
@@ -381,7 +352,11 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .filter(|&i| x_values[i].is_finite())
                     .map(|i| [x_values[i], combined[i]])
                     .collect();
-                plot_ui.line(Line::new("Combined T(E)", points).width(2.0_f32));
+                plot_ui.line(
+                    Line::new("Combined", points)
+                        .color(combined_color)
+                        .width(2.0_f32),
+                );
             }
 
             for (symbol, spectrum) in state.fm_per_isotope_spectra.iter() {
@@ -408,7 +383,7 @@ pub(crate) fn copy_config_to_fm(state: &mut AppState) {
         .map(|e| e.clone_with_normalized_status())
         .collect();
     state.fm_groups = tool_groups::copy(&state.isotope_groups);
-    state.fm_endf_library = state.endf_library;
+
     state.fm_temperature_k = state.temperature_k;
     state.fm_resolution_enabled = state.resolution_enabled;
     state.fm_resolution_mode = state.resolution_mode.clone();
@@ -424,13 +399,15 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
         .map(|e| e.clone_with_normalized_status())
         .collect();
     state.isotope_groups = tool_groups::copy(&state.fm_groups);
-    state.endf_library = state.fm_endf_library;
+
     state.temperature_k = state.fm_temperature_k;
     state.resolution_enabled = state.fm_resolution_enabled;
     state.resolution_mode = state.fm_resolution_mode.clone();
-    state.spatial_result = None;
-    state.pixel_fit_result = None;
-    state.mark_dirty(GuidedStep::Analyze);
+    state.clear_analyze_downstream();
+    if state.tool_origin == crate::state::GuidedStep::Results {
+        state.tool_origin = crate::state::GuidedStep::Configure;
+    }
+    state.mark_dirty(crate::state::GuidedStep::Analyze);
 }
 
 pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
@@ -449,7 +426,7 @@ pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
                     continue;
                 }
             };
-            if retrieval::mat_number(&isotope, state.fm_endf_library).is_none() {
+            if retrieval::mat_number(&isotope, state.endf_library).is_none() {
                 state.status_message = format!(
                     "No MAT number for {} — isotope not in database",
                     entry.symbol
@@ -463,7 +440,7 @@ pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
                 target: FetchTarget::ForwardModel,
                 isotope,
                 symbol: entry.symbol.clone(),
-                library: state.fm_endf_library,
+                library: state.endf_library,
             });
         }
     }
@@ -473,7 +450,7 @@ pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
 
     tool_groups::enqueue(
         &mut state.fm_groups,
-        state.fm_endf_library,
+        state.endf_library,
         FetchTarget::ForwardModel,
         &mut work,
     );

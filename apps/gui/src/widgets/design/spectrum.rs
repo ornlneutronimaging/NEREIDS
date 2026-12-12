@@ -150,11 +150,14 @@ pub(crate) fn build_resolution_function(
     }
     match mode {
         ResolutionMode::Gaussian {
-            delta_t_us,
-            delta_l_m,
-        } => nereids_analysis::calibration::gaussian(flight_path_m, *delta_t_us, *delta_l_m)
+            delta_t_us: Some(t),
+            delta_l_m: Some(l),
+        } => nereids_analysis::calibration::gaussian(flight_path_m, *t, *l)
             .map(Some)
             .map_err(|e| e.to_string()),
+        ResolutionMode::Gaussian { .. } => {
+            Err("Enter both timing and path widths in Set up.".into())
+        }
         ResolutionMode::Tabulated {
             data: Some(tab), ..
         } => nereids_analysis::calibration::tabulated(Arc::clone(tab), flight_path_m)

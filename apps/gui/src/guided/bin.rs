@@ -1,9 +1,3 @@
-//! Bin step: configure and run event histogramming.
-//!
-//! This step appears only in event-based pipelines (after Load, before
-//! Normalize). The user sets bin parameters and triggers histogramming
-//! of the raw HDF5 event data loaded in the previous step.
-
 use std::sync::Arc;
 
 use crate::state::{AppState, ProvenanceEventKind};
@@ -12,52 +6,39 @@ use crate::widgets::design;
 
 /// Render the Bin step.
 pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
-    design::content_header(
-        ui,
-        "Bin Events",
-        "Configure histogram parameters for raw event data",
-    );
-
     let has_events =
         state.hdf5_path.is_some() && state.nexus_metadata.as_ref().is_some_and(|m| m.has_events);
 
-    if !has_events {
+    if !has_events && state.sample_data.is_some() {
+        ui.label("Binned event data loaded. Choose the event file to change binning.");
+    } else if !has_events {
         design::card(ui, |ui| {
             let tc = ThemeColors::from_ctx(ui.ctx());
-            ui.label(
-                egui::RichText::new(
-                    "No event data loaded. Go back to Load and select an HDF5 event file.",
-                )
-                .color(tc.fg2),
-            );
+            ui.label(egui::RichText::new("Choose a file containing event data.").color(tc.fg2));
         });
     } else {
-        design::card_with_header(ui, "Binning Parameters", None, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("TOF bins:");
-                ui.add(egui::DragValue::new(&mut state.event_n_bins).range(1..=10000));
+        design::card_with_header(ui, "Event binning", None, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                design::field(ui, "Bins", "", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut state.event_n_bins).range(1..=10000))
+                });
+                design::field(ui, "Start", "µs", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut state.event_tof_min_us).speed(10.))
+                });
+                design::field(ui, "End", "µs", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut state.event_tof_max_us).speed(10.))
+                });
+                design::field(ui, "Height", "px", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut state.event_height).range(1..=4096))
+                });
+                design::field(ui, "Width", "px", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut state.event_width).range(1..=4096))
+                });
             });
-            ui.horizontal(|ui| {
-                ui.label("TOF min (\u{00B5}s):");
-                ui.add(egui::DragValue::new(&mut state.event_tof_min_us).speed(10.0));
-            });
-            ui.horizontal(|ui| {
-                ui.label("TOF max (\u{00B5}s):");
-                ui.add(egui::DragValue::new(&mut state.event_tof_max_us).speed(10.0));
-            });
-            ui.horizontal(|ui| {
-                ui.label("Height (px):");
-                ui.add(egui::DragValue::new(&mut state.event_height).range(1..=4096));
-            });
-            ui.horizontal(|ui| {
-                ui.label("Width (px):");
-                ui.add(egui::DragValue::new(&mut state.event_width).range(1..=4096));
-            });
-
             ui.add_space(4.0);
             let valid_range = state.event_tof_min_us < state.event_tof_max_us;
             ui.add_enabled_ui(valid_range, |ui| {
-                if design::btn_primary(ui, "Histogram Events").clicked() {
+                if ui.button("Bin events").clicked() {
                     histogram_events(state);
                 }
                 if !valid_range {
@@ -69,26 +50,6 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             });
         });
-
-        if let Some(ref data) = state.sample_data {
-            let shape = data.shape();
-            let bins = format!("{}", shape[0]);
-            let px = format!("{}×{}", shape[1], shape[2]);
-            design::stat_row(ui, &[(&bins, "bins"), (&px, "pixels")]);
-        }
-    }
-
-    let can_continue = state.sample_data.is_some();
-    match design::nav_buttons(
-        ui,
-        Some("\u{2190} Back"),
-        "Continue \u{2192}",
-        can_continue,
-        "Histogram events first",
-    ) {
-        design::NavAction::Back => state.nav_prev(),
-        design::NavAction::Continue => state.nav_next(),
-        design::NavAction::None => {}
     }
 }
 
@@ -99,18 +60,12 @@ fn histogram_events(state: &mut AppState) {
         None => return,
     };
 
-    state.invalidate_results();
-
-    let params = nereids_io::nexus::EventBinningParams {
-        n_bins: state.event_n_bins,
-        tof_min_us: state.event_tof_min_us,
-        tof_max_us: state.event_tof_max_us,
-        height: state.event_height,
-        width: state.event_width,
-    };
-
+    let params = state.draft_binning();
     match nereids_io::nexus::load_nexus_events(&path, &params) {
         Ok(data) => {
+            state.invalidate_results();
+            state.open_beam_data = None;
+            state.open_beam_tof_axis = None;
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
             if let Some(nereids_io::nexus::EventRetentionStats {
@@ -143,15 +98,18 @@ fn histogram_events(state: &mut AppState) {
             state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
             state.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
 
-            if let Some(fp) = data.flight_path_m
-                && fp.is_finite()
-                && fp > 0.0
-            {
-                state.geometry.flight_path_m = Some(fp);
-            }
+            if state.calibration.is_none() && state.project_file_path.is_none() {
+                if let Some(fp) = data.flight_path_m
+                    && fp.is_finite()
+                    && fp > 0.0
+                {
+                    state.geometry.flight_path_m = Some(fp);
+                }
 
-            state.geometry.time_zero_us =
-                nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+                state.geometry.time_zero_us =
+                    nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+                state.file_geometry = state.geometry;
+            }
 
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
@@ -166,6 +124,7 @@ fn histogram_events(state: &mut AppState) {
             );
             state.sample_data = Some(Arc::new(data.counts));
             super::load::pair_open_beam(state, Some(&params));
+            state.applied_event_params = Some(params);
         }
         Err(e) => {
             state.status_message = format!("Event histogramming failed: {e}");

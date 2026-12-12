@@ -43,6 +43,7 @@ pub(crate) struct SpectrumDisplay {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MapDisplay {
+    pub(crate) rois: Vec<crate::state::RoiSelection>,
     pub(crate) report: Option<std::sync::Arc<nereids_analysis::MapReport>>,
     pub(crate) grid: Array2<Option<GridDiagnostics>>,
     pub(crate) density_maps: Vec<Array2<f64>>,
@@ -159,6 +160,7 @@ impl MapDisplay {
     pub(crate) fn from_report(
         map: std::sync::Arc<nereids_analysis::MapReport>,
     ) -> (Self, Option<crate::counts::PixelFits>) {
+        use nereids_analysis::pixel_status as code;
         let shape = map.status.dim();
         let labels = map
             .provenance
@@ -174,9 +176,9 @@ impl MapDisplay {
             .then(|| map.clone());
         let view = Self {
             chi_squared_map: map.reduced_statistics(),
-            converged_map: map.status.mapv(|s| s == 1),
+            converged_map: map.status.mapv(|s| s == nereids_analysis::FITTED),
             grid: Array2::from_shape_fn(shape, |p| {
-                (map.status[p] == 1).then(|| GridDiagnostics {
+                (map.status[p] == nereids_analysis::FITTED).then(|| GridDiagnostics {
                     bin_averaged: map.provenance.axis.kind
                         == nereids_io::spectrum::SpectrumValueKind::BinEdges,
                     level: usize::from(map.refinement_level[p]),
@@ -188,7 +190,15 @@ impl MapDisplay {
             n_failed: map
                 .status
                 .iter()
-                .filter(|&&code| (2..=7).contains(&code))
+                .filter(|&&s| {
+                    !matches!(
+                        s,
+                        nereids_analysis::FITTED
+                            | code::MASKED
+                            | nereids_analysis::UNVISITED
+                            | code::CANCELLED
+                    )
+                })
                 .count(),
             isotope_labels: labels,
             report: Some(map.clone()),

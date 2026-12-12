@@ -66,7 +66,7 @@ fn dispatch_tiff_sample_sets_path_and_invalidates() {
     };
     state
         .file_dialogs
-        .inject(DialogIntent::TiffSample, PathBuf::from("/data/sample.tif"));
+        .inject(DialogIntent::OpenData, PathBuf::from("/data/sample.tif"));
     dispatch_results(&mut state);
     assert_eq!(state.sample_path, Some(PathBuf::from("/data/sample.tif")));
     assert!(!state.load_error);
@@ -139,6 +139,7 @@ fn dispatch_resolution_file_bad_file_sets_error() {
 fn spatial_result_with(labels: &[&str], with_temperature: bool) -> crate::fit_display::MapDisplay {
     let map = || ndarray::Array2::from_shape_fn((2, 2), |(y, x)| (y * 2 + x) as f64);
     crate::fit_display::MapDisplay {
+        rois: Vec::new(),
         report: None,
         density_maps: labels.iter().map(|_| map()).collect(),
         uncertainty_maps: labels.iter().map(|_| map()).collect(),
@@ -222,7 +223,7 @@ fn dispatch_save_tile_png_saves_matching_density_tile() {
 }
 
 #[test]
-fn dispatch_save_tile_png_maps_tiles_like_studio() {
+fn dispatch_save_tile_png_temperature_and_invalid_index() {
     let mut state = AppState {
         spatial_result: Some(spatial_result_with(&["Fe56"], true)),
         ..Default::default()
@@ -384,7 +385,7 @@ fn second_request_while_native_pending_does_not_supersede() {
     dialogs.linux.tier = Some(LinuxTier::Native);
     dialogs.linux.active_native = Some(native_request(DialogIntent::OpenProject));
     dialogs.pending = Some((DialogIntent::ExportDirectory, PathBuf::from("/tmp/x")));
-    dialogs.pick_file(DialogIntent::TiffSample, DialogOptions::default());
+    dialogs.pick_file(DialogIntent::OpenData, DialogOptions::default());
     let req = dialogs
         .linux
         .active_native

@@ -8,18 +8,18 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
         )
         .changed()
     {
-        state.clear_analyze_downstream();
+        state.settings_changed();
     }
     ui.horizontal(|ui| {
-        ui.label("Sample / open-beam exposure");
         let mut ratio = state.counts_charge_ratio();
-        if ui
-            .add(
+        if crate::widgets::design::field(ui, "Exposure ratio", "", "Sample / open beam", |ui| {
+            ui.add(
                 egui::DragValue::new(&mut ratio)
                     .speed(0.01)
                     .range(f64::MIN_POSITIVE..=f64::MAX),
             )
-            .changed()
+        })
+        .changed()
         {
             state.set_counts_charge_ratio_override(Some(ratio));
         }

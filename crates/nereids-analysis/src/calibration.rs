@@ -220,8 +220,9 @@ pub fn select_instrument(
     selected: impl FnOnce() -> Result<Option<Resolution>, AnalysisError>,
 ) -> Result<(), AnalysisError> {
     if calibration.is_none() && settings.instrument.is_none() {
+        let pulse = selected()?.as_ref().map(save_resolution);
         use crate::{Param::Fixed, TransmissionInstrument};
-        settings.instrument = selected()?.as_ref().map(|r| match save_resolution(r) {
+        settings.instrument = pulse.map(|r| match r {
             SavedResolution::Gaussian { widths } => {
                 TransmissionInstrument::Gaussian(widths.map(Fixed))
             }

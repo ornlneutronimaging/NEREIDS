@@ -34,18 +34,30 @@ pub struct MapReport {
     pub unweighted: bool,
 }
 
+pub mod pixel_status {
+    pub const MASKED: u8 = 0;
+    pub const FITTED: u8 = 1;
+    pub const INPUT: u8 = 2;
+    pub const GEOMETRY: u8 = 3;
+    pub const MODEL: u8 = 4;
+    pub const IO: u8 = 5;
+    pub const CONVERGENCE: u8 = 6;
+    pub const CANCELLED: u8 = 7;
+    pub const UNVISITED: u8 = 8;
+}
+
 impl MapReport {
     pub fn pixel(&self, row: usize, column: usize) -> Option<Result<Vec<Estimate>, PixelFailure>> {
         let p = (row, column);
         let status = *self.status.get(p)?;
         let failure = match status {
-            0 | 8 => return None,
-            1 => None,
-            2 => Some(PixelFailure::Input),
-            3 => Some(PixelFailure::Geometry),
-            4 => Some(PixelFailure::Model),
-            5 => Some(PixelFailure::Io),
-            6 => Some(PixelFailure::Convergence),
+            pixel_status::MASKED | pixel_status::UNVISITED => return None,
+            pixel_status::FITTED => None,
+            pixel_status::INPUT => Some(PixelFailure::Input),
+            pixel_status::GEOMETRY => Some(PixelFailure::Geometry),
+            pixel_status::MODEL => Some(PixelFailure::Model),
+            pixel_status::IO => Some(PixelFailure::Io),
+            pixel_status::CONVERGENCE => Some(PixelFailure::Convergence),
             _ => Some(PixelFailure::Cancelled),
         };
         if let Some(error) = failure {

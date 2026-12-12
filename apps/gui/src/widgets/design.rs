@@ -1,10 +1,4 @@
-//! Design system widgets: cards, underline tabs, badges, buttons, drop zones.
-//!
-//! Widget colors use the active theme and shared semantic palette.
-
-use crate::state::{
-    AppState, EndfFetchResult, EndfStatus, FetchTarget, GuidedStep, ResolutionMode, SpectrumAxis,
-};
+use crate::state::{EndfFetchResult, EndfStatus, FetchTarget, ResolutionMode, SpectrumAxis};
 use crate::theme::{ThemeColors, semantic};
 use egui::{Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Shadow, Stroke, Ui};
 use egui_plot::{Line, PlotPoints, VLine};
@@ -17,6 +11,135 @@ use std::sync::{Arc, mpsc};
 
 /// Premultiplied color for resonance energy markers.
 pub(crate) const RESONANCE_DIP_COLOR: Color32 = Color32::from_rgba_premultiplied(35, 15, 15, 50);
+
+pub(crate) fn field(
+    ui: &mut Ui,
+    label: &str,
+    unit: &str,
+    hint: &str,
+    control: impl FnOnce(&mut Ui) -> Response,
+) -> Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = 25.;
+        ui.set_min_height(25.);
+        let width = match label {
+            "Fit target" | "Fit path" => 68.,
+            "Z" | "A" => 16.,
+            "Row" | "Column" | "Palette" | "Time bin" | "Map" | "Min" | "Max" | "Start" | "End"
+            | "Bins" | "Height" | "Width" => 46.,
+            "Temperature" => 86.,
+            _ if unit == "atoms/barn" => 46.,
+            _ => 130.,
+        };
+        let l = ui
+            .allocate_ui_with_layout(
+                egui::vec2(width, ui.spacing().interact_size.y),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(width);
+                    ui.add_sized(
+                        [width, 25.],
+                        egui::Label::new(label).halign(egui::Align::Min),
+                    )
+                },
+            )
+            .inner;
+        let r = control(ui).labelled_by(l.id);
+        if !unit.is_empty() {
+            ui.label(unit);
+        }
+        if !hint.is_empty() {
+            ui.weak(hint);
+        }
+        #[cfg(test)]
+        crate::walkthrough::surface::record_field(ui.ctx(), l.rect, r.rect);
+        r
+    })
+    .inner
+}
+
+pub(crate) fn optional_number(
+    ui: &mut Ui,
+    value: &mut Option<f64>,
+    speed: f64,
+    range: std::ops::RangeInclusive<f64>,
+) -> Response {
+    let empty = value.is_none();
+    let mut number = value.unwrap_or_default();
+    let positive = *range.start() > 0.;
+    let widget = egui::DragValue::from_get_set(|new| {
+        if let Some(v) = new {
+            number = v;
+            *value = (v.is_finite() && (!positive || v > 0.)).then_some(v);
+        }
+        number
+    })
+    .speed(speed)
+    .range((*range.start()).min(0.)..=*range.end())
+    .custom_formatter(move |v, decimals| {
+        if empty {
+            "Enter value".into()
+        } else {
+            egui::emath::format_with_decimals_in_range(v, decimals)
+        }
+    });
+    let r = ui.add(widget);
+    if empty
+        && !positive
+        && ui.input(|i| {
+            i.accesskit_action_requests(r.id, egui::accesskit::Action::SetValue)
+                .any(|r| matches!(r.data, Some(egui::accesskit::ActionData::NumericValue(0.))))
+        })
+    {
+        *value = Some(0.);
+    }
+    r
+}
+
+pub(crate) fn density(value: f64) -> String {
+    format!("{value:.3e}")
+}
+
+pub(crate) fn density_input(value: &mut f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .speed(0.00001)
+        .range(0.0..=f64::INFINITY)
+        .max_decimals(10)
+        .custom_formatter(|v, _| density(v))
+}
+
+pub(crate) fn plot<'a>(ui: &Ui, name: &'static str) -> egui_plot::Plot<'a> {
+    let major = |input: egui_plot::GridInput| {
+        let step = input.base_step_size;
+        let base = 10f64.powf(step.log10().floor());
+        let nice = [1., 2., 5., 10.]
+            .into_iter()
+            .map(|x| x * base)
+            .find(|s| *s > step)
+            .unwrap_or(step);
+        [nice; 3]
+    };
+    let tick = |mark: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>| {
+        let precision = (-mark.step_size.log10()).ceil() as usize;
+        if precision > 8 {
+            format!("{:.3e}", mark.value)
+        } else {
+            format!("{:.precision$}", mark.value)
+        }
+    };
+    egui_plot::Plot::new(name)
+        .x_axis_formatter(tick)
+        .y_axis_formatter(tick)
+        .x_grid_spacer(egui_plot::uniform_grid_spacer(major))
+        .y_grid_spacer(egui_plot::uniform_grid_spacer(major))
+        .grid_spacing(64.0..=100.)
+        .grid_color(ui.visuals().text_color().gamma_multiply(0.16))
+}
+
+pub(crate) fn key(ui: &mut Ui, color: Color32, label: &str) {
+    ui.colored_label(color, "━");
+    ui.label(label);
+}
 
 /// Page-level title (22px bold) + subtitle (13px fg2).
 pub(crate) fn content_header(ui: &mut Ui, title: &str, subtitle: &str) {
@@ -32,7 +155,7 @@ pub(crate) fn content_header(ui: &mut Ui, title: &str, subtitle: &str) {
 pub(crate) fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     let tc = ThemeColors::from_ctx(ui.ctx());
     let shadow_alpha = if ui.style().visuals.dark_mode { 76 } else { 20 };
-    egui::Frame::NONE
+    let card = egui::Frame::NONE
         .fill(tc.bg2)
         .stroke(Stroke::new(1.0_f32, tc.border))
         .corner_radius(CornerRadius::same(10))
@@ -43,7 +166,13 @@ pub(crate) fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
             spread: 0,
             color: Color32::from_black_alpha(shadow_alpha),
         })
-        .show(ui, add_contents);
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add_contents(ui);
+        });
+    #[cfg(test)]
+    crate::walkthrough::surface::record_card(ui.ctx(), card.response.rect);
+    let _ = card;
     ui.add_space(14.0);
 }
 
@@ -66,70 +195,6 @@ pub(crate) fn card_with_header(
         ui.add_space(8.0);
         add_contents(ui);
     });
-}
-
-pub(crate) fn card_button(response: Response, label: &str) -> Response {
-    let response = response.interact(Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
-    });
-    response
-}
-
-/// Return whether the active tab changed.
-pub(crate) fn underline_tabs(ui: &mut Ui, labels: &[&str], selected: &mut usize) -> bool {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let prev = *selected;
-
-    let mut active_rect = None;
-
-    let row = ui.horizontal(|ui| {
-        for (i, label) in labels.iter().enumerate() {
-            let active = i == *selected;
-            let color = if active { tc.accent } else { tc.fg3 };
-            let text = RichText::new(*label).size(12.0).color(color);
-            let response = ui.add(egui::Label::new(text).sense(Sense::click()));
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::SelectableLabel,
-                    response.enabled(),
-                    active,
-                    label,
-                )
-            });
-            if active {
-                active_rect = Some(response.rect);
-            }
-            if response.clicked() {
-                *selected = i;
-            }
-        }
-    });
-
-    let row_rect = row.response.rect;
-    let baseline = row_rect.bottom() + 2.0;
-    let painter = ui.painter();
-
-    painter.line_segment(
-        [
-            egui::pos2(row_rect.left(), baseline),
-            egui::pos2(row_rect.right(), baseline),
-        ],
-        Stroke::new(1.0_f32, tc.border),
-    );
-
-    if let Some(rect) = active_rect {
-        painter.line_segment(
-            [
-                egui::pos2(rect.left(), baseline),
-                egui::pos2(rect.right(), baseline),
-            ],
-            Stroke::new(2.0_f32, tc.accent),
-        );
-    }
-
-    ui.add_space(10.0);
-    *selected != prev
 }
 
 /// Badge color variant.
@@ -163,87 +228,14 @@ pub(crate) fn btn_primary(ui: &mut Ui, text: &str) -> Response {
     ui.add(
         egui::Button::new(
             RichText::new(text)
-                .size(11.0)
+                .size(14.0)
                 .strong()
                 .color(Color32::WHITE),
         )
+        .min_size(egui::vec2(128., 32.))
         .fill(tc.accent)
         .corner_radius(CornerRadius::same(6)),
     )
-}
-
-/// Draw a toolbar button with the supplied active state.
-pub(crate) fn btn_icon(ui: &mut Ui, label: &str, active: bool) -> Response {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let (fill, text_color, stroke) = if active {
-        (tc.accent, Color32::WHITE, Stroke::NONE)
-    } else {
-        (tc.bg2, tc.fg2, Stroke::new(1.0_f32, tc.border))
-    };
-    ui.add(
-        egui::Button::new(RichText::new(label).size(11.0).strong().color(text_color))
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(CornerRadius::same(5)),
-    )
-}
-
-/// Return the response for a loaded or empty file drop zone.
-pub(crate) fn drop_zone(ui: &mut Ui, loaded: bool, label: &str, hint: &str) -> Response {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let height = 72.0;
-    let width = ui.available_width();
-
-    let (response, painter) = ui.allocate_painter(egui::Vec2::new(width, height), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
-    });
-    let rect = response.rect;
-
-    let (border_color, border_width, fill) = if loaded {
-        (
-            semantic::GREEN,
-            2.0,
-            Color32::from_rgba_unmultiplied(
-                semantic::GREEN.r(),
-                semantic::GREEN.g(),
-                semantic::GREEN.b(),
-                13,
-            ),
-        )
-    } else {
-        (tc.fg3, 1.5_f32, Color32::TRANSPARENT)
-    };
-
-    painter.rect_filled(rect, CornerRadius::same(10), fill);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(10),
-        Stroke::new(border_width, border_color),
-        egui::StrokeKind::Inside,
-    );
-
-    let label_color = if loaded { semantic::GREEN } else { tc.fg2 };
-    let label_y = rect.center().y - 6.0;
-    painter.text(
-        egui::pos2(rect.center().x, label_y),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(13.0),
-        label_color,
-    );
-
-    if !hint.is_empty() {
-        painter.text(
-            egui::pos2(rect.center().x, label_y + 16.0),
-            egui::Align2::CENTER_CENTER,
-            hint,
-            egui::FontId::proportional(10.0),
-            tc.fg3,
-        );
-    }
-
-    response
 }
 
 /// Compact progress bar (80×3px) + text label for toolbar display.
@@ -298,157 +290,50 @@ pub(crate) enum ChipAction {
     ToggleEnabled,
 }
 
-/// Compact isotope chip: colored dot + symbol + density + ENDF badge + remove button.
-///
-/// Pill shape with bg3 fill (enabled) or bg2 fill (disabled).
 pub(crate) fn isotope_chip(
     ui: &mut Ui,
     symbol: &str,
-    density: f64,
-    endf_status: EndfStatus,
+    value: f64,
+    status: EndfStatus,
     enabled: bool,
     id: egui::Id,
 ) -> ChipAction {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let mut action = ChipAction::None;
-
-    let fill = if enabled { tc.bg3 } else { tc.bg2 };
-    egui::Frame::NONE
-        .fill(fill)
-        .stroke(Stroke::new(1.0_f32, tc.border))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-
-                let dot_color = isotope_dot_color(symbol);
-                let (dot_rect, _) = ui.allocate_exact_size(egui::Vec2::splat(8.0), Sense::hover());
-                ui.painter()
-                    .circle_filled(dot_rect.center(), 4.0, dot_color);
-
-                let sym_resp = ui.add(
-                    egui::Label::new(RichText::new(symbol).size(11.0).strong())
-                        .sense(Sense::click()),
-                );
-                sym_resp.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::Checkbox,
-                        sym_resp.enabled(),
-                        enabled,
-                        symbol,
-                    )
-                });
-                if sym_resp.clicked() {
-                    action = ChipAction::ToggleEnabled;
-                }
-
-                ui.label(
-                    RichText::new(format!("{:.4}", density))
-                        .size(10.0)
-                        .color(tc.fg2),
-                );
-
-                match endf_status {
-                    EndfStatus::Pending => badge(ui, "ENDF", BadgeVariant::Orange),
-                    EndfStatus::Fetching => {
-                        ui.spinner();
-                    }
-                    EndfStatus::Loaded => badge(ui, "ENDF", BadgeVariant::Green),
-                    EndfStatus::Failed => badge(ui, "FAIL", BadgeVariant::Red),
-                }
-
-                let x_resp = ui.add(
-                    egui::Button::new(RichText::new("✕").size(9.0).color(tc.fg3)).frame(false),
-                );
-                if x_resp.clicked() {
-                    action = ChipAction::Remove;
-                }
-            });
-        });
-
-    let _ = id;
-    action
+    group_chip(ui, symbol, 1, value, status, enabled, id)
 }
 
-/// Compact group chip: colored dot + group name + member count badge + density + ENDF badge + X.
-///
-/// Same visual pattern as `isotope_chip` but with a member count label
-/// ("3 iso") to distinguish groups from individual isotopes.
 pub(crate) fn group_chip(
     ui: &mut Ui,
     name: &str,
-    n_members: usize,
-    density: f64,
-    endf_status: EndfStatus,
+    n: usize,
+    value: f64,
+    status: EndfStatus,
     enabled: bool,
     id: egui::Id,
 ) -> ChipAction {
-    let tc = ThemeColors::from_ctx(ui.ctx());
     let mut action = ChipAction::None;
-
-    let fill = if enabled { tc.bg3 } else { tc.bg2 };
-    egui::Frame::NONE
-        .fill(fill)
-        .stroke(Stroke::new(1.0_f32, tc.border))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-
-                let dot_color = isotope_dot_color(name);
-                let (dot_rect, _) = ui.allocate_exact_size(egui::Vec2::splat(8.0), Sense::hover());
-                ui.painter()
-                    .circle_filled(dot_rect.center(), 4.0, dot_color);
-
-                let sym_resp = ui.add(
-                    egui::Label::new(RichText::new(name).size(11.0).strong()).sense(Sense::click()),
-                );
-                sym_resp.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::Checkbox,
-                        sym_resp.enabled(),
-                        enabled,
-                        name,
-                    )
-                });
-                if sym_resp.clicked() {
-                    action = ChipAction::ToggleEnabled;
-                }
-
-                ui.label(
-                    RichText::new(format!("{n_members} iso"))
-                        .size(9.0)
-                        .color(tc.fg3),
-                );
-
-                ui.label(
-                    RichText::new(format!("{density:.4}"))
-                        .size(10.0)
-                        .color(tc.fg2),
-                );
-
-                match endf_status {
-                    EndfStatus::Pending => badge(ui, "ENDF", BadgeVariant::Orange),
-                    EndfStatus::Fetching => {
-                        ui.spinner();
-                    }
-                    EndfStatus::Loaded => badge(ui, "ENDF", BadgeVariant::Green),
-                    EndfStatus::Failed => badge(ui, "FAIL", BadgeVariant::Red),
-                }
-
-                let x_resp = ui.add(
-                    egui::Button::new(RichText::new("\u{2715}").size(9.0).color(tc.fg3))
-                        .frame(false),
-                );
-                if x_resp.clicked() {
-                    action = ChipAction::Remove;
-                }
-            });
-        });
-
-    let _ = id;
+    let label = match status {
+        EndfStatus::Loaded if enabled => "✓ ENDF",
+        EndfStatus::Loaded => "Off",
+        EndfStatus::Failed => "Failed",
+        _ => "Loading",
+    };
+    ui.push_id(id, |ui| {
+        ui.menu_button(format!("{name}   {}   {label} ▾", density(value)), |ui| {
+            if ui
+                .button(if enabled { "Disable" } else { "Enable" })
+                .clicked()
+            {
+                action = ChipAction::ToggleEnabled;
+                ui.close();
+            }
+            if ui.button("Remove").clicked() {
+                action = ChipAction::Remove;
+                ui.close();
+            }
+        })
+        .response
+        .on_hover_text(format!("{n} isotope(s) · {} atoms/barn", density(value)));
+    });
     action
 }
 
@@ -482,53 +367,6 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Color32 {
     )
 }
 
-/// Action returned by the navigation button bar.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NavAction {
-    None,
-    Back,
-    Continue,
-}
-
-/// Back/Continue navigation bar with optional guard.
-///
-/// `back_label`: `Some("← Back")` or `None` to hide.
-/// `continue_label`: e.g. `"Continue →"`.
-/// `can_continue`: `false` disables the Continue button.
-/// `hint`: shown when Continue is disabled.
-pub(crate) fn nav_buttons(
-    ui: &mut Ui,
-    back_label: Option<&str>,
-    continue_label: &str,
-    can_continue: bool,
-    hint: &str,
-) -> NavAction {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let mut action = NavAction::None;
-
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        if let Some(label) = back_label
-            && ui.button(label).clicked()
-        {
-            action = NavAction::Back;
-        }
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_enabled_ui(can_continue, |ui| {
-                if btn_primary(ui, continue_label).clicked() {
-                    action = NavAction::Continue;
-                }
-            });
-            if !can_continue && !hint.is_empty() {
-                ui.label(RichText::new(hint).size(10.0).color(tc.fg3));
-            }
-        });
-    });
-
-    action
-}
-
 /// Result from the resolution card widget.
 pub(crate) struct ResolutionCardResult {
     pub(crate) changed: bool,
@@ -545,72 +383,66 @@ pub(crate) fn resolution_card(
 ) -> ResolutionCardResult {
     let mut changed = false;
 
-    card_with_header(ui, "Instrument Resolution", None, |ui| {
-        let prev_enabled = *enabled;
-        ui.checkbox(enabled, "Enable broadening");
-        if *enabled != prev_enabled {
-            changed = true;
-        }
-
-        if !*enabled {
-            return;
-        }
-
-        if !flight_path_m.is_finite() || flight_path_m <= 0. {
-            ui.label(crate::state::BROADENING_PATH_REQUIRED);
-            return;
-        }
-        let is_gaussian = matches!(mode, ResolutionMode::Gaussian { .. });
-        ui.horizontal(|ui| {
-            if ui.radio(is_gaussian, "Gaussian (parametric)").clicked() && !is_gaussian {
+    card_with_header(ui, "Pulse family", None, |ui| {
+        use nereids_analysis::defaults::{PULSE_FAMILIES, PulseFamily as Family};
+        let name = |f| match f {
+            Family::None => "None",
+            Family::Gaussian => "Gaussian",
+            Family::Tabulated => "From file",
+        };
+        let mut choice = if !*enabled {
+            Family::None
+        } else if matches!(mode, ResolutionMode::Gaussian { .. }) {
+            Family::Gaussian
+        } else {
+            Family::Tabulated
+        };
+        let previous = choice;
+        field(ui, "Family", "", "", |ui| {
+            egui::ComboBox::from_id_salt("family")
+                .selected_text(name(choice))
+                .show_ui(ui, |ui| {
+                    for item in PULSE_FAMILIES {
+                        ui.selectable_value(&mut choice, item, name(item));
+                    }
+                })
+                .response
+        });
+        if choice != previous {
+            *enabled = choice != Family::None;
+            if choice == Family::Gaussian {
                 *mode = ResolutionMode::default();
-                changed = true;
             }
-            if ui.radio(!is_gaussian, "From file").clicked() && is_gaussian {
+            if choice == Family::Tabulated {
                 *mode = ResolutionMode::Tabulated {
-                    path: std::path::PathBuf::new(),
+                    path: Default::default(),
                     data: None,
                     error: None,
                 };
-                changed = true;
             }
-        });
-
-        ui.add_space(4.0);
-
+            changed = true;
+        }
+        if !*enabled {
+            return;
+        }
+        if !flight_path_m.is_finite() || flight_path_m <= 0. {
+            ui.label(crate::state::BROADENING_PATH_REQUIRED);
+        }
         match mode {
             ResolutionMode::Gaussian {
                 delta_t_us,
                 delta_l_m,
             } => {
-                ui.horizontal(|ui| {
-                    ui.label(format!("Flight path: {flight_path_m:.2} m"));
-                    ui.label("(from Beamline)");
-                });
-                let prev_dt = *delta_t_us;
-                let prev_dl = *delta_l_m;
-                ui.horizontal(|ui| {
-                    let time_label = ui
-                        .label("Timing W (µs)")
-                        .on_hover_text("Gaussian width W = √2 σ");
-                    ui.add(
-                        egui::DragValue::new(delta_t_us)
-                            .speed(0.1)
-                            .range(0.0..=100.0),
-                    )
-                    .labelled_by(time_label.id);
-                    let path_label = ui
-                        .label("Path W (m)")
-                        .on_hover_text("Gaussian width W = √2 σ");
-                    ui.add(
-                        egui::DragValue::new(delta_l_m)
-                            .speed(0.001)
-                            .range(0.0..=1.0),
-                    )
-                    .labelled_by(path_label.id);
-                });
-                if *delta_t_us != prev_dt || *delta_l_m != prev_dl {
-                    changed = true;
+                for (label, unit, width, speed) in [
+                    ("Timing width", "µs", delta_t_us, 0.1),
+                    ("Path width", "m", delta_l_m, 0.001),
+                ] {
+                    let previous = *width;
+                    field(ui, label, unit, "", |ui| {
+                        optional_number(ui, width, speed, 0.0..=f64::MAX)
+                    })
+                    .on_hover_text("Gaussian width W = √2 σ");
+                    changed |= *width != previous;
                 }
             }
             ResolutionMode::Tabulated { path, data, error } => {
@@ -682,26 +514,7 @@ pub(crate) fn apply_resolution_file(
 
 /// Map an `EndfLibrary` variant to its display name.
 pub(crate) fn library_name(lib: EndfLibrary) -> &'static str {
-    match lib {
-        EndfLibrary::EndfB8_0 => "ENDF/B-VIII.0",
-        EndfLibrary::EndfB8_1 => "ENDF/B-VIII.1",
-        EndfLibrary::Jeff3_3 => "JEFF-3.3",
-        EndfLibrary::Jendl5 => "JENDL-5",
-        EndfLibrary::Tendl2023 => "TENDL-2023",
-        EndfLibrary::Cendl3_2 => "CENDL-3.2",
-    }
-}
-
-/// Accent-filled pill button that navigates to another guided step.
-pub(crate) fn teleport_pill(ui: &mut Ui, label: &str, target: GuidedStep, state: &mut AppState) {
-    let accent = ThemeColors::from_ctx(ui.ctx()).accent;
-    let btn = egui::Button::new(RichText::new(label).small().color(Color32::WHITE))
-        .fill(accent)
-        .corner_radius(12.0);
-    if ui.add(btn).clicked() {
-        state.status_message = String::new();
-        state.guided_step = target;
-    }
+    lib.name()
 }
 
 /// Work item for the ENDF fetch worker.

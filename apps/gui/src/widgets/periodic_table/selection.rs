@@ -6,15 +6,12 @@ pub(super) fn close_modal(state: &mut AppState) {
     state.periodic_table_open = false;
     state.periodic_table_selected_z = None;
     state.periodic_table_selected_isotopes.clear();
-    state.periodic_table_library = None;
 }
 
 /// Add the selected isotopes to the active panel and close the picker.
 pub(super) fn add_selected_isotopes(state: &mut AppState) {
     let density = state.periodic_table_density;
-    let lib = state
-        .periodic_table_library
-        .unwrap_or_else(|| target_library(state));
+    let lib = state.endf_library;
     let selected: Vec<(u32, u32)> = state
         .periodic_table_selected_isotopes
         .iter()
@@ -22,54 +19,6 @@ pub(super) fn add_selected_isotopes(state: &mut AppState) {
         .filter(|&(z, a)| retrieval::has_endf_evaluation_for(z, a, lib))
         .collect();
     let skipped_unavailable = state.periodic_table_selected_isotopes.len() - selected.len();
-
-    if let Some(lib) = state.periodic_table_library {
-        let target_lib = match state.periodic_table_target {
-            PeriodicTableTarget::Configure | PeriodicTableTarget::ConfigureGroup => {
-                &mut state.endf_library
-            }
-            PeriodicTableTarget::ForwardModel => &mut state.fm_endf_library,
-            PeriodicTableTarget::DetectMatrix | PeriodicTableTarget::DetectTrace => {
-                &mut state.detect_endf_library
-            }
-        };
-        if *target_lib != lib {
-            *target_lib = lib;
-            match state.periodic_table_target {
-                PeriodicTableTarget::Configure | PeriodicTableTarget::ConfigureGroup => {
-                    for e in &mut state.isotope_entries {
-                        e.resonance_data = None;
-                        e.endf_status = EndfStatus::Pending;
-                    }
-                    for g in &mut state.isotope_groups {
-                        for m in &mut g.members {
-                            m.resonance_data = None;
-                            m.endf_status = EndfStatus::Pending;
-                        }
-                    }
-                }
-                PeriodicTableTarget::ForwardModel => {
-                    for e in &mut state.fm_isotope_entries {
-                        e.resonance_data = None;
-                        e.endf_status = EndfStatus::Pending;
-                    }
-                    state.fm_spectrum = None;
-                    state.fm_per_isotope_spectra.clear();
-                }
-                PeriodicTableTarget::DetectMatrix | PeriodicTableTarget::DetectTrace => {
-                    for e in &mut state.detect_matrix_entries {
-                        e.resonance_data = None;
-                        e.endf_status = EndfStatus::Pending;
-                    }
-                    for e in &mut state.detect_trace_entries {
-                        e.resonance_data = None;
-                        e.endf_status = EndfStatus::Pending;
-                    }
-                    state.detect_results.clear();
-                }
-            }
-        }
-    }
 
     let mut added = 0usize;
     let mut skipped_dup = 0usize;
@@ -96,8 +45,7 @@ pub(super) fn add_selected_isotopes(state: &mut AppState) {
                     enabled: true,
                     endf_status: EndfStatus::Pending,
                 });
-                state.spatial_result = None;
-                state.pixel_fit_result = None;
+                state.settings_changed();
             }
             PeriodicTableTarget::ConfigureGroup => continue,
             PeriodicTableTarget::ForwardModel => {
@@ -207,22 +155,9 @@ pub(super) fn add_selected_isotopes(state: &mut AppState) {
     close_modal(state);
 }
 
-/// Get the current ENDF library for the target context (default for library selector).
-pub(super) fn target_library(state: &AppState) -> EndfLibrary {
-    match state.periodic_table_target {
-        PeriodicTableTarget::Configure | PeriodicTableTarget::ConfigureGroup => state.endf_library,
-        PeriodicTableTarget::ForwardModel => state.fm_endf_library,
-        PeriodicTableTarget::DetectMatrix | PeriodicTableTarget::DetectTrace => {
-            state.detect_endf_library
-        }
-    }
-}
-
 /// Group natural isotopes under one density parameter.
 pub(super) fn add_element_group(state: &mut AppState, z: u32) {
-    let lib = state
-        .periodic_table_library
-        .unwrap_or_else(|| target_library(state));
+    let lib = state.endf_library;
     let Ok(group) = nereids_core::types::IsotopeGroup::natural(z) else {
         return;
     };
@@ -264,22 +199,6 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
         );
     }
 
-    if let Some(lib) = state.periodic_table_library
-        && state.endf_library != lib
-    {
-        state.endf_library = lib;
-        for e in &mut state.isotope_entries {
-            e.resonance_data = None;
-            e.endf_status = EndfStatus::Pending;
-        }
-        for g in &mut state.isotope_groups {
-            for m in &mut g.members {
-                m.resonance_data = None;
-                m.endf_status = EndfStatus::Pending;
-            }
-        }
-    }
-
     let sym = endf_mat::element_symbol(z).unwrap_or("??");
     let members: Vec<GroupMemberState> = natural
         .iter()
@@ -301,8 +220,7 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
         initial_density: state.periodic_table_density,
         enabled: true,
     });
-    state.spatial_result = None;
-    state.pixel_fit_result = None;
+    state.settings_changed();
     state.status_message = format!("Added {sym} group ({n} isotopes)");
     close_modal(state);
 }

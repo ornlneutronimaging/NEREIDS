@@ -11,10 +11,11 @@ const COLORMAP_RANGE_EPSILON: f64 = 1e-30;
 /// Cached GPU texture to avoid per-frame pixel generation and re-upload.
 ///
 /// Stored in egui per-Id temp data, keyed by texture name.
-/// Cache hit when the source data pointer, dimensions, and colormap match.
+/// Temporary preview slices may reuse an address with different values.
 #[derive(Clone)]
 struct CachedTexture {
     key: u64,
+    report: std::sync::Weak<nereids_analysis::MapReport>,
     handle: egui::TextureHandle,
 }
 
@@ -65,8 +66,14 @@ pub(crate) fn show_preview(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, label
         ui.label("(empty image)");
         return;
     }
-    let (response, _, _) =
-        prepare_image_painter(ui, data, label, Colormap::Viridis, egui::Sense::hover());
+    let (response, _, _) = prepare_image_painter(
+        ui,
+        data,
+        label,
+        Colormap::Viridis,
+        egui::Sense::hover(),
+        None,
+    );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Image, response.enabled(), label)
     });
@@ -80,8 +87,9 @@ pub(crate) fn show_colormapped_image_with_roi(
     data: &ndarray::Array2<f64>,
     tex_id: &str,
     colormap: Colormap,
-    rois: &[RoiSelection],
+    map: &crate::fit_display::MapDisplay,
     selected_pixel: Option<(usize, usize)>,
+    rois: &[RoiSelection],
 ) -> (Option<(usize, usize)>, egui::Rect) {
     let (height, width) = (data.shape()[0], data.shape()[1]);
     if width == 0 || height == 0 {
@@ -90,7 +98,7 @@ pub(crate) fn show_colormapped_image_with_roi(
     }
 
     let (response, painter, image_rect) =
-        prepare_image_painter(ui, data, tex_id, colormap, egui::Sense::click());
+        prepare_image_painter(ui, data, tex_id, colormap, egui::Sense::click(), Some(map));
 
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tex_id)
@@ -98,7 +106,6 @@ pub(crate) fn show_colormapped_image_with_roi(
     for roi in rois {
         draw_roi_overlay(&painter, image_rect, (height, width), roi);
     }
-
     if let Some((py, px)) = selected_pixel {
         draw_pixel_marker(&painter, image_rect, (height, width), py, px);
     }
@@ -130,8 +137,14 @@ pub(crate) fn show_image_with_roi_editor(
         return (RoiEditorResult::None, egui::Rect::NOTHING);
     }
 
-    let (response, painter, image_rect) =
-        prepare_image_painter(ui, data, tex_id, colormap, egui::Sense::click_and_drag());
+    let (response, painter, image_rect) = prepare_image_painter(
+        ui,
+        data,
+        tex_id,
+        colormap,
+        egui::Sense::click_and_drag(),
+        None,
+    );
 
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tex_id)
@@ -338,44 +351,40 @@ fn prepare_image_painter(
     tex_id: &str,
     colormap: Colormap,
     sense: egui::Sense,
+    map: Option<&crate::fit_display::MapDisplay>,
 ) -> (egui::Response, egui::Painter, egui::Rect) {
     let (height, width) = (data.shape()[0], data.shape()[1]);
 
     let cid = egui::Id::new(tex_id).with("tex_cache");
-    let key = cache_key(&[data.as_ptr() as usize, height, width, colormap as usize]);
+    let report = map
+        .and_then(|m| m.report.as_ref())
+        .map(std::sync::Arc::downgrade)
+        .unwrap_or_default();
+    let mut key = cache_key(&[height, width, colormap as usize]);
+    if report.strong_count() > 0 {
+        key ^= data.as_ptr() as u64;
+    } else {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        for value in data {
+            value.to_bits().hash(&mut hash);
+        }
+        if let Some(m) = map {
+            m.converged_map.hash(&mut hash);
+        }
+        key ^= hash.finish();
+    }
     let cached: Option<CachedTexture> = ui.data(|d| d.get_temp(cid));
-    let cache_hit = cached.as_ref().is_some_and(|c| c.key == key);
-
+    let cache_hit = cached
+        .as_ref()
+        .is_some_and(|c| c.key == key && c.report.ptr_eq(&report));
     let texture = if cache_hit {
         let c = cached.unwrap();
         let handle = c.handle.clone();
         ui.data_mut(|d| d.insert_temp(cid, c));
         handle
     } else {
-        let (vmin, vmax) = data_range(data);
-        let range = if (vmax - vmin).abs() < COLORMAP_RANGE_EPSILON {
-            1.0
-        } else {
-            vmax - vmin
-        };
-
-        let mut pixels = Vec::with_capacity(width * height * 4);
-        for y in 0..height {
-            for x in 0..width {
-                let v = data[[y, x]];
-                let t = if v.is_finite() {
-                    ((v - vmin) / range).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let (r, g, b) = apply_colormap(colormap, t);
-                pixels.push(r);
-                pixels.push(g);
-                pixels.push(b);
-                pixels.push(255);
-            }
-        }
-
+        let pixels = render_to_rgba(data, colormap, map, tex_id == "fit-status");
         let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &pixels);
         let handle = ui
             .ctx()
@@ -385,6 +394,7 @@ fn prepare_image_painter(
                 cid,
                 CachedTexture {
                     key,
+                    report,
                     handle: handle.clone(),
                 },
             )
@@ -552,7 +562,12 @@ pub(crate) fn data_range(data: &ndarray::Array2<f64>) -> (f64, f64) {
 /// Render a 2D f64 array to RGBA bytes using the specified colormap.
 ///
 /// Returns a Vec of length `width * height * 4` in RGBA order.
-pub(crate) fn render_to_rgba(data: &ndarray::Array2<f64>, colormap: Colormap) -> Vec<u8> {
+pub(crate) fn render_to_rgba(
+    data: &ndarray::Array2<f64>,
+    colormap: Colormap,
+    map: Option<&crate::fit_display::MapDisplay>,
+    status_only: bool,
+) -> Vec<u8> {
     let (height, width) = (data.shape()[0], data.shape()[1]);
     if width == 0 || height == 0 {
         return Vec::new();
@@ -573,7 +588,13 @@ pub(crate) fn render_to_rgba(data: &ndarray::Array2<f64>, colormap: Colormap) ->
             } else {
                 0.0
             };
-            let (r, g, b) = apply_colormap(colormap, t);
+            let (r, g, b) = map.and_then(|m| status_color(m, y, x)).unwrap_or_else(|| {
+                if status_only {
+                    FITTED
+                } else {
+                    apply_colormap(colormap, t)
+                }
+            });
             pixels.push(r);
             pixels.push(g);
             pixels.push(b);
@@ -692,3 +713,34 @@ fn draw_pixel_marker(
 
 mod colormap;
 pub(crate) use colormap::apply_colormap;
+
+pub(crate) const FITTED: (u8, u8, u8) = (48, 164, 121);
+pub(crate) const MASKED: (u8, u8, u8) = (146, 146, 146);
+pub(crate) const FAILED: (u8, u8, u8) = (237, 79, 58);
+pub(crate) const UNFITTED: (u8, u8, u8) = (232, 232, 232);
+
+pub(crate) fn status_color(
+    map: &crate::fit_display::MapDisplay,
+    y: usize,
+    x: usize,
+) -> Option<(u8, u8, u8)> {
+    use nereids_analysis::pixel_status as code;
+    match map
+        .report
+        .as_deref()
+        .and_then(|r| r.status.get((y, x)))
+        .copied()
+    {
+        Some(nereids_analysis::FITTED) => None,
+        Some(code::MASKED) => Some(MASKED),
+        Some(nereids_analysis::UNVISITED | code::CANCELLED) => Some(UNFITTED),
+        Some(_) => Some(FAILED),
+        None => {
+            if map.converged_map.get((y, x)) == Some(&true) {
+                None
+            } else {
+                Some(UNFITTED)
+            }
+        }
+    }
+}
