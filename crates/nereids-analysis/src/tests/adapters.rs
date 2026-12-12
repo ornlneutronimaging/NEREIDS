@@ -328,13 +328,17 @@ pub(super) fn descending_spectra(
 }
 
 pub(super) fn error_details() {
-    assert_eq!(frame_centers(1., 2., 2).unwrap(), [1., 2.]);
+    for (sample, beam) in [(0.0009, 1_000_001.), (2e12, 3e12)] {
+        let exposure = resolve_exposure(Some((sample, beam)), None).unwrap();
+        assert_eq!(exposure.ratio(), sample / beam);
+    }
+    for charges in [(f64::MAX, 0.1), (f64::MIN_POSITIVE, f64::MAX)] {
+        let error = resolve_exposure(Some(charges), None).unwrap_err();
+        assert!(error.to_string().contains("proton charge ratio"));
+    }
     for spacing in [Spacing::Linear, Spacing::Log] {
-        for n in [99, 100, 50_000, 50_001] {
-            assert_eq!(
-                energy_grid(1., 2., n, spacing).is_ok(),
-                (100..=50_000).contains(&n)
-            );
+        for n in [0, 1, 2, 10, 99, 100, 50_000, 50_001] {
+            assert_eq!(energy_grid(1., 2., n, spacing).is_ok(), n >= 2);
         }
     }
     use nereids_counts::CountsError;

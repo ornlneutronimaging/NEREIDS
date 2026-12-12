@@ -136,13 +136,25 @@ def _trace_contrast():
 
 
 def test_trace_detectability(iron):
-    for ppm, incident, threshold in [(.09, 10., 1.), (1., .9, 1.), (1., 10., 10.1)]:
-        with pytest.raises(nr.AnalysisError):
-            nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, ppm)], E,
-                                      i0=incident, snr_threshold=threshold)
-    for n in (99, 50001):
-        with pytest.raises(nr.AnalysisError):
+    def detect(ppm, incident, threshold):
+        return nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, ppm)], E,
+                                         i0=incident, snr_threshold=threshold)
+
+    for invalid in (-1., np.nan, np.inf):
+        with pytest.raises(nr.AnalysisError, match="concentration"):
+            detect(invalid, 1., 1.)
+        with pytest.raises(nr.AnalysisError, match="threshold"):
+            detect(1., 1., invalid)
+    for invalid in (0., -1., np.nan, np.inf):
+        with pytest.raises(nr.AnalysisError, match="Incident counts"):
+            detect(1., invalid, 1.)
+    for inputs in [(0., .9, 0.), (.09, .9, 10.1), (1_000_001., 1e12, .01)]:
+        assert len(detect(*inputs)) == 1
+    for n in (0, 1):
+        with pytest.raises(nr.AnalysisError, match="at least two"):
             nr.analysis.energy_grid(1., 100., n)
+    for n in (2, 10, 99, 50_001):
+        assert len(nr.analysis.energy_grid(1., 100., n)) == n
 
     report = nr.trace_detectability(iron, .00015, iron, 10000., E, 1e6, temperature_k=0.)
     (_, direct), = nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, 10000.)],
@@ -187,9 +199,18 @@ def test_normalize():
     assert inspect.signature(nr.normalize).parameters["dark_scales"].default == (1., 1.)
     sample = np.array([[[20., 40.]], [[60., 80.]]])
     beam = np.full_like(sample, 100.)
-    for charges in [(.0009, 2.), (1., 1000001.)]:
-        with pytest.raises(nr.AnalysisError):
-            nr.normalize(sample, beam, *charges)
+    for invalid in (0., -1., np.nan):
+        with pytest.raises(nr.AnalysisError, match="sample proton charge"):
+            nr.normalize(sample, beam, invalid, 1.)
+    for charges in [(.0009, 2.), (1., 1_000_001.), (2e12, 3e12)]:
+        ratio = charges[0] / charges[1]
+        measured, _ = nr.normalize(sample, beam, *charges)
+        np.testing.assert_allclose(measured, sample / beam / ratio)
+        data = nr.analysis.Dataset.counts(sample, beam, [1., 2., 3.], proton_charges=charges,
+                                          detect_pixels=False)
+        pixel = nr.analysis.spectrum(data, nr.analysis.Selection.pixel(0, 0))
+        assert pixel.exposure_source == "charges"
+        np.testing.assert_allclose(pixel.values, sample[:, 0, 0] / 100 / ratio)
     transmission, sigma = nr.normalize(sample, beam, 4., 2.)
     np.testing.assert_allclose(transmission, sample / 200)
     np.testing.assert_allclose(sigma, np.sqrt(sample + sample**2 / 100) / 200)

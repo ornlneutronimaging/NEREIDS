@@ -671,26 +671,17 @@ pub fn detectability<K>(
     let mut results = Vec::new();
     let mut errors = Vec::new();
     for (name, trace, trace_ppm) in traces {
-        use crate::defaults::{CONCENTRATION_PPM, INCIDENT_RANGE, SIGNAL_TO_NOISE};
-        if let Some((label, _, range)) = [
-            ("Trace concentration in ppm", trace_ppm, CONCENTRATION_PPM),
-            ("Incident counts", i0, INCIDENT_RANGE),
-            ("Signal-to-noise threshold", snr_threshold, SIGNAL_TO_NOISE),
-        ]
-        .into_iter()
-        .find(|(_, v, r)| !r.contains(v))
-        {
-            errors.push((
-                name,
-                AnalysisError::Input(
-                    format!(
-                        "{label} must be between {} and {}.",
-                        range.start(),
-                        range.end()
-                    )
-                    .into(),
-                ),
-            ));
+        let invalid = if !trace_ppm.is_finite() || trace_ppm < 0. {
+            Some("Trace concentration must be finite and nonnegative.")
+        } else if !i0.is_finite() || i0 <= 0. {
+            Some("Incident counts must be finite and positive.")
+        } else if !snr_threshold.is_finite() || snr_threshold < 0. {
+            Some("The signal-to-noise threshold must be finite and nonnegative.")
+        } else {
+            None
+        };
+        if let Some(message) = invalid {
+            errors.push((name, AnalysisError::Input(message.into())));
             continue;
         }
         match trace_detectability(&TraceConfig {

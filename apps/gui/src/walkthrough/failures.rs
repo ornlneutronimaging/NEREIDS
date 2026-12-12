@@ -421,7 +421,7 @@ fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
         gui,
         visit,
         Detect,
-        "Enter positive increasing energy limits and at least two points.",
+        "Enter finite, positive energy limits in increasing order.",
     );
 }
 

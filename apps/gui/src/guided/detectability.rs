@@ -240,17 +240,15 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
             design::field(ui, "SNR threshold", "", "", |ui| {
                 ui.add(
                     q::NUMBER
-                        .input(&mut state.detect_snr_threshold)
-                        .speed(0.1)
-                        .range(nereids_analysis::defaults::SIGNAL_TO_NOISE),
+                        .bounded_input(&mut state.detect_snr_threshold, q::SIGNAL_TO_NOISE)
+                        .speed(0.1),
                 )
             });
             design::field(ui, q::INCIDENT, q::PER_BIN, "", |ui| {
                 ui.add(
                     q::NUMBER
-                        .input(&mut state.detect_i0)
-                        .speed(100.0)
-                        .range(nereids_analysis::defaults::INCIDENT_RANGE),
+                        .bounded_input(&mut state.detect_i0, q::INCIDENT_RANGE)
+                        .speed(100.0),
                 )
             })
             .on_hover_text(q::INCIDENT_HINT);
@@ -273,9 +271,8 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
             design::field(ui, q::ENERGY_POINTS, "", "", |ui| {
                 ui.add(
                     q::NUMBER
-                        .input(&mut state.detect_n_energy_points)
-                        .speed(10.0)
-                        .range(nereids_analysis::defaults::ENERGY_POINTS),
+                        .bounded_input(&mut state.detect_n_energy_points, q::ENERGY_POINT_RANGE)
+                        .speed(10.0),
                 )
             });
             design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {

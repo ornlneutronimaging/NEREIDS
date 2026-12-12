@@ -332,6 +332,10 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         shortcut(gui, egui::Modifiers::COMMAND, egui::Key::S);
         assert!(gui.state().state.show_save_modal);
         press(gui, "Cancel");
+        if access::matrix() && !is_transmission {
+            let s = &mut gui.state_mut().state;
+            (s.proton_charge_sample, s.proton_charge_ob) = (2e12, 3e12);
+        }
         let saved = root.join("setup.nrd.h5");
         save(gui, &saved);
         pick(gui, "Open project", &saved);
@@ -353,11 +357,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     }
     press(gui, "Continue to Normalize");
     if access::matrix() && !is_transmission {
-        number(gui, "Sample charge", 2. / 3.);
-        number(gui, "Open beam charge", 5. / 7.);
-        access::focus(gui);
-        number(gui, "Sample charge", 1.);
-        number(gui, "Open beam charge", 1.);
+        access::charges(gui);
     }
     access::walk(gui);
     press(

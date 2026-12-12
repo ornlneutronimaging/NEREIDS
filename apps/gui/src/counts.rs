@@ -15,9 +15,8 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
         if crate::widgets::design::field(ui, "Exposure ratio", "", "Sample / open beam", |ui| {
             ui.add(
                 crate::quantity::NUMBER
-                    .input(&mut ratio)
-                    .speed(0.01)
-                    .range(f64::MIN_POSITIVE..=f64::MAX),
+                    .bounded_input(&mut ratio, f64::MIN_POSITIVE..=f64::MAX)
+                    .speed(0.01),
             )
         })
         .changed()

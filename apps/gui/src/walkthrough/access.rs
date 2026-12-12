@@ -222,6 +222,29 @@ pub(super) fn name(node: &egui_kittest::Node<'_>) -> String {
 mod navigation;
 pub(super) use navigation::focus;
 
+pub(super) fn charges(gui: &mut Gui) {
+    let check = |gui: &mut Gui, sample: f64, beam: f64| {
+        for (name, expected) in [("Sample charge", sample), ("Open beam charge", beam)] {
+            let field = gui.get_by_label(name);
+            assert_eq!(field.accesskit_node().numeric_value(), Some(expected));
+        }
+        focus(gui);
+        let s = &gui.state().state;
+        assert_eq!((s.proton_charge_sample, s.proton_charge_ob), (sample, beam));
+        assert_eq!(s.counts_charge_ratio(), sample / beam);
+    };
+    check(gui, 2e12, 3e12);
+    let s = &mut gui.state_mut().state;
+    (s.proton_charge_sample, s.proton_charge_ob) = (0.0009, 1_000_001.);
+    gui.run_steps(3);
+    check(gui, 0.0009, 1_000_001.);
+    number(gui, "Sample charge", 2. / 3.);
+    number(gui, "Open beam charge", 5. / 7.);
+    focus(gui);
+    number(gui, "Sample charge", 1.);
+    number(gui, "Open beam charge", 1.);
+}
+
 pub(super) fn exposure(gui: &mut Gui) {
     let s = &mut gui.state_mut().state;
     let old = (
@@ -238,6 +261,13 @@ pub(super) fn exposure(gui: &mut Gui) {
     let s = &mut gui.state_mut().state;
     assert_eq!(s.counts_charge_ratio(), 2. / 3.);
     assert!(s.counts_charge_ratio_override.is_none());
+    s.counts_charge_ratio_override = Some(1e-308);
+    gui.run_steps(4);
+    let field = gui.get_by_label("Exposure ratio");
+    assert_eq!(field.accesskit_node().numeric_value(), Some(1e-308));
+    focus(gui);
+    let s = &mut gui.state_mut().state;
+    assert_eq!(s.counts_charge_ratio_override, Some(1e-308));
     (
         s.proton_charge_sample,
         s.proton_charge_ob,
@@ -550,20 +580,22 @@ pub(super) fn dialog(gui: &mut Gui) {
 fn rendered_names() {
     use crate::state::{Colormap, EndfStatus::*, RoiSelection};
     use crate::widgets::{design, image_view};
-    let mut value = 12346.;
-    let mut form = Harness::builder().build_ui(|ui| {
-        design::field(ui, "Concentration", "ppm", "", |ui| {
-            ui.add(crate::quantity::concentration_input(&mut value))
+    for original in [12346., 0.0009, 1_000_001.] {
+        let mut value = original;
+        let mut form = Harness::builder().build_ui(|ui| {
+            design::field(ui, "Concentration", "ppm", "", |ui| {
+                ui.add(crate::quantity::concentration_input(&mut value))
+            });
+            let _ = ui.button("Next");
         });
-        let _ = ui.button("Next");
-    });
-    form.run_steps(2);
-    form.get_by_label("Concentration").click();
-    form.run_steps(3);
-    form.get_by_label("Next").click();
-    form.run_steps(3);
-    drop(form);
-    assert_eq!(value, 12346.);
+        form.run_steps(2);
+        form.get_by_label("Concentration").click();
+        form.run_steps(3);
+        form.get_by_label("Next").click();
+        form.run_steps(3);
+        drop(form);
+        assert_eq!(value, original);
+    }
     let ctx = egui::Context::default();
     let unknown = crate::theme::Curve::new("Fe-56", 26, 56);
     assert!(matches!(
