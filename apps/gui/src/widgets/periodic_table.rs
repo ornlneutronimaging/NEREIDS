@@ -153,20 +153,38 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
         return;
     }
 
-    let c = crate::theme::ThemeColors::from_ctx(ctx);
-    let accent = c.accent;
     egui::Window::new("Periodic Table")
         .collapsible(false)
         .resizable(true)
-        .default_size([690., 550.])
+        .min_width(770.)
+        .default_size([790., 550.])
         .max_size(ctx.content_rect().size() - egui::vec2(64., 96.))
-        .scroll([true, true])
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             let layer = ui.layer_id();
             ctx.memory_mut(|m| m.set_modal_layer(layer));
+            table_contents(ui, state);
+        });
+
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        close_modal(state);
+    }
+}
+
+fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
+    let c = crate::theme::ThemeColors::from_ctx(ui.ctx());
+    let accent = c.accent;
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+    let background = ui.visuals().widgets.inactive.bg_fill;
+    ui.visuals_mut().widgets.inactive.bg_fill = c.border;
+    let _scroll = egui::ScrollArea::both()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.visuals_mut().widgets.inactive.bg_fill = background;
             let prev_z = state.periodic_table_selected_z;
+            let cell_size = egui::vec2(crate::theme::size(ui, 40.), crate::theme::size(ui, 28.));
             egui::Grid::new("pt_grid")
+                .min_col_width(cell_size.x)
                 .spacing([2.0, 2.0])
                 .show(ui, |ui| {
                     for row in 0..=9 {
@@ -187,7 +205,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                                         .size(crate::theme::size(ui, 10.0))
                                         .color(if is_selected { c.on_accent } else { c.fg }),
                                 )
-                                .min_size(egui::vec2(28.0, 28.0))
+                                .min_size(cell_size)
                                 .fill(if is_selected {
                                     accent
                                 } else {
@@ -198,6 +216,9 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                                 ui.ctx().accesskit_node_builder(cell.id, |n| {
                                     n.set_selected(is_selected)
                                 });
+                                if cell.gained_focus() {
+                                    cell.scroll_to_me(None);
+                                }
                                 if is_selected {
                                     let y = cell.rect.bottom() - 4.;
                                     ui.painter().hline(
@@ -234,7 +255,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                                         .strong(),
                                 );
                             } else {
-                                ui.allocate_space(egui::vec2(28.0, 28.0));
+                                ui.allocate_space(cell_size);
                             }
                         }
                         ui.end_row();
@@ -501,10 +522,17 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                 }
             });
         });
-
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        close_modal(state);
-    }
+    #[cfg(test)]
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new("table viewport"),
+            (
+                _scroll.inner_rect,
+                _scroll.content_size,
+                _scroll.state.offset,
+            ),
+        )
+    });
 }
 
 mod selection;

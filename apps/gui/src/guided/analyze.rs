@@ -170,7 +170,7 @@ fn target_name(target: Selection) -> &'static str {
     match target {
         Selection::Pixel => "Pixel",
         Selection::Region => "Region",
-        Selection::Map => "Map",
+        Selection::Map => q::MAP,
     }
 }
 
@@ -307,12 +307,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 .changed();
         };
         if settings.spectrum.groups.len() > 1 && !state.expert {
-            let caption =
-                if ui.ctx().content_rect().width() < 1100. && state.display.size.scale() > 1. {
-                    format!("{} ▾", q::TEMPERATURE.name)
-                } else {
-                    format!("{}   {value} ▾", q::TEMPERATURE.name)
-                };
+            let caption = format!("{}   {value} ▾", q::TEMPERATURE.name);
             let menu = ui.menu_button(caption, temperature);
             menu.response.clone().on_hover_text(&value);
             ui.ctx().accesskit_node_builder(menu.response.id, |node| {

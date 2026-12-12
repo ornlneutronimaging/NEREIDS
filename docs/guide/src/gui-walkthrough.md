@@ -76,9 +76,10 @@ structure the model missed and **Provenance** for the settings used.
 ![Results showing the fitted spectrum and parameter estimates](images/counts-results-light-1440.png)
 
 Return to **Analyze**, set the target to **Map** and choose **Fit map**.
-Select an isotope in **Map** to inspect its density. Choose **Fit status**
-and select a pixel to read its status. **Summary** reports convergence across
-the detector.
+When both results are available, use **View** to switch between **Single fit**
+and **Map**. In the map view, select an isotope in **Map** to inspect its density.
+Choose **Fit status** and select a pixel to read its status. **Summary**
+reports convergence across the detector.
 
 ![Density map and the spectrum of the inspected pixel](images/counts-map-light-1440.png)
 

@@ -47,15 +47,22 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
 
     ui.horizontal_wrapped(|ui| {
         if state.pixel_fit_result.is_some() && state.spatial_result.is_some() {
-            let map = state.map_cursor.is_some();
-            if map && ui.button("Single fit").clicked() {
-                state.map_cursor = None;
+            let mut map = state.map_cursor.is_some();
+            design::field(ui, q::VIEW, "", "", |ui| {
+                egui::ComboBox::from_id_salt("result_view")
+                    .width(crate::theme::size(ui, 94.))
+                    .selected_text(if map { q::MAP } else { q::SINGLE_FIT })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut map, false, q::SINGLE_FIT);
+                        ui.selectable_value(&mut map, true, q::MAP);
+                    })
+                    .response
+            });
+            if map != state.map_cursor.is_some() {
+                state.map_cursor = map.then_some(state.selected_pixel.unwrap_or((0, 0)));
                 state.results_tab = 0;
             }
-            if !map && ui.button("Inspect map").clicked() {
-                state.map_cursor = state.selected_pixel.or(Some((0, 0)));
-                state.results_tab = 0;
-            }
+            ui.separator();
         }
         for (idx, name) in ["Fit", "Residuals", "Provenance"].into_iter().enumerate() {
             ui.selectable_value(&mut state.results_tab, idx, name);
@@ -323,7 +330,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
     if index < n && map.density_plane(index, false).is_none() {
         index = labels.len() - 1;
     }
-    design::field(ui, "Map", "", "", |ui| {
+    design::field(ui, q::MAP, "", "", |ui| {
         egui::ComboBox::from_id_salt("map")
             .selected_text(&labels[index])
             .show_ui(ui, |ui| {

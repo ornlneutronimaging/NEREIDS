@@ -31,8 +31,19 @@ pub(crate) fn field(
         let width = match label {
             "Fit target" | "Fit path" => 68.,
             "Z" | "A" => 16.,
-            "Row" | "Column" | "Palette" | "Time bin" | "Map" | "Min" | "Max" | "Start" | "End"
-            | "Bins" | "Height" | "Width" => 46.,
+            q::VIEW => 36.,
+            "Row"
+            | "Column"
+            | "Palette"
+            | "Time bin"
+            | q::MAP
+            | "Min"
+            | "Max"
+            | "Start"
+            | "End"
+            | "Bins"
+            | "Height"
+            | "Width" => 46.,
             l if l == q::TEMPERATURE.name => 86.,
             _ if unit == q::DENSITY.unit => 46.,
             _ => 130.,

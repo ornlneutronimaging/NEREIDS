@@ -353,7 +353,7 @@ fn map(gui: &mut Gui, cancel: bool) {
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
     gui.get_by_label(selected_reason);
     check_grid(gui, grid);
-    press(gui, "Single fit");
+    combo(gui, "View", "Single fit");
     assert!(Arc::ptr_eq(&displayed(gui), &single));
     assert_eq!(
         crate::edits::stale(&gui.state().state),
@@ -362,7 +362,7 @@ fn map(gui: &mut Gui, cancel: bool) {
     if region {
         gui.get_by_label("Regions changed since this fit.");
     }
-    press(gui, "Inspect map");
+    combo(gui, "View", "Map");
     assert!(Arc::ptr_eq(&displayed(gui), &replay));
     assert_eq!(crate::edits::stale(&gui.state().state), None);
 

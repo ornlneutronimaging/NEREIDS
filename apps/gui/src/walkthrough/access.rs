@@ -55,6 +55,7 @@ pub(super) fn contracts() {
         gui.key_press(egui::Key::Enter);
         gui.run_steps(4);
         assert!(gui.state().state.periodic_table_open);
+        table_layout(&mut gui);
         for _ in 0..4 {
             gui.key_press(egui::Key::Tab);
             gui.run_steps(2);
@@ -71,6 +72,80 @@ pub(super) fn contracts() {
         press(&mut gui, "Copy citation");
         press(&mut gui, "Close");
     }
+}
+
+fn table_layout(gui: &mut Gui) {
+    let ctx = gui.state().state.egui_ctx.clone().unwrap();
+    let initial = ctx.content_rect().size();
+    let theme = gui.state().state.theme_preference;
+    for preference in [ThemePreference::Light, ThemePreference::Dark] {
+        gui.state_mut().state.theme_preference = preference;
+        for size in [TextSize::Default, TextSize::Large, TextSize::Larger] {
+            gui.state_mut().state.display.size = size;
+            for dims in [egui::vec2(1440., 900.), egui::vec2(1024., 700.)] {
+                gui.set_size(dims);
+                gui.run_steps(5);
+                let (viewport, content, offset) = ctx
+                    .data(|d| {
+                        d.get_temp::<(egui::Rect, egui::Vec2, egui::Vec2)>(egui::Id::new(
+                            "table viewport",
+                        ))
+                    })
+                    .unwrap();
+                let layer = ctx.memory(|m| m.top_modal_layer().unwrap());
+                let window = ctx.memory(|m| m.area_rect(layer.id).unwrap());
+                assert!(ctx.content_rect().contains_rect(window) && window.contains_rect(viewport));
+                let bounds = egui::Rect::from_min_size(viewport.min - offset, content);
+                let border = ThemeColors::from_ctx(&ctx).border;
+                for axis in 0..2 {
+                    if content[axis] > viewport.size()[axis] {
+                        let cross = 1 - axis;
+                        let thumb = gui.output().shapes.iter().any(|s| {
+                            let egui::Shape::Rect(r) = &s.shape else {
+                                return false;
+                            };
+                            r.fill == border
+                                && window.contains_rect(r.rect)
+                                && r.rect.min[cross] >= viewport.max[cross]
+                                && r.rect.size()[axis] > 30.
+                                && r.rect.size()[cross] >= 3.
+                        });
+                        assert!(thumb, "missing scrollbar on axis {axis} at {size:?}");
+                    }
+                }
+                for z in 1..=118 {
+                    let symbol = endf_mat::element_symbol(z).unwrap();
+                    let rect = gui.get(By::new().role(Role::Button).label(symbol)).rect();
+                    assert!(
+                        rect.is_positive() && bounds.expand(1.).contains_rect(rect),
+                        "{symbol} {rect:?} outside {bounds:?}"
+                    );
+                    if size == TextSize::Default {
+                        assert!(
+                            viewport.contains_rect(rect),
+                            "{symbol} {rect:?} outside {viewport:?}"
+                        );
+                    }
+                }
+                if size != TextSize::Default {
+                    for symbol in ["Og", "H"] {
+                        let button = By::new().role(Role::Button).label(symbol);
+                        gui.get(button.clone()).focus();
+                        gui.run_steps(6);
+                        let rect = gui.get(button).rect();
+                        assert!(
+                            viewport.expand(1.).contains_rect(rect),
+                            "focused {symbol} {rect:?} outside {viewport:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    gui.state_mut().state.theme_preference = theme;
+    gui.set_size(initial);
+    gui.state_mut().state.display.size = TextSize::Default;
+    gui.run_steps(4);
 }
 
 pub(super) fn name(node: &egui_kittest::Node<'_>) -> String {
@@ -163,19 +238,7 @@ pub(super) fn walk(gui: &mut Gui) {
                 gui.run_steps(2);
                 surface::layout(gui);
                 if gui.state().state.guided_step == GuidedStep::Analyze {
-                    for shape in &gui.output().shapes {
-                        if let egui::Shape::Text(t) = &shape.shape
-                            && (t.galley.text() == crate::quantity::ENERGY_AXIS
-                                || t.galley.text() == crate::quantity::TIME_AXIS)
-                        {
-                            let ink = t.visual_bounding_rect();
-                            assert!(
-                                shape.clip_rect.contains_rect(ink),
-                                "axis {ink:?} clip {:?}",
-                                shape.clip_rect
-                            );
-                        }
-                    }
+                    spectrum_labels(gui);
                 }
             }
         }
@@ -227,4 +290,56 @@ pub(super) fn preferences() {
     assert!(old.state.expert);
     assert_eq!(old.state.theme_preference, ThemePreference::Light);
     assert_eq!(old.state.recent, paths);
+}
+
+fn spectrum_labels(gui: &Gui) {
+    use crate::quantity as q;
+    let state = &gui.state().state;
+    let menu = gui.query(By::new().role(Role::Button).label(q::TEMPERATURE.name));
+    if state.isotope_entries.len() + state.isotope_groups.len() > 1 {
+        assert!(menu.is_some(), "missing temperature menu");
+    }
+    let mut caption = menu.is_none();
+    let mut x_axis = false;
+    let mut y_axis = false;
+    for shape in &gui.output().shapes {
+        let egui::Shape::Text(t) = &shape.shape else {
+            continue;
+        };
+        let text = t.galley.text();
+        if let Some(ref menu) = menu
+            && text.starts_with(q::TEMPERATURE.name)
+        {
+            let value = menu.value().expect("temperature setting");
+            let setting = if state.fit_temperature {
+                "Free"
+            } else {
+                "Fixed"
+            };
+            assert!(value.contains(setting));
+            assert!(
+                value.contains(&q::TEMPERATURE.with_unit(state.temperature_k))
+                    && text.contains(&value)
+                    && !t.galley.elided,
+                "Temperature caption {text} missing {value}"
+            );
+            caption = true;
+        } else if matches!(text, q::ENERGY_AXIS | q::TIME_AXIS | "Frame index") {
+            x_axis = true;
+        } else if matches!(text, q::COUNTS | q::TRANSMISSION) && t.angle != 0. {
+            y_axis = true;
+        } else {
+            continue;
+        }
+        let ink = t.visual_bounding_rect();
+        assert!(
+            shape.clip_rect.contains_rect(ink),
+            "{text} {ink:?} clip {:?}",
+            shape.clip_rect
+        );
+    }
+    assert!(
+        x_axis && y_axis && caption,
+        "x {x_axis} y {y_axis} temperature {caption}"
+    );
 }

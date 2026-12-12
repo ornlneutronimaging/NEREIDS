@@ -163,8 +163,14 @@ pub(super) fn layout(gui: &Gui) {
                 rows.push(r.center().y);
             }
         }
+        let wrapped = screen.width() < 1100.
+            && state.display.size == crate::theme::TextSize::Large
+            && gui
+                .query(By::new().role(Role::Button).label("Temperature"))
+                .is_some();
+        let limit = if wrapped { 3 } else { 2 };
         assert!(
-            (1..=2).contains(&rows.len()),
+            (1..=limit).contains(&rows.len()),
             "Analyze rows {rows:?} {controls:?}"
         );
     }
@@ -682,10 +688,10 @@ fn extras(gui: &mut Gui) {
     combo(gui, "Fit target", "Pixel");
     press(gui, "Fit pixel");
     assert!(gui.query_by_label(label).is_none());
-    press(gui, "Inspect map");
+    combo(gui, "View", "Map");
     gui.get_by_label(label);
     assert!(gui.state().state.inspecting_map());
-    press(gui, "Single fit");
+    combo(gui, "View", "Single fit");
     assert!(!gui.state().state.inspecting_map());
     assert!(gui.state().state.pixel_fit_result.is_some());
     if gui.state().state.input_mode == InputMode::TiffPair {
@@ -699,7 +705,7 @@ fn extras(gui: &mut Gui) {
         pick(gui, "Choose export folder", root);
         press(gui, "Export results");
         gui.get_by_label("Export as fit-2.json");
-        press(gui, "Inspect map");
+        combo(gui, "View", "Map");
         press(gui, "Export");
         gui.get_by_label("Export results");
         let density = "Fe-56_density.tiff";
@@ -713,7 +719,7 @@ fn extras(gui: &mut Gui) {
         press(gui, "Export to maps-3/");
         assert!(root.join("maps-3").join(density).is_file());
         assert_eq!(std::fs::read(root.join(density)).unwrap(), b"original");
-        press(gui, "Single fit");
+        combo(gui, "View", "Single fit");
     }
     prev(gui);
     prev(gui);
