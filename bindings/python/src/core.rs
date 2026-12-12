@@ -13,10 +13,16 @@ type ResonanceTuple = (f64, f64, f64, f64);
 #[derive(Clone)]
 pub(super) struct PyResonanceData {
     pub(super) inner: Arc<ResonanceData>,
+    pub(super) library: Option<EndfLibrary>,
 }
 
 #[pymethods]
 impl PyResonanceData {
+    #[getter]
+    pub(super) fn endf_library(&self) -> Option<&'static str> {
+        self.library.map(EndfLibrary::name)
+    }
+
     fn __repr__(&self) -> String {
         let n_res: usize = self.inner.total_resonance_count();
         format!(
@@ -109,18 +115,10 @@ fn parse_library_name(library: Option<&str>) -> PyResult<EndfLibrary> {
     let Some(library) = library else {
         return Ok(EndfLibrary::default());
     };
-    match library {
-        "endf8.0" | "endf/b-viii.0" => Ok(EndfLibrary::EndfB8_0),
-        "endf8.1" | "endf/b-viii.1" => Ok(EndfLibrary::EndfB8_1),
-        "jeff3.3" => Ok(EndfLibrary::Jeff3_3),
-        "jendl5" => Ok(EndfLibrary::Jendl5),
-        "tendl2023" | "tendl-2023" => Ok(EndfLibrary::Tendl2023),
-        "cendl3.2" | "cendl-3.2" => Ok(EndfLibrary::Cendl3_2),
-        _ => Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "Unknown library '{}'. Use one of: endf8.0, endf8.1, jeff3.3, jendl5, tendl2023, cendl3.2",
-            library
-        ))),
-    }
+    EndfLibrary::from_name(library).ok_or_else(|| PyValueError::new_err(format!(
+        "Unknown library '{}'. Use one of: endf8.0, endf8.1, jeff3.3, jendl5, tendl2023, cendl3.2",
+        library
+    )))
 }
 
 fn endf_error(error: EndfRetrievalError) -> PyErr {
@@ -142,7 +140,7 @@ fn endf_error(error: EndfRetrievalError) -> PyErr {
 pub(super) struct PyIsotopeGroup {
     pub(super) inner: IsotopeGroup,
     /// Loaded ENDF resonance data for each member (indexed by position).
-    pub(super) resonance_data: Vec<Option<Arc<ResonanceData>>>,
+    resonance_data: Vec<Option<PyResonanceData>>,
 }
 
 #[pymethods]
@@ -207,10 +205,7 @@ impl PyIsotopeGroup {
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
         Ok(Self {
             inner,
-            resonance_data: members
-                .into_iter()
-                .map(|(data, _)| Some(data.inner))
-                .collect(),
+            resonance_data: members.into_iter().map(|(data, _)| Some(data)).collect(),
         })
     }
 
@@ -229,7 +224,14 @@ impl PyIsotopeGroup {
             .detach(|| {
                 members
                     .iter()
-                    .map(|(iso, _)| endf::load_endf(iso, lib).map(|data| Some(Arc::new(data))))
+                    .map(|(iso, _)| {
+                        endf::load_endf(iso, lib).map(|data| {
+                            Some(PyResonanceData {
+                                inner: Arc::new(data),
+                                library: Some(lib),
+                            })
+                        })
+                    })
                     .collect::<Result<Vec<_>, _>>()
             })
             .map_err(endf_error)?;
@@ -275,18 +277,15 @@ impl PyIsotopeGroup {
     /// - `ValueError` — If not all members have loaded ENDF data.
     #[getter]
     fn resonance_data(&self) -> PyResult<Vec<PyResonanceData>> {
-        if !self.resonance_data.iter().all(|d| d.is_some()) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "Not all group members have loaded ENDF data. Call load_endf() first.",
-            ));
-        }
-        Ok(self
-            .resonance_data
+        self.resonance_data
             .iter()
-            .map(|d| PyResonanceData {
-                inner: d.clone().unwrap(),
+            .cloned()
+            .collect::<Option<_>>()
+            .ok_or_else(|| {
+                PyValueError::new_err(
+                    "Not all group members have loaded ENDF data. Call load_endf() first.",
+                )
             })
-            .collect())
     }
 
     fn __repr__(&self) -> String {
@@ -389,6 +388,7 @@ fn load_endf(
 
     Ok(PyResonanceData {
         inner: Arc::new(data),
+        library: Some(lib),
     })
 }
 
@@ -408,6 +408,7 @@ fn load_endf_file(py: Python<'_>, path: &str) -> PyResult<PyResonanceData> {
         .map_err(endf_error)?;
     Ok(PyResonanceData {
         inner: Arc::new(data),
+        library: None,
     })
 }
 
@@ -500,6 +501,7 @@ fn create_resonance_data(
     };
 
     Ok(PyResonanceData {
+        library: None,
         inner: Arc::new(ResonanceData {
             smooth: Default::default(),
             isotope: Isotope::new(z, a).map_err(|e| {
@@ -630,7 +632,8 @@ pub(super) fn members(
                         Ok((
                             data.ok_or_else(|| {
                                 PyValueError::new_err("load every isotope group member")
-                            })?,
+                            })?
+                            .inner,
                             *f,
                         ))
                     })

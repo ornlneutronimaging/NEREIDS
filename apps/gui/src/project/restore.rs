@@ -123,15 +123,8 @@ pub(super) fn state_from_snapshot(
     state.proton_charge_sample = snap.proton_charge_sample;
     state.proton_charge_ob = snap.proton_charge_ob;
 
-    state.endf_library = match snap.endf_library.as_str() {
-        "ENDF/B-VIII.1" => nereids_io::endf::EndfLibrary::EndfB8_1,
-        "JEFF-3.3" => nereids_io::endf::EndfLibrary::Jeff3_3,
-        "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
-        "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
-        "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
-        "ENDF/B-VIII.0" => nereids_io::endf::EndfLibrary::EndfB8_0,
-        _ => nereids_io::endf::EndfLibrary::default(),
-    };
+    state.endf_library =
+        nereids_io::endf::EndfLibrary::from_name(&snap.endf_library).unwrap_or_default();
 
     let endf_cache: HashMap<String, ResonanceData> = snap.endf_cache.into_iter().collect();
 
