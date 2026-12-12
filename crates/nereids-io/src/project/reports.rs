@@ -63,7 +63,12 @@ fn validate(reports: &ProjectReports) -> Result<(), IoError> {
                     || e.standard_error.dim() != shape
                     || e.bound.dim() != shape
                     || e.determined.dim() != shape
+                    || e.determined.iter().any(|&v| v > 1)
+                    || e.bound.iter().any(|&v| v > 3)
             })
+            || m.max_pre_origin_fraction
+                .as_ref()
+                .is_some_and(|v| v.dim() != shape)
             || m.status.iter().any(|&v| v > 8)
             || m.complete != (!m.status.iter().any(|&s| s == 8))
         {

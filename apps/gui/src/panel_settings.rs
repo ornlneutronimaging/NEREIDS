@@ -240,7 +240,7 @@ pub(crate) fn member(
                 .filter(|m| (m.z, m.a) == (z, a))
                 .find_map(|m| m.resonance_data.as_ref())
         })
-        .ok_or_else(|| format!("Load resonance data for Z={z}, A={a}"))
+        .ok_or_else(|| nereids_analysis::AnalysisError::missing_isotope(z, a).to_string())
 }
 
 pub(crate) fn settings(
@@ -256,18 +256,19 @@ pub(crate) fn settings(
         }
         nereids_analysis::FitPath::Counts => counts(state),
     };
-    if state.calibration.is_none()
-        && settings.instrument.is_none()
-        && let Some(r) = crate::widgets::design::build_resolution_function(
-            state.resolution_enabled,
-            &state.resolution_mode,
-            state.geometry.flight_path_m.unwrap_or_default(),
-        )?
-    {
-        settings.instrument = Some(nereids_io::settings::TransmissionInstrument::Measured(
-            nereids_analysis::calibration::save_resolution(&r),
-        ));
-    }
+    nereids_analysis::calibration::select_instrument(
+        &mut settings,
+        state.calibration.as_ref(),
+        || {
+            crate::widgets::design::build_resolution_function(
+                state.resolution_enabled,
+                &state.resolution_mode,
+                state.geometry.flight_path_m.unwrap_or_default(),
+            )
+            .map_err(nereids_analysis::AnalysisError::Input)
+        },
+    )
+    .map_err(|e| e.to_string())?;
     Ok(settings)
 }
 

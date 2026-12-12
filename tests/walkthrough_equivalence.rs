@@ -123,7 +123,15 @@ fn compare(
                     .iter()
                     .map(|g| T::density(g.density.start()))
                     .collect(),
-                temperature_k: T::Fixed(fixture::TEMPERATURE_K),
+                temperature_k: if matches!(config.spectrum.temperature, Param::Free { .. }) {
+                    T::Free {
+                        start: fixture::TEMPERATURE_K,
+                        lower: 1.,
+                        upper: f64::INFINITY,
+                    }
+                } else {
+                    T::Fixed(fixture::TEMPERATURE_K)
+                },
                 normalization: Normalization::new(
                     [
                         T::Free {
@@ -219,7 +227,15 @@ fn compare(
                 .collect();
             let direct = counts::CountsConfig {
                 groups,
-                temperature: counts::Parameter::fixed(fixture::TEMPERATURE_K),
+                temperature: if matches!(config.spectrum.temperature, Param::Free { .. }) {
+                    counts::Parameter {
+                        initial: fixture::TEMPERATURE_K,
+                        lower: 1.,
+                        upper: f64::INFINITY,
+                    }
+                } else {
+                    counts::Parameter::fixed(fixture::TEMPERATURE_K)
+                },
                 normalization: [
                     counts::Parameter {
                         initial: 1.,
@@ -351,6 +367,13 @@ fn seeded_walkthrough_fits() {
                     fixture::THICK,
                 ),
             ] {
+                if !reference && matches!(selection, Selection::Region(_)) {
+                    config.spectrum.temperature = Param::Free {
+                        start: fixture::TEMPERATURE_K,
+                        lower: Some(1.),
+                        upper: None,
+                    };
+                }
                 let densities = if reference { fixture::REFERENCE } else { truth };
                 config.spectrum.groups = [(26, 56, "Fe-56"), (9, 19, "F")]
                     .into_iter()

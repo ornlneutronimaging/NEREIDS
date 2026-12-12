@@ -1,102 +1,53 @@
-use crate::{AnalysisError, Axis, Geometry};
+use crate::{
+    AnalysisError, Axis, Dataset, Exposure, Measurement, Selection, SpectrumData, Uncertainty,
+};
 use ndarray::{Array2, Array3};
 use nereids_io::reduce;
-pub use reduce::{Exposure, resolve_exposure};
-use serde::{Deserialize, Serialize};
+pub use reduce::resolve_exposure;
 use std::sync::Arc;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum Uncertainty {
-    Supplied(Arc<Array3<f64>>),
-    Unweighted,
+pub fn transmission_uncertainty(
+    supplied: Option<Arc<Array3<f64>>>,
+    unweighted: bool,
+) -> Result<Uncertainty, AnalysisError> {
+    match supplied {
+        Some(cube) => Ok(Uncertainty::Supplied(cube)),
+        None if unweighted && crate::defaults::EXPLICIT_UNWEIGHTED => Ok(Uncertainty::Unweighted),
+        None => Err(AnalysisError::Input(
+            "Supply transmission uncertainties or choose an unweighted fit.".into(),
+        )),
+    }
 }
-
-impl Uncertainty {
-    pub fn from_input(
-        supplied: Option<Arc<Array3<f64>>>,
-        unweighted: bool,
-    ) -> Result<Self, AnalysisError> {
-        match supplied {
-            Some(cube) => Ok(Self::Supplied(cube)),
-            None if unweighted => Ok(Self::Unweighted),
-            None => Err(AnalysisError::Input(
-                "Supply transmission uncertainties or choose an unweighted fit.".into(),
-            )),
+pub fn prepare_transmission(
+    uncertainty: &Uncertainty,
+    values: &Array3<f64>,
+) -> Result<reduce::NormalizedData, AnalysisError> {
+    let uncertainty = match uncertainty {
+        Uncertainty::Supplied(cube) if cube.dim() == values.dim() => cube.as_ref().clone(),
+        Uncertainty::Supplied(_) => {
+            return Err(AnalysisError::Input(
+                "Supply one uncertainty for each transmission observation.".into(),
+            ));
         }
-    }
-    pub fn prepare(&self, values: &Array3<f64>) -> Result<reduce::NormalizedData, AnalysisError> {
-        let uncertainty = match self {
-            Self::Supplied(cube) if cube.dim() == values.dim() => cube.as_ref().clone(),
-            Self::Supplied(_) => {
-                return Err(AnalysisError::Input(
-                    "Supply one uncertainty for each transmission observation.".into(),
-                ));
-            }
-            Self::Unweighted => Array3::ones(values.raw_dim()),
-        };
-        Ok(reduce::NormalizedData {
-            transmission: values.clone(),
-            uncertainty,
-        })
-    }
+        Uncertainty::Unweighted => Array3::ones(values.raw_dim()),
+    };
+    Ok(reduce::NormalizedData {
+        transmission: values.clone(),
+        uncertainty,
+    })
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum Measurement {
-    Counts {
-        sample: Arc<Array3<f64>>,
-        open_beam: Arc<Array3<f64>>,
-        exposure: Exposure,
-    },
-    Transmission {
-        values: Arc<Array3<f64>>,
-        uncertainty: Uncertainty,
-    },
+pub(crate) fn selected_pixels(
+    dataset: &Dataset,
+    selection: &Selection,
+) -> Result<Vec<(usize, usize)>, AnalysisError> {
+    selected(
+        &dataset.axis,
+        dataset.shape(),
+        dataset.pixel_mask.as_ref(),
+        selection,
+    )
 }
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Dataset {
-    pub axis: Axis,
-    pub geometry: Geometry,
-    #[serde(default)]
-    pub incident_flux: Option<Vec<(f64, f64)>>,
-    pub measurement: Measurement,
-    pub pixel_mask: Option<Array2<bool>>,
-}
-
-use nereids_core::records::Selection;
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SpectrumData {
-    pub selection: Selection,
-    pub axis: Axis,
-    pub values: Vec<f64>,
-    pub uncertainty: Vec<f64>,
-    pub missing: Vec<bool>,
-    pub counts: Option<[Vec<f64>; 2]>,
-    pub pixels: usize,
-}
-
-impl Dataset {
-    pub fn shape(&self) -> (usize, usize, usize) {
-        match &self.measurement {
-            Measurement::Transmission { values, .. } => values.dim(),
-            Measurement::Counts { sample, .. } => sample.dim(),
-        }
-    }
-
-    pub(crate) fn selected(
-        &self,
-        selection: &Selection,
-    ) -> Result<Vec<(usize, usize)>, AnalysisError> {
-        selected(
-            &self.axis,
-            self.shape(),
-            self.pixel_mask.as_ref(),
-            selection,
-        )
-    }
-}
-
 fn selected(
     axis: &Axis,
     (bins, h, w): (usize, usize, usize),
@@ -166,7 +117,7 @@ pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData
             exposure,
             ..
         } => {
-            let pixels = dataset.selected(selection)?;
+            let pixels = selected_pixels(dataset, selection)?;
             if sample.dim() != open_beam.dim() {
                 return Err(AnalysisError::Input(
                     "Supply paired sample and open-beam cubes with the same dimensions.".into(),
@@ -278,15 +229,6 @@ pub fn region_mask(
     }))
 }
 
-impl SpectrumData {
-    pub fn plot_values(&self) -> Vec<f64> {
-        self.values
-            .iter()
-            .zip(&self.missing)
-            .map(|(&v, &missing)| if missing { f64::NAN } else { v })
-            .collect()
-    }
-}
 pub fn scaled_open(open: &[f64], exposure: f64) -> Vec<f64> {
     open.iter().map(|&v| exposure * v).collect()
 }
@@ -332,9 +274,9 @@ pub fn effective_pixel_mask(
 ) -> (Option<Array2<bool>>, Option<String>) {
     match reduce::combine_masks(declared, detected) {
         Ok(mask) => (mask, None),
-        Err(_) => {
-            let (h, w) = declared.unwrap().dim();
-            let (dh, dw) = detected.unwrap().dim();
+        Err(_) if let (Some(declared), Some(mask)) = (declared, detected) => {
+            let (h, w) = declared.dim();
+            let (dh, dw) = mask.dim();
             (
                 detected.cloned(),
                 Some(format!(
@@ -342,5 +284,6 @@ pub fn effective_pixel_mask(
                 )),
             )
         }
+        Err(error) => (None, Some(error.to_string())),
     }
 }

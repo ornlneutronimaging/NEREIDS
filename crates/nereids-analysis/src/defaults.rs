@@ -1,17 +1,50 @@
 use crate::{FitGroup, FitSettings, Param};
 use nereids_io::settings::FitPath;
 
-pub const TEMPERATURE_K: f64 = 293.6;
-const AMPLITUDE: Param = Param::Free {
-    start: 1.,
-    lower: Some(0.5),
-    upper: Some(1.5),
-};
+struct Policy {
+    temperature: f64,
+    density: f64,
+    amplitude: Param,
+    slope_limit: f64,
+    calibration_time_span: f64,
+    calibration_length_fraction: f64,
+    transmission_iterations: usize,
+    counts_iterations: usize,
+    omission_limit: f64,
+    explicit_unweighted: bool,
+    mask_rule: &'static str,
+    window_rule: &'static str,
+    energy_scale_rule: &'static str,
+}
 
-pub(crate) const TRANSMISSION_ITERATIONS: usize = 500;
-pub const COUNTS_ITERATIONS: usize = 200;
-pub(crate) const PRE_ORIGIN_LIMIT: f64 = 1e-6;
-pub const INITIAL_DENSITY: f64 = 1e-3;
+const fn policy() -> Policy {
+    Policy {
+        temperature: 293.6,
+        density: 1e-3,
+        amplitude: Param::Free {
+            start: 1.,
+            lower: Some(0.5),
+            upper: Some(1.5),
+        },
+        slope_limit: 0.05,
+        calibration_time_span: 10.,
+        calibration_length_fraction: 0.05,
+        transmission_iterations: 500,
+        counts_iterations: 200,
+        omission_limit: 1e-6,
+        explicit_unweighted: true,
+        mask_rule: "detected and declared masks combined and applied in every front end",
+        window_rule: "a bin is in the window if the energy of its time on the scale in use is inside it",
+        energy_scale_rule: "absolute time origin and flight path",
+    }
+}
+
+pub const TEMPERATURE_K: f64 = policy().temperature;
+pub const INITIAL_DENSITY: f64 = policy().density;
+pub(crate) const TRANSMISSION_ITERATIONS: usize = policy().transmission_iterations;
+pub const COUNTS_ITERATIONS: usize = policy().counts_iterations;
+pub(crate) const PRE_ORIGIN_LIMIT: f64 = policy().omission_limit;
+pub(crate) const EXPLICIT_UNWEIGHTED: bool = policy().explicit_unweighted;
 
 pub(crate) fn free(start: f64, lower: Option<f64>, upper: Option<f64>) -> Param {
     Param::Free {
@@ -35,12 +68,12 @@ pub fn temperature(start: f64, vary: bool) -> Param {
 
 pub fn normalization(amplitude: bool, baseline: bool) -> [Param; 3] {
     let a = if amplitude {
-        AMPLITUDE
+        policy().amplitude
     } else {
         Param::Fixed(1.)
     };
     let slope = if baseline {
-        free(0., Some(-0.05), Some(0.05))
+        free(0., Some(-policy().slope_limit), Some(policy().slope_limit))
     } else {
         Param::Fixed(0.)
     };
@@ -56,9 +89,18 @@ pub fn background(start: f64, vary: bool) -> Param {
 }
 
 pub(crate) fn calibration(time: f64, path: f64) -> (Param, Param) {
+    let p = policy();
     (
-        free(time, Some(time - 10.), Some(time + 10.)),
-        free(path, Some(path * 0.95), Some(path * 1.05)),
+        free(
+            time,
+            Some(time - p.calibration_time_span),
+            Some(time + p.calibration_time_span),
+        ),
+        free(
+            path,
+            Some(path * (1. - p.calibration_length_fraction)),
+            Some(path * (1. + p.calibration_length_fraction)),
+        ),
     )
 }
 
@@ -66,6 +108,7 @@ pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
     let mut settings = FitSettings::empty(path);
     settings.spectrum.calibrate_time_zero = true;
     settings.spectrum.calibrate_flight_path = true;
+    settings.background = [background(0., false); 5];
     settings.background_scales = [Param::Fixed(1.); 2];
     settings.nodes_per_bin = 4;
     settings.pre_origin_limit = PRE_ORIGIN_LIMIT;
@@ -176,19 +219,95 @@ pub fn markdown() -> String {
         "preset instrument"
     };
     let baseline = fit.background[0];
+    let policy = policy();
+    let uncertainty_rule = if policy.explicit_unweighted {
+        "must be supplied, or the user chooses \"unweighted\", in which case reported errors are scaled by the residual variance and labelled so"
+    } else {
+        "must be supplied"
+    };
     let rows = [
-        ("Temperature", format!("{} K {}; when free, bounds [{} K, {}]",temp.start(),status(temp),bound(temp_low),bound(temp_high)), "GUI 296 K; Python lower bound 0"),
-        ("Density",format!("{}, start {:e} atoms/barn, lower {}, {density_high}",status(density),density.start(),bound(density_low)),"same"),
-        ("Normalization",format!("amplitude {} in [{}, {}]; slope terms {} at {} unless \"baseline\" is on, then ±{}",status(amp),bound(amp_low),bound(amp_high),status(slope),slope.start(),bound(slope_limit)),"GUI and Python fixed at 1"),
-        ("Background",format!("{} at {}; each term freed individually",status(baseline),baseline.start()),"GUI froze D and F and tied the rest to the amplitude"),
-        ("Time origin and flight path in a fit",geometry.into(),"same"),
-        ("Calibration",format!("time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; density and temperature held at the reference values",status(time)),"GUI only"),
-        ("Resolution",resolution.into(),"GUI preset 1 µs and 0.01 m"),
-        ("Flight path, time origin",format!("{input_geometry}; required as section 3.2 says"),"25 m in places"),
-        ("Uncertainty of pre-normalized transmission","must be supplied, or the user chooses \"unweighted\", in which case reported errors are scaled by the residual variance and labelled so".into(),"GUI 1.0, MCP 0.01"),
-        ("Dead and hot pixels","detected and declared masks combined and applied in every front end".into(),"MCP never applied them"),
-        ("Fit window mask","a bin is in the window if the energy of its time on the scale in use is inside it".into(),"two rules"),
-        ("Reported energy scale","absolute time origin and flight path".into(),"GUI reported offset and ratio"),
+        (
+            "Temperature",
+            format!(
+                "{} K {}; when free, bounds [{} K, {}]",
+                temp.start(),
+                status(temp),
+                bound(temp_low),
+                bound(temp_high)
+            ),
+            "GUI 296 K; Python lower bound 0",
+        ),
+        (
+            "Density",
+            format!(
+                "{}, start {:e} atoms/barn, lower {}, {density_high}",
+                status(density),
+                density.start(),
+                bound(density_low)
+            ),
+            "same",
+        ),
+        (
+            "Normalization",
+            format!(
+                "amplitude {} in [{}, {}]; slope terms {} at {} unless \"baseline\" is on, then ±{}",
+                status(amp),
+                bound(amp_low),
+                bound(amp_high),
+                status(slope),
+                slope.start(),
+                bound(slope_limit)
+            ),
+            "GUI and Python fixed at 1",
+        ),
+        (
+            "Background",
+            format!(
+                "{} at {}; each term freed individually",
+                status(baseline),
+                baseline.start()
+            ),
+            "GUI froze D and F and tied the rest to the amplitude",
+        ),
+        (
+            "Time origin and flight path in a fit",
+            geometry.into(),
+            "same",
+        ),
+        (
+            "Calibration",
+            format!(
+                "time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; density and temperature held at the reference values",
+                status(time)
+            ),
+            "GUI only",
+        ),
+        (
+            "Resolution",
+            resolution.into(),
+            "GUI preset 1 µs and 0.01 m",
+        ),
+        (
+            "Flight path, time origin",
+            format!("{input_geometry}; required as section 3.2 says"),
+            "25 m in places",
+        ),
+        (
+            "Uncertainty of pre-normalized transmission",
+            uncertainty_rule.into(),
+            "GUI 1.0, MCP 0.01",
+        ),
+        (
+            "Dead and hot pixels",
+            policy.mask_rule.into(),
+            "MCP never applied them",
+        ),
+        ("Fit window mask", policy.window_rule.into(), "two rules"),
+        (
+            "Reported energy scale",
+            policy.energy_scale_rule.into(),
+            "GUI reported offset and ratio",
+        ),
     ];
     let mut text = String::from("| Quantity | Default from 0.4.0 | Was |\n|---|---|---|\n");
     for (quantity, rule, history) in rows {

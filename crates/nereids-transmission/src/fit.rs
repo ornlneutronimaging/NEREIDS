@@ -592,7 +592,7 @@ fn fit_cached<'a>(
 mod map;
 pub use map::{
     Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
-    map_transmission_with_region,
+    map_transmission_with_region, visit_transmission_map,
 };
 
 pub struct Reference<'a> {

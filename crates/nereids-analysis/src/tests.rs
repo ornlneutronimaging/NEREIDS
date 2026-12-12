@@ -1,4 +1,5 @@
 use super::*;
+mod adapters;
 use ndarray::{Array2, arr3};
 use nereids_core::units::EnergyScale;
 use nereids_io::spectrum::{SpectrumUnit::*, SpectrumValueKind::*};
@@ -263,12 +264,51 @@ fn actionable_messages() {
         .into_iter()
         .map(crate::counts::error),
     );
+    use nereids_io::error::IoError as I;
+    cases.extend(
+        [
+            I::FileNotFound("sample.h5".into(), std::io::ErrorKind::NotFound.into()),
+            I::NotADirectory("sample".into()),
+            I::TiffDecode("missing header".into()),
+            I::DimensionMismatch {
+                expected: (4, 4),
+                got: (3, 2),
+                frame: 0,
+            },
+            I::ShapeMismatch("invalid detector plane".into()),
+            I::NoMatchingFiles {
+                directory: "sample".into(),
+                pattern: "*.tif".into(),
+            },
+            I::EdgeMismatch {
+                index: 2,
+                sample: None,
+                open_beam: Some(1.),
+            },
+            I::InvalidParameter("invalid axis".into()),
+            I::TiffEncode("unwritable frame".into()),
+            I::WriteError("unwritable path".into()),
+            I::Hdf5Error("missing group".into()),
+            I::ChunkMismatch {
+                directory: "data".into(),
+                details: "missing frame".into(),
+            },
+            I::BadPixelValue {
+                file: "sample".into(),
+                frame: 1,
+                index: 2,
+                value: -3.,
+            },
+        ]
+        .into_iter()
+        .map(AnalysisError::from),
+    );
     for e in cases {
         let message = e.to_string();
         assert!(
             [
                 "Supply", "Enter", "Run", "Check", "Include", "Free", "Choose", "Reduce", "Widen",
-                "Fix", "Adjust", "Narrow", "Increase"
+                "Fix", "Adjust", "Narrow", "Mask", "Select", "Increase"
             ]
             .iter()
             .any(|v| message.contains(v)),
@@ -323,6 +363,8 @@ fn embedded_project_matches_library_calls() {
     let isotopes = Isotopes::from([((26, 56), rd.clone())]);
     let t = &project.transmission;
     let c = &project.counts;
+    adapters::configurations(&d, &isotopes, t, c);
+    adapters::descending_spectra(&d, &isotopes, t, &times);
     let selection = Selection::Pixel(0, 0);
     let no_progress = |_: usize, _: usize, _: Option<f64>| false;
     let tf = fit(&d, &selection, &isotopes, t, None, &no_progress).unwrap();
@@ -400,14 +442,30 @@ fn embedded_project_matches_library_calls() {
         sigma: &sigma,
         excluded: None,
     };
-    let direct = fit_transmission(
-        &td,
-        &TransmissionConfig {
-            groups: &groups,
-            layout,
+    let trans_config = TransmissionConfig {
+        groups: &groups,
+        layout,
+    };
+    let direct = fit_transmission(&td, &trans_config).unwrap();
+    use nereids_transmission::fit::{Progress, TransmissionCube, map_transmission};
+    let direct_map = map_transmission(
+        &TransmissionCube {
+            rows: 1,
+            columns: 1,
+            times_us: &times,
+            bin_edges_us: Some(&edges),
+            incident_flux: None,
+            transmission: &values,
+            sigma: &sigma,
+            excluded: None,
+        },
+        &trans_config,
+        &Progress {
+            cancel: &|_, _| false,
         },
     )
     .unwrap();
+    let direct_t_pixel = direct_map.pixels.into_iter().next().unwrap().unwrap();
     for (r, e) in tf.estimates.iter().zip(&direct.parameters) {
         assert_eq!(r.value.to_bits(), e.value.to_bits());
         assert_eq!(
@@ -482,6 +540,18 @@ fn embedded_project_matches_library_calls() {
         reference_energy_ev: c.spectrum.reference_ev,
         ..Default::default()
     };
+    let mut map_cfg = cfg.clone();
+    map_cfg.keep_map_spectra = true;
+    let direct_counts_map = nereids_counts::map_counts(
+        &nereids_counts::CountsCube {
+            regions: vec![cd.clone()],
+        },
+        &cal,
+        &map_cfg,
+        &|_, _| false,
+    )
+    .unwrap();
+    let direct_c_pixel = direct_counts_map.fits.into_iter().next().unwrap().unwrap();
     let direct = fit_counts(&cd, &cal, &cfg).unwrap();
     assert_eq!(
         cf.estimates[0].value.to_bits(),
@@ -498,6 +568,27 @@ fn embedded_project_matches_library_calls() {
     for (config, single) in [(t, &tf), (c, &cf)] {
         let m = map(&d, &mask, &isotopes, config, None, &no_progress).unwrap();
         let pixel = predict_pixel(&d, &isotopes, &m, 0, 0).unwrap();
+        match config.path {
+            FitPath::Transmission => {
+                assert_eq!(pixel.predicted, direct_t_pixel.predicted);
+                assert_eq!(m.statistic[(0, 0)], direct_t_pixel.chi_square);
+                for (actual, reference) in pixel.estimates.iter().zip(&direct_t_pixel.parameters) {
+                    assert_eq!(actual.value, reference.value);
+                    assert_eq!(actual.standard_error, reference.standard_error);
+                }
+            }
+            FitPath::Counts => {
+                let arms = pixel.counts.as_ref().unwrap();
+                assert_eq!(arms.expected_sample, direct_c_pixel.expected_sample);
+                assert_eq!(arms.expected_open, direct_c_pixel.expected_open);
+                assert_eq!(pixel.estimates[0].value, direct_c_pixel.densities[0]);
+                assert_eq!(
+                    pixel.estimates[0].standard_error,
+                    direct_c_pixel.density_errors[0]
+                );
+                assert_eq!(m.statistic[(0, 0)], 2. * direct_c_pixel.half_deviance);
+            }
+        }
         assert_eq!(pixel.predicted, single.predicted);
         assert_eq!(
             pixel.estimates[0].standard_error,
@@ -646,4 +737,20 @@ fn embedded_project_matches_library_calls() {
         cf.estimates[0].standard_error
     );
     assert_eq!(pixel.provenance.settings, cf.provenance.settings);
+    {
+        let file = hdf5::File::open_rw(&path).unwrap();
+        file.group("results/map_report")
+            .unwrap()
+            .unlink("iterations")
+            .unwrap();
+    }
+    let partial = load_project(&path).unwrap();
+    assert!(
+        partial
+            .load_notice
+            .as_deref()
+            .unwrap()
+            .contains("results could not be read")
+    );
+    assert!(partial.sample_data.is_some());
 }

@@ -100,23 +100,35 @@ pub(crate) struct Inputs<'a> {
 }
 
 impl<'a> Inputs<'a> {
-    fn new(
+    pub(super) fn new(
         dataset: &'a Dataset,
         isotopes: &'a Isotopes,
         settings: &'a FitSettings,
         calibration: Option<&'a Calibration>,
     ) -> Result<Self, AnalysisError> {
+        Self::for_operation(dataset, isotopes, settings, calibration, false)
+    }
+
+    fn for_operation(
+        dataset: &'a Dataset,
+        isotopes: &'a Isotopes,
+        settings: &'a FitSettings,
+        calibration: Option<&'a Calibration>,
+        calibrating: bool,
+    ) -> Result<Self, AnalysisError> {
         if settings.pre_origin_limit != defaults::PRE_ORIGIN_LIMIT {
-            return Err(AnalysisError::Input(
-                "Use the supported pulse omission limit of 1e-6.".into(),
-            ));
+            return Err(AnalysisError::Input(format!(
+                "Use the supported pulse omission limit of {:e}.",
+                defaults::PRE_ORIGIN_LIMIT
+            )));
         }
         if settings.path == FitPath::Transmission
             && settings.max_iterations != defaults::TRANSMISSION_ITERATIONS
         {
-            return Err(AnalysisError::Input(
-                "Use the supported transmission iteration limit of 500.".into(),
-            ));
+            return Err(AnalysisError::Input(format!(
+                "Use the supported transmission iteration limit of {}.",
+                defaults::TRANSMISSION_ITERATIONS
+            )));
         }
         for (param, measured, name) in [
             (
@@ -155,9 +167,10 @@ impl<'a> Inputs<'a> {
                     "Supply detector background shapes and scales for a counts fit.".into(),
                 ));
             }
-            if [settings.time_zero_us, settings.flight_path_m]
-                .iter()
-                .any(|p| matches!(p, Some(Param::Free { .. })))
+            if !calibrating
+                && [settings.time_zero_us, settings.flight_path_m]
+                    .iter()
+                    .any(|p| matches!(p, Some(Param::Free { .. })))
             {
                 return Err(AnalysisError::Input(
                     "Use a reference calibration to vary the counts geometry.".into(),
@@ -170,13 +183,18 @@ impl<'a> Inputs<'a> {
                 Some(Moderator { shape, .. }) => shape,
                 _ => &[],
             };
-            if instrument.iter().any(|p| matches!(p, Param::Free { .. })) {
+            if !calibrating && instrument.iter().any(|p| matches!(p, Param::Free { .. })) {
                 return Err(AnalysisError::Input(
                     "Fix the counts instrument parameters or use a reference calibration.".into(),
                 ));
             }
         }
         if settings.path == FitPath::Transmission {
+            if dataset.incident_flux.is_some() && dataset.axis.kind != SpectrumValueKind::BinEdges {
+                return Err(AnalysisError::Input(
+                    "Supply measured detector bin edges to use an incident flux.".into(),
+                ));
+            }
             let counts = defaults::fit(vec![], FitPath::Counts);
             if settings.background_shapes.iter().any(Option::is_some)
                 || settings.background_scales != counts.background_scales
@@ -248,7 +266,7 @@ impl<'a> Inputs<'a> {
     pub(crate) fn member(&self, z: u32, a: u32) -> Result<&Arc<ResonanceData>, AnalysisError> {
         self.isotopes
             .get(&(z, a))
-            .ok_or_else(|| AnalysisError::Input(format!("Load resonance data for Z={z}, A={a}.")))
+            .ok_or_else(|| AnalysisError::missing_isotope(z, a))
     }
 
     pub(crate) fn counts_calibration(&self) -> Result<Calibration, AnalysisError> {
@@ -352,7 +370,7 @@ pub fn calibrate(
             "Run a transmission map to hold regional nuisance estimates.".into(),
         ));
     }
-    let inputs = Inputs::new(dataset, reference, settings, calibration)?;
+    let inputs = Inputs::for_operation(dataset, reference, settings, calibration, true)?;
     if progress(0, settings.max_iterations, None) {
         return Err(cancelled());
     }
@@ -391,7 +409,7 @@ pub fn map(
     progress: &Progress<'_>,
 ) -> Result<MapReport, AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
-    let coords = dataset.selected(&Selection::Map(mask.clone()))?;
+    let coords = dataset::selected_pixels(dataset, &Selection::Map(mask.clone()))?;
     let mut out = crate::report::empty_map(&inputs, &coords);
     if !coords.is_empty() {
         match settings.path {
@@ -465,7 +483,11 @@ pub fn predict_pixel(
             bin_averaged: inputs.edges.is_some(),
             level: usize::from(map.refinement_level[p]),
             max_shift: map.max_shift[p].is_finite().then_some(map.max_shift[p]),
-            max_pre_origin_fraction: None,
+            max_pre_origin_fraction: map
+                .max_pre_origin_fraction
+                .as_ref()
+                .map(|a| a[p])
+                .filter(|n| n.is_finite()),
         },
         dropped_bins: map.dropped_bins[p],
         predicted: vec![],

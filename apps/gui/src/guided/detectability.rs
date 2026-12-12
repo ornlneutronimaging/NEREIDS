@@ -589,14 +589,6 @@ fn run_detectability(state: &mut AppState) {
 
     let e_min = state.detect_energy_min;
     let e_max = state.detect_energy_max;
-    if e_min >= e_max {
-        state.status_message = format!(
-            "E_min ({:.3} eV) must be less than E_max ({:.3} eV)",
-            e_min, e_max
-        );
-        return;
-    }
-
     let n = state.detect_n_energy_points;
     let energies =
         match nereids_analysis::energy_grid(e_min, e_max, n, nereids_analysis::Spacing::Log) {

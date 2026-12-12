@@ -3,6 +3,7 @@
 //! Fit configurations and calibration use JSON. Full reports are compressed UTF-8 RON datasets under `/results`.
 //! The optional float64 dataset `/data/bin_edges_us` contains measured detector-time edges in microseconds.
 
+mod controls;
 mod fields;
 mod map;
 mod reports;
@@ -583,6 +584,12 @@ pub fn read_project(
         settings::migrate(&file, &mut snap)?;
     } else {
         settings::read_analysis(&file, &mut snap)?;
+        if file.link_exists("config/view") {
+            controls::read_controls(
+                &file.group("config").map_err(|e| hdf5_err("config", e))?,
+                &mut snap,
+            )?;
+        }
     }
     read_intermediate(&file, &mut snap)?;
     read_results(&file, &mut snap)?;

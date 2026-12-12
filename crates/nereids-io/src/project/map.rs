@@ -73,6 +73,9 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
     store(&g, "termination", &m.termination)?;
     store(&g, "dropped_bins", &m.dropped_bins)?;
     store(&g, "max_shift", &m.max_shift)?;
+    if let Some(values) = &m.max_pre_origin_fraction {
+        store(&g, "max_pre_origin_fraction", values)?;
+    }
     store(&g, "reference_ev", &m.reference_ev)
 }
 
@@ -124,6 +127,11 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
         termination: load(&g, "termination", dim)?,
         dropped_bins: load(&g, "dropped_bins", dim)?,
         max_shift: load(&g, "max_shift", dim)?,
+        max_pre_origin_fraction: if g.link_exists("max_pre_origin_fraction") {
+            Some(load(&g, "max_pre_origin_fraction", dim)?)
+        } else {
+            None
+        },
         reference_ev: load(&g, "reference_ev", dim)?,
         domain_excluded: g
             .dataset("domain_excluded")

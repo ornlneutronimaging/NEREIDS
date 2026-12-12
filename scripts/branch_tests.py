@@ -51,8 +51,9 @@ def owner(entry, name):
 
 def package_args(names):
     args = [arg for name in names for arg in ("-p", name)]
-    if "nereids-io" in names:
-        args.extend(["--features", "nereids-io/hdf5"])
+    for name in ("nereids-io", "nereids-analysis"):
+        if name in names:
+            args.extend(["--features", f"{name}/hdf5"])
     return args
 
 

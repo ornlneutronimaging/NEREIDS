@@ -50,7 +50,7 @@ fn parameter(p: Param) -> Parameter {
     }
 }
 
-fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> {
+pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> {
     let s = input.settings;
     let groups = s
         .spectrum
@@ -102,7 +102,7 @@ fn region(input: &Inputs<'_>, selection: &Selection) -> Result<CountsData, Analy
             "Supply paired sample and open-beam cubes with the same dimensions.".into(),
         ));
     }
-    let pixels = input.dataset.selected(selection)?;
+    let pixels = dataset::selected_pixels(input.dataset, selection)?;
     Ok(CountsData {
         sample: nereids_io::reduce::pool_counts(sample.view(), &pixels)?,
         open: nereids_io::reduce::pool_counts(open_beam.view(), &pixels)?,
@@ -337,19 +337,46 @@ pub(super) fn calibrate(
 ) -> Result<(Calibration, CalibrationStatistics), AnalysisError> {
     let c = input.counts_calibration()?;
     let config = config(input)?;
-    let kernel = match &c.resolution {
-        Resolution::Gaussian(g) => CalibrationKernel::Gaussian(
+    let explicit = input
+        .settings
+        .instrument
+        .as_ref()
+        .filter(|_| input.calibration.is_none());
+    let kernel = match (explicit, &c.resolution) {
+        (Some(TransmissionInstrument::Gaussian(p)), _) => {
+            CalibrationKernel::Gaussian(p.map(parameter))
+        }
+        (
+            Some(TransmissionInstrument::Tabulated {
+                energies,
+                kernels,
+                reference_ev,
+                width,
+            }),
+            _,
+        ) => CalibrationKernel::Tabulated {
+            table: Arc::new(
+                nereids_physics::resolution::TabulatedResolution::from_kernels(
+                    energies.clone(),
+                    kernels.clone(),
+                    c.energy_scale.flight_path_m,
+                )?,
+            ),
+            reference_ev: *reference_ev,
+            widths: width.map(parameter),
+        },
+        (_, Resolution::Gaussian(g)) => CalibrationKernel::Gaussian(
             defaults::gaussian_calibration(g.delta_t_us(), g.delta_l_m(), g.delta_e_us())
                 .map(parameter),
         ),
-        Resolution::Tabulated(table) => CalibrationKernel::Tabulated {
+        (_, Resolution::Tabulated(table)) => CalibrationKernel::Tabulated {
             table: table.clone(),
             reference_ev: config
                 .reference_energy_ev
                 .unwrap_or_else(|| table.ref_energies()[0]),
             widths: defaults::table_calibration().map(parameter),
         },
-        Resolution::IkedaCarpenter(_) => {
+        (_, Resolution::IkedaCarpenter(_)) => {
             return Err(AnalysisError::Input(
                 "Select a Gaussian or tabulated reference kernel.".into(),
             ));
@@ -366,12 +393,12 @@ pub(super) fn calibrate(
         composition,
         temperature_k: config.temperature.initial,
         t0_us: if spec.calibrate_time_zero {
-            parameter(t)
+            parameter(input.settings.time_zero_us.unwrap_or(t))
         } else {
             Parameter::fixed(scale.t0_us)
         },
         flight_path_m: if spec.calibrate_flight_path {
-            parameter(p)
+            parameter(input.settings.flight_path_m.unwrap_or(p))
         } else {
             Parameter::fixed(scale.flight_path_m)
         },

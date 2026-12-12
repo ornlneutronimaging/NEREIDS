@@ -278,11 +278,20 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
                 if let Some(Err(e)) = fits.pixel(y, x) {
                     ui.label(e.to_string());
                 }
-                ("Half deviance", fits.statistic[(y, x)] * 0.5)
+                (
+                    "Half deviance",
+                    fits.pixel_statistic((y, x))
+                        .half_deviance()
+                        .unwrap_or(f64::NAN),
+                )
             } else {
                 ("chi2_r", result.chi_squared_map[[y, x]])
             };
-            if state.uncertainty_is_estimated {
+            if result
+                .report
+                .as_ref()
+                .map_or(state.uncertainty_is_estimated, |m| m.unweighted)
+            {
                 let text = if chi.is_finite() {
                     format!("{pixel_label} = {chi:.4} (approx.)")
                 } else {

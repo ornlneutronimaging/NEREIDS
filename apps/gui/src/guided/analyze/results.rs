@@ -285,7 +285,7 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDispl
             if let Some(t) = result
                 .report
                 .as_ref()
-                .and_then(|r| r.estimates.iter().find(|e| e.name == "time origin"))
+                .and_then(|r| r.estimate(nereids_analysis::EstimateRole::TimeOrigin))
             {
                 ui.label(format!("Time origin = {:.6} μs", t.value));
             }

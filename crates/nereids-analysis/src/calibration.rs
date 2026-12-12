@@ -28,7 +28,7 @@ fn load_law(law: SavedLaw) -> EnergyLaw {
     }
 }
 
-pub fn save_resolution(resolution: &Resolution) -> SavedResolution {
+pub(crate) fn save_resolution(resolution: &Resolution) -> SavedResolution {
     match resolution {
         Resolution::Gaussian(g) => SavedResolution::Gaussian {
             widths: [g.delta_t_us(), g.delta_l_m(), g.delta_e_us()],
@@ -201,4 +201,17 @@ pub fn tabulated(
     Resolution::Tabulated(table)
         .with_flight_path(path)
         .map_err(AnalysisError::from)
+}
+
+pub fn select_instrument(
+    settings: &mut crate::FitSettings,
+    calibration: Option<&Calibration>,
+    measured: impl FnOnce() -> Result<Option<Resolution>, AnalysisError>,
+) -> Result<(), AnalysisError> {
+    if calibration.is_none() && settings.instrument.is_none() {
+        settings.instrument = measured()?
+            .as_ref()
+            .map(|r| crate::TransmissionInstrument::Measured(save_resolution(r)));
+    }
+    Ok(())
 }

@@ -222,18 +222,21 @@ impl FitSettings {
             Some(TransmissionInstrument::Moderator { shape, .. }) => shape,
             _ => &[],
         };
-        if !self
-            .background
-            .iter()
-            .chain(&self.background_scales)
-            .chain(&self.flight_path_m)
-            .chain(&self.time_zero_us)
-            .chain(instrument)
-            .all(|p| p.is_valid())
-        {
-            return Err(crate::records::RecordError::Input(
-                "Choose finite parameter starts inside their bounds.".into(),
-            ));
+        for (params, label) in [
+            (self.background.as_slice(), "background coefficients"),
+            (
+                self.background_scales.as_slice(),
+                "detector background scales",
+            ),
+            (self.flight_path_m.as_slice(), "flight path"),
+            (self.time_zero_us.as_slice(), "time origin"),
+            (instrument, "instrument parameters"),
+        ] {
+            if !params.iter().all(|p| p.is_valid()) {
+                return Err(invalid(&format!(
+                    "Choose finite starts inside the bounds for {label}."
+                )));
+            }
         }
         Ok(())
     }

@@ -1,9 +1,7 @@
 use super::{AppState, Arc, Ordering, display_as_counts, mpsc};
 use crate::state::FitFeedback;
 use ndarray::Array2;
-use nereids_analysis::{
-    Dataset, FitPath, FitSettings, Isotopes, Measurement, Selection as Target, Uncertainty,
-};
+use nereids_analysis::{Dataset, FitPath, FitSettings, Isotopes, Measurement, Selection as Target};
 use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_physics::calibration::Calibration;
@@ -32,8 +30,9 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
             exposure: state.exposure(),
         }
     } else {
-        let norm = norm.ok_or("Load normalized data")?;
-        let uncertainty = Uncertainty::from_input(
+        let norm =
+            norm.ok_or_else(|| nereids_analysis::AnalysisError::missing_spectrum().to_string())?;
+        let uncertainty = nereids_analysis::transmission_uncertainty(
             (!state.uncertainty_is_estimated).then(|| Arc::new(norm.uncertainty.clone())),
             state.unweighted,
         )
@@ -85,7 +84,10 @@ fn measured_axis(state: &AppState) -> Result<nereids_analysis::Axis, String> {
         state.axis.clone()
     } else {
         nereids_analysis::Axis {
-            values: state.energies.clone().ok_or("Load a spectrum axis")?,
+            values: state
+                .energies
+                .clone()
+                .ok_or_else(|| nereids_analysis::AnalysisError::missing_axis().to_string())?,
             unit: SpectrumUnit::EnergyEv,
             kind: SpectrumValueKind::BinCenters,
         }
@@ -117,10 +119,14 @@ impl Panel {
 pub(crate) fn calibrate_pixel(
     state: &AppState,
 ) -> Result<(Calibration, nereids_analysis::CalibrationReport), String> {
-    state
-        .require_flight_path()
-        .map_err(|_| "A flight path is required for reference calibration.")?;
-    let (y, x) = state.selected_pixel.ok_or("Select a reference pixel")?;
+    if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
+        return Err(format!(
+            "{reason} Check Delay (μs) and Flight Path in Configure."
+        ));
+    }
+    let (y, x) = state
+        .selected_pixel
+        .ok_or_else(|| nereids_analysis::AnalysisError::missing_reference_pixel().to_string())?;
     let p = Panel::new(state)?;
     let r = nereids_analysis::calibrate(
         &p.dataset,
@@ -169,7 +175,8 @@ pub(crate) fn display_spectrum(
         || state.open_beam_data.is_none()
     {
         if state.uncertainty_is_estimated {
-            Uncertainty::from_input(None, state.unweighted).map_err(|e| e.to_string())?;
+            nereids_analysis::transmission_uncertainty(None, state.unweighted)
+                .map_err(|e| e.to_string())?;
         }
         return nereids_analysis::normalized_spectrum(
             &measured_axis(state)?,

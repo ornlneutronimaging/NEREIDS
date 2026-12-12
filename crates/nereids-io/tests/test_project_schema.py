@@ -26,6 +26,9 @@ def test_project_groups():
     check_groups(data / "project-v2.h5")
     with h5py.File(data / "project-v21.h5", "r") as project:
         assert project["meta"].attrs["version"] == "2.1"
+        assert "beamline" not in project["config"]
+        assert "resolution" not in project["config"]
+        assert "fit_energy_scale" not in project["config/analysis"].attrs
         fit = project["results/fit_report"]
         assert fit["predicted/values"].shape == (16,)
         assert all(math.isclose(v, 0.5, rel_tol=1e-5) for v in fit["predicted/values"][:])

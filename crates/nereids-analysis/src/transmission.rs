@@ -8,7 +8,6 @@ use nereids_physics::calibration::CalibrationStatistics;
 use nereids_physics::resolution::Resolution;
 use nereids_transmission::fit::*;
 use nereids_transmission::{Instrument, Layout, Normalization, Parameter};
-use serde::{Deserialize, Serialize};
 
 mod errors;
 use errors::fit_error;
@@ -85,10 +84,7 @@ fn blank_layout(scale: EnergyScale, temperature: f64, resolution: Option<Resolut
         instrument: resolution.map_or(Instrument::Gaussian([Fixed(0.); 3]), Instrument::Fixed),
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PredictionReport {
-    pub predicted: Vec<f64>,
-}
+
 pub fn predict(
     energies: &[f64],
     materials: &[(ResonanceData, f64)],
@@ -180,7 +176,7 @@ fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
     error
 }
 
-fn layout(input: &Inputs<'_>) -> Result<Layout, AnalysisError> {
+pub(super) fn layout(input: &Inputs<'_>) -> Result<Layout, AnalysisError> {
     let s = input.settings;
     let mut l = blank_layout(input.scale, s.spectrum.temperature.start(), None);
     l.densities = s
@@ -241,7 +237,13 @@ fn observations<'a>(input: &'a Inputs<'_>, data: &'a SpectrumData) -> Transmissi
     }
 }
 
-fn report(input: &Inputs<'_>, data: &SpectrumData, f: TransmissionFit) -> FitReport {
+fn report(
+    input: &Inputs<'_>,
+    selection: Selection,
+    observed: &[f64],
+    sigma: &[f64],
+    f: TransmissionFit,
+) -> FitReport {
     let scaled = matches!(
         input.dataset.measurement,
         Measurement::Transmission {
@@ -272,11 +274,11 @@ fn report(input: &Inputs<'_>, data: &SpectrumData, f: TransmissionFit) -> FitRep
         })
         .collect();
     let residuals = crate::report::residuals(
-        data.values
+        observed
             .iter()
             .zip(&f.predicted)
             .enumerate()
-            .map(|(i, (a, b))| (!input.excluded[i] && !data.missing[i]).then_some(a - b)),
+            .map(|(i, (a, b))| (!input.excluded[i] && sigma[i] != f64::INFINITY).then_some(a - b)),
     );
     let indices: Vec<_> = f
         .parameters
@@ -291,7 +293,7 @@ fn report(input: &Inputs<'_>, data: &SpectrumData, f: TransmissionFit) -> FitRep
         }
     }
     FitReport {
-        selection: data.selection.clone(),
+        selection,
         provenance: input.provenance.clone(),
         covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
         estimates,
@@ -390,7 +392,15 @@ pub(super) fn fit(input: &Inputs<'_>, data: &SpectrumData) -> Result<FitReport, 
         layout: layout(input)?,
     };
     fit_transmission(&observations(input, data), &config)
-        .map(|f| report(input, data, f))
+        .map(|f| {
+            report(
+                input,
+                data.selection.clone(),
+                &data.values,
+                &data.uncertainty,
+                f,
+            )
+        })
         .map_err(|e| fit_failure(input, e))
 }
 
@@ -409,12 +419,12 @@ pub(super) fn calibrate(
     let (time, path) = defaults::calibration(scale.t0_us, scale.flight_path_m);
     let s = &input.settings.spectrum;
     l.time_zero_us = if s.calibrate_time_zero {
-        parameter(time)
+        parameter(input.settings.time_zero_us.unwrap_or(time))
     } else {
         Fixed(scale.t0_us)
     };
     l.path_m = if s.calibrate_flight_path {
-        parameter(path)
+        parameter(input.settings.flight_path_m.unwrap_or(path))
     } else {
         Fixed(scale.flight_path_m)
     };
@@ -447,28 +457,33 @@ pub(super) fn map(
     progress: &crate::Progress<'_>,
     out: &mut MapReport,
 ) -> Result<(), AnalysisError> {
-    let data = coords
-        .iter()
-        .map(|&(y, x)| spectrum(input.dataset, &Selection::Pixel(y, x)))
-        .collect::<Vec<_>>();
-    let valid: Vec<_> = data.iter().filter_map(|r| r.as_ref().ok()).collect();
-    if valid.is_empty() {
-        for (&p, d) in coords.iter().zip(data) {
-            crate::report::store_pixel(out, p, Err(d.unwrap_err()));
+    let bins = input.times.len();
+    let mut values = Vec::with_capacity(coords.len() * bins);
+    let mut sigma = Vec::with_capacity(values.capacity());
+    let mut valid = Vec::with_capacity(coords.len());
+    let mut all_missing = vec![true; bins];
+    for &p in coords {
+        match spectrum(input.dataset, &Selection::Pixel(p.0, p.1)) {
+            Ok(data) => {
+                for (missing, &s) in all_missing.iter_mut().zip(&data.uncertainty) {
+                    *missing &= s == f64::INFINITY;
+                }
+                valid.push(p);
+                values.extend(data.values);
+                sigma.extend(data.uncertainty);
+            }
+            Err(e) => crate::report::store_pixel(out, p, Err(e)),
         }
+    }
+    if valid.is_empty() {
         return Ok(());
     }
-    out.domain_excluded = (0..input.times.len())
-        .map(|i| input.excluded[i] || valid.iter().all(|d| d.uncertainty[i] == f64::INFINITY))
+    out.domain_excluded = input
+        .excluded
+        .iter()
+        .zip(all_missing)
+        .map(|(&user, missing)| user || missing)
         .collect();
-    let values = valid
-        .iter()
-        .flat_map(|d| d.values.iter().copied())
-        .collect::<Vec<_>>();
-    let sigma = valid
-        .iter()
-        .flat_map(|d| d.uncertainty.iter().copied())
-        .collect::<Vec<_>>();
     let mask = input.excluded.repeat(valid.len());
     let cube = TransmissionCube {
         rows: 1,
@@ -493,13 +508,7 @@ pub(super) fn map(
             "Supply a regional selection matching the detector dimensions.".into(),
         ));
     }
-    let active = region.map(|r| {
-        coords
-            .iter()
-            .zip(&data)
-            .filter_map(|(&p, d)| d.is_ok().then_some(r.included[p]))
-            .collect::<Vec<_>>()
-    });
+    let active = region.map(|r| valid.iter().map(|&p| r.included[p]).collect::<Vec<_>>());
     let nuisance = region.zip(active.as_deref()).map(|(r, pixels)| {
         nereids_transmission::fit::RegionNuisance {
             pixels,
@@ -508,42 +517,33 @@ pub(super) fn map(
             temperature: r.temperature,
         }
     });
-    let map = map_transmission_with_region(
+    let invalid = coords.len() - valid.len();
+    visit_transmission_map(
         &cube,
         &config,
         &nereids_transmission::fit::Progress {
-            cancel: &|d, t| progress(d, t, None),
+            cancel: &|d, _| progress(invalid + d, coords.len(), None),
         },
         nuisance.as_ref(),
+        |i, f| {
+            let p = valid[i];
+            let range = i * bins..(i + 1) * bins;
+            let result = f
+                .map(|f| {
+                    report(
+                        input,
+                        Selection::Pixel(p.0, p.1),
+                        &values[range.clone()],
+                        &sigma[range],
+                        f,
+                    )
+                })
+                .map_err(|e| fit_failure(input, e));
+            crate::report::store_pixel(out, p, result);
+        },
     )
     .map_err(|e| fit_failure(input, e))?;
-    let mut fits = map.pixels.into_iter();
-    for (&p, d) in coords.iter().zip(data) {
-        let result = match d {
-            Err(e) => Err(e),
-            Ok(d) => match fits.next() {
-                Some(f) => f
-                    .map(|f| report(input, &d, f))
-                    .map_err(|e| fit_failure(input, e)),
-                None => break,
-            },
-        };
-        crate::report::store_pixel(out, p, result);
-    }
     Ok(())
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DetectabilityReport {
-    pub energies: Vec<f64>,
-    pub delta_t_spectrum: Vec<f64>,
-    pub peak_delta_t_per_ppm: f64,
-    pub peak_energy_ev: f64,
-    pub peak_snr: f64,
-    pub detectable: bool,
-    pub opaque_fraction: f64,
-    pub threshold: f64,
-    pub opaque: bool,
 }
 
 pub fn detectability(

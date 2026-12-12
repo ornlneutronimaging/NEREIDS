@@ -56,6 +56,38 @@ pub fn map_transmission_with_region(
     progress: &Progress<'_>,
     region: Option<&RegionNuisance<'_>>,
 ) -> Result<TransmissionMap, TransmissionError> {
+    let mut pixels = Vec::new();
+    let (region_fit, held_nuisance) =
+        visit(cube, config, progress, region, |_, fit| pixels.push(fit))?;
+    Ok(TransmissionMap {
+        rows: cube.rows,
+        columns: cube.columns,
+        complete: pixels.len() == cube.rows * cube.columns,
+        pixels,
+        region_fit,
+        held_nuisance,
+    })
+}
+
+pub fn visit_transmission_map(
+    cube: &TransmissionCube<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<&RegionNuisance<'_>>,
+    sink: impl FnMut(usize, Result<TransmissionFit, TransmissionError>),
+) -> Result<(), TransmissionError> {
+    visit(cube, config, progress, region, sink).map(|_| ())
+}
+
+type RegionalFit = (Option<TransmissionFit>, Vec<(Role, ActiveBound, bool)>);
+
+fn visit(
+    cube: &TransmissionCube<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<&RegionNuisance<'_>>,
+    mut sink: impl FnMut(usize, Result<TransmissionFit, TransmissionError>),
+) -> Result<RegionalFit, TransmissionError> {
     let count = cube
         .rows
         .checked_mul(cube.columns)
@@ -164,7 +196,6 @@ pub fn map_transmission_with_region(
         }
     }
     let mut models = std::collections::HashMap::new();
-    let mut pixels = Vec::new();
     for i in 0..count {
         if (progress.cancel)(i, count) {
             break;
@@ -179,14 +210,7 @@ pub fn map_transmission_with_region(
             }
             (domain, Vec::new())
         });
-        pixels.push(fit_cached(&data, config, levels, Some(domain)));
+        sink(i, fit_cached(&data, config, levels, Some(domain)));
     }
-    Ok(TransmissionMap {
-        rows: cube.rows,
-        columns: cube.columns,
-        region_fit,
-        held_nuisance,
-        complete: pixels.len() == count,
-        pixels,
-    })
+    Ok((region_fit, held_nuisance))
 }

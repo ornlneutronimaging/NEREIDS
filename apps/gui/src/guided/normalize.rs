@@ -485,10 +485,10 @@ fn prepare(state: &mut AppState) -> Result<(), String> {
         return normalize_hdf5_with_ob(state, energies);
     }
 
-    let uncertainty = nereids_analysis::Uncertainty::from_input(None, state.unweighted)
+    let uncertainty = nereids_analysis::transmission_uncertainty(None, state.unweighted)
         .map_err(|e| e.to_string())?;
     state.normalized = Some(Arc::new(
-        uncertainty.prepare(sample).map_err(|e| e.to_string())?,
+        nereids_analysis::prepare_transmission(&uncertainty, sample).map_err(|e| e.to_string())?,
     ));
     state.energies = Some(energies);
     if let Some(message) = state.set_detected_dead_pixels(None) {

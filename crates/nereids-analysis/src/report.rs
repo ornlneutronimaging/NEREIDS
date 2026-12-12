@@ -84,6 +84,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         refinement_level: Array2::zeros(shape),
         termination: Array2::zeros(shape),
         max_shift: Array2::from_elem(shape, f64::NAN),
+        max_pre_origin_fraction: None,
         reference_ev: Array2::from_elem(shape, f64::NAN),
         dropped_bins: Array2::zeros(shape),
         status_counts: BTreeMap::from([("masked".into(), h * w - coords.len())]),
@@ -141,6 +142,10 @@ pub(crate) fn store_pixel(
                 _ => 3,
             };
             out.dropped_bins[p] = f.dropped_bins;
+            if let Some(omitted) = f.grid.max_pre_origin_fraction {
+                out.max_pre_origin_fraction
+                    .get_or_insert_with(|| Array2::from_elem(shape, f64::NAN))[p] = omitted;
+            }
             out.max_shift[p] = f.grid.max_shift.unwrap_or(f64::NAN);
             out.reference_ev[p] = f.reference_energy_ev;
             (1, "fitted")
@@ -218,7 +223,12 @@ pub fn convergence_count(fitted: usize, total: usize) -> (f64, Quality) {
 
 pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
     (
-        report.statistic.mapv(|v| 0.5 * v),
+        Array2::from_shape_fn(report.status.dim(), |p| {
+            report
+                .pixel_statistic(p)
+                .half_deviance()
+                .unwrap_or(f64::NAN)
+        }),
         Array2::from_shape_fn(report.status.dim(), |p| {
             if report.status[p] == 1 {
                 report.degrees_of_freedom[p] as f64

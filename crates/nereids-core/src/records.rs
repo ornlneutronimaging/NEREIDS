@@ -1,3 +1,5 @@
+mod dataset;
+pub use dataset::*;
 mod axis;
 mod calibration_record;
 mod settings;
@@ -25,6 +27,13 @@ pub enum Statistic {
 }
 
 impl Statistic {
+    pub fn half_deviance(self) -> Option<f64> {
+        match self {
+            Self::Deviance(v) => Some(v * 0.5),
+            Self::ChiSquare(_) => None,
+        }
+    }
+
     pub fn reduced(self, dof: usize) -> Option<f64> {
         let (Self::ChiSquare(v) | Self::Deviance(v)) = self;
         (dof > 0 && v.is_finite() && v >= 0.).then(|| v / dof as f64)
@@ -218,4 +227,22 @@ impl MapReport {
     pub fn estimate(&self, role: EstimateRole<'_>) -> Option<&EstimateMap> {
         self.estimates.get(&role.name())
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PredictionReport {
+    pub predicted: Vec<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DetectabilityReport {
+    pub energies: Vec<f64>,
+    pub delta_t_spectrum: Vec<f64>,
+    pub peak_delta_t_per_ppm: f64,
+    pub peak_energy_ev: f64,
+    pub peak_snr: f64,
+    pub detectable: bool,
+    pub opaque_fraction: f64,
+    pub threshold: f64,
+    pub opaque: bool,
 }

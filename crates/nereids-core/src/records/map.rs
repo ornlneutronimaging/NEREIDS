@@ -22,6 +22,8 @@ pub struct MapReport {
     pub refinement_level: Array2<u8>,
     pub termination: Array2<u8>,
     pub max_shift: Array2<f64>,
+    #[serde(default)]
+    pub max_pre_origin_fraction: Option<Array2<f64>>,
     pub reference_ev: Array2<f64>,
     pub dropped_bins: Array2<usize>,
     pub status_counts: BTreeMap<String, usize>,

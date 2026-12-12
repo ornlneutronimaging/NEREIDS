@@ -375,9 +375,18 @@ fn test_save_beamline_config() {
     save_project(&path, &snap).unwrap();
 
     let file = hdf5::File::open(&path).unwrap();
-    let bl = file.group("config/beamline").unwrap();
-    let fp: f64 = bl.attr("flight_path_m").unwrap().read_scalar().unwrap();
-    let delay: f64 = bl.attr("delay_us").unwrap().read_scalar().unwrap();
+    assert!(!file.link_exists("config/beamline"));
+    let g = file.group("config/acquisition/geometry").unwrap();
+    let value = |field| {
+        g.group(field)
+            .unwrap()
+            .attr("value")
+            .unwrap()
+            .read_scalar::<f64>()
+            .unwrap()
+    };
+    let fp = value("flight_path_m");
+    let delay = value("time_zero_us");
     assert!((fp - 15.3).abs() < 1e-10);
     assert!((delay - 42.5).abs() < 1e-10);
 }

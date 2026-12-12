@@ -12,9 +12,9 @@ pub use nereids_core::records::*;
 
 pub use axis::{Spacing, detector_time, energy_grid, energy_scale};
 pub use dataset::{
-    Dataset, Exposure, Measurement, NormalizationResult, SpectrumData, Uncertainty, detected_mask,
-    effective_pixel_mask, member_density, normalize, normalized_spectrum, region_mask,
-    resolve_exposure, scaled_open, spectrum,
+    NormalizationResult, detected_mask, effective_pixel_mask, member_density, normalize,
+    normalized_spectrum, prepare_transmission, region_mask, resolve_exposure, scaled_open,
+    spectrum, transmission_uncertainty,
 };
 
 pub use nereids_io::settings::{FitGroup, FitParameter as Param};
@@ -28,7 +28,7 @@ pub use run::{
     FlightPathReason, Isotopes, Progress, calibrate, fit, flight_path_reason, has_broadening, map,
     predict_pixel, requires_flight_path,
 };
-pub use transmission::{DetectabilityReport, PredictionReport, detectability, predict};
+pub use transmission::{detectability, predict};
 
 #[cfg(test)]
 mod tests;

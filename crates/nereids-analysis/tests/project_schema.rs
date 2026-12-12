@@ -109,49 +109,45 @@ fn legacy_project_and_truncation() {
     assert_eq!(snap.counts_charge_ratio_override, None);
     let dir = tempfile::tempdir().unwrap();
     let truncated = dir.path().join("truncated.h5");
-    std::fs::write(&truncated, &std::fs::read(path).unwrap()[..64]).unwrap();
+    std::fs::write(&truncated, &std::fs::read(&path).unwrap()[..64]).unwrap();
     assert!(matches!(
         load_project(&truncated),
         Err(AnalysisError::Io(_))
     ));
-    let path = dir.path().join("legacy.h5");
-    let mut snap = ProjectSnapshot::default();
-    snap.isotope_group_z = vec![26];
-    snap.isotope_group_names = vec!["Fe".into()];
-    snap.isotope_group_density = vec![0.01];
-    snap.isotope_group_enabled = vec![true];
-    snap.isotope_group_members_json = vec![
-        r#"[{"a":54,"symbol":"Fe","ratio":0.2499999},{"a":56,"symbol":"Fe","ratio":0.75}]"#.into(),
-    ];
-    save_project(&path, &snap).unwrap();
+    let legacy = dir.path().join("legacy.h5");
+    std::fs::copy(&path, &legacy).unwrap();
+    let path = legacy;
     {
         let file = hdf5::File::open_rw(&path).unwrap();
-        let g = file.group("config/analysis").unwrap();
-        g.new_attr::<u32>()
-            .create("max_iter")
-            .unwrap()
-            .write_scalar(&200)
+        let group = file.create_group("config/isotope_groups").unwrap();
+        group
+            .new_dataset_builder()
+            .with_data(&[26u32])
+            .create("z")
             .unwrap();
-        g.new_attr::<f64>()
-            .create("temperature_k")
-            .unwrap()
-            .write_scalar(&293.6)
+        group
+            .new_dataset_builder()
+            .with_data(&[1u8])
+            .create("enabled")
             .unwrap();
-        g.new_attr::<u8>()
-            .create("fit_temperature")
-            .unwrap()
-            .write_scalar(&0)
+        group
+            .new_dataset_builder()
+            .with_data(&[0.01f64])
+            .create("density")
             .unwrap();
-        file.group("config")
-            .unwrap()
-            .relink("analysis", "solver")
-            .unwrap();
-        file.group("meta")
-            .unwrap()
-            .attr("version")
-            .unwrap()
-            .write_scalar(&"1.0".parse::<hdf5::types::VarLenUnicode>().unwrap())
-            .unwrap();
+        for (name, text) in [
+            ("names", "Fe"),
+            (
+                "members_json",
+                r#"[{"a":54,"symbol":"Fe","ratio":0.2499999},{"a":56,"symbol":"Fe","ratio":0.75}]"#,
+            ),
+        ] {
+            group
+                .new_dataset_builder()
+                .with_data(&[text.parse::<hdf5::types::VarLenUnicode>().unwrap()])
+                .create(name)
+                .unwrap();
+        }
     }
     let loaded = load_project(&path).unwrap();
     let sum: f64 = loaded.transmission.spectrum.groups[0]
