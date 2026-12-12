@@ -145,6 +145,17 @@ fn detector_bin_quadrature() {
         let rows = resolution
             .detector_bin_probabilities(&[200.], &edges)
             .unwrap();
+        if let Resolution::Gaussian(g) = &resolution {
+            let k = g.kernel(200.);
+            let mut edge = None;
+            for pair in edges.windows(2) {
+                let (lo, hi) = (pair[0] - 200., pair[1] - 200.);
+                assert_eq!(
+                    k.adjacent_probability(lo, hi, &mut edge),
+                    k.probability(lo, hi)
+                );
+            }
+        }
         for (p, q) in rows[0].iter().zip(reference) {
             assert!((p - q).abs() < tolerance, "{p} != {q}");
         }

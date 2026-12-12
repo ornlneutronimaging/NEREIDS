@@ -129,50 +129,85 @@ impl CalibrationModel<'_> {
                 r
             })
             .collect::<Vec<_>>();
-        for (i, bound) in self.geometry.iter().enumerate().filter(|(_, b)| b.free()) {
-            let h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
-            let mut left = p.to_vec();
-            let mut right = p.to_vec();
-            left[i] = (p[i] - h).max(bound.lower);
-            right[i] = (p[i] + h).min(bound.upper);
-            let width = right[i] - left[i];
-            if width <= 0.0 {
-                return Err(CountsError::UnidentifiableParameters(format!(
-                    "{} at the supplied displacement bounds",
-                    self.parameter_names[i]
-                )));
-            }
-            let l = self.predict(&left)?;
-            let r = self.predict(&right)?;
-            let symmetric = left[i] < p[i]
-                && right[i] > p[i]
-                && (right[i] - p[i] - (p[i] - left[i])).abs() <= f64::EPSILON * p[i].abs().max(1.);
-            left[i] = f64::midpoint(p[i], left[i]);
-            right[i] = f64::midpoint(p[i], right[i]);
-            let inner_width = right[i] - left[i];
-            if inner_width == 0. {
-                return Err(CountsError::UnidentifiableParameters(format!(
-                    "{} at the supplied displacement bounds",
-                    self.parameter_names[i]
-                )));
-            }
-            let inner_left = self.predict(&left)?;
-            let inner_right = self.predict(&right)?;
-            let multiplier = if symmetric { 4. } else { 2. };
-            for (bin, row) in rows.iter_mut().enumerate() {
-                let inner = (inner_right[bin] - inner_left[bin]) / inner_width;
-                let outer = (r[bin] - l[bin]) / width;
-                row[i] = (multiplier * inner - outer) / (multiplier - 1.);
-                if !row[i].is_finite() {
-                    return Err(self.data.invalid_bin(
-                        bin,
-                        format!("derivative for {}", self.parameter_names[i]),
-                        row[i],
-                    ));
+        let indices: Vec<_> = self
+            .geometry
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| b.free().then_some(i))
+            .collect();
+        let workers = if self.data.open.len() >= 1024 {
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(4)
+        } else {
+            1
+        };
+        for batch in indices.chunks(workers) {
+            let columns = std::thread::scope(|scope| {
+                let jobs: Vec<_> = batch[1..]
+                    .iter()
+                    .map(|&i| {
+                        let m = self.clone();
+                        scope.spawn(move || m.column(p, i))
+                    })
+                    .collect();
+                std::iter::once(self.clone().column(p, batch[0]))
+                    .chain(jobs.into_iter().map(|job| job.join().unwrap()))
+                    .collect::<Result<Vec<_>, _>>()
+            })?;
+            for (&i, column) in batch.iter().zip(columns) {
+                for (row, v) in rows.iter_mut().zip(column) {
+                    row[i] = v;
                 }
             }
         }
         Ok(rows)
+    }
+    fn column(&self, p: &[f64], i: usize) -> Result<Vec<f64>, CountsError> {
+        let bound = &self.geometry[i];
+        let h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
+        let mut left = p.to_vec();
+        let mut right = p.to_vec();
+        left[i] = (p[i] - h).max(bound.lower);
+        right[i] = (p[i] + h).min(bound.upper);
+        let width = right[i] - left[i];
+        if width <= 0.0 {
+            return Err(CountsError::UnidentifiableParameters(format!(
+                "{} at the supplied displacement bounds",
+                self.parameter_names[i]
+            )));
+        }
+        let l = self.predict(&left)?;
+        let r = self.predict(&right)?;
+        let symmetric = left[i] < p[i]
+            && right[i] > p[i]
+            && (right[i] - p[i] - (p[i] - left[i])).abs() <= f64::EPSILON * p[i].abs().max(1.);
+        left[i] = f64::midpoint(p[i], left[i]);
+        right[i] = f64::midpoint(p[i], right[i]);
+        let inner_width = right[i] - left[i];
+        if inner_width == 0. {
+            return Err(CountsError::UnidentifiableParameters(format!(
+                "{} at the supplied displacement bounds",
+                self.parameter_names[i]
+            )));
+        }
+        let inner_left = self.predict(&left)?;
+        let inner_right = self.predict(&right)?;
+        let multiplier = if symmetric { 4. } else { 2. };
+        let mut column = vec![0.; l.len()];
+        for (bin, v) in column.iter_mut().enumerate() {
+            let inner = (inner_right[bin] - inner_left[bin]) / inner_width;
+            let outer = (r[bin] - l[bin]) / width;
+            *v = (multiplier * inner - outer) / (multiplier - 1.);
+            if !v.is_finite() {
+                return Err(self.data.invalid_bin(
+                    bin,
+                    format!("derivative for {}", self.parameter_names[i]),
+                    *v,
+                ));
+            }
+        }
+        Ok(column)
     }
 }
 impl PoissonModel for CalibrationModel<'_> {

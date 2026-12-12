@@ -318,6 +318,15 @@ impl Gaussian {
         (self.cdf(hi) - self.cdf(lo)).clamp(0.0, 1.0)
     }
 
+    pub(super) fn adjacent_probability(&self, lo: f64, hi: f64, edge: &mut Option<f64>) -> f64 {
+        if lo + self.mode <= 0. || (self.width == 0. && self.decay == 0.) {
+            return self.probability(lo, hi);
+        }
+        let right = self.survival(hi);
+        let left = edge.replace(right).unwrap_or_else(|| self.survival(lo));
+        (left - right).clamp(0., 1.)
+    }
+
     fn survival(&self, delay: f64) -> f64 {
         let t = delay + self.mode;
         if t == f64::INFINITY {

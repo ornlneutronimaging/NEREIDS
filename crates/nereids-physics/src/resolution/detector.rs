@@ -154,8 +154,13 @@ impl Kernel<'_> {
         let end = edges
             .partition_point(|&t| t <= time + late)
             .min(edges.len() - 1);
+        let mut survival = None;
         for i in first..end {
-            let mass = self.probability(edges[i] - time, edges[i + 1] - time);
+            let (lo, hi) = (edges[i] - time, edges[i + 1] - time);
+            let mass = match self {
+                Self::Gaussian(g) => g.adjacent_probability(lo, hi, &mut survival),
+                _ => self.probability(lo, hi),
+            };
             if mass > 0. {
                 add(i, mass);
             }
