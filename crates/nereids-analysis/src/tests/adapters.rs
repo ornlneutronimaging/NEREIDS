@@ -44,7 +44,9 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         });
         let result = defaults::reference(base, d.geometry);
         if path == FitPath::Counts {
-            assert!(matches!(result, Err(AnalysisError::Input(s)) if s.contains("moderator")));
+            assert!(
+                matches!(result, Err(AnalysisError::Input(s)) if s.to_string().contains("moderator"))
+            );
         } else {
             let result = result.unwrap();
             assert_eq!(
@@ -322,5 +324,37 @@ pub(super) fn descending_spectra(
             assert_eq!(a.value, e.value);
             assert_eq!(a.standard_error, e.standard_error);
         }
+    }
+}
+
+pub(super) fn error_details() {
+    use nereids_counts::CountsError;
+    use nereids_physics::resolution::ResolutionError;
+    for (error, summary, detail) in [
+        (
+            crate::counts::error(CountsError::InvalidInput("invalid bin: 12")),
+            "Check the counts and fit settings.",
+            "invalid bin: 12",
+        ),
+        (
+            crate::counts::error(CountsError::Physics("cross section at 34 eV".into())),
+            "The count prediction is invalid. Check the fit range and pulse settings.",
+            "cross section at 34 eV",
+        ),
+        (
+            AnalysisError::from(ResolutionError::InvalidFormat("missing column 3".into())),
+            "Check the pulse shape and resolution grid.",
+            "missing column 3",
+        ),
+        (
+            AnalysisError::from(ResolutionError::FlightGrid(
+                nereids_counts::GridError::ZeroNodes,
+            )),
+            "Check the detector times and bin edges.",
+            "each cell requires at least one quadrature node",
+        ),
+    ] {
+        assert_eq!(error.summary(), summary);
+        assert!(error.detail().contains(detail), "{error}");
     }
 }

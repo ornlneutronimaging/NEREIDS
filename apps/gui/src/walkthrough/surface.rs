@@ -710,7 +710,7 @@ fn extras(gui: &mut Gui) {
     assert!(!gui.state().state.inspecting_map());
     assert!(gui.state().state.pixel_fit_result.is_some());
     if gui.state().state.input_mode == InputMode::TiffPair {
-        feedback::check_reopened_marks(gui);
+        failures::check_reopened_marks(gui);
     }
     if gui.state().state.input_mode == InputMode::Hdf5Histogram {
         let dir = tempfile::tempdir().unwrap();
@@ -720,7 +720,7 @@ fn extras(gui: &mut Gui) {
         pick(gui, "Choose export folder", root);
         press(gui, "Export results");
         gui.get_by_label("Export as fit-2.json");
-        combo(gui, "View", "Map");
+        failures::missing_report(gui);
         press(gui, "Export");
         gui.get_by_label("Export results");
         let density = "Fe-56_density.tiff";

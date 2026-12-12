@@ -47,6 +47,47 @@ fn dispatch_export_directory_sets_state() {
     assert!(publish_files(out.path(), &files, |a, b| std::fs::rename(a, b)).is_err());
     assert!(!out.path().join("a").exists());
     assert_eq!(std::fs::read(out.path().join("b")).unwrap(), b"existing");
+    use crate::notice::{Action, Operation, operation::FileError};
+    std::fs::write(&files[0], b"first").unwrap();
+    let first = out.path().join("a");
+    let blocked = out.path().join("b");
+    let _log = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(|| crate::logging::Recent)
+            .with_ansi(false)
+            .finish(),
+    );
+    let reserve = |path: &std::path::Path| {
+        if path == blocked {
+            assert_eq!(std::fs::read(path).unwrap(), b"existing");
+            std::fs::remove_file(&first).unwrap();
+            std::fs::create_dir(&first).unwrap();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "write denied",
+            ));
+        }
+        std::fs::File::create_new(path)
+    };
+    let failure = crate::guided::result_widgets::publish_with(out.path(), &files, reserve, refused)
+        .unwrap_err();
+    assert_eq!(failure.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(crate::logging::tail().contains("Could not remove partial export"));
+    state
+        .notices
+        .io(Operation::Export, FileError::Destination(failure));
+    let report = &state.notices.latest;
+    assert_eq!(
+        report.summary,
+        "You cannot write to this folder. Choose a writable folder."
+    );
+    assert_eq!(
+        report.detail,
+        format!("Cannot create output: {}: write denied", blocked.display())
+    );
+    assert!(report.action == Some(Action::Folder));
+    assert!(first.is_dir());
+    assert_eq!(std::fs::read(&blocked).unwrap(), b"existing");
     std::fs::remove_file(out.path().join("b")).unwrap();
     publish_files(out.path(), &files[1..], refused).unwrap();
     assert_eq!(std::fs::read(out.path().join("b")).unwrap(), b"second");

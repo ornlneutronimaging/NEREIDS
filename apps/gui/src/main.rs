@@ -50,6 +50,10 @@ fn main() -> eframe::Result {
 }
 
 #[cfg(test)]
+#[path = "../citation.rs"]
+mod citation;
+
+#[cfg(test)]
 mod startup;
 
 #[cfg(test)]

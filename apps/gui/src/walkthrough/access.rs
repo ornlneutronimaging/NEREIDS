@@ -5,6 +5,26 @@ use egui::accesskit::Action;
 
 pub(super) fn contracts() {
     crate::theme::contrast();
+    let cff = "title: Example\ndate-released: 2026-01-01\nversion: 2.1\nauthors:\n  - name: Team\ndoi: 10.1000/release";
+    let concept = format!(
+        "{cff}\nidentifiers:\n  - type: doi\n    description: Concept DOI\n    value: 10.1000/project"
+    );
+    assert!(crate::citation::format("").is_none());
+    assert_eq!(
+        crate::citation::format(cff).unwrap(),
+        "Team (2026). Example. https://doi.org/10.1000/release"
+    );
+    assert_eq!(
+        crate::citation::format(&concept).unwrap(),
+        "Team (2026). Example. https://doi.org/10.1000/project (version 2.1)"
+    );
+    let version = concept
+        .replace("Concept DOI", "Version DOI")
+        .replace("1000/release", "1000/main");
+    assert_eq!(
+        crate::citation::format(&version).unwrap(),
+        "Team (2026). Example. https://doi.org/10.1000/main (version 2.1)"
+    );
     use crate::quantity as q;
     assert_eq!(q::DENSITY.with_unit(0.0006491667), "6.492e-4 atoms/barn");
     assert_eq!(q::ORIGIN.with_unit(-1.2345678), "-1.234568 µs");
@@ -69,9 +89,16 @@ pub(super) fn contracts() {
         press(&mut gui, "About NEREIDS");
         idle(&mut gui);
         dialog(&mut gui);
-        gui.get_by_label(env!("NEREIDS_CITATION"));
+        gui.get_by_label(concat!("NEREIDS ", env!("CARGO_PKG_VERSION")));
         gui.get_by_label(concat!(env!("CARGO_PKG_LICENSE"), " License"));
-        press(&mut gui, "Copy citation");
+        if env!("NEREIDS_CITATION").is_empty() {
+            gui.get_by_label(env!("CARGO_PKG_DESCRIPTION"));
+            gui.get_by_label("Citation unavailable in this build.");
+            assert!(gui.query_by_label("Copy citation").is_none());
+        } else {
+            gui.get_by_label(env!("NEREIDS_CITATION"));
+            press(&mut gui, "Copy citation");
+        }
         dismiss(&mut gui, "Close", "Help");
     }
 }

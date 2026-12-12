@@ -1,22 +1,25 @@
-fn main() {
-    const CFF: &str = include_str!("../../CITATION.cff");
-    println!("cargo:rerun-if-changed=../../CITATION.cff");
-    let fields = |prefix: &'static str| {
-        CFF.lines()
-            .filter_map(move |line| line.strip_prefix(prefix))
-            .map(|v| v.trim_matches('"'))
+mod citation;
+
+use std::path::Path;
+
+fn asset(name: &str) -> String {
+    let root = format!("../../{name}");
+    let path = if Path::new(env!("CARGO_MANIFEST_DIR")).ends_with("apps/gui")
+        && Path::new(&root).is_file()
+    {
+        root
+    } else {
+        name.to_owned()
     };
-    let mut family = fields("    family-names: ");
-    let authors = fields("  - given-names: ")
-        .map(|first| {
-            let last = family.next().expect("family name");
-            format!("{first} {last}")
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    assert!(!authors.is_empty() && family.next().is_none());
-    let title = fields("title: ").next().expect("title");
-    let year = &fields("date-released: ").next().expect("date")[..4];
-    let doi = fields("doi: ").next().expect("DOI");
-    println!("cargo:rustc-env=NEREIDS_CITATION={authors} ({year}). {title}. https://doi.org/{doi}");
+    println!("cargo:rerun-if-changed={path}");
+    path
+}
+
+fn main() {
+    let citation = std::fs::read_to_string(asset("CITATION.cff"))
+        .ok()
+        .and_then(|text| citation::format(&text))
+        .unwrap_or_default();
+    println!("cargo:rustc-env=NEREIDS_CITATION={citation}");
+    println!("cargo:rustc-env=NEREIDS_LOGO={}", asset("nereids-logo.svg"));
 }

@@ -578,7 +578,7 @@ pub(crate) fn install_local_endf(
         Err(e) => {
             state.notices.io(
                 crate::notice::Operation::Fetch,
-                nereids_io::error::IoError::LocalEvaluation(e.to_string()),
+                crate::notice::operation::FileError::LocalEvaluation(e.to_string()),
             );
             return;
         }
@@ -590,7 +590,7 @@ pub(crate) fn install_local_endf(
     if !isotope_in_selection(state, z, a) {
         state.notices.analysis(
             crate::notice::Operation::Fetch,
-            nereids_analysis::AnalysisError::unselected_isotope(&label),
+            crate::notice::operation::unselected_isotope(&label),
         );
         return;
     }
@@ -602,7 +602,7 @@ pub(crate) fn install_local_endf(
     if let Err(e) = retriever.install_endf_text(&isotope, library, &endf_text) {
         state.notices.io(
             crate::notice::Operation::Fetch,
-            nereids_io::error::IoError::InstallEvaluation(format!("{label}: {e}")),
+            crate::notice::operation::FileError::InstallEvaluation(format!("{label}: {e}")),
         );
         return;
     }

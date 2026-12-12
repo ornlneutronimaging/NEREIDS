@@ -63,8 +63,8 @@ pub(crate) struct AppState {
     /// Dead-pixel mask declared by the input file.
     pub(crate) file_dead_pixels: Option<Array2<bool>>,
     pub(crate) detect_pixels: bool,
-    /// Dead and hot pixels from the latest detection.
     pub(crate) detected_total: Option<usize>,
+    /// Dead and hot pixels from the latest detection.
     pub(crate) detected_dead_pixels: Option<Array2<bool>>,
 
     pub(crate) spectrum_path: Option<PathBuf>,

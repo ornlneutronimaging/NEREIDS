@@ -420,8 +420,8 @@ pub(super) fn state_from_snapshot(
                 "restored declared pixel mask {} does not match the \
                  restored transmission geometry {}; declared mask \
                  dropped",
-                crate::fit_display::dimensions(m.shape()),
-                crate::fit_display::dimensions(&[dims.0, dims.1])
+                q::dimensions(m.shape()),
+                q::dimensions(&[dims.0, dims.1])
             ));
             declared = None;
         }
@@ -432,8 +432,8 @@ pub(super) fn state_from_snapshot(
                 "restored detected pixel mask {} does not match the \
                  restored transmission geometry {}; detected mask \
                  dropped",
-                crate::fit_display::dimensions(m.shape()),
-                crate::fit_display::dimensions(&[dims.0, dims.1])
+                q::dimensions(m.shape()),
+                q::dimensions(&[dims.0, dims.1])
             ));
             detected = None;
         }
@@ -474,8 +474,8 @@ pub(super) fn state_from_snapshot(
                     Ok(fresh) => Some(format!(
                         "recomputed dead/hot detection is {} but the saved detected \
                          mask is {}; saved mask kept active",
-                        crate::fit_display::dimensions(fresh.shape()),
-                        crate::fit_display::dimensions(persisted.shape())
+                        q::dimensions(fresh.shape()),
+                        q::dimensions(persisted.shape())
                     )),
                     Err(e) => Some(format!(
                         "dead/hot detection drift check failed ({e}); saved detected \
@@ -644,12 +644,7 @@ pub(super) fn state_from_snapshot(
         state.selected_pixel = saved.selected_pixel;
         state.uncertainty_revision = saved.uncertainty_revision;
     }
-    crate::edits::restored(
-        state,
-        snap.reports.inputs.as_ref(),
-        detected_count,
-        settings.as_ref().ok(),
-    );
+    crate::edits::restored(state, snap.reports.inputs.as_ref(), settings.as_ref().ok());
     state.provenance_log = snap
         .provenance
         .iter()
@@ -736,7 +731,7 @@ pub(super) fn state_from_snapshot(
         || detected_drift.is_some();
     if warning {
         state.notices.warn(
-            &nereids_analysis::AnalysisError::project_warning().summary(),
+            crate::notice::operation::PROJECT_WARNING,
             status,
             crate::notice::Action::Review,
         );

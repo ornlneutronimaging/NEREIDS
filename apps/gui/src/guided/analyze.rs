@@ -184,10 +184,13 @@ pub(crate) fn run_selected(state: &mut AppState) {
         return;
     }
     if let Some(message) = super::blocked(state, crate::state::GuidedStep::Analyze) {
-        state.notices.refuse(state.guided_step, message.into());
+        state
+            .notices
+            .refuse(state.guided_step, None, message.into());
     } else if state.target == Selection::Region && state.rois.is_empty() {
         state.notices.refuse(
             state.guided_step,
+            None,
             "Shift-drag on the image to draw a region.".into(),
         );
     } else {

@@ -8,7 +8,9 @@ pub fn resolve_exposure(
     override_ratio: Option<f64>,
 ) -> Result<Exposure, AnalysisError> {
     reduce::resolve_exposure(charges, override_ratio).map_err(|err| match err {
-        nereids_io::error::IoError::InvalidParameter(message) => AnalysisError::Input(message),
+        nereids_io::error::IoError::InvalidParameter(message) => {
+            AnalysisError::Input(message.into())
+        }
         _ => err.into(),
     })
 }

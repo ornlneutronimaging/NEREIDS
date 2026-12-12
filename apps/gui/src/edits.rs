@@ -478,8 +478,11 @@ pub(crate) fn refit(s: &mut AppState) {
     }
     if s.guided_step == GuidedStep::Detectability {
         if !crate::guided::tool_groups::detect_ready(s) {
-            s.notices
-                .info("Load the matrix and trace isotopes before recalculating.".into());
+            s.notices.refuse(
+                s.guided_step,
+                None,
+                "Load the matrix and trace isotopes before recalculating.".into(),
+            );
             return;
         }
         crate::jobs::start(
@@ -501,7 +504,7 @@ pub(crate) fn refit(s: &mut AppState) {
                 GuidedStep::Normalize => GuidedStep::Configure,
                 _ => GuidedStep::Normalize,
             };
-            s.notices.refuse(s.guided_step, reason.into());
+            s.notices.refuse(s.guided_step, None, reason.into());
             return;
         }
     }
@@ -532,7 +535,6 @@ pub(crate) fn saved(s: &AppState) -> ResultInputs {
 pub(crate) fn restored(
     s: &mut AppState,
     saved: Option<&ResultInputs>,
-    detected_count: Option<usize>,
     settings: Option<&FitSettings>,
 ) {
     let from_report =
@@ -546,9 +548,7 @@ pub(crate) fn restored(
             if let Some(library) = &p.endf_library {
                 inputs.library.clone_from(library);
             }
-            if detected_count.is_some() {
-                inputs.detected_count = p.detected_count;
-            }
+            inputs.detected_count = p.detected_count;
             inputs.axis = p.axis.clone();
             inputs.calibration = p.calibration.clone();
             if changed {

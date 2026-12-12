@@ -265,8 +265,7 @@ fn reports_and_actions() {
     assert!(crate::jobs::cancel(s));
     drop(release);
     settle(&mut gui);
-    press(&mut gui, "Dismiss message");
-    gui.run_steps(2);
+    check_expiry(&mut gui);
     press(&mut gui, "Dismiss");
     assert!(gui.query_by_label("Check the file picker.").is_none());
     super::failures::exercise(&mut gui, root, |_, _| {});
@@ -460,6 +459,26 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
         let mut fresh = crate::jobs::snapshot(&original)();
         fresh.file_dialogs.test_picks = Some(Default::default());
         submit(&mut fresh, op, root);
+        if op == Save {
+            crate::project::on_save_project_picked(
+                &mut fresh,
+                root.join("other.nrd.h5"),
+                SaveDataMode::Embedded,
+            );
+            assert!(
+                fresh
+                    .notices
+                    .latest
+                    .summary
+                    .starts_with("Save already in progress.")
+            );
+        } else if op == Map {
+            assert!(crate::jobs::busy(&mut fresh));
+        }
+        if matches!(op, Save | Map) {
+            assert!(fresh.notices.latest.action == Some(crate::notice::Action::Repeat));
+            fresh.notices.details = Some(fresh.notices.latest.clone());
+        }
         fresh.guided_step = GuidedStep::Landing;
         gui.state_mut().state = fresh;
         let start = Instant::now();
@@ -467,6 +486,11 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
             assert!(start.elapsed() < limit);
             std::thread::sleep(Duration::from_millis(if op == Map { 10 } else { 1 }));
             timed(gui, op);
+        }
+        if matches!(op, Save | Map) {
+            check_expiry(gui);
+            assert!(gui.state().state.notices.details.is_none());
+            assert!(!root.join("other.nrd.h5").exists());
         }
     }
     gui.state_mut().state = original;
@@ -543,6 +567,7 @@ fn responsive_jobs() {
     gui.get_by_label_contains("is still stopping. Wait a moment and try again.");
     tx.send(()).unwrap();
     settle(&mut gui);
+    check_expiry(&mut gui);
     let s = &mut gui.state_mut().state;
     let dir = tempfile::tempdir().unwrap();
     let restore = crate::logging::install_panic_hook(dir.path().to_owned());
@@ -577,6 +602,19 @@ fn physical_jobs() {
     gui.run_steps(2);
     settle(&mut gui);
     jobs(&mut gui, dir.path(), Duration::from_secs(20));
+}
+
+fn check_expiry(gui: &mut Gui) {
+    gui.run_steps(2);
+    assert!(gui.query_by_label("Dismiss message").is_none());
+    let notices = &gui.state().state.notices;
+    assert!(notices.latest.action != Some(crate::notice::Action::Repeat));
+    assert!(
+        notices
+            .active
+            .iter()
+            .all(|n| n.action != Some(crate::notice::Action::Repeat))
+    );
 }
 
 fn history(gui: &mut Gui, path: &std::path::Path) {
@@ -756,45 +794,4 @@ pub(super) fn focused_escape(gui: &mut Gui) {
     assert!(gui.state().state.job.is_some());
     tx.send(()).unwrap();
     feedback::settle(gui);
-}
-
-pub(super) fn check_reopened_marks(gui: &Gui) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("reports.nrd.h5");
-    let state = &gui.state().state;
-    assert_eq!(state.map_changed, Ok(true));
-    assert_eq!(state.pixel_changed, Ok(false));
-    let mut snap = crate::project::snapshot_from_state(state);
-    snap.rois = vec![[1, 3, 1, 3]];
-    let mut restored = crate::state::AppState::default();
-    let embedded = nereids_io::project::EmbeddedData {
-        sample: state.sample_data.as_deref(),
-        open_beam: state.open_beam_data.as_deref(),
-        spectrum: Some(&state.axis.values),
-    };
-    let report = snap.reports.fit.as_ref().unwrap();
-    assert!(report.provenance.detected_count > 0);
-    assert!(!state.sample_path.as_ref().unwrap().exists());
-    let zero = ndarray::Array2::from_elem((8, 8), false);
-    for (mask, data, changed) in [
-        (snap.detected_dead_pixels.clone(), Some(&embedded), false),
-        (Some(zero.clone()), Some(&embedded), true),
-        (Some(zero), None, false),
-        (None, None, false),
-    ] {
-        snap.detected_dead_pixels = mask;
-        nereids_io::project::save_project_with_data(&path, &snap, data).unwrap();
-        crate::project::load_project_from_path(&mut restored, &path);
-        crate::jobs::wait(&mut restored);
-        assert_eq!(restored.sample_data.is_some(), data.is_some());
-        assert_eq!(restored.rois.len(), 1);
-        assert!(restored.spatial_result.as_ref().unwrap().rois.is_empty());
-        assert_eq!(restored.map_changed, Ok(true));
-        assert_eq!(restored.pixel_changed, Ok(changed));
-        if changed {
-            assert_eq!(crate::edits::stale(&restored), Some("Detected pixels"));
-            guided::normalize::normalize_data(&mut restored);
-            assert_eq!(crate::edits::stale(&restored), None);
-        }
-    }
 }

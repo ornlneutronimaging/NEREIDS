@@ -1,18 +1,6 @@
 use ndarray::Array2;
 use nereids_analysis::EstimateRole as E;
 
-pub(crate) fn dimensions(shape: &[usize]) -> String {
-    if shape.is_empty() {
-        "scalar".into()
-    } else {
-        shape
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(" × ")
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GridDiagnostics {
     pub(crate) bin_averaged: bool,

@@ -20,7 +20,11 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) -> Option<egui::I
 
                 let logo = egui::Image::from_bytes(
                     "bytes://nereids-logo.svg",
-                    include_bytes!("../../../../nereids-logo.svg"),
+                    include_bytes!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/",
+                        env!("NEREIDS_LOGO")
+                    )),
                 )
                 .fit_to_exact_size(egui::vec2(22.0, 22.0));
                 ui.add(logo);
@@ -254,11 +258,16 @@ pub(crate) fn about(ctx: &egui::Context, state: &mut AppState) {
     let response = egui::Modal::new(egui::Id::new("about")).show(ctx, |ui| {
         ui.set_max_width(440.);
         ui.heading(concat!("NEREIDS ", env!("CARGO_PKG_VERSION")));
-        ui.label("Project citation · release DOI");
-        ui.label(citation);
+        if citation.is_empty() {
+            ui.label(env!("CARGO_PKG_DESCRIPTION"));
+            ui.label("Citation unavailable in this build.");
+        } else {
+            ui.label("Project citation");
+            ui.label(citation);
+        }
         ui.label(concat!(env!("CARGO_PKG_LICENSE"), " License"));
         ui.horizontal(|ui| {
-            if ui.button("Copy citation").clicked() {
+            if !citation.is_empty() && ui.button("Copy citation").clicked() {
                 ctx.copy_text(citation.into());
             }
             if ui.button("Close").clicked() {

@@ -131,7 +131,7 @@ pub(crate) fn step_bar(ui: &mut egui::Ui, state: &mut AppState) {
 fn advance(state: &mut AppState) {
     if let Some(&step) = GuidedStep::STEPS.get(state.guided_step as usize + 1) {
         if let Some(reason) = blocked(state, step) {
-            state.notices.refuse(state.guided_step, reason.into());
+            state.notices.refuse(state.guided_step, None, reason.into());
         } else {
             state.guided_step = step;
         }
@@ -250,12 +250,15 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
         if !can_save(state) {
             state.notices.refuse(
                 state.guided_step,
+                None,
                 "Finish Load before saving a project.".into(),
             );
         } else if state.is_saving {
-            state
-                .notices
-                .refuse(state.guided_step, "Save already in progress.".into());
+            state.notices.refuse(
+                state.guided_step,
+                Some(crate::notice::Operation::Save),
+                "Save already in progress.".into(),
+            );
         } else {
             crate::project::save_project_quick(state);
         }

@@ -92,7 +92,7 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
     {
         state.notices.io(
             crate::notice::Operation::Tiff,
-            nereids_io::error::IoError::WrongInputKind,
+            crate::notice::operation::FileError::WrongInputKind,
         );
         return;
     }
@@ -548,10 +548,7 @@ fn show_hdf5_tree(ui: &mut egui::Ui, state: &AppState) {
                             }
                             nereids_io::nexus::Hdf5EntryKind::Dataset => {
                                 if let Some(ref shape) = entry.shape {
-                                    format!(
-                                        "{indent}[D] {name} ({})",
-                                        crate::fit_display::dimensions(shape)
-                                    )
+                                    format!("{indent}[D] {name} ({})", q::dimensions(shape))
                                 } else {
                                     format!("{indent}[D] {name}")
                                 }
@@ -757,8 +754,8 @@ fn validate_open_beam(state: &mut AppState) {
         } else {
             Err(nereids_io::error::IoError::ShapeMismatch(format!(
                 "Open-beam dimensions {} differ from sample dimensions {}",
-                crate::fit_display::dimensions(beam.shape()),
-                crate::fit_display::dimensions(sample.shape())
+                q::dimensions(beam.shape()),
+                q::dimensions(sample.shape())
             )))
         }
     });

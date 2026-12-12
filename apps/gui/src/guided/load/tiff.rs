@@ -128,8 +128,8 @@ pub(crate) fn load_all_data(state: &mut AppState) {
             crate::notice::Operation::Beam,
             nereids_io::error::IoError::ShapeMismatch(format!(
                 "Sample dimensions {} differ from open beam {}",
-                crate::fit_display::dimensions(sample.shape()),
-                crate::fit_display::dimensions(ob.shape())
+                q::dimensions(sample.shape()),
+                q::dimensions(ob.shape())
             )),
         );
         state.open_beam_data = None;
@@ -156,7 +156,7 @@ pub(crate) fn load_all_data(state: &mut AppState) {
                 } else {
                     state.notices.analysis(
                         crate::notice::Operation::Axis,
-                        nereids_analysis::AnalysisError::missing_sample(),
+                        crate::notice::operation::missing_sample(),
                     );
                     state.load_error = true;
                     return;
@@ -287,14 +287,14 @@ pub(super) fn reload(state: &mut AppState) {
     let Some(sample) = &next.sample_data else {
         state.notices.io(
             crate::notice::Operation::Tiff,
-            nereids_io::error::IoError::MissingSample,
+            crate::notice::operation::FileError::MissingSample,
         );
         return;
     };
     if next.spectrum_values().is_none() {
         state.notices.io(
             crate::notice::Operation::Axis,
-            nereids_io::error::IoError::MissingSpectrum,
+            crate::notice::operation::FileError::MissingSpectrum,
         );
         return;
     }
@@ -321,7 +321,7 @@ pub(super) fn reload(state: &mut AppState) {
     {
         state.notices.io(
             crate::notice::Operation::Tiff,
-            nereids_io::error::IoError::ChangedDimensions,
+            crate::notice::operation::FileError::ChangedDimensions,
         );
         return;
     }

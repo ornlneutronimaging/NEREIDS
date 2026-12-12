@@ -102,6 +102,46 @@ pub(crate) fn concentration_input(value: &mut f64) -> egui::DragValue<'_> {
         .custom_formatter(|x, _| CONCENTRATION.editable(x))
 }
 
+pub(crate) const BEAM_FAILURE: &str =
+    "The open beam could not be paired. Choose a beam with matching dimensions and time bins.";
+pub(crate) const NORMALIZATION_FAILURE: &str =
+    "Normalization failed. Check the sample, open beam and exposure values.";
+pub(crate) const BEAM_SHAPE: &str =
+    "Sample and open beam dimensions differ. Supply matching stacks.";
+pub(crate) const REBIN_COUNTS: &str = "Sample and open-beam counts are required. Load both stacks.";
+pub(crate) const REBIN_SHAPE: &str =
+    "Check that sample, open beam and bin edges have matching dimensions.";
+pub(crate) const TRACE_FAILURE: &str =
+    "Some trace concentrations could not be evaluated. Check the isotope data and energy range.";
+pub(crate) const MISSING_BEAM: &str =
+    "An open beam is required to normalize and fit counts. Load an open beam.";
+pub(crate) const MISSING_WIDTHS: &str =
+    "The Gaussian pulse widths are incomplete. Enter both timing and path widths.";
+pub(crate) fn dimensions(shape: &[usize]) -> String {
+    if shape.is_empty() {
+        "scalar".into()
+    } else {
+        shape
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(" × ")
+    }
+}
+
+pub(crate) fn beam_dimensions(sample: &[usize], beam: &[usize]) -> String {
+    format!(
+        "Sample dimensions {} differ from open-beam dimensions {}.",
+        dimensions(sample),
+        dimensions(beam)
+    )
+}
+pub(crate) fn invalid_bin_count(bins: usize, frames: usize) -> String {
+    format!(
+        "The energy grid has {bins} points for {frames} frames. Check the spectrum units and bin edges."
+    )
+}
+
 pub(crate) const CALIBRATION_FAILURE: &str =
     "Calibration failed. Check the reference pixel, flight path and time origin.";
 

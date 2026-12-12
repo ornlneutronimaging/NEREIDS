@@ -154,12 +154,12 @@ pub(crate) fn build_resolution_function(
             delta_t_us: Some(t),
             delta_l_m: Some(l),
         } => nereids_analysis::calibration::gaussian(flight_path_m, *t, *l).map(Some),
-        ResolutionMode::Gaussian { .. } => Err(nereids_analysis::AnalysisError::missing_widths()),
+        ResolutionMode::Gaussian { .. } => Err(crate::notice::operation::missing_widths()),
         ResolutionMode::Tabulated {
             data: Some(tab), ..
         } => nereids_analysis::calibration::tabulated(Arc::clone(tab), flight_path_m).map(Some),
         ResolutionMode::Tabulated { data: None, .. } => {
-            Err(nereids_analysis::AnalysisError::missing_pulse())
+            Err(crate::notice::operation::missing_pulse())
         }
     }
 }

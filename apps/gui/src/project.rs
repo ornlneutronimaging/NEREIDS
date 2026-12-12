@@ -227,7 +227,11 @@ pub(crate) fn on_save_project_picked(state: &mut AppState, path: PathBuf, mode: 
 /// Write the project on a background thread.
 fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
     if state.is_saving {
-        state.notices.info("Save already in progress.".into());
+        state.notices.refuse(
+            state.guided_step,
+            Some(crate::notice::Operation::Save),
+            "Save already in progress. Choose Save as again when it finishes.".into(),
+        );
         return;
     }
 
@@ -244,11 +248,12 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
 
     let path = path.to_path_buf();
     crate::jobs::start(state, crate::notice::Operation::Save, move |state| {
+        use crate::notice::operation::FileError;
         use nereids_io::error::IoError;
-        let save = || -> Result<(), IoError> {
+        let save = || -> Result<(), FileError> {
             let snap = snapshot_from_state(state);
             let dir = path.parent().unwrap_or_else(|| Path::new("."));
-            let stage = tempfile::tempdir_in(dir).map_err(IoError::Destination)?;
+            let stage = tempfile::tempdir_in(dir).map_err(FileError::Destination)?;
             let file = stage.path().join("project.nrd.h5");
             let data = EmbeddedData {
                 sample: state.sample_data.as_deref(),
@@ -263,12 +268,12 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
             #[cfg(unix)]
             match std::fs::metadata(&path) {
                 Ok(meta) => std::fs::set_permissions(&file, meta.permissions())
-                    .map_err(IoError::Destination)?,
+                    .map_err(FileError::Destination)?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(IoError::Destination(e)),
+                Err(e) => return Err(FileError::Destination(e)),
             }
             state.progress.publish().map_err(IoError::WriteError)?;
-            std::fs::rename(file, &path).map_err(IoError::Destination)
+            std::fs::rename(file, &path).map_err(FileError::Destination)
         };
         match save() {
             Ok(()) => {

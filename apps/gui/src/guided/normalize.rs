@@ -388,7 +388,7 @@ pub(crate) fn normalize_data(state: &mut AppState) {
     else {
         state.notices.analysis(
             crate::notice::Operation::Normalize,
-            nereids_analysis::AnalysisError::rebin_counts(),
+            crate::notice::operation::rebin_counts(),
         );
         return;
     };
@@ -457,12 +457,12 @@ pub(crate) fn prepare_transmission(state: &mut AppState) {
 
 fn prepare(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> {
     if state.input_mode != InputMode::TransmissionTiff && state.open_beam_data.is_none() {
-        return Err(nereids_analysis::AnalysisError::missing_beam());
+        return Err(crate::notice::operation::missing_beam());
     }
     let sample = state
         .sample_data
         .as_deref()
-        .ok_or_else(nereids_analysis::AnalysisError::missing_sample)?;
+        .ok_or_else(crate::notice::operation::missing_sample)?;
     let energies = compute_energies(state, sample.dim().0)?;
     if state.input_mode != InputMode::TransmissionTiff {
         return normalize_hdf5_with_ob(state, energies);
@@ -503,17 +503,16 @@ fn normalize_hdf5_with_ob(
     let sample_arc = state
         .sample_data
         .as_ref()
-        .ok_or_else(nereids_analysis::AnalysisError::missing_sample)?
+        .ok_or_else(crate::notice::operation::missing_sample)?
         .clone();
     let ob_arc = state
         .open_beam_data
         .as_ref()
-        .ok_or_else(nereids_analysis::AnalysisError::missing_beam)?
+        .ok_or_else(crate::notice::operation::missing_beam)?
         .clone();
 
     if sample_arc.shape() != ob_arc.shape() {
-        let message =
-            nereids_analysis::AnalysisError::unmatched_beam(sample_arc.shape(), ob_arc.shape());
+        let message = crate::notice::operation::unmatched_beam(sample_arc.shape(), ob_arc.shape());
         state.open_beam_data = None;
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
@@ -589,7 +588,7 @@ pub(crate) fn compute_energies(
     use nereids_analysis::AnalysisError;
     state
         .spectrum_values()
-        .ok_or_else(AnalysisError::missing_axis)?;
+        .ok_or_else(crate::notice::operation::missing_axis)?;
     if state.axis.unit == SpectrumUnit::TofMicroseconds {
         state.require_flight_path().map_err(|_| {
             AnalysisError::Geometry(crate::state::MEASURED_TIME_PATH_REQUIRED.into())
@@ -601,7 +600,10 @@ pub(crate) fn compute_energies(
     )?;
     let energies = state.axis.energies(scale)?;
     if energies.len() != n_tof {
-        return Err(AnalysisError::invalid_bin_count(energies.len(), n_tof));
+        return Err(crate::notice::operation::invalid_bin_count(
+            energies.len(),
+            n_tof,
+        ));
     }
     Ok(energies)
 }

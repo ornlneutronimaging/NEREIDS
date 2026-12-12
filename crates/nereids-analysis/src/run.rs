@@ -117,18 +117,24 @@ impl<'a> Inputs<'a> {
         calibrating: bool,
     ) -> Result<Self, AnalysisError> {
         if settings.pre_origin_limit != defaults::PRE_ORIGIN_LIMIT {
-            return Err(AnalysisError::Input(format!(
-                "Use the supported pulse omission limit of {:e}.",
-                defaults::PRE_ORIGIN_LIMIT
-            )));
+            return Err(AnalysisError::Input(
+                format!(
+                    "Use the supported pulse omission limit of {:e}.",
+                    defaults::PRE_ORIGIN_LIMIT
+                )
+                .into(),
+            ));
         }
         if settings.path == FitPath::Transmission
             && settings.max_iterations != defaults::TRANSMISSION_ITERATIONS
         {
-            return Err(AnalysisError::Input(format!(
-                "Use the supported transmission iteration limit of {}.",
-                defaults::TRANSMISSION_ITERATIONS
-            )));
+            return Err(AnalysisError::Input(
+                format!(
+                    "Use the supported transmission iteration limit of {}.",
+                    defaults::TRANSMISSION_ITERATIONS
+                )
+                .into(),
+            ));
         }
         for (param, measured, name) in [
             (
@@ -145,9 +151,9 @@ impl<'a> Inputs<'a> {
             if let Some(param) = param
                 && measured != Some(param.start())
             {
-                return Err(AnalysisError::Geometry(format!(
-                    "Use the dataset {name} as the fixed value or starting point."
-                )));
+                return Err(AnalysisError::Geometry(
+                    format!("Use the dataset {name} as the fixed value or starting point.").into(),
+                ));
             }
         }
         if settings.path == FitPath::Counts {
@@ -252,7 +258,10 @@ impl<'a> Inputs<'a> {
         )?;
         if settings.spectrum.energy_range_ev.is_some() && excluded.iter().all(|v| *v) {
             return Err(AnalysisError::Input(
-                "The fit window contains no usable bins. Widen the fit window.".into(),
+                crate::Diagnostic::from(
+                    "The fit window contains no usable bins. Widen the fit window.",
+                )
+                .with_remedy(crate::Remedy::WidenFitRange),
             ));
         }
         let edges = dataset.axis.bin_edges_us(scale)?;
@@ -265,10 +274,9 @@ impl<'a> Inputs<'a> {
         let mut seen = std::collections::BTreeSet::new();
         for group in &spec.groups {
             if !seen.insert(&group.name) {
-                return Err(AnalysisError::Input(format!(
-                    "Duplicate group name '{}'.",
-                    group.name
-                )));
+                return Err(AnalysisError::Input(
+                    format!("Duplicate group name '{}'.", group.name).into(),
+                ));
             }
         }
         settings.validate()?;
@@ -524,10 +532,10 @@ pub fn predict_pixel_with_exclusions(
                 .cloned()
                 .unwrap_or_else(|| e.to_string());
             match e {
-                PixelFailure::Input => AnalysisError::Input(message),
-                PixelFailure::Geometry => AnalysisError::Geometry(message),
+                PixelFailure::Input => AnalysisError::Input(message.into()),
+                PixelFailure::Geometry => AnalysisError::Geometry(message.into()),
                 PixelFailure::Model => AnalysisError::Model {
-                    message,
+                    message: message.into(),
                     bin: None,
                     time_us: None,
                     energy_ev: None,

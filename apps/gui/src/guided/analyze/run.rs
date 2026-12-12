@@ -33,7 +33,7 @@ fn dataset(
             exposure: state.exposure()?,
         }
     } else {
-        let norm = norm.ok_or_else(nereids_analysis::AnalysisError::missing_spectrum)?;
+        let norm = norm.ok_or_else(crate::notice::operation::missing_spectrum)?;
         let uncertainty = nereids_analysis::transmission_uncertainty(
             (!state.uncertainty_is_estimated).then(|| norm.uncertainty.clone()),
             state.unweighted,
@@ -83,12 +83,11 @@ pub(crate) fn inspect(
     y: usize,
     x: usize,
 ) -> Result<(), nereids_analysis::AnalysisError> {
-    use nereids_analysis::AnalysisError;
     let map = state
         .spatial_result
         .as_ref()
         .and_then(|m| m.report.as_ref())
-        .ok_or_else(AnalysisError::missing_spectrum)?;
+        .ok_or_else(crate::notice::operation::missing_spectrum)?;
     let inputs = if let Some(inputs) = state.map_inputs.as_ref() {
         inputs.clone()
     } else {
@@ -96,7 +95,7 @@ pub(crate) fn inspect(
             && map.provenance.exposure.is_none()
             && crate::edits::map_uncertainty_changed(state)
         {
-            return Err(AnalysisError::missing_uncertainties());
+            return Err(crate::notice::operation::missing_uncertainties());
         }
         let data = dataset(state, state.normalized.as_deref())?;
         let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings)?;
@@ -117,7 +116,7 @@ fn measured_axis(
             values: state
                 .energies
                 .clone()
-                .ok_or_else(nereids_analysis::AnalysisError::missing_axis)?,
+                .ok_or_else(crate::notice::operation::missing_axis)?,
             unit: SpectrumUnit::EnergyEv,
             kind: SpectrumValueKind::BinCenters,
         }
@@ -155,7 +154,7 @@ pub(crate) fn calibrate_pixel(
     }
     let (y, x) = state
         .selected_pixel
-        .ok_or_else(AnalysisError::missing_reference_pixel)?;
+        .ok_or_else(crate::notice::operation::missing_reference_pixel)?;
     let p = Panel::new(state)?;
     let r = nereids_analysis::calibrate(
         &p.dataset,
@@ -264,9 +263,12 @@ pub(crate) fn execute(
                 detail.clone(),
             );
             if let Some(summary) = message {
-                state
-                    .notices
-                    .error(crate::notice::Operation::Map, summary, detail);
+                state.notices.error(
+                    crate::notice::Operation::Map,
+                    summary,
+                    detail,
+                    Some(crate::notice::Action::Settings),
+                );
             } else {
                 state.notices.info(detail);
             }
@@ -293,7 +295,7 @@ pub(crate) fn execute(
             state.selected_roi = None;
             let (y, x) = state
                 .selected_pixel
-                .ok_or_else(nereids_analysis::AnalysisError::missing_reference_pixel)?;
+                .ok_or_else(crate::notice::operation::missing_pixel)?;
             Target::Pixel(y, x)
         }
         Selection::Region => {

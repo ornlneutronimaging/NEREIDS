@@ -167,7 +167,7 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
         let lib_label = design::library_name(lib);
         state.notices.analysis(
             crate::notice::Operation::Fetch,
-            nereids_analysis::AnalysisError::incomplete_group(lib_label),
+            crate::notice::operation::incomplete_group(lib_label),
         );
         return;
     }
