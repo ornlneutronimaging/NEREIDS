@@ -45,7 +45,7 @@ udr = nereids.load_resolution("fts_bl10.txt", flight_path_m=25.0)
 T = nereids.forward_model(energies, [(hf, 5e-5)], temperature_k=300.0, resolution=udr)
 ```
 
-### Ikeda–Carpenter (analytical moderator model)
+### Ikeda-Carpenter (analytical moderator model)
 
 A physically-grounded analytic moderator pulse — `α(E)` (fast rate), `β` (slow
 storage rate), `R` (storage fraction), with optional proton-burst and channel

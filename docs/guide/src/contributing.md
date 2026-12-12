@@ -92,8 +92,8 @@ Before a release or a documentation-focused PR, verify:
 - Regenerate the [GUI walkthrough](gui-walkthrough.md#regenerate-the-figures)
   from the physical fixture and check the image list.
 - Notebook release notes state whether notebooks were smoke-run, which subset
-  was run, and which require ENDF network access or external PLEIADES/Git LFS
-  data.
+  was run, and which ENDF downloads were available. See the
+  [server commands](notebooks.md#server-commands).
 
 ## Project Structure
 
