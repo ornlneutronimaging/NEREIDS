@@ -171,8 +171,27 @@ fn scipy(
 fn imperfect_foil_solver_recovery() {
     let reduced = std::env::var("NEREIDS_REDUCED_FOIL").is_ok_and(|v| v == "1");
     let bins = if reduced { 240 } else { 2773 };
-    let material = Arc::new(material::seeded_material());
     let selected = std::env::var("NEREIDS_FOIL_CASE").unwrap_or_else(|_| "all".into());
+    const BEAM_KNOTS: &[usize] = &[2, 6, 12, 24, 48];
+    const CALIBRATION_KNOTS: &[usize] = &[6, 12, 24];
+    let allowed_knots: &[usize] = match selected.as_str() {
+        "all" | "beam" => BEAM_KNOTS,
+        "calibration" => CALIBRATION_KNOTS,
+        "profile-counts" => &[6],
+        "matched" => &[24],
+        "transmission" | "profile-transmission" => &[],
+        _ => panic!("Unknown foil case {selected}"),
+    };
+    let selected_knots = std::env::var("NEREIDS_FOIL_KNOTS")
+        .ok()
+        .map(|s| s.parse::<usize>().expect("Expected an integer knot count"));
+    if let Some(k) = selected_knots {
+        assert!(
+            allowed_knots.contains(&k),
+            "Unsupported knot count {k} for foil case {selected}"
+        );
+    }
+    let material = Arc::new(material::seeded_material());
     let data = observations(&material, bins, false);
     let fixed = counts::Parameter::fixed;
     let free = |initial, lower, upper| counts::Parameter {
@@ -218,11 +237,6 @@ fn imperfect_foil_solver_recovery() {
         max_iterations: 30,
         ..Default::default()
     };
-    assert!(["all", "beam", "calibration", "transmission", "matched"].contains(&selected.as_str()));
-    let selected_knots = std::env::var("NEREIDS_FOIL_KNOTS")
-        .ok()
-        .map(|s| s.parse::<usize>().unwrap());
-    assert!(selected_knots.is_none_or(|k| [2, 6, 12, 24, 48].contains(&k)));
     let run = |name| selected == "all" || selected == name;
     let initial = std::cell::Cell::new(f64::NAN);
     let calls = std::cell::Cell::new(0);
@@ -243,7 +257,8 @@ fn imperfect_foil_solver_recovery() {
         progress: &progress,
     };
     let mut failures = Vec::new();
-    for knots in [2, 6, 12, 24, 48] {
+    let mut cases_run = 0;
+    for &knots in BEAM_KNOTS {
         if selected_knots.is_some_and(|k| k != knots) {
             continue;
         }
@@ -252,6 +267,7 @@ fn imperfect_foil_solver_recovery() {
             eprintln!("Starting beam fit with {knots} interior knots");
             let start = Instant::now();
             for joint in [true, false] {
+                cases_run += 1;
                 initial.set(f64::NAN);
                 let result = if joint {
                     counts::fit_counts_with_control(&data, &instrument, &cfg, &control)
@@ -329,7 +345,8 @@ fn imperfect_foil_solver_recovery() {
                 }
             }
         }
-        if run("calibration") && [6, 12, 24].contains(&knots) {
+        if run("calibration") && CALIBRATION_KNOTS.contains(&knots) {
+            cases_run += 1;
             eprintln!("Starting counts calibration with {knots} interior knots");
             let start = Instant::now();
             initial.set(f64::NAN);
@@ -399,7 +416,8 @@ fn imperfect_foil_solver_recovery() {
             }
         }
     }
-    if run("transmission") {
+    if run("transmission") && selected_knots.is_none() {
+        cases_run += 1;
         let groups = [vec![(material.as_ref(), 1.)]];
         let fixed = Parameter::Fixed;
         let free = |start, lower, upper| Parameter::Free {
@@ -484,7 +502,8 @@ fn imperfect_foil_solver_recovery() {
             Err(e) => failures.push(format!("transmission: {e}")),
         }
     }
-    if run("matched") {
+    if run("matched") && selected_knots.is_none_or(|k| k == 24) {
+        cases_run += 1;
         let data = observations(&material, bins, true);
         cfg.interior_knots = 24;
         let mut reference = reference.clone();
@@ -508,5 +527,9 @@ fn imperfect_foil_solver_recovery() {
             assert!(se.is_finite() && se > 0. && (cal.values[i] - truth).abs() <= 3. * se);
         }
     }
+    assert!(
+        cases_run > 0,
+        "No solver ran for foil case {selected} with knots {selected_knots:?}"
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
