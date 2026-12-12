@@ -35,6 +35,7 @@ impl Scoring {
         bounds: &Bounds,
         stationary: bool,
         included: usize,
+        truncated: bool,
     ) -> Result<Step, PoissonError> {
         let deviance = self.fitted_deviance;
         const HALVINGS: usize = 15;
@@ -82,13 +83,38 @@ impl Scoring {
                         break;
                     }
                     if trial.iter().all(|x| x.is_finite()) {
-                        let evaluate = |p: &[f64]| {
-                            let mu = model.expected(p)?;
+                        let evaluate = |mu: Vec<f64>| {
                             let value = half_deviance(counts, &mu)?;
                             let (gain, scale) = self.reduction(counts, &mu);
                             Ok((value, mu, gain, scale))
                         };
-                        match evaluate(&trial) {
+                        let mut constrained = false;
+                        let value = match feasible_trial(model, parameters, &mut trial) {
+                            Ok((mu, limit)) => {
+                                if let Some(reason) = limit {
+                                    constrained = true;
+                                    let d: Vec<_> = self
+                                        .free
+                                        .iter()
+                                        .map(|&j| trial[j] - parameters[j])
+                                        .collect();
+                                    let pred = trust::predicted(&self.score, &self.information, &d);
+                                    if truncated && negligible_gain(pred, deviance) {
+                                        return Err(PoissonError::Model(
+                                            CountsError::PreOriginLimit(reason),
+                                        ));
+                                    }
+                                }
+                                evaluate(mu)
+                            }
+                            Err(e @ PoissonError::Model(CountsError::PreOriginLimit(_)))
+                                if !stationary =>
+                            {
+                                return Err(e);
+                            }
+                            Err(e) => Err(e),
+                        };
+                        match value {
                             Ok((_, _, gain, scale))
                                 if stationary && gain <= 4. * f64::EPSILON * deviance
                                     || fraction == 1.
@@ -108,7 +134,8 @@ impl Scoring {
                                         gain,
                                         limit / fraction,
                                     )
-                                    && let Ok((v, m, improved, _)) = evaluate(&candidate)
+                                    && let Ok((v, m, improved, _)) =
+                                        model.expected(&candidate).and_then(evaluate)
                                     && improved > gain
                                 {
                                     (trial, value, mu) = (candidate, v, m);
@@ -125,6 +152,7 @@ impl Scoring {
                                 match linear {
                                     Ok(scoring) => {
                                         return Ok(Some(Step::Accepted {
+                                            constrained,
                                             parameters: trial,
                                             deviance: value,
                                             scoring,

@@ -282,8 +282,9 @@ def test_calibration_exchange():
     c, stats = nereids.calibrate_counts(counts, counts, edges, [], t0_us=(0., 0., 1.), flight_path_m=25.,
                                         fixed_log_beam={"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}, **pulse)
     assert stats["max_pre_origin_fraction"] == pytest.approx(4.995099348963058e-7, rel=1e-10, abs=0.)
-    with pytest.raises(nereids.CountsFitError, match="pre_origin_limit"):
+    with pytest.raises(nereids.CountsFitError, match="Too much of the pulse") as rejected:
         nereids.fit_open_beam_shape(counts, edges, calibration=c, pre_origin_limit=1e-8)
+    assert "pre_origin_limit" in rejected.value.detail
     fitted_beam = nereids.fit_open_beam_shape(counts, edges, calibration=c, pre_origin_limit=2e-6)
     assert fitted_beam["knots_us"] == [edges[0], edges[-1]]
     assert c.as_dict()["moderator"] == [["sqrt_energy", [.48, .27]], .1, ["constant", [.13]], 0., 0.]
@@ -307,8 +308,10 @@ def test_calibration_exchange():
                                   isotope, **sample_options, shape=(.48, .27, .2, (0., 0., .3), 0., 0.),
                                   max_iter=max_iter)
     for budget, repeats in [(2, 0), (5, 1)]:
-        with pytest.raises(nereids.CountsDidNotConverge, match="iteration limit.*flat-flux fraction") as stop:
+        with pytest.raises(nereids.CountsDidNotConverge, match="The fit stopped after") as stop:
             recover(budget)
+        assert str(stop.value) == stop.value.summary
+        assert "iteration limit" in stop.value.detail and "flat-flux fraction" in stop.value.detail
         assert stop.value.omission_repeats == repeats
         assert stop.value.pre_origin_limit == 1e-6
         if repeats:
@@ -322,9 +325,10 @@ def test_calibration_exchange():
     with pytest.raises(nereids.CountsFitError, match="Calibrate the moderator shape first"):
         nereids.map_counts(cube, cube, e, isotope, **sample_options,
                            shape=(.48, .27, .2, (0., 0., .3), 0., 0.))
-    with pytest.raises(ValueError, match="127.800000.*pre_origin_limit"):
+    with pytest.raises(ValueError, match="Too much of the pulse") as rejected:
         nereids.calibrate_counts(counts, counts, edges, [], t0_us=(0., 0., 1.), flight_path_m=25.,
                                  pre_origin_limit=1e-8, fixed_log_beam={"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}, **pulse)
+    assert "127.800000" in rejected.value.detail and "pre_origin_limit" in rejected.value.detail
 
 
 def test_mcp_reference_calibration(tmp_path):
@@ -531,13 +535,20 @@ def _pre_origin_calibration():
                 cal, _ = call()
                 assert cal.as_dict()["values"][0] == pytest.approx(rate, abs=2e-5)
             else:
-                with pytest.raises(error, match="pressing against.*127.800000.*pre_origin_limit") as stop:
+                with pytest.raises(error, match="pressing against the pre-origin limit") as stop:
                     call()
+                assert str(stop.value) == stop.value.summary
+                assert "127.800000" in stop.value.detail and "pre_origin_limit" in stop.value.detail
                 assert stop.value.pre_origin_limit == limit
                 assert stop.value.fraction > limit
                 assert stop.value.time_us == edges[0]
                 assert stop.value.bin_end_us == edges[1]
                 fit["shape"] = (.48, .27, (.1, .08, .1), .13, 0., 0.)
-                with pytest.raises(error, match="pressing against.*127.800000.*pre_origin_limit"):
+                with pytest.raises(error, match="pressing against the pre-origin limit"):
                     call()
+                if call is paired:
+                    fit["shape"] = (.48, .27, (.15, .08, .2), .13, 0., 0.)
+                    fit["max_iter"] = 12
+                    with pytest.raises(error, match="pressing against the pre-origin limit"):
+                        call()
                 fit["shape"] = (.48, .27, (.1, .08, .2), .13, 0., 0.)

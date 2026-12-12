@@ -82,16 +82,16 @@ sample = nereids.fit_transmission(times_us, transmission, sigma, [(hf, 5e-5)],
                                  fit_temperature=True, calibration=calibration)
 ```
 
-For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. The default grid is `(0.001, 1000., 64, 600)`. Supply all six parameters. A fit holds scalar entries fixed. A calibration fits scalar starts within the ranges below, with no individual bounds on the prompt slope and intercept. Any explicit geometry or pulse triple `(initial, lower, upper)` uses inclusive bounds and holds the remaining scalars fixed. Three equal entries pin a parameter.
+For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. A fit holds scalar entries fixed. Calibration fits scalar starts within the [default bounds](defaults.md). Supply `grid` to override the default synthesis grid. Any explicit geometry or pulse triple `(initial, lower, upper)` uses inclusive bounds and holds the remaining scalars fixed. Three equal entries pin a parameter.
 
-| Entry | Meaning | Unit or range |
+| Entry | Meaning | Unit |
 |---|---|---|
 | `alpha_sqrt` | Slope of α(E) in √E | µs⁻¹ eV⁻½ |
 | `alpha_constant` | Intercept of α(E) | µs⁻¹ |
-| `beta` | Inverse storage lifetime | µs⁻¹, positive |
-| `storage_fraction` | Stored fraction | 0 to 1 |
-| `burst_sigma_us` | Gaussian burst standard deviation (start above zero to fit) | µs, nonnegative |
-| `channel_fwhm_us` | Triangular channel FWHM (start above zero to fit) | µs, nonnegative |
+| `beta` | Inverse storage lifetime | µs⁻¹ |
+| `storage_fraction` | Stored fraction | dimensionless |
+| `burst_sigma_us` | Gaussian burst standard deviation (start above zero to fit) | µs |
+| `channel_fwhm_us` | Triangular channel FWHM (start above zero to fit) | µs |
 
 The prompt rate must stay positive on the synthesis grid. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
 

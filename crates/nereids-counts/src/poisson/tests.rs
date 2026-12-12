@@ -293,6 +293,9 @@ impl PoissonModel for IsolatedPoint {
         true
     }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        if self.crossing == 0. && self.accept_half && p[0] == 1.5 {
+            return Ok(vec![3.]);
+        }
         if p[0] != 1. && (self.crossing.is_infinite() || (self.crossing == 0. && p[0] <= 1.5)) {
             return Err(PoissonError::Model(crate::CountsError::InvalidBin {
                 arm: "open",
@@ -333,6 +336,12 @@ impl PoissonModel for IsolatedPoint {
 
 #[test]
 fn no_admissible_descent() {
+    let fallback = IsolatedPoint {
+        crossing: 0.,
+        accept_half: true,
+    };
+    let fit = fit_poisson(&fallback, &[Some(3)], &[1.], &[(0., 2.)]).unwrap();
+    assert_eq!(fit.parameters, [1.5]);
     for (crossing, count, binding) in [
         (0., 3, false),
         (f64::INFINITY, 3, false),
@@ -340,6 +349,7 @@ fn no_admissible_descent() {
         (1.000001, 3, false),
         (1., 3, true),
         (1.0000001, 102, true),
+        (1.00000012, 102, true),
     ] {
         let result = fit_poisson(
             &IsolatedPoint {
@@ -351,10 +361,13 @@ fn no_admissible_descent() {
             &[(0.0, 2.0)],
         );
         if binding {
-            assert!(matches!(
-                result,
-                Err(PoissonError::Model(crate::CountsError::PreOriginLimit(_)))
-            ));
+            assert!(
+                matches!(
+                    result,
+                    Err(PoissonError::Model(crate::CountsError::PreOriginLimit(_)))
+                ),
+                "crossing {crossing}, {result:?}"
+            );
         } else {
             let err = crate::CountsError::from(result.unwrap_err());
             let crate::CountsError::NoProgress(ref state) = err else {

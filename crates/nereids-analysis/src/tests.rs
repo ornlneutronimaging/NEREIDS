@@ -601,6 +601,50 @@ fn embedded_project_matches_library_calls() {
     *sample = Arc::new(sample.broadcast((times.len(), 1, 9)).unwrap().to_owned());
     *open_beam = Arc::new(open_beam.broadcast((times.len(), 1, 9)).unwrap().to_owned());
     let tile_mask = Array2::from_elem((1, 9), true);
+    let mut masked = tiled.clone();
+    let Measurement::Counts { open_beam, .. } = &mut masked.measurement else {
+        unreachable!()
+    };
+    Arc::make_mut(open_beam)[[1, 0, 0]] = 0.;
+    let mut settings = t.clone();
+    settings.instrument = Some(TransmissionInstrument::Moderator {
+        energy_bounds: [5., 300.],
+        grid_shape: [3, 32],
+        shape: [0.48, 0.27, 0.1, 0.13, 0., 0.].map(Param::Fixed),
+    });
+    let mapped = map(
+        &masked,
+        &tile_mask,
+        &isotopes,
+        &settings,
+        None,
+        &no_progress,
+    )
+    .unwrap();
+    assert!(!mapped.domain_excluded[1]);
+    let fitted = fit(
+        &masked,
+        &selection,
+        &isotopes,
+        &settings,
+        None,
+        &no_progress,
+    )
+    .unwrap();
+    let pixel = predict_pixel(&masked, &isotopes, &mapped, 0, 0).unwrap();
+    assert!(pixel.predicted[1].is_nan());
+    assert_eq!(
+        pixel
+            .predicted
+            .iter()
+            .map(|x| x.to_bits())
+            .collect::<Vec<_>>(),
+        fitted
+            .predicted
+            .iter()
+            .map(|x| x.to_bits())
+            .collect::<Vec<_>>()
+    );
     let mut map_config = c.clone();
     map_config.beam_shape = None;
     map_config.spectrum.groups[0].density = Param::Fixed(0.4);

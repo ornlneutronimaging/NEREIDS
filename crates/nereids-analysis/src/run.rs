@@ -336,25 +336,7 @@ impl<'a> Inputs<'a> {
                 grid_shape,
                 shape,
             }) => {
-                use nereids_io::settings::{SavedLaw, SavedResolution};
-                let [a, b, beta, storage, burst, channel] = shape.map(Param::start);
-                if burst < 0. || channel < 0. {
-                    return Err(AnalysisError::Input(
-                        "Choose nonnegative moderator widths.".into(),
-                    ));
-                }
-                calibration::resolution(
-                    SavedResolution::Moderator {
-                        alpha: SavedLaw::SqrtE(a, b),
-                        beta,
-                        storage: SavedLaw::Constant(storage),
-                        burst_sigma_us: (burst > 0.).then_some(burst),
-                        channel_fwhm_us: (channel > 0.).then_some(channel),
-                        energy_bounds: *energy_bounds,
-                        grid_shape: *grid_shape,
-                    },
-                    path,
-                )?
+                calibration::moderator(path, shape.map(Param::start), *energy_bounds, *grid_shape)?
             }
         };
         Ok(Calibration::new(self.scale, resolution))

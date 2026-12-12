@@ -104,6 +104,21 @@ fn forward_and_trace_tools() {
     eprintln!("Trace contrast = {contrast}, SNR = {}", report.peak_snr);
     step(&mut gui, GuidedStep::Landing);
     activate(&mut gui, Role::Button, "Forward model");
+    let state = &mut gui.state_mut().state;
+    state.resolution_enabled = true;
+    state.resolution_mode = crate::state::ResolutionMode::Moderator {
+        shape: [0.48, 0.27, 0.1, 0.13, 0., 0.].map(Some),
+        grid: (0.001, 1000., 8, 32),
+    };
+    state.fm_spectrum = None;
+    press(&mut gui, "Copy from Set up");
+    let state = &gui.state().state;
+    assert_eq!(state.fm_resolution_mode, state.resolution_mode);
+    assert!(
+        state.fm_spectrum.is_some() && !state.fm_stale,
+        "{}",
+        state.notices.latest.detail
+    );
     combo(&mut gui, "Family", "From file");
     assert!(gui.state().state.fm_spectrum.is_some() && gui.state().state.fm_stale);
     assert_eq!(

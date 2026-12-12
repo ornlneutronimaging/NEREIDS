@@ -203,6 +203,32 @@ pub fn standard_errors(calibration: &Calibration) -> Vec<Option<f64>> {
         .collect()
 }
 
+pub fn moderator(
+    path: f64,
+    values: [f64; 6],
+    energy_bounds: [f64; 2],
+    grid_shape: [usize; 2],
+) -> Result<Resolution, AnalysisError> {
+    let [a, b, beta, storage, burst, channel] = values;
+    if burst < 0. || channel < 0. {
+        return Err(AnalysisError::Input(
+            "Choose nonnegative moderator widths.".into(),
+        ));
+    }
+    resolution(
+        SavedResolution::Moderator {
+            alpha: SavedLaw::SqrtE(a, b),
+            beta,
+            storage: SavedLaw::Constant(storage),
+            burst_sigma_us: (burst > 0.).then_some(burst),
+            channel_fwhm_us: (channel > 0.).then_some(channel),
+            energy_bounds,
+            grid_shape,
+        },
+        path,
+    )
+}
+
 pub fn gaussian(path: f64, time: f64, length: f64) -> Result<Resolution, AnalysisError> {
     GaussianParams::new(path, time, length, 0.)
         .map(Resolution::Gaussian)

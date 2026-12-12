@@ -25,7 +25,7 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
         };
         let exc = if let Some(class) = special {
             let ty = py.import("nereids.solver_errors")?.getattr(class)?;
-            PyErr::from_value(ty.call1((e.detail(),))?)
+            PyErr::from_value(ty.call1((summary.clone(),))?)
         } else if let analysis::AnalysisError::Convergence { last, .. } = &e {
             let class = match last.statistic {
                 Some(analysis::Statistic::Deviance(_)) => "CountsDidNotConverge",
@@ -33,27 +33,13 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
                 None => "FitDidNotConverge",
             };
             let ty = py.import("nereids.solver_errors")?.getattr(class)?;
+            let err = PyErr::from_value(ty.call1((summary.clone(),))?);
             if let Some(cause) = &last.cause {
-                let err = PyErr::from_value(ty.call1((e.detail(),))?);
                 err.set_cause(py, Some(AnalysisError::new_err(cause.clone())));
-                err
-            } else {
-                PyErr::from_value(ty.call1((if last.max_pre_origin_fraction.is_some() {
-                    e.detail()
-                } else {
-                    summary.clone()
-                },))?)
             }
+            err
         } else {
-            let text = match &e {
-                analysis::AnalysisError::Model { context, .. }
-                    if context.fraction.is_some() || context.needed.is_some() =>
-                {
-                    e.detail()
-                }
-                _ => summary.clone(),
-            };
-            AnalysisError::new_err(text)
+            AnalysisError::new_err(summary.clone())
         };
         let value = exc.value(py);
         if matches!(e, analysis::AnalysisError::Cancelled) {

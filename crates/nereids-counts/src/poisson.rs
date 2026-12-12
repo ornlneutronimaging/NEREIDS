@@ -1,4 +1,6 @@
+use crate::CountsError;
 use nereids_core::solver::FitControl;
+use nereids_physics::resolution::ResolutionError;
 mod fallback;
 mod linear;
 mod trust;
@@ -166,6 +168,68 @@ fn bound_at(value: f64, (lower, upper): (f64, f64)) -> Option<ActiveBound> {
     }
 }
 
+const BISECTIONS: usize = 12;
+
+fn feasible_trial(
+    model: &impl PoissonModel,
+    p: &[f64],
+    trial: &mut [f64],
+) -> Result<(Vec<f64>, Option<ResolutionError>), PoissonError> {
+    let mut reason = match model.expected(trial) {
+        Err(PoissonError::Model(CountsError::Resolution(
+            e @ ResolutionError::PreOrigin { .. },
+        ))) => e,
+        result => return result.map(|mu| (mu, None)),
+    };
+    let end = trial.to_vec();
+    let length = p
+        .iter()
+        .zip(&end)
+        .map(|(x, y)| (y - x).abs() / x.abs().max(1.))
+        .fold(0., f64::max);
+    let mut high = 1.;
+    let mut low = f64::EPSILON.sqrt() / length;
+    if low >= high {
+        return Err(PoissonError::Model(CountsError::PreOriginLimit(reason)));
+    }
+    let point = |trial: &mut [f64], fraction: f64| {
+        for ((x, start), finish) in trial.iter_mut().zip(p).zip(&end) {
+            *x = start + fraction * (finish - start);
+        }
+    };
+    point(trial, low);
+    let mut feasible = match model.expected(trial) {
+        Err(PoissonError::Model(CountsError::Resolution(
+            e @ ResolutionError::PreOrigin { .. },
+        ))) => return Err(PoissonError::Model(CountsError::PreOriginLimit(e))),
+        other => other?,
+    };
+    // Bisect log length to resolve boundaries many orders below the proposed step.
+    for _ in 1..BISECTIONS {
+        let fraction = (low * high).sqrt();
+        point(trial, fraction);
+        match model.expected(trial) {
+            Ok(mu) => {
+                low = fraction;
+                feasible = mu;
+            }
+            Err(PoissonError::Model(CountsError::Resolution(
+                e @ ResolutionError::PreOrigin { .. },
+            ))) => {
+                high = fraction;
+                reason = e;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    point(trial, low);
+    Ok((feasible, Some(reason)))
+}
+
+fn negligible_gain(gain: f64, deviance: f64) -> bool {
+    gain <= (GAIN_ROUNDOFF * deviance).max(0.5 * SCORE_TOLERANCE.powi(2))
+}
+
 enum Step {
     NoDescent {
         invalid: Option<Box<crate::CountsError>>,
@@ -173,6 +237,7 @@ enum Step {
     },
     Stationary,
     Accepted {
+        constrained: bool,
         parameters: Vec<f64>,
         deviance: f64,
         scoring: Scoring,
@@ -457,6 +522,7 @@ pub(crate) fn fit_poisson(
     let mut initial = Some(initial);
     let mut next_scoring = None;
     let mut region = trust::Region::new();
+    let mut truncated = false;
     for iterations in offset..=max_iterations {
         let active = active_bounds(&parameters, bounds);
         let cancelled = control.report(iterations, 2. * deviance, &previous, &parameters);
@@ -502,43 +568,43 @@ pub(crate) fn fit_poisson(
         let mut response_error = None;
         let mut last_invalid = None;
         if iterations < max_iterations {
-            let step = if model.trust_region()
-                && !stationary
-                && !scoring.irregular
-                && factor.is_ok()
-                && let Some(step) = region.step(
-                    &scoring,
-                    model,
-                    counts,
-                    &parameters,
-                    bounds,
-                    scoring.fitted_deviance,
-                ) {
-                step
-            } else {
-                region = trust::Region::new();
-                scoring.step(model, counts, &parameters, bounds, stationary, included)
+            let trust =
+                if model.trust_region() && !stationary && !scoring.irregular && factor.is_ok() {
+                    region
+                        .step(&scoring, model, counts, &parameters, bounds, truncated)
+                        .transpose()?
+                } else {
+                    None
+                };
+            let step = match trust {
+                Some(step @ Step::Accepted { .. }) | Some(step @ Step::Stationary) => step,
+                rejected => {
+                    region = trust::Region::new();
+                    let mut fallback = scoring.step(
+                        model,
+                        counts,
+                        &parameters,
+                        bounds,
+                        stationary,
+                        included,
+                        truncated,
+                    )?;
+                    if let (
+                        Some(Step::NoDescent { invalid, size }),
+                        Step::NoDescent {
+                            invalid: last,
+                            size: refused,
+                        },
+                    ) = (rejected, &mut fallback)
+                    {
+                        *last = last.take().or(invalid);
+                        *refused = refused.take().or(size);
+                    }
+                    fallback
+                }
             };
             match step {
-                Ok(Step::NoDescent { invalid, size }) => {
-                    if !stationary && model.trust_region() {
-                        let mut local = parameters.clone();
-                        for (i, &j) in scoring.free.iter().enumerate() {
-                            let step = scoring.score[i] / scoring.information[i][i];
-                            let limit = f64::EPSILON.sqrt() * parameters[j].abs().max(1.);
-                            local[j] = nereids_core::solver::project_step(
-                                parameters[j],
-                                step.clamp(-limit, limit),
-                                bounds[j],
-                            );
-                        }
-                        if let Err(PoissonError::Model(crate::CountsError::Resolution(
-                            e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
-                        ))) = model.expected(&local)
-                        {
-                            return Err(PoissonError::Model(crate::CountsError::PreOriginLimit(e)));
-                        }
-                    }
+                Step::NoDescent { invalid, size } => {
                     response_error = size;
                     last_invalid = invalid;
                     if let Err(indices) = &factor {
@@ -547,8 +613,7 @@ pub(crate) fn fit_poisson(
                     }
                     no_progress = !stationary;
                 }
-                Err(error) => return Err(error),
-                Ok(Step::Stationary) => {
+                Step::Stationary => {
                     let score_bound = (2. * GAIN_ROUNDOFF * scoring.fitted_deviance).sqrt();
                     if !stationary && score_bound > SCORE_TOLERANCE {
                         log::warn!(
@@ -557,11 +622,13 @@ pub(crate) fn fit_poisson(
                     }
                     converged = true;
                 }
-                Ok(Step::Accepted {
+                Step::Accepted {
+                    constrained,
                     parameters: trial,
                     deviance: value,
                     scoring,
-                }) => {
+                } => {
+                    truncated = constrained;
                     parameters = trial;
                     deviance = value;
                     next_scoring = Some(scoring);

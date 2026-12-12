@@ -384,12 +384,68 @@ fn moderator_window_calibration() {
             },
         };
         if size == 2773 && channel == 0. {
-            let prompt = [0.48, 0.27, 0.1, 0., 0., 0.];
-            let pulse = resolver.resolution(&prompt, 25.).unwrap();
+            let mut slow = truth;
+            slow[2] = 0.098;
             let generator = counts::CountsConfig {
                 temperature: counts::Parameter::fixed(296.),
                 ..cfg.clone()
             };
+            let means = counts::predict_counts_at_level(
+                &data,
+                &counts::Calibration::new(scale, resolver.resolution(&slow, 25.).unwrap()),
+                &generator,
+                &[0.],
+                0,
+            )
+            .unwrap();
+            let counts_at = |arm: &[f64]| arm.iter().map(|x| x.round() as u64).collect();
+            let observed = counts::CountsData {
+                open: counts_at(&means[..size]),
+                sample: counts_at(&means[size..]),
+                ..data.clone()
+            };
+            let mut shape = truth.map(Fixed);
+            shape[2] = free(0.15, 0.08, 0.2);
+            let reference = counts::Reference {
+                composition: cfg.groups.clone(),
+                temperature_k: 296.,
+                t0_us: counts::Parameter::fixed(0.),
+                flight_path_m: counts::Parameter::fixed(25.),
+                kernel: counts::CalibrationKernel::Moderator(Moderator::new(
+                    grid.clone(),
+                    shape.map(count_parameter),
+                )),
+            };
+            let boundary = counts::CountsConfig {
+                pre_origin_limit: resolution
+                    .detector_window(edges, 1e-6)
+                    .unwrap()
+                    .max_pre_origin_fraction
+                    * (1. + 1e-6),
+                ..cfg.clone()
+            };
+            let iterations = std::cell::Cell::new(0);
+            let control = counts::FitControl {
+                progress: &|i, _, _| {
+                    iterations.set(i);
+                    false
+                },
+                ..counts::FitControl::new(12)
+            };
+            let fit =
+                counts::calibrate_counts_with_control(&observed, &reference, &boundary, &control);
+            eprintln!(
+                "Storage rate from 0.15 µs⁻¹, pre-origin stop after {} iterations",
+                iterations.get()
+            );
+            if !matches!(fit, Err(counts::CountsError::PreOriginLimit(_))) {
+                failures.push(format!(
+                    "Expected a binding pre-origin limit within 12 iterations, got {:?}",
+                    fit.err()
+                ));
+            }
+            let prompt = [0.48, 0.27, 0.1, 0., 0., 0.];
+            let pulse = resolver.resolution(&prompt, 25.).unwrap();
             let means = counts::predict_counts_at_level(
                 &data,
                 &counts::Calibration::new(scale, pulse),
@@ -398,7 +454,6 @@ fn moderator_window_calibration() {
                 0,
             )
             .unwrap();
-            let counts_at = |arm: &[f64]| arm.iter().map(|x| x.round() as u64).collect();
             let observed = counts::CountsData {
                 open: counts_at(&means[..size]),
                 sample: counts_at(&means[size..]),

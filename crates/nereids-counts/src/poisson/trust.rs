@@ -20,7 +20,7 @@ fn norm(h: &[Vec<f64>], d: &[f64]) -> f64 {
         .fold(0_f64, |s, (i, v)| s.hypot(h[i][i].sqrt() * v))
 }
 
-fn predicted(score: &[f64], h: &[Vec<f64>], d: &[f64]) -> f64 {
+pub(super) fn predicted(score: &[f64], h: &[Vec<f64>], d: &[f64]) -> f64 {
     dot(score, d) - 0.5 * h.iter().zip(d).map(|(row, v)| v * dot(row, d)).sum::<f64>()
 }
 
@@ -85,7 +85,7 @@ impl Region {
         counts: &[Option<u64>],
         p: &[f64],
         bounds: &Bounds,
-        deviance: f64,
+        truncated: bool,
     ) -> Option<Result<Step, PoissonError>> {
         let local: Vec<_> = fisher.free.iter().map(|&j| p[j]).collect();
         let logs = model.log_intensities();
@@ -108,7 +108,10 @@ impl Region {
         let full = fisher
             .direction(&fisher.information, &local, &limits, &indices, 0.)
             .ok()?;
-        if fisher.roundoff_gain(&local, &full, deviance).is_some() {
+        if fisher
+            .roundoff_gain(&local, &full, fisher.fitted_deviance)
+            .is_some()
+        {
             return None;
         }
         let corrected = self.hessian.take();
@@ -136,7 +139,7 @@ impl Region {
         }
         let mut size = None;
         let mut invalid = None;
-        let mut constrained = false;
+
         for attempt in 0..16 {
             if let Some(radius) = self.radius
                 && norm(h, &d) > radius
@@ -147,8 +150,8 @@ impl Region {
                 };
                 d = next;
             }
-            let length = norm(h, &d);
-            let pred = predicted(&fisher.score, h, &d);
+            let mut length = norm(h, &d);
+            let mut pred = predicted(&fisher.score, h, &d);
             if !pred.is_finite() || pred <= 0. || !length.is_finite() {
                 break;
             }
@@ -159,14 +162,31 @@ impl Region {
             if trial == p {
                 break;
             }
-            let evaluate = || {
-                let mu = model.expected(&trial)?;
+            let mut constrained = false;
+            let mut evaluate = || {
+                let (mu, limit) = super::feasible_trial(model, p, &mut trial)?;
+                if let Some(reason) = limit {
+                    constrained = true;
+                    for (v, &j) in d.iter_mut().zip(&fisher.free) {
+                        *v = trial[j] - p[j];
+                    }
+                    length = norm(h, &d);
+                    pred = predicted(&fisher.score, h, &d);
+                    if truncated && super::negligible_gain(pred, fisher.fitted_deviance) {
+                        return Err(PoissonError::Model(CountsError::PreOriginLimit(reason)));
+                    }
+                }
                 let value = half_deviance(counts, &mu)?;
                 let gain = fisher.reduction(counts, &mu).0;
                 if !gain.is_finite() || gain / pred < 0.1 {
                     return Ok((gain, None));
                 }
-                let jac = model.jacobian(&trial)?;
+                let jac = match model.jacobian(&trial) {
+                    Err(PoissonError::Model(CountsError::PreOriginLimit(e))) => {
+                        return Err(PoissonError::Model(CountsError::Resolution(e)));
+                    }
+                    result => result?,
+                };
                 let scoring = Scoring::evaluate(
                     counts,
                     mu,
@@ -178,15 +198,15 @@ impl Region {
             };
             let (reduction, candidate) = match evaluate() {
                 Ok(v) => v,
-                Err(e @ PoissonError::Model(CountsError::DerivativeWorker { .. })) => {
+                Err(
+                    e @ PoissonError::Model(
+                        CountsError::DerivativeWorker { .. } | CountsError::PreOriginLimit(_),
+                    ),
+                ) => {
                     return Some(Err(e));
                 }
                 Err(e) => {
                     match e {
-                        PoissonError::Model(
-                            CountsError::Resolution(ResolutionError::PreOrigin { .. })
-                            | CountsError::PreOriginLimit(_),
-                        ) => constrained = true,
                         PoissonError::Model(CountsError::Resolution(
                             reason @ ResolutionError::ResponseSize { .. },
                         )) => size = Some(Box::new(reason)),
@@ -226,13 +246,14 @@ impl Region {
                     self.hessian = update(h.to_vec(), &fisher.score, &scoring.score, &d);
                 }
                 return Some(Ok(Step::Accepted {
+                    constrained,
                     parameters: trial,
                     deviance,
                     scoring,
                 }));
             }
         }
-        if constrained || size.is_some() || invalid.is_some() {
+        if size.is_some() || invalid.is_some() {
             Some(Ok(Step::NoDescent { invalid, size }))
         } else {
             None

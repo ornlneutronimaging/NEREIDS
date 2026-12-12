@@ -436,12 +436,6 @@ pub(super) fn replay(
         .filter(|e| e.bound != Bound::Fixed)
         .map(|e| e.value)
         .collect();
-    let domain = input
-        .excluded
-        .iter()
-        .zip(&map.domain_excluded)
-        .map(|(&a, &b)| a || b)
-        .collect::<Vec<_>>();
     let sigma;
     let data = if let Some(data) = &measured {
         observations(input, data)
@@ -464,6 +458,16 @@ pub(super) fn replay(
             excluded: Some(&input.excluded),
         }
     };
+    let domain = map
+        .domain_excluded
+        .iter()
+        .enumerate()
+        .map(|(i, &global)| {
+            global
+                || input.excluded[i]
+                || (data.bin_edges_us.is_some() && data.sigma[i] == f64::INFINITY)
+        })
+        .collect::<Vec<_>>();
     report.predicted = predict_at_level(&data, &config, report.grid.level, &domain, &parameters)
         .map_err(|e| fit_failure(input, e))?;
     let Some(data) = measured else {
