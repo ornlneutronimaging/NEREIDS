@@ -271,7 +271,7 @@ impl Acquisition {
                 widths: [free(1., 0.1, 10.), free(0., -1., 1.)],
             },
             Resolution::IkedaCarpenter(_) => {
-                return Err("Select a Gaussian or tabulated reference kernel".into());
+                CalibrationKernel::Fixed(self.calibration.resolution.clone())
             }
         };
         let mut composition = self.config.groups.clone();
@@ -527,7 +527,10 @@ mod tests {
         state.counts_settings.spectrum.excluded = vec![true, false];
         state.counts_settings.spectrum.reference_ev = Some(5.);
         state.counts_settings.background_scales = [Fixed(1.5), Fixed(2.)];
-        state.counts_settings.beam_shape = Some(vec![1., 2.]);
+        state.counts_settings.beam_shape = Some(nereids_core::types::BeamShape {
+            knots_us: vec![1., 7.],
+            coefficients: vec![1., 2., 2., 1.],
+        });
         state.counts_settings.nodes_per_bin = 8;
         state.transmission_settings.spectrum.temperature = Fixed(777.);
         crate::panel_settings::apply(&mut state);
@@ -556,7 +559,9 @@ mod tests {
         assert_eq!(a.config.reference_energy_ev, Some(5.));
         assert_eq!(a.template.excluded, Some([true, false].into()));
         assert_eq!(a.config.background_scales.map(|p| p.initial), [1.5, 2.]);
-        assert!(matches!(a.config.beam,nereids_counts::Beam::FixedShape(ref b) if b == &[1.,2.]));
+        assert!(
+            matches!(a.config.beam,nereids_counts::Beam::FixedShape(ref b) if b.knots_us == [1.,7.] && b.coefficients == [1.,2.,2.,1.])
+        );
 
         a.sample = Arc::new(Array3::ones((8, 1, 9)));
         a.open = Arc::clone(&a.sample);

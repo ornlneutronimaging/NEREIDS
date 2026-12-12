@@ -10,7 +10,11 @@ keywords = ["neutron", "resonance", "imaging", "nereids", "physics"]
 categories = ["science"]
 
 [dependencies]
+log.workspace = true
 nereids-core.workspace = true
 nereids-endf.workspace = true
 nereids-physics.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

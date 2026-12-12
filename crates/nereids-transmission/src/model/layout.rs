@@ -1,10 +1,5 @@
 use super::ModelError;
-use nereids_physics::resolution::ikeda_carpenter::{
-    EnergyLaw, IkedaCarpenterParams, SynthesisGrid,
-};
-use nereids_physics::resolution::{
-    GaussianParams, IkedaCarpenter, Resolution, TabulatedResolution,
-};
+use nereids_physics::resolution::{GaussianParams, Moderator, Resolution, TabulatedResolution};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +32,40 @@ pub enum Role {
     TimeZero,
     FlightPath,
     Resolution(usize),
+}
+
+impl Role {
+    pub(crate) fn label(
+        self,
+        instrument: &Instrument,
+        groups: &[Vec<(&nereids_endf::resonance::ResonanceData, f64)>],
+    ) -> String {
+        match self {
+            Self::Density(i) => {
+                let members = groups[i]
+                    .iter()
+                    .map(|(r, _)| r.isotope.to_string())
+                    .collect::<Vec<_>>();
+                format!("{self} ({})", members.join(" + "))
+            }
+            Self::Resolution(i) => instrument.roles()[i].to_string(),
+            _ => self.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for Role {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Density(i) => write!(f, "density group {}", i + 1),
+            Self::Normalization(i) => write!(f, "normalization coefficient {}", i + 1),
+            Self::Background(i) => write!(f, "background coefficient {}", i + 1),
+            Self::Resolution(i) => write!(f, "resolution parameter {}", i + 1),
+            Self::Temperature => f.write_str("temperature"),
+            Self::TimeZero => f.write_str("time origin"),
+            Self::FlightPath => f.write_str("flight path"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -104,19 +133,25 @@ pub enum Instrument {
         width: [Parameter; 2],
     },
     /// Coefficients of α(E) = a√E + b, β, storage fraction, burst sigma (µs) and channel FWHM (µs).
-    Moderator {
-        grid: SynthesisGrid,
-        shape: [Parameter; 6],
-    },
+    Moderator(Moderator<Parameter>),
 }
 
 impl Instrument {
+    pub(crate) fn roles(&self) -> &'static [nereids_physics::calibration::CalibrationRole] {
+        use nereids_physics::calibration::CalibrationRole::*;
+        match self {
+            Self::Fixed(_) => &[],
+            Self::Gaussian(_) => &[TimingWidth, PathWidth, DecayTime],
+            Self::Tabulated { .. } => &[WidthScale, WidthExponent],
+            Self::Moderator(_) => &Moderator::<Parameter>::ROLES,
+        }
+    }
     fn parameters(&self) -> &[Parameter] {
         match self {
             Self::Fixed(_) => &[],
             Self::Gaussian(width) => width,
             Self::Tabulated { width, .. } => width,
-            Self::Moderator { shape, .. } => shape,
+            Self::Moderator(m) => &m.shape,
         }
     }
     pub(crate) fn build(&self, p: &[f64], path: f64) -> Result<Resolution, ModelError> {
@@ -129,19 +164,7 @@ impl Instrument {
                 Resolution::Tabulated(Arc::new(base.width_corrected(p[0], p[1], *reference_ev)?))
                     .with_flight_path(path)?
             }
-            Self::Moderator { grid, .. } => {
-                if p[4] < 0.0 || p[5] < 0.0 {
-                    return Err(ModelError::InvalidConfiguration("negative moderator width"));
-                }
-                let params = IkedaCarpenterParams {
-                    alpha: EnergyLaw::SqrtE { a0: p[0], a1: p[1] },
-                    beta: p[2],
-                    r: EnergyLaw::Const(p[3]),
-                    burst_sigma_us: (p[4] > 0.0).then_some(p[4]),
-                    channel_fwhm_us: (p[5] > 0.0).then_some(p[5]),
-                };
-                Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, path, grid)?))
-            }
+            Self::Moderator(m) => m.resolution(p, path)?,
         };
         Ok(r)
     }

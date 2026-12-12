@@ -162,6 +162,15 @@ let (lo, hi) = r.detector_flight_bounds(99., 101.).unwrap();
 assert!(lo < 99. && hi > 101.);
 ```
 
+## detector_axis_bounds
+
+```rust
+use nereids_physics::resolution::{GaussianParams, Resolution};
+let r = Resolution::Gaussian(GaussianParams::new(25., 1., 0., 0.).unwrap());
+let (lo, hi) = r.detector_axis_bounds(&[99., 100., 101.]).unwrap();
+assert!(lo < 99. && hi > 101.);
+```
+
 ## integration_breaks
 
 ```rust
@@ -169,4 +178,46 @@ use nereids_physics::xs::CrossSectionPlan;
 fn interior(plan: &CrossSectionPlan<'_>, lo: f64, hi: f64) -> Vec<f64> {
     plan.integration_breaks().into_iter().filter(|&e| lo < e && e < hi).collect()
 }
+```
+
+## synthesis_count
+
+```rust
+use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
+let shape = [0., 1., 0.1, 0.13, 0., 0.];
+let moderator = Moderator::new(SynthesisGrid::new(5., 300.), shape);
+moderator.resolution(&shape, 25.)?;
+moderator.resolution(&shape, 26.)?;
+assert_eq!(moderator.synthesis_count(), 1);
+# Ok::<(), nereids_physics::resolution::ResolutionError>(())
+```
+
+## DetectorWindow
+
+```rust
+use nereids_physics::resolution::{DetectorWindow, GaussianParams, Resolution};
+let pulse = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 0.)?);
+let DetectorWindow { bounds, max_pre_origin_fraction } = pulse.detector_window(&[100., 101.], 1e-6)?;
+assert_eq!(bounds, (100., 101.));
+assert_eq!(max_pre_origin_fraction, 0.);
+# Ok::<(), nereids_physics::resolution::ResolutionError>(())
+```
+
+## detector_axis_bounds
+
+```rust
+use nereids_physics::resolution::{GaussianParams, Resolution};
+let pulse = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 0.)?);
+assert_eq!(pulse.detector_axis_bounds(&[100., 101., 102.])?, (100., 102.));
+# Ok::<(), nereids_physics::resolution::ResolutionError>(())
+```
+
+## detector_quadrature_with_limit
+
+```rust
+use nereids_physics::resolution::{GaussianParams, Resolution};
+let source = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 0.)?);
+let response = source.detector_quadrature_with_limit(&[100., 101.], &[], &[], 0, 4, 1e-8)?;
+assert_eq!(response.max_pre_origin_fraction, 0.);
+# Ok::<(), nereids_physics::resolution::ResolutionError>(())
 ```

@@ -7,7 +7,8 @@ pub(super) struct BinResponse {
     origin: f64,
     pub(super) source_energies: Vec<f64>,
     pub(super) energies: Vec<f64>,
-    rows: Vec<Vec<(usize, f64)>>,
+    flux: Vec<f64>,
+    mass: Vec<f64>,
 }
 
 impl BinResponse {
@@ -19,6 +20,8 @@ impl BinResponse {
         features: &[(f64, f64)],
         source_breaks: &[f64],
         level: usize,
+        pre_origin_limit: f64,
+        probes: &[Resolution],
     ) -> Result<Self, ModelError> {
         let flight: Vec<_> = edges.iter().map(|t| t - scale.t0_us).collect();
         let mut knots: Vec<_> = flux
@@ -30,8 +33,16 @@ impl BinResponse {
             let nominal = EnergyScale::nominal(scale.flight_path_m);
             knots.extend(source_breaks.iter().map(|&e| nominal.tof_us(e)));
         }
-        let q = resolution.detector_quadrature(&flight, &knots, features, level, 4)?;
-        Self::from_grid(q, edges.len() - 1, flux, scale)
+        let q = resolution.stencil_quadrature(
+            &flight,
+            &knots,
+            features,
+            level,
+            4,
+            pre_origin_limit,
+            probes,
+        )?;
+        Self::from_grid(q, flux, scale)
     }
 
     pub(super) fn probe(
@@ -45,16 +56,14 @@ impl BinResponse {
         let q = self
             .grid
             .translated_response(resolution, &flight, self.origin - scale.t0_us)?;
-        Self::from_grid(q, edges.len() - 1, flux, scale)
+        Self::from_grid(q, flux, scale)
     }
 
     fn from_grid(
-        mut q: DetectorQuadrature,
-        bins: usize,
+        q: DetectorQuadrature,
         flux: Option<&[(f64, f64)]>,
         scale: EnergyScale,
     ) -> Result<Self, ModelError> {
-        let mut rows = vec![Vec::new(); bins];
         let nominal = EnergyScale::nominal(scale.flight_path_m);
         let source_energies = q
             .source_nodes()
@@ -67,41 +76,43 @@ impl BinResponse {
             .iter()
             .map(|&t| nominal.energy_ev(t))
             .collect();
-        for (node, (weights, &t)) in std::mem::take(&mut q.response)
-            .into_iter()
-            .zip(q.grid.nodes())
-            .enumerate()
-        {
-            let value = flux.map_or(1., |f| interpolate(f, t + scale.t0_us));
-            for (k, w) in weights {
-                rows[k].push((node, w * value));
-            }
+        let flux: Vec<_> = q
+            .grid
+            .nodes()
+            .iter()
+            .map(|&t| flux.map_or(1., |f| interpolate(f, t + scale.t0_us)))
+            .collect();
+        let mass = q.integrate(&flux)?;
+        if mass.iter().any(|&x| !x.is_finite() || x <= 0.) {
+            return Err(ModelError::InvalidConfiguration(
+                "detector bin has zero or nonfinite incident flux",
+            ));
         }
-        for row in &mut rows {
-            let mass: f64 = row.iter().map(|(_, w)| w).sum();
-            if !mass.is_finite() || mass <= 0. {
-                return Err(ModelError::InvalidConfiguration(
-                    "detector bin has zero or nonfinite incident flux",
-                ));
-            }
-            for (_, w) in row {
-                *w /= mass;
-            }
-        }
-        rows.reverse();
         Ok(Self {
             source_energies,
             energies,
-            rows,
+            flux,
+            mass,
             grid: q,
             origin: scale.t0_us,
         })
     }
 
     pub(super) fn average(&self, spectrum: &[f64]) -> Vec<f64> {
-        self.rows
+        let weighted: Vec<_> = spectrum
             .iter()
-            .map(|row| row.iter().map(|&(i, w)| spectrum[i] * w).sum())
+            .zip(&self.flux)
+            .map(|(v, f)| v * f)
+            .collect();
+        let values = self
+            .grid
+            .integrate(&weighted)
+            .expect("one value per incident node");
+        values
+            .iter()
+            .zip(&self.mass)
+            .rev()
+            .map(|(v, m)| v / m)
             .collect()
     }
 }
@@ -117,4 +128,39 @@ fn interpolate(points: &[(f64, f64)], time: f64) -> f64 {
     let (a, v) = points[i - 1];
     let (b, w) = points[i];
     v + (time - a) / (b - a) * (w - v)
+}
+
+impl super::TransmissionModel<'_> {
+    pub(crate) fn pre_origin_fraction(
+        &self,
+        p: &[f64],
+        mask: Option<&[bool]>,
+    ) -> Result<f64, ModelError> {
+        let Some(edges) = &self.edges else {
+            return Ok(0.);
+        };
+        let full = self.expand(p)?;
+        let v = super::Values::new(&full, self.plans.len());
+        let resolution = self
+            .layout
+            .instrument
+            .build(v.widths, v.scale.flight_path_m)?;
+        let flight: Vec<_> = edges.iter().map(|t| t - v.scale.t0_us).collect();
+        let mut largest = 0.0_f64;
+        let mut i = 0;
+        let included = |i: usize| !mask.is_some_and(|m| m[self.row(m.len() - 1 - i)]);
+        while i < flight.len() - 1 {
+            if !included(i) {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < flight.len() - 1 && included(i) {
+                i += 1;
+            }
+            let w = resolution.detector_window(&flight[start..=i], self.pre_origin_limit)?;
+            largest = largest.max(w.max_pre_origin_fraction);
+        }
+        Ok(largest)
+    }
 }

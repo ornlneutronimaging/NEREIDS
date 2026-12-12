@@ -1,6 +1,7 @@
-use crate::lm::{LmError, LmState, least_squares};
+use crate::lm::{LmError, LmState, solve_controlled};
 use crate::model::TransmissionModel;
 use crate::{Layout, Parameter, Role};
+pub use nereids_core::solver::FitControl;
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
@@ -11,63 +12,26 @@ pub use crate::lm::{ActiveBound, Termination};
 pub use crate::model::ModelError;
 pub use nereids_physics::calibration::{Calibration, CalibrationBound, CalibrationRole};
 
-#[derive(Debug)]
-pub struct LastIterate {
-    pub parameters: Vec<Estimate>,
-    pub chi_square: f64,
-    pub iterations: usize,
-}
-
-#[derive(Debug)]
-pub enum TransmissionError {
-    InvalidInput,
-    Model(ModelError),
-    NoResonance,
-    InvalidReference,
-    InvalidSigma {
-        point: usize,
-    },
-    NonFinitePrediction {
-        point: usize,
-    },
-    NonFiniteJacobian {
-        point: usize,
-        role: Role,
-    },
-    InsufficientPoints {
-        included: usize,
-        free: usize,
-    },
-    LostSensitivity {
-        role: Role,
-    },
-    SingularNormalMatrix,
-    ArithmeticOverflow,
-    IterationLimit(LastIterate),
-    GridNotConverged {
-        level: usize,
-        max_grid_shift: Option<f64>,
-    },
-}
-
-impl From<ModelError> for TransmissionError {
-    fn from(error: ModelError) -> Self {
-        match error {
-            ModelError::Resolution(
-                nereids_physics::resolution::ResolutionError::GridNotConverged { level },
-            ) => Self::GridNotConverged {
-                level,
-                max_grid_shift: None,
-            },
-            other => Self::Model(other),
-        }
-    }
-}
+mod error;
+pub use error::{LastIterate, TransmissionError};
 
 pub struct TransmissionConfig<'a> {
+    /// Maximum fraction of a flat-flux bin originating before zero flight time.
+    pub pre_origin_limit: f64,
     /// Isotopes and atom fractions within each density group.
     pub groups: &'a [Vec<(&'a ResonanceData, f64)>],
     pub layout: Layout,
+}
+
+impl<'a> TransmissionConfig<'a> {
+    /// Configure a fit allowing up to one part per million of a bin's response before the time origin.
+    pub fn new(groups: &'a [Vec<(&'a ResonanceData, f64)>], layout: Layout) -> Self {
+        Self {
+            pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
+            groups,
+            layout,
+        }
+    }
 }
 
 /// Transmission observations and their standard uncertainties.
@@ -88,6 +52,7 @@ pub struct TransmissionData<'a> {
 #[derive(Debug)]
 pub struct Estimate {
     pub role: Role,
+    pub name: String,
     pub value: f64,
     pub bound: ActiveBound,
     pub standard_error: Option<f64>,
@@ -95,6 +60,7 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub max_pre_origin_fraction: f64,
     pub undetermined: Vec<Role>,
     pub dropped_infinite_sigma: usize,
     pub bin_averaged: bool,
@@ -112,10 +78,12 @@ pub struct TransmissionFit {
 }
 
 struct Prepared<'a> {
+    variance: Vec<usize>,
     reference_energy_ev: f64,
     segments: Vec<(std::ops::Range<usize>, TransmissionModel<'a>)>,
     bins: usize,
     entries: Vec<(Role, Parameter)>,
+    names: Vec<String>,
     start: Vec<f64>,
     bounds: Vec<(f64, f64)>,
     lines: Option<Vec<LineCoverage>>,
@@ -234,6 +202,7 @@ impl<'a> Prepared<'a> {
                 level,
                 edges.map(|e| &e[start..=i]),
                 flux,
+                config.pre_origin_limit,
                 previous
                     .and_then(|p| p.segments.first())
                     .or_else(|| segments.first())
@@ -242,16 +211,48 @@ impl<'a> Prepared<'a> {
             .map_err(TransmissionError::from)?;
             segments.push((start..i, model));
         }
-        let (start, bounds) = layout
-            .free_parameters()
+        let free = layout.free_parameters();
+        let variance: Vec<_> = free
+            .iter()
+            .enumerate()
+            .filter_map(|(j, (role, x, _))| {
+                (matches!(layout.instrument, crate::Instrument::Moderator(_))
+                    && matches!(role, Role::Resolution(4 | 5))
+                    && *x > 0.)
+                    .then_some(j)
+            })
+            .collect();
+        for (_, model) in &mut segments {
+            model.use_variances(&variance);
+        }
+        let (start, bounds) = free
             .into_iter()
-            .map(|(_, x, b)| (x, b))
+            .enumerate()
+            .map(|(j, (_, x, (lo, hi)))| {
+                (
+                    x,
+                    if variance.contains(&j) {
+                        (lo.max(0.).powi(2), hi.powi(2))
+                    } else {
+                        (lo, hi)
+                    },
+                )
+            })
             .unzip();
+        if layout.densities.len() != config.groups.len() {
+            return Err(TransmissionError::InvalidInput);
+        }
+        let entries = layout.entries();
         Ok(Self {
+            variance,
             segments,
             bins: times.len(),
             reference_energy_ev: layout.normalization.reference_ev,
-            entries: layout.entries(),
+            names: entries
+                .iter()
+                .map(|(role, _)| role.label(&layout.instrument, config.groups))
+                .collect(),
+            entries,
             start,
             bounds,
             lines: line_coverage(times, edges, config),
@@ -315,58 +316,33 @@ impl<'a> Prepared<'a> {
         Ok(())
     }
 
-    fn estimates(
-        &self,
-        state: &LmState,
-        covariance: &[Vec<f64>],
-        undetermined: &[usize],
-    ) -> Vec<Estimate> {
-        let mut fitted = state
-            .parameters
-            .iter()
-            .copied()
-            .zip(state.active_bounds.iter().copied())
-            .enumerate();
-        let mut errors = covariance.iter().enumerate().map(|(i, row)| row[i].sqrt());
-        self.entries
-            .iter()
-            .map(|&(role, parameter)| {
-                let (value, bound, identified) = match parameter {
-                    Parameter::Fixed(x) => (x, ActiveBound::Fixed, false),
-                    Parameter::Free { .. } => {
-                        let (j, (x, b)) = fitted.next().unwrap();
-                        (x, b, !undetermined.contains(&j))
-                    }
-                };
-                let standard_error = if identified && bound == ActiveBound::Free {
-                    errors.next()
-                } else {
-                    None
-                };
-                Estimate {
-                    role,
-                    value,
-                    bound,
-                    standard_error,
-                }
-            })
-            .collect()
-    }
-
-    fn error(&self, error: LmError) -> TransmissionError {
-        let free_role = |parameter| {
+    fn error(&self, error: LmError, level: usize) -> TransmissionError {
+        let free_name = |j| {
             self.entries
                 .iter()
-                .filter(|(_, p)| matches!(p, Parameter::Free { .. }))
-                .nth(parameter)
+                .zip(&self.names)
+                .filter(|((_, p), _)| matches!(p, Parameter::Free { .. }))
+                .nth(j)
                 .unwrap()
-                .0
+                .1
+                .clone()
+        };
+        let last = |s: LmState, insensitive: Vec<usize>| LastIterate {
+            refinement_level: level,
+            parameters: self.estimates(&s, &[], &[]),
+            insensitive: insensitive.into_iter().map(free_name).collect(),
+            moving: s.moving.iter().copied().map(free_name).collect(),
+            cancelled: s.cancelled,
+            response_error: s.response_error,
+            chi_square: s.chi_square,
+            iterations: s.iterations,
         };
         match error {
             LmError::LostSensitivity { parameter } => TransmissionError::LostSensitivity {
-                role: free_role(parameter),
+                role: free_name(parameter),
             },
             LmError::Model(e) => e.into(),
+            LmError::PreOriginLimit(e) => TransmissionError::PreOriginLimit(e),
             LmError::InvalidInput => TransmissionError::InvalidInput,
             LmError::InvalidSigma { point } => TransmissionError::InvalidSigma { point },
             LmError::NonFinitePrediction { point } => {
@@ -375,7 +351,7 @@ impl<'a> Prepared<'a> {
             LmError::NonFiniteJacobian { point, parameter } => {
                 TransmissionError::NonFiniteJacobian {
                     point,
-                    role: free_role(parameter),
+                    role: free_name(parameter),
                 }
             }
             LmError::InsufficientPoints { included, free } => {
@@ -383,11 +359,10 @@ impl<'a> Prepared<'a> {
             }
             LmError::SingularNormalMatrix => TransmissionError::SingularNormalMatrix,
             LmError::ArithmeticOverflow => TransmissionError::ArithmeticOverflow,
-            LmError::IterationLimit(s) => TransmissionError::IterationLimit(LastIterate {
-                parameters: self.estimates(&s, &[], &[]),
-                chi_square: s.chi_square,
-                iterations: s.iterations,
-            }),
+            LmError::IterationLimit(s) => TransmissionError::IterationLimit(last(s, vec![])),
+            LmError::NoProgress(s, insensitive) => {
+                TransmissionError::NoProgress(last(s, insensitive))
+            }
         }
     }
 
@@ -397,6 +372,8 @@ impl<'a> Prepared<'a> {
         start: &[f64],
         fine: &Self,
         level: usize,
+        control: &FitControl,
+        offset: usize,
     ) -> Result<TransmissionFit, TransmissionError> {
         let y: Vec<_> = data
             .transmission
@@ -404,9 +381,12 @@ impl<'a> Prepared<'a> {
             .enumerate()
             .map(|(i, &x)| (!data.excluded.is_some_and(|m| m[i])).then_some(x))
             .collect();
-        let fit =
-            least_squares(self, &y, data.sigma, start, &self.bounds).map_err(|e| self.error(e))?;
-        let parameters = self.estimates(&fit.state, &fit.covariance, &fit.undetermined);
+        let mut start = start.to_vec();
+        for &j in &self.variance {
+            start[j] = start[j].powi(2);
+        }
+        let mut fit = solve_controlled(self, &y, data.sigma, &start, &self.bounds, control, offset)
+            .map_err(|e| self.error(e, level))?;
         let p = &fit.state.parameters;
         let predicted = self.evaluate(p, false).map_err(TransmissionError::from)?;
         let finer = fine.evaluate(p, false).map_err(TransmissionError::from)?;
@@ -451,7 +431,25 @@ impl<'a> Prepared<'a> {
                 max_grid_shift = max_grid_shift.max(shift);
             }
         }
+        for (row, &i) in fit.covariance.iter_mut().zip(&free) {
+            for (v, &j) in row.iter_mut().zip(&free) {
+                if self.variance.contains(&i) {
+                    *v /= 2. * p[i].sqrt();
+                }
+                if self.variance.contains(&j) {
+                    *v /= 2. * p[j].sqrt();
+                }
+            }
+        }
+        let parameters = self.estimates(&fit.state, &fit.covariance, &fit.undetermined);
+        let mut max_pre_origin_fraction = 0.0_f64;
+        for (range, model) in &self.segments {
+            let mask = data.excluded.map(|m| &m[range.clone()]);
+            max_pre_origin_fraction =
+                max_pre_origin_fraction.max(model.pre_origin_fraction(p, mask)?);
+        }
         Ok(TransmissionFit {
+            max_pre_origin_fraction,
             undetermined: self
                 .entries
                 .iter()
@@ -476,6 +474,15 @@ impl<'a> Prepared<'a> {
 }
 
 impl crate::lm::Model for Prepared<'_> {
+    fn pre_origin_binding(&self, p: &[f64], limit: f64) -> Result<bool, ModelError> {
+        for (_, model) in &self.segments {
+            if model.pre_origin_fraction(p, None)? >= limit * (1. - f64::EPSILON.sqrt()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
         out.copy_from_slice(&self.evaluate(p, false)?);
         Ok(())
@@ -491,9 +498,11 @@ fn checked_fit<'a>(
     config: &TransmissionConfig<'a>,
     levels: &mut Vec<Prepared<'a>>,
     domain_excluded: Option<&[bool]>,
+    control: &FitControl,
 ) -> Result<TransmissionFit, TransmissionError> {
     let mut start = levels[0].start.clone();
     let mut level = 0;
+    let mut offset = 0;
     loop {
         if levels.len() == level + 1 {
             levels.push(Prepared::at_level(
@@ -506,7 +515,8 @@ fn checked_fit<'a>(
                 levels.first(),
             )?);
         }
-        let fit = levels[level].solve(data, &start, &levels[level + 1], level)?;
+        let fit = levels[level].solve(data, &start, &levels[level + 1], level, control, offset)?;
+        offset = fit.iterations;
         if fit.max_grid_shift.is_none_or(|shift| shift <= 0.1) {
             return Ok(fit);
         }
@@ -530,6 +540,14 @@ pub fn fit_transmission(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'_>,
 ) -> Result<TransmissionFit, TransmissionError> {
+    fit_transmission_with_control(data, config, &FitControl::new(500))
+}
+
+pub fn fit_transmission_with_control(
+    data: &TransmissionData<'_>,
+    config: &TransmissionConfig<'_>,
+    control: &FitControl,
+) -> Result<TransmissionFit, TransmissionError> {
     if data
         .bin_edges_us
         .is_some_and(|e| e.len() != data.times_us.len() + 1)
@@ -537,7 +555,7 @@ pub fn fit_transmission(
         return Err(TransmissionError::InvalidInput);
     }
     crate::model::validate_axis(data.times_us, data.bin_edges_us)?;
-    fit_cached(data, config, &mut Vec::new(), None)
+    fit_cached(data, config, &mut Vec::new(), None, control)
 }
 
 fn fit_cached<'a>(
@@ -545,6 +563,7 @@ fn fit_cached<'a>(
     config: &TransmissionConfig<'a>,
     levels: &mut Vec<Prepared<'a>>,
     shared_domain: Option<&[bool]>,
+    control: &FitControl,
 ) -> Result<TransmissionFit, TransmissionError> {
     let n = data.times_us.len();
     if data.sigma.len() != n
@@ -579,7 +598,7 @@ fn fit_cached<'a>(
         )?);
     }
     levels[0].validate(data)?;
-    let mut fit = checked_fit(data, config, levels, domain_excluded)?;
+    let mut fit = checked_fit(data, config, levels, domain_excluded, control)?;
     for (prediction, exclude) in fit.predicted.iter_mut().zip(mask) {
         if exclude {
             *prediction = f64::NAN;
@@ -589,10 +608,11 @@ fn fit_cached<'a>(
     Ok(fit)
 }
 
+mod estimates;
 mod map;
 pub use map::{
     Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
-    map_transmission_with_region,
+    map_transmission_with_control, map_transmission_with_region,
 };
 
 pub struct Reference<'a> {
@@ -614,13 +634,29 @@ pub fn predict_sampled_transmission(
     incident_flux: Option<&[(f64, f64)]>,
     config: &TransmissionConfig<'_>,
 ) -> Result<Vec<f64>, TransmissionError> {
-    let model = TransmissionModel::at_level(
+    predict_transmission_at_level(times_us, bin_edges_us, incident_flux, config, 0)
+}
+
+/// Evaluates the sampled transmission at a solver quadrature level from zero through five.
+pub fn predict_transmission_at_level(
+    times_us: &[f64],
+    bin_edges_us: Option<&[f64]>,
+    incident_flux: Option<&[(f64, f64)]>,
+    config: &TransmissionConfig<'_>,
+    level: usize,
+) -> Result<Vec<f64>, TransmissionError> {
+    if level > 5 {
+        return Err(TransmissionError::InvalidInput);
+    }
+    let model = TransmissionModel::with_plans(
         times_us,
         config.groups,
         config.layout.clone(),
-        0,
+        level,
         bin_edges_us,
         incident_flux,
+        config.pre_origin_limit,
+        None,
     )
     .map_err(TransmissionError::from)?;
     let start = config
@@ -636,6 +672,15 @@ pub fn calibrate_transmission(
     data: &TransmissionData<'_>,
     reference: &Reference<'_>,
     config: &TransmissionConfig<'_>,
+) -> Result<(Calibration, CalibrationStatistics), TransmissionError> {
+    calibrate_transmission_with_control(data, reference, config, &FitControl::new(500))
+}
+
+pub fn calibrate_transmission_with_control(
+    data: &TransmissionData<'_>,
+    reference: &Reference<'_>,
+    config: &TransmissionConfig<'_>,
+    control: &FitControl,
 ) -> Result<(Calibration, CalibrationStatistics), TransmissionError> {
     let mut layout = config.layout.clone();
     let total: f64 = reference.densities.iter().sum();
@@ -664,12 +709,14 @@ pub fn calibrate_transmission(
         .map(Parameter::Fixed)
         .collect();
     layout.temperature_k = Parameter::Fixed(reference.temperature_k);
-    let fit = fit_transmission(
+    let fit = fit_transmission_with_control(
         data,
         &TransmissionConfig {
+            pre_origin_limit: config.pre_origin_limit,
             groups: config.groups,
             layout,
         },
+        control,
     )?;
     let mut scale = EnergyScale::nominal(config.layout.path_m.value());
     let mut widths = Vec::new();
@@ -688,19 +735,7 @@ pub fn calibrate_transmission(
         .map_err(TransmissionError::from)?;
     let mut result = Calibration::new(scale, resolution);
     use CalibrationRole::*;
-    let widths: &[CalibrationRole] = match config.layout.instrument {
-        crate::Instrument::Fixed(_) => &[],
-        crate::Instrument::Gaussian(_) => &[TimingWidth, PathWidth, DecayTime],
-        crate::Instrument::Tabulated { .. } => &[WidthScale, WidthExponent],
-        crate::Instrument::Moderator { .. } => &[
-            AlphaSqrt,
-            AlphaConstant,
-            Beta,
-            StorageFraction,
-            BurstSigma,
-            ChannelFwhm,
-        ],
-    };
+    let widths = config.layout.instrument.roles();
     let mut free_column = 0;
     let mut indices = Vec::new();
     for p in &fit.parameters {
@@ -721,6 +756,7 @@ pub fn calibrate_transmission(
         result.covariance_roles.push(role);
         result.values.push(p.value);
         result.active_bounds.push(match p.bound {
+            _ if fit.undetermined.contains(&p.role) => Some(CalibrationBound::Undetermined),
             ActiveBound::Lower => Some(CalibrationBound::Lower),
             ActiveBound::Upper => Some(CalibrationBound::Upper),
             _ => None,
@@ -739,6 +775,7 @@ pub fn calibrate_transmission(
     Ok((
         result,
         CalibrationStatistics {
+            max_pre_origin_fraction: fit.max_pre_origin_fraction,
             statistic: FitStatistic::ChiSquare(fit.chi_square),
             degrees_of_freedom: fit.degrees_of_freedom,
             termination: match fit.termination {

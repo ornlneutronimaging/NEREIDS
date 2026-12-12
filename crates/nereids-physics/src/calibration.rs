@@ -18,8 +18,29 @@ pub enum CalibrationRole {
     ChannelFwhm,
 }
 
+impl std::fmt::Display for CalibrationRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TimeZero => "time origin",
+            Self::FlightPath => "flight path",
+            Self::TimingWidth => "timing width",
+            Self::PathWidth => "path width",
+            Self::DecayTime => "decay time",
+            Self::WidthScale => "width scale",
+            Self::WidthExponent => "width exponent",
+            Self::AlphaSqrt => "slowing-down rate slope",
+            Self::AlphaConstant => "slowing-down rate intercept",
+            Self::Beta => "storage decay rate",
+            Self::StorageFraction => "storage fraction",
+            Self::BurstSigma => "burst width",
+            Self::ChannelFwhm => "channel width",
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalibrationBound {
+    Undetermined,
     Lower,
     Upper,
 }
@@ -57,6 +78,8 @@ pub enum FitStatistic {
 
 #[derive(Clone, Debug)]
 pub struct CalibrationStatistics {
+    /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
+    pub max_pre_origin_fraction: f64,
     pub statistic: FitStatistic,
     pub degrees_of_freedom: usize,
     pub termination: &'static str,

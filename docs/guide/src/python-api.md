@@ -141,14 +141,14 @@ result = nereids.fit_counts(
 
 Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Both arms share a fitted incident beam. The sample normalization multiplies the attenuated beam before the resolution fold.
 
-`CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. On both paths, `roles` gives the row and column order of the full covariance matrix. Rows and columns without estimated uncertainty contain NaN. Both fits report `statistic` and `degrees_of_freedom`. The statistic is the Poisson deviance (twice `half_deviance`) for counts and raw χ² for transmission. Maps expose `statistic_map` and `degrees_of_freedom_map`. Transmission’s `chi_squared_map` contains raw χ². Configuration and fit failures raise `CountsFitError`.
+`CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. On both paths, `roles` gives the row and column order of the full covariance matrix. Rows and columns without estimated uncertainty contain NaN. Roles use one-based parameter numbers and both fits label bounds as `free`, `fixed`, `lower`, or `upper`. Per-pixel failures are exception objects. Both fits report `statistic` and `degrees_of_freedom`. The statistic is the Poisson deviance (twice `half_deviance`) for counts and raw χ² for transmission. Maps expose `statistic_map` and `degrees_of_freedom_map`. Transmission’s `chi_squared_map` contains raw χ². Configuration and fit failures raise `CountsFitError`.
 
 | Option | Meaning |
 |--------|---------|
 | `groups`, `initial_densities` | Fit one density per isotope group with fixed member fractions. |
 | `density_bounds`, `density_free` | Bounds and fit flags in component order. |
 | `fit_temperature` | Fit temperature together with the densities. |
-| `fixed_log_beam` | Supply spline coefficients for a fixed shape with a free gain. |
+| `fixed_log_beam` | Supply a record with `knots_us` and `coefficients` for a fixed shape with a free gain. |
 | `open_beam_background_shape`, `sample_background_shape` | Additive background counts per measured bin for each arm. |
 | `open_beam_background_scale`, `sample_background_scale` | A fixed multiplier or (initial, lower, upper) for the corresponding template. Both default to one. |
 | `fit_anorm`, `baseline` | Fit sample normalization and configure the quadratic baseline in log energy. |
@@ -185,7 +185,20 @@ result = nereids.map_counts(
 
 `CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. `beam_shape_held` records whether a fit held the spectral shape fixed.
 `max_grid_shift` is `None` when the refinement check had no interior parameter.
-`fit_open_beam_shape(open_beam_counts, bin_edges_us, flight_path_m=...)` returns log-spline coefficients for `fixed_log_beam`.
+`fit_open_beam_shape(open_beam_counts, bin_edges_us, flight_path_m=...)` returns a record with distinct flight-time knots in microseconds and cubic log-flux coefficients for `fixed_log_beam`. Free splines place knots across included bins. Outside the fitted interval, log flux continues along the endpoint tangent. This ties each tail to the two nearest coefficients with weights that grow linearly with distance. A fixed shape uses its saved knots with any mask. Refit an earlier coefficient-only shape with `fit_open_beam_shape`.
+
+Single fits and calibrations accept `max_iter` and `progress(iteration, statistic, change)`. Transmission defaults to 500 iterations and counts to 200. The budget covers all grid levels. The callback receives chi-square or Poisson deviance and the largest absolute change divided by the larger magnitude of the two parameter values. At the starting estimate the change is zero. Returning true cancels the fit. Callback exceptions propagate to the caller.
+
+Catch `FitDidNotConverge` to inspect a stopped fit. Its `parameters`, `parameter_names`, and `active_bounds` use the same parameter order. The exception also carries `statistic`, `iterations`, `moving` (names of parameters that changed in the last accepted step), and `cancelled`. A true `no_progress` means the solver exhausted its feasible descent steps. The `refinement_level` identifies the quadrature at the returned point. Transmission stops also list parameters with zero sensitivity in `insensitive` when descent fails. A counts error involving an invalid bin carries `arm`, `bin` (zero-based), `time_us` (measured midpoint), `quantity`, and `value`.
+
+For an iteration budget $M$ and $p$ free parameters, the following bounds include grid checks and evaluations at the starting and final estimates.
+
+| Path | Predictions | Jacobians |
+|---|---:|---:|
+| Transmission | $2M+30$ | $M+12+6p$ |
+| Counts | $224(M+4)+13$ | $112(M+4)+8$ |
+
+Transmission uses at most six grid levels, two trial predictions per iteration and one sensitivity probe per free parameter per level. Counts uses at most four levels, seven directions per iteration and sixteen backtracks per direction. For a beam-only fit a backtrack can evaluate one additional interpolated step. With $g$ free instrument parameters, a Jacobian can require up to $3g$ additional predictions on transmission or $2g$ on counts. A transmission evaluation visits each contiguous run of included bins. The time per evaluation depends on the detector grid and material.
 Map fits have empty predicted spectra by default. Pass `keep_map_spectra=True` to retain `expected_open` and `expected_sample` per pixel.
 A truthy return from `progress(done, total)` cancels before the next fit. A pooled shape counts as one fit. Partial maps have `complete=False` and retain completed pixels. With `shared_beam_shape=True`, a pooled fit estimates the spectral shape and each region fits its own gain. Spectral shape variation across the detector can bias those fits.
 

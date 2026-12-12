@@ -137,6 +137,15 @@ fn time_origin(data: &TransmissionData, reference: &Reference, config: &Transmis
 }
 ```
 
+## map_transmission_with_region
+
+```rust
+use nereids_transmission::fit::*;
+fn regional_map(cube: &TransmissionCube, config: &TransmissionConfig, region: &RegionNuisance) -> Result<TransmissionMap, TransmissionError> {
+    map_transmission_with_region(cube, config, &Progress { cancel: &|_, _| false }, Some(region))
+}
+```
+
 ## trace_detectability
 
 ```rust
@@ -580,5 +589,15 @@ fn apply(layout: &mut Layout, cal: &Calibration) { layout.apply_calibration(cal)
 use nereids_transmission::{Normalization,Parameter::Fixed,fit::Calibration};
 fn unity(cal: &Calibration) -> Normalization {
     Normalization::new([Fixed(1.),Fixed(0.),Fixed(0.)], None, &[100.,101.], cal.energy_scale, None).unwrap()
+}
+```
+
+## predict_transmission_at_level
+
+```rust
+use nereids_transmission::fit::{TransmissionConfig, predict_transmission_at_level};
+fn spectrum(edges: &[f64], config: &TransmissionConfig<'_>, level: usize) -> Vec<f64> {
+    let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+    predict_transmission_at_level(&times, Some(edges), None, config, level).unwrap()
 }
 ```

@@ -134,6 +134,27 @@ impl FlightTimeGrid {
         })
     }
 
+    pub(super) fn reanchored(&self, first: f64, shift: f64) -> Self {
+        // Retain the physical origin when the first detector edge moves.
+        let map = |&t: &f64| t + shift * (t / first).min(1.);
+        Self {
+            nodes: self.nodes.iter().map(map).collect(),
+            weights: self
+                .weights
+                .iter()
+                .zip(&self.nodes)
+                .map(|(&w, &t)| {
+                    if t < first {
+                        w * (1. + shift / first)
+                    } else {
+                        w
+                    }
+                })
+                .collect(),
+            boundaries: self.boundaries.iter().map(map).collect(),
+        }
+    }
+
     pub(super) fn translated(&self, shift: f64) -> Result<Self, GridError> {
         if self.boundaries[0] + shift <= 0. || !shift.is_finite() {
             return Err(GridError::NonPositiveTime);

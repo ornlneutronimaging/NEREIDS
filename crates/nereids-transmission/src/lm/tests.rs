@@ -165,6 +165,46 @@ fn nonfinite_model_outputs() {
             Ok(())
         }
     }
+    struct Oversized;
+    impl Model for Oversized {
+        fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] > 1.5 {
+                return Err(ModelError::Resolution(ResolutionError::ResponseSize {
+                    needed: 2,
+                    limit: 1,
+                }));
+            }
+            out[0] = p[0] * p[0];
+            Ok(())
+        }
+        fn jacobian(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] > 1.1 {
+                return Err(ModelError::Resolution(ResolutionError::ResponseSize {
+                    needed: 2,
+                    limit: 1,
+                }));
+            }
+            out[0] = 2. * p[0];
+            Ok(())
+        }
+    }
+    let limited = |p| least_squares(&Oversized, &[Some(1.)], &[1.], &[p], &[OPEN]);
+    close(limited(0.1).unwrap().state.parameters[0], 1.);
+    let Err(LmError::IterationLimit(last)) =
+        solve(&Oversized, &[Some(1.)], &[1.], &[0.1], &[OPEN], 1)
+    else {
+        panic!()
+    };
+    assert!(matches!(
+        last.response_error.as_deref(),
+        Some(ResolutionError::ResponseSize { .. })
+    ));
+    assert!(matches!(
+        limited(2.),
+        Err(LmError::Model(ModelError::Resolution(
+            ResolutionError::ResponseSize { .. }
+        )))
+    ));
     let fit = |maximum| least_squares(&Width(maximum), &[Some(1.)], &[1.], &[0.1], &[OPEN]);
     close(fit(1.5).unwrap().state.parameters[0], 1.);
     assert!(matches!(
@@ -176,6 +216,35 @@ fn nonfinite_model_outputs() {
     else {
         panic!("expected iteration limit after a rejected trial");
     };
+    let width = least_squares(&Width(2.), &[Some(1.)], &[1.], &[0.], &[(0., 2.)]).unwrap();
+    close(width.state.parameters[0], 1.);
+    for datum in [-1., 0.] {
+        let fit = least_squares(
+            &Width(2.),
+            &[Some(datum)],
+            &[1.],
+            &[if datum == 0. { 0. } else { 1. }],
+            &[(0., 2.)],
+        )
+        .unwrap();
+        assert_eq!(fit.state.active_bounds, [ActiveBound::Lower]);
+        assert!(fit.undetermined.is_empty() && fit.covariance.is_empty());
+    }
+    let domain = least_squares(&Width(0.), &[Some(-1.)], &[1.], &[0.], &[(0., 2.)]).unwrap();
+    assert_eq!(domain.state.active_bounds, [ActiveBound::Lower]);
+    let nonfinite = Curve {
+        x: vec![0.],
+        equation: |_, p: &[f64]| (if p[0] > 0. { f64::NAN } else { 0. }, vec![0.]),
+    };
+    let domain = least_squares(&nonfinite, &[Some(-1.)], &[1.], &[0.], &[(0., 2.)]).unwrap();
+    assert_eq!(domain.state.active_bounds, [ActiveBound::Lower]);
+    let Err(LmError::IterationLimit(stopped)) =
+        solve(&Width(0.55), &[Some(1.)], &[1.], &[0.5], &[OPEN], 9)
+    else {
+        panic!()
+    };
+    assert!(stopped.parameters[0] > 0.5);
+    assert_eq!(stopped.moving, [0]);
     assert_eq!(last.parameters, [0.1]);
     assert_eq!(last.iterations, 1);
     let run = |value, derivative| {
@@ -301,6 +370,30 @@ fn rounded_linear_solution() {
 
 #[test]
 fn nearly_parallel_columns() {
+    let ridge = Curve {
+        x: vec![0., 1., 2.],
+        equation: |x, p: &[f64]| {
+            let (a, b) = if x == 0. {
+                (1., 1.)
+            } else if x == 1. {
+                (2e-7, -2e-7)
+            } else {
+                (0., 0.)
+            };
+            (a * p[0] + b * p[1], vec![a, b])
+        },
+    };
+    let optimum = solve(
+        &ridge,
+        &[Some(0.), Some(0.3), Some(1000.)],
+        &[1.; 3],
+        &[0.; 2],
+        &[OPEN; 2],
+        30,
+    )
+    .unwrap();
+    assert!((optimum.state.chi_square - 1e6).abs() < 1e-6);
+    assert!(optimum.state.iterations < 20);
     let model = Curve {
         x: vec![-1.0, 0.0, 1.0],
         equation: |x, p: &[f64]| {
@@ -321,6 +414,44 @@ fn nearly_parallel_columns() {
         "{fit:?}"
     );
     close(fit.state.chi_square, 6.0);
+    let model = Curve {
+        x: vec![-1., 0., 1.],
+        equation: |x, p: &[f64]| {
+            let d = -3.5 + 1e-6 * x;
+            (p[0] + d * p[1], vec![1., d])
+        },
+    };
+    let data = [Some(0.99), Some(-2.), Some(1.01)];
+    let problem = Problem {
+        model: &model,
+        count: 3,
+        points: data
+            .iter()
+            .enumerate()
+            .map(|(index, y)| Observation {
+                index,
+                value: y.unwrap(),
+                sigma: 1.,
+            })
+            .collect(),
+    };
+    let start = [0., 4.8e-9];
+    let residual = problem.residuals(&start).unwrap();
+    let linear = problem.linearize(&start, &residual).unwrap();
+    let (trial, predicted) = linear
+        .trial(&start, &[(0., 4.); 2], &[0, 1], 0., &residual)
+        .unwrap();
+    assert!(predicted > 0.);
+    assert_eq!(trial[0], 4.);
+    assert!((trial[1] - 4. / 3.5).abs() < 1e-8);
+    let fit = solve(&model, &data, &[1.; 3], &[0., 4.8e-9], &[(0., 4.); 2], 40).unwrap();
+    assert_eq!(
+        fit.state.active_bounds,
+        [ActiveBound::Upper, ActiveBound::Free]
+    );
+    let expected_width = (42. + 2e-8) / (3. * 3.5_f64.powi(2) + 2e-12);
+    assert!((fit.state.parameters[1] - expected_width).abs() < 1e-10);
+    assert!(fit.state.iterations < 30);
 }
 
 #[test]
@@ -352,19 +483,92 @@ fn discontinuous_prediction_at_the_mean() {
 
 #[test]
 fn uphill_jump_rejects_small_predicted_gain() {
+    struct Weak;
+    impl Model for Weak {
+        fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            out[0] = p[0] * 0.01;
+            Ok(())
+        }
+        fn jacobian(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            assert_eq!(p, [0.]);
+            out[0] = 1.;
+            Ok(())
+        }
+    }
+    assert!(matches!(
+        solve(&Weak, &[Some(1.)], &[1.], &[0.], &[OPEN], 1),
+        Err(LmError::IterationLimit(_))
+    ));
     let model = Curve {
         x: vec![0.; 2],
         equation: |_, p: &[f64]| {
             let factor = if p[0] > 1.0 { 1.001 } else { 1.0 };
-            (factor * p[0], vec![factor])
+            (factor * p[0] - p[1], vec![factor, -1., 0.])
         },
     };
     let data = [Some(0.875001), Some(1.125001)];
-    let result = least_squares(&model, &data, &[1.; 2], &[1.0], &[OPEN]);
-    let Err(LmError::IterationLimit(last)) = result else {
+    let result = solve(
+        &model,
+        &data,
+        &[1.; 2],
+        &[1., 0., 0.],
+        &[OPEN, (0., 2.), OPEN],
+        40,
+    );
+    let Err(LmError::NoProgress(last, insensitive)) = result else {
         panic!("{result:?}")
     };
-    assert_eq!(last.parameters, [1.0]);
+    assert_eq!(last.parameters, [1., 0., 0.]);
+    assert_eq!(last.active_bounds[1], ActiveBound::Lower);
+    assert_eq!(insensitive, [2]);
+    assert!(last.iterations < 20);
+    struct Barrier {
+        crossing: f64,
+        binding: bool,
+    }
+    impl Model for Barrier {
+        fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] > self.crossing {
+                return Err(ModelError::Resolution(
+                    nereids_physics::resolution::ResolutionError::PreOrigin {
+                        low: 100.,
+                        high: 101.,
+                        energy: 50.,
+                        fraction: p[0],
+                        limit: self.crossing,
+                        cutoff: 101.,
+                        remedy: "Narrow the pulse",
+                    },
+                ));
+            }
+            out[0] = if p[0] == 1. { 1. } else { 5. };
+            Ok(())
+        }
+        fn pre_origin_binding(&self, _: &[f64], _: f64) -> Result<bool, ModelError> {
+            Ok(self.binding)
+        }
+        fn jacobian(&self, _: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            out[0] = 1.;
+            Ok(())
+        }
+    }
+    for (crossing, binding) in [(1., false), (1.1, true), (1., true)] {
+        let result = least_squares(
+            &Barrier { crossing, binding },
+            &[Some(2.)],
+            &[1.],
+            &[1.],
+            &[OPEN],
+        );
+        if binding && crossing == 1. {
+            assert!(
+                matches!(result, Err(LmError::PreOriginLimit(_))),
+                "{result:?}"
+            );
+        } else {
+            assert!(matches!(result, Err(LmError::NoProgress(..))), "{result:?}");
+        }
+    }
 }
 
 #[test]
@@ -423,7 +627,7 @@ fn relative_step_uphill_bound() {
             assert_eq!(fit.termination, Termination::StepSize);
             assert_eq!(fit.state.iterations, 0);
         } else {
-            assert!(matches!(fit, Err(LmError::IterationLimit(_))));
+            assert!(matches!(fit, Err(LmError::NoProgress(_, _))));
         }
     }
 }

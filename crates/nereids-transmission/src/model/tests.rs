@@ -1,3 +1,4 @@
+mod moderator;
 use super::*;
 use Parameter::{Fixed, Free};
 use nereids_core::types::Isotope;
@@ -241,7 +242,7 @@ fn check_flight_times_and_width(direct_log: bool) {
     let model = TransmissionModel::new(&t, &[vec![(&m, 1.)]], l).unwrap();
     assert!(matches!(
         model.predict(&[0.5, 26.1, 1.5]),
-        Err(ModelError::OutsideBounds(Role::FlightPath))
+        Err(ModelError::OutsideBounds(name)) if name == "flight path"
     ));
     let fit = crate::lm::least_squares(
         &model,
@@ -342,16 +343,22 @@ fn time_origin_stencil_at_bounds() {
 #[test]
 fn moderator_rates_and_physical_path() {
     use nereids_physics::resolution::ikeda_carpenter::SynthesisGrid;
+    let tungsten = nereids_endf::parser::parse_endf(include_str!(
+        "../../../../tests/data/rml/W-182-lrf3.endf"
+    ))
+    .unwrap();
+    let (limited, mid, early) = storage_fixture(tungsten);
+    moderator::storage_column(&limited, &mid, &early);
     let shape = [0.5, 1.0, 0.25, 0.4, 0., 0.];
-    let instrument = Instrument::Moderator {
-        grid: SynthesisGrid {
+    let instrument = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
+        SynthesisGrid {
             e_min_ev: 1.,
             e_max_ev: 9.,
             n_energies: 2,
             n_tau: 601,
         },
-        shape: shape.map(Fixed),
-    };
+        shape.map(Fixed),
+    ));
     let Resolution::IkedaCarpenter(kernel) = instrument.build(&shape, 30.).unwrap() else {
         panic!()
     };
@@ -379,9 +386,19 @@ fn moderator_rates_and_physical_path() {
         l.instrument = Instrument::Gaussian([width, Fixed(0.), Fixed(0.)]);
         assert!(matches!(
             TransmissionModel::new(&times(&[4., 5.]), &[vec![(&m, 1.0)]], l.clone()),
-            Err(ModelError::OutsideBounds(Role::FlightPath))
+            Err(ModelError::OutsideBounds(name)) if name == "flight path"
         ));
     }
+}
+
+fn storage_fixture(mut limited: ResonanceData) -> (ResonanceData, Vec<f64>, Vec<f64>) {
+    limited.smooth.clear();
+    limited.ranges[0].energy_high = 2500.;
+    limited.ranges[0].l_groups[0].resonances.truncate(1);
+    limited.ranges[0].l_groups[0].resonances[0].energy = 195.;
+    let early: Vec<_> = (0..=12).map(|i| 127.8 + f64::from(i) * 0.16).collect();
+    let mid: Vec<_> = early.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+    (limited, mid, early)
 }
 
 #[test]
@@ -436,15 +453,15 @@ fn gaussian_geometry_columns() {
     };
     let tabulated =
         TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap();
-    let moderator = Instrument::Moderator {
-        grid: nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
+    let moderator = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
+        nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
             e_min_ev: 1.,
             e_max_ev: 100.,
             n_energies: 2,
             n_tau: 32,
         },
-        shape: [0., 1.5, 0.35, 0.1, 0., 0.].map(Fixed),
-    };
+        [0., 1.5, 0.35, 0.1, 0., 0.].map(Fixed),
+    ));
     let decay = Instrument::Gaussian([
         Fixed(0.),
         Fixed(0.),
@@ -520,13 +537,7 @@ fn gaussian_geometry_columns() {
             binned.then_some(edges.as_slice()),
         );
     }
-    let mut limited = tungsten.clone();
-    limited.smooth.clear();
-    limited.ranges[0].energy_high = 2500.;
-    limited.ranges[0].l_groups[0].resonances.truncate(1);
-    limited.ranges[0].l_groups[0].resonances[0].energy = 195.;
-    let early: Vec<_> = (0..=12).map(|i| 127.8 + f64::from(i) * 0.16).collect();
-    let mid: Vec<_> = early.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+    let (limited, mid, early) = storage_fixture(tungsten.clone());
     let mut decaying = layout_w.clone();
     decaying.instrument = Instrument::Gaussian([
         Fixed(0.12),
@@ -547,7 +558,7 @@ fn gaussian_geometry_columns() {
     )
     .unwrap();
     let Sampling::Bins(bins) = model
-        .geometry(&Values::new(&model.start, 1), None)
+        .geometry(&Values::new(&model.start, 1), None, &[])
         .unwrap()
         .sampling
     else {
@@ -700,6 +711,7 @@ fn gaussian_geometry_columns() {
     let edges = [83., 84., 85., 86., 87.];
     let times = [83.5, 84.5, 85.5, 86.5];
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout,
     };

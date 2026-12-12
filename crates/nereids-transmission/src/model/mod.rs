@@ -1,4 +1,5 @@
 mod bins;
+mod difference;
 mod layout;
 pub use layout::{Instrument, Layout, Normalization, Parameter, Role};
 
@@ -15,14 +16,21 @@ type Sources<'a> = Vec<Vec<doppler::SourceSpectrum<'a>>>;
 #[cfg(test)]
 thread_local! { static SPECTRUM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ModelError {
+    #[error("Invalid transmission settings ({0}).")]
     InvalidConfiguration(&'static str),
-    OutsideBounds(Role),
+    #[error("The estimate for {0} is outside its bounds.")]
+    OutsideBounds(String),
+    #[error("Check the detector times, bin edges and time origin.")]
     InvalidTimes,
+    #[error("The model predicted a non-finite transmission.")]
     NonFiniteOutput,
-    DifferenceStep(Role),
+    #[error("Cannot evaluate the derivative for {0} within its bounds.")]
+    DifferenceStep(String),
+    #[error("{0}")]
     CrossSection(CrossSectionError),
+    #[error("{0}")]
     Resolution(ResolutionError),
 }
 
@@ -101,6 +109,8 @@ struct GroupXs {
 }
 
 struct Column {
+    variance: bool,
+    name: String,
     index: usize,
     role: Role,
     lower: f64,
@@ -122,6 +132,7 @@ pub(crate) struct TransmissionModel<'a> {
     start: Vec<f64>,
     columns: Vec<Column>,
     fixed_resolution: Option<Resolution>,
+    pre_origin_limit: f64,
     fixed_geometry: Option<Geometry>,
     fixed_xs: Option<Vec<GroupXs>>,
     fixed_baseline: Option<Vec<(f64, f64)>>,
@@ -173,7 +184,16 @@ impl<'a> TransmissionModel<'a> {
         edges: Option<&[f64]>,
         flux: Option<&[(f64, f64)]>,
     ) -> Result<Self, ModelError> {
-        Self::with_plans(times_us, groups, layout, level, edges, flux, None)
+        Self::with_plans(
+            times_us,
+            groups,
+            layout,
+            level,
+            edges,
+            flux,
+            nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
+            None,
+        )
     }
 
     pub(super) fn with_plans(
@@ -183,6 +203,7 @@ impl<'a> TransmissionModel<'a> {
         level: usize,
         edges: Option<&[f64]>,
         flux: Option<&[(f64, f64)]>,
+        pre_origin_limit: f64,
         shared: Option<&Plans<'a>>,
     ) -> Result<Self, ModelError> {
         let reversed = validate_axis(times_us, edges)?;
@@ -258,7 +279,9 @@ impl<'a> TransmissionModel<'a> {
         let mut columns = Vec::new();
         for (index, (role, p)) in layout.entries().into_iter().enumerate() {
             if !p.value().is_finite() {
-                return Err(ModelError::OutsideBounds(role));
+                return Err(ModelError::OutsideBounds(
+                    role.label(&layout.instrument, groups),
+                ));
             }
             if let Parameter::Free {
                 start,
@@ -267,9 +290,13 @@ impl<'a> TransmissionModel<'a> {
             } = p
             {
                 if !(lower <= start && start <= upper && lower < upper) {
-                    return Err(ModelError::OutsideBounds(role));
+                    return Err(ModelError::OutsideBounds(
+                        role.label(&layout.instrument, groups),
+                    ));
                 }
                 columns.push(Column {
+                    variance: false,
+                    name: role.label(&layout.instrument, groups),
                     index,
                     role,
                     lower,
@@ -291,6 +318,7 @@ impl<'a> TransmissionModel<'a> {
             start,
             columns,
             fixed_resolution: None,
+            pre_origin_limit,
             fixed_geometry: None,
             fixed_xs: None,
             sources: Mutex::default(),
@@ -299,7 +327,7 @@ impl<'a> TransmissionModel<'a> {
         };
         let v = Values::new(&result.start, result.plans.len());
         if v.scale.flight_path_m <= 0.0 {
-            return Err(ModelError::OutsideBounds(Role::FlightPath));
+            return Err(ModelError::OutsideBounds(Role::FlightPath.to_string()));
         }
         let fixed_shape = !result
             .columns
@@ -313,9 +341,9 @@ impl<'a> TransmissionModel<'a> {
                     .build(v.widths, v.scale.flight_path_m)?,
             );
         }
-        let geometry = result.geometry(&v, None)?;
+        let geometry = result.geometry(&v, None, &[])?;
         if v.temperature < 0.0 {
-            return Err(ModelError::OutsideBounds(Role::Temperature));
+            return Err(ModelError::OutsideBounds(Role::Temperature.to_string()));
         }
         if fixed_shape
             && !result
@@ -323,6 +351,10 @@ impl<'a> TransmissionModel<'a> {
                 .iter()
                 .any(|c| matches!(c.role, Role::TimeZero | Role::FlightPath))
         {
+            if matches!(result.fixed_resolution, Some(Resolution::IkedaCarpenter(_))) {
+                *result.sources.lock().unwrap() =
+                    Some((v.temperature, result.prepare_sources(v.temperature)?));
+            }
             if matches!(result.layout.temperature_k, Parameter::Fixed(_)) {
                 result.fixed_xs = Some(result.cross_sections(&geometry, &v)?);
             }
@@ -341,6 +373,15 @@ impl<'a> TransmissionModel<'a> {
         Ok(result)
     }
 
+    pub(crate) fn use_variances(&mut self, indices: &[usize]) {
+        for &i in indices {
+            let c = &mut self.columns[i];
+            c.variance = true;
+            c.lower = c.lower.max(0.).powi(2);
+            c.upper = c.upper.powi(2);
+        }
+    }
+
     fn expand(&self, p: &[f64]) -> Result<Vec<f64>, ModelError> {
         if p.len() != self.columns.len() {
             return Err(ModelError::InvalidConfiguration("free parameter count"));
@@ -348,16 +389,21 @@ impl<'a> TransmissionModel<'a> {
         let mut values = self.start.clone();
         for (c, &x) in self.columns.iter().zip(p) {
             if !x.is_finite() || x < c.lower || x > c.upper {
-                return Err(ModelError::OutsideBounds(c.role));
+                return Err(ModelError::OutsideBounds(c.name.clone()));
             }
-            values[c.index] = x;
+            values[c.index] = if c.variance { x.sqrt() } else { x };
         }
         Ok(values)
     }
 
-    fn geometry(&self, v: &Values<'_>, base: Option<&Geometry>) -> Result<Geometry, ModelError> {
+    fn geometry(
+        &self,
+        v: &Values<'_>,
+        base: Option<&Geometry>,
+        probes: &[Resolution],
+    ) -> Result<Geometry, ModelError> {
         if v.scale.flight_path_m <= 0.0 {
-            return Err(ModelError::OutsideBounds(Role::FlightPath));
+            return Err(ModelError::OutsideBounds(Role::FlightPath.to_string()));
         }
         let energies: Vec<_> = self
             .times_us
@@ -399,6 +445,8 @@ impl<'a> TransmissionModel<'a> {
                 &self.features,
                 &self.source_breaks,
                 self.level,
+                self.pre_origin_limit,
+                probes,
             )?)
         } else {
             let smooth_gaussian = self.features.is_empty()
@@ -526,7 +574,7 @@ impl<'a> TransmissionModel<'a> {
         let g = match &self.fixed_geometry {
             Some(g) => g,
             None => {
-                owned_geometry = self.geometry(&v, base)?;
+                owned_geometry = self.geometry(&v, base, &[])?;
                 &owned_geometry
             }
         };
@@ -673,65 +721,6 @@ impl<'a> TransmissionModel<'a> {
     /// Return observation-major derivatives with one column per free parameter.
     pub(crate) fn jacobian(&self, p: &[f64]) -> Result<Vec<f64>, ModelError> {
         self.evaluate(p, true, None)
-    }
-
-    fn difference(&self, p: &[f64], j: usize, base: &Geometry) -> Result<Vec<f64>, ModelError> {
-        let c = &self.columns[j];
-        let x = p[j];
-        // A path perturbation of L Δt/t shifts a spectral feature by one detector bin.
-        let scale = if c.role == Role::FlightPath && self.times_us.len() > 1 {
-            let full = self.expand(p)?;
-            let t0 = Values::new(&full, self.plans.len()).scale.t0_us;
-            self.times_us
-                .windows(2)
-                .map(|w| x * (w[0] - w[1]) / (w[0] - t0))
-                .fold(x, f64::min)
-        } else {
-            x.abs().max(1.0)
-        };
-        let nominal = f64::EPSILON.cbrt() * scale;
-        let lower = x - c.lower;
-        let upper = c.upper - x;
-        let probe = |value: f64| {
-            let mut trial = p.to_vec();
-            trial[j] = value;
-            self.evaluate(&trial, false, Some(base))
-        };
-        // A three-point stencil balances O(h²) truncation with O(ε/h) roundoff.
-        if lower >= nominal && upper >= nominal {
-            let left = (x - nominal).max(c.lower);
-            let right = (x + nominal).min(c.upper);
-            if left >= x || right <= x {
-                return Err(ModelError::DifferenceStep(c.role));
-            }
-            let a = probe(left)?;
-            let b = probe(right)?;
-            return Ok(a
-                .iter()
-                .zip(b)
-                .map(|(lo, hi)| (hi - lo) / (right - left))
-                .collect());
-        }
-        let end = if upper >= lower {
-            (x + 2.0 * nominal).min(c.upper)
-        } else {
-            (x - 2.0 * nominal).max(c.lower)
-        };
-        let middle = x + (end - x) / 2.0;
-        let (h1, h2) = (middle - x, end - x);
-        if h1 == 0.0 || middle == end {
-            return Err(ModelError::DifferenceStep(c.role));
-        }
-        let a = probe(x)?;
-        let b = probe(middle)?;
-        let d = probe(end)?;
-        Ok((0..a.len())
-            .map(|i| {
-                let first = (b[i] - a[i]) / h1;
-                let second = (d[i] - a[i]) / h2;
-                first + (first - second) * h1 / (h2 - h1)
-            })
-            .collect())
     }
 }
 

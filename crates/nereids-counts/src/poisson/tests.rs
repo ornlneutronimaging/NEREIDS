@@ -6,7 +6,7 @@ fn fit_poisson(
     start: &[f64],
     bounds: &[(f64, f64)],
 ) -> Result<PoissonFit, PoissonError> {
-    super::fit_poisson(model, counts, start, bounds, 200)
+    super::fit_poisson(model, counts, start, bounds, &FitControl::new(200), 0)
 }
 
 fn close(actual: f64, expected: f64, tolerance: f64) {
@@ -62,6 +62,7 @@ impl PoissonModel for Arms {
 
 #[test]
 fn open_and_sample() {
+    faint_fixed_beam();
     let fit = fit_poisson(
         &Arms,
         &[Some(20), Some(30)],
@@ -77,6 +78,78 @@ fn open_and_sample() {
         1e-9,
     );
     assert_eq!(fit.degrees_of_freedom, 0);
+}
+
+fn faint_fixed_beam() {
+    use crate::{
+        Beam, BeamShape, Calibration, CountsConfig, CountsData, EnergyScale, GaussianParams,
+        Resolution,
+    };
+    let data = CountsData {
+        bin_edges_us: vec![100., 101., 102.].into(),
+        open: vec![100; 2],
+        sample: vec![100; 2],
+        exposure_ratio: 1.,
+        ..Default::default()
+    };
+    let calibration = Calibration::new(
+        EnergyScale::nominal(10.),
+        Resolution::Gaussian(GaussianParams::new(10., 0., 0., 0.).unwrap()),
+    );
+    let config = CountsConfig {
+        beam: Beam::FixedShape(BeamShape {
+            knots_us: vec![100., 102.],
+            coefficients: vec![-30.; 4],
+        }),
+        ..Default::default()
+    };
+    let fit = crate::fit_counts(&data, &calibration, &config).unwrap();
+    assert!(fit.iterations <= 1);
+    close(fit.half_deviance, 0., 1e-18);
+    let model = crate::model::CountsModel::new(&data, &calibration, &config).unwrap();
+    let mut start = model.fit_start();
+    start[model.beam_start] = 0.;
+    let bounds: Vec<_> = model
+        .parameters
+        .iter()
+        .map(|p| (p.lower, p.upper))
+        .collect();
+    let observed = data.observed();
+    let Err(PoissonError::IterationLimit(first)) =
+        super::fit_poisson(&model, &observed, &start, &bounds, &FitControl::new(1), 0)
+    else {
+        panic!("expected one gain step")
+    };
+    close(first.parameters[model.beam_start], 10., 1e-12);
+    let fit = fit_poisson(&model, &observed, &start, &bounds).unwrap();
+    close(fit.parameters[model.beam_start], 30. + 100_f64.ln(), 1e-8);
+    close(
+        fit.covariance[model.beam_start][model.beam_start].unwrap(),
+        1. / 400.,
+        1e-10,
+    );
+
+    let masked = CountsData {
+        open: vec![100, 1000],
+        sample: vec![80, 1],
+        excluded: Some(vec![false, true].into()),
+        exposure_ratio: 2.,
+        ..data
+    };
+    let mut config = config;
+    config.normalization[0] = crate::Parameter {
+        initial: 1.,
+        lower: 0.1,
+        upper: 2.,
+    };
+    let model = crate::model::CountsModel::new(&masked, &calibration, &config).unwrap();
+    let start = model.fit_start();
+    assert_eq!(start[model.norm_start], 1.);
+    close(start[model.beam_start], 30. + 100_f64.ln(), 1e-12);
+    config.normalization[0].initial = 0.4;
+    let fit = crate::fit_counts(&masked, &calibration, &config).unwrap();
+    assert!(fit.iterations <= 1);
+    close(fit.normalization[0], 0.4, 1e-12);
 }
 
 #[test]
@@ -226,12 +299,73 @@ fn limit_returns_last_state() {
     close(last.covariance[0][0].unwrap().ln(), -300.0, 1e-10);
     assert_eq!(last.degrees_of_freedom, 1);
     assert_eq!(last.active_bounds, [None]);
+
+    let rate = 1e8 + 1.;
+    let samples = [Some(0), Some(200_000_000)];
+    let fit = fit_poisson(&Rate(vec![1., 1.]), &samples, &[rate], &[(1., 2e8)]).unwrap();
+    assert_eq!(fit.iterations, 0);
+    assert_eq!(fit.parameters, [rate]);
+    struct Offset(f64);
+    impl PoissonModel for Offset {
+        fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+            Ok(vec![1.0002 + (p[0] - 1e5), self.0])
+        }
+        fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+            Ok(vec![vec![1.], vec![0.]])
+        }
+    }
+    for offset in [0., 1e8, 1e20] {
+        let fit = fit_poisson(
+            &Offset(offset),
+            &[Some(1), Some(0)],
+            &[1e5],
+            &[(1e5 - 1., 1e5 + 1.)],
+        )
+        .unwrap();
+        assert_eq!(fit.iterations, 1);
+        assert_eq!(fit.parameters, [1e5 - 0.0002]);
+        close(fit.covariance[0][0].unwrap(), 1., 1e-11);
+    }
 }
 
-struct IsolatedPoint;
+struct IsolatedPoint {
+    crossing: f64,
+    accept_half: bool,
+}
 
 impl PoissonModel for IsolatedPoint {
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        if p[0] != 1. && self.crossing.is_infinite() {
+            return Err(PoissonError::Model(crate::CountsError::InvalidBin {
+                arm: "open",
+                bin: 0,
+                time_us: 100.,
+                quantity: "beam flux".into(),
+                value: 0.,
+            }));
+        }
+        if self.crossing == 0. && p[0] > 1.5 {
+            use nereids_physics::resolution::ResolutionError::ResponseSize;
+            let (needed, limit) = (2, 1);
+            let e = ResponseSize { needed, limit };
+            return Err(PoissonError::Model(crate::CountsError::Resolution(e)));
+        }
+        if self.crossing > 0. && p[0] > self.crossing {
+            return Err(PoissonError::Model(crate::CountsError::Resolution(
+                nereids_physics::resolution::ResolutionError::PreOrigin {
+                    low: 100.,
+                    high: 101.,
+                    energy: 50.,
+                    fraction: p[0],
+                    limit: self.crossing,
+                    cutoff: 101.,
+                    remedy: "Narrow the pulse",
+                },
+            )));
+        }
+        if self.accept_half && p[0] == 1.5 {
+            return Ok(vec![2.5]);
+        }
         Ok(vec![if p[0] == 1.0 { 2.0 } else { 10.0 }])
     }
     fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
@@ -241,10 +375,125 @@ impl PoissonModel for IsolatedPoint {
 
 #[test]
 fn no_admissible_descent() {
-    assert_eq!(
-        fit_poisson(&IsolatedPoint, &[Some(3)], &[1.0], &[(0.0, 2.0)]),
-        Err(PoissonError::NoDescent)
+    for (crossing, count, binding) in [
+        (0., 3, false),
+        (f64::INFINITY, 3, false),
+        (2., 3, false),
+        (1.000001, 3, false),
+        (1., 3, true),
+        (1.0000001, 102, true),
+    ] {
+        let result = fit_poisson(
+            &IsolatedPoint {
+                crossing,
+                accept_half: false,
+            },
+            &[Some(count)],
+            &[1.0],
+            &[(0.0, 2.0)],
+        );
+        if binding {
+            assert!(matches!(
+                result,
+                Err(PoissonError::Model(crate::CountsError::PreOriginLimit(_)))
+            ));
+        } else {
+            let err = crate::CountsError::from(result.unwrap_err());
+            let crate::CountsError::NoProgress(ref state) = err else {
+                panic!("{err}")
+            };
+            assert_eq!(state.parameters, [1.]);
+            if crossing.is_infinite() {
+                assert!(
+                    matches!(state.last_invalid.as_deref(),Some(crate::CountsError::InvalidBin{quantity,bin:0,value:0.,..}) if quantity=="beam flux")
+                );
+                assert!(
+                    err.to_string()
+                        .contains("beam flux (0) for the open arm at bin 0")
+                );
+            } else if crossing == 0. {
+                assert!(err.to_string().contains("needs at least 2 bytes"));
+            } else {
+                assert!(state.last_invalid.is_none());
+            }
+        }
+    }
+    assert!(matches!(
+        super::fit_poisson(
+            &IsolatedPoint {
+                crossing: 1.5,
+                accept_half: true
+            },
+            &[Some(3)],
+            &[1.],
+            &[(0., 2.)],
+            &FitControl::new(1),
+            0
+        ),
+        Err(PoissonError::IterationLimit(_))
+    ));
+    let Err(PoissonError::NoProgress(last)) = fit_poisson(
+        &IsolatedPoint {
+            crossing: 1.75,
+            accept_half: false,
+        },
+        &[Some(3)],
+        &[1.0],
+        &[(0.0, 2.0)],
+    ) else {
+        panic!("expected no feasible descent")
+    };
+    assert_eq!(last.parameters, [1.0]);
+    assert_eq!(last.iterations, 0);
+    assert!(last.half_deviance.is_finite());
+    let err = crate::fit::named_error(
+        PoissonError::NoProgress(last),
+        &crate::CountsData::default(),
+        2,
+        || vec!["beam gain".into()],
     );
+    let crate::CountsError::NoProgress(state) = err else {
+        panic!("{err}")
+    };
+    assert_eq!(state.refinement_level, 2);
+    assert_eq!(state.parameter_names, ["beam gain"]);
+    assert!(state.insensitive.is_empty());
+
+    struct RoundedMeans(std::cell::Cell<usize>);
+    impl PoissonModel for RoundedMeans {
+        fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+            self.0.set(self.0.get() + 1);
+            let mean = (1e6 + 1e-8) * (1. + p[0]);
+            Ok(if p[0] == 0. {
+                vec![mean, mean]
+            } else {
+                vec![mean.next_down(), mean.next_up()]
+            })
+        }
+        fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+            Ok(vec![vec![1e6 + 1e-8]; 2])
+        }
+    }
+    let counts = [Some(1_000_064), Some(999_936)];
+    let model = RoundedMeans(std::cell::Cell::new(0));
+    let fit = fit_poisson(&model, &counts, &[0.], &[(-0.5, 0.5)]).unwrap();
+    assert_eq!(model.0.get(), 2);
+    assert_eq!(fit.iterations, 0);
+    assert_eq!(fit.parameters, [0.]);
+    assert!(fit.covariance[0][0].unwrap() > 0.);
+
+    let initial = 1. + 5e-8;
+    let fit = super::fit_poisson(
+        &Rate(vec![1e6]),
+        &[Some(1_000_000)],
+        &[initial],
+        &[(0., 2.)],
+        &FitControl::new(0),
+        0,
+    )
+    .unwrap();
+    assert_eq!(fit.iterations, 0);
+    assert_eq!(fit.parameters, [initial]);
 }
 
 struct Curve {
@@ -478,7 +727,12 @@ fn singleton_box_and_overflow() {
     let model = Given(vec![1.0], vec![vec![1e155]]);
     assert_eq!(
         fit_poisson(&model, &[Some(1)], &[1.0], &[(0.0, 2.0)]),
-        Err(PoissonError::NumericalRange)
+        Err(PoissonError::Overflow {
+            bin: 0,
+            parameter: 0,
+            quantity: "Fisher information",
+            value: f64::INFINITY
+        })
     );
     assert_eq!(
         half_deviance(&[Some(1)], &[]),
@@ -529,6 +783,14 @@ fn transient_zero_column() {
     close(fit.parameters[0], 2., 1e-10);
     close(fit.parameters[1], 3., 1e-10);
     close(fit.covariance[1][1].unwrap(), (16. + 9. * 12.) / 4., 1e-8);
-    let err = super::fit_poisson(&Product, &observed, &[0., 1.], &bounds, 0).unwrap_err();
+    let err = super::fit_poisson(
+        &Product,
+        &observed,
+        &[0., 1.],
+        &bounds,
+        &FitControl::new(0),
+        0,
+    )
+    .unwrap_err();
     assert!(matches!(err, PoissonError::IterationLimit(_)));
 }

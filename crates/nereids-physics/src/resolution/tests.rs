@@ -318,6 +318,83 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
     let scale = EnergyScale::nominal(25.0);
     let e = scale.energy_ev(200.0);
     let (_, upper) = r.energy_bounds(e, e).unwrap();
+    let sharp = Resolution::IkedaCarpenter(Arc::new(
+        IkedaCarpenter::new(IkedaCarpenterParams::constant(1000., 0.1, 1e-10), 25., &g).unwrap(),
+    ));
+    let edges = [1000., 1001.];
+    let q = sharp
+        .detector_quadrature_with_limit(&edges, &[], &[], 0, 4, 1e-6)
+        .unwrap();
+    let earlier: Vec<_> = q
+        .grid
+        .nodes()
+        .iter()
+        .map(|&t| f64::from(t < edges[0]))
+        .collect();
+    let prompt = q.integrate(&earlier).unwrap()[0];
+    assert!(
+        (prompt - 0.003).abs() < 1e-8,
+        "incident contribution {prompt:e}"
+    );
+    let edges: Vec<_> = (0..=5000).map(|i| 1000. + f64::from(i) * 0.01).collect();
+    for width in [5., 11.] {
+        let params = IkedaCarpenterParams {
+            burst_sigma_us: Some(width),
+            ..IkedaCarpenterParams::constant(0.2, 0.1, 0.)
+        };
+        let wide =
+            Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, 25., &g).unwrap()));
+        let grid = FlightTimeGrid::on_boundaries(edges.clone(), 4).unwrap();
+        assert!(matches!(
+            DetectorQuadrature::on_grid(&wide, &edges, grid, None, 0., 1e-6, true),
+            Err(ResolutionError::ResponseSize{needed,limit}) if needed>limit
+        ));
+    }
+    let edges: Vec<_> = (0..=2773).map(|j| 127.8 + 0.16 * f64::from(j)).collect();
+    let burst = IkedaCarpenterParams {
+        burst_sigma_us: Some(0.3),
+        ..IkedaCarpenterParams::constant(8., 0.1, 0.13)
+    };
+    let pulse = Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(burst, 25., &g).unwrap()));
+    let q = pulse
+        .detector_quadrature_with_limit(&edges, &[], &[], 0, 4, 1e-6)
+        .unwrap();
+    assert!(q.response.is_empty());
+    let held = pulse
+        .stencil_response(&edges[799..811], &[], &[(50., 0.25)], 0, 4, 1e-6)
+        .unwrap();
+    assert!(held.source_nodes()[0] > 90.);
+    let times = held.interpolate(held.source_nodes().to_vec()).unwrap();
+    for (i, (&actual, &expected)) in times.iter().zip(held.grid.nodes()).enumerate() {
+        if held.first_receiving_bin(i).is_some() {
+            assert!((actual - expected).abs() < 1e-10);
+        }
+    }
+    let g = SynthesisGrid {
+        e_max_ev: 300.,
+        ..g
+    };
+    for alpha in [EnergyLaw::Const(0.1), EnergyLaw::SqrtE { a0: 0.01, a1: 0. }] {
+        let params = IkedaCarpenterParams {
+            alpha,
+            ..IkedaCarpenterParams::constant(0.1, 0.1, 0.41)
+        };
+        let pulse =
+            Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, 25., &g).unwrap()));
+        let edges = [127.8, 127.96, 128.12, 130.6, 158., 345., 568.];
+        let project = |compact| {
+            let grid =
+                FlightTimeGrid::on_boundaries(vec![10., 121., 127.9, 185., 295., 480.], 8).unwrap();
+            let input: Vec<_> = grid.nodes().iter().map(|t| t.cos()).collect();
+            let q =
+                DetectorQuadrature::on_grid(&pulse, &edges, grid, None, 0., 1e-6, compact).unwrap();
+            assert_eq!(q.response.is_empty(), compact);
+            q.integrate(&input).unwrap()
+        };
+        for (fast, direct) in project(true).into_iter().zip(project(false)) {
+            assert!((fast - direct).abs() < 1e-9, "{fast} vs {direct}");
+        }
+    }
     let quantile = 42.91560742312621;
     assert!((200.0 - scale.tof_us(upper) - quantile).abs() < 1e-8);
     let channel = 0.35;
@@ -359,6 +436,168 @@ fn folded_moderator_quadrature_between_references() {
     {
         assert!((p - expected).abs() < 0.001);
     }
+    let grid = SynthesisGrid {
+        e_min_ev: 5.,
+        e_max_ev: 300.,
+        n_energies: 3,
+        n_tau: 129,
+    };
+    let make = |r, beta, burst, channel| {
+        let p = IkedaCarpenterParams {
+            alpha: EnergyLaw::SqrtE { a0: 0.48, a1: 0.27 },
+            burst_sigma_us: Some(burst),
+            channel_fwhm_us: Some(channel),
+            ..IkedaCarpenterParams::constant(1., beta, r)
+        };
+        IkedaCarpenter::new(p, 25., &grid).unwrap()
+    };
+    for (burst, channel) in [(true, false), (false, true), (true, true)] {
+        let bin = |width| {
+            let ic = make(
+                0.13,
+                0.1,
+                if burst { width } else { 0. },
+                if channel { width } else { 0. },
+            );
+            ic.kernel(29.).probability(0.75, 0.91)
+        };
+        let zero = bin(0.);
+        let change = bin(0.001) - zero;
+        assert!(change.abs() > 1e-10);
+        assert!(((bin(0.002) - zero) / change - 4.).abs() < 0.001);
+        assert!((bin(6e-6) - zero).abs() < 1e-10);
+    }
+    let mut largest = 0.0_f64;
+    for row in include_str!("../../tests/data/moderator_bins.csv")
+        .lines()
+        .skip(1)
+    {
+        let v: Vec<f64> = row.split(',').map(|x| x.parse().unwrap()).collect();
+        let res = Resolution::IkedaCarpenter(Arc::new(make(v[0], v[1], v[2], v[3])));
+        let source = v[4];
+        let k = v[6] as usize;
+        let edges: Vec<_> = (0..=k + 1)
+            .filter(|&j| j < 4 || j >= k)
+            .map(|j| v[5] + 0.16 * j as f64)
+            .collect();
+        let grid = FlightTimeGrid::on_boundaries(
+            (0..=8)
+                .map(|i| source - 0.1 + 0.025 * f64::from(i))
+                .collect(),
+            8,
+        )
+        .unwrap();
+        let q = DetectorQuadrature::on_grid(&res, &edges, grid, None, 0., 1e-6, true).unwrap();
+        let mass = *q
+            .integrate(&vec![1.; q.grid.nodes().len()])
+            .unwrap()
+            .last()
+            .unwrap();
+        largest = largest.max((mass - v[7]).abs() / v[7]);
+        assert!((mass - v[7]).abs() < 1e-8 * v[7], "{row}: {mass}");
+    }
+    for (burst, channel) in [
+        (0., 0.1),
+        (0., 1.),
+        (0.15, 0.025),
+        (0.01, 0.),
+        (0.3, 0.),
+        (0.8, 0.),
+        (2., 0.),
+    ] {
+        let res = Resolution::IkedaCarpenter(Arc::new(make(0.13, 0.1, burst, channel)));
+        let edges = [127.8, 127.96, 128.12, 128.28, 133.8, 133.96, 180., 180.16];
+        let project = |compact| {
+            let grid =
+                FlightTimeGrid::on_boundaries(vec![100., 127.7, 127.9, 128.4, 170.], 8).unwrap();
+            let input: Vec<_> = grid.nodes().iter().map(|t| 1. + 0.8 * t.cos()).collect();
+            let q =
+                DetectorQuadrature::on_grid(&res, &edges, grid, None, 0., 1e-6, compact).unwrap();
+            assert_eq!(q.response.is_empty(), compact);
+            q.integrate(&input).unwrap()
+        };
+        for (fast, exact) in project(true).into_iter().zip(project(false)) {
+            assert!(
+                (fast - exact).abs() < 1e-8 * exact,
+                "{burst} {channel}: {fast} {exact}"
+            );
+        }
+    }
+    eprintln!("largest relative error in independent bin integral {largest:e}");
+    let edges: Vec<_> = (0..=91).map(|i| 127.8 + f64::from(i) * 0.16).collect();
+    for (fraction, beta, expected) in [
+        (0.13, 0.1, 3.7623359887561433e-7),
+        (0.134, 0.1286, 1.0107573280931877e-8),
+    ] {
+        let res = Resolution::IkedaCarpenter(Arc::new(make(fraction, beta, 0., 0.)));
+        let window = res.detector_window(&edges, 1e-6).unwrap();
+        assert!((window.max_pre_origin_fraction - expected).abs() < 1e-16);
+        let refusal = res.detector_window(&edges, 1e-8).unwrap_err().to_string();
+        assert!(refusal.contains("127.800000") && refusal.contains("storage fraction"));
+        let plain = res.detector_quadrature(&edges, &[], &[], 0, 4).unwrap();
+        let fast = res
+            .detector_quadrature_with_limit(&edges, &[], &[], 0, 4, 1e-6)
+            .unwrap();
+        let input: Vec<_> = fast
+            .grid
+            .nodes()
+            .iter()
+            .map(|t| 0.5 + 0.4 * (3. * t).cos())
+            .collect();
+        let positive = fast.integrate(&input).unwrap();
+        let negative = fast
+            .integrate(&input.iter().map(|x| -x).collect::<Vec<_>>())
+            .unwrap();
+        assert!(
+            positive
+                .iter()
+                .zip(negative)
+                .all(|(&p, n)| p >= 0. && (p + n).abs() < 1e-13)
+        );
+        for (a, b) in positive.iter().zip(plain.integrate(&input).unwrap()) {
+            assert!((a - b).abs() < 1e-8 * 0.16, "{a} {b}");
+        }
+    }
+    let response = |fraction| {
+        let pulse = Resolution::IkedaCarpenter(Arc::new(make(fraction, 0.1, 0., 0.)));
+        let q = pulse
+            .detector_quadrature_with_limit(&edges[..5], &[], &[], 0, 4, 1e-6)
+            .unwrap();
+        let source: Vec<_> = q
+            .grid
+            .nodes()
+            .iter()
+            .map(|t| 0.9 - 0.2 * (-((t - 126.) / 0.8).powi(2)).exp())
+            .collect();
+        let mass = q.integrate(&vec![1.; source.len()]).unwrap();
+        q.integrate(&source)
+            .unwrap()
+            .into_iter()
+            .zip(mass)
+            .map(|(y, m)| y / m)
+            .collect::<Vec<_>>()
+    };
+    for r in [0., 7e-11, 0.13] {
+        let cost: f64 = response(r)
+            .iter()
+            .zip(response(r + 1e-12))
+            .map(|(a, b)| ((a - b) / 0.003).powi(2))
+            .sum();
+        eprintln!("R={r:.3e}, delta chi-square={cost:.6e}");
+        assert!(cost < 1e-12);
+    }
+    let prompt = Resolution::IkedaCarpenter(Arc::new(make(0., 0.1, 0., 0.)));
+    let message = prompt
+        .detector_window(&[0.5, 0.66], 1e-6)
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("slowing-down rate") && !message.contains("storage lifetime"));
+    let truth = Resolution::IkedaCarpenter(Arc::new(make(0.13, 0.1, 0., 0.)));
+    let refusal = truth
+        .detector_window(&[110., 110.16], 1e-6)
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("118.0246") && refusal.contains("pre_origin_limit"));
 }
 
 #[test]

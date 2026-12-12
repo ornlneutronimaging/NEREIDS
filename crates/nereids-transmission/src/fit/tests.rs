@@ -57,12 +57,11 @@ fn spectrum<'a>(times: &'a [f64], y: &'a [f64], s: &'a [f64]) -> TransmissionDat
 
 #[test]
 fn density_variance_and_weighted_normalization() {
+    geometry::refinement_budget();
     observations::unidentified_exponent_keeps_initial_value();
     let m = flat(2.5);
-    let mut cfg = TransmissionConfig {
-        groups: &[vec![(&m, 1.)]],
-        layout: layout(),
-    };
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
     let t = [400., 410., 420., 430.];
     let attenuation = (-2.5_f64 * 0.4).exp();
     let s = [0.02, 0.04, 0.01, 0.];
@@ -104,10 +103,8 @@ fn mapped_spectra_and_cancellation() {
     observations::infinite_sigma_per_pixel();
     observations::region_mean_normalization();
     let m = flat(1.);
-    let cfg = TransmissionConfig {
-        groups: &[vec![(&m, 1.)]],
-        layout: layout(),
-    };
+    let groups = [vec![(&m, 1.)]];
+    let cfg = TransmissionConfig::new(&groups, layout());
     let t = [400., 410., 420.];
     let y = [0.8, 0.8, 0.8, 0.7, 0.7, 0.7, 0.5, 0.5, 0.5, 1.2, 1.2, 1.2];
     let mut s = [0.03; 12];
@@ -165,16 +162,36 @@ fn mapped_spectra_and_cancellation() {
     .unwrap();
     assert!(!partial.complete);
     assert_eq!(partial.pixels.len(), 2);
+    let starts = std::cell::Cell::new(0);
+    let control = FitControl {
+        max_iterations: 500,
+        progress: &|i, _, _| {
+            if i == 0 {
+                starts.set(starts.get() + 1);
+            }
+            starts.get() == 2
+        },
+    };
+    let partial = map_transmission_with_control(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+        None,
+        &control,
+    )
+    .unwrap();
+    assert!(!partial.complete);
+    assert!(partial.pixels.last().is_some_and(Result::is_err));
 }
 
 #[test]
 fn configuration_and_observation_errors() {
     observations::excluded_times_and_bin_edges();
     let m = flat(1.);
-    let mut cfg = TransmissionConfig {
-        groups: &[vec![(&m, 1.)]],
-        layout: layout(),
-    };
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
     let mut data = spectrum(&[400., 410.], &[1., 0.9], &[0.1, 0.1]);
     let reference = Reference {
         densities: &[1.],
@@ -271,10 +288,8 @@ fn gaussian_calibration() {
             signal(e, 2. * e * width / (t - scale.t0_us)) + 1e-4 * (1.2 * i as f64).sin()
         })
         .collect();
-    let mut cfg = TransmissionConfig {
-        groups: &[vec![(&m, 1.)]],
-        layout: layout(),
-    };
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
     cfg.layout.time_zero_us = Free {
         start: 0.5,
         lower: -10.,
@@ -327,6 +342,30 @@ fn gaussian_calibration() {
         assert_eq!(row.len(), 3);
         assert!(row[i].unwrap() > 0.);
     }
+    cfg.layout.densities[0] = Fixed(1.);
+    cfg.layout.time_zero_us = Fixed(scale.t0_us);
+    cfg.layout.path_m = Fixed(scale.flight_path_m);
+    cfg.layout.instrument = Instrument::Gaussian([
+        Free {
+            start: 0.,
+            lower: 0.,
+            upper: 3.,
+        },
+        Fixed(0.),
+        Fixed(0.),
+    ]);
+    let sharp = predict_transmission(&t, &cfg).unwrap();
+    let fit = fit_transmission(&spectrum(&t, &sharp, &vec![1e-4; t.len()]), &cfg).unwrap();
+    let timing = fit
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::Resolution(0))
+        .unwrap();
+    assert_eq!(
+        (timing.name.as_str(), timing.bound, timing.standard_error),
+        ("timing width", ActiveBound::Lower, None)
+    );
+    assert!(!fit.undetermined.contains(&timing.role));
 }
 
 #[test]
@@ -434,6 +473,7 @@ fn thermometry() -> Layout {
 fn excluded_resonance_is_unidentifiable() {
     let m = resonance();
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: thermometry(),
     };
@@ -451,6 +491,7 @@ fn excluded_resonance_is_unidentifiable() {
 fn sample_thermometry(draws: usize, mut check: impl FnMut(TransmissionFit, [f64; 2])) {
     let m = resonance();
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: thermometry(),
     };
@@ -516,10 +557,8 @@ fn density_temperature_coverage() {
 fn errors_identify_physical_inputs() {
     observations::difference_failure_keeps_its_role();
     let m = flat(1.);
-    let mut cfg = TransmissionConfig {
-        groups: &[vec![(&m, 1.)]],
-        layout: layout(),
-    };
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
     cfg.layout.densities[0] = Fixed(1.);
     cfg.layout.path_m = Free {
         start: 25.,
@@ -544,36 +583,7 @@ fn errors_identify_physical_inputs() {
         ),
         Err(TransmissionError::InvalidReference)
     ));
-    let p = Prepared::new(&t, &cfg).unwrap();
-    assert!(matches!(
-        p.error(LmError::NonFiniteJacobian {
-            point: 2,
-            parameter: 1
-        }),
-        TransmissionError::NonFiniteJacobian {
-            point: 2,
-            role: Role::FlightPath
-        }
-    ));
-    let failure = LmError::IterationLimit(LmState {
-        parameters: vec![0.3, 26.],
-        chi_square: 12.,
-        iterations: 500,
-        active_bounds: vec![ActiveBound::Free, ActiveBound::Upper],
-    });
-    let TransmissionError::IterationLimit(last) = p.error(failure) else {
-        panic!()
-    };
-    assert_eq!(last.parameters[0].bound, ActiveBound::Fixed);
-    let path = last
-        .parameters
-        .iter()
-        .find(|p| p.role == Role::FlightPath)
-        .unwrap();
-    assert_eq!(
-        (path.value, path.bound, path.standard_error),
-        (26., ActiveBound::Upper, None)
-    );
+    observations::solver_error_roles(&cfg, &t);
     let w = TraceWindow {
         matrix: &[(&m, 1.)],
         energies: &[10.],
@@ -640,14 +650,14 @@ fn prompt_moderator_reference() {
         lower: 24.,
         upper: 26.,
     };
-    l.instrument = Instrument::Moderator {
-        grid: SynthesisGrid {
+    l.instrument = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
+        SynthesisGrid {
             e_min_ev: scale.energy_ev(160.),
             e_max_ev: scale.energy_ev(65.),
             n_energies: 2,
             n_tau: 32,
         },
-        shape: [
+        [
             Fixed(0.),
             Fixed(1.5),
             Fixed(0.35),
@@ -659,19 +669,30 @@ fn prompt_moderator_reference() {
             Fixed(0.),
             Fixed(0.),
         ],
+    ));
+    let reference = Reference {
+        densities: &[1.],
+        temperature_k: 0.,
     };
-    let (cal, _) = calibrate_transmission(
-        &spectrum(&t, &y, &vec![0.002; t.len()]),
-        &Reference {
-            densities: &[1.],
-            temperature_k: 0.,
-        },
-        &TransmissionConfig {
-            groups: &[vec![(&foil, 1.)]],
-            layout: l,
-        },
-    )
-    .unwrap();
+    let sigma = vec![0.002; t.len()];
+    let observed = spectrum(&t, &y, &sigma);
+    let mut config = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
+        groups: &[vec![(&foil, 1.)]],
+        layout: l,
+    };
+    let Instrument::Moderator(m) = &config.layout.instrument else {
+        unreachable!()
+    };
+    let mut fixed = m.clone();
+    fixed.shape[3] = Fixed(0.);
+    let free = config.layout.instrument.clone();
+    config.layout.instrument = Instrument::Moderator(fixed.clone());
+    let (_, stats) = calibrate_transmission(&observed, &reference, &config).unwrap();
+    assert!(stats.iterations > 0);
+    assert_eq!(fixed.synthesis_count(), 1);
+    config.layout.instrument = free;
+    let (cal, _) = calibrate_transmission(&observed, &reference, &config).unwrap();
     let i = cal
         .covariance_roles
         .iter()
@@ -733,6 +754,7 @@ fn independent_geometry_calibration() {
                 temperature_k: 0.,
             },
             &TransmissionConfig {
+                pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
                 groups: &[vec![(&m, 1.)]],
                 layout,
             },
@@ -751,6 +773,7 @@ fn exact_two_group_densities() {
     let mut l = layout();
     l.densities = vec![Parameter::density(0.00008), Parameter::density(0.00006)];
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&uniform, 1.)], vec![(&ramp, 1.)]],
         layout: l,
     };

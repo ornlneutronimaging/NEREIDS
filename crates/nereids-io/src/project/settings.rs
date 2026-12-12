@@ -98,11 +98,30 @@ pub struct CountsSettings {
     pub spectrum: SpectrumSettings,
     pub background_scales: [FitParameter; 2],
     pub background: [Option<Vec<f64>>; 2],
-    pub beam_shape: Option<Vec<f64>>,
+    #[serde(default, deserialize_with = "read_beam_shape")]
+    pub beam_shape: Option<nereids_core::types::BeamShape>,
     pub shared_beam_shape: bool,
     pub interior_knots: usize,
     pub nodes_per_bin: usize,
     pub max_iterations: usize,
+}
+
+fn read_beam_shape<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<nereids_core::types::BeamShape>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Spline(nereids_core::types::BeamShape),
+        Coefficients(Vec<f64>),
+    }
+    Ok(Option::<Stored>::deserialize(d)?.map(|s| match s {
+        Stored::Spline(shape) => shape,
+        Stored::Coefficients(coefficients) => nereids_core::types::BeamShape {
+            knots_us: vec![],
+            coefficients,
+        },
+    }))
 }
 
 impl Default for CountsSettings {
@@ -204,6 +223,19 @@ fn validate_edges(edges: &[f64]) -> Result<(), IoError> {
 pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoError> {
     snap.transmission = read(file, "config/transmission")?;
     snap.counts = read(file, "config/counts")?;
+    if snap
+        .counts
+        .beam_shape
+        .as_ref()
+        .is_some_and(|shape| shape.knots_us.is_empty())
+    {
+        snap.counts.beam_shape = None;
+        let notice = snap.load_notice.get_or_insert_with(String::new);
+        if !notice.is_empty() {
+            notice.push(' ');
+        }
+        notice.push_str("The saved beam has no flight-time knots. Run the counts fit to estimate a new beam shape.");
+    }
     if file.link_exists("calibration") {
         let cal: SavedCalibration = read(file, "calibration")?;
         snap.calibration = Some(cal);

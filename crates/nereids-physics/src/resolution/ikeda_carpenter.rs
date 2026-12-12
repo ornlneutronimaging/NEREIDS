@@ -1,3 +1,4 @@
+use super::folded_pulse::FoldedPulse;
 use super::{Kernel, ResolutionError, TabulatedResolution};
 
 const LAMBDA_ANGSTROM_FACTOR: f64 = 0.285_993;
@@ -67,15 +68,12 @@ pub(super) fn ic_pulse(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
 }
 
 pub(super) struct Pulse {
-    alpha: f64,
-    beta: f64,
-    r: f64,
+    pub(super) alpha: f64,
+    pub(super) beta: f64,
+    pub(super) r: f64,
 }
 
 impl Pulse {
-    fn mean(&self) -> f64 {
-        3.0 / self.alpha + self.r / self.beta
-    }
     pub(super) fn horizon(&self) -> f64 {
         FAST_REACH_E_FOLDS / self.alpha
             + if self.r > 0.0 {
@@ -103,7 +101,33 @@ impl Pulse {
         high
     }
 
-    fn survival(&self, t: f64) -> f64 {
+    pub(super) fn mean_survival(
+        &self,
+        start: f64,
+        width: f64,
+        rule: &super::FlightTimeGrid,
+        horizon: f64,
+        survival: impl Fn(f64) -> f64,
+    ) -> f64 {
+        let mut offset = 0.;
+        let end = width.min((horizon - start).max(0.));
+        let mut panel = 1. / self.alpha;
+        let mut total = 0.;
+        while offset < end {
+            let h = panel.min(end - offset);
+            total += h * rule
+                .nodes()
+                .iter()
+                .zip(rule.weights())
+                .map(|(&x, &w)| w * survival(h.mul_add(x, start + offset)))
+                .sum::<f64>();
+            offset += h;
+            panel *= 2.;
+        }
+        total / width
+    }
+
+    pub(super) fn survival(&self, t: f64) -> f64 {
         if t <= 0.0 {
             return 1.0;
         }
@@ -221,13 +245,15 @@ impl SynthesisGrid {
 pub struct IkedaCarpenter {
     params: IkedaCarpenterParams,
     grid: SynthesisGrid,
-    pub(super) tabulated: TabulatedResolution,
+    pub(super) flight_path_m: f64,
+    refs: std::sync::Arc<[f64]>,
+    delay_bounds: std::sync::Arc<[(f64, f64)]>,
 }
 
 impl IkedaCarpenter {
     /// Construct a moderator with positive finite rates and a storage fraction in [0, 1].
     ///
-    /// Endpoint rates apply outside the reference energies. With burst or channel broadening, sampled pulse shapes interpolate between references at the physical mean and variance.
+    /// Endpoint rates apply outside the reference energies. Burst and channel widths are symmetric folds of the emission delay.
     pub fn new(
         params: IkedaCarpenterParams,
         flight_path_m: f64,
@@ -297,27 +323,30 @@ impl IkedaCarpenter {
             }
         }
 
-        let kernels: Vec<(Vec<f64>, Vec<f64>)> = ref_energies
-            .iter()
-            .map(|&e| synth_kernel(&params, grid.n_tau, e))
-            .collect::<Result<_, _>>()?;
-
-        let tabulated = TabulatedResolution::from_kernels(ref_energies, kernels, flight_path_m)?;
-
-        Ok(Self {
+        let mut result = Self {
             params,
             grid: grid.clone(),
-            tabulated,
-        })
+            flight_path_m,
+            refs: ref_energies.into(),
+            delay_bounds: Default::default(),
+        };
+        result.delay_bounds = (0..=result.ref_energies().len())
+            .map(|i| result.delay_range(i))
+            .collect();
+        Ok(result)
     }
 
     pub fn synthesis_grid(&self) -> &SynthesisGrid {
         &self.grid
     }
 
-    #[must_use]
-    pub fn tabulated(&self) -> &TabulatedResolution {
-        &self.tabulated
+    pub fn tabulated(&self) -> Result<TabulatedResolution, ResolutionError> {
+        let kernels = self
+            .refs
+            .iter()
+            .map(|&e| self.kernel_at(e))
+            .collect::<Result<_, _>>()?;
+        TabulatedResolution::from_kernels(self.refs.to_vec(), kernels, self.flight_path_m)
     }
 
     #[must_use]
@@ -327,30 +356,35 @@ impl IkedaCarpenter {
 
     #[must_use]
     pub fn flight_path_m(&self) -> f64 {
-        self.tabulated.flight_path_m()
+        self.flight_path_m
     }
 
     #[must_use]
     pub fn ref_energies(&self) -> &[f64] {
-        self.tabulated.ref_energies()
+        &self.refs
     }
 
-    fn energy(&self, energy: f64) -> f64 {
+    pub(super) fn analytic(&self) -> bool {
+        margin_of(&self.params) == 0.
+    }
+
+    pub(super) fn energy(&self, energy: f64) -> f64 {
         let refs = self.ref_energies();
         energy.clamp(refs[0], refs[refs.len() - 1])
     }
 
     pub(super) fn kernel(&self, energy: f64) -> Kernel<'_> {
         let energy = self.energy(energy);
-        if self.params.channel_fwhm_us.unwrap_or(0.0) == 0.0
-            && self.params.burst_sigma_us.unwrap_or(0.0) == 0.0
-        {
-            return Kernel::Pulse(self.pulse(energy));
-        }
         let pulse = self.pulse(energy);
-        let mut table = self.tabulated.kernel(energy);
-        table.set_moments(pulse.mean(), self.sigma(&pulse));
-        Kernel::Tabulated(table)
+        if self.analytic() {
+            Kernel::Pulse(pulse)
+        } else {
+            Kernel::Folded(FoldedPulse {
+                pulse,
+                sigma: self.params.burst_sigma_us.unwrap_or(0.),
+                channel: self.params.channel_fwhm_us.unwrap_or(0.),
+            })
+        }
     }
 
     fn pulse(&self, e: f64) -> Pulse {
@@ -359,13 +393,6 @@ impl IkedaCarpenter {
             beta: self.params.beta,
             r: self.params.r.eval(e),
         }
-    }
-
-    fn sigma(&self, p: &Pulse) -> f64 {
-        let moderator = (3.0_f64.sqrt() / p.alpha).hypot((p.r * (2.0 - p.r)).sqrt() / p.beta);
-        moderator
-            .hypot(self.params.burst_sigma_us.unwrap_or(0.0))
-            .hypot(self.params.channel_fwhm_us.unwrap_or(0.0) / 6.0_f64.sqrt())
     }
 
     pub(super) fn decreasing_after(&self) -> f64 {
@@ -377,12 +404,46 @@ impl IkedaCarpenter {
             beta: a.beta,
             r: a.r.max(b.r),
         };
-        if margin_of(&self.params) == 0. {
-            3. / slow.alpha.min(slow.beta)
-        } else {
-            self.tabulated
-                .decreasing_after(Some((slow.mean(), self.sigma(&slow))))
+        let analytic = 3.
+            / if slow.r == 0. {
+                slow.alpha
+            } else {
+                slow.alpha.min(slow.beta)
+            };
+        analytic + margin_of(&self.params)
+    }
+
+    fn delay_range(&self, j: usize) -> (f64, f64) {
+        let refs = self.ref_energies();
+        let a = j.saturating_sub(1);
+        let b = j.min(refs.len() - 1);
+        let p = self.pulse(refs[a]);
+        let q = self.pulse(refs[b]);
+        let slow = Pulse {
+            alpha: p.alpha.min(q.alpha),
+            beta: p.beta,
+            r: p.r.max(q.r),
+        };
+        let margin = margin_of(&self.params);
+        let quantile = slow.tail_quantile(f64::EPSILON);
+        if margin == 0. {
+            return (0., quantile);
         }
+        let folded = FoldedPulse {
+            pulse: slow,
+            sigma: self.params.burst_sigma_us.unwrap_or(0.),
+            channel: self.params.channel_fwhm_us.unwrap_or(0.),
+        };
+        let (mut lo, mut hi) = ((quantile - margin).max(0.), quantile + margin);
+        for _ in 0..45 {
+            let mid = lo.midpoint(hi);
+            if folded.survival(mid) > f64::EPSILON {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        (-margin, hi)
     }
 
     pub(super) fn flight_bounds(&self, early: f64, late: f64) -> (f64, f64) {
@@ -392,29 +453,7 @@ impl IkedaCarpenter {
         for j in 0..=refs.len() {
             let a = j.saturating_sub(1);
             let b = j.min(refs.len() - 1);
-            let p = self.pulse(refs[a]);
-            let q = self.pulse(refs[b]);
-            let slow = Pulse {
-                alpha: p.alpha.min(q.alpha),
-                beta: p.beta,
-                r: p.r.max(q.r),
-            };
-            let fast = Pulse {
-                alpha: p.alpha.max(q.alpha),
-                beta: p.beta,
-                r: p.r.min(q.r),
-            };
-            let (lo, hi) = if margin_of(&self.params) == 0.0 {
-                (0.0, slow.tail_quantile(f64::EPSILON))
-            } else {
-                let x = self.tabulated.standardized_support(a);
-                let y = self.tabulated.standardized_support(b);
-                let wide = self.sigma(&slow);
-                (
-                    fast.mean() + wide * x.0.min(y.0),
-                    slow.mean() + wide * x.1.max(y.1),
-                )
-            };
+            let (lo, hi) = self.delay_bounds[j];
             let first = if j == refs.len() {
                 0.0
             } else {
@@ -441,49 +480,6 @@ impl IkedaCarpenter {
     }
 }
 
-fn tau_geometry(
-    params: &IkedaCarpenterParams,
-    n_tau: usize,
-    alpha: f64,
-    beta: f64,
-    r: f64,
-) -> Result<(f64, f64, f64), String> {
-    // Keep synthesis truncation below 2% of the working-grid tail probability.
-    let tau_max = Pulse { alpha, beta, r }.tail_quantile(f64::EPSILON / 64.0);
-
-    let core_span = 18.0 / alpha;
-    let mut dtau_req = core_span / (n_tau as f64 - 1.0);
-    let mut floor = core_span / (MIN_N_TAU as f64 - 1.0);
-    let mut fold_desc = String::new();
-    if let Some(fwhm) = params.channel_fwhm_us
-        && fwhm > 0.0
-    {
-        let tri_floor = fwhm / TRI_MIN_SAMPLES_PER_SIDE;
-        dtau_req = dtau_req.min(tri_floor);
-        floor = floor.min(tri_floor);
-        fold_desc.push_str(&format!(", channel triangle FWHM = {fwhm} µs"));
-    }
-    if let Some(sigma) = params.burst_sigma_us
-        && sigma > 0.0
-    {
-        dtau_req = dtau_req.min(sigma);
-        floor = floor.min(sigma);
-        fold_desc.push_str(&format!(", burst σ = {sigma} µs"));
-    }
-
-    let capped_step = tau_max / (MAX_TAU_SAMPLES as f64 - 1.0);
-    if capped_step > floor {
-        return Err(format!(
-            "the {MAX_TAU_SAMPLES}-sample τ-grid cap cannot resolve the requested physics: \
-             the pulse spans τ_max = {tau_max:.3} µs (α = {alpha:.4} µs⁻¹, β = {beta:.4} µs⁻¹, \
-             R = {r:.3}{fold_desc}), forcing a τ-step of {capped_step:.4} µs — above the \
-             finest-feature resolution floor of {floor:.4} µs. Increase β (shorter storage \
-             tail), set R = 0 (drop the storage term), or widen/disable the burst/channel fold"
-        ));
-    }
-    Ok((dtau_req.max(capped_step), tau_max, margin_of(params)))
-}
-
 fn margin_of(params: &IkedaCarpenterParams) -> f64 {
     params
         .burst_sigma_us
@@ -508,32 +504,61 @@ fn synth_kernel(
         ));
     }
 
-    let (dtau, tau_max, margin) = tau_geometry(params, n_tau, alpha, beta, r).map_err(|msg| {
-        ResolutionError::InvalidFormat(format!(
-            "Ikeda–Carpenter kernel at E = {energy_ev} eV: {msg}"
-        ))
-    })?;
-
+    let tau_max = Pulse { alpha, beta, r }.tail_quantile(f64::EPSILON / 64.);
+    let capped_step = tau_max / (MAX_TAU_SAMPLES - 1) as f64;
+    let core_step = 18. / alpha / (n_tau - 1) as f64;
+    let burst = params.burst_sigma_us.unwrap_or(0.);
+    let channel = params.channel_fwhm_us.unwrap_or(0.);
+    let sigma = burst;
+    let fwhm = channel;
+    let mut dtau = core_step;
+    if sigma > 0. {
+        dtau = dtau.min(sigma);
+    }
+    if fwhm > 0. {
+        dtau = dtau.min(fwhm / TRI_MIN_SAMPLES_PER_SIDE);
+    }
+    let dtau = dtau.max(capped_step);
+    let margin = GAUSS_REACH_SIGMAS * sigma + fwhm;
+    if capped_step > 18. / alpha / (MIN_N_TAU - 1) as f64 && r > 0. {
+        if sigma == 0. && fwhm == 0. && tau_max.is_finite() {
+            let core = FAST_REACH_E_FOLDS / alpha;
+            let count = n_tau.min(MAX_TAU_SAMPLES / 2);
+            let mut times: Vec<_> = (0..count)
+                .map(|j| core * (j as f64 / (count - 1) as f64))
+                .collect();
+            let log_span = tau_max.ln() - core.ln();
+            let tail = (MAX_TAU_SAMPLES - count)
+                .min(((log_span * count as f64).ceil() as usize).max(count));
+            times.extend(
+                (1..=tail).map(|j| (core.ln() + log_span * (j as f64 / tail as f64)).exp()),
+            );
+            let weights = times.iter().map(|&t| ic_pulse(alpha, beta, r, t)).collect();
+            return Ok((times, weights));
+        }
+        let minimum =
+            48. * alpha / (18. * (MAX_TAU_SAMPLES - 1) as f64 / (MIN_N_TAU - 1) as f64 - 64.);
+        return Err(ResolutionError::InvalidFormat(format!(
+            "At {energy_ev:.5} eV the storage lifetime is too long to sample the prompt peak. Increase the storage rate to at least {minimum:.6e} per µs or set the storage fraction to zero."
+        )));
+    }
     let j_lo: isize = -((margin / dtau).ceil() as isize);
     let j_hi: isize = ((tau_max + margin) / dtau).ceil() as isize;
 
     if !dtau.is_finite() || dtau <= 0.0 || j_hi.saturating_sub(j_lo) > MAX_TAU_SAMPLES as isize * 2
     {
-        return Err(ResolutionError::InvalidFormat(
-            "emission grid outside numerical range".into(),
-        ));
+        return Err(ResolutionError::InvalidFormat(format!(
+            "At {energy_ev:.5} eV the folds exceed the supported time span. Reduce eight times the burst sigma plus the channel FWHM to less than {:.6e} µs.",
+            (MAX_TAU_SAMPLES as f64 * dtau - tau_max / 2.).max(0.)
+        )));
     }
     let taus: Vec<f64> = (j_lo..=j_hi).map(|j| j as f64 * dtau).collect();
     let mut weights: Vec<f64> = taus.iter().map(|&t| ic_pulse(alpha, beta, r, t)).collect();
 
-    if let Some(sigma) = params.burst_sigma_us
-        && sigma > 0.0
-    {
+    if sigma > dtau / 8. {
         weights = convolve_same(&weights, &gaussian_kernel(dtau, sigma));
     }
-    if let Some(fwhm) = params.channel_fwhm_us
-        && fwhm > 0.0
-    {
+    if fwhm > dtau {
         weights = convolve_same(&weights, &triangle_kernel(dtau, fwhm));
     }
 

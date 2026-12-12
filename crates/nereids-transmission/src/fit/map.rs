@@ -30,7 +30,7 @@ pub struct TransmissionMap {
     pub held_nuisance: Vec<(Role, ActiveBound, bool)>,
 }
 
-/// Fit each pixel, excluding bins with infinite uncertainty throughout the cube from the model domain.
+/// Fit each pixel, omitting its infinite-uncertainty detector bins from the integration domain.
 pub fn map_transmission(
     cube: &TransmissionCube<'_>,
     config: &TransmissionConfig<'_>,
@@ -49,12 +49,22 @@ pub struct RegionNuisance<'a> {
     pub temperature: bool,
 }
 
-/// Fit each pixel with regional nuisance estimates, excluding globally infinite-uncertainty bins from the model domain.
+/// Fit each pixel with regional nuisance estimates and its own detector-bin exclusions.
 pub fn map_transmission_with_region(
     cube: &TransmissionCube<'_>,
     config: &TransmissionConfig<'_>,
     progress: &Progress<'_>,
     region: Option<&RegionNuisance<'_>>,
+) -> Result<TransmissionMap, TransmissionError> {
+    map_transmission_with_control(cube, config, progress, region, &FitControl::new(500))
+}
+
+pub fn map_transmission_with_control(
+    cube: &TransmissionCube<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<&RegionNuisance<'_>>,
+    control: &FitControl,
 ) -> Result<TransmissionMap, TransmissionError> {
     let count = cube
         .rows
@@ -128,7 +138,7 @@ pub fn map_transmission_with_region(
                 *s = f64::INFINITY;
             }
         }
-        let fit = fit_transmission(
+        let fit = match fit_transmission_with_control(
             &TransmissionData {
                 transmission: &mean,
                 sigma: &sigma,
@@ -136,7 +146,20 @@ pub fn map_transmission_with_region(
                 ..pixel(0)
             },
             config,
-        )?;
+            control,
+        ) {
+            Err(TransmissionError::IterationLimit(s)) if s.cancelled => {
+                return Ok(TransmissionMap {
+                    rows: cube.rows,
+                    columns: cube.columns,
+                    pixels: vec![],
+                    complete: false,
+                    region_fit: None,
+                    held_nuisance,
+                });
+            }
+            other => other?,
+        };
         for p in &fit.parameters {
             let value = Parameter::Fixed(p.value);
             match p.role {
@@ -154,32 +177,49 @@ pub fn map_transmission_with_region(
         region_fit = Some(fit);
     }
     let config = &TransmissionConfig {
+        pre_origin_limit: config.pre_origin_limit,
         groups: config.groups,
         layout,
     };
     let mut global = vec![true; n];
-    for spectrum in cube.sigma.chunks(n) {
-        for (excluded, &sigma) in global.iter_mut().zip(spectrum) {
-            *excluded &= sigma == f64::INFINITY;
+    for i in 0..count {
+        let data = pixel(i);
+        for (j, unused) in global.iter_mut().enumerate() {
+            *unused &= data.sigma[j] == f64::INFINITY || data.excluded.is_some_and(|m| m[j]);
         }
     }
-    let mut models = std::collections::HashMap::new();
+    let mut shared = Vec::new();
+    let mut previous = Vec::new();
+    let mut exceptional = Vec::new();
     let mut pixels = Vec::new();
     for i in 0..count {
         if (progress.cancel)(i, count) {
             break;
         }
         let data = pixel(i);
-        let (domain, levels) = models.entry(data.excluded).or_insert_with(|| {
-            let mut domain = global.clone();
-            if let Some(mask) = data.excluded {
-                for (excluded, user) in domain.iter_mut().zip(mask) {
-                    *excluded |= user;
-                }
-            }
-            (domain, Vec::new())
-        });
-        pixels.push(fit_cached(&data, config, levels, Some(domain)));
+        let domain: Vec<_> = global
+            .iter()
+            .enumerate()
+            .map(|(j, &unused)| {
+                unused
+                    || data.excluded.is_some_and(|m| m[j])
+                    || (data.bin_edges_us.is_some() && data.sigma[j] == f64::INFINITY)
+            })
+            .collect();
+        if domain != previous {
+            exceptional.clear();
+        }
+        let levels = if domain == global {
+            &mut shared
+        } else {
+            &mut exceptional
+        };
+        let result = fit_cached(&data, config, levels, Some(&domain), control);
+        previous = domain;
+        if matches!(&result, Err(TransmissionError::IterationLimit(s)) if s.cancelled) {
+            break;
+        }
+        pixels.push(result);
     }
     Ok(TransmissionMap {
         rows: cube.rows,

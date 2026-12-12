@@ -2,12 +2,25 @@ use super::{FlightTimeGrid, Kernel, Resolution, ResolutionError, grid::refine_in
 use nereids_core::units::EnergyScale;
 
 const SOURCE_ORDER: usize = 6;
+pub(super) const MAX_RESPONSE_BYTES: usize = 256 * 1024 * 1024;
+
+struct Omission {
+    mask: Vec<f64>,
+    first_bins: Vec<Option<usize>>,
+    source_span: std::ops::Range<usize>,
+}
 
 pub struct DetectorQuadrature {
     pub grid: FlightTimeGrid,
+    /// Initial omitted fraction or pre-origin bound for a translated counts layout.
+    pub max_pre_origin_fraction: f64,
+    pre_origin_limit: f64,
+    pulse: Option<super::pulse_response::PulseResponse>,
+    omitted: Option<std::sync::Arc<Omission>>,
+    bins: usize,
     source: Option<FlightTimeGrid>,
     interpolation: Vec<(usize, [f64; SOURCE_ORDER])>,
-    /// Detector-bin weights for each node of the incident spectrum.
+    /// Explicit bin weights for each incident node, empty for a compressed moderator response.
     pub response: Vec<Vec<(usize, f64)>>,
 }
 
@@ -52,23 +65,172 @@ impl Resolution {
         level: usize,
         order: usize,
     ) -> Result<DetectorQuadrature, ResolutionError> {
+        self.quadrature(
+            edges,
+            source_knots_us,
+            features,
+            level,
+            order,
+            super::DEFAULT_PRE_ORIGIN_LIMIT,
+            false,
+            &[],
+            None,
+        )
+    }
+
+    /// Prepare detector integration with a configurable flat-flux pre-origin limit.
+    ///
+    /// Use `integrate` to apply either explicit bin weights or a compressed moderator response.
+    pub fn detector_quadrature_with_limit(
+        &self,
+        edges: &[f64],
+        source_knots_us: &[f64],
+        features: &[(f64, f64)],
+        level: usize,
+        order: usize,
+        pre_origin_limit: f64,
+    ) -> Result<DetectorQuadrature, ResolutionError> {
+        self.quadrature(
+            edges,
+            source_knots_us,
+            features,
+            level,
+            order,
+            pre_origin_limit,
+            true,
+            &[],
+            None,
+        )
+    }
+
+    /// Prepare a single flight-time layout covering the feasible pulse shapes in a difference stencil.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stencil_quadrature(
+        &self,
+        edges: &[f64],
+        knots: &[f64],
+        features: &[(f64, f64)],
+        level: usize,
+        order: usize,
+        limit: f64,
+        probes: &[Resolution],
+    ) -> Result<DetectorQuadrature, ResolutionError> {
+        self.quadrature(
+            edges, knots, features, level, order, limit, true, probes, None,
+        )
+    }
+
+    /// Select the counts integration layout for a solve at the given starting response.
+    pub fn stencil_response(
+        &self,
+        edges: &[f64],
+        knots: &[f64],
+        features: &[(f64, f64)],
+        level: usize,
+        order: usize,
+        limit: f64,
+    ) -> Result<DetectorQuadrature, ResolutionError> {
+        if !matches!(self, Self::IkedaCarpenter(_)) {
+            return self
+                .detector_quadrature_with_limit(edges, knots, features, level, order, limit);
+        }
+        let mut fractions = Vec::new();
+        let window = self.window(edges, limit, Some(&mut fractions))?;
+        let mut q = self.quadrature(
+            edges,
+            knots,
+            features,
+            level,
+            order,
+            limit,
+            true,
+            &[],
+            Some(window),
+        )?;
+        q.select_nodes(self, edges, &fractions)?;
+        Ok(q)
+    }
+
+    fn stencil_window(
+        &self,
+        edges: &[f64],
+        limit: f64,
+        probes: &[Resolution],
+    ) -> Result<super::DetectorWindow, ResolutionError> {
+        let mut window = self.detector_window(edges, limit)?;
+        for probe in probes {
+            match probe.detector_window(edges, limit) {
+                Ok(next) => {
+                    window.bounds.0 = window.bounds.0.min(next.bounds.0);
+                    window.bounds.1 = window.bounds.1.max(next.bounds.1);
+                }
+                Err(ResolutionError::PreOrigin { .. }) => (),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(window)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn quadrature(
+        &self,
+        edges: &[f64],
+        source_knots_us: &[f64],
+        features: &[(f64, f64)],
+        level: usize,
+        order: usize,
+        pre_origin_limit: f64,
+        compact: bool,
+        probes: &[Resolution],
+        counts: Option<super::DetectorWindow>,
+    ) -> Result<DetectorQuadrature, ResolutionError> {
         if edges.len() < 2 || source_knots_us.iter().any(|t| !t.is_finite()) {
             return Err(ResolutionError::InvalidTime);
         }
         let last = edges[edges.len() - 1];
-        let (low, high) = self.detector_axis_bounds(edges)?;
+        let window = match counts {
+            Some(window) => window,
+            None => self.stencil_window(edges, pre_origin_limit, probes)?,
+        };
+        let fraction = window.max_pre_origin_fraction;
+        let (low, high) = window.bounds;
         if low <= 0. || !high.is_finite() {
             return Err(ResolutionError::GridRange);
         }
         let base = FlightTimeGrid::new(edges, 1, edges[0] - low, high - last)?;
-        let times = split_times(base.cell_boundaries().to_vec(), source_knots_us);
+        let mut times = split_times(base.cell_boundaries().to_vec(), source_knots_us);
         let scale = EnergyScale::nominal(self.flight_path_m());
+        if let Self::IkedaCarpenter(ic) = self {
+            let mut knots = Vec::new();
+            for (i, &edge) in edges.iter().enumerate() {
+                let width = if i == 0 {
+                    edges[1] - edge
+                } else {
+                    edge - edges[i - 1]
+                };
+                let alpha = ic.params().alpha.eval(ic.energy(scale.energy_ev(edge)));
+                if alpha * width > 8. {
+                    knots.extend((1..=32).map(|j| edge - f64::from(j) / alpha));
+                }
+            }
+            if !knots.is_empty() {
+                times = split_times(times, &knots);
+            }
+        }
         if features.is_empty() {
             let boundaries = refine_times(&times, scale, features, level, order)?;
             let grid = FlightTimeGrid::on_boundaries(boundaries, order)?;
-            return Ok(DetectorQuadrature::on_grid(self, edges, grid, None));
+            return DetectorQuadrature::on_grid(
+                self,
+                edges,
+                grid,
+                None,
+                fraction,
+                pre_origin_limit,
+                compact,
+            );
         }
-        let panels = split_times(
+        let mut panels = split_times(
             (0..=16)
                 .map(|i| {
                     if i == 16 {
@@ -80,6 +242,9 @@ impl Resolution {
                 .collect(),
             source_knots_us,
         );
+        if counts.is_some() {
+            panels = split_times(panels, &[edges[0]]);
+        }
         let boundaries = refine_times(&panels, scale, features, 0, 4)?;
         let fixed = split_times(times, &boundaries);
         let source_cells = if level == 0 {
@@ -137,16 +302,19 @@ impl Resolution {
         }
         let detector_cells = refine_times(&split_times(fixed, &knots), scale, &[], level, order)?;
         let integration = FlightTimeGrid::on_boundaries(detector_cells, order.max(4))?;
-        Ok(DetectorQuadrature::on_grid(
+        DetectorQuadrature::on_grid(
             self,
             edges,
             integration,
             Some(grid),
-        ))
+            fraction,
+            pre_origin_limit,
+            compact,
+        )
     }
 }
 impl Kernel<'_> {
-    fn bin_weights(&self, time: f64, edges: &[f64], mut add: impl FnMut(usize, f64)) {
+    fn bin_range(&self, time: f64, edges: &[f64]) -> std::ops::Range<usize> {
         let (early, late) = self.support();
         let first = edges
             .partition_point(|&t| t <= time + early)
@@ -154,45 +322,87 @@ impl Kernel<'_> {
         let end = edges
             .partition_point(|&t| t <= time + late)
             .min(edges.len() - 1);
-        for i in first..end {
-            let mass = self.probability(edges[i] - time, edges[i + 1] - time);
-            if mass > 0. {
-                add(i, mass);
-            }
-        }
+        first..end
     }
 }
 
 impl DetectorQuadrature {
-    fn on_grid(
+    pub(super) fn on_grid(
         resolution: &Resolution,
         edges: &[f64],
         grid: FlightTimeGrid,
         source: Option<FlightTimeGrid>,
-    ) -> Self {
+        max_pre_origin_fraction: f64,
+        pre_origin_limit: f64,
+        compact: bool,
+    ) -> Result<Self, ResolutionError> {
         let scale = EnergyScale::nominal(resolution.flight_path_m());
         let constant = match resolution {
             Resolution::Gaussian(g) if g.delta_l_m() == 0. => Some(Kernel::Gaussian(g.kernel(1.))),
             _ => None,
         };
-        let response: Vec<Vec<(usize, f64)>> = grid
-            .nodes()
-            .iter()
-            .zip(grid.weights())
-            .map(|(&t, &w)| {
-                let mut row = Vec::new();
+        let pulse = match resolution {
+            Resolution::IkedaCarpenter(ic) if compact => {
+                super::pulse_response::PulseResponse::new(ic, edges, &grid)?
+            }
+            _ => None,
+        };
+        let mut response = Vec::new();
+        if pulse.is_none() {
+            let kernel_at = |t: f64| resolution.kernel(t, scale.energy_ev(t));
+            let moderator = matches!(resolution, Resolution::IkedaCarpenter(_));
+            if moderator {
+                let entry = size_of::<(usize, f64)>();
+                let capacity = MAX_RESPONSE_BYTES / entry;
+                let fits = grid.nodes().iter().try_fold(capacity, |left, &t| {
+                    left.checked_sub(kernel_at(t).bin_range(t, edges).len())
+                });
+                if fits.is_none() {
+                    let mut entries = grid.nodes().iter().flat_map(|&t| {
+                        let kernel = kernel_at(t);
+                        kernel.bin_range(t, edges).filter(move |&i| {
+                            kernel.probability(edges[i] - t, edges[i + 1] - t) > 0.
+                        })
+                    });
+                    if entries.nth(capacity).is_some() {
+                        return Err(ResolutionError::ResponseSize {
+                            needed: (capacity + 1) * entry,
+                            limit: MAX_RESPONSE_BYTES,
+                        });
+                    }
+                }
+            }
+            let mut scratch = Vec::new();
+            response
+                .try_reserve_exact(grid.nodes().len())
+                .map_err(|_| ResolutionError::GridRange)?;
+            for (&t, &w) in grid.nodes().iter().zip(grid.weights()) {
                 let variable;
                 let kernel = match &constant {
-                    Some(kernel) => kernel,
+                    Some(k) => k,
                     None => {
-                        variable = resolution.kernel(t, scale.energy_ev(t));
+                        variable = kernel_at(t);
                         &variable
                     }
                 };
-                kernel.bin_weights(t, edges, |k, p| row.push((k, w * p)));
-                row
-            })
-            .collect();
+                scratch.clear();
+                for i in kernel.bin_range(t, edges) {
+                    let mass = kernel.probability(edges[i] - t, edges[i + 1] - t);
+                    if mass > 0. {
+                        scratch.push((i, w * mass));
+                    }
+                }
+                if !moderator {
+                    response.push(std::mem::take(&mut scratch));
+                    continue;
+                }
+                let mut row = Vec::new();
+                row.try_reserve_exact(scratch.len())
+                    .map_err(|_| ResolutionError::GridRange)?;
+                row.extend_from_slice(&scratch);
+                response.push(row);
+            }
+        }
         let mut interpolation = Vec::new();
         if let Some(source) = &source {
             let mut cell = 0;
@@ -212,17 +422,144 @@ impl DetectorQuadrature {
                 interpolation.push((start, coefficients));
             }
         }
-        Self {
+        Ok(Self {
             grid,
+            max_pre_origin_fraction,
+            pre_origin_limit,
+            pulse,
+            omitted: None,
+            bins: edges.len() - 1,
             response,
             source,
             interpolation,
+        })
+    }
+
+    fn omitted_fraction(
+        &self,
+        edges: &[f64],
+        origin: &[f64],
+        omitted: &[f64],
+    ) -> Result<f64, ResolutionError> {
+        Ok(self
+            .integrate(omitted)?
+            .iter()
+            .zip(edges.windows(2))
+            .zip(origin)
+            .map(|((&mass, e), p)| p + mass / (e[1] - e[0]))
+            .fold(0., f64::max))
+    }
+
+    fn select_nodes(
+        &mut self,
+        start: &Resolution,
+        edges: &[f64],
+        origin: &[f64],
+    ) -> Result<(), ResolutionError> {
+        let budget = 0.5 * self.pre_origin_limit;
+        let mut order: Vec<_> = self
+            .grid
+            .nodes()
+            .iter()
+            .zip(self.grid.weights())
+            .enumerate()
+            .map(|(i, (&t, &w))| {
+                let mass = w * start
+                    .kernel(t, EnergyScale::nominal(start.flight_path_m()).energy_ev(t))
+                    .probability(edges[0] - t, edges[self.bins] - t);
+                (i, mass)
+            })
+            .collect();
+        order.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let mut omitted = vec![0.; order.len()];
+        let mut low = 0;
+        let mut high = order.len() + 1;
+        let mut count = 0;
+        // Search prefixes with the same bin integral used for predictions.
+        while high - low > 1 {
+            let mid = (low + high) / 2;
+            for &(i, _) in &order[mid.min(count)..mid.max(count)] {
+                omitted[i] = if mid > count { 1. } else { 0. };
+            }
+            count = mid;
+            let fraction = self.omitted_fraction(edges, origin, &omitted)?;
+            if fraction <= budget {
+                low = mid;
+                self.max_pre_origin_fraction = fraction;
+            } else {
+                high = mid;
+            }
         }
+        if count > low {
+            omitted[order[low].0] = 0.;
+        }
+        let first_bins = omitted
+            .iter_mut()
+            .enumerate()
+            .map(|(i, drop)| {
+                if *drop != 0. {
+                    return None;
+                }
+                let bin = self.first_receiving_bin(i);
+                if bin.is_none() {
+                    *drop = 1.;
+                }
+                bin
+            })
+            .collect();
+        let source_span = if self.source.is_some() {
+            let mut active = self
+                .interpolation
+                .iter()
+                .zip(&omitted)
+                .filter_map(|(&(start, _), &drop)| (drop == 0.).then_some(start));
+            let first = active.next().ok_or(ResolutionError::GridRange)?;
+            first..(active.next_back().unwrap_or(first) + SOURCE_ORDER)
+        } else {
+            0..self.grid.nodes().len()
+        };
+        self.omitted = Some(std::sync::Arc::new(Omission {
+            source_span,
+            mask: omitted,
+            first_bins,
+        }));
+        Ok(())
+    }
+
+    /// Returns the first receiving bin of a retained incident node.
+    pub fn first_receiving_bin(&self, node: usize) -> Option<usize> {
+        if let Some(layout) = &self.omitted {
+            return *layout.first_bins.get(node)?;
+        }
+        match &self.pulse {
+            Some(pulse) => pulse.first_bin(node),
+            None => self.response.get(node)?.first().map(|&(bin, _)| bin),
+        }
+    }
+
+    /// Integrate incident values at the quadrature nodes into detector bins.
+    pub fn integrate(&self, values: &[f64]) -> Result<Vec<f64>, ResolutionError> {
+        if values.len() != self.grid.nodes().len() {
+            return Err(ResolutionError::LengthMismatch);
+        }
+        if let Some(pulse) = &self.pulse {
+            return Ok(pulse.apply(values));
+        }
+        let mut bins = vec![0.; self.bins];
+        for (&v, row) in values.iter().zip(&self.response) {
+            for &(i, w) in row {
+                bins[i] += w * v;
+            }
+        }
+        Ok(bins)
     }
 
     /// Flight times at which to evaluate cross sections before detector integration.
     pub fn source_nodes(&self) -> &[f64] {
-        self.source.as_ref().unwrap_or(&self.grid).nodes()
+        let nodes = self.source.as_ref().unwrap_or(&self.grid).nodes();
+        self.omitted
+            .as_ref()
+            .map_or(nodes, |layout| &nodes[layout.source_span.clone()])
     }
 
     /// Interpolate cross sections or their temperature derivatives onto integration nodes.
@@ -233,14 +570,73 @@ impl DetectorQuadrature {
         if self.source.is_none() {
             return Ok(values);
         }
+        let offset = self
+            .omitted
+            .as_ref()
+            .map_or(0, |layout| layout.source_span.start);
         Ok(self
             .interpolation
             .iter()
             .map(|&(start, w)| {
+                if start < offset || start >= offset + values.len() {
+                    return 0.;
+                }
+                let start = start - offset;
                 let v = &values[start..start + SOURCE_ORDER];
                 w.iter().zip(v).map(|(a, b)| a * b).sum()
             })
             .collect())
+    }
+
+    /// Largest omitted bin fraction at the fitted response, including mass outside the held grid.
+    pub fn final_omission(
+        &self,
+        resolution: &Resolution,
+        edges: &[f64],
+    ) -> Result<f64, ResolutionError> {
+        let Some(layout) = &self.omitted else {
+            return Ok(self.max_pre_origin_fraction);
+        };
+        let Resolution::IkedaCarpenter(ic) = resolution else {
+            return Err(ResolutionError::InvalidTime);
+        };
+        if edges.len() != self.bins + 1 {
+            return Err(ResolutionError::LengthMismatch);
+        }
+        let mut origin = Vec::new();
+        let window = resolution.window(edges, self.pre_origin_limit, Some(&mut origin))?;
+        let boundaries = self.grid.cell_boundaries();
+        let (low, high) = window.bounds;
+        let left = boundaries[0];
+        let right = boundaries[boundaries.len() - 1];
+        if low < left || high > right {
+            let rule = FlightTimeGrid::on_boundaries(vec![0., 1.], 12)?;
+            let scale = EnergyScale::nominal(resolution.flight_path_m());
+            for (anchor, span, sign) in [(left, left - low, -1.), (right, high - right, 1.)] {
+                let mut offset = 0.;
+                let alpha = ic.params().alpha.eval(ic.energy(scale.energy_ev(anchor)));
+                let mut width = (edges[1] - edges[0]).min(1. / alpha);
+                if sign > 0. && span > 0. {
+                    width = span / 16.;
+                }
+                while offset < span {
+                    let end = (offset + width).min(span);
+                    for (&x, &w) in rule.nodes().iter().zip(rule.weights()) {
+                        let t = anchor + sign * (end - offset).mul_add(x, offset);
+                        let k = resolution.kernel(t, scale.energy_ev(t));
+                        for j in k.bin_range(t, edges) {
+                            origin[j] +=
+                                w * (end - offset) * k.probability(edges[j] - t, edges[j + 1] - t)
+                                    / (edges[j + 1] - edges[j]);
+                        }
+                    }
+                    offset = end;
+                    width *= 2.;
+                }
+            }
+        }
+
+        self.omitted_fraction(edges, &origin, &layout.mask)
     }
 
     /// Recompute detector probabilities on the same quadrature cells translated by a flight-time offset in microseconds.
@@ -256,12 +652,51 @@ impl DetectorQuadrature {
         {
             return Err(ResolutionError::InvalidTime);
         }
+        if let Some(layout) = &self.omitted {
+            let Resolution::IkedaCarpenter(_) = resolution else {
+                return Err(ResolutionError::InvalidTime);
+            };
+            if edges.len() != self.bins + 1 || !shift.is_finite() || edges[0] <= shift {
+                return Err(ResolutionError::InvalidTime);
+            }
+            // The first edge bounds every bin average because survival is decreasing.
+            let mut bound = resolution
+                .kernel(0., f64::MAX)
+                .probability(edges[0], f64::INFINITY);
+            if bound > self.pre_origin_limit {
+                bound = resolution
+                    .window(&edges[..2], self.pre_origin_limit, Some(&mut Vec::new()))?
+                    .max_pre_origin_fraction;
+            }
+            let move_grid = |g: &FlightTimeGrid| g.reanchored(edges[0] - shift, shift);
+            let mut q = Self::on_grid(
+                resolution,
+                edges,
+                move_grid(&self.grid),
+                self.source.as_ref().map(move_grid),
+                bound,
+                self.pre_origin_limit,
+                true,
+            )?;
+            q.omitted = Some(layout.clone());
+            return Ok(q);
+        }
         let grid = self.grid.translated(shift)?;
         let integration = self
             .source
             .as_ref()
             .map(|g| g.translated(shift))
             .transpose()?;
-        Ok(Self::on_grid(resolution, edges, grid, integration))
+        Self::on_grid(
+            resolution,
+            edges,
+            grid,
+            integration,
+            resolution
+                .detector_window(edges, self.pre_origin_limit)?
+                .max_pre_origin_fraction,
+            self.pre_origin_limit,
+            self.pulse.is_some(),
+        )
     }
 }

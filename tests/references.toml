@@ -992,7 +992,7 @@ source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x)
 
 ["nereids-counts::poisson::tests::open_and_sample"]
 kind = "closed-form"
-source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher variance of log(T) = 1/S + 1/O."
+source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher variance of log(T) = 1/S + 1/O. Four unit exposures of 100 counts at log flux -30 give log gain 30 + ln(100) and variance 1/400."
 
 ["nereids-counts::poisson::tests::held_transmission"]
 kind = "closed-form"
@@ -1016,11 +1016,11 @@ source = "rank(J^T W J) cannot exceed the number of included bins or the number 
 
 ["nereids-counts::poisson::tests::limit_returns_last_state"]
 kind = "closed-form"
-source = "For y=(1,0), mu=(1,exp(t)), the scoring increment is -1, half deviance exp(t), and variance exp(-t)."
+source = "For y=(1,0), mu=(1,exp(t)), the scoring increment is -1, half deviance exp(t), and variance exp(-t). For two equal means fitted to (0,2e8), the optimum is 1e8 and the gain from one count above it is below the round-off of the total."
 
 ["nereids-counts::poisson::tests::no_admissible_descent"]
 kind = "closed-form"
-source = "For y=3 the deviance at mu=10 exceeds that at mu=2, for every nonzero displacement in the supplied map."
+source = "For y=3 the deviance at mu=10 exceeds that at mu=2, and mu=2.5 reduces it. A step of 100 / (10001 × 32768) crosses a barrier at 1 + 1e-7 from 1. For equal means m and observations 1000064 and 999936 the standardized score is (2000000 - 2m)/sqrt(2m). A one-ulp perturbation of each mean away from its observation raises deviance at stationarity."
 
 ["nereids-counts::poisson::tests::exponential"]
 kind = "other-implementation"
@@ -1118,11 +1118,11 @@ source = "Convolution of two exp(-x^2/W^2) Gaussians gives the quadrature width 
 
 ["nereids-physics::resolution::tests::negligible_storage_weight_keeps_finite_energy_bounds"]
 kind = "other-implementation"
-source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and brentq for total survival equal to float epsilon with alpha=1 and R=1e-20, beta=0.001 for the prompt distribution and beta=0.025 with the 0.35-microsecond channel triangle."
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and brentq for total survival equal to float epsilon with alpha=1 and R=1e-20, beta=0.001 for the prompt distribution and beta=0.025 with the 0.35-microsecond channel triangle. Direct detector rows for signed input at equal and crossing prompt and storage rates."
 
 ["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
 kind = "other-implementation"
-source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2."
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2. scripts/moderator_bin_reference.py generates crates/nereids-physics/tests/data/moderator_bins.csv by Gauss-Legendre integration over incident time and emission delay with the Erlang density and its exponential storage convolution (SciPy 1.18.1 hyp1f1), including multiple source energies, unequal folds, and consecutive and deep-tail bins."
 
 ["nereids-physics::resolution::tests::tabulated_midpoint_preserves_delay_and_width"]
 kind = "closed-form"
@@ -1382,7 +1382,7 @@ source = "For a transparent sample and B=sqrt(E), the derivative with respect to
 
 ["nereids-transmission::model::tests::moderator_rates_and_physical_path"]
 kind = "closed-form"
-source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission. Positive neutron flight length is required independently of free shape parameters."
+source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission. Positive neutron flight length is required independently of free shape parameters. At the 195 eV resonance the R column at zero is compared with refined common-grid predictions. The truncated objective is checked at R=0.13."
 
 ["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
 kind = "closed-form"
@@ -1393,8 +1393,11 @@ kind = "closed-form"
 source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, N=S/(c O T)=0.8. At z=1 and coefficients (c0,0.12,-0.02), c0=0.7. Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed. Eight interior knots are log-uniform between the retained flight bounds."
 
 ["nereids-counts::model_tests::delta_bins_and_analytic_jacobian"]
-kind = "consistency"
-source = "Analytic columns compared with symmetric parameter displacements of 1e-5. The identity kernel integrates constant phi and phi T over the 1 us bins."
+kind = "other-implementation"
+fixture = "tests/support/beam_edges.json"
+generator = "tests/support/beam_edges.py"
+version = "SciPy 1.18.1 BSpline and adaptive quadrature with analytic constant transmission, masked rank-constrained knots, tangent extrapolation, and exponential detector delay."
+source = "A prompt pulse has no storage tail. An inward storage probe uses the same retained nodes. A positive beam is required at retained nodes only."
 
 ["nereids-counts::model_tests::map_and_invalid_acquisitions"]
 kind = "closed-form"
@@ -1472,6 +1475,7 @@ kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
 generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us."
 version = "CPython 3.15, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization."
+source = "Central differences of resonant bin means and Poisson half deviance on two grid levels check storage fraction, storage rate and burst width on 1.92 and 20 microsecond windows. Summed bin probabilities check the fixed omission set across a threshold on one and eleven bins."
 
 ["nereids-counts::model_tests::pooled_shape_and_model_domains"]
 kind = "closed-form"
@@ -1519,7 +1523,7 @@ source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1
 
 ["tests/test_transmission.py::test_calibration_exchange"]
 kind = "other-implementation"
-source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), summed over detector edges [97, 101, 102, 103, 107] microseconds, and single-level Breit-Wigner transmission at 10 m and zero time offset."
+source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), summed over detector edges [97, 101, 102, 103, 107] microseconds, and single-level Breit-Wigner transmission at 10 m and zero time offset. For the six-bin moderator case the first-bin storage tail is 3.762335988756144e-7. Summing the 84 smallest four-point Gauss-Legendre contributions proportional to w exp(0.1 t) gives a total omission of 4.99509934896305e-7."
 
 ["nereids-gui::bin/nereids-gui::transmission::tests::fit_options_from_settings"]
 kind = "closed-form"
@@ -1755,8 +1759,8 @@ source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, w
 
 ["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
 kind = "other-implementation"
-fixture = "crates/nereids-io/tests/data/project-v2.h5"
-generator = "crates/nereids-io/tests/data/write_v2.rs"
+fixture = "crates/nereids-io/tests/data/project-v2-beam.h5"
+generator = "crates/nereids-io/tests/data/write_v2.rs; project-v2.h5 was generated with the schema 2.0 coefficient-only writer"
 version = "nereids-io schema 2.0, h5py 3.16.0"
 
 ["nereids-io::project_schema::invalid_archive_retains_saved_project"]
@@ -2055,6 +2059,7 @@ kind = "other-implementation"
 fixture = "crates/nereids-transmission/tests/data/saturated.csv"
 generator = "crates/nereids-transmission/tests/data/saturated.py"
 version = "SciPy 1.18.1, independent SLBW attenuation, Gaussian CDF and composite 20-point Gauss-Legendre integration."
+source = "The saturated fixture checks detector bin means."
 
 ["nereids-transmission::fit::tests::grid::saturated_detector_bins"]
 kind = "other-implementation"
@@ -2066,3 +2071,15 @@ version = "SciPy 1.18.1, SLBW and Voigt attenuation with Gaussian and exponentia
 tier = "slow"
 kind = "consistency"
 source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 6364136223846793005, increment 1. Four hundred Reich-Moore levels with mean spacing 4 eV and widths near 60 meV. Beer-Lambert means at 296 K and 0.00018 atoms/barn define the synthetic recovery values."
+
+["nereids-gui::doppler_speed::moderator_window_calibration"]
+tier = "slow"
+kind = "consistency"
+source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows fit two and twelve interior beam knots from R=0. Both 2773-bin paths fit R and a free burst width starting at 0.2 µs with bounds [0,2] µs. The narrow-window reference uses a curved log beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1. The 2773-bin prompt-only cases use R=0, a fixed beam and either a free slope starting at 0.504 or a free flight path starting at 25.003 m."
+
+["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
+tier = "slow"
+kind = "consistency"
+source = "Independent spline and optimizer on the Rust detector response for joint and open-only fits. tests/support/foil_calibration.py uses bounded SciPy least_squares with independent three-point differences for every column on the native detector model from the calibration start and returned iterate. Matched Gaussian data use bin-probability integration with seeded Poisson sampling."
+generator = "tests/support/beam_reference.py"
+version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squares applied to signed deviance residuals using the fixed detector response and Beer-Lambert attenuation."

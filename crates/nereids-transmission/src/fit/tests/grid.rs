@@ -24,6 +24,7 @@ fn joint(dt: f64, sigma: f64) -> Result<TransmissionFit, TransmissionError> {
     l.time_zero_us = Fixed(2.);
     l.instrument = Instrument::Gaussian([Fixed(1.), Fixed(0.01), Fixed(0.)]);
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&fe, 1.)], vec![(&fluorine, 1.)]],
         layout: l,
     };
@@ -90,6 +91,7 @@ fn poisson_ratio_weight_bias() {
     let fe = isotope(26, 56, 55., 48.);
     let fluorine = isotope(9, 19, 19., 58.);
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&fe, 1.)], vec![(&fluorine, 1.)]],
         layout: Layout {
             densities: [0.00022, 0.00040].map(Parameter::density).to_vec(),
@@ -180,6 +182,7 @@ fn saturated_detector_bins() {
 
         let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
         let cfg = TransmissionConfig {
+            pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: &[vec![(&m, 1.)]],
             layout: Layout {
                 densities: vec![Fixed(density)],

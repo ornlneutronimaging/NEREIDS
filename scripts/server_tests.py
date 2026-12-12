@@ -58,7 +58,7 @@ def libtest_suites(scope):
         yield binary, package, selector, Path(target["src_path"]).relative_to(Path.cwd()), ignored
 
 
-def rust_tests(packages, pattern):
+def rust_suites(packages, pattern):
     scope = [arg for p in packages for arg in ("-p", p)] if packages else ["--workspace", "--exclude", "nereids-python"]
     discover = nextest_suites if shutil.which("cargo-nextest") else libtest_suites
     annotations = rust_annotations(workspace_files())
@@ -82,14 +82,22 @@ def rust_tests(packages, pattern):
             command = ["cargo", "test", "-j", "2", "-p", package, *selector]
             groups.append((binary, command, slow, opened))
 
+    return scope, groups
+
+
+def rust_tests(scope, pattern, groups):
     print("Required Rust tests", flush=True)
     gate = run(["cargo", "test", "-j", "2", *scope, "--no-fail-fast", "--", *([pattern] if pattern else [])]).returncode
+    foil = []
     for binary, command, slow, _ in groups:
+        if "imperfect_foil_solver_recovery" in slow:
+            foil.append([*command, "--", "--ignored", "--exact", "imperfect_foil_solver_recovery"])
+            slow = [case for case in slow if case != "imperfect_foil_solver_recovery"]
         if slow:
             print(f"{binary}: {len(slow)} required slow tests", flush=True)
             status = run([*command, "--", "--ignored", "--exact", *slow]).returncode
             gate = gate or status
-    return gate, groups
+    return gate, foil
 
 
 def open_rust(groups, report):
@@ -121,13 +129,22 @@ def main():
     if args.filter and not args.package:
         parser.error("--filter requires --package")
     report = []
-    gate, groups = rust_tests(args.package, args.filter)
+    scope, groups = rust_suites(args.package, args.filter)
+    gate, foil = rust_tests(scope, args.filter, groups)
+    if not args.package or foil:
+        setup = run(["pixi", "run", "build"]).returncode
+        if setup:
+            return gate or setup
+        foil_python = subprocess.check_output(
+            ["pixi", "run", "python", "-c", "import nereids, scipy, sys; print(sys.executable)"], text=True
+        ).strip()
+        for command in foil:
+            status = run(command, env={**os.environ, "PYTHON": foil_python}).returncode
+            gate = gate or status
     with tempfile.TemporaryDirectory() as tmp:
         json_file = Path(tmp) / "pytest.json"
         if not args.package:
-            setup = run(["pixi", "run", "build"]).returncode
-            if not setup:
-                setup = run(["pixi", "run", "python", "-c", "import fastmcp, h5py, tifffile"]).returncode
+            setup = run(["pixi", "run", "python", "-c", "import fastmcp, h5py, tifffile"]).returncode
             python_gate = setup or python_pass("gate", json_file)
             gate = gate or python_gate
         print("Open comparisons", flush=True)

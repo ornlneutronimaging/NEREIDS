@@ -142,6 +142,7 @@ pub(crate) fn load(cal: SavedCalibration) -> Result<Calibration, String> {
         .map(|s| match s.as_deref() {
             None => Ok(None),
             Some("Lower") => Ok(Some(CalibrationBound::Lower)),
+            Some("Undetermined") => Ok(Some(CalibrationBound::Undetermined)),
             Some("Upper") => Ok(Some(CalibrationBound::Upper)),
             Some(s) => Err(format!("Unknown calibration bound {s}")),
         })

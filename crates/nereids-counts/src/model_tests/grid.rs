@@ -27,7 +27,10 @@ fn joint(dt: f64, noisy: bool) -> CountsFit {
         upper: 600.,
     };
     cfg.nodes_per_bin = 1;
-    cfg.beam = Beam::FixedShape(vec![if noisy { 2e6_f64 } else { 1e10_f64 }.ln(); 4]);
+    cfg.beam = Beam::FixedShape(nereids_core::types::BeamShape {
+        knots_us: vec![100., 110.],
+        coefficients: vec![if noisy { 2e6_f64 } else { 1e10_f64 }.ln(); 4],
+    });
     let mut d = CountsData {
         exposure_ratio: 1.,
         ..Default::default()
@@ -149,4 +152,243 @@ fn saturated_detector_bins() {
         minimum >= 0. && worst < 1e-6,
         "minimum {minimum:e}, maximum absolute error {worst:e}"
     );
+}
+
+pub(super) fn moderator_zero_weight_nodes() {
+    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
+    let grid = SynthesisGrid {
+        e_min_ev: 5.,
+        e_max_ev: 300.,
+        n_energies: 32,
+        n_tau: 129,
+    };
+    let prompt = [0., 1., 0.1, 0., 0., 0.];
+    let edges = [100., 100.25, 100.5, 100.75, 101.];
+    let pulse = Moderator::new(grid.clone(), prompt)
+        .resolution(&prompt, 25.)
+        .unwrap();
+    let q = pulse.stencil_response(&edges, &[], &[], 0, 4, 0.5).unwrap();
+    let retained: Vec<_> = (0..q.grid.nodes().len())
+        .map(|i| f64::from(q.first_receiving_bin(i).is_some()))
+        .collect();
+    for y in q.integrate(&retained).unwrap() {
+        assert!(y >= 0.125);
+    }
+    let initial = pulse
+        .stencil_response(&edges, &[], &[], 0, 4, 1e-6)
+        .unwrap();
+    let slow = [0., 0.25, 0.1, 0., 0., 0.];
+    let slower = Moderator::new(grid.clone(), slow)
+        .resolution(&slow, 25.)
+        .unwrap();
+    let held = initial.translated_response(&slower, &edges, 0.).unwrap();
+    let kept: Vec<_> = (0..held.grid.nodes().len())
+        .map(|i| f64::from(held.first_receiving_bin(i).is_some()))
+        .collect();
+    let predicted = held.integrate(&kept).unwrap();
+    let lost = held.final_omission(&slower, &edges).unwrap();
+    assert!(lost > 1e-3);
+    close(lost, 1. - predicted[0] / 0.25, 1e-10);
+    let fresh = slower
+        .stencil_response(&edges, &[], &[], 0, 4, 1e-6)
+        .unwrap();
+    assert!(fresh.max_pre_origin_fraction <= 0.5e-6);
+    let mut shape = [0.48, 0.27, 0.1, 0., 0., 0.];
+    let moderator = Moderator::new(grid.clone(), shape);
+    let scale = EnergyScale::nominal(25.);
+    let base = Calibration::new(scale, moderator.resolution(&shape, 25.).unwrap());
+    shape[3] = f64::EPSILON.cbrt();
+    let probe = Calibration::new(scale, moderator.resolution(&shape, 25.).unwrap());
+    let n = 2773;
+    let mut d = data(n);
+    d.bin_edges_us = (0..=n).map(|i| 127.8 + 0.16 * i as f64).collect();
+    let mut cfg = config();
+    cfg.beam = Beam::Free;
+    cfg.interior_knots = 2;
+    cfg.reference_energy_ev = Some(200.);
+    cfg.normalization = [
+        Parameter::fixed(1.),
+        Parameter::fixed(-1.5),
+        Parameter::fixed(0.),
+    ];
+    let receives = |c: &Calibration| {
+        c.resolution
+            .detector_bin_probabilities(&[63.495354], &d.bin_edges_us)
+            .unwrap()[0][0]
+    };
+    assert_eq!(receives(&base), 0.);
+    let mass = probe
+        .resolution
+        .detector_bin_probabilities(&[63.495354], &d.bin_edges_us)
+        .unwrap()[0]
+        .iter()
+        .sum::<f64>();
+    assert!(receives(&probe) > 0. && mass < cfg.pre_origin_limit);
+    let layout = crate::model::Prepared::new(&d, &base, &cfg, 0).unwrap();
+    let inputs = |cal: &Calibration| {
+        let prepared =
+            crate::model::Prepared::with_stencil(&d, cal, &cfg, 0, None, None, Some(&layout))
+                .unwrap();
+        assert_eq!(layout.first_bins, prepared.first_bins);
+        let model = CountsModel::for_region(&d, &cfg, Arc::new(prepared)).unwrap();
+        let p: Vec<_> = model.parameters.iter().map(|x| x.initial).collect();
+        model.predict(&p)
+    };
+    let (o, s) = inputs(&base).unwrap();
+    assert!(o.iter().chain(&s).all(|x| x.is_finite() && *x > 0.));
+    let (o, s) = inputs(&probe).unwrap();
+    assert!(o.iter().chain(&s).all(|x| x.is_finite() && *x > 0.));
+    let mut short = data(12);
+    short.bin_edges_us = d.bin_edges_us[..13].into();
+    cfg.normalization = [
+        Parameter::fixed(1.),
+        Parameter::fixed(0.),
+        Parameter::fixed(0.),
+    ];
+    cfg.beam = Beam::FixedShape(BeamShape {
+        knots_us: vec![127.8, 129.72],
+        coefficients: vec![0., 10., 10., 10.],
+    });
+    let fit = fit_counts(&short, &probe, &cfg).unwrap();
+    assert!(fit.expected_open.iter().all(|&x| x > 0.));
+    let strict = CountsConfig {
+        pre_origin_limit: 5e-11,
+        ..cfg.clone()
+    };
+    let error = fit_counts(&short, &probe, &strict).unwrap_err().to_string();
+    assert!(
+        error.contains("open arm at bin") && error.contains("beam flux at incident flight time"),
+        "{error}"
+    );
+}
+
+pub(super) fn moderator_columns() {
+    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
+    let grid = SynthesisGrid {
+        e_min_ev: 5.,
+        e_max_ev: 300.,
+        n_energies: 3,
+        n_tau: 32,
+    };
+    let scale = EnergyScale::nominal(25.);
+    let tail = Moderator::new(grid.clone(), [0.48, 0.27, 0.1, 0.13, 0., 0.]);
+    let high = tail.resolution(&tail.shape, 25.).unwrap();
+    let mut lower = tail.shape;
+    lower[3] -= f64::EPSILON.cbrt();
+    let low = tail.resolution(&lower, 25.).unwrap();
+    for bins in [1, 11] {
+        let edges: Vec<_> = (0..=bins).map(|i| 127.8 + 0.16 * f64::from(i)).collect();
+        let build = |pulse: &Resolution, limit| {
+            pulse
+                .stencil_response(&edges, &[], &[], 0, 4, limit)
+                .unwrap()
+        };
+        let nominal = build(&high, config().pre_origin_limit);
+        let limit = 2. * nominal.max_pre_origin_fraction * (1. - 1e-6);
+        let base = build(&high, limit);
+        let probe = base.translated_response(&low, &edges, 0.).unwrap();
+        let fresh = build(&low, limit);
+        let mut crossed = false;
+        let mut missing = Vec::new();
+        let mut weights = Vec::new();
+        for (i, &t) in base.grid.nodes().iter().enumerate() {
+            let kept = base.first_receiving_bin(i);
+            assert_eq!(kept, probe.first_receiving_bin(i));
+            crossed |= kept.is_some() && fresh.first_receiving_bin(i).is_none();
+            if kept.is_none() {
+                missing.push(t);
+                weights.push(base.grid.weights()[i]);
+            }
+        }
+        assert!(crossed);
+        for (q, res) in [(&base, &high), (&probe, &low)] {
+            let p = res.detector_bin_probabilities(&missing, &edges).unwrap();
+            let mut worst = 0_f64;
+            for (i, e) in edges.windows(2).enumerate() {
+                let origin = res
+                    .detector_window(e, limit)
+                    .unwrap()
+                    .max_pre_origin_fraction;
+                let lost =
+                    p.iter().zip(&weights).map(|(v, w)| v[i] * w).sum::<f64>() / (e[1] - e[0]);
+                assert!(lost > 0. && origin + lost <= 0.5 * limit);
+                worst = worst.max(origin + lost);
+            }
+            close(q.final_omission(res, &edges).unwrap(), worst, 1e-14);
+        }
+        assert!(probe.final_omission(&low, &edges).unwrap() < base.max_pre_origin_fraction);
+        let shift = -0.25;
+        let shifted: Vec<_> = edges.iter().map(|e| e + shift).collect();
+        let moved = base.translated_response(&high, &shifted, shift).unwrap();
+        let ratio = shifted[0] / edges[0];
+        for (i, &t) in base.grid.nodes().iter().enumerate() {
+            let before = t < edges[0];
+            close(
+                moved.grid.nodes()[i],
+                if before { t * ratio } else { t + shift },
+                1e-12,
+            );
+            close(
+                moved.grid.weights()[i],
+                base.grid.weights()[i] * if before { ratio } else { 1. },
+                1e-14,
+            );
+            assert_eq!(base.first_receiving_bin(i), moved.first_receiving_bin(i));
+        }
+        assert!(moved.final_omission(&high, &shifted).unwrap() > base.max_pre_origin_fraction);
+    }
+    let mut cfg = config();
+    cfg.beam = Beam::Free;
+    cfg.interior_knots = 2;
+    cfg.nodes_per_bin = 6;
+    cfg.normalization[1] = Parameter::fixed(0.05);
+    cfg.normalization[2] = Parameter::fixed(0.01);
+    let beam = [2., 3., 3.7, 4., 3.4, 3.];
+    let shape = [0.48, 0.27, 0.8, 0.13, 0.3, 0.];
+    let mut params = shape.map(Parameter::fixed);
+    for p in &mut params[2..=4] {
+        p.lower = 0.;
+        p.upper = 1.;
+    }
+    let kernel = CalibrationKernel::Moderator(Moderator::new(grid, params));
+    for (start, width, bins) in [(255.64, 0.16, 12), (127.8, 0.5, 40)] {
+        let mut d = data(bins);
+        d.bin_edges_us = (0..=bins).map(|j| start + width * j as f64).collect();
+        let peak = scale.energy_ev(start + width * bins as f64 / 2.);
+        cfg.groups[0] = material(26, 56, 55., peak, 0.00015);
+        cfg.groups[0].density = Parameter::fixed(0.00015);
+        let reference = Reference {
+            composition: cfg.groups.clone(),
+            temperature_k: 0.,
+            t0_us: Parameter::fixed(0.),
+            flight_path_m: Parameter::fixed(25.),
+            kernel: kernel.clone(),
+        };
+        let observed = d.observed();
+        let level = usize::from(bins == 40);
+        let (columns, coarse) =
+            crate::calibrate::moderator_columns(&d, &cfg, &reference, &beam, level, true);
+        let (_, fine) =
+            crate::calibrate::moderator_columns(&d, &cfg, &reference, &beam, level + 1, false);
+        for (([l, r], [a, b]), j) in coarse.iter().zip(fine).zip([3, 2, 4]) {
+            let factor = if j == 4 { 2. * shape[j] } else { 1. };
+            let objective = |v: &[f64]| crate::poisson::half_deviance(&observed, v).unwrap();
+            let direct = (objective(&b) - objective(&a)) / 2e-5;
+            let rough = (objective(r) - objective(l)) / 2e-5;
+            let mut score = 0.;
+            let mut error = 0_f64;
+            let mut refinement = 0_f64;
+            for (i, row) in columns.iter().enumerate() {
+                let mu = l[i].midpoint(r[i]);
+                let slope = row[2 + j] * factor;
+                score += slope * (1. - observed[i].unwrap() as f64 / mu);
+                let exact = (b[i] - a[i]) / 2e-5;
+                error = error.max((slope - exact).abs() / mu);
+                refinement = refinement.max(((r[i] - l[i]) / 2e-5 - exact).abs() / mu);
+            }
+            assert!(error < 1e-6 && refinement < 1e-6);
+            assert!((direct - rough).abs() < 1e-6 * direct.abs());
+            assert!((direct - score).abs() < 1e-6 * direct.abs());
+        }
+    }
 }

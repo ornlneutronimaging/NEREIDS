@@ -30,13 +30,13 @@ def _run(
     temperature_k=293.6, fit_temperature=False, temperature_bounds=(0.0, np.inf),
     c=1.0, excluded=None, background,
     fixed_log_beam=None, interior_knots=0, max_iter=200, nodes_per_bin=4, shared_beam_shape=False,
-    reference_energy_ev=None,
+    pre_origin_limit=1e-6, reference_energy_ev=None,
     baseline=False, fit_b0=True, fit_b1=True, fit_b2=True,
     b0_init=1.0, b1_init=0.0, b2_init=0.0, b0_bounds=(0.9, 1.1),
     b1_bounds=(-0.05, 0.05), b2_bounds=(-0.05, 0.05), fit_energy_scale=False,
     fit_energy_range=None, t0_us=None, flight_path_m=None, resolution=None,
     delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, reference=None,
-    normalization=None, progress=None, keep_map_spectra=False,
+    normalization=None, progress=None, keep_map_spectra=False, family=None, shape=None, grid=None, prediction=None,
 ):
     if edges is None or len(edges) == sample.shape[-1]:
         raise CountsFitError("measured detector time-bin edges in microseconds are required")
@@ -69,17 +69,28 @@ def _run(
     from .transmission import _check_calibration
     _check_calibration("calibrate" if reference is not None else "fit", calibration, fit_temperature,
                        t0_us, flight_path_m, resolution, delta_t_us, delta_l_m, delta_e_us)
+    moderator = None
+    if family is not None or shape is not None or grid is not None:
+        from .transmission import _limits, _resolution_shape
+        if family != "moderator" or grid is None or calibration is not None:
+            raise CountsFitError("a moderator fit requires family='moderator', a shape and a synthesis grid")
+        _, shape = _resolution_shape(mode, family, resolution, shape, (delta_t_us, delta_l_m, delta_e_us))
+        moderator = (grid, [_limits(p) for p in shape])
     if t0_us is None:
         t0_us = 0.
     if isinstance(calibration, dict):
         from .nereids import Calibration
         calibration = Calibration.from_dict(calibration)
+    if fixed_log_beam is not None:
+        if not isinstance(fixed_log_beam, dict) or not {"knots_us", "coefficients"} <= fixed_log_beam.keys():
+            raise CountsFitError("Fixed beam shape requires knots_us and coefficients. Refit the open-beam shape.")
+        fixed_log_beam = fixed_log_beam["knots_us"], fixed_log_beam["coefficients"]
     return _counts(
         mode, sample, open_beam, edges, c, excluded,
         background[0], background[1], isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
         fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
-        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra,
+        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra, pre_origin_limit, moderator, prediction,
     )
 
 
@@ -95,16 +106,31 @@ def _check_axes(edges, kwargs):
         raise CountsFitError("use calibrate_counts to fit the energy scale on a reference sample")
 
 
+def predict_counts(bin_edges_us, beam_coefficients, isotopes=None, *, refinement_level=0,
+                   open_beam_background_shape=None, open_beam_background_scale=1.,
+                   sample_background_shape=None, sample_background_scale=1., **kwargs):
+    """Predict the open and sample count spectra at the supplied beam and geometry.
+
+    Coefficients describe the log beam on the included bins. With a supplied beam shape,
+    supply its single log gain instead. Grid levels range from zero through three.
+    """
+    bins = np.zeros((1, len(bin_edges_us) - 1), dtype=np.uint64)
+    means = _run("predict", bins, bins, bin_edges_us, isotopes, prediction=(beam_coefficients, refinement_level),
+                 background=_background(open_beam_background_shape, open_beam_background_scale,
+                                        sample_background_shape, sample_background_scale), **kwargs)
+    return np.asarray(means).reshape(2, -1)
+
+
 def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *,
                open_beam_background_shape=None, open_beam_background_scale=1.,
-               sample_background_shape=None, sample_background_scale=1., **kwargs):
+               sample_background_shape=None, sample_background_scale=1., max_iter=200, progress=None, **kwargs):
     """Fit paired one-dimensional count spectra in increasing detector-time order."""
     _check_axes(bin_edges_us, kwargs)
     sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
     if sample.ndim != 1 or open_beam.ndim != 1:
         raise CountsFitError("one-dimensional spectra are required")
     return _run("fit", sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
-                background=_background(open_beam_background_shape, open_beam_background_scale,
+                max_iter=max_iter, progress=progress, background=_background(open_beam_background_shape, open_beam_background_scale,
                                        sample_background_shape, sample_background_scale), **kwargs)[0][0]
 
 
@@ -178,7 +204,7 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
                        np.zeros(shape, dtype=bool), np.full(shape, None), np.full(shape, None), complete)
     for (y, x), (fit, error) in zip(zip(*np.nonzero(live)), rows):
         result.fits[y, x] = fit
-        result.errors[y, x] = CountsFitError(error) if error is not None else None
+        result.errors[y, x] = error
         if fit is not None:
             result.refinement_level_map[y, x] = fit.refinement_level
             result.max_grid_shift_map[y, x] = fit.max_grid_shift
@@ -196,7 +222,7 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
                      t0_us, flight_path_m=None, family=None, shape=None,
                      grid=None, width_reference_ev=1.0,
                      open_beam_background_shape=None, open_beam_background_scale=1.,
-                     sample_background_shape=None, sample_background_scale=1., **kwargs):
+                     sample_background_shape=None, sample_background_scale=1., max_iter=200, progress=None, **kwargs):
     """Fit an instrument to reference counts on measured time-bin edges."""
     from .transmission import _check_calibration, _limits, _resolution_shape
 
@@ -216,20 +242,22 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
     kwargs.setdefault("fix_densities", "density_free" not in kwargs)
     return _run("calibrate", sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
                 t0_us=t0[0], flight_path_m=None if kwargs.get("resolution") else path[0],
-                reference=reference, background=_background(open_beam_background_shape, open_beam_background_scale,
+                reference=reference, max_iter=max_iter, progress=progress, background=_background(open_beam_background_shape, open_beam_background_scale,
                                        sample_background_shape, sample_background_scale), **kwargs)
 
 
 def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t0_us=None,
                         calibration=None, resolution=None, delta_t_us=None, delta_l_m=None,
                         delta_e_us=None, interior_knots=0, nodes_per_bin=4, max_iter=200,
-                        excluded=None, open_beam_background_shape=None, open_beam_background_scale=1.):
-    """Estimate log-beam spline coefficients from one open-beam spectrum on measured time bins."""
+                        progress=None, excluded=None, pre_origin_limit=1e-6,
+                        open_beam_background_shape=None, open_beam_background_scale=1.):
+    """Estimate log-beam coefficients and flight-time knots from one open-beam spectrum."""
     beam = _integers(open_beam_counts)
     if beam.ndim != 1:
         raise CountsFitError("one-dimensional open-beam counts are required")
     return _run("open", beam[None, :], beam[None, :], bin_edges_us, [], flight_path_m=flight_path_m,
                 t0_us=t0_us, calibration=calibration, resolution=resolution, delta_t_us=delta_t_us,
                 delta_l_m=delta_l_m, delta_e_us=delta_e_us, interior_knots=interior_knots,
-                nodes_per_bin=nodes_per_bin, max_iter=max_iter, excluded=excluded,
+                nodes_per_bin=nodes_per_bin, max_iter=max_iter, progress=progress, excluded=excluded,
+                pre_origin_limit=pre_origin_limit,
                 background=_background(open_beam_background_shape, open_beam_background_scale, None, 1.))

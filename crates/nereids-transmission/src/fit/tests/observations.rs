@@ -3,6 +3,7 @@ use super::*;
 pub(super) fn excluded_times_and_bin_edges() {
     let m = flat(1.);
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
     };
@@ -36,6 +37,7 @@ pub(super) fn excluded_times_and_bin_edges() {
 pub(super) fn infinite_sigma_per_pixel() {
     let m = flat(1.);
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
     };
@@ -69,6 +71,36 @@ pub(super) fn infinite_sigma_per_pixel() {
         Err(TransmissionError::InsufficientPoints { included: 0, .. })
     ));
     assert_eq!(PREPARED_BUILDS.get() - builds, 2);
+    let builds = PREPARED_BUILDS.get();
+    let ranged = TransmissionCube {
+        columns: 4,
+        times_us: &[390., 400., 410., 420.],
+        bin_edges_us: Some(&[385., 395., 405., 415., 425.]),
+        transmission: &[0.8; 16],
+        sigma: &[
+            0.1, 0.1, 0.1, inf, inf, inf, 0.1, 0.1, 0.1, inf, 0.1, inf, 0.1, 0.1, 0.1, 0.1,
+        ],
+        excluded: Some(&[
+            true, false, false, false, false, false, false, true, true, false, false, false, true,
+            false, false, true,
+        ]),
+        ..cube
+    };
+    let ranged = map_transmission(
+        &ranged,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    assert_eq!(PREPARED_BUILDS.get() - builds, 4);
+    for (i, p) in ranged.pixels.iter().enumerate() {
+        let v = &p.as_ref().unwrap().predicted;
+        assert!(v[0].is_nan() && v[3].is_nan());
+        assert_eq!(v[1].is_nan(), i == 1 || i == 2);
+        assert!((v[2] - 0.8).abs() < 1e-10);
+    }
     let second = map.pixels[1].as_ref().unwrap();
     assert_eq!(second.degrees_of_freedom, 0);
     assert!(second.predicted[1].is_nan());
@@ -87,6 +119,44 @@ pub(super) fn infinite_sigma_per_pixel() {
     ));
     let mut cfg = cfg;
     cfg.layout.instrument = Instrument::Gaussian([Fixed(0.), Fixed(0.), Fixed(3.)]);
+    cfg.pre_origin_limit = 1.6e-9;
+    let mixed = TransmissionCube {
+        times_us: &[60.5, 61.5],
+        bin_edges_us: Some(&[60., 61., 62.]),
+        columns: 2,
+        transmission: &[0., 0.8, 0.6, 0.6],
+        sigma: &[inf, 0.1, 0.1, 0.1],
+        ..cube
+    };
+    let single = fit_transmission(
+        &TransmissionData {
+            bin_edges_us: mixed.bin_edges_us,
+            ..spectrum(mixed.times_us, &mixed.transmission[..2], &mixed.sigma[..2])
+        },
+        &cfg,
+    )
+    .unwrap();
+    let result = map_transmission(
+        &mixed,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    let first = result.pixels[0].as_ref().unwrap();
+    assert_eq!(first.parameters[0].value, single.parameters[0].value);
+    assert_eq!(
+        first.max_pre_origin_fraction,
+        single.max_pre_origin_fraction
+    );
+    assert!(matches!(
+        &result.pixels[1],
+        Err(TransmissionError::Model(ModelError::Resolution(
+            nereids_physics::resolution::ResolutionError::PreOrigin { .. }
+        )))
+    ));
+    cfg.pre_origin_limit = nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT;
     let cube = TransmissionCube {
         times_us: &[54.5, 57.5, 60.5],
         bin_edges_us: Some(&[54., 55., 60., 61.]),
@@ -127,6 +197,7 @@ pub(super) fn infinite_sigma_per_pixel() {
 pub(super) fn difference_failure_keeps_its_role() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
     };
@@ -138,15 +209,14 @@ pub(super) fn difference_failure_keeps_its_role() {
     let data = spectrum(&[400., 410.], &[0.9; 2], &[0.1; 2]);
     assert!(matches!(
         fit_transmission(&data, &cfg),
-        Err(TransmissionError::Model(ModelError::DifferenceStep(
-            Role::TimeZero
-        )))
+        Err(TransmissionError::Model(ModelError::DifferenceStep(name))) if name == "time origin"
     ));
 }
 
 pub(super) fn unidentified_exponent_keeps_initial_value() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
     };
@@ -174,6 +244,7 @@ pub(super) fn unidentified_exponent_keeps_initial_value() {
     assert_eq!(one.degrees_of_freedom, 0);
     let m = resonance();
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: thermometry(),
     };
@@ -202,7 +273,11 @@ pub(super) fn unidentified_exponent_keeps_initial_value() {
     .unwrap();
     assert_eq!(pixel.parameters[0].value, 0.);
     assert_eq!(pixel.parameters[0].bound, ActiveBound::Lower);
-    assert_eq!(pixel.undetermined, [Role::Temperature]);
+    assert!(pixel.undetermined.is_empty());
+    assert!(matches!(
+        pixel.parameters[1].bound,
+        ActiveBound::Upper | ActiveBound::Lower
+    ));
     assert_eq!(pixel.parameters[1].standard_error, None);
 }
 
@@ -230,6 +305,7 @@ pub(super) fn zero_trace_and_pinned_grid_shift() {
     assert!(r.delta_t_spectrum.iter().all(|&v| v == 0.));
     let m = flat(1.);
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
     };
@@ -292,6 +368,7 @@ pub(super) fn resolved_bin_jacobian() {
 pub(super) fn region_mean_normalization() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
     };
@@ -380,5 +457,45 @@ pub(super) fn region_mean_normalization() {
     assert_eq!(
         map.held_nuisance[0],
         (Role::Normalization(0), ActiveBound::Upper, false)
+    );
+}
+
+pub(super) fn solver_error_roles(config: &TransmissionConfig, times: &[f64]) {
+    let p = Prepared::new(times, config).unwrap();
+    assert!(matches!(
+        p.error(
+            LmError::NonFiniteJacobian {
+                point: 2,
+                parameter: 1
+            },
+            0
+        ),
+        TransmissionError::NonFiniteJacobian {
+            point: 2,
+            role
+        } if role == "flight path"
+    ));
+    let failure = LmError::IterationLimit(LmState {
+        response_error: None,
+        parameters: vec![0.3, 26.],
+        chi_square: 12.,
+        iterations: 500,
+        moving: vec![1],
+        cancelled: false,
+        active_bounds: vec![ActiveBound::Free, ActiveBound::Upper],
+    });
+    let TransmissionError::IterationLimit(last) = p.error(failure, 2) else {
+        panic!()
+    };
+    assert_eq!(last.refinement_level, 2);
+    assert_eq!(last.parameters[0].bound, ActiveBound::Fixed);
+    let path = last
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::FlightPath)
+        .unwrap();
+    assert_eq!(
+        (path.value, path.bound, path.standard_error),
+        (26., ActiveBound::Upper, None)
     );
 }

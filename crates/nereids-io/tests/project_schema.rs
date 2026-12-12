@@ -23,7 +23,10 @@ fn settings_calibration_and_edges() {
     ]));
     source.counts.spectrum.temperature = FitParameter::Fixed(315.);
     source.counts.spectrum.excluded = vec![false, true];
-    source.counts.beam_shape = Some(vec![1., 2.]);
+    source.counts.beam_shape = Some(nereids_core::types::BeamShape {
+        knots_us: vec![1., 7.],
+        coefficients: vec![1., 2., 2., 1.],
+    });
     source.measured_edges_us = Some(vec![1., 3., 7.]);
     source.calibration = Some(SavedCalibration {
         time_zero_us: 2.,
@@ -56,6 +59,27 @@ fn settings_calibration_and_edges() {
     assert_eq!(saved.counts, source.counts);
     assert_eq!(saved.calibration, source.calibration);
     assert_eq!(saved.measured_edges_us, source.measured_edges_us);
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    for (file, legacy) in [("project-v2-beam.h5", false), ("project-v2.h5", true)] {
+        let actual = load_project(&fixtures.join(file)).unwrap();
+        let mut expected = source.counts.clone();
+        if legacy {
+            expected.beam_shape = None;
+            assert!(
+                actual
+                    .load_notice
+                    .as_deref()
+                    .unwrap()
+                    .contains("no flight-time knots")
+            );
+        } else {
+            assert_eq!(actual.load_notice, None);
+        }
+        assert_eq!(actual.counts, expected);
+        assert_eq!(actual.transmission, source.transmission);
+        assert_eq!(actual.calibration, source.calibration);
+        assert_eq!(actual.measured_edges_us, source.measured_edges_us);
+    }
     assert_eq!(saved.load_notice, None);
 }
 
