@@ -78,7 +78,7 @@ pub enum FitStatistic {
 
 #[derive(Clone, Debug)]
 pub struct CalibrationStatistics {
-    /// Largest flat-flux bin fraction omitted before the origin and at discarded moderator nodes.
+    /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
     pub max_pre_origin_fraction: f64,
     pub statistic: FitStatistic,
     pub degrees_of_freedom: usize,

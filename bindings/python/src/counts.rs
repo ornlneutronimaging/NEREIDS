@@ -53,7 +53,16 @@ fn error(e: CountsError) -> PyErr {
         .unwrap_or_else(|err| err);
     }
     let no_progress = matches!(e, CountsError::NoProgress(_));
-    let (CountsError::IterationLimit(state) | CountsError::NoProgress(state)) = e else {
+    let omission = match &e {
+        CountsError::OmissionLimit {
+            fraction, limit, ..
+        } => Some((*fraction, *limit)),
+        _ => None,
+    };
+    let (CountsError::IterationLimit(state)
+    | CountsError::NoProgress(state)
+    | CountsError::OmissionLimit { state, .. }) = e
+    else {
         let err = CountsFitError::new_err(message);
         if let CountsError::GridNotConverged { max_grid_shift } = e {
             return Python::attach(|py| {
@@ -79,7 +88,14 @@ fn error(e: CountsError) -> PyErr {
             .import("nereids.solver_errors")?
             .getattr("CountsDidNotConverge")?;
         let error = PyErr::from_value(class.call1((message,))?);
+        if let Some(invalid) = state.last_invalid {
+            error.set_cause(py, Some(self::error(*invalid)));
+        }
         let value = error.value(py);
+        if let Some((fraction, limit)) = omission {
+            value.setattr("max_pre_origin_fraction", fraction)?;
+            value.setattr("pre_origin_limit", limit)?;
+        }
         value.setattr("parameters", state.parameters)?;
         value.setattr("parameter_names", state.parameter_names)?;
         value.setattr("active_bounds", bounds)?;

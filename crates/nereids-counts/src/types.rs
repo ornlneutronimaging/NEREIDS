@@ -61,7 +61,7 @@ pub enum Beam {
 #[derive(Clone, Debug)]
 pub struct CountsConfig {
     pub moderator: Option<nereids_physics::resolution::Moderator<Parameter>>,
-    /// Maximum flat-flux bin fraction omitted before the origin and at discarded moderator nodes.
+    /// Maximum flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
     pub pre_origin_limit: f64,
     pub groups: Vec<CountsGroup>,
     pub temperature: Parameter,
@@ -116,7 +116,7 @@ pub struct CountsData {
 #[derive(Clone, Debug)]
 pub struct CountsFit {
     pub fitted_calibration: Option<crate::Calibration>,
-    /// Largest flat-flux bin fraction omitted before the origin and at discarded moderator nodes.
+    /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
     pub max_pre_origin_fraction: f64,
     pub parameter_names: Vec<String>,
     /// Regional covariance is conditional on the supplied or pooled beam shape.
@@ -144,6 +144,7 @@ pub struct CountsFit {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CountsStop {
+    pub last_invalid: Option<Box<CountsError>>,
     pub refinement_level: usize,
     pub parameter_names: Vec<String>,
     pub moving: Vec<usize>,
@@ -203,7 +204,15 @@ pub enum CountsError {
     PreOriginLimit(nereids_physics::resolution::ResolutionError),
     #[error("Fit {} after {} iterations at deviance {:.6}. Inspect the last parameters and active bounds before restarting.", if .0.cancelled { "cancelled" } else { "reached the iteration limit" }, .0.iterations, .0.deviance)]
     IterationLimit(CountsStop),
-    #[error("No feasible step reduced deviance {:.6} after {} iterations. Active bounds ({}), insensitive parameters ({}).", .0.deviance, .0.iterations, .0.names(.0.active_bounds.iter().enumerate().filter_map(|(i,b)| matches!(b,Some(crate::ActiveBound::Upper | crate::ActiveBound::Lower)).then_some(i))), .0.names(.0.insensitive.iter().copied()))]
+    #[error(
+        "After three grid reselections the omitted flat-flux fraction {fraction:.16e} exceeds pre_origin_limit {limit:.16e}."
+    )]
+    OmissionLimit {
+        state: CountsStop,
+        fraction: f64,
+        limit: f64,
+    },
+    #[error("No feasible step reduced deviance {:.6} after {} iterations. Active bounds ({}), insensitive parameters ({}).{}", .0.deviance, .0.iterations, .0.names(.0.active_bounds.iter().enumerate().filter_map(|(i,b)| matches!(b,Some(crate::ActiveBound::Upper | crate::ActiveBound::Lower)).then_some(i))), .0.names(.0.insensitive.iter().copied()), .0.last_invalid.as_ref().map(|e| format!(" {e}")).unwrap_or_default())]
     NoProgress(CountsStop),
     #[error("{0}")]
     Physics(String),

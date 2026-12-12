@@ -25,6 +25,7 @@ impl From<PoissonError> for CountsError {
             }
             PoissonError::NoProgress(f) | PoissonError::IterationLimit(f) => {
                 let state = crate::CountsStop {
+                    last_invalid: f.last_invalid,
                     refinement_level: 0,
                     cancelled: f.cancelled,
                     insensitive: f.insensitive,

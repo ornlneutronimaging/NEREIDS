@@ -59,15 +59,6 @@ pub enum ResolutionError {
         cutoff: f64,
         remedy: &'static str,
     },
-    #[error(
-        "The bin from {low:.6} to {high:.6} µs omits {fraction:.16e} of its flat-flux response before the origin and at discarded nodes, exceeding pre_origin_limit {limit:.16e}."
-    )]
-    Omission {
-        low: f64,
-        high: f64,
-        fraction: f64,
-        limit: f64,
-    },
     #[error("unable to access the cached moderator pulse")]
     CacheUnavailable,
     #[error("quadrature cell limit reached at refinement level {level}")]

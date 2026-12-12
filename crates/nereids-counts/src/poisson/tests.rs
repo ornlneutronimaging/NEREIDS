@@ -386,7 +386,22 @@ fn no_admissible_descent() {
                 Err(PoissonError::Model(crate::CountsError::PreOriginLimit(_)))
             ));
         } else {
-            assert!(matches!(result, Err(PoissonError::NoProgress(_))));
+            let err = crate::CountsError::from(result.unwrap_err());
+            let crate::CountsError::NoProgress(ref state) = err else {
+                panic!("{err}")
+            };
+            assert_eq!(state.parameters, [1.]);
+            if crossing.is_infinite() {
+                assert!(
+                    matches!(state.last_invalid.as_deref(),Some(crate::CountsError::InvalidBin{quantity,bin:0,value:0.,..}) if quantity=="beam flux")
+                );
+                assert!(
+                    err.to_string()
+                        .contains("beam flux (0) for the open arm at bin 0")
+                );
+            } else {
+                assert!(state.last_invalid.is_none());
+            }
         }
     }
     assert!(matches!(

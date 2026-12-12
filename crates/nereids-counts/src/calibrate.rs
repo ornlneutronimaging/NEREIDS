@@ -188,21 +188,24 @@ impl CalibrationModel<'_> {
                 continue;
             }
 
-            let feasible = |v: &mut [f64]| loop {
-                match self.predict(v) {
-                    Err(CountsError::Resolution(
-                        e @ (nereids_physics::resolution::ResolutionError::PreOrigin { .. }
-                        | nereids_physics::resolution::ResolutionError::Omission { .. }),
-                    )) => break Ok(Err(CountsError::PreOriginLimit(e))),
-                    Err(CountsError::InvalidBin { .. }) if v[i] != p[i] => {
-                        let next = v[i].midpoint(p[i]);
-                        if next == v[i] || next == p[i] {
-                            break Ok(Err(CountsError::NumericalRange));
+            let feasible = |v: &mut [f64]| {
+                let mut halvings = 0;
+                loop {
+                    match self.predict(v) {
+                        Err(CountsError::Resolution(
+                            e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
+                        )) => break Ok(Err(CountsError::PreOriginLimit(e))),
+                        Err(e @ CountsError::InvalidBin { .. }) if v[i] != p[i] => {
+                            let next = v[i].midpoint(p[i]);
+                            if halvings == 30 || next == v[i] || next == p[i] {
+                                break Ok(Err(e));
+                            }
+                            halvings += 1;
+                            v[i] = next;
                         }
-                        v[i] = next;
+                        Err(e) => break Err(e),
+                        Ok(y) => break Ok(Ok(y)),
                     }
-                    Err(e) => break Err(e),
-                    Ok(y) => break Ok(Ok(y)),
                 }
             };
             let (l, r, width) = match (feasible(&mut left)?, feasible(&mut right)?) {
@@ -450,28 +453,51 @@ fn fit_reference(
     model.parameter_names = &parameter_names;
     model.log_intensities = log_intensities;
     let mut offset = 0;
+    let mut repeats = 0;
     let (mut fit, max_grid_shift) = loop {
-        let fit =
-            fit_poisson(&model, &observed, &start, &bounds, control, offset).map_err(|e| {
-                let mut error =
-                    crate::fit::named_error(e, data, model.level, || parameter_names.clone());
-                if let CountsError::IterationLimit(state) | CountsError::NoProgress(state) =
-                    &mut error
+        let named_error = |e| {
+            let mut error =
+                crate::fit::named_error(e, data, model.level, || parameter_names.clone());
+            if let CountsError::IterationLimit(state) | CountsError::NoProgress(state) = &mut error
+            {
+                for (i, value) in state
+                    .parameters
+                    .iter_mut()
+                    .enumerate()
+                    .take(model.geometry.len())
                 {
-                    for (i, value) in state
-                        .parameters
-                        .iter_mut()
-                        .enumerate()
-                        .take(model.geometry.len())
-                    {
-                        if reference.variance(i) {
-                            *value = value.sqrt();
-                        }
+                    if reference.variance(i) {
+                        *value = value.sqrt();
                     }
                 }
-                error
-            })?;
+            }
+            error
+        };
+        let fit = fit_poisson(&model, &observed, &start, &bounds, control, offset)
+            .map_err(named_error)?;
         offset = fit.iterations;
+        if model.layout.get().is_some() {
+            let fraction = model.prepare(&fit.parameters)?.max_pre_origin_fraction();
+            if fraction > config.pre_origin_limit {
+                if repeats == 3 {
+                    let CountsError::NoProgress(state) = named_error(PoissonError::NoProgress(fit))
+                    else {
+                        unreachable!()
+                    };
+                    return Err(CountsError::OmissionLimit {
+                        state,
+                        fraction,
+                        limit: config.pre_origin_limit,
+                    });
+                }
+                repeats += 1;
+                start = fit.parameters;
+                model.cache.get_mut().take();
+                model.layout.take();
+                continue;
+            }
+        }
+        repeats = 0;
         let fine = CalibrationModel {
             level: model.level + 1,
             sources: sources_at(model.level + 1)?,

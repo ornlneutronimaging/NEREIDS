@@ -286,7 +286,6 @@ impl<'a> Prepared<'a> {
                     config.nodes_per_bin,
                     config.pre_origin_limit,
                     probes,
-                    &calibration.resolution,
                 )?
             };
             nodes.extend_from_slice(quadrature.grid.nodes());

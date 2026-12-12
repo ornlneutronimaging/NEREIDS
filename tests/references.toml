@@ -1523,7 +1523,7 @@ source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1
 
 ["tests/test_transmission.py::test_calibration_exchange"]
 kind = "other-implementation"
-source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), summed over detector edges [97, 101, 102, 103, 107] microseconds, and single-level Breit-Wigner transmission at 10 m and zero time offset."
+source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), summed over detector edges [97, 101, 102, 103, 107] microseconds, and single-level Breit-Wigner transmission at 10 m and zero time offset. For the six-bin moderator case the first-bin storage tail is 3.762335988756144e-7. Summing the 84 smallest four-point Gauss-Legendre contributions proportional to w exp(0.1 t) gives a total omission of 4.99509934896305e-7."
 
 ["nereids-gui::bin/nereids-gui::transmission::tests::fit_options_from_settings"]
 kind = "closed-form"
@@ -2075,7 +2075,7 @@ source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 636413
 ["nereids-gui::doppler_speed::moderator_window_calibration"]
 tier = "slow"
 kind = "consistency"
-source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows fit six free cubic beam coefficients from R=0. The narrow-window reference uses a curved log beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1."
+source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows fit six free cubic beam coefficients from R=0. The narrow-window reference uses a curved log beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1. The 2773-bin prompt-only cases use R=0, a fixed beam and either a free slope starting at 0.504 or a free flight path starting at 25.0005 m."
 
 ["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
 tier = "slow"

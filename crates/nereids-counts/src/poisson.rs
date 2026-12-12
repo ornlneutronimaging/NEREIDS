@@ -27,6 +27,7 @@ pub enum ActiveBound {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct PoissonFit {
+    pub(crate) last_invalid: Option<Box<crate::CountsError>>,
     pub(crate) parameters: Vec<f64>,
     pub(crate) half_deviance: f64,
     pub(crate) degrees_of_freedom: usize,
@@ -160,7 +161,7 @@ fn bound_at(value: f64, (lower, upper): (f64, f64)) -> Option<ActiveBound> {
 }
 
 enum Step {
-    NoDescent,
+    NoDescent(Option<Box<crate::CountsError>>),
     Stationary,
     Accepted {
         parameters: Vec<f64>,
@@ -490,9 +491,6 @@ impl Scoring {
                                         scoring,
                                     }));
                                 }
-                                Err(PoissonError::Model(crate::CountsError::InvalidBin {
-                                    ..
-                                })) => (),
                                 Err(
                                     e @ (PoissonError::Model(_)
                                     | PoissonError::Overflow { .. }
@@ -503,8 +501,7 @@ impl Scoring {
                             }
                         }
                         Err(PoissonError::Model(crate::CountsError::Resolution(
-                            e @ (nereids_physics::resolution::ResolutionError::PreOrigin { .. }
-                            | nereids_physics::resolution::ResolutionError::Omission { .. }),
+                            e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
                         ))) => {
                             if local && halved == HALVINGS {
                                 crossing = Some(PoissonError::Model(
@@ -512,7 +509,6 @@ impl Scoring {
                                 ));
                             }
                         }
-                        Err(PoissonError::Model(crate::CountsError::InvalidBin { .. })) => (),
                         Ok(_) => valid_trial = true,
                         Err(
                             e @ (PoissonError::InvalidExpected(_)
@@ -525,6 +521,28 @@ impl Scoring {
                 fraction *= 0.5;
             }
             Ok(None)
+        };
+        let finish = |step: Option<Step>,
+                      crossing: Option<PoissonError>,
+                      valid: bool,
+                      invalid: Option<PoissonError>| {
+            if let Some(step) = step {
+                return Ok(step);
+            }
+            if !stationary {
+                if let Some(error) = crossing {
+                    return Err(error);
+                }
+                if !valid && let Some(error) = invalid {
+                    return match error {
+                        PoissonError::Model(e @ crate::CountsError::InvalidBin { .. }) => {
+                            Ok(Step::NoDescent(Some(Box::new(e))))
+                        }
+                        _ => Err(error),
+                    };
+                }
+            }
+            Ok(Step::NoDescent(None))
         };
         if self.irregular {
             // At zero mean the likelihood has a one-sided score but no finite Fisher weight.
@@ -540,12 +558,12 @@ impl Scoring {
                     }
                 })
                 .collect();
-            return match search(&direction, None, true)? {
-                Some(step) => Ok(step),
-                None if !stationary && crossing.is_some() => Err(crossing.unwrap()),
-                None if !valid_trial && last_invalid.is_some() => Err(last_invalid.unwrap()),
-                None => Ok(Step::NoDescent),
-            };
+            return finish(
+                search(&direction, None, true)?,
+                crossing,
+                valid_trial,
+                last_invalid,
+            );
         }
         let local: Vec<_> = self.free.iter().map(|&j| parameters[j]).collect();
         let limits: Vec<_> = self.free.iter().map(|&j| bounds[j]).collect();
@@ -603,14 +621,12 @@ impl Scoring {
             })
             .collect();
         if diagonal.iter().all(|v| v.is_finite()) {
-            return match search(&diagonal, None, false)? {
-                Some(step) => Ok(step),
-                None if !stationary && crossing.is_some() => Err(crossing.unwrap()),
-                None if !stationary && !valid_trial && last_invalid.is_some() => {
-                    Err(last_invalid.unwrap())
-                }
-                None => Ok(Step::NoDescent),
-            };
+            return finish(
+                search(&diagonal, None, false)?,
+                crossing,
+                valid_trial,
+                last_invalid,
+            );
         }
         Err(PoissonError::NumericalRange)
     }
@@ -665,6 +681,7 @@ pub(crate) fn fit_poisson(
         previous.clone_from(&parameters);
         if cancelled {
             return Err(PoissonError::IterationLimit(PoissonFit {
+                last_invalid: None,
                 parameters,
                 half_deviance: deviance,
                 degrees_of_freedom: included,
@@ -693,10 +710,12 @@ pub(crate) fn fit_poisson(
                 .is_ok_and(|f| f.score_norm(&scoring.score) <= SCORE_TOLERANCE);
         let mut converged = stationary;
         let mut no_progress = false;
+        let mut last_invalid = None;
         if iterations < max_iterations {
             let step = scoring.step(model, counts, &parameters, bounds, stationary, included);
             match step {
-                Ok(Step::NoDescent) => {
+                Ok(Step::NoDescent(invalid)) => {
+                    last_invalid = invalid;
                     if let Err(indices) = &factor {
                         let columns: Vec<_> = indices.iter().map(|&i| scoring.free[i]).collect();
                         return Err(model.singular_information(&columns));
@@ -727,6 +746,7 @@ pub(crate) fn fit_poisson(
         }
         let degrees_of_freedom = included - active.iter().filter(|b| b.is_none()).count();
         let mut fit = PoissonFit {
+            last_invalid,
             covariance: vec![vec![None; parameters.len()]; parameters.len()],
             parameters,
             moving,

@@ -383,6 +383,66 @@ fn moderator_window_calibration() {
                 upper,
             },
         };
+        if size == 2773 && channel == 0. {
+            let prompt = [0.48, 0.27, 0.1, 0., 0., 0.];
+            let pulse = resolver.resolution(&prompt, 25.).unwrap();
+            let generator = counts::CountsConfig {
+                temperature: counts::Parameter::fixed(296.),
+                ..cfg.clone()
+            };
+            let means = counts::predict_counts_at_level(
+                &data,
+                &counts::Calibration::new(scale, pulse),
+                &generator,
+                &[0.],
+                0,
+            )
+            .unwrap();
+            let counts_at = |arm: &[f64]| arm.iter().map(|x| x.round() as u64).collect();
+            let observed = counts::CountsData {
+                open: counts_at(&means[..size]),
+                sample: counts_at(&means[size..]),
+                ..data.clone()
+            };
+            for free_path in [false, true] {
+                let mut shape = prompt.map(Fixed);
+                let path = if free_path {
+                    free(25.0005, 24.97, 25.03)
+                } else {
+                    shape[0] = free(1.05 * prompt[0], 0.2, 0.8);
+                    Fixed(25.)
+                };
+                let reference = counts::Reference {
+                    composition: cfg.groups.clone(),
+                    temperature_k: 296.,
+                    t0_us: counts::Parameter::fixed(0.),
+                    flight_path_m: count_parameter(path),
+                    kernel: counts::CalibrationKernel::Moderator(Moderator::new(
+                        grid.clone(),
+                        shape.map(count_parameter),
+                    )),
+                };
+                let name = if free_path {
+                    "flight path"
+                } else {
+                    "alpha slope"
+                };
+                match counts::calibrate_counts(&observed, &reference, &cfg) {
+                    Ok((cal, stats)) => {
+                        let expected = if free_path { 25. } else { prompt[0] };
+                        if stats.max_pre_origin_fraction > cfg.pre_origin_limit
+                            || (cal.values[0] - expected).abs() > 0.001
+                        {
+                            failures.push(format!(
+                                "prompt {name} recovered {} with omission {}",
+                                cal.values[0], stats.max_pre_origin_fraction
+                            ));
+                        }
+                    }
+                    Err(e) => failures.push(format!("prompt {name} recovery failed. {e}")),
+                }
+            }
+        }
         config.layout.time_zero_us = free(0.015, -0.3, 0.3);
         config.layout.path_m = free(25.0005, 24.97, 25.03);
         let stages = if channel > 0. {

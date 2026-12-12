@@ -11,7 +11,7 @@ struct Omission {
 
 pub struct DetectorQuadrature {
     pub grid: FlightTimeGrid,
-    /// Largest flat-flux bin fraction omitted before the origin and at discarded nodes.
+    /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded nodes.
     pub max_pre_origin_fraction: f64,
     pre_origin_limit: f64,
     pulse: Option<super::pulse_response::PulseResponse>,
@@ -130,20 +130,9 @@ impl Resolution {
         order: usize,
         limit: f64,
         probes: &[Resolution],
-        response: &Resolution,
     ) -> Result<DetectorQuadrature, ResolutionError> {
         if !matches!(self, Self::IkedaCarpenter(_)) {
-            let grid =
-                self.stencil_quadrature(edges, knots, features, level, order, limit, probes)?;
-            if std::ptr::eq(self, response) {
-                return Ok(grid);
-            }
-            let (low, high) = response.detector_window(edges, limit)?.bounds;
-            let bounds = grid.grid.cell_boundaries();
-            if low < bounds[0] || high > bounds[bounds.len() - 1] {
-                return Err(ResolutionError::GridRange);
-            }
-            return grid.translated_response(response, edges, 0.);
+            return self.stencil_quadrature(edges, knots, features, level, order, limit, probes);
         }
         let mut fractions = Vec::new();
         let mut window = self.window(edges, limit, Some(&mut fractions))?;
@@ -151,12 +140,6 @@ impl Resolution {
             let (lo, hi) = probe.detector_support(edges[0], edges[edges.len() - 1])?;
             window.bounds.0 = window.bounds.0.min(lo.max(edges[0] * f64::EPSILON));
             window.bounds.1 = window.bounds.1.max(hi);
-        }
-        if !std::ptr::eq(self, response) {
-            let (lo, hi) = response.detector_support(edges[0], edges[edges.len() - 1])?;
-            if lo.max(edges[0] * f64::EPSILON) < window.bounds.0 || hi > window.bounds.1 {
-                return Err(ResolutionError::GridRange);
-            }
         }
         let mut q = self.quadrature(
             edges,
@@ -170,11 +153,7 @@ impl Resolution {
             Some(window),
         )?;
         q.select_nodes(self, edges, &fractions, probes)?;
-        if std::ptr::eq(self, response) {
-            Ok(q)
-        } else {
-            q.translated_response(response, edges, 0.)
-        }
+        Ok(q)
     }
 
     fn stencil_window(
@@ -468,7 +447,7 @@ impl DetectorQuadrature {
         origin: &[f64],
         probes: &[Resolution],
     ) -> Result<(), ResolutionError> {
-        let scale = EnergyScale::nominal(start.flight_path_m());
+        let budget = 0.5 * self.pre_origin_limit;
         let mut order: Vec<_> = self
             .grid
             .nodes()
@@ -478,7 +457,7 @@ impl DetectorQuadrature {
             .map(|(i, (&t, &w))| {
                 let mass = |res: &Resolution| {
                     w * res
-                        .kernel(t, scale.energy_ev(t))
+                        .kernel(t, EnergyScale::nominal(res.flight_path_m()).energy_ev(t))
                         .probability(edges[0] - t, edges[self.bins] - t)
                 };
                 (i, mass(start), probes.iter().map(mass).fold(0., f64::max))
@@ -516,10 +495,9 @@ impl DetectorQuadrature {
             count = mid;
             let fraction = self.omitted_fraction(edges, origin, &omitted)?.1;
             // A free storage component can carry mass even when its starting fraction is zero.
-            let mut covered = fraction <= self.pre_origin_limit;
+            let mut covered = fraction <= budget;
             for guard in &guards {
-                covered = covered
-                    && guard.omitted_fraction(edges, origin, &omitted)?.1 <= self.pre_origin_limit;
+                covered = covered && guard.omitted_fraction(edges, origin, &omitted)?.1 <= budget;
             }
             if covered {
                 low = mid;
@@ -532,14 +510,19 @@ impl DetectorQuadrature {
             omitted[order[low].0] = 0.;
         }
         let first_bins = omitted
-            .iter()
+            .iter_mut()
             .enumerate()
-            .map(|(i, &drop)| {
-                if drop != 0. {
+            .map(|(i, drop)| {
+                if *drop != 0. {
                     return None;
                 }
-                self.first_receiving_bin(i)
-                    .or_else(|| guards.iter().filter_map(|g| g.first_receiving_bin(i)).min())
+                let bin = self
+                    .first_receiving_bin(i)
+                    .or_else(|| guards.iter().filter_map(|g| g.first_receiving_bin(i)).min());
+                if bin.is_none() {
+                    *drop = 1.;
+                }
+                bin
             })
             .collect();
         self.omitted = Some(std::sync::Arc::new(Omission {
@@ -614,11 +597,10 @@ impl DetectorQuadrature {
             return Err(ResolutionError::InvalidTime);
         }
         if let Some(layout) = &self.omitted {
-            if !matches!(resolution, Resolution::IkedaCarpenter(_))
-                || edges.len() != self.bins + 1
-                || !shift.is_finite()
-                || edges[0] <= shift
-            {
+            let Resolution::IkedaCarpenter(ic) = resolution else {
+                return Err(ResolutionError::InvalidTime);
+            };
+            if edges.len() != self.bins + 1 || !shift.is_finite() || edges[0] <= shift {
                 return Err(ResolutionError::InvalidTime);
             }
             let mut origin = Vec::new();
@@ -633,16 +615,38 @@ impl DetectorQuadrature {
                 self.pre_origin_limit,
                 true,
             )?;
-            let (i, fraction) = q.omitted_fraction(edges, &origin, &layout.mask)?;
-            if fraction > self.pre_origin_limit {
-                return Err(ResolutionError::Omission {
-                    low: edges[i],
-                    high: edges[i + 1],
-                    fraction,
-                    limit: self.pre_origin_limit,
-                });
+            let boundaries = q.grid.cell_boundaries();
+            let (low, high) = window.bounds;
+            let left = boundaries[0];
+            let right = boundaries[boundaries.len() - 1];
+            if low < left || high > right {
+                let rule = FlightTimeGrid::on_boundaries(vec![0., 1.], 12)?;
+                let scale = EnergyScale::nominal(resolution.flight_path_m());
+                for (anchor, span, sign) in [(left, left - low, -1.), (right, high - right, 1.)] {
+                    let mut offset = 0.;
+                    let alpha = ic.params().alpha.eval(ic.energy(scale.energy_ev(anchor)));
+                    let mut width = (edges[1] - edges[0]).min(1. / alpha);
+                    if sign > 0. && span > 0. {
+                        width = span / 16.;
+                    }
+                    while offset < span {
+                        let end = (offset + width).min(span);
+                        for (&x, &w) in rule.nodes().iter().zip(rule.weights()) {
+                            let t = anchor + sign * (end - offset).mul_add(x, offset);
+                            let k = resolution.kernel(t, scale.energy_ev(t));
+                            for j in k.bin_range(t, edges) {
+                                origin[j] += w
+                                    * (end - offset)
+                                    * k.probability(edges[j] - t, edges[j + 1] - t)
+                                    / (edges[j + 1] - edges[j]);
+                            }
+                        }
+                        offset = end;
+                        width *= 2.;
+                    }
+                }
             }
-            q.max_pre_origin_fraction = fraction;
+            q.max_pre_origin_fraction = q.omitted_fraction(edges, &origin, &layout.mask)?.1;
             q.omitted = Some(layout.clone());
             return Ok(q);
         }
