@@ -53,7 +53,6 @@ jobs:
 
   release-checks:
     needs: release-tag
-    if: needs.release-tag.outputs.kind == 'stable'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -256,9 +255,9 @@ jobs:
   # ── Publish library to PyPI ───────────────────────────────────────────
   publish-pypi:
     name: Publish to PyPI
-    needs: [release-checks, build-wheels, build-sdist]
+    needs: [release-tag, release-checks, build-wheels, build-sdist]
     runs-on: ubuntu-latest
-    if: ${{ !inputs.dry_run }}
+    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     environment:
       name: pypi
       url: https://pypi.org/p/nereids
@@ -291,9 +290,9 @@ jobs:
   # ── Publish GUI to PyPI ───────────────────────────────────────────────
   publish-gui-pypi:
     name: Publish GUI to PyPI
-    needs: [release-checks, build-gui]
+    needs: [release-tag, release-checks, build-gui]
     runs-on: ubuntu-latest
-    if: ${{ !inputs.dry_run }}
+    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     environment:
       name: pypi-gui
       url: https://pypi.org/p/nereids-gui
@@ -316,9 +315,9 @@ jobs:
   # ── Publish Rust crates to crates.io ──────────────────────────────────
   publish-crates:
     name: Publish to crates.io
-    needs: [release-checks, build-wheels]
+    needs: [release-tag, release-checks, build-wheels]
     runs-on: ubuntu-latest
-    if: ${{ !inputs.dry_run }}
+    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     environment:
       name: crates-io
       url: https://crates.io/crates/nereids-core
@@ -354,7 +353,7 @@ jobs:
   # ── GitHub Release ────────────────────────────────────────────────────
   github-release:
     name: GitHub Release
-    needs: [release-checks, build-wheels, build-sdist, build-gui, build-macos-app]
+    needs: [release-tag, release-checks, build-wheels, build-sdist, build-gui, build-macos-app]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     steps:
@@ -400,13 +399,14 @@ jobs:
         with:
           files: release/*
           generate_release_notes: true
+          prerelease: ${{ needs.release-tag.outputs.kind == 'candidate' }}
 
   # ── Update Homebrew cask ─────────────────────────────────────────────
   update-homebrew:
     name: Update Homebrew Cask
-    needs: [release-checks, github-release]
+    needs: [release-tag, release-checks, github-release]
     runs-on: macos-latest
-    if: ${{ !inputs.dry_run }}
+    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:

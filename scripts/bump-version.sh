@@ -214,4 +214,5 @@ else
     echo "  2. Commit: git commit -S -am 'Bump version to $NEW_VERSION'"
     echo "  3. Open a release-preparation PR into next."
     echo "  4. Follow docs/guide/src/releases.md to promote and tag the tested commit."
+    echo "  5. After the stable release, refresh the cask template with the verified DMG digest."
 fi

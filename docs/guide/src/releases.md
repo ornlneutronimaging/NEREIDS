@@ -6,8 +6,10 @@ versions to the intended stable version before cutting a candidate. Both
 
 ## Cut a candidate
 
-After the server tests pass on `next`, hold that commit while QA evaluates
-it. Fast-forward `qa` and push a lightweight candidate tag together. For example:
+After the server tests and push CI pass on `next`, hold that commit while QA
+evaluates it. Both candidate and stable tags require a green `next` CI run
+for that exact commit, Clippy and the cask update test. Fast-forward `qa` and
+push a lightweight candidate tag together. For example:
 
 ```sh
 git fetch origin &&
@@ -45,3 +47,15 @@ Resume feature merges once all three branches point to the released commit.
 Use archive tags outside the `v*` namespace. For example, reserve
 `archive/main-pre-0.4.0` for the owner's one-time backup of the old `main`.
 Every tag beginning with `v` starts the publish workflow.
+
+## Refresh the cask template
+
+Once the stable DMG is available, verify its SHA-256 against the GitHub
+release asset digest. In a follow-up PR to `next`, update the template
+version and checksum together. For 0.4.0, set `SHA256` to the verified
+64-digit hexadecimal digest before running these commands.
+
+```sh
+python3 scripts/update_cask.py homebrew/nereids.rb 0.4.0 "$SHA256"
+python3 scripts/test_update_cask.py
+```
