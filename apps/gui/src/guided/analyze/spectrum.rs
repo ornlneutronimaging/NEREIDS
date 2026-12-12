@@ -245,16 +245,10 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
     };
     let fit_line = if show_counts {
-        let fitted = state.counts_pixel.as_ref().or_else(|| match selection {
-            SpectrumSelection::Pixel { y, x } => state
-                .counts_spatial
-                .as_ref()?
-                .get((y, x))?
-                .as_ref()?
-                .as_ref()
-                .ok(),
-            SpectrumSelection::Roi { .. } => None,
-        });
+        let fitted = fit_result_for_overlay
+            .as_ref()
+            .and_then(|s| s.report.as_ref()?.counts.as_ref())
+            .or(state.counts_pixel.as_ref());
         fitted.map(|fit| {
             Line::new(
                 "Fitted sample",

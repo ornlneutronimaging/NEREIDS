@@ -1,22 +1,6 @@
 use crate::AnalysisError;
 use nereids_core::units::EnergyScale;
 
-pub(crate) fn resolution_error(
-    error: nereids_physics::resolution::ResolutionError,
-) -> AnalysisError {
-    use nereids_physics::resolution::ResolutionError::*;
-    match error {
-        InvalidFlightPath => {
-            AnalysisError::Geometry("Supply a finite positive flight path.".into())
-        }
-        InvalidTime | FlightGrid(_) => {
-            AnalysisError::Geometry(format!("Check the detector times and bin edges. {error}"))
-        }
-        _ => AnalysisError::Input(format!(
-            "Check the pulse shape and resolution grid. {error}"
-        )),
-    }
-}
 use nereids_io::settings::{SavedCalibration, SavedLaw, SavedResolution};
 use nereids_physics::calibration::{Calibration, CalibrationBound, CalibrationRole};
 use nereids_physics::resolution::ikeda_carpenter::{
@@ -91,7 +75,7 @@ pub fn save(cal: &Calibration) -> SavedCalibration {
     }
 }
 
-pub fn resolution(stored: SavedResolution, path: f64) -> Result<Resolution, AnalysisError> {
+pub(crate) fn resolution(stored: SavedResolution, path: f64) -> Result<Resolution, AnalysisError> {
     match stored {
         SavedResolution::Gaussian { widths: [t, l, e] } => {
             GaussianParams::new(path, t, l, e).map(Resolution::Gaussian)
@@ -126,7 +110,7 @@ pub fn resolution(stored: SavedResolution, path: f64) -> Result<Resolution, Anal
         )
         .map(|ic| Resolution::IkedaCarpenter(ic.into())),
     }
-    .map_err(resolution_error)
+    .map_err(AnalysisError::from)
 }
 
 pub fn load(cal: SavedCalibration) -> Result<Calibration, AnalysisError> {
@@ -208,7 +192,7 @@ pub fn standard_errors(calibration: &Calibration) -> Vec<Option<f64>> {
 pub fn gaussian(path: f64, time: f64, length: f64) -> Result<Resolution, AnalysisError> {
     GaussianParams::new(path, time, length, 0.)
         .map(Resolution::Gaussian)
-        .map_err(resolution_error)
+        .map_err(AnalysisError::from)
 }
 pub fn tabulated(
     table: std::sync::Arc<TabulatedResolution>,
@@ -216,5 +200,5 @@ pub fn tabulated(
 ) -> Result<Resolution, AnalysisError> {
     Resolution::Tabulated(table)
         .with_flight_path(path)
-        .map_err(resolution_error)
+        .map_err(AnalysisError::from)
 }

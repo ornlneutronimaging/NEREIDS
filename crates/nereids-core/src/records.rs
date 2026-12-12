@@ -5,9 +5,13 @@ pub use axis::*;
 use ndarray::Array2;
 use serde::{Deserialize, Serialize};
 pub use settings::*;
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
+    #[serde(default)]
+    pub incident_flux: Option<Vec<(f64, f64)>>,
+    #[serde(default)]
+    pub exposure: Option<Exposure>,
     pub axis: Axis,
     pub settings: FitSettings,
     pub geometry: Geometry,
@@ -99,37 +103,8 @@ pub struct CountSpectra {
     pub beam_shape_held: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct EstimateMap {
-    pub value: Array2<Option<f64>>,
-    pub standard_error: Array2<Option<f64>>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct MapReport {
-    #[serde(default = "complete_map")]
-    pub complete: bool,
-    pub provenance: Arc<Provenance>,
-    pub estimates: BTreeMap<String, EstimateMap>,
-    pub pixels: Array2<Option<Result<Arc<FitReport>, PixelFailure>>>,
-    pub statistic: Array2<Option<Statistic>>,
-    pub degrees_of_freedom: Array2<Option<usize>>,
-    pub status_counts: BTreeMap<String, usize>,
-}
-
-fn complete_map() -> bool {
-    true
-}
-
-impl MapReport {
-    pub fn pixel(
-        &self,
-        row: usize,
-        column: usize,
-    ) -> Option<&Result<Arc<FitReport>, PixelFailure>> {
-        self.pixels.get((row, column))?.as_ref()
-    }
-}
+mod map;
+pub use map::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationReport {
@@ -188,4 +163,59 @@ pub enum PixelFailure {
     Convergence,
     #[error("Run the map again to finish.")]
     Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Exposure {
+    Override(f64),
+    ProtonCharges { sample: f64, open: f64 },
+    Equal,
+}
+
+impl Exposure {
+    pub fn ratio(self) -> f64 {
+        match self {
+            Self::Override(ratio) => ratio,
+            Self::ProtonCharges { sample, open } => sample / open,
+            Self::Equal => 1.,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum EstimateRole<'a> {
+    Density(&'a FitGroup),
+    Temperature,
+    Normalization(usize),
+    Background(usize),
+    TimeOrigin,
+    FlightPath,
+    Resolution(usize),
+}
+
+impl EstimateRole<'_> {
+    pub fn name(self) -> String {
+        match self {
+            Self::Density(g) => g.density_name(),
+            Self::Temperature => "temperature".into(),
+            Self::Normalization(i) => format!("normalization coefficient {}", i + 1),
+            Self::Background(i) => format!("background coefficient {}", i + 1),
+            Self::TimeOrigin => "time origin".into(),
+            Self::FlightPath => "flight path".into(),
+            Self::Resolution(i) => format!("resolution parameter {}", i + 1),
+        }
+    }
+}
+
+impl FitReport {
+    pub fn estimate(&self, role: EstimateRole<'_>) -> Option<&Estimate> {
+        let name = role.name();
+        self.estimates.iter().find(|e| e.name == name)
+    }
+}
+
+impl MapReport {
+    pub fn estimate(&self, role: EstimateRole<'_>) -> Option<&EstimateMap> {
+        self.estimates.get(&role.name())
+    }
 }

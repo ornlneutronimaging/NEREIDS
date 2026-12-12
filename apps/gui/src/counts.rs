@@ -1,7 +1,5 @@
 use crate::state::AppState;
-pub(crate) type PixelFits = ndarray::Array2<
-    Option<Result<std::sync::Arc<nereids_analysis::CountSpectra>, nereids_analysis::PixelFailure>>,
->;
+pub(crate) type PixelFits = std::sync::Arc<nereids_analysis::MapReport>;
 pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
     if ui
         .checkbox(

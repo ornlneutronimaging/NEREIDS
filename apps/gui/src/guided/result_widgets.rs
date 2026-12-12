@@ -14,6 +14,10 @@ pub(crate) fn summary_card(
     uncertainty_is_estimated: bool,
     counts: Option<&crate::counts::PixelFits>,
 ) {
+    let uncertainty_is_estimated = result
+        .report
+        .as_ref()
+        .map_or(uncertainty_is_estimated, |map| map.unweighted);
     let (pct, convergence) =
         nereids_analysis::convergence_count(result.n_converged, result.n_total);
     let badge = |q| match q {
@@ -252,11 +256,8 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
     }
 
     let converged = result.converged_map[[y, x]];
-    let report = result
-        .report
-        .as_ref()
-        .and_then(|map| map.pixel(y, x))
-        .and_then(|r| r.as_ref().ok());
+    let loaded = crate::guided::analyze::map_pixel(state, y, x);
+    let report = loaded.as_deref();
     let conv_badge = if let Some(message) = report.and_then(|r| nereids_analysis::fit_caution(r)) {
         Some((message, BadgeVariant::Orange))
     } else if converged {
@@ -274,14 +275,10 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
                 parameter_list(ui, report);
             }
             let (pixel_label, chi) = if let Some(fits) = &state.counts_spatial {
-                match &fits[[y, x]] {
-                    Some(Ok(f)) => ("Half deviance", f.half_deviance),
-                    Some(Err(e)) => {
-                        ui.label(e.to_string());
-                        ("Half deviance", f64::NAN)
-                    }
-                    None => ("Half deviance", f64::NAN),
+                if let Some(Err(e)) = fits.pixel(y, x) {
+                    ui.label(e.to_string());
                 }
+                ("Half deviance", fits.statistic[(y, x)] * 0.5)
             } else {
                 ("chi2_r", result.chi_squared_map[[y, x]])
             };
@@ -486,16 +483,7 @@ fn export_hdf5(
     let half_deviance;
     let degrees_of_freedom;
     let stats = if let Some(fits) = counts {
-        half_deviance = fits.map(|r| {
-            r.as_ref()
-                .and_then(|r| r.as_ref().ok())
-                .map_or(f64::NAN, |f| f.half_deviance)
-        });
-        degrees_of_freedom = fits.map(|r| {
-            r.as_ref()
-                .and_then(|r| r.as_ref().ok())
-                .map_or(f64::NAN, |f| f.degrees_of_freedom as f64)
-        });
+        (half_deviance, degrees_of_freedom) = nereids_analysis::counts_statistic_maps(fits);
         vec![
             ("half_deviance", &half_deviance),
             ("degrees_of_freedom", &degrees_of_freedom),

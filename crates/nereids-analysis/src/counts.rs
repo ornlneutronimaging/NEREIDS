@@ -8,7 +8,7 @@ use nereids_counts::{
 use nereids_physics::calibration::CalibrationStatistics;
 use std::sync::Arc;
 
-fn error(e: CountsError) -> AnalysisError {
+pub(super) fn error(e: CountsError) -> AnalysisError {
     match e {
         CountsError::IterationLimit {
             parameters,
@@ -79,7 +79,7 @@ fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> {
         shared_beam_shape: s.shared_beam_shape,
         interior_knots: s.interior_knots,
         nodes_per_bin: s.nodes_per_bin,
-        keep_map_spectra: true,
+        keep_map_spectra: false,
     })
 }
 
@@ -142,11 +142,9 @@ fn report(
         .zip(f.densities.iter().copied())
         .map(|(g, v)| (g.density_name(), v))
         .collect::<Vec<_>>();
-    values.push(("temperature".into(), f.temperature_k));
+    values.push((EstimateRole::Temperature.name(), f.temperature_k));
     match &config.beam {
-        Beam::FixedShape(shape) => {
-            values.push(("beam gain".into(), f.beam_coefficients[0] - shape[0]))
-        }
+        Beam::FixedShape(_) => values.push(("beam gain".into(), f.beam_gain.unwrap())),
         Beam::Free => values.extend(
             f.beam_coefficients
                 .iter()
@@ -158,7 +156,7 @@ fn report(
         f.normalization
             .into_iter()
             .enumerate()
-            .map(|(i, v)| (format!("normalization coefficient {}", i + 1), v)),
+            .map(|(i, v)| (EstimateRole::Normalization(i).name(), v)),
     );
     values.extend(
         ["open background", "sample background"]
@@ -181,33 +179,7 @@ fn report(
             },
         })
         .collect();
-    let residual = |values: &[u64], expected: &[f64]| {
-        crate::report::residuals(
-            values
-                .iter()
-                .zip(expected)
-                .enumerate()
-                .map(|(i, (&v, &e))| (!input.excluded[i]).then_some(v as f64 - e)),
-        )
-    };
-    let predicted = f
-        .expected_sample
-        .iter()
-        .zip(&f.expected_open)
-        .map(|(&s, &o)| ratio(s, o, data.exposure_ratio))
-        .collect::<Vec<_>>();
-    let residuals = crate::report::residuals(
-        data.sample
-            .iter()
-            .zip(&data.open)
-            .zip(&predicted)
-            .enumerate()
-            .map(|(i, ((&s, &o), &p))| {
-                (!input.excluded[i] && o > 0)
-                    .then(|| ratio(s as f64, o as f64, data.exposure_ratio) - p)
-            }),
-    );
-    FitReport {
+    let mut report = FitReport {
         selection,
         provenance: input.provenance.clone(),
         covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
@@ -224,39 +196,134 @@ fn report(
         },
         undetermined: vec![],
         dropped_bins: 0,
-        predicted,
-        residuals,
+        predicted: vec![],
+        residuals: crate::report::residuals(std::iter::empty()),
         covariance: f.covariance,
         reference_energy_ev: f.reference_energy_ev,
         errors_scaled_by_residual_variance: false,
-        counts: Some(Arc::new(CountSpectra {
-            densities: f.densities,
-            half_deviance: f.half_deviance,
-            degrees_of_freedom: f.degrees_of_freedom,
-            iterations: f.iterations,
-            observed_transmission: data
-                .sample
-                .iter()
-                .zip(&data.open)
-                .map(|(&s, &o)| ratio(s as f64, o as f64, data.exposure_ratio))
-                .collect(),
-            scaled_open: data
-                .open
-                .iter()
-                .map(|&v| data.exposure_ratio * v as f64)
-                .collect(),
-            open_residuals: residual(&data.open, &f.expected_open),
-            sample_residuals: residual(&data.sample, &f.expected_sample),
-            expected_open: f.expected_open,
-            expected_sample: f.expected_sample,
-            open: data.open.clone(),
-            sample: data.sample.clone(),
-            beam_coefficients: f.beam_coefficients,
-            beam_shape_held: f.beam_shape_held,
-        })),
+        counts: None,
+    };
+    if !f.expected_open.is_empty() {
+        attach_spectra(
+            input,
+            data,
+            &mut report,
+            f.expected_open,
+            f.expected_sample,
+            f.beam_coefficients,
+            f.beam_shape_held,
+        );
     }
+    report
 }
 
+fn attach_spectra(
+    input: &Inputs<'_>,
+    data: &CountsData,
+    report: &mut FitReport,
+    open: Vec<f64>,
+    sample: Vec<f64>,
+    beam_coefficients: Vec<f64>,
+    beam_shape_held: bool,
+) {
+    let residual = |values: &[u64], expected: &[f64]| {
+        crate::report::residuals(
+            values
+                .iter()
+                .zip(expected)
+                .enumerate()
+                .map(|(i, (&v, &e))| (!input.excluded[i]).then_some(v as f64 - e)),
+        )
+    };
+    let predicted = sample
+        .iter()
+        .zip(&open)
+        .map(|(&s, &o)| ratio(s, o, data.exposure_ratio))
+        .collect::<Vec<_>>();
+    let residuals = crate::report::residuals(
+        data.sample
+            .iter()
+            .zip(&data.open)
+            .zip(&predicted)
+            .enumerate()
+            .map(|(i, ((&s, &o), &p))| {
+                (!input.excluded[i] && o > 0)
+                    .then(|| ratio(s as f64, o as f64, data.exposure_ratio) - p)
+            }),
+    );
+    report.predicted = predicted;
+    report.residuals = residuals;
+    report.counts = Some(Arc::new(CountSpectra {
+        densities: report.estimates[..input.settings.spectrum.groups.len()]
+            .iter()
+            .map(|e| e.value)
+            .collect(),
+        half_deviance: match report.statistic {
+            Statistic::Deviance(d) => 0.5 * d,
+            _ => unreachable!(),
+        },
+        degrees_of_freedom: report.degrees_of_freedom,
+        iterations: report.iterations,
+        observed_transmission: data
+            .sample
+            .iter()
+            .zip(&data.open)
+            .map(|(&s, &o)| ratio(s as f64, o as f64, data.exposure_ratio))
+            .collect(),
+        scaled_open: data
+            .open
+            .iter()
+            .map(|&v| data.exposure_ratio * v as f64)
+            .collect(),
+        open_residuals: residual(&data.open, &open),
+        sample_residuals: residual(&data.sample, &sample),
+        expected_open: open,
+        expected_sample: sample,
+        open: data.open.clone(),
+        sample: data.sample.clone(),
+        beam_coefficients,
+        beam_shape_held,
+    }));
+}
+
+pub(super) fn replay(
+    input: &Inputs<'_>,
+    map: &MapReport,
+    report: &mut FitReport,
+) -> Result<(), AnalysisError> {
+    let data = region(input, &report.selection)?;
+    let mut config = config(input)?;
+    if let Some(shape) = &map.shared_beam {
+        config.beam = Beam::FixedShape(shape.clone());
+    }
+    let parameters: Vec<_> = report.estimates.iter().map(|v| v.value).collect();
+    let (open, sample) = nereids_counts::predict_counts_at_level(
+        &data,
+        &input.counts_calibration()?,
+        &config,
+        report.grid.level,
+        &parameters,
+    )
+    .map_err(error)?;
+    let beam_start = config.groups.len() + 1;
+    let (coefficients, held) = match &config.beam {
+        Beam::FixedShape(shape) => (
+            shape.iter().map(|s| s + parameters[beam_start]).collect(),
+            true,
+        ),
+        Beam::Free => (
+            parameters[beam_start..]
+                .iter()
+                .zip(&report.estimates[beam_start..])
+                .take_while(|(_, e)| e.name.starts_with("beam coefficient "))
+                .map(|(&v, _)| v)
+                .collect(),
+            false,
+        ),
+    };
+    attach_spectra(input, &data, report, open, sample, coefficients, held);
+    Ok(())
+}
 pub(super) fn fit(input: &Inputs<'_>, selection: &Selection) -> Result<FitReport, AnalysisError> {
     let data = region(input, selection)?;
     let config = config(input)?;
@@ -317,13 +384,14 @@ pub(super) fn map(
     input: &Inputs<'_>,
     coords: &[(usize, usize)],
     progress: &Progress<'_>,
-) -> Result<Vec<Result<FitReport, AnalysisError>>, AnalysisError> {
+    out: &mut MapReport,
+) -> Result<(), AnalysisError> {
     let calibration = input.counts_calibration()?;
     let mut config = config(input)?;
     let total = coords.len();
     if config.shared_beam_shape && matches!(config.beam, Beam::Free) {
         if progress(0, total, None) {
-            return Ok(vec![]);
+            return Ok(());
         }
         let Measurement::Counts { open_beam, .. } = &input.dataset.measurement else {
             return Err(AnalysisError::Input(
@@ -333,8 +401,33 @@ pub(super) fn map(
         let edges = input.edges.as_ref().ok_or_else(|| {
             AnalysisError::Input("Supply measured detector time-bin edges in microseconds.".into())
         })?;
+        let pool =
+            |pixels: &[(usize, usize)]| nereids_io::reduce::pool_counts(open_beam.view(), pixels);
+        let (open, contributors) = match pool(coords) {
+            Ok(open) => (open, total),
+            Err(_) => {
+                let valid: Vec<_> = coords
+                    .iter()
+                    .copied()
+                    .filter(|p| pool(std::slice::from_ref(p)).is_ok())
+                    .collect();
+                if valid.is_empty() {
+                    for &p in coords {
+                        crate::report::store_pixel(
+                            out,
+                            p,
+                            Err(AnalysisError::Input(
+                                "Supply usable integer open-beam counts.".into(),
+                            )),
+                        );
+                    }
+                    return Ok(());
+                }
+                (pool(&valid)?, valid.len())
+            }
+        };
         let pooled = CountsData {
-            open: nereids_io::reduce::pool_counts(open_beam.view(), coords)?,
+            open,
             sample: vec![],
             bin_edges_us: edges.clone().into(),
             exposure_ratio: 1.,
@@ -342,14 +435,17 @@ pub(super) fn map(
             background: [
                 input.settings.background_shapes[0]
                     .as_ref()
-                    .map(|b| b.iter().map(|v| v * total as f64).collect()),
+                    .map(|b| b.iter().map(|v| v * contributors as f64).collect()),
                 None,
             ],
         };
         config.beam =
             Beam::FixedShape(fit_open_beam_shape(pooled, &calibration, &config).map_err(error)?);
     }
-    let mut fits = Vec::with_capacity(total);
+    if let Beam::FixedShape(shape) = &config.beam {
+        out.shared_beam = Some(shape.clone());
+    }
+    let mut done = 0;
     for chunk in coords.chunks(8) {
         let regions = chunk
             .iter()
@@ -357,16 +453,21 @@ pub(super) fn map(
             .collect::<Vec<_>>();
         if regions.iter().any(Result::is_err) {
             for (&(y, x), region) in chunk.iter().zip(regions) {
-                if progress(fits.len(), total, None) {
-                    return Ok(fits);
+                if progress(done, total, None) {
+                    return Ok(());
                 }
-                fits.push(region.and_then(|d| {
-                    fit_counts(&d, &calibration, &config)
-                        .map(|f| report(Selection::Pixel(y, x), input, &d, &config, f))
-                        .map_err(error)
-                }));
+                crate::report::store_pixel(
+                    out,
+                    (y, x),
+                    region.and_then(|d| {
+                        fit_counts(&d, &calibration, &config)
+                            .map(|f| report(Selection::Pixel(y, x), input, &d, &config, f))
+                            .map_err(error)
+                    }),
+                );
+                done += 1;
             }
-            if fits.len() == total {
+            if done == total {
                 progress(total, total, None);
             }
             continue;
@@ -374,20 +475,23 @@ pub(super) fn map(
         let cube = CountsCube {
             regions: regions.into_iter().collect::<Result<_, _>>()?,
         };
-        let base = fits.len();
+        let base = done;
         let part = map_counts(&cube, &calibration, &config, &|i, n| {
             (i < n || base + i == total) && progress(base + i, total, None)
         })
         .map_err(error)?;
-        fits.extend(part.fits.into_iter().zip(&cube.regions).zip(chunk).map(
-            |((f, d), &(y, x))| {
-                f.map(|f| report(Selection::Pixel(y, x), input, d, &config, f))
-                    .map_err(error)
-            },
-        ));
+        for ((f, d), &p) in part.fits.into_iter().zip(&cube.regions).zip(chunk) {
+            crate::report::store_pixel(
+                out,
+                p,
+                f.map(|f| report(Selection::Pixel(p.0, p.1), input, d, &config, f))
+                    .map_err(error),
+            );
+            done += 1;
+        }
         if !part.complete {
             break;
         }
     }
-    Ok(fits)
+    Ok(())
 }

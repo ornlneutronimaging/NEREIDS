@@ -25,14 +25,14 @@ fn fits_embedded_project_in_both_panels() {
     state.transmission_settings.spectrum.calibrate_flight_path = false;
     let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
     assert!(
-        calibration.starts_with("Reference calibration requires a known composition"),
+        calibration.starts_with("Supply a reference with known composition"),
         "{calibration}"
     );
     state.normalization_reference_ev = Some(-1.);
     run(state, Selection::Pixel);
     assert_eq!(
         state.status_message,
-        "Normalization needs a positive reference energy or an included energy bin."
+        "Supply a positive normalization reference energy or include an energy bin."
     );
     state.normalization_reference_ev = None;
     state.set_fit_input(FitInput::RawCounts);

@@ -1,14 +1,8 @@
-use crate::{AnalysisError, FitGroup, FitPath, defaults};
+use crate::{AnalysisError, FitGroup, defaults};
 use nereids_io::project::{ProjectSnapshot, read_project};
 
 pub fn load_project(path: &std::path::Path) -> Result<ProjectSnapshot, AnalysisError> {
-    let mut snap = read_project(
-        path,
-        [
-            defaults::fit(vec![], FitPath::Transmission),
-            defaults::fit(vec![], FitPath::Counts),
-        ],
-    )?;
+    let mut snap = read_project(path, |path| defaults::fit(vec![], path))?;
     if snap.schema_version != "1.0" {
         return Ok(snap);
     }

@@ -1,7 +1,7 @@
 use crate::{AnalysisError, Axis, Geometry};
 use ndarray::{Array2, Array3};
 use nereids_io::reduce;
-pub use reduce::Exposure;
+pub use reduce::{Exposure, resolve_exposure};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -58,6 +58,8 @@ pub enum Measurement {
 pub struct Dataset {
     pub axis: Axis,
     pub geometry: Geometry,
+    #[serde(default)]
+    pub incident_flux: Option<Vec<(f64, f64)>>,
     pub measurement: Measurement,
     pub pixel_mask: Option<Array2<bool>>,
 }
@@ -291,4 +293,54 @@ pub fn scaled_open(open: &[f64], exposure: f64) -> Vec<f64> {
 
 pub fn member_density(group_density: f64, fraction: f64) -> f64 {
     group_density * fraction
+}
+
+pub fn detected_mask(
+    sample: &Array3<f64>,
+    open: Option<&Array3<f64>>,
+) -> Result<Array2<bool>, AnalysisError> {
+    Ok(reduce::detect_bad_pixels(
+        sample,
+        open,
+        Some(reduce::HOT_PIXEL_K_MAD),
+    )?)
+}
+
+pub struct NormalizationResult {
+    pub data: reduce::NormalizedData,
+    pub detected: Result<Array2<bool>, AnalysisError>,
+}
+
+pub fn normalize(
+    sample: &Array3<f64>,
+    open: &Array3<f64>,
+    exposure: Exposure,
+) -> Result<NormalizationResult, AnalysisError> {
+    let params = reduce::NormalizationParams {
+        proton_charge_sample: exposure.ratio(),
+        proton_charge_ob: 1.,
+    };
+    Ok(NormalizationResult {
+        data: reduce::normalize(sample, open, &params, None)?,
+        detected: detected_mask(sample, Some(open)),
+    })
+}
+
+pub fn effective_pixel_mask(
+    declared: Option<&Array2<bool>>,
+    detected: Option<&Array2<bool>>,
+) -> (Option<Array2<bool>>, Option<String>) {
+    match reduce::combine_masks(declared, detected) {
+        Ok(mask) => (mask, None),
+        Err(_) => {
+            let (h, w) = declared.unwrap().dim();
+            let (dh, dw) = detected.unwrap().dim();
+            (
+                detected.cloned(),
+                Some(format!(
+                    "Declared pixel mask {h} × {w} does not match the data geometry {dh} × {dw}; declared mask ignored for this recomputation — detected-only mask applied"
+                )),
+            )
+        }
+    }
 }

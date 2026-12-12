@@ -3,6 +3,8 @@
 //! Fit configurations and calibration use JSON. Full reports are compressed UTF-8 RON datasets under `/results`.
 //! The optional float64 dataset `/data/bin_edges_us` contains measured detector-time edges in microseconds.
 
+mod fields;
+mod map;
 mod reports;
 pub use reports::ProjectReports;
 mod read_config;
@@ -557,7 +559,10 @@ fn optional_attr<T>(
 }
 
 /// Load a project snapshot from an HDF5 file at `path`.
-pub fn read_project(path: &Path, defaults: [FitSettings; 2]) -> Result<ProjectSnapshot, IoError> {
+pub fn read_project(
+    path: &Path,
+    migration_settings: impl Fn(FitPath) -> FitSettings,
+) -> Result<ProjectSnapshot, IoError> {
     let file = hdf5::File::open(path).map_err(|e| IoError::Hdf5Error(format!("open: {e}")))?;
 
     let mut snap = read_meta(&file)?;
@@ -567,7 +572,10 @@ pub fn read_project(path: &Path, defaults: [FitSettings; 2]) -> Result<ProjectSn
     ) {
         return Err(hdf5_err("unsupported project schema", &snap.schema_version));
     }
-    [snap.transmission, snap.counts] = defaults;
+    if snap.schema_version != PROJECT_SCHEMA_VERSION {
+        snap.transmission = migration_settings(FitPath::Transmission);
+        snap.counts = migration_settings(FitPath::Counts);
+    }
     read_config(&file, &mut snap)?;
     snap.isotope_compositions()?;
     read_data_links(&file, &mut snap)?;

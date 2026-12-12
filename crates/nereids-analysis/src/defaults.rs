@@ -55,7 +55,7 @@ pub fn background(start: f64, vary: bool) -> Param {
     }
 }
 
-pub fn calibration(time: f64, path: f64) -> (Param, Param) {
+pub(crate) fn calibration(time: f64, path: f64) -> (Param, Param) {
     (
         free(time, Some(time - 10.), Some(time + 10.)),
         free(path, Some(path * 0.95), Some(path * 1.05)),
@@ -130,30 +130,95 @@ pub fn sync_geometry(panel: &mut FitSettings, fit: bool, t: f64, l: f64) {
 }
 
 pub fn markdown() -> String {
-    let Param::Free {
-        lower: Some(lower),
-        upper: Some(upper),
-        ..
-    } = normalization(true, false)[0]
-    else {
-        unreachable!()
+    let example = FitGroup {
+        name: String::new(),
+        members: vec![],
+        density: Param::Fixed(0.),
     };
-    let Param::Free {
-        upper: Some(slope), ..
-    } = normalization(true, true)[1]
-    else {
-        unreachable!()
+    let fit = fit(vec![example], FitPath::Transmission);
+    let status = |p| match p {
+        Param::Free { .. } => "free",
+        Param::Fixed(_) => "fixed",
     };
-    let Param::Free {
-        upper: Some(time_span),
-        ..
-    } = calibration(0., 1.).0
-    else {
-        unreachable!()
+    let bound = |n: Option<f64>| n.map(|v| v.to_string()).unwrap_or_else(|| "none".into());
+    let bounds = |p| match p {
+        Param::Free { lower, upper, .. } => (lower, upper),
+        Param::Fixed(n) => (Some(n), Some(n)),
     };
-    let temperature = TEMPERATURE_K;
-    let density = INITIAL_DENSITY;
-    format!(
-        "| Quantity | Default from 0.4.0 | Was |\n|---|---|---|\n| Temperature | {temperature} K fixed; when free, bounds [1 K, none] | GUI 296 K; Python lower bound 0 |\n| Density | free, start {density:e} atoms/barn, lower 0, no upper | same |\n| Normalization | amplitude free in [{lower}, {upper}]; slope terms fixed at 0 unless \"baseline\" is on, then ±{slope} | GUI and Python fixed at 1 |\n| Background | fixed at 0; each term freed individually | GUI froze D and F and tied the rest to the amplitude |\n| Time origin and flight path in a fit | fixed | same |\n| Calibration | time origin free within ±{time_span} µs of the entered value; flight path within ±5 %; pulse family as chosen with its documented bounds; density and temperature held at the reference values | GUI only |\n| Resolution | none unless chosen; no family or width is preset | GUI preset 1 µs and 0.01 m |\n| Flight path, time origin | no default; required as section 3.2 says | 25 m in places |\n| Uncertainty of pre-normalized transmission | must be supplied, or the user chooses \"unweighted\", in which case reported errors are scaled by the residual variance and labelled so | GUI 1.0, MCP 0.01 |\n| Dead and hot pixels | detected and declared masks combined and applied in every front end | MCP never applied them |\n| Fit window mask | a bin is in the window if the energy of its time on the scale in use is inside it | two rules |\n| Reported energy scale | absolute time origin and flight path | GUI reported offset and ratio |\n"
-    )
+    let temp = fit.spectrum.temperature;
+    let (temp_low, temp_high) = bounds(temperature(temp.start(), true));
+    let density = fit.spectrum.groups[0].density;
+    let (density_low, density_high) = bounds(density);
+    let density_high = density_high.map_or_else(|| "no upper".into(), |v| format!("upper {v}"));
+    let [amp, slope, _] = fit.spectrum.normalization;
+    let (amp_low, amp_high) = bounds(amp);
+    let (_, slope_limit) = bounds(normalization(true, true)[1]);
+    let (time, path) = calibration(0., 100.);
+    let t_radius = bounds(time).1.unwrap() - time.start();
+    let l_percent = bounds(path).1.unwrap() - path.start();
+    let geometry = if [fit.time_zero_us, fit.flight_path_m]
+        .iter()
+        .flatten()
+        .any(|p| matches!(p, Param::Free { .. }))
+    {
+        "free"
+    } else {
+        "fixed"
+    };
+    let input_geometry = if fit.time_zero_us.is_none() && fit.flight_path_m.is_none() {
+        "no default"
+    } else {
+        "preset"
+    };
+    let resolution = if fit.instrument.is_none() {
+        "none unless chosen; no family or width is preset"
+    } else {
+        "preset instrument"
+    };
+    let baseline = fit.background[0];
+    let rows = [
+        ("Temperature", format!("{} K {}; when free, bounds [{} K, {}]",temp.start(),status(temp),bound(temp_low),bound(temp_high)), "GUI 296 K; Python lower bound 0"),
+        ("Density",format!("{}, start {:e} atoms/barn, lower {}, {density_high}",status(density),density.start(),bound(density_low)),"same"),
+        ("Normalization",format!("amplitude {} in [{}, {}]; slope terms {} at {} unless \"baseline\" is on, then ±{}",status(amp),bound(amp_low),bound(amp_high),status(slope),slope.start(),bound(slope_limit)),"GUI and Python fixed at 1"),
+        ("Background",format!("{} at {}; each term freed individually",status(baseline),baseline.start()),"GUI froze D and F and tied the rest to the amplitude"),
+        ("Time origin and flight path in a fit",geometry.into(),"same"),
+        ("Calibration",format!("time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; density and temperature held at the reference values",status(time)),"GUI only"),
+        ("Resolution",resolution.into(),"GUI preset 1 µs and 0.01 m"),
+        ("Flight path, time origin",format!("{input_geometry}; required as section 3.2 says"),"25 m in places"),
+        ("Uncertainty of pre-normalized transmission","must be supplied, or the user chooses \"unweighted\", in which case reported errors are scaled by the residual variance and labelled so".into(),"GUI 1.0, MCP 0.01"),
+        ("Dead and hot pixels","detected and declared masks combined and applied in every front end".into(),"MCP never applied them"),
+        ("Fit window mask","a bin is in the window if the energy of its time on the scale in use is inside it".into(),"two rules"),
+        ("Reported energy scale","absolute time origin and flight path".into(),"GUI reported offset and ratio"),
+    ];
+    let mut text = String::from("| Quantity | Default from 0.4.0 | Was |\n|---|---|---|\n");
+    for (quantity, rule, history) in rows {
+        use std::fmt::Write;
+        writeln!(&mut text, "| {quantity} | {rule} | {history} |").unwrap();
+    }
+    text
+}
+
+pub fn recorded_origin(applied_offset_us: Option<f64>) -> Option<f64> {
+    applied_offset_us.map(|_| 0.)
+}
+
+pub const TOOL_ENERGY_RANGE: (f64, f64) = (1., 100.);
+pub const TOOL_GRID_POINTS: usize = 2000;
+pub const TRACE_THRESHOLD: f64 = 3.;
+pub const INCIDENT_COUNTS: f64 = 100_000.;
+pub const REFERENCE_ENERGY_EV: f64 = 1.;
+
+pub fn full_window(energies: &[f64]) -> Option<(f64, f64)> {
+    let (first, last) = (*energies.first()?, *energies.last()?);
+    Some((first.min(last), first.max(last)))
+}
+
+pub fn edited_normalization(old: [Param; 3], amplitude: bool, baseline: bool) -> [Param; 3] {
+    let was_baseline = old[1..].iter().any(|p| matches!(p, Param::Free { .. }));
+    let was_amplitude = matches!(old[0], Param::Free { .. });
+    if was_baseline != baseline || (!baseline && was_amplitude != amplitude) {
+        normalization(amplitude || baseline, baseline)
+    } else {
+        old
+    }
 }

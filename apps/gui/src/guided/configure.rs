@@ -52,7 +52,12 @@ pub(crate) fn time_zero_field(ui: &mut egui::Ui, label: &str, value: &mut Option
         }
     });
     let response = ui.add(widget).labelled_by(id);
-    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+    let entered_zero = empty
+        && ui.input(|i| {
+            i.accesskit_action_requests(response.id, egui::accesskit::Action::SetValue)
+                .any(|r| matches!(r.data, Some(egui::accesskit::ActionData::NumericValue(0.))))
+        });
+    if entered_zero || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
         *value = Some(current);
     }
 }

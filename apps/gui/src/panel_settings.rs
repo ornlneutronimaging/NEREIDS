@@ -53,15 +53,11 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
     );
     settings.energy_range_ev = state.fit_energy_range;
     settings.reference_ev = state.normalization_reference_ev;
-    let baseline =
-        matches!(old.normalization[1], Free { .. }) || matches!(old.normalization[2], Free { .. });
-    let free_amplitude = matches!(old.normalization[0], Free { .. });
-    if state.baseline_enabled != baseline || (!baseline && anorm != free_amplitude) {
-        settings.normalization = nereids_analysis::defaults::normalization(
-            anorm || state.baseline_enabled,
-            state.baseline_enabled,
-        );
-    }
+    settings.normalization = nereids_analysis::defaults::edited_normalization(
+        old.normalization,
+        anorm,
+        state.baseline_enabled,
+    );
     settings
 }
 

@@ -43,23 +43,29 @@ fn validate(reports: &ProjectReports) -> Result<(), IoError> {
         ));
     }
     if let Some(m) = &reports.map {
-        let shape = m.pixels.dim();
-        let masked = m.pixels.iter().filter(|p| p.is_none()).count();
-        let fitted = m.pixels.iter().flatten().filter(|r| r.is_ok()).count();
-        if m.statistic.dim() != shape
-            || m.degrees_of_freedom.dim() != shape
-            || m.estimates
-                .values()
-                .any(|e| e.value.dim() != shape || e.standard_error.dim() != shape)
-            || m.status_counts.get("masked").copied().unwrap_or(0) != masked
-            || m.status_counts.get("fitted").copied().unwrap_or(0) != fitted
-            || m.pixels.indexed_iter().any(|(p, r)| {
-                r.as_ref().and_then(|r| r.as_ref().ok()).is_some_and(|f| {
-                    !valid_fit(f)
-                        || f.provenance.settings.path != m.provenance.settings.path
-                        || !matches!(f.selection,crate::records::Selection::Pixel(y,x) if (y,x)==p)
-                })
+        let shape = m.status.dim();
+        if m.estimates.len() != m.names.len()
+            || m.names.iter().any(|name| !m.estimates.contains_key(name))
+            || [
+                m.statistic.dim(),
+                m.degrees_of_freedom.dim(),
+                m.iterations.dim(),
+                m.termination.dim(),
+                m.dropped_bins.dim(),
+                m.reference_ev.dim(),
+                m.max_shift.dim(),
+                m.refinement_level.dim(),
+            ]
+            .iter()
+            .any(|d| *d != shape)
+            || m.estimates.values().any(|e| {
+                e.value.dim() != shape
+                    || e.standard_error.dim() != shape
+                    || e.bound.dim() != shape
+                    || e.determined.dim() != shape
             })
+            || m.status.iter().any(|&v| v > 8)
+            || m.complete != (!m.status.iter().any(|&s| s == 8))
         {
             return Err(hdf5_err(
                 "results/map_report",
@@ -85,12 +91,7 @@ fn validate(reports: &ProjectReports) -> Result<(), IoError> {
 }
 fn write<T: Serialize>(file: &hdf5::File, path: &str, value: Option<&T>) -> Result<(), IoError> {
     if let Some(v) = value {
-        let bytes = ron::ser::to_string(v).map_err(|e| hdf5_err(path, e))?;
-        file.new_dataset_builder()
-            .with_data(bytes.as_bytes())
-            .deflate(4)
-            .create(path)
-            .map_err(|e| hdf5_err(path, e))?;
+        super::fields::write(file, path, v)?;
     }
     Ok(())
 }
@@ -98,6 +99,9 @@ fn write<T: Serialize>(file: &hdf5::File, path: &str, value: Option<&T>) -> Resu
 fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<Option<T>, IoError> {
     if !file.link_exists(path) {
         return Ok(None);
+    }
+    if file.loc_type_by_name(path).map_err(|e| hdf5_err(path, e))? == hdf5::LocationType::Group {
+        return super::fields::read(file, path).map(Some);
     }
     let bytes = file
         .dataset(path)
@@ -111,14 +115,16 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<Option<T>,
 pub(super) fn save(file: &hdf5::File, r: &ProjectReports) -> Result<(), IoError> {
     validate(r)?;
     write(file, "results/fit_report", r.fit.as_deref())?;
-    write(file, "results/map_report", r.map.as_deref())?;
+    if let Some(map) = &r.map {
+        super::map::save(file, map)?;
+    }
     write(file, "results/calibration_report", r.calibration.as_ref())
 }
 
 pub(super) fn load(file: &hdf5::File) -> Result<ProjectReports, IoError> {
     let reports = ProjectReports {
         fit: read(file, "results/fit_report")?,
-        map: read(file, "results/map_report")?,
+        map: super::map::read(file)?.map(Arc::new),
         calibration: read(file, "results/calibration_report")?,
     };
     validate(&reports)?;

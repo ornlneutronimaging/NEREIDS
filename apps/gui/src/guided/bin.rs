@@ -150,7 +150,8 @@ fn histogram_events(state: &mut AppState) {
                 state.geometry.flight_path_m = Some(fp);
             }
 
-            state.geometry.time_zero_us = Some(0.);
+            state.geometry.time_zero_us =
+                nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
 
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;

@@ -37,6 +37,7 @@ fn dataset(dir: &Path, reference: bool) -> Dataset {
             time_zero_us: Some(fixture::T0_US),
             flight_path_m: Some(fixture::PATH_M),
         },
+        incident_flux: None,
         measurement: Measurement::Counts {
             sample: load(sample),
             open_beam: load(open),

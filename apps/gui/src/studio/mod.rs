@@ -319,15 +319,12 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    let counts_fit = state.counts_pixel.as_ref().or_else(|| {
-        state
-            .counts_spatial
-            .as_ref()?
-            .get((y, x))?
-            .as_ref()?
-            .as_ref()
-            .ok()
-    });
+    let mapped = crate::guided::analyze::map_pixel(state, y, x);
+    let counts_fit = state
+        .counts_pixel
+        .as_ref()
+        .or_else(|| mapped.as_ref()?.counts.as_ref());
+
     let measured_points: PlotPoints = (0..n_plot)
         .filter(|&i| x_values[i].is_finite())
         .filter_map(|i| {

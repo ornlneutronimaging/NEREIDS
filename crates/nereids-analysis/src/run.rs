@@ -118,6 +118,83 @@ impl<'a> Inputs<'a> {
                 "Use the supported transmission iteration limit of 500.".into(),
             ));
         }
+        for (param, measured, name) in [
+            (
+                settings.time_zero_us,
+                dataset.geometry.time_zero_us,
+                "time origin",
+            ),
+            (
+                settings.flight_path_m,
+                dataset.geometry.flight_path_m,
+                "flight path",
+            ),
+        ] {
+            if let Some(param) = param
+                && measured != Some(param.start())
+            {
+                return Err(AnalysisError::Geometry(format!(
+                    "Use the dataset {name} as the fixed value or starting point."
+                )));
+            }
+        }
+        if settings.path == FitPath::Counts {
+            if dataset.incident_flux.is_some() {
+                return Err(AnalysisError::Input(
+                    "Use the counts beam model or fit the incident flux on the transmission path."
+                        .into(),
+                ));
+            }
+            if settings.region_nuisance.is_some() {
+                return Err(AnalysisError::Input(
+                    "Use the transmission path for a regional nuisance fit.".into(),
+                ));
+            }
+            if settings.background != [Param::Fixed(0.); 5] {
+                return Err(AnalysisError::Input(
+                    "Supply detector background shapes and scales for a counts fit.".into(),
+                ));
+            }
+            if [settings.time_zero_us, settings.flight_path_m]
+                .iter()
+                .any(|p| matches!(p, Some(Param::Free { .. })))
+            {
+                return Err(AnalysisError::Input(
+                    "Use a reference calibration to vary the counts geometry.".into(),
+                ));
+            }
+            use nereids_core::records::TransmissionInstrument::*;
+            let instrument: &[Param] = match &settings.instrument {
+                Some(Gaussian(p)) => p,
+                Some(Tabulated { width, .. }) => width,
+                Some(Moderator { shape, .. }) => shape,
+                _ => &[],
+            };
+            if instrument.iter().any(|p| matches!(p, Param::Free { .. })) {
+                return Err(AnalysisError::Input(
+                    "Fix the counts instrument parameters or use a reference calibration.".into(),
+                ));
+            }
+        }
+        if settings.path == FitPath::Transmission {
+            let counts = defaults::fit(vec![], FitPath::Counts);
+            if settings.background_shapes.iter().any(Option::is_some)
+                || settings.background_scales != counts.background_scales
+            {
+                return Err(AnalysisError::Input(
+                    "Use the counts path for detector background shapes and scales.".into(),
+                ));
+            }
+            if settings.beam_shape.is_some()
+                || settings.shared_beam_shape
+                || settings.interior_knots != counts.interior_knots
+                || settings.nodes_per_bin != counts.nodes_per_bin
+            {
+                return Err(AnalysisError::Input(
+                    "Use the counts path for beam spline and count quadrature settings.".into(),
+                ));
+            }
+        }
         let reason = requires_flight_path(dataset, settings)
             .or(calibration.map(|_| FlightPathReason::Calibration));
         if let Some(message) = reason.and_then(|r| r.missing(dataset.geometry)) {
@@ -146,6 +223,11 @@ impl<'a> Inputs<'a> {
         settings.validate()?;
         let provenance = Arc::new(Provenance {
             axis: dataset.axis.clone(),
+            incident_flux: dataset.incident_flux.clone(),
+            exposure: match dataset.measurement {
+                Measurement::Counts { exposure, .. } => Some(exposure),
+                _ => None,
+            },
             settings: settings.clone(),
             geometry: dataset.geometry,
             calibration: calibration.map(crate::calibration::save),
@@ -175,17 +257,17 @@ impl<'a> Inputs<'a> {
         }
         let path = self.scale.flight_path_m;
         let resolution = match &self.settings.instrument {
-            None => Resolution::Gaussian(
-                GaussianParams::new(path, 0., 0., 0.).map_err(calibration::resolution_error)?,
-            ),
+            None => Resolution::Gaussian(GaussianParams::new(path, 0., 0., 0.)?),
             Some(nereids_io::settings::TransmissionInstrument::Measured(saved)) => {
                 calibration::resolution(saved.clone(), path)?
             }
             Some(nereids_io::settings::TransmissionInstrument::Gaussian(p)) => {
-                Resolution::Gaussian(
-                    GaussianParams::new(path, p[0].start(), p[1].start(), p[2].start())
-                        .map_err(calibration::resolution_error)?,
-                )
+                Resolution::Gaussian(GaussianParams::new(
+                    path,
+                    p[0].start(),
+                    p[1].start(),
+                    p[2].start(),
+                )?)
             }
             Some(nereids_io::settings::TransmissionInstrument::Tabulated {
                 energies,
@@ -198,8 +280,9 @@ impl<'a> Inputs<'a> {
                     kernels.clone(),
                     path,
                 )
-                .and_then(|t| t.width_corrected(width[0].start(), width[1].start(), *reference_ev))
-                .map_err(calibration::resolution_error)?;
+                .and_then(|t| {
+                    t.width_corrected(width[0].start(), width[1].start(), *reference_ev)
+                })?;
                 Resolution::Tabulated(Arc::new(table))
             }
             Some(nereids_io::settings::TransmissionInstrument::Moderator {
@@ -240,6 +323,11 @@ pub fn fit(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<FitReport, AnalysisError> {
+    if settings.region_nuisance.is_some() {
+        return Err(AnalysisError::Input(
+            "Run a transmission map to hold regional nuisance estimates.".into(),
+        ));
+    }
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     if progress(0, settings.max_iterations, None) {
         return Err(cancelled());
@@ -259,6 +347,11 @@ pub fn calibrate(
     progress: &Progress<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
     energy_scale(dataset.geometry, true)?;
+    if settings.region_nuisance.is_some() {
+        return Err(AnalysisError::Input(
+            "Run a transmission map to hold regional nuisance estimates.".into(),
+        ));
+    }
     let inputs = Inputs::new(dataset, reference, settings, calibration)?;
     if progress(0, settings.max_iterations, None) {
         return Err(cancelled());
@@ -299,23 +392,95 @@ pub fn map(
 ) -> Result<MapReport, AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     let coords = dataset.selected(&Selection::Map(mask.clone()))?;
-    let fits = if coords.is_empty() {
-        Vec::new()
-    } else {
+    let mut out = crate::report::empty_map(&inputs, &coords);
+    if !coords.is_empty() {
         match settings.path {
-            FitPath::Transmission => transmission::map(&inputs, &coords, progress)?,
-            FitPath::Counts => counts::map(&inputs, &coords, progress)?,
+            FitPath::Transmission => transmission::map(&inputs, &coords, progress, &mut out)?,
+            FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
         }
-    };
-    let (_, h, w) = dataset.shape();
-    let complete = fits.len() == coords.len();
-    Ok(crate::report::collect_map(
-        complete,
-        inputs.provenance,
-        (h, w),
-        coords.into_iter().zip(fits),
-    ))
+    }
+    let unvisited = out.status.iter().filter(|&&s| s == 8).count();
+    out.complete = unvisited == 0;
+    out.status_counts.insert("unvisited".into(), unvisited);
+    Ok(out)
 }
+pub fn predict_pixel(
+    dataset: &Dataset,
+    isotopes: &Isotopes,
+    map: &MapReport,
+    row: usize,
+    column: usize,
+) -> Result<FitReport, AnalysisError> {
+    let p = (row, column);
+    let estimates = map
+        .pixel(row, column)
+        .ok_or_else(|| AnalysisError::Input("Select a fitted map pixel.".into()))?
+        .map_err(|e| AnalysisError::Input(e.to_string()))?;
+    let provenance = &map.provenance;
+    let mut measurement = dataset.measurement.clone();
+    match (&mut measurement, provenance.exposure) {
+        (Measurement::Counts { exposure, .. }, Some(stored)) => *exposure = stored,
+        (Measurement::Transmission { .. }, None) => {}
+        _ => {
+            return Err(AnalysisError::Input(
+                "Supply the measurement used for this map.".into(),
+            ));
+        }
+    }
+    let dataset = Dataset {
+        axis: provenance.axis.clone(),
+        geometry: provenance.geometry,
+        measurement,
+        pixel_mask: None,
+        incident_flux: provenance.incident_flux.clone(),
+    };
+    let cal = provenance
+        .calibration
+        .clone()
+        .map(calibration::load)
+        .transpose()?;
+    let inputs = Inputs::new(&dataset, isotopes, &provenance.settings, cal.as_ref())?;
+    let mut report = FitReport {
+        selection: Selection::Pixel(row, column),
+        provenance: provenance.clone(),
+        undetermined: map
+            .names
+            .iter()
+            .filter(|n| map.estimates[*n].determined[p] == 0)
+            .cloned()
+            .collect(),
+        covariance_names: vec![],
+        covariance: vec![],
+        estimates,
+        statistic: map.pixel_statistic(p),
+        degrees_of_freedom: map.degrees_of_freedom[p],
+        termination: match map.termination[p] {
+            1 => "Statistical convergence",
+            2 => "Step-size convergence",
+            _ => "Stationary Poisson score",
+        }
+        .into(),
+        iterations: map.iterations[p],
+        grid: GridDiagnostics {
+            bin_averaged: inputs.edges.is_some(),
+            level: usize::from(map.refinement_level[p]),
+            max_shift: map.max_shift[p].is_finite().then_some(map.max_shift[p]),
+            max_pre_origin_fraction: None,
+        },
+        dropped_bins: map.dropped_bins[p],
+        predicted: vec![],
+        residuals: crate::report::residuals(std::iter::empty()),
+        reference_energy_ev: map.reference_ev[p],
+        errors_scaled_by_residual_variance: map.unweighted,
+        counts: None,
+    };
+    match provenance.settings.path {
+        FitPath::Transmission => transmission::replay(&inputs, map, &mut report)?,
+        FitPath::Counts => counts::replay(&inputs, map, &mut report)?,
+    }
+    Ok(report)
+}
+
 pub(crate) fn cancelled() -> AnalysisError {
     AnalysisError::Cancelled
 }

@@ -11,7 +11,7 @@ use nereids_transmission::{Instrument, Layout, Normalization, Parameter};
 use serde::{Deserialize, Serialize};
 
 mod errors;
-use errors::{fit_error, model_error};
+use errors::fit_error;
 fn parameter(p: FitParameter) -> Parameter {
     match p {
         FitParameter::Fixed(x) => Fixed(x),
@@ -39,9 +39,7 @@ fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, An
             reference_ev,
             width,
         } => Instrument::Tabulated {
-            base: TabulatedResolution::from_kernels(energies, kernels, path)
-                .map_err(calibration::resolution_error)?
-                .into(),
+            base: TabulatedResolution::from_kernels(energies, kernels, path)?.into(),
             reference_ev,
             width: width.map(parameter),
         },
@@ -119,8 +117,11 @@ pub fn predict(
     .map_err(|e| analysis_error(e, &[]))
 }
 
-fn analysis_error(error: TransmissionError, groups: &[FitGroup]) -> AnalysisError {
+pub(super) fn analysis_error(error: TransmissionError, groups: &[FitGroup]) -> AnalysisError {
     use TransmissionError::*;
+    if let Model(ModelError::Resolution(e)) = error {
+        return e.into();
+    }
     if matches!(
         error,
         InvalidInput
@@ -207,7 +208,7 @@ fn layout(input: &Inputs<'_>) -> Result<Layout, AnalysisError> {
         scale,
         Some(&input.excluded),
     )
-    .map_err(|e| AnalysisError::Input(model_error(e, &s.spectrum.groups)))?;
+    .map_err(|e| analysis_error(TransmissionError::Model(e), &s.spectrum.groups))?;
     if let Some(c) = input.calibration {
         l.apply_calibration(c);
     }
@@ -233,7 +234,7 @@ fn observations<'a>(input: &'a Inputs<'_>, data: &'a SpectrumData) -> Transmissi
     TransmissionData {
         times_us: &input.times,
         bin_edges_us: input.edges.as_deref(),
-        incident_flux: None,
+        incident_flux: input.dataset.incident_flux.as_deref(),
         transmission: &data.values,
         sigma: &data.uncertainty,
         excluded: Some(&input.excluded),
@@ -319,6 +320,69 @@ fn report(input: &Inputs<'_>, data: &SpectrumData, f: TransmissionFit) -> FitRep
     }
 }
 
+pub(super) fn replay(
+    input: &Inputs<'_>,
+    map: &MapReport,
+    report: &mut FitReport,
+) -> Result<(), AnalysisError> {
+    let data = spectrum(input.dataset, &report.selection)?;
+    let groups = groups(input)?;
+    let mut layout = layout(input)?;
+    if let Some(r) = &input.settings.region_nuisance {
+        let value = |role| -> Result<Parameter, AnalysisError> {
+            let name = errors::parameter(role, &input.settings.spectrum.groups);
+            report
+                .estimates
+                .iter()
+                .find(|e| e.name == name)
+                .map(|e| Fixed(e.value))
+                .ok_or_else(|| {
+                    AnalysisError::Input(format!("Restore the regional estimate for {name}."))
+                })
+        };
+        use nereids_transmission::Role;
+        if r.temperature {
+            layout.temperature_k = value(Role::Temperature)?;
+        }
+        if r.normalization {
+            for (i, p) in layout.normalization.coefficients.iter_mut().enumerate() {
+                *p = value(Role::Normalization(i))?;
+            }
+        }
+        if r.background {
+            for (i, p) in layout.background.iter_mut().enumerate() {
+                *p = value(Role::Background(i))?;
+            }
+        }
+    }
+    let config = TransmissionConfig {
+        groups: &groups,
+        layout,
+    };
+    let parameters: Vec<_> = report
+        .estimates
+        .iter()
+        .filter(|e| e.bound != Bound::Fixed)
+        .map(|e| e.value)
+        .collect();
+    report.predicted = predict_at_level(
+        &observations(input, &data),
+        &config,
+        report.grid.level,
+        &map.domain_excluded,
+        &parameters,
+    )
+    .map_err(|e| fit_failure(input, e))?;
+    report.residuals = crate::report::residuals(
+        data.values
+            .iter()
+            .zip(&report.predicted)
+            .enumerate()
+            .map(|(i, (v, p))| (!input.excluded[i] && !data.missing[i]).then_some(v - p)),
+    );
+    Ok(())
+}
+
 pub(super) fn fit(input: &Inputs<'_>, data: &SpectrumData) -> Result<FitReport, AnalysisError> {
     let groups = groups(input)?;
     let config = TransmissionConfig {
@@ -381,15 +445,22 @@ pub(super) fn map(
     input: &Inputs<'_>,
     coords: &[(usize, usize)],
     progress: &crate::Progress<'_>,
-) -> Result<Vec<Result<FitReport, AnalysisError>>, AnalysisError> {
+    out: &mut MapReport,
+) -> Result<(), AnalysisError> {
     let data = coords
         .iter()
         .map(|&(y, x)| spectrum(input.dataset, &Selection::Pixel(y, x)))
         .collect::<Vec<_>>();
     let valid: Vec<_> = data.iter().filter_map(|r| r.as_ref().ok()).collect();
     if valid.is_empty() {
-        return Ok(data.into_iter().map(|r| Err(r.unwrap_err())).collect());
+        for (&p, d) in coords.iter().zip(data) {
+            crate::report::store_pixel(out, p, Err(d.unwrap_err()));
+        }
+        return Ok(());
     }
+    out.domain_excluded = (0..input.times.len())
+        .map(|i| input.excluded[i] || valid.iter().all(|d| d.uncertainty[i] == f64::INFINITY))
+        .collect();
     let values = valid
         .iter()
         .flat_map(|d| d.values.iter().copied())
@@ -404,7 +475,7 @@ pub(super) fn map(
         columns: valid.len(),
         times_us: &input.times,
         bin_edges_us: input.edges.as_deref(),
-        incident_flux: None,
+        incident_flux: input.dataset.incident_flux.as_deref(),
         transmission: &values,
         sigma: &sigma,
         excluded: Some(&mask),
@@ -414,25 +485,52 @@ pub(super) fn map(
         groups: &groups,
         layout: layout(input)?,
     };
-    let map = map_transmission(
+    let region = input.settings.region_nuisance.as_ref();
+    if region
+        .is_some_and(|r| r.included.dim() != (input.dataset.shape().1, input.dataset.shape().2))
+    {
+        return Err(AnalysisError::Input(
+            "Supply a regional selection matching the detector dimensions.".into(),
+        ));
+    }
+    let active = region.map(|r| {
+        coords
+            .iter()
+            .zip(&data)
+            .filter_map(|(&p, d)| d.is_ok().then_some(r.included[p]))
+            .collect::<Vec<_>>()
+    });
+    let nuisance = region.zip(active.as_deref()).map(|(r, pixels)| {
+        nereids_transmission::fit::RegionNuisance {
+            pixels,
+            normalization: r.normalization,
+            background: r.background,
+            temperature: r.temperature,
+        }
+    });
+    let map = map_transmission_with_region(
         &cube,
         &config,
         &nereids_transmission::fit::Progress {
             cancel: &|d, t| progress(d, t, None),
         },
+        nuisance.as_ref(),
     )
     .map_err(|e| fit_failure(input, e))?;
     let mut fits = map.pixels.into_iter();
-    Ok(data
-        .into_iter()
-        .map_while(|d| match d {
-            Err(e) => Some(Err(e)),
-            Ok(d) => fits.next().map(|f| {
-                f.map(|f| report(input, &d, f))
-                    .map_err(|e| fit_failure(input, e))
-            }),
-        })
-        .collect())
+    for (&p, d) in coords.iter().zip(data) {
+        let result = match d {
+            Err(e) => Err(e),
+            Ok(d) => match fits.next() {
+                Some(f) => f
+                    .map(|f| report(input, &d, f))
+                    .map_err(|e| fit_failure(input, e)),
+                None => break,
+            },
+        };
+        crate::report::store_pixel(out, p, result);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -22,8 +22,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
-pub(crate) use run::calibrate_pixel;
 pub(crate) use run::{Selection, run};
+pub(crate) use run::{calibrate_pixel, map_pixel};
 
 struct TickRow<'a> {
     z: u32,
@@ -226,10 +226,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 if cb.changed() {
                     state.fit_energy_range = if restrict_enabled {
 
-                        state
-                            .energies
-                            .as_ref()
-                            .and_then(|e| Some((e.first()?.min(*e.last()?), e.first()?.max(*e.last()?))))
+                        state.energies.as_deref().and_then(nereids_analysis::defaults::full_window)
                     } else {
                         None
                     };
@@ -259,7 +256,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 .on_hover_text("Fit constant, slope and curvature in log energy independently for each spectrum.");
                 let mut automatic=state.normalization_reference_ev.is_none();
                 if ui.checkbox(&mut automatic,"Use fit-window midpoint for normalization").changed(){
-                    state.normalization_reference_ev=if automatic {None} else {Some(1.)};
+                    state.normalization_reference_ev=if automatic {None} else {Some(nereids_analysis::defaults::REFERENCE_ENERGY_EV)};
                     state.clear_analyze_downstream();
                 }
                 if let Some(e)=state.normalization_reference_ev.as_mut()
@@ -390,13 +387,8 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
     }
 
     let result = state.spatial_result.as_ref()?;
-    if let Some(map) = &result.report {
-        return map
-            .pixel(y, x)?
-            .as_ref()
-            .ok()
-            .cloned()
-            .map(SpectrumDisplay::from_report);
+    if result.report.is_some() {
+        return run::map_pixel(state, y, x).map(SpectrumDisplay::from_report);
     }
     let shape = result.converged_map.shape();
     if y >= shape[0] || x >= shape[1] || !result.converged_map[[y, x]] {
@@ -424,21 +416,7 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
         [maps[0][[y, x]], maps[1][[y, x]], maps[2][[y, x]]]
     });
 
-    let termination = result
-        .termination_map
-        .get((y, x))
-        .copied()
-        .flatten()
-        .or_else(|| {
-            let fit = state
-                .counts_spatial
-                .as_ref()?
-                .get((y, x))?
-                .as_ref()?
-                .as_ref()
-                .ok()?;
-            Some(("Stationary Poisson score", fit.iterations))
-        });
+    let termination = result.termination_map.get((y, x)).copied().flatten();
     Some(SpectrumDisplay {
         report: None,
         densities,
@@ -567,7 +545,10 @@ mod fit_input_tests {
             assert!(state.pending_spatial.is_none());
             assert!(!state.is_fitting);
             assert!(state.fitting_progress.is_none());
-            assert!(tx.send(Err(nereids_analysis::AnalysisError::Cancelled)).is_err());
+            assert!(
+                tx.send(Err(nereids_analysis::AnalysisError::Cancelled))
+                    .is_err()
+            );
         }
     }
 }

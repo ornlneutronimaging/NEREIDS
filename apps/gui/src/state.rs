@@ -25,7 +25,8 @@ pub(crate) use workflow::*;
 pub(crate) const MEASURED_TIME_PATH_REQUIRED: &str =
     nereids_analysis::FlightPathReason::MeasuredTime.message();
 
-type MapResult = Result<(MapDisplay, Option<crate::counts::PixelFits>), nereids_analysis::AnalysisError>;
+type MapResult =
+    Result<(MapDisplay, Option<crate::counts::PixelFits>), nereids_analysis::AnalysisError>;
 
 /// Main application state.
 pub(crate) struct AppState {
@@ -110,6 +111,13 @@ pub(crate) struct AppState {
     /// Cached residuals for the Studio dock (keyed by `fit_result_gen` + resolution config).
     pub(crate) residuals_cache: Option<CachedResiduals>,
     pub(crate) spatial_result: Option<MapDisplay>,
+    pub(crate) map_pixel_cache: std::cell::RefCell<
+        Option<(
+            std::sync::Weak<nereids_analysis::MapReport>,
+            (usize, usize),
+            Arc<nereids_analysis::FitReport>,
+        )>,
+    >,
     pub(crate) counts_spatial: Option<crate::counts::PixelFits>,
     /// Prominent feedback from last fit attempt (pixel or ROI).
     pub(crate) last_fit_feedback: Option<FitFeedback>,
@@ -290,7 +298,7 @@ impl AppState {
     }
 
     pub(crate) fn exposure(&self) -> nereids_analysis::Exposure {
-        nereids_analysis::Exposure::resolve(
+        nereids_analysis::resolve_exposure(
             (self.input_mode != InputMode::TransmissionTiff)
                 .then_some((self.proton_charge_sample, self.proton_charge_ob)),
             self.counts_charge_ratio_override,
@@ -424,26 +432,12 @@ impl AppState {
         detected: Option<Array2<bool>>,
     ) -> Option<String> {
         self.preview_spectrum = None;
-        self.detected_dead_pixels = detected.clone();
-        let mut notice = None;
-        self.dead_pixels = match (self.file_dead_pixels.clone(), detected) {
-            (Some(declared), Some(det)) if declared.dim() == det.dim() => {
-                nereids_io::reduce::combine_masks(Some(&declared), Some(&det))
-                    .expect("equal detector mask dimensions")
-            }
-            (Some(declared), Some(det)) => {
-                notice = Some(format!(
-                    "Declared pixel mask {} does not match the data \
-                     geometry {}; declared mask ignored for this \
-                     recomputation — detected-only mask applied",
-                    crate::fit_display::dimensions(declared.shape()),
-                    crate::fit_display::dimensions(det.shape())
-                ));
-                Some(det)
-            }
-            (Some(declared), None) => Some(declared),
-            (None, det) => det,
-        };
+        self.detected_dead_pixels = detected;
+        let (mask, notice) = nereids_analysis::effective_pixel_mask(
+            self.file_dead_pixels.as_ref(),
+            self.detected_dead_pixels.as_ref(),
+        );
+        self.dead_pixels = mask;
         notice
     }
 
@@ -643,6 +637,7 @@ impl Default for AppState {
             residuals_cache: None,
             spatial_result: None,
             counts_spatial: None,
+            map_pixel_cache: Default::default(),
             last_fit_feedback: None,
 
             fitting_type: None,
@@ -704,11 +699,11 @@ impl Default for AppState {
             detect_matrix_entries: Vec::new(),
             detect_groups: Vec::new(),
             detect_trace_entries: Vec::new(),
-            detect_snr_threshold: 3.0,
-            detect_i0: 100_000.0,
-            detect_energy_min: 1.0,
-            detect_energy_max: 100.0,
-            detect_n_energy_points: 2000,
+            detect_snr_threshold: nereids_analysis::defaults::TRACE_THRESHOLD,
+            detect_i0: nereids_analysis::defaults::INCIDENT_COUNTS,
+            detect_energy_min: nereids_analysis::defaults::TOOL_ENERGY_RANGE.0,
+            detect_energy_max: nereids_analysis::defaults::TOOL_ENERGY_RANGE.1,
+            detect_n_energy_points: nereids_analysis::defaults::TOOL_GRID_POINTS,
             detect_results: Vec::new(),
             pending_detect_endf: None,
             is_fetching_detect_endf: false,

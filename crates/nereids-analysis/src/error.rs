@@ -55,3 +55,20 @@ impl From<AnalysisError> for PixelFailure {
         }
     }
 }
+
+impl From<nereids_physics::resolution::ResolutionError> for AnalysisError {
+    fn from(error: nereids_physics::resolution::ResolutionError) -> Self {
+        use nereids_physics::resolution::ResolutionError::*;
+        match error {
+            InvalidFlightPath => {
+                AnalysisError::Geometry("Supply a finite positive flight path.".into())
+            }
+            InvalidTime | FlightGrid(_) => {
+                AnalysisError::Geometry(format!("Check the detector times and bin edges. {error}"))
+            }
+            _ => AnalysisError::Input(format!(
+                "Check the pulse shape and resolution grid. {error}"
+            )),
+        }
+    }
+}

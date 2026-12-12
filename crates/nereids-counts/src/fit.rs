@@ -236,6 +236,7 @@ fn solve<'a>(
         Default::default()
     };
     Ok(CountsFit {
+        beam_gain: matches!(config.beam, Beam::FixedShape(_)).then(|| p[model.beam_start]),
         beam_shape_held: matches!(config.beam, Beam::FixedShape(_)),
         refinement_level: level,
         max_grid_shift,
@@ -255,6 +256,30 @@ fn solve<'a>(
         active_bounds: fit.active_bounds,
         iterations: fit.iterations,
     })
+}
+
+pub fn predict_counts_at_level(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &CountsConfig,
+    level: usize,
+    parameters: &[f64],
+) -> Result<(Vec<f64>, Vec<f64>), CountsError> {
+    data.validate()?;
+    if level > 3 {
+        return Err(CountsError::InvalidInput("invalid fitted grid level"));
+    }
+    let coarse = Prepared::new(data, calibration, config, 0)?;
+    let prepared = if level == 0 {
+        coarse
+    } else {
+        Prepared::with_plans(data, calibration, config, level, Some(&coarse.plans), None)?
+    };
+    let model = CountsModel::for_region(data, config, Arc::new(prepared))?;
+    if parameters.len() != model.parameters.len() {
+        return Err(CountsError::InvalidInput("invalid fitted parameter count"));
+    }
+    model.predict(parameters)
 }
 
 #[derive(Clone, Debug)]

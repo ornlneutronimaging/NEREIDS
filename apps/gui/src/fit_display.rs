@@ -1,4 +1,5 @@
 use ndarray::Array2;
+use nereids_analysis::EstimateRole as E;
 
 pub(crate) fn dimensions(shape: &[usize]) -> String {
     if shape.is_empty() {
@@ -67,23 +68,21 @@ pub(crate) struct MapDisplay {
 
 impl SpectrumDisplay {
     pub(crate) fn from_report(f: std::sync::Arc<nereids_analysis::FitReport>) -> Self {
-        let estimate = |name: &str| f.estimates.iter().find(|e| e.name == name);
-        let value = |name: &str| estimate(name).map(|e| e.value);
+        let estimate = |role| f.estimate(role);
+        let value = |role| estimate(role).map(|e| e.value);
         let groups = &f.provenance.settings.spectrum.groups;
-        let baseline = std::array::from_fn(|i| {
-            value(&format!("normalization coefficient {}", i + 1)).unwrap_or(0.)
-        });
+        let baseline = std::array::from_fn(|i| value(E::Normalization(i)).unwrap_or(f64::NAN));
         let physical = f.provenance.geometry.flight_path_m.is_some();
         Self {
             densities: groups
                 .iter()
-                .map(|g| value(&g.density_name()).unwrap_or(f64::NAN))
+                .map(|g| value(E::Density(g)).unwrap_or(f64::NAN))
                 .collect(),
             uncertainties: Some(
                 groups
                     .iter()
                     .map(|g| {
-                        estimate(&g.density_name())
+                        estimate(E::Density(g))
                             .and_then(|e| e.standard_error)
                             .unwrap_or(f64::NAN)
                     })
@@ -93,26 +92,25 @@ impl SpectrumDisplay {
                 .statistic
                 .reduced(f.degrees_of_freedom)
                 .unwrap_or(f64::NAN),
-            converged: true,
+            converged: !f.termination.is_empty(),
             iterations: f.iterations,
-            termination: Some(match f.termination.as_str() {
-                "Statistical convergence" => "Statistical convergence",
-                "Step-size convergence" => "Step-size convergence",
-                _ => "Stationary Poisson score",
-            }),
+            termination: match f.termination.as_str() {
+                "Statistical convergence" => Some("Statistical convergence"),
+                "Step-size convergence" => Some("Step-size convergence"),
+                "Stationary Poisson score" => Some("Stationary Poisson score"),
+                _ => None,
+            },
             grid: Some(GridDiagnostics {
                 bin_averaged: f.grid.bin_averaged,
                 level: f.grid.level,
                 max_shift: f.grid.max_shift,
             }),
-            temperature_k: value("temperature"),
-            temperature_k_unc: estimate("temperature").and_then(|e| e.standard_error),
+            temperature_k: value(E::Temperature),
+            temperature_k_unc: estimate(E::Temperature).and_then(|e| e.standard_error),
             anorm: baseline[0],
-            background: std::array::from_fn(|i| {
-                value(&format!("background coefficient {}", i + 1)).unwrap_or(0.)
-            }),
+            background: std::array::from_fn(|i| value(E::Background(i)).unwrap_or(f64::NAN)),
 
-            energy_scale_flight_path_m: value("flight path").filter(|_| physical),
+            energy_scale_flight_path_m: value(E::FlightPath).filter(|_| physical),
             baseline: Some(baseline),
             baseline_e_ref_ev: Some(f.reference_energy_ev),
             warnings: vec![],
@@ -125,12 +123,11 @@ impl MapDisplay {
     pub(crate) fn from_report(
         map: std::sync::Arc<nereids_analysis::MapReport>,
     ) -> (Self, Option<crate::counts::PixelFits>) {
-        let shape = map.pixels.dim();
+        let shape = map.status.dim();
         let empty = || Array2::from_elem(shape, f64::NAN);
-        let parameter = |name: &str, error: bool| {
-            map.estimates.get(name).map(|m| {
-                (if error { &m.standard_error } else { &m.value }).mapv(|v| v.unwrap_or(f64::NAN))
-            })
+        let parameter = |role, error: bool| {
+            map.estimate(role)
+                .map(|m| (if error { &m.standard_error } else { &m.value }).clone())
         };
         let labels = map
             .provenance
@@ -140,22 +137,10 @@ impl MapDisplay {
             .iter()
             .map(|g| g.name.clone())
             .collect::<Vec<_>>();
-        let fitted = map
-            .pixels
-            .map(|p| p.as_ref().and_then(|r| r.as_ref().ok()).cloned());
-        let first = fitted.iter().flatten().next();
         let n_converged = map.status_counts.get("fitted").copied().unwrap_or(0);
-        let n_total = map.pixels.len() - map.status_counts.get("masked").copied().unwrap_or(0);
-        let counts =
-            (map.provenance.settings.path == nereids_analysis::FitPath::Counts).then(|| {
-                map.pixels.map(|p| {
-                    p.as_ref().map(|r| {
-                        r.as_ref()
-                            .map(|f| f.counts.as_ref().unwrap().clone())
-                            .map_err(Clone::clone)
-                    })
-                })
-            });
+        let n_total = map.status.len() - map.status_counts.get("masked").copied().unwrap_or(0);
+        let counts = (map.provenance.settings.path == nereids_analysis::FitPath::Counts)
+            .then(|| map.clone());
         let view = Self {
             density_maps: map
                 .provenance
@@ -163,7 +148,7 @@ impl MapDisplay {
                 .spectrum
                 .groups
                 .iter()
-                .map(|n| parameter(&n.density_name(), false).unwrap_or_else(empty))
+                .map(|n| parameter(E::Density(n), false).unwrap_or_else(empty))
                 .collect(),
             uncertainty_maps: map
                 .provenance
@@ -171,35 +156,35 @@ impl MapDisplay {
                 .spectrum
                 .groups
                 .iter()
-                .map(|n| parameter(&n.density_name(), true).unwrap_or_else(empty))
+                .map(|n| parameter(E::Density(n), true).unwrap_or_else(empty))
                 .collect(),
-            chi_squared_map: fitted.map(|p| {
-                p.as_ref()
-                    .and_then(|f| f.statistic.reduced(f.degrees_of_freedom))
-                    .unwrap_or(f64::NAN)
-            }),
-            converged_map: fitted.map(Option::is_some),
-            grid: fitted.map(|p| {
-                p.as_ref().map(|f| GridDiagnostics {
-                    bin_averaged: f.grid.bin_averaged,
-                    level: f.grid.level,
-                    max_shift: f.grid.max_shift,
+            chi_squared_map: map.reduced_statistics(),
+            converged_map: map.status.mapv(|s| s == 1),
+            grid: Array2::from_shape_fn(shape, |p| {
+                (map.status[p] == 1).then(|| GridDiagnostics {
+                    bin_averaged: map.provenance.axis.kind
+                        == nereids_io::spectrum::SpectrumValueKind::BinEdges,
+                    level: usize::from(map.refinement_level[p]),
+                    max_shift: map.max_shift[p].is_finite().then_some(map.max_shift[p]),
                 })
             }),
-            temperature_map: parameter("temperature", false),
-            temperature_uncertainty_map: parameter("temperature", true),
+            temperature_map: parameter(E::Temperature, false),
+            temperature_uncertainty_map: parameter(E::Temperature, true),
             baseline_maps: Some(std::array::from_fn(|i| {
-                parameter(&format!("normalization coefficient {}", i + 1), false)
-                    .unwrap_or_else(empty)
+                parameter(E::Normalization(i), false).unwrap_or_else(empty)
             })),
-            baseline_e_ref_ev: first.map(|f| f.reference_energy_ev),
-            anorm_map: parameter("normalization coefficient 1", false),
+            baseline_e_ref_ev: map.reference_ev.iter().copied().find(|v| v.is_finite()),
+            anorm_map: parameter(E::Normalization(0), false),
             background_maps: Some(std::array::from_fn(|i| {
-                parameter(&format!("background coefficient {}", i + 1), false).unwrap_or_else(empty)
+                parameter(E::Background(i), false).unwrap_or_else(empty)
             })),
             n_total,
             n_converged,
-            n_failed: n_total - n_converged,
+            n_failed: map
+                .status
+                .iter()
+                .filter(|&&code| (2..=7).contains(&code))
+                .count(),
             isotope_labels: labels,
             report: Some(map.clone()),
             ..Default::default()

@@ -108,11 +108,26 @@ mod tests {
         assert_eq!(config.spectrum.energy_range_ev, Some((4., 16.)));
         assert_eq!(
             config.spectrum.normalization[2],
-            nereids_analysis::defaults::normalization(true, true)[2]
+            FitParameter::Free {
+                start: 0.,
+                lower: Some(-0.05),
+                upper: Some(0.05)
+            }
         );
         assert_eq!(
             config.time_zero_us.zip(config.flight_path_m),
-            Some(nereids_analysis::defaults::calibration(2., 20.))
+            Some((
+                FitParameter::Free {
+                    start: 2.,
+                    lower: Some(-8.),
+                    upper: Some(12.)
+                },
+                FitParameter::Free {
+                    start: 20.,
+                    lower: Some(19.),
+                    upper: Some(21.)
+                }
+            ))
         );
         assert!(matches!(
             config.instrument,

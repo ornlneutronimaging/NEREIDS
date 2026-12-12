@@ -54,9 +54,30 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
     Ok(Dataset {
         axis,
         geometry: state.geometry,
+        incident_flux: None,
         measurement,
         pixel_mask: state.dead_pixels.clone(),
     })
+}
+
+pub(crate) fn map_pixel(
+    state: &AppState,
+    y: usize,
+    x: usize,
+) -> Option<Arc<nereids_analysis::FitReport>> {
+    let map = state.spatial_result.as_ref()?.report.as_ref()?;
+    let identity = Arc::downgrade(map);
+    if let Some((cached, p, report)) = &*state.map_pixel_cache.borrow()
+        && *p == (y, x)
+        && cached.ptr_eq(&identity)
+    {
+        return Some(report.clone());
+    }
+    let data = dataset(state, state.normalized.as_deref()).ok()?;
+    let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings).ok()?;
+    let report = Arc::new(nereids_analysis::predict_pixel(&data, &isotopes, map, y, x).ok()?);
+    *state.map_pixel_cache.borrow_mut() = Some((identity, (y, x), report.clone()));
+    Some(report)
 }
 
 fn measured_axis(state: &AppState) -> Result<nereids_analysis::Axis, String> {

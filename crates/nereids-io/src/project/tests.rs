@@ -3,13 +3,7 @@ use hdf5::types::VarLenUnicode;
 use ndarray::{Array2, Array3};
 
 pub(super) fn load_project(path: &std::path::Path) -> Result<ProjectSnapshot, IoError> {
-    read_project(
-        path,
-        [
-            FitSettings::empty(FitPath::Transmission),
-            FitSettings::empty(FitPath::Counts),
-        ],
-    )
+    read_project(path, FitSettings::empty)
 }
 
 fn minimal_snapshot() -> ProjectSnapshot {

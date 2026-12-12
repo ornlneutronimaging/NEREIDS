@@ -162,15 +162,12 @@ fn dock_residuals(ui: &mut egui::Ui, state: &mut AppState) {
         }
     };
 
-    let counts = state.counts_pixel.as_ref().or_else(|| {
-        state
-            .counts_spatial
-            .as_ref()?
-            .get((py, px))?
-            .as_ref()?
-            .as_ref()
-            .ok()
-    });
+    let mapped = crate::guided::analyze::map_pixel(state, py, px);
+    let counts = state
+        .counts_pixel
+        .as_ref()
+        .or_else(|| mapped.as_ref()?.counts.as_ref());
+
     if let Some(fit) = counts {
         let points: egui_plot::PlotPoints = fit
             .sample_residuals

@@ -62,12 +62,21 @@ fn settings_calibration_and_edges() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../nereids-io/tests/data/project-{version}.h5"));
         let old = load_project(&path).unwrap();
+        if version == "v2" {
+            assert_eq!(old.transmission.spectrum.reference_ev, Some(4.));
+            assert_eq!(old.counts.beam_shape.as_deref(), Some([1., 2.].as_slice()));
+            assert_eq!(
+                old.calibration.as_ref().unwrap().covariance,
+                vec![vec![Some(0.125)]]
+            );
+        }
         let migrated = dir.path().join(format!("{version}.h5"));
         save_project(&migrated, &old).unwrap();
         let reloaded = load_project(&migrated).unwrap();
         assert_eq!(reloaded.schema_version, "2.1");
         assert_eq!(reloaded.transmission, old.transmission);
         assert_eq!(reloaded.counts, old.counts);
+        assert_eq!(reloaded.calibration, old.calibration);
         let file = hdf5::File::open(&migrated).unwrap();
         assert!(!file.link_exists("config/transmission") && !file.link_exists("config/counts"));
         assert!(

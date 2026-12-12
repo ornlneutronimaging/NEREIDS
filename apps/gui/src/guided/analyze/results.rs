@@ -239,18 +239,11 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDispl
         let (label, color) = crate::guided::result_widgets::fit_status(result);
         ui.label(egui::RichText::new(label).color(color).strong());
 
-        let (gof_label, quality) = state
-            .counts_pixel
+        let (gof_label, quality) = result
+            .report
             .as_ref()
-            .or_else(|| {
-                state
-                    .counts_spatial
-                    .as_ref()?
-                    .get(state.selected_pixel?)?
-                    .as_ref()?
-                    .as_ref()
-                    .ok()
-            })
+            .and_then(|r| r.counts.as_ref())
+            .or(state.counts_pixel.as_ref())
             .map_or(("chi2_r", result.reduced_chi_squared), |f| {
                 ("Half deviance", f.half_deviance)
             });

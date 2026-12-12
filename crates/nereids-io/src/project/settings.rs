@@ -1,17 +1,23 @@
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{IoError, ProjectSnapshot, hdf5_err, read_str_attr, write_str_attr};
+use super::{IoError, ProjectSnapshot, hdf5_err, read_str_attr};
 
 pub use crate::settings::*;
 
 fn store<T: Serialize>(file: &hdf5::File, path: &str, value: &T) -> Result<(), IoError> {
-    let group = file.create_group(path).map_err(|e| hdf5_err(path, e))?;
-    let json = serde_json::to_string(value).map_err(|e| hdf5_err(path, e))?;
-    write_str_attr(&group, "settings", &json)
+    super::fields::write(file, path, value)
 }
 
 fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<T, IoError> {
     let group = file.group(path).map_err(|e| hdf5_err(path, e))?;
+    if group
+        .attr_names()
+        .map_err(|e| hdf5_err(path, e))?
+        .iter()
+        .any(|a| a == "kind")
+    {
+        return super::fields::read(file, path);
+    }
     serde_json::from_str(&read_str_attr(&group, "settings")?).map_err(|e| hdf5_err(path, e))
 }
 

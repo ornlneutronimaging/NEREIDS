@@ -416,18 +416,12 @@ pub(crate) fn normalize_data(state: &mut AppState) {
         None => return,
     };
 
-    let params = nereids_io::reduce::NormalizationParams {
-        proton_charge_sample: state.counts_charge_ratio(),
-        proton_charge_ob: 1.,
-    };
-
-    match nereids_io::reduce::normalize(&sample, &open_beam, &params, None) {
-        Ok(norm) => {
-            let (mask_notice, mask_err) = match nereids_io::reduce::detect_bad_pixels(
-                &sample,
-                Some(open_beam.as_ref()),
-                Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
-            ) {
+    match nereids_analysis::normalize(&sample, &open_beam, state.exposure()) {
+        Ok(nereids_analysis::NormalizationResult {
+            data: norm,
+            detected,
+        }) => {
+            let (mask_notice, mask_err) = match detected {
                 Ok(mask) => (state.set_detected_dead_pixels(Some(mask)), None),
                 Err(e) => (state.set_detected_dead_pixels(None), Some(e)),
             };
@@ -539,17 +533,10 @@ fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<()
         return Err(message);
     }
 
-    let params = nereids_io::reduce::NormalizationParams {
-        proton_charge_sample: state.counts_charge_ratio(),
-        proton_charge_ob: 1.,
-    };
-    let normalized = nereids_io::reduce::normalize(&sample_arc, &ob_arc, &params, None)
+    let result = nereids_analysis::normalize(&sample_arc, &ob_arc, state.exposure())
         .map_err(|e| format!("Normalization failed: {e}"))?;
-    let (mask_notice, mask_err) = match nereids_io::reduce::detect_bad_pixels(
-        &sample_arc,
-        Some(ob_arc.as_ref()),
-        Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
-    ) {
+    let normalized = result.data;
+    let (mask_notice, mask_err) = match result.detected {
         Ok(detected) => (state.set_detected_dead_pixels(Some(detected)), None),
         Err(e) => (state.set_detected_dead_pixels(None), Some(e)),
     };

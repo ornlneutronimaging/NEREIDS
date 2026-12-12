@@ -1,34 +1,19 @@
 use crate::error::IoError;
 use ndarray::{Array2, ArrayView3, Zip};
 
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum Exposure {
-    Override(f64),
-    ProtonCharges { sample: f64, open: f64 },
-    Equal,
-}
+pub use nereids_core::records::Exposure;
 
-impl Exposure {
-    pub fn resolve(charges: Option<(f64, f64)>, override_ratio: Option<f64>) -> Self {
-        if let Some(ratio) = override_ratio {
-            return Self::Override(ratio);
-        }
-        if let Some((sample, open)) = charges {
-            let ratio = sample / open;
-            if sample > 0. && open > 0. && ratio.is_finite() && ratio > 0. {
-                return Self::ProtonCharges { sample, open };
-            }
-        }
-        Self::Equal
+pub fn resolve_exposure(charges: Option<(f64, f64)>, override_ratio: Option<f64>) -> Exposure {
+    if let Some(ratio) = override_ratio {
+        return Exposure::Override(ratio);
     }
-
-    pub fn ratio(self) -> f64 {
-        match self {
-            Self::Override(ratio) => ratio,
-            Self::ProtonCharges { sample, open } => sample / open,
-            Self::Equal => 1.,
+    if let Some((sample, open)) = charges {
+        let ratio = sample / open;
+        if sample > 0. && open > 0. && ratio.is_finite() && ratio > 0. {
+            return Exposure::ProtonCharges { sample, open };
         }
     }
+    Exposure::Equal
 }
 
 pub fn combine_masks(

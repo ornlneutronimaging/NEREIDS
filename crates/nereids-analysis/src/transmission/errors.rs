@@ -2,24 +2,26 @@ use nereids_transmission::Role;
 use nereids_transmission::fit::{ModelError, TransmissionError};
 
 pub(super) fn parameter(role: Role, groups: &[crate::FitGroup]) -> String {
+    use crate::EstimateRole as E;
     match role {
-        Role::Density(i) => groups.get(i).map_or_else(
-            || format!("density of group {}", i + 1),
-            crate::FitGroup::density_name,
-        ),
-        Role::Temperature => "temperature".into(),
-        Role::Normalization(i) => format!("normalization coefficient {}", i + 1),
-        Role::Background(i) => format!("background coefficient {}", i + 1),
-        Role::TimeZero => "time origin".into(),
-        Role::FlightPath => "flight path".into(),
-        Role::Resolution(i) => format!("resolution parameter {}", i + 1),
+        Role::Density(i) => match groups.get(i) {
+            Some(g) => E::Density(g),
+            None => return format!("density of group {}", i + 1),
+        },
+        Role::Temperature => E::Temperature,
+        Role::Normalization(i) => E::Normalization(i),
+        Role::Background(i) => E::Background(i),
+        Role::TimeZero => E::TimeOrigin,
+        Role::FlightPath => E::FlightPath,
+        Role::Resolution(i) => E::Resolution(i),
     }
+    .name()
 }
 
 pub(super) fn model_error(error: ModelError, groups: &[crate::FitGroup]) -> String {
     match error {
         ModelError::InvalidConfiguration("normalization reference energy") => {
-            "Normalization needs a positive reference energy or an included energy bin.".into()
+            "Supply a positive normalization reference energy or include an energy bin.".into()
         }
         ModelError::InvalidConfiguration(reason) => {
             format!("Check the transmission settings for {reason}.")
@@ -39,7 +41,7 @@ pub(super) fn model_error(error: ModelError, groups: &[crate::FitGroup]) -> Stri
             parameter(role, groups)
         ),
         ModelError::CrossSection(error) => format!("Check the isotope data. {error}"),
-        ModelError::Resolution(error) => format!("Check the pulse shape. {error}"),
+        ModelError::Resolution(error) => crate::AnalysisError::from(error).to_string(),
     }
 }
 
@@ -48,7 +50,7 @@ pub(super) fn fit_error(error: TransmissionError, groups: &[crate::FitGroup]) ->
         TransmissionError::Model(error) => model_error(error, groups),
         TransmissionError::InvalidInput => "Check the lengths and values of the transmission inputs.".into(),
         TransmissionError::NoResonance => "Include a resonance in the fit window.".into(),
-        TransmissionError::InvalidReference => "Reference calibration requires a known composition with positive total density, a valid temperature and a free geometry or resolution parameter.".into(),
+        TransmissionError::InvalidReference => "Supply a reference with known composition, positive density and valid temperature. Free a geometry or resolution parameter.".into(),
         TransmissionError::InvalidSigma { point } => format!("Check the uncertainty at bin {}.", point + 1),
         TransmissionError::NonFinitePrediction { point } => format!("Check the model settings for bin {}.", point + 1),
         TransmissionError::NonFiniteJacobian { point, role } => format!("Check the bounds for {} at bin {}.", parameter(role, groups), point + 1),

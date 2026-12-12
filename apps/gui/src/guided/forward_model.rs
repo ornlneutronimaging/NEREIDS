@@ -284,9 +284,8 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let energies: Vec<f64> = if let Some(ref e) = state.energies {
         e.clone()
     } else {
-        let n = 2000;
-        let e_min = 1.0_f64;
-        let e_max = 100.0_f64;
+        let n = nereids_analysis::defaults::TOOL_GRID_POINTS;
+        let (e_min, e_max) = nereids_analysis::defaults::TOOL_ENERGY_RANGE;
         nereids_analysis::energy_grid(e_min, e_max, n, nereids_analysis::Spacing::Log).unwrap()
     };
 
@@ -346,7 +345,16 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     let plot_energies = state.fm_energies.as_ref().unwrap_or(&energies);
 
-    let (x_values, x_label) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
+    if state.fm_spectrum_axis == SpectrumAxis::TofMicroseconds
+        && let Some(reason) =
+            nereids_analysis::FlightPathReason::MeasuredTime.missing(state.geometry)
+    {
+        ui.label(format!(
+            "{reason} Check Delay (μs) and Flight path in Configure."
+        ));
+        return;
+    }
+    let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
         axis: state.fm_spectrum_axis,
         energies: Some(plot_energies),
         spectrum_values: Some(plot_energies),
@@ -355,8 +363,10 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
         delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
         n_tof: plot_energies.len(),
-    })
-    .unwrap_or_else(|| (plot_energies.clone(), "Energy (eV)"));
+    }) else {
+        ui.label("Check the energy axis and detector geometry.");
+        return;
+    };
 
     let plot_height = ui.available_height().clamp(300.0, 350.0);
     Plot::new("fm_spectrum_plot")

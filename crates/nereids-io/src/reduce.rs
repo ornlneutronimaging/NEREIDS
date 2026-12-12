@@ -515,4 +515,6 @@ pub fn require_matching_edges(sample: &[f64], open_beam: &[f64]) -> Result<(), I
 mod tests;
 
 mod region;
-pub use region::{Exposure, combine_masks, normalize_pooled, pool_counts, pool_signal};
+pub use region::{
+    Exposure, combine_masks, normalize_pooled, pool_counts, pool_signal, resolve_exposure,
+};

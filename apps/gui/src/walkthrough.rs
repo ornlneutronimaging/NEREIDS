@@ -176,6 +176,8 @@ fn missing_flight_path(gui: &mut Gui) {
             Some("")
         );
         number(gui, "Flight Path (m):", 12.5);
+        assert!(gui.state().state.geometry.time_zero_us.is_none());
+        number(gui, "Delay (μs):", 0.);
         activate(gui, Role::Link, "Normalize");
         let s = &gui.state().state;
         assert!(s.normalized.is_some());

@@ -145,6 +145,8 @@ pub enum FitPath {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FitSettings {
+    #[serde(default)]
+    pub region_nuisance: Option<RegionNuisance>,
     pub background_shapes: [Option<Vec<f64>>; 2],
     pub path: FitPath,
     pub spectrum: SpectrumSettings,
@@ -166,7 +168,7 @@ impl FitSettings {
         let spec = &self.spectrum;
         if spec.reference_ev.is_some_and(|e| !e.is_finite() || e <= 0.) {
             return Err(crate::records::RecordError::Input(
-                "Normalization needs a positive reference energy or an included energy bin.".into(),
+                "Supply a positive normalization reference energy or include an energy bin.".into(),
             ));
         }
         let invalid = |message: &str| crate::records::RecordError::Input(message.into());
@@ -239,6 +241,7 @@ impl FitSettings {
     pub fn empty(path: FitPath) -> Self {
         Self {
             path,
+            region_nuisance: None,
             spectrum: SpectrumSettings::default(),
             instrument: None,
             time_zero_us: None,
@@ -254,4 +257,13 @@ impl FitSettings {
             background_shapes: [None, None],
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegionNuisance {
+    /// True includes the pixel in the regional nuisance fit.
+    pub included: ndarray::Array2<bool>,
+    pub normalization: bool,
+    pub background: bool,
+    pub temperature: bool,
 }
