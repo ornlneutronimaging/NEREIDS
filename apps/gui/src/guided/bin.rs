@@ -38,7 +38,7 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
             ui.add_space(4.0);
             let valid_range = state.event_tof_min_us < state.event_tof_max_us;
-            ui.add_enabled_ui(valid_range, |ui| {
+            crate::theme::enabled_ui(ui, valid_range, |ui| {
                 if ui.button("Bin events").clicked() {
                     crate::edits::replace(state, "bin the events".into(), |s| {
                         crate::jobs::start(s, crate::notice::Operation::Events, histogram_events)
@@ -46,7 +46,7 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 }
                 if !valid_range {
                     ui.label(
-                        egui::RichText::new("TOF min must be less than TOF max")
+                        egui::RichText::new(q::INVALID_TIME)
                             .small()
                             .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).error),
                     );
@@ -80,7 +80,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             }) = &data.event_stats
             {
                 state.notices.info(format!(
-                    "Histogrammed {}/{} events ({} bins, {}×{} px) — dropped: {} TOF range, {} spatial, {} non-finite",
+                    "Histogrammed {}/{} events ({} bins, {}×{} px) — dropped: {} {axis} range, {} spatial, {} non-finite",
                     kept,
                     total,
                     shape[0],
@@ -88,7 +88,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
                     shape[2],
                     dropped_tof_range,
                     dropped_spatial,
-                    dropped_non_finite,
+                    dropped_non_finite, axis=q::FLIGHT_TIME,
                 ));
             } else {
                 state.notices.info(format!(

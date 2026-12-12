@@ -331,12 +331,12 @@ fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
                             ui.label(lib_label);
                             let already = state.isotope_groups.iter().any(|g| g.z == z);
                             let covered = missing_a.is_empty();
-                            if ui
-                                .add_enabled(
-                                    !fetching && !already && covered,
-                                    egui::Button::new(format!("Add {sym} Group")),
-                                )
-                                .clicked()
+                            if crate::theme::control(
+                                ui,
+                                !fetching && !already && covered,
+                                egui::Button::new(format!("Add {sym} Group")),
+                            )
+                            .clicked()
                             {
                                 add_element_group(state, z);
                             }
@@ -428,13 +428,13 @@ fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
                             design::field(ui, "Z", "", "", |ui| {
                                 ui.add(
                                     egui::DragValue::new(&mut state.periodic_table_custom_z)
-                                        .range(1..=118_u32),
+                                        .range(crate::quantity::ATOMIC_NUMBER),
                                 )
                             });
                             design::field(ui, "A", "", "", |ui| {
                                 ui.add(
                                     egui::DragValue::new(&mut state.periodic_table_custom_a)
-                                        .range(1..=999_u32),
+                                        .range(crate::quantity::MASS_NUMBER),
                                 )
                             });
                         });
@@ -461,12 +461,12 @@ fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
                             }
                         });
                         let already = state.periodic_table_selected_isotopes.contains(&(cz, ca));
-                        if ui
-                            .add_enabled(
-                                !already && has_eval,
-                                egui::Button::new(format!("Add {csym}-{ca}")),
-                            )
-                            .clicked()
+                        if crate::theme::control(
+                            ui,
+                            !already && has_eval,
+                            egui::Button::new(format!("Add {csym}-{ca}")),
+                        )
+                        .clicked()
                         {
                             state.periodic_table_selected_isotopes.push((cz, ca));
                         }
@@ -504,8 +504,7 @@ fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
                         ui.label(super::design::library_name(lib));
                         let n_sel = state.periodic_table_selected_isotopes.len();
                         ui.label(format!("{n_sel} selected"));
-                        if ui
-                            .add_enabled(!fetching, egui::Button::new("Add selected"))
+                        if crate::theme::control(ui, !fetching, egui::Button::new("Add selected"))
                             .clicked()
                         {
                             add_selected_isotopes(state);

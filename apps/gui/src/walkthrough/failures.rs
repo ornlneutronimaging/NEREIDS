@@ -130,17 +130,23 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     assert_eq!(gui.state().state.geometry.flight_path_m, Some(flight));
     assert_eq!(crate::edits::stale(&gui.state().state), None);
     visit(gui, "after-undo");
-    gui.get_by_label("✓ Ready").click();
+    access::opener(gui, "✓ Ready");
+    gui.get_by_label("✓ Ready").click_accesskit();
     gui.run_steps(3);
     assert!(gui.state().state.notices.details.is_some());
     visit(gui, "status-detail");
-    press(gui, "Close");
+    access::dialog(gui);
+    access::dismiss(gui, "Close", "✓ Ready");
+    access::opener(gui, "Home");
     let path = copy_fixture(root, "single-pixel.h5");
     crate::project::load_project_from_path(&mut gui.state_mut().state, &path);
     gui.run_steps(3);
     gui.get_by_label("Open single-pixel.h5 and discard the unsaved project and results?");
+    assert!(gui.get_by_label("Cancel").is_focused());
     visit(gui, "replace-confirmation");
-    press(gui, "Cancel");
+    access::dialog(gui);
+    access::dismiss(gui, "Cancel", "Home");
+    access::opener(gui, "Expert");
     gui.input_mut()
         .viewports
         .get_mut(&egui::ViewportId::ROOT)
@@ -150,7 +156,8 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     gui.run_steps(3);
     gui.get_by_label("Discard");
     visit(gui, "close-unsaved");
-    press(gui, "Cancel");
+    access::dialog(gui);
+    access::dismiss(gui, "Cancel", "Expert");
     output(gui, root, &mut visit);
     fits(gui, &mut visit);
     tools(gui, root, &mut visit);
@@ -177,6 +184,9 @@ fn running(gui: &mut Gui, button: &str, visit: &mut Visit<'_>) {
         gui.step();
     }
     gui.run_steps(2);
+    if access::matrix() {
+        access::running(gui);
+    }
     let text = gui.state().state.job.as_ref().unwrap().text();
     if gui
         .state()
@@ -211,6 +221,9 @@ fn running(gui: &mut Gui, button: &str, visit: &mut Visit<'_>) {
     );
     dispatch(gui, Role::Button, "Cancel");
     gui.state_mut().state.pause_publish = false;
+    if access::matrix() {
+        access::idle(gui);
+    }
 }
 
 fn fits(gui: &mut Gui, visit: &mut Visit<'_>) {
@@ -227,11 +240,12 @@ fn fits(gui: &mut Gui, visit: &mut Visit<'_>) {
         Pixel,
         "The fit window contains no usable bins. Widen the fit window.",
     );
+    access::opener(gui, "Show log");
     dispatch(gui, Role::Button, "Show log");
     assert!(gui.state().state.notices.log.is_some());
     visit(gui, "log");
-    gui.state_mut().state.notices.log = None;
-    gui.run_steps(3);
+    access::dialog(gui);
+    access::dismiss(gui, "Close", "Show log");
     dispatch(gui, Role::Button, "Use full range");
     assert!(gui.state().state.fit_energy_range.is_none());
     dispatch(gui, Role::Button, "Dismiss");

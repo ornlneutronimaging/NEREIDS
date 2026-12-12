@@ -90,11 +90,14 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui.add_space(4.0);
 
             let can_apply = state.rebin_factor > 1 && state.sample_data.is_some();
-            ui.add_enabled_ui(can_apply, |ui| {
+            crate::theme::enabled_ui(ui, can_apply, |ui| {
                 if ui.button("Apply Rebinning").clicked() {
                     start(state);
                 }
             });
+            if !can_apply {
+                ui.label("Select a factor greater than one to combine bins.");
+            }
         }
     });
 

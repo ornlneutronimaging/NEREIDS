@@ -445,7 +445,7 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                         ui.strong(format!("{} · {}", n.severity.label(), n.name()));
                         ui.label(&n.summary);
                         ui.horizontal_wrapped(|ui| {
-                            ui.add_enabled_ui(state.job.is_none(), |ui| {
+                            crate::theme::enabled_ui(ui, state.job.is_none(), |ui| {
                                 if let Some(op) = n.operation {
                                     recovery(ui, state, op);
                                 }
@@ -487,8 +487,7 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                             Some(Action::Review) => "Review settings",
                             _ => "Show log",
                         };
-                        if ui
-                            .add_enabled(state.job.is_none(), egui::Button::new(label))
+                        if crate::theme::control(ui, state.job.is_none(), egui::Button::new(label))
                             .clicked()
                         {
                             match n.action {

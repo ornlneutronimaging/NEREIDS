@@ -568,10 +568,11 @@ pub(super) fn state_from_snapshot(
                 .map(|(s, &d)| (s.clone(), d))
                 .collect();
             let summary = if result.converged {
+                let counts = state.fit_input == crate::state::FitInput::RawCounts;
                 q::quality(
-                    state.fit_input == crate::state::FitInput::RawCounts,
-                    Some(result.reduced_chi_squared),
-                    state.uncertainty_is_estimated,
+                    false,
+                    snap.single_fit_chi_squared,
+                    state.uncertainty_is_estimated && !counts,
                 )
             } else {
                 "Did not converge".into()

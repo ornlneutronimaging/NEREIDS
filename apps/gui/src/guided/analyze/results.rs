@@ -15,7 +15,8 @@ fn has_fit_details(state: &AppState) -> bool {
 
 pub(super) fn fit_info_button(ui: &mut egui::Ui, state: &mut AppState) {
     let enabled = has_fit_details(state);
-    let response = ui.add_enabled(
+    let response = crate::theme::control(
+        ui,
         enabled,
         egui::Button::new(egui::RichText::new("Fit details").strong()).small(),
     );
@@ -84,28 +85,26 @@ pub(super) fn isotope_track_picker(ctx: &egui::Context, state: &mut AppState) {
     }
     let palette = crate::theme::ThemeColors::from_ctx(ctx);
     let mut entries: Vec<PickerRow> = Vec::new();
-    for (ordinal, entry) in state.isotope_entries.iter().enumerate() {
+    for entry in &state.isotope_entries {
         if entry.enabled && entry.resonance_data.is_some() {
             entries.push(PickerRow {
                 z: entry.z,
                 a: entry.a,
                 label: isotope_track_label(&entry.symbol, entry.a),
-                color: palette.series(ordinal),
+                color: palette.series(crate::theme::ordinal(ctx, entry.z, entry.a)),
             });
         }
     }
-    let mut offset = state.isotope_entries.len();
+
     for group in &state.isotope_groups {
-        let base = offset;
-        offset += group.members.len();
         if group.enabled && group.overall_status() == EndfStatus::Loaded {
-            for (index, member) in group.members.iter().enumerate() {
+            for member in &group.members {
                 if member.resonance_data.is_some() {
                     entries.push(PickerRow {
                         z: member.z,
                         a: member.a,
                         label: isotope_track_label(&member.symbol, member.a),
-                        color: palette.series(base + index),
+                        color: palette.series(crate::theme::ordinal(ctx, member.z, member.a)),
                     });
                 }
             }
@@ -248,9 +247,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             ui.label(crate::guided::result_widgets::quality(report));
         } else {
             ui.label(q::quality(
-                state.counts_spatial.is_some(),
+                false,
                 Some(result.reduced_chi_squared),
-                state.uncertainty_is_estimated,
+                state.uncertainty_is_estimated
+                    && state.counts_spatial.is_none()
+                    && state.fit_input != FitInput::RawCounts,
             ));
         }
     });

@@ -544,17 +544,17 @@ fn draw_roi_draft_overlay(
 
     let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
 
-    painter.rect_filled(roi_rect, 0.0, crate::theme::LIGHT_INK.gamma_multiply(0.14));
+    painter.rect_filled(roi_rect, 0.0, crate::theme::OVERLAY[1].gamma_multiply(0.14));
     painter.rect_stroke(
         roi_rect,
         0.,
-        egui::Stroke::new(2.0_f32, crate::theme::DARK_INK),
+        egui::Stroke::new(2.0_f32, crate::theme::OVERLAY[0]),
         egui::StrokeKind::Inside,
     );
     painter.rect_stroke(
         roi_rect,
         0.0,
-        egui::Stroke::new(1.5_f32, crate::theme::LIGHT_INK),
+        egui::Stroke::new(1.5_f32, crate::theme::OVERLAY[1]),
         egui::StrokeKind::Outside,
     );
 }
@@ -645,17 +645,17 @@ fn draw_roi_overlay(
 
     let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
 
-    painter.rect_filled(roi_rect, 0.0, crate::theme::LIGHT_INK.gamma_multiply(0.14));
+    painter.rect_filled(roi_rect, 0.0, crate::theme::OVERLAY[1].gamma_multiply(0.14));
     painter.rect_stroke(
         roi_rect,
         0.,
-        egui::Stroke::new(2.0_f32, crate::theme::DARK_INK),
+        egui::Stroke::new(2.0_f32, crate::theme::OVERLAY[0]),
         egui::StrokeKind::Inside,
     );
     painter.rect_stroke(
         roi_rect,
         0.0,
-        egui::Stroke::new(1.5_f32, crate::theme::LIGHT_INK),
+        egui::Stroke::new(1.5_f32, crate::theme::OVERLAY[1]),
         egui::StrokeKind::Outside,
     );
 }
@@ -682,19 +682,19 @@ fn draw_roi_selected_overlay(
 
     let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
 
-    painter.circle_filled(roi_rect.left_top(), 6., crate::theme::DARK_INK);
-    painter.circle_filled(roi_rect.left_top(), 4., crate::theme::LIGHT_INK);
-    painter.rect_filled(roi_rect, 0.0, crate::theme::LIGHT_INK.gamma_multiply(0.14));
+    painter.circle_filled(roi_rect.left_top(), 6., crate::theme::OVERLAY[0]);
+    painter.circle_filled(roi_rect.left_top(), 4., crate::theme::OVERLAY[1]);
+    painter.rect_filled(roi_rect, 0.0, crate::theme::OVERLAY[1].gamma_multiply(0.14));
     painter.rect_stroke(
         roi_rect,
         0.,
-        egui::Stroke::new(2.0_f32, crate::theme::DARK_INK),
+        egui::Stroke::new(2.0_f32, crate::theme::OVERLAY[0]),
         egui::StrokeKind::Inside,
     );
     painter.rect_stroke(
         roi_rect,
         0.0,
-        egui::Stroke::new(2.0_f32, crate::theme::LIGHT_INK),
+        egui::Stroke::new(2.0_f32, crate::theme::OVERLAY[1]),
         egui::StrokeKind::Outside,
     );
 }
@@ -718,8 +718,8 @@ fn draw_pixel_marker(
     );
     let r = 4.0;
     for stroke in [
-        egui::Stroke::new(4.0_f32, crate::theme::DARK_INK),
-        egui::Stroke::new(1.5_f32, crate::theme::LIGHT_INK),
+        egui::Stroke::new(4.0_f32, crate::theme::OVERLAY[0]),
+        egui::Stroke::new(1.5_f32, crate::theme::OVERLAY[1]),
     ] {
         painter.circle_stroke(center, r, stroke);
         painter.line_segment(

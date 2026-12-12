@@ -2,7 +2,6 @@ use super::*;
 use crate::state::ThemePreference;
 use crate::theme::{TextSize, ThemeColors};
 use egui::accesskit::Action;
-use std::collections::HashSet;
 
 pub(super) fn contracts() {
     crate::theme::contrast();
@@ -11,28 +10,20 @@ pub(super) fn contracts() {
     assert_eq!(q::ORIGIN.with_unit(-1.2345678), "-1.234568 µs");
     assert_eq!(q::PATH.with_unit(25.), "25 m");
     assert_eq!(q::TEMPERATURE.value(f64::NAN), "—");
+    assert_eq!(q::CONCENTRATION.editable(12346.), "12346");
     assert!(q::ORIGIN.range().contains(&-1.) && !q::PATH.range().contains(&0.));
     assert!(q::TEMPERATURE.range().contains(&5001.));
-    use crate::guided::step_mark;
     use crate::notice::Severity::*;
-    use crate::state::EndfStatus::*;
-    use crate::widgets::{design::fetch_label, image_view::*};
-    use nereids_analysis::Quality::*;
-    fn distinct<const N: usize>(words: [&str; N]) {
-        assert_eq!(words.into_iter().collect::<HashSet<_>>().len(), N);
-    }
-    distinct([
-        step_mark(true, false, false),
-        step_mark(false, true, false),
-        step_mark(false, false, true),
-        step_mark(false, false, false),
-    ]);
-    distinct([Loaded, Pending, Fetching, Failed].map(|s| fetch_label(s, true)));
-    distinct([Info, Warning, Error].map(|s| s.label()));
-    distinct([Good, Caution, Poor, Unknown, Unweighted].map(crate::quantity::judgement));
-    distinct([Some(FAILED), Some(UNFITTED), Some(MASKED), None].map(pixel_word));
-    assert_ne!(region_state(None), region_state(Some(0)));
     let mut gui = start();
+    if matrix() {
+        rendered_names();
+        for (severity, label) in [(Error, "⚠ Error"), (Warning, "⚠ Check"), (Info, "✓ Ready")]
+        {
+            gui.state_mut().state.notices.latest.severity = severity;
+            gui.run_steps(2);
+            gui.get_by_label(label);
+        }
+    }
     for reduced in [false, true] {
         gui.state_mut().state.display.reduced_motion = reduced;
         gui.run_steps(8);
@@ -47,7 +38,7 @@ pub(super) fn contracts() {
         gui.query_all(By::new())
             .any(|n| n.is_focused() && n.accesskit_node().role() == Role::Button)
     );
-    if std::env::var_os("NEREIDS_DISPLAY_MATRIX").is_some() {
+    if matrix() {
         let trigger = By::new().role(Role::Button).label("Periodic table");
         gui.get(trigger.clone()).focus();
         gui.step();
@@ -67,10 +58,21 @@ pub(super) fn contracts() {
         }
         press(&mut gui, "Close");
         assert!(gui.get(trigger).is_focused(), "return focus to opener");
+        opener(&mut gui, "Help");
+        press(&mut gui, "Help");
+        idle(&mut gui);
+        dialog(&mut gui);
+        gui.key_press(egui::Key::Escape);
+        gui.run_steps(5);
+        assert!(gui.get_by_label("Help").is_focused());
         press(&mut gui, "Help");
         press(&mut gui, "About NEREIDS");
+        idle(&mut gui);
+        dialog(&mut gui);
+        gui.get_by_label(env!("NEREIDS_CITATION"));
+        gui.get_by_label(concat!(env!("CARGO_PKG_LICENSE"), " License"));
         press(&mut gui, "Copy citation");
-        press(&mut gui, "Close");
+        dismiss(&mut gui, "Close", "Help");
     }
 }
 
@@ -178,18 +180,36 @@ pub(super) fn name(node: &egui_kittest::Node<'_>) -> String {
 
 pub(super) fn focus(gui: &mut Gui) {
     let ctx = gui.state().state.egui_ctx.clone().unwrap();
-    let accent = ThemeColors::from_ctx(&ctx).accent;
+
     let controls: Vec<_> = gui
         .query_all(By::new())
         .filter_map(|n| {
             let a = n.accesskit_node();
-            if !a.data().supports_action(Action::Focus) || a.is_disabled() {
+            if !a.data().supports_action(Action::Focus) {
                 return None;
             }
-            Some((a.locate(), name(&n), n.rect()))
+            let label = name(&n);
+            (!a.is_disabled()).then(|| (a.locate(), label, n.rect()))
         })
         .collect();
     assert!(!controls.is_empty());
+    ctx.memory_mut(|m| {
+        if let Some(id) = m.focused() {
+            m.surrender_focus(id);
+        }
+    });
+    gui.run_steps(2);
+    for (id, label, _) in &controls {
+        gui.key_press(egui::Key::Tab);
+        gui.run_steps(2);
+        let actual = gui.query_all(By::new()).find(|n| n.is_focused());
+        assert_eq!(
+            actual.as_ref().map(|n| n.accesskit_node().locate()),
+            Some(*id),
+            "Tab expected {label}, got {:?}, order {controls:?}",
+            actual.as_ref().map(name)
+        );
+    }
     for ((target_node, target_tree), label, rect) in controls {
         gui.event(egui::Event::AccessKitActionRequest(
             egui::accesskit::ActionRequest {
@@ -200,17 +220,7 @@ pub(super) fn focus(gui: &mut Gui) {
             },
         ));
         gui.step();
-        let painted = gui.output().shapes.iter().any(|s| {
-            let egui::Shape::Rect(r) = &s.shape else {
-                return false;
-            };
-            r.stroke.width >= 2.
-                && r.stroke.color == accent
-                && r.rect.contains(rect.center())
-                && r.rect.width() <= rect.width() + 6.
-                && r.rect.height() <= rect.height() + 6.
-        });
-        assert!(painted, "No focus ring for {label} {rect:?}");
+        assert_ring(gui, &label, rect);
     }
     ctx.memory_mut(|m| {
         if let Some(id) = m.focused() {
@@ -222,14 +232,41 @@ pub(super) fn focus(gui: &mut Gui) {
 
 pub(super) fn walk(gui: &mut Gui) {
     surface::layout(gui);
-    if std::env::var_os("NEREIDS_DISPLAY_MATRIX").is_none() {
+    let state = &gui.state().state;
+    for (i, step) in GuidedStep::STEPS.into_iter().enumerate().skip(1) {
+        let reason = crate::guided::blocked(state, step);
+        let status = if state.guided_step == step {
+            "Current"
+        } else if reason.is_some() {
+            "Unavailable"
+        } else if GuidedStep::STEPS
+            .get(i + 1)
+            .is_some_and(|&s| crate::guided::blocked(state, s).is_none())
+        {
+            "Done"
+        } else {
+            "Available"
+        };
+        gui.get(
+            By::new()
+                .role(Role::Button)
+                .label(&format!("{i}  {} · {status}", step.label())),
+        );
+    }
+    if !matrix() {
         return;
     }
     let s = &gui.state().state;
     let original = s.egui_ctx.as_ref().unwrap().content_rect().size();
     let preference = s.theme_preference;
+    let motion = s.display.reduced_motion;
+    for reduced in [true, false] {
+        gui.state_mut().state.display.reduced_motion = reduced;
+        idle(gui);
+    }
+    gui.state_mut().state.display.reduced_motion = motion;
     focus(gui);
-    for size in [TextSize::Default, TextSize::Large] {
+    for size in [TextSize::Default, TextSize::Large, TextSize::Larger] {
         for theme in [ThemePreference::Light, ThemePreference::Dark] {
             for dims in [egui::vec2(1440., 900.), egui::vec2(1024., 700.)] {
                 gui.set_size(dims);
@@ -342,4 +379,289 @@ fn spectrum_labels(gui: &Gui) {
         x_axis && y_axis && caption,
         "x {x_axis} y {y_axis} temperature {caption}"
     );
+}
+
+pub(super) fn idle(gui: &mut Gui) {
+    gui.remove_cursor();
+    gui.run_steps(10);
+    assert!(gui.state().state.job.is_none());
+    assert_eq!(
+        gui.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        Duration::MAX,
+        "idle {:?}",
+        gui.state().state.guided_step
+    );
+}
+
+pub(super) fn matrix() -> bool {
+    std::env::var_os("NEREIDS_DISPLAY_MATRIX").is_some()
+}
+
+pub(super) fn opener(gui: &mut Gui, label: &str) {
+    if matrix() {
+        gui.get_by_label(label).focus();
+        gui.step();
+        assert!(gui.get_by_label(label).is_focused(), "{label}");
+    }
+}
+
+pub(super) fn dismiss(gui: &mut Gui, button: &str, opener: &str) {
+    dispatch(gui, Role::Button, button);
+    if matrix() {
+        gui.run_steps(3);
+        assert!(
+            gui.get_by_label(opener).is_focused(),
+            "return focus to {opener}"
+        );
+    }
+}
+
+pub(super) fn dialog(gui: &mut Gui) {
+    if !matrix() {
+        return;
+    }
+    gui.run_steps(4);
+    let ctx = gui.state().state.egui_ctx.clone().unwrap();
+    let modal = ctx.memory(|m| m.top_modal_layer());
+    let mut controls = Vec::new();
+    for n in gui.query_all(By::new()) {
+        let a = n.accesskit_node();
+        if a.data().supports_action(Action::Focus)
+            || matches!(
+                a.role(),
+                Role::Button | Role::RadioButton | Role::CheckBox | Role::Link
+            )
+        {
+            if a.role() != Role::Unknown {
+                name(&n);
+            }
+            if !a.is_disabled() {
+                controls.push(a.locate());
+            }
+        }
+    }
+    let mut seen = Vec::new();
+    let mut visited = Vec::new();
+    for _ in 0..controls.len() + 1 {
+        gui.key_press(egui::Key::Tab);
+        gui.run_steps(5);
+        let focused = ctx.memory(|m| m.focused());
+        let r = ctx.read_response(focused.expect("dialog focus")).unwrap();
+        assert_eq!(Some(r.layer_id), modal, "Tab escaped");
+        let n = gui
+            .query_all(By::new())
+            .find(|n| n.is_focused())
+            .expect("focused node");
+        let label = name(&n);
+        if seen.first() == Some(&label) {
+            break;
+        }
+        visited.push(
+            controls
+                .iter()
+                .position(|id| *id == n.accesskit_node().locate())
+                .expect("reachable focus target"),
+        );
+        assert_ring(gui, &label, n.rect());
+        assert!(!seen.contains(&label), "{seen:?} {label}");
+        seen.push(label);
+    }
+    assert!(!seen.is_empty());
+    let first = visited
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, id)| *id)
+        .unwrap()
+        .0;
+    visited.rotate_left(first);
+    assert!(
+        visited
+            .iter()
+            .copied()
+            .eq(controls.len() - visited.len()..controls.len()),
+        "dialog order {seen:?}"
+    );
+}
+
+fn rendered_names() {
+    use crate::state::{Colormap, EndfStatus::*, RoiSelection};
+    use crate::widgets::{design, image_view};
+    let mut value = 12346.;
+    let mut form = Harness::builder().build_ui(|ui| {
+        design::field(ui, "Concentration", "ppm", "", |ui| {
+            ui.add(crate::quantity::concentration_input(&mut value))
+        });
+        let _ = ui.button("Next");
+    });
+    form.run_steps(2);
+    form.get_by_label("Concentration").click();
+    form.run_steps(3);
+    form.get_by_label("Next").click();
+    form.run_steps(3);
+    drop(form);
+    assert_eq!(value, 12346.);
+    let ctx = egui::Context::default();
+    let fe = crate::theme::ordinal(&ctx, 26, 56);
+    assert_eq!(fe, 0);
+    assert_eq!(crate::theme::ordinal(&ctx, 9, 19), 1);
+    assert_eq!(crate::theme::ordinal(&ctx, 26, 56), fe);
+    for (status, word) in [
+        (Pending, "Pending"),
+        (Fetching, "Loading"),
+        (Loaded, "Loaded"),
+        (Failed, "Failed"),
+    ] {
+        let mut h = Harness::builder().build_ui(move |ui| {
+            design::isotope_chip(ui, "Fe-56", 0.001, status, true, ui.id());
+        });
+        h.run_steps(2);
+        h.get(
+            By::new()
+                .role(Role::Button)
+                .label(&format!("Fe-56 · {word}")),
+        );
+    }
+    for (selected, word) in [(None, "No region selected"), (Some(0), "Region 1 selected")] {
+        let mut h = Harness::builder().build_ui(move |ui| {
+            let roi = RoiSelection {
+                y_start: 0,
+                y_end: 1,
+                x_start: 0,
+                x_end: 1,
+            };
+            image_view::show_image_with_roi_editor(
+                ui,
+                &ndarray::arr2(&[[1.]]),
+                "Sample",
+                Colormap::Viridis,
+                &[roi],
+                selected,
+                None,
+            );
+        });
+        h.run_steps(2);
+        assert_eq!(h.get_by_label("Sample").value().as_deref(), Some(word));
+    }
+    for (reduced, estimated, word) in [
+        (1., false, "Good"),
+        (3., false, "Caution"),
+        (7., false, "Poor"),
+        (f64::NAN, false, "Unknown"),
+        (1., true, "Unweighted · not judged"),
+    ] {
+        let mut state = crate::state::AppState::default();
+        state.set_fit_input(crate::state::FitInput::NormalizedTransmission);
+        state.uncertainty_is_estimated = estimated;
+        let mut h = Harness::builder().build_ui(move |ui| {
+            let fit = crate::fit_display::SpectrumDisplay {
+                reduced_chi_squared: reduced,
+                converged: true,
+                ..Default::default()
+            };
+            crate::guided::analyze::results::fit_results_panel(ui, &state, &fit);
+        });
+        h.run_steps(2);
+        h.get_by_label_contains(&format!("Fit quality   {word}"));
+    }
+}
+pub(super) fn pixels(gui: &Gui) {
+    use nereids_analysis::pixel_status;
+    if !matrix() {
+        return;
+    }
+    for (code, word) in [
+        (pixel_status::FITTED, "Fitted"),
+        (pixel_status::UNVISITED, "Unfitted"),
+        (pixel_status::MASKED, "Masked"),
+        (pixel_status::INPUT, "Failed"),
+    ] {
+        let mut map = gui.state().state.spatial_result.as_deref().unwrap().clone();
+        std::sync::Arc::make_mut(map.report.as_mut().unwrap()).status[[0, 0]] = code;
+        let mut h = Harness::builder().build_ui(move |ui| {
+            crate::widgets::image_view::show_colormapped_image_with_roi(
+                ui,
+                &map.chi_squared_map,
+                "Map",
+                crate::state::Colormap::Viridis,
+                &map,
+                Some((0, 0)),
+                &[],
+            );
+        });
+        h.run_steps(2);
+        assert_eq!(
+            h.get_by_label("Map").value().unwrap(),
+            format!("Pixel (0, 0) · {word}")
+        );
+    }
+}
+
+pub(super) fn running(gui: &mut Gui) {
+    let ctx = gui.state().state.egui_ctx.clone().unwrap();
+    let old = gui.state().state.display;
+    gui.state_mut().state.display.size = TextSize::Large;
+    for reduced in [true, false] {
+        gui.state_mut().state.display.reduced_motion = reduced;
+        gui.run_steps(6);
+        assert!(
+            gui.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay
+                <= Duration::from_millis(60)
+        );
+        let bounds = ctx
+            .data(|d| d.get_temp::<egui::Rect>(egui::Id::new("status bounds")))
+            .unwrap();
+        assert!(
+            ctx.content_rect().contains_rect(bounds),
+            "{bounds:?} vs {:?}",
+            ctx.content_rect()
+        );
+        let text = gui.state().state.job.as_ref().unwrap().text();
+        assert!(gui.output().shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()==text && bounds.contains_rect(t.visual_bounding_rect()))),"{text} {bounds:?}");
+    }
+    gui.state_mut().state.display = old;
+    gui.run_steps(3);
+}
+
+pub(super) fn analysis_dialogs(gui: &mut Gui) {
+    step(gui, GuidedStep::Analyze);
+    activate(gui, Role::CheckBox, "Expert");
+    let bin = gui.state().state.analyze_tof_slice_index;
+    number(gui, crate::quantity::BIN_INDEX, 2.);
+    assert_eq!(gui.state().state.analyze_tof_slice_index, 2);
+    number(gui, crate::quantity::BIN_INDEX, bin as f64);
+    opener(gui, "Fit details");
+    press(gui, "Fit details");
+    dialog(gui);
+    dismiss(gui, "Close", "Fit details");
+    let state = &mut gui.state_mut().state;
+    let old = state.show_resonance_dips;
+    state.show_resonance_dips = true;
+    let e = &state.isotope_entries[0];
+    state.hidden_isotope_tracks.insert((e.z, e.a));
+    gui.run_steps(4);
+    let label = name(&gui.get(By::new().role(Role::Button).label_contains("pick…")));
+    opener(gui, &label);
+    press(gui, &label);
+    dialog(gui);
+    dismiss(gui, "Close", &label);
+    let state = &mut gui.state_mut().state;
+    state.show_resonance_dips = old;
+    state.hidden_isotope_tracks.clear();
+    activate(gui, Role::CheckBox, "Expert");
+    step(gui, GuidedStep::Results);
+}
+
+fn assert_ring(gui: &Gui, label: &str, rect: egui::Rect) {
+    let accent = ThemeColors::from_ctx(gui.state().state.egui_ctx.as_ref().unwrap()).accent;
+    let painted = gui.output().shapes.iter().any(|s| {
+        let egui::Shape::Rect(r) = &s.shape else {
+            return false;
+        };
+        r.stroke.width >= 2.
+            && r.stroke.color == accent
+            && r.rect.contains(rect.center())
+            && r.rect.width() <= rect.width() + 6.
+            && r.rect.height() <= rect.height() + 6.
+    });
+    assert!(painted, "No focus ring for {label} {rect:?}");
 }

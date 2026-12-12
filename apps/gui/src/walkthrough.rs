@@ -638,6 +638,7 @@ fn both_panels_fit_and_restore_a_pixel() {
         delta_t_us: Some(2.5),
         delta_l_m: Some(0.014),
     };
+    gui.state_mut().state.uncertainty_is_estimated = true;
     save(&mut gui, &saved);
     let before = gui.state().state.pixel_fit_result.as_ref().unwrap().clone();
     if gui.query_by_label("Close window").is_some() {
@@ -658,6 +659,11 @@ fn both_panels_fit_and_restore_a_pixel() {
             delta_l_m: Some(0.014)
         }
     ));
+    gui.get_by_label_contains("deviance per degree of freedom");
+    assert!(
+        gui.query_by_label_contains("Unweighted · not judged")
+            .is_none()
+    );
     let restored = gui.state().state.pixel_fit_result.as_ref().unwrap();
     assert_eq!(restored.densities, before.densities);
     assert_eq!(restored.uncertainties, before.uncertainties);

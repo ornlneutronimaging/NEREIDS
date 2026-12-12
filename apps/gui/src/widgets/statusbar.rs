@@ -4,13 +4,12 @@ use crate::theme::ThemeColors;
 /// Render the bottom status bar.
 pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64) {
     let colors = ThemeColors::from_ctx(ui.ctx());
-    egui::Panel::bottom("status_bar")
-        .exact_size(28.0)
+    let panel = egui::Panel::bottom("status_bar")
+        .exact_size(ui.spacing().interact_size.y + 6.)
         .frame(
             egui::Frame::NONE
                 .fill(colors.bg2)
-                .inner_margin(egui::Margin::symmetric(12, 4))
-                .stroke(egui::Stroke::new(1.0_f32, colors.border)),
+                .inner_margin(egui::Margin::symmetric(12, 3)),
         )
         .show_inside(ui, |ui| {
             ui.horizontal(|ui| {
@@ -74,4 +73,11 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64
                 }
             });
         });
+    ui.painter().hline(
+        panel.response.rect.x_range(),
+        panel.response.rect.top(),
+        egui::Stroke::new(1.0_f32, colors.border),
+    );
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("status bounds"), panel.response.rect));
 }

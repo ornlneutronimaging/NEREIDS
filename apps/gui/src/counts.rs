@@ -23,12 +23,12 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
         {
             state.set_counts_charge_ratio_override(Some(ratio));
         }
-        if ui
-            .add_enabled(
-                state.counts_charge_ratio_override.is_some(),
-                egui::Button::new("Use default"),
-            )
-            .clicked()
+        if crate::theme::control(
+            ui,
+            state.counts_charge_ratio_override.is_some(),
+            egui::Button::new("Use default"),
+        )
+        .clicked()
         {
             state.set_counts_charge_ratio_override(None);
         }

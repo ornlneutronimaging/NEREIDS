@@ -226,7 +226,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                             let b = points[points.len() - 1][0];
                             plot.polygon(
                                 egui_plot::Polygon::new(
-                                    "Within two standard deviations",
+                                    q::Series::Band.name(),
                                     vec![[a, -2.], [b, -2.], [b, 2.], [a, 2.]],
                                 )
                                 .fill_color(zero.gamma_multiply(0.14))
@@ -234,11 +234,13 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                             );
                         }
                         plot.hline(
-                            egui_plot::HLine::new("Zero", 0.)
+                            egui_plot::HLine::new(q::Series::Zero.name(), 0.)
                                 .color(zero)
-                                .style(egui_plot::LineStyle::dashed_dense()),
+                                .style(q::Series::Zero.style()),
                         );
-                        plot.line(Line::new("Residual", points).color(palette.accent));
+                        plot.line(
+                            Line::new(q::Series::Residual.name(), points).color(palette.accent),
+                        );
                     })
             });
         } else {
@@ -393,7 +395,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
         };
         let size = ui
             .allocate_ui_with_layout(
-                egui::vec2(ui.available_width() - 90., height),
+                egui::vec2(ui.available_width() - crate::theme::size(ui, 90.), height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     let (pixel, rect) = image_view::show_colormapped_image_with_roi(

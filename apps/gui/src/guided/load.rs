@@ -479,8 +479,12 @@ fn show_nexus_metadata(ui: &mut egui::Ui, state: &AppState) {
             if let Some(shape) = meta.histogram_shape {
                 ui.label(
                     egui::RichText::new(format!(
-                        "Histogram: {}×{}×{} (rot×y×x), {} TOF bins",
-                        shape[0], shape[1], shape[2], shape[3]
+                        "Histogram: {}×{}×{} (rot×y×x), {} {axis} bins",
+                        shape[0],
+                        shape[1],
+                        shape[2],
+                        shape[3],
+                        axis = q::FLIGHT_TIME
                     ))
                     .size(crate::theme::size(ui, 11.0))
                     .color(tc.fg2),

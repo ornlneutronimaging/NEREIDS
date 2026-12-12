@@ -51,6 +51,11 @@ pub const PULSE_FAMILIES: [PulseFamily; 3] = [
     PulseFamily::Gaussian,
     PulseFamily::Tabulated,
 ];
+pub const CHARGE_RANGE: std::ops::RangeInclusive<f64> = 0.001..=1e6;
+pub const CONCENTRATION_PPM: std::ops::RangeInclusive<f64> = 0.1..=1e6;
+pub const SIGNAL_TO_NOISE: std::ops::RangeInclusive<f64> = 0.1..=10.;
+pub const INCIDENT_RANGE: std::ops::RangeInclusive<f64> = 1.0..=1e8;
+pub const ENERGY_POINTS: std::ops::RangeInclusive<usize> = 100..=50_000;
 pub const MIN_TEMPERATURE_K: f64 = 1.;
 pub const DETECT_PIXELS: bool = true;
 pub const TEMPERATURE_K: f64 = policy().temperature;

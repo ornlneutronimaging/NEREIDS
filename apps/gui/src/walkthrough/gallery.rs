@@ -186,7 +186,7 @@ impl Index {
         );
         std::fs::create_dir_all(&output).unwrap();
         let mut file = std::fs::File::create(output.join("index.md")).unwrap();
-        writeln!(file,"# NEREIDS desktop screens\n\n16 × 16 pixels · Fe-56 and F-19 · 240 time bins · Poisson noise · seed 1947\n\nThe transmission input and uncertainties come from the counts normalization.\n\n| Path | Screen | Light 1440 | Dark 1440 | Light 1024 | Dark 1024 | Large light 1440 | Large dark 1440 | Large light 1024 | Large dark 1024 |\n|---|---|---|---|---|---|---|---|---|---|").unwrap();
+        writeln!(file,"# NEREIDS desktop screens\n\n16 × 16 pixels · Fe-56 and F-19 · 240 time bins · Poisson noise · seed 1947\n\nThe transmission input and uncertainties come from the counts normalization.\n\n| Path | Screen | Light 1440 | Dark 1440 | Light 1024 | Dark 1024 | Large light 1440 | Large dark 1440 | Large light 1024 | Large dark 1024 | Larger light 1440 | Larger dark 1440 | Larger light 1024 | Larger dark 1024 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|").unwrap();
         Self {
             output,
             file,
@@ -202,8 +202,8 @@ impl Index {
         write!(self.file, "| {path} | {screen} |").unwrap();
         gui.remove_cursor();
         use crate::theme::TextSize;
-        for size in [TextSize::Default, TextSize::Large] {
-            if size == TextSize::Large
+        for size in [TextSize::Default, TextSize::Large, TextSize::Larger] {
+            if size != TextSize::Default
                 && (gui.state().state.expert
                     || !matches!(
                         slug.as_str(),
@@ -231,7 +231,7 @@ impl Index {
                     ))
             {
                 write!(self.file, " — | — | — | — |").unwrap();
-                break;
+                continue;
             }
             gui.state_mut().state.display.size = size;
             for (width, height) in [(1440, 900), (1024, 700)] {
@@ -244,7 +244,9 @@ impl Index {
                     gui.run_steps(5);
                     let image = gui.render().unwrap();
                     assert_eq!(image.dimensions(), (width, height));
-                    let suffix = if size == TextSize::Large {
+                    let suffix = if size == TextSize::Larger {
+                        "-larger"
+                    } else if size == TextSize::Large {
                         "-large"
                     } else {
                         ""

@@ -125,7 +125,11 @@ pub(crate) fn build_fit_line(
         .take(n_plot)
         .filter_map(|(&x, &y)| nereids_analysis::plot_point(x, y))
         .collect::<PlotPoints>();
-    Some(Line::new("Fit", fit_points).width(1.25_f32).color(color))
+    Some(
+        Line::new(q::Series::Fit.name(), fit_points)
+            .width(1.25_f32)
+            .color(color),
+    )
 }
 
 /// Build an `Option<Resolution>` from the current resolution settings.

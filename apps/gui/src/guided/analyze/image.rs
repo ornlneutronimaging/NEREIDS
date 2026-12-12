@@ -5,8 +5,7 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
         if !state.rois.is_empty() {
             ui.label(crate::widgets::image_view::region_state(state.selected_roi));
             let has_sel = state.selected_roi.is_some_and(|i| i < state.rois.len());
-            if ui
-                .add_enabled(has_sel, egui::Button::new("Delete region"))
+            if crate::theme::control(ui, has_sel, egui::Button::new("Delete region"))
                 .on_hover_text("Delete selected ROI")
                 .clicked()
                 && let Some(idx) = state.selected_roi
@@ -25,10 +24,13 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
                 state.settings_changed();
             }
 
-            if ui
-                .add_enabled(!state.rois.is_empty(), egui::Button::new("Clear regions"))
-                .on_hover_text("Clear all ROIs")
-                .clicked()
+            if crate::theme::control(
+                ui,
+                !state.rois.is_empty(),
+                egui::Button::new("Clear regions"),
+            )
+            .on_hover_text("Clear all ROIs")
+            .clicked()
             {
                 let n = state.rois.len();
                 state.log_provenance(
@@ -48,19 +50,20 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
         match center {
             ImageToolStripCenter::None => {}
             ImageToolStripCenter::Tof { n_bins } => {
-                let slider_width = (ui.available_width() - 118.0).clamp(180.0, 360.0);
-                let bin = state.analyze_tof_slice_index;
-                let slider = egui::Slider::new(
-                    &mut state.analyze_tof_slice_index,
-                    0..=n_bins.saturating_sub(1),
-                )
-                .show_value(false);
+                let bins = 0..=n_bins.saturating_sub(1);
                 design::field(ui, "Time bin", "", "", |ui| {
-                    let r = ui.add_sized([slider_width, 18.0], slider);
-                    ui.label(bin.to_string());
+                    ui.spacing_mut().slider_width = (ui.available_width() - 74.).clamp(55., 360.);
+                    let slider =
+                        egui::Slider::new(&mut state.analyze_tof_slice_index, bins.clone())
+                            .show_value(false);
+                    let r = ui.add(slider);
+                    let index = ui
+                        .add(egui::DragValue::new(&mut state.analyze_tof_slice_index).range(bins));
+                    ui.ctx()
+                        .accesskit_node_builder(index.id, |n| n.set_label(q::BIN_INDEX));
                     r
                 })
-                .on_hover_text("TOF slice shown in the image");
+                .on_hover_text(format!("Selected {} slice", q::FLIGHT_TIME));
             }
         }
     });
@@ -93,7 +96,16 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .to_owned();
                 (q::TRANSMISSION_BIN, s)
             };
-            ui.label(label);
+            if ui.available_width() < 250. && crate::theme::settings(ui.ctx()).size.scale() > 1. {
+                ui.label(if show_counts {
+                    q::COUNTS
+                } else {
+                    q::TRANSMISSION
+                })
+                .on_hover_text(label);
+            } else {
+                ui.label(label);
+            }
             let reserve = if state.expert || !state.rois.is_empty() {
                 80.
             } else {

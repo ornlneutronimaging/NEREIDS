@@ -7,11 +7,11 @@ pub(super) fn draw_aligned_tick_row(
     transform: &PlotTransform,
     state: &AppState,
 ) -> Option<DraggedResonanceRuler> {
-    const STRIP_HEIGHT: f32 = 18.0;
+    let strip_height = crate::theme::size(ui, 18.);
 
     let available_width = ui.available_width();
     let (response, painter) = ui.allocate_painter(
-        egui::vec2(available_width, STRIP_HEIGHT),
+        egui::vec2(available_width, strip_height),
         egui::Sense::drag(),
     );
     response.widget_info(|| {

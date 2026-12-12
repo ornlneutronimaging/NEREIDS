@@ -29,6 +29,7 @@ pub(crate) struct Display {
     pub(crate) reduced_motion: bool,
 }
 
+pub(crate) const OVERLAY: [Color32; 2] = [DARK_INK, LIGHT_INK];
 pub(crate) const LIGHT_INK: Color32 = Color32::WHITE;
 pub(crate) const DARK_INK: Color32 = Color32::BLACK;
 
@@ -50,7 +51,12 @@ pub(crate) struct ThemeColors {
     pub(crate) success: Color32,
     pub(crate) warning: Color32,
     pub(crate) error: Color32,
+    // Tol muted, with lightness adjusted for text contrast.
     series: [Color32; 6],
+    pub(crate) fit: Color32,
+    pub(crate) measured: Color32,
+    pub(crate) beam: Color32,
+    pub(crate) time_bin: Color32,
 }
 impl ThemeColors {
     fn palette(dark: bool, contrast: bool) -> Self {
@@ -69,13 +75,17 @@ impl ThemeColors {
                 warning: rgb(254, 199, 108),
                 error: rgb(255, 154, 150),
                 series: [
-                    rgb(123, 199, 255),
-                    rgb(255, 198, 111),
-                    rgb(104, 222, 185),
-                    rgb(244, 166, 213),
-                    rgb(219, 215, 130),
-                    rgb(191, 179, 255),
+                    rgb(158, 144, 227),
+                    rgb(221, 204, 119),
+                    rgb(26, 179, 77),
+                    rgb(136, 204, 238),
+                    rgb(222, 124, 173),
+                    rgb(205, 130, 193),
                 ],
+                fit: rgb(248, 248, 248),
+                measured: rgb(248, 168, 136),
+                beam: rgb(88, 232, 192),
+                time_bin: rgb(192, 224, 240),
             }
         } else {
             Self {
@@ -91,13 +101,17 @@ impl ThemeColors {
                 warning: rgb(131, 75, 5),
                 error: rgb(161, 39, 51),
                 series: [
-                    rgb(0, 85, 148),
-                    rgb(147, 69, 0),
-                    rgb(0, 98, 75),
-                    rgb(141, 53, 115),
-                    rgb(102, 92, 0),
-                    rgb(85, 66, 148),
+                    rgb(51, 34, 136),
+                    rgb(122, 106, 30),
+                    rgb(17, 119, 51),
+                    rgb(23, 113, 158),
+                    rgb(136, 34, 85),
+                    rgb(168, 67, 151),
                 ],
+                fit: rgb(24, 32, 40),
+                measured: rgb(136, 24, 16),
+                beam: rgb(0, 64, 48),
+                time_bin: rgb(104, 72, 184),
             }
         };
         if contrast {
@@ -115,17 +129,39 @@ impl ThemeColors {
     pub(crate) fn series(self, index: usize) -> Color32 {
         self.series[index % self.series.len()]
     }
-    pub(crate) fn measured(self) -> Color32 {
-        self.series(3)
-    }
-    pub(crate) fn beam(self) -> Color32 {
-        self.series(2)
-    }
-    pub(crate) fn time_bin(self) -> Color32 {
-        self.series(1)
-    }
     pub(crate) fn shadow(self) -> Color32 {
         Color32::from_black_alpha(if self.bg.r() < 128 { 76 } else { 20 })
+    }
+}
+
+pub(crate) fn ordinal(ctx: &egui::Context, z: u32, a: u32) -> usize {
+    ctx.data_mut(|d| {
+        let entries = d.get_temp_mut_or_default::<Vec<(u32, u32)>>(egui::Id::new("isotope order"));
+        entries
+            .iter()
+            .position(|key| *key == (z, a))
+            .unwrap_or_else(|| {
+                entries.push((z, a));
+                entries.len() - 1
+            })
+    })
+}
+
+pub(crate) fn register_isotopes(ctx: &egui::Context, state: &crate::state::AppState) {
+    for (entries, groups) in [
+        (&state.isotope_entries, &state.isotope_groups),
+        (&state.fm_isotope_entries, &state.fm_groups),
+        (&state.detect_matrix_entries, &state.detect_groups),
+    ] {
+        for e in entries {
+            ordinal(ctx, e.z, e.a);
+        }
+        for e in groups.iter().flat_map(|g| &g.members) {
+            ordinal(ctx, e.z, e.a);
+        }
+    }
+    for e in &state.detect_trace_entries {
+        ordinal(ctx, e.z, e.a);
     }
 }
 
@@ -248,54 +284,9 @@ pub(crate) fn focus_ring(ctx: &egui::Context) {
 }
 
 #[cfg(test)]
-pub(crate) fn contrast() {
-    fn luminance(c: Color32) -> f64 {
-        let linear = |v: u8| {
-            let s = f64::from(v) / 255.;
-            if s <= 0.04045 {
-                s / 12.92
-            } else {
-                ((s + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
-    }
-    fn ratio(a: Color32, b: Color32) -> f64 {
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-    for dark in [false, true] {
-        for contrast in [false, true] {
-            let c = ThemeColors::palette(dark, contrast);
-            let surfaces = [c.bg, c.bg2, c.bg3];
-            let check = |name: &str, ink: Color32, on: &[Color32], floor: f64| {
-                let min = on
-                    .iter()
-                    .map(|b| ratio(ink, *b))
-                    .fold(f64::INFINITY, f64::min);
-                eprintln!("contrast dark={dark} increased={contrast} {name} {min:.3}");
-                assert!(min >= floor, "{name} {min}");
-            };
-            for (name, ink) in [
-                ("Primary", c.fg),
-                ("Secondary", c.fg2),
-                ("Accent", c.accent),
-                ("Success", c.success),
-                ("Warning", c.warning),
-                ("Error", c.error),
-            ] {
-                check(name, ink, &surfaces, 4.5);
-            }
-            for ink in c.series {
-                check("Series", ink, &surfaces, 4.5);
-            }
-            check("Border", c.border, &surfaces, 3.);
-            check("Focus", c.accent, &surfaces, 3.);
-            check("Action", c.on_accent, &[c.accent], 4.5);
-            check("Overlay", LIGHT_INK, &[DARK_INK], 3.);
-        }
-    }
-}
+mod contrast;
+#[cfg(test)]
+pub(crate) use contrast::contrast;
 
 pub(crate) fn swatch(ui: &mut egui::Ui, rgb: (u8, u8, u8)) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(12., 12.), egui::Sense::hover());
@@ -306,4 +297,40 @@ pub(crate) fn swatch(ui: &mut egui::Ui, rgb: (u8, u8, u8)) {
         Stroke::new(1.0_f32, ThemeColors::from_ctx(ui.ctx()).border),
         egui::StrokeKind::Outside,
     );
+}
+
+pub(crate) fn disable(ui: &mut egui::Ui) {
+    ui.disable();
+    let c = ThemeColors::from_ctx(ui.ctx());
+    let v = ui.visuals_mut();
+    v.override_text_color = Some(c.fg2);
+    v.button_frame = false;
+    v.widgets.inactive.bg_stroke = Stroke::NONE;
+    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    v.widgets.inactive.fg_stroke.color = c.fg2;
+}
+
+pub(crate) fn enabled_ui<R>(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    draw: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    ui.add_enabled_ui(enabled, |ui| {
+        if !ui.is_enabled() {
+            disable(ui);
+        }
+        draw(ui)
+    })
+}
+
+pub(crate) fn control(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    widget: impl egui::Widget,
+) -> egui::Response {
+    if enabled {
+        ui.add(widget)
+    } else {
+        enabled_ui(ui, false, |ui| ui.add(widget)).inner
+    }
 }

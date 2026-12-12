@@ -57,7 +57,7 @@ pub(crate) fn summary_card(
                         )
                     ));
                 });
-                if uncertainty_is_estimated {
+                if uncertainty_is_estimated && counts.is_none() {
                     ui.label(
                         egui::RichText::new("Standard errors scaled by the residual variance")
                             .small()
@@ -122,8 +122,7 @@ pub(crate) fn tile_toolbelt(
             });
         }
 
-        if ui
-            .add_enabled(!busy, egui::Button::new("Save PNG").small())
+        if crate::theme::control(ui, !busy, egui::Button::new("Save PNG").small())
             .on_disabled_hover_text("Wait for the job to finish or cancel it first.")
             .clicked()
         {
@@ -236,8 +235,14 @@ pub(crate) fn draw_colorbar(
 
     let (vmin, vmax) = data_range(data);
 
+    let font = egui::FontId::proportional(crate::theme::size(ui, 10.0));
+    let [low, high] = [vmin, vmax].map(|v| {
+        ui.painter()
+            .layout_no_wrap(quantity.value(v), font.clone(), ui.visuals().text_color())
+    });
+    let width = low.size().x.max(high.size().x).ceil();
     let (response, painter) = ui.allocate_painter(
-        egui::Vec2::new(bar_width + 50.0, bar_height),
+        egui::Vec2::new(bar_width + 6. + width, bar_height),
         egui::Sense::hover(),
     );
     let rect = response.rect;
@@ -266,18 +271,14 @@ pub(crate) fn draw_colorbar(
     );
 
     let label_x = bar_rect.right() + 4.0;
-    painter.text(
+    painter.galley(
         egui::pos2(label_x, bar_rect.top()),
-        egui::Align2::LEFT_TOP,
-        quantity.value(vmax),
-        egui::FontId::proportional(crate::theme::size(ui, 10.0)),
+        high,
         ui.visuals().text_color(),
     );
-    painter.text(
-        egui::pos2(label_x, bar_rect.bottom()),
-        egui::Align2::LEFT_BOTTOM,
-        quantity.value(vmin),
-        egui::FontId::proportional(crate::theme::size(ui, 10.0)),
+    painter.galley(
+        egui::pos2(label_x, bar_rect.bottom() - low.size().y),
+        low,
         ui.visuals().text_color(),
     );
 }

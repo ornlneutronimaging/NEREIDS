@@ -14,7 +14,8 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
         design::content_header(ui, "Forward Model", q::SIMULATED);
     });
     ui.horizontal(|ui| {
-        ui.add_enabled_ui(
+        crate::theme::enabled_ui(
+            ui,
             !state.is_fetching_fm_endf && !state.is_fetching_endf,
             |ui| {
                 if ui.button("Copy from Set up").clicked() {
@@ -22,7 +23,7 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             },
         );
-        ui.add_enabled_ui(!state.is_fetching_endf, |ui| {
+        crate::theme::enabled_ui(ui, !state.is_fetching_endf, |ui| {
             if ui.button("Apply to Set up").clicked() {
                 crate::edits::request(
                     state,
@@ -81,7 +82,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
     let lib_label = design::library_name(state.endf_library);
     let header = format!("Isotopes · {lib_label}");
     design::card_with_header(ui, &header, None, |ui| {
-        ui.add_enabled_ui(!isotope_locked, |ui| {
+        crate::theme::enabled_ui(ui, !isotope_locked, |ui| {
             ui.horizontal(|ui| {
                 if design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
                     ui.add(q::temperature_input(&mut state.fm_temperature_k))
@@ -98,19 +99,20 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
         let mut changed = false;
         for (idx, entry) in state.fm_isotope_entries.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                ui.add_enabled_ui(!isotope_locked, |ui| {
+                crate::theme::enabled_ui(ui, !isotope_locked, |ui| {
                     if ui.checkbox(&mut entry.enabled, &entry.symbol).changed() {
                         changed = true;
                     }
                 });
 
-                let dot_color = crate::theme::ThemeColors::from_ctx(ui.ctx()).series(idx);
+                let dot_color = crate::theme::ThemeColors::from_ctx(ui.ctx())
+                    .series(crate::theme::ordinal(ui.ctx(), entry.z, entry.a));
                 let (dot_rect, _) =
                     ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
-                ui.add_enabled_ui(!isotope_locked, |ui| {
+                crate::theme::enabled_ui(ui, !isotope_locked, |ui| {
                     if design::field(ui, q::DENSITY.name, q::DENSITY.unit, "", |ui| {
                         ui.add(design::density_input(&mut entry.initial_density))
                     })
@@ -122,7 +124,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
 
                 design::fetch_badge(ui, entry.endf_status);
 
-                ui.add_enabled_ui(!isotope_locked, |ui| {
+                crate::theme::enabled_ui(ui, !isotope_locked, |ui| {
                     if ui.small_button("Remove").clicked() {
                         to_remove = Some(idx);
                     }
@@ -133,7 +135,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
             state.fm_isotope_entries.remove(idx);
             changed = true;
         }
-        ui.add_enabled_ui(!isotope_locked, |ui| {
+        crate::theme::enabled_ui(ui, !isotope_locked, |ui| {
             changed |= tool_groups::controls(ui, &mut state.fm_groups)
         });
         if changed {
@@ -142,7 +144,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
 
         ui.add_space(4.0);
 
-        ui.add_enabled_ui(!isotope_locked, |ui| {
+        crate::theme::enabled_ui(ui, !isotope_locked, |ui| {
             if ui.button("Add Isotope...").clicked() {
                 state.periodic_table_open = true;
                 state.periodic_table_target = PeriodicTableTarget::ForwardModel;
@@ -251,27 +253,29 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     let plot_height = ui.available_height().clamp(300.0, 350.0);
     let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
-    let color = |symbol: &str| {
-        palette.series(
-            state
-                .fm_isotope_entries
-                .iter()
-                .map(|e| &e.symbol)
-                .chain(
-                    state
-                        .fm_groups
-                        .iter()
-                        .flat_map(|group| group.members.iter().map(|member| &member.symbol)),
-                )
-                .position(|s| s == symbol)
-                .unwrap_or_default(),
-        )
+    let ctx = ui.ctx().clone();
+    let ordinal = |symbol: &str| {
+        state
+            .fm_isotope_entries
+            .iter()
+            .find(|e| e.symbol == symbol)
+            .map(|e| (e.z, e.a))
+            .or_else(|| {
+                state
+                    .fm_groups
+                    .iter()
+                    .flat_map(|g| &g.members)
+                    .find(|e| e.symbol == symbol)
+                    .map(|e| (e.z, e.a))
+            })
+            .map_or(0, |(z, a)| crate::theme::ordinal(&ctx, z, a))
     };
-    let combined_color = crate::theme::ThemeColors::from_ctx(ui.ctx()).accent;
+    let combined_color = palette.fit;
     ui.horizontal_wrapped(|ui| {
-        design::key(ui, combined_color, "Combined");
+        design::key(ui, combined_color, q::Series::Combined);
         for (symbol, _) in &state.fm_per_isotope_spectra {
-            design::key(ui, color(symbol), symbol);
+            let i = ordinal(symbol);
+            design::key(ui, palette.series(i), q::Series::Isotope(symbol, i));
         }
     });
     design::spectrum(ui, "Forward model spectrum", |ui, graph| {
@@ -287,7 +291,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                         .map(|i| [x_values[i], combined[i]])
                         .collect();
                     plot_ui.line(
-                        Line::new("Combined", points)
+                        Line::new(q::Series::Combined.name(), points)
                             .color(combined_color)
                             .width(2.0_f32),
                     );
@@ -299,11 +303,12 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                         .filter(|&i| x_values[i].is_finite())
                         .map(|i| [x_values[i], spectrum[i]])
                         .collect();
-                    let color = color(symbol);
+                    let i = ordinal(symbol);
+                    let role = q::Series::Isotope(symbol, i);
                     plot_ui.line(
-                        Line::new(symbol.as_str(), points)
-                            .color(color)
-                            .style(egui_plot::LineStyle::dashed_loose()),
+                        Line::new(role.name(), points)
+                            .color(palette.series(i))
+                            .style(role.style()),
                     );
                 }
             })

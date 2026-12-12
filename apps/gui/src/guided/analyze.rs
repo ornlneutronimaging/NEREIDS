@@ -1,6 +1,6 @@
 use crate::quantity as q;
 mod image;
-pub(super) mod results;
+pub(crate) mod results;
 pub(crate) mod run;
 mod spectrum;
 mod ticks;
@@ -69,11 +69,11 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    ui.add_space(8.);
     if ui.available_width() < 1100. {
+        ui.spacing_mut().item_spacing.y = 2.;
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
-                egui::vec2(218., 214.),
+                egui::vec2(218., 194.),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| image_panel(ui, state),
             );
@@ -82,9 +82,14 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.label("Click a pixel or Shift-drag on the image to select a region.");
             });
         });
-        let height = (ui.ctx().content_rect().bottom() - ui.cursor().top() - 42.).max(316.);
+        let height = (ui.ctx().content_rect().bottom()
+            - ui.cursor().top()
+            - ui.spacing().interact_size.y
+            - 20.)
+            .max(280.);
         spectrum_view(ui, state, height);
     } else {
+        ui.add_space(8.);
         options(ui, state);
         ui.horizontal_top(|ui| {
             let width = ui.available_width().min(1500.) * 0.33;
@@ -229,7 +234,7 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
                     FitInput::NormalizedTransmission,
                     q::TRANSMISSION,
                 );
-                ui.add_enabled_ui(has_counts, |ui| {
+                crate::theme::enabled_ui(ui, has_counts, |ui| {
                     ui.selectable_value(&mut choice, FitInput::RawCounts, q::COUNTS)
                         .on_hover_text(q::COUNTS_HINT);
                 });
@@ -327,7 +332,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                         egui::DragValue::new(value)
                             .speed(0.1)
                             .range(q::ENERGY.range())
-                            .custom_formatter(|x, _| q::ENERGY.value(x)),
+                            .custom_formatter(|x, _| q::ENERGY.editable(x)),
                     )
                 })
                 .changed();
@@ -357,7 +362,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.add(
                         egui::DragValue::new(e)
                             .range(q::ENERGY.range())
-                            .custom_formatter(|x, _| q::ENERGY.value(x)),
+                            .custom_formatter(|x, _| q::ENERGY.editable(x)),
                     )
                 })
                 .changed();
@@ -417,13 +422,13 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
         ui.label(reason);
     }
-    if ui
-        .add_enabled(
-            state.job.is_none(),
-            egui::Button::new("Calibrate reference pixel"),
-        )
-        .on_disabled_hover_text("Wait for the current job or cancel it.")
-        .clicked()
+    if crate::theme::control(
+        ui,
+        state.job.is_none(),
+        egui::Button::new("Calibrate reference pixel"),
+    )
+    .on_disabled_hover_text("Wait for the current job or cancel it.")
+    .clicked()
     {
         crate::jobs::start(state, crate::notice::Operation::Calibrate, |state| {
             if state.input_mode == InputMode::TransmissionTiff {

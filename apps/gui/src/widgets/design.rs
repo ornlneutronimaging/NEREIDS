@@ -99,7 +99,7 @@ pub(crate) fn optional_number(
         if empty {
             "Enter value".into()
         } else {
-            quantity.value(v)
+            quantity.editable(v)
         }
     });
     let r = ui.add(widget);
@@ -120,7 +120,7 @@ pub(crate) fn density_input(value: &mut f64) -> egui::DragValue<'_> {
         .speed(0.00001)
         .range(q::DENSITY.range())
         .max_decimals(10)
-        .custom_formatter(|v, _| q::DENSITY.value(v))
+        .custom_formatter(|v, _| q::DENSITY.editable(v))
 }
 
 pub(crate) fn plot<'a>(ui: &Ui, name: &'static str) -> egui_plot::Plot<'a> {
@@ -151,15 +151,35 @@ pub(crate) fn plot<'a>(ui: &Ui, name: &'static str) -> egui_plot::Plot<'a> {
         .grid_color(ui.visuals().text_color().gamma_multiply(0.16))
 }
 
-pub(crate) fn key(ui: &mut Ui, color: Color32, label: &str) {
-    let mark = match label {
-        "Measured" | q::TRANSMISSION => "●",
-        "Open beam (scaled)" | "Threshold" => "╍",
-        "Selected time bin" => "┊",
-        _ => "━",
+pub(crate) fn key(ui: &mut Ui, color: Color32, series: q::Series<'_>) {
+    let width = if matches!(series, q::Series::Isotope(..)) {
+        42.
+    } else {
+        18.
     };
-    ui.colored_label(color, mark);
-    ui.label(label);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 12.), egui::Sense::hover());
+    let path = [rect.left_center(), rect.right_center()];
+    let stroke = Stroke::new(1.6_f32, color);
+    match series.style() {
+        egui_plot::LineStyle::Solid
+            if matches!(series, q::Series::Measured | q::Series::Transmission) =>
+        {
+            ui.painter().circle_filled(rect.center(), 3., color);
+        }
+        egui_plot::LineStyle::Solid => {
+            ui.painter().line_segment(path, stroke);
+        }
+        egui_plot::LineStyle::Dashed { length } => ui.painter().extend(egui::Shape::dashed_line(
+            &path,
+            stroke,
+            length,
+            length * 0.5,
+        )),
+        egui_plot::LineStyle::Dotted { spacing } => ui
+            .painter()
+            .extend(egui::Shape::dotted_line(&path, color, spacing, 1.5)),
+    }
+    ui.label(series.name());
 }
 
 /// Display a bold title and secondary subtitle at 22 and 13 points before scaling.
@@ -184,11 +204,13 @@ pub(crate) fn content_header(ui: &mut Ui, title: &str, subtitle: &str) {
 pub(crate) fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     let tc = ThemeColors::from_ctx(ui.ctx());
 
+    let compact = ui.ctx().content_rect().width() < 1100.
+        && crate::theme::settings(ui.ctx()).size.scale() > 1.;
     let card = egui::Frame::NONE
         .fill(tc.bg2)
         .stroke(Stroke::new(1.0_f32, tc.border))
         .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(16))
+        .inner_margin(Margin::symmetric(16, if compact { 5 } else { 16 }))
         .shadow(Shadow {
             offset: [0, 1],
             blur: 3,
@@ -202,7 +224,7 @@ pub(crate) fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     #[cfg(test)]
     crate::walkthrough::surface::record_card(ui.ctx(), card.response.rect);
     let _ = card;
-    ui.add_space(14.0);
+    ui.add_space(if compact { 2. } else { 14. });
 }
 
 /// Draw a titled card with an optional badge.
@@ -264,17 +286,20 @@ pub(crate) fn badge(ui: &mut Ui, text: &str, variant: BadgeVariant) {
 /// Display a bold primary action on the accent fill.
 pub(crate) fn btn_primary(ui: &mut Ui, text: &str) -> Response {
     let tc = ThemeColors::from_ctx(ui.ctx());
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .size(crate::theme::size(ui, 14.0))
-                .strong()
-                .color(tc.on_accent),
-        )
-        .min_size(egui::vec2(128., 32.))
-        .fill(tc.accent)
-        .corner_radius(CornerRadius::same(6)),
+    let enabled = ui.is_enabled();
+    let button = egui::Button::new(
+        RichText::new(text)
+            .size(crate::theme::size(ui, 14.0))
+            .strong()
+            .color(if enabled { tc.on_accent } else { tc.fg2 }),
     )
+    .min_size(egui::vec2(128., 32.))
+    .corner_radius(CornerRadius::same(6));
+    ui.add(if enabled {
+        button.fill(tc.accent)
+    } else {
+        button.frame(false)
+    })
 }
 
 /// Display a horizontal row of bold summary values with small labels.

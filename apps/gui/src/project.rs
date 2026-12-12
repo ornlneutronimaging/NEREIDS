@@ -111,7 +111,8 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
                     "Embed all data (for sharing)",
                 );
             } else {
-                ui.add_enabled(
+                crate::theme::control(
+                    ui,
                     false,
                     egui::RadioButton::new(false, "Embed all data (for sharing)"),
                 )

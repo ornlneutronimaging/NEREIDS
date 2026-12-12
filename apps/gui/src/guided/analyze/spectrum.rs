@@ -97,14 +97,16 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 let pixel_mode = !matches!(selection, Some(SpectrumSelection::Roi { .. }));
 
                 let y_changed = design::field(ui, "Row", "", "", |ui| {
-                    ui.add_enabled(
+                    crate::theme::control(
+                        ui,
                         pixel_mode,
                         egui::DragValue::new(&mut y_val).range(0..=height.saturating_sub(1)),
                     )
                 })
                 .changed();
                 let x_changed = design::field(ui, "Column", "", "", |ui| {
-                    ui.add_enabled(
+                    crate::theme::control(
+                        ui,
                         pixel_mode,
                         egui::DragValue::new(&mut x_val).range(0..=width.saturating_sub(1)),
                     )
@@ -267,9 +269,9 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .filter(|(x, _)| x.is_finite())
         .map(|(&x, y)| [x, y])
         .collect();
-    let measured_points = Points::new("Measured", measured_points)
+    let measured_points = Points::new(q::Series::Measured.name(), measured_points)
         .radius(1.4_f32)
-        .color(palette.measured());
+        .color(palette.measured);
 
     let ob_line = if show_counts && counts_scale.len() >= n_plot {
         let pts: PlotPoints = (0..n_plot)
@@ -277,9 +279,9 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .map(|i| [x_values[i], counts_scale[i]])
             .collect();
         Some(
-            Line::new("Open beam (scaled)", pts)
-                .color(palette.beam())
-                .style(egui_plot::LineStyle::dashed_loose()),
+            Line::new(q::Series::Beam.name(), pts)
+                .color(palette.beam)
+                .style(q::Series::Beam.style()),
         )
     } else {
         None
@@ -303,31 +305,31 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .or(observed);
         fitted.map(|fit| {
             Line::new(
-                "Fit",
+                q::Series::Fit.name(),
                 x_values
                     .iter()
                     .zip(&fit.expected_sample)
                     .map(|(&x, &s)| [x, s])
                     .collect::<PlotPoints>(),
             )
-            .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).accent)
+            .color(palette.fit)
             .width(1.8_f32)
         })
     } else {
         fit_result_for_overlay
             .as_ref()
-            .and_then(|result| design::build_fit_line(palette.accent, result, &x_values, n_plot))
+            .and_then(|result| design::build_fit_line(palette.fit, result, &x_values, n_plot))
     };
 
     let tof_marker_x = x_values
         .get(state.analyze_tof_slice_index.min(n_plot.saturating_sub(1)))
         .copied();
 
-    const STRIP_HEIGHT: f32 = 18.0;
+    let strip_height = crate::theme::size(ui, 18.);
     const MAX_VISIBLE_STRIPS: usize = 6;
     let mut strip_rows: Vec<TickRow<'_>> = Vec::new();
     if state.show_resonance_dips {
-        for (ordinal, entry) in state.isotope_entries.iter().enumerate() {
+        for entry in &state.isotope_entries {
             if entry.enabled
                 && let Some(data) = entry.resonance_data.as_ref()
             {
@@ -335,23 +337,25 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     z: entry.z,
                     a: entry.a,
                     label: isotope_track_label(&entry.symbol, entry.a),
-                    color: palette.series(ordinal),
+                    color: palette.series(crate::theme::ordinal(ui.ctx(), entry.z, entry.a)),
                     data,
                 });
             }
         }
-        let mut offset = state.isotope_entries.len();
+
         for group in &state.isotope_groups {
-            let base = offset;
-            offset += group.members.len();
             if group.enabled && group.overall_status() == EndfStatus::Loaded {
-                for (index, member) in group.members.iter().enumerate() {
+                for member in &group.members {
                     if let Some(data) = member.resonance_data.as_ref() {
                         strip_rows.push(TickRow {
                             z: member.z,
                             a: member.a,
                             label: isotope_track_label(&member.symbol, member.a),
-                            color: palette.series(base + index),
+                            color: palette.series(crate::theme::ordinal(
+                                ui.ctx(),
+                                member.z,
+                                member.a,
+                            )),
                             data,
                         });
                     }
@@ -373,12 +377,12 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let footer_height = if total_strip_count > 0
         && (overflow_count > 0 || !state.hidden_isotope_tracks.is_empty())
     {
-        STRIP_HEIGHT + 4.0
+        strip_height + 4.0
     } else {
         0.0
     };
     let strips_total_height = if n_strips > 0 || footer_height > 0.0 {
-        (n_strips as f32) * STRIP_HEIGHT + 4.0 + footer_height
+        (n_strips as f32) * strip_height + 4.0 + footer_height
     } else {
         0.0
     };
@@ -388,19 +392,15 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             ui.strong(format!("Pixel ({y}, {x})"));
             ui.separator();
         }
-        design::key(ui, palette.measured(), "Measured");
+        design::key(ui, palette.measured, q::Series::Measured);
         if fit_line.is_some() {
-            design::key(
-                ui,
-                crate::theme::ThemeColors::from_ctx(ui.ctx()).accent,
-                "Fit",
-            );
+            design::key(ui, palette.fit, q::Series::Fit);
         }
         if ob_line.is_some() {
-            design::key(ui, palette.beam(), "Open beam (scaled)");
+            design::key(ui, palette.beam, q::Series::Beam);
         }
         if tof_marker_x.is_some() {
-            design::key(ui, palette.time_bin(), "Selected time bin");
+            design::key(ui, palette.time_bin, q::Series::Bin);
         }
     });
     let plot_height = (ui.available_height() - strips_total_height).max(132.);
@@ -427,19 +427,27 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
                 if let Some(xv) = tof_marker_x {
                     plot_ui.vline(
-                        VLine::new("Selected time bin", xv)
-                            .color(palette.time_bin())
-                            .style(egui_plot::LineStyle::dashed_dense()),
+                        VLine::new(q::Series::Bin.name(), xv)
+                            .color(palette.time_bin)
+                            .style(q::Series::Bin.style()),
                     );
                 }
 
                 if state.analyze_spectrum_axis == SpectrumAxis::EnergyEv
                     && let Some((min_ev, max_ev)) = state.fit_energy_range
                 {
-                    let style = egui_plot::LineStyle::dotted_dense();
+                    let style = q::Series::Minimum.style();
                     let colour = palette.fg2;
-                    plot_ui.vline(VLine::new("Fit min", min_ev).color(colour).style(style));
-                    plot_ui.vline(VLine::new("Fit max", max_ev).color(colour).style(style));
+                    plot_ui.vline(
+                        VLine::new(q::Series::Minimum.name(), min_ev)
+                            .color(colour)
+                            .style(style),
+                    );
+                    plot_ui.vline(
+                        VLine::new(q::Series::Maximum.name(), max_ev)
+                            .color(colour)
+                            .style(style),
+                    );
                 }
             })
     });

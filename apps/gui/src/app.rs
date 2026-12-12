@@ -129,6 +129,7 @@ impl eframe::App for NereidsApp {
         self.state.egui_ctx = Some(ctx.clone());
 
         crate::jobs::poll(&mut self.state);
+        theme::register_isotopes(&ctx, &self.state);
         self.state.notices.source = self.state.guided_step;
         self.memory.refresh(ctx.input(|i| i.time));
         if self.state.job.is_some() {
@@ -142,7 +143,7 @@ impl eframe::App for NereidsApp {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::Next));
         }
         guided::shortcuts(&ctx, &mut self.state);
-        widgets::toolbar::toolbar(ui, &mut self.state);
+        let help = widgets::toolbar::toolbar(ui, &mut self.state);
 
         if let Some(msg) = self.state.file_dialogs.take_warning() {
             self.state.notices.warn(
@@ -162,7 +163,11 @@ impl eframe::App for NereidsApp {
                 .id_salt(self.state.guided_step as usize)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.add_space(12.);
+                    if self.state.guided_step != crate::state::GuidedStep::Analyze
+                        || ui.available_width() >= 1100.
+                    {
+                        ui.add_space(12.);
+                    }
                     guided::guided_content(ui, &mut self.state);
                 });
         });
@@ -179,10 +184,11 @@ impl eframe::App for NereidsApp {
             before,
             ctx.input(|i| i.pointer.primary_down()),
         );
-        crate::edits::prompts(&ctx, &mut self.state);
+        crate::edits::prompts(&ctx, &mut self.state, self.dialog_focus.is_none());
         crate::notice::log_view(&ctx, &mut self.state);
         let s = &self.state;
-        let dialog = s.about
+        let dialog = help.is_some()
+            || s.about
             || s.show_history_window
             || s.show_analyze_fit_info
             || s.show_isotope_track_picker
@@ -193,9 +199,11 @@ impl eframe::App for NereidsApp {
             || s.confirm.is_some()
             || s.notices.log.is_some();
         if dialog && self.dialog_focus.is_none() {
-            self.dialog_focus = Some(focus);
+            self.dialog_focus = Some(help.or(focus));
             ctx.memory_mut(|m| {
-                if let Some(id) = m.focused() {
+                if let Some(id) = m.focused()
+                    && Some(id) == focus
+                {
                     m.surrender_focus(id);
                 }
             });

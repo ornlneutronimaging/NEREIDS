@@ -2,7 +2,8 @@ use crate::state::{AppState, ThemePreference};
 use crate::theme::ThemeColors;
 
 /// Render the top toolbar.
-pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) -> Option<egui::Id> {
+    let mut help = None;
     let ctx = ui.ctx().clone();
     let colors = ThemeColors::from_ctx(&ctx);
     egui::Panel::top("toolbar")
@@ -41,7 +42,7 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.data_mut(|d| d.insert_temp(egui::Id::new("navigation"), start..end));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    help_menu(&ctx, ui, state);
+                    help = help_menu(&ctx, ui, state);
                     ui.checkbox(&mut state.expert, "Expert");
                     if !state.expert {
                         let n = advanced_count(state);
@@ -53,24 +54,44 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                         }
                     }
                     if crate::guided::can_save(state)
-                        && ui
-                            .add_enabled(state.job.is_none(), egui::Button::new("Save"))
-                            .on_disabled_hover_text("Wait for the current job or cancel it.")
-                            .clicked()
+                        && crate::theme::control(
+                            ui,
+                            state.job.is_none(),
+                            egui::Button::new(if state.job.is_some() {
+                                "Save · busy"
+                            } else {
+                                "Save"
+                            })
+                            .frame(state.job.is_none()),
+                        )
+                        .on_disabled_hover_text("Wait for the current job or cancel it.")
+                        .clicked()
                     {
                         crate::project::save_project_dialog(state);
                     }
                 });
             });
         });
+    help
 }
 
 /// Show shortcuts, display settings, documentation and log location actions.
-fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) {
-    ui.menu_button("Help", |ui| {
+fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) -> Option<egui::Id> {
+    let menu = ui.menu_button("Help", |ui| {
+        let layer = ui.layer_id();
+        ctx.memory_mut(|m| m.set_modal_layer(layer));
+        ui.set_max_height(ctx.content_rect().height() - 70.);
         egui::ScrollArea::vertical()
             .max_height(ctx.content_rect().height() - 70.)
             .show(ui, |ui| {
+                if let Some(id) = ctx.memory(|m| m.focused())
+                    && let Some(r) = ctx.read_response(id)
+                    && r.layer_id == layer
+                    && r.rect.height() < ui.clip_rect().height() * 0.5
+                    && !ui.clip_rect().contains_rect(r.rect)
+                {
+                    ui.scroll_to_rect_animation(r.rect, None, egui::style::ScrollAnimation::none());
+                }
                 ui.strong("Keyboard shortcuts");
                 ui.label("Cmd / Ctrl + Enter    Run fit");
                 ui.label("Esc    Cancel job");
@@ -129,7 +150,15 @@ fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) {
                     ui.close();
                 }
             });
+        if let Some(id) = ctx.memory(|m| m.focused())
+            && let Some(r) = ctx.read_response(id)
+            && r.layer_id == layer
+            && r.rect.contains_rect(ui.min_rect())
+        {
+            ctx.accesskit_node_builder(id, |n| n.set_label("Help contents"));
+        }
     });
+    menu.inner.map(|_| menu.response.id)
 }
 
 /// Reveal the log file or its parent directory on a worker thread.
@@ -221,16 +250,13 @@ pub(crate) fn about(ctx: &egui::Context, state: &mut AppState) {
     if !state.about {
         return;
     }
-    let citation = concat!(
-        "Zhang, C., Bilheux, J.-C., Tang, S., & Bilheux, H. (2026). NEREIDS: Neutron Resonance Resolved Imaging Data Analysis System (",
-        env!("CARGO_PKG_VERSION"),
-        "). Zenodo. https://doi.org/10.5281/zenodo.18973054"
-    );
+    let citation = env!("NEREIDS_CITATION");
     let response = egui::Modal::new(egui::Id::new("about")).show(ctx, |ui| {
         ui.set_max_width(440.);
         ui.heading(concat!("NEREIDS ", env!("CARGO_PKG_VERSION")));
+        ui.label("Project citation · release DOI");
         ui.label(citation);
-        ui.label("MIT License");
+        ui.label(concat!(env!("CARGO_PKG_LICENSE"), " License"));
         ui.horizontal(|ui| {
             if ui.button("Copy citation").clicked() {
                 ctx.copy_text(citation.into());

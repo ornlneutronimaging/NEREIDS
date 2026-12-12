@@ -73,14 +73,14 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
             design::field(ui, "Sample charge", "", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.proton_charge_sample)
-                        .range(0.001..=1e6)
+                        .range(nereids_analysis::defaults::CHARGE_RANGE)
                         .speed(0.01),
                 )
             });
             design::field(ui, "Open beam charge", "", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.proton_charge_ob)
-                        .range(0.001..=1e6)
+                        .range(nereids_analysis::defaults::CHARGE_RANGE)
                         .speed(0.01),
                 )
             });
@@ -324,24 +324,24 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .filter_map(|i| nereids_analysis::plot_point(x_values[i], spectrum[i]))
         .collect();
     let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
-    let line = egui_plot::Points::new(q::TRANSMISSION, points)
+    let line = egui_plot::Points::new(q::Series::Transmission.name(), points)
         .radius(1.4_f32)
-        .color(palette.measured());
+        .color(palette.measured);
 
     let tof_marker_x = x_values
         .get(state.tof_slice_index.min(n_plot.saturating_sub(1)))
         .copied();
 
     ui.horizontal(|ui| {
-        design::key(ui, palette.measured(), q::TRANSMISSION);
-        design::key(ui, palette.time_bin(), "Selected time bin");
+        design::key(ui, palette.measured, q::Series::Transmission);
+        design::key(ui, palette.time_bin, q::Series::Bin);
     });
     design::spectrum(ui, q::PREVIEW_SPECTRUM, |ui, graph| {
         graph
             .height(if ui.available_width() < 500. {
                 175.
             } else {
-                300.
+                (ui.clip_rect().bottom() - ui.cursor().top() - 10.).clamp(175., 300.)
             })
             .x_axis_label(x_label)
             .y_axis_label(q::TRANSMISSION)
@@ -350,9 +350,9 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
                 if let Some(x) = tof_marker_x {
                     plot_ui.vline(
-                        VLine::new("Selected time bin", x)
-                            .color(palette.time_bin())
-                            .style(egui_plot::LineStyle::dashed_dense()),
+                        VLine::new(q::Series::Bin.name(), x)
+                            .color(palette.time_bin)
+                            .style(q::Series::Bin.style()),
                     );
                 }
 

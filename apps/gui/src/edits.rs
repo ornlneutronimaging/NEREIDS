@@ -47,7 +47,7 @@ pub(crate) fn replace(s: &mut AppState, action: String, run: impl FnOnce(&mut Ap
     );
 }
 
-pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
+pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState, opening: bool) {
     if s.allow_close {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
@@ -76,7 +76,11 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                     if ui.button("Replace").clicked() {
                         choice = 1;
                     }
-                    if crate::widgets::design::btn_primary(ui, "Cancel").clicked() {
+                    let cancel = crate::widgets::design::btn_primary(ui, "Cancel");
+                    if opening {
+                        cancel.request_focus();
+                    }
+                    if cancel.clicked() {
                         choice = 4;
                     }
                 });
@@ -86,23 +90,27 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                 ui.label("Unsaved settings, regions and results will be lost.");
                 if s.job.is_some() {
                     ui.label("Wait for the job to finish or cancel it first.");
+                } else if !crate::guided::can_save(s) {
+                    ui.label("Load data before saving a project.");
                 }
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled_ui(s.job.is_none() && crate::guided::can_save(s), |ui| {
-                            crate::widgets::design::btn_primary(ui, "Save")
-                        })
-                        .inner
-                        .clicked()
+                    if crate::theme::enabled_ui(
+                        ui,
+                        s.job.is_none() && crate::guided::can_save(s),
+                        |ui| crate::widgets::design::btn_primary(ui, "Save"),
+                    )
+                    .inner
+                    .clicked()
                     {
                         choice = 2;
                     }
-                    if ui
-                        .add_enabled(
-                            s.job.as_ref().is_none_or(|j| j.can_cancel()),
-                            egui::Button::new("Discard"),
-                        )
-                        .clicked()
+                    if crate::theme::control(
+                        ui,
+                        s.job.as_ref().is_none_or(|j| j.can_cancel()),
+                        egui::Button::new("Discard")
+                            .frame(s.job.as_ref().is_none_or(|j| j.can_cancel())),
+                    )
+                    .clicked()
                     {
                         choice = 3;
                     }

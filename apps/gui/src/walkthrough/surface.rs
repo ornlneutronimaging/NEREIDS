@@ -80,11 +80,15 @@ pub(super) fn layout(gui: &Gui) {
                 "{l:?} {r:?}"
             );
         }
+        let ctx = state.egui_ctx.as_ref().unwrap();
+        let status = ctx.data(|d| {
+            d.get_temp::<egui::Rect>(egui::Id::new("status bounds"))
+                .unwrap()
+        });
         let rect = metrics.plot.unwrap();
         eprintln!("Spectrum {rect:?}");
         assert!(
-            rect.height() >= 240.
-                && rect.bottom() <= state.egui_ctx.as_ref().unwrap().content_rect().bottom() - 28.,
+            rect.height() >= 240. && rect.bottom() <= status.top(),
             "plot {rect:?}"
         );
         let image = gui
@@ -96,7 +100,12 @@ pub(super) fn layout(gui: &Gui) {
             .rect();
         assert!(
             image.top() > action.bottom()
-                && (image.bottom() <= rect.top() || image.right() <= rect.left())
+                && image.bottom() <= status.top()
+                && if ctx.content_rect().width() < 1100. {
+                    image.bottom() <= rect.top()
+                } else {
+                    image.right() <= rect.left()
+                }
                 && image.height() >= 120.,
             "{image:?}"
         );
@@ -164,7 +173,7 @@ pub(super) fn layout(gui: &Gui) {
             }
         }
         let wrapped = screen.width() < 1100.
-            && state.display.size == crate::theme::TextSize::Large
+            && state.display.size.scale() > 1.
             && gui
                 .query(By::new().role(Role::Button).label("Temperature"))
                 .is_some();
@@ -382,6 +391,9 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         gui.state().state.notices.latest.detail
     );
     access::walk(gui);
+    if set_temperature && access::matrix() {
+        access::analysis_dialogs(gui);
+    }
     if set_temperature {
         assert_eq!(
             gui.state()
@@ -658,8 +670,10 @@ fn extras(gui: &mut Gui) {
     }
     press(gui, "Fit");
     tools::tool_round_trip(gui, |_, _| {});
+    access::opener(gui, "Save");
     press(gui, "Save");
-    press(gui, "Cancel");
+    access::dialog(gui);
+    access::dismiss(gui, "Cancel", "Save");
     let prev = |gui: &mut Gui| shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
     prev(gui);
     activate(gui, Role::CheckBox, "Expert");
@@ -673,6 +687,7 @@ fn extras(gui: &mut Gui) {
     combo(gui, "Map", "Fit quality");
     combo(gui, "Map", "Fit status");
     access::walk(gui);
+    access::pixels(gui);
     for name in ["Residuals", "Provenance", "Export", "Summary"] {
         press(gui, name);
         access::walk(gui);

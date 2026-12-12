@@ -109,10 +109,10 @@ pub(crate) fn step_bar(ui: &mut egui::Ui, state: &mut AppState) {
         } else {
             RichText::new(label)
         };
-        let step_button = ui
-            .add_enabled(reason.is_none(), egui::Button::new(text).frame(false))
-            .on_hover_text(&name)
-            .on_disabled_hover_text(format!("{name}  ·  {}", reason.unwrap_or_default()));
+        let step_button =
+            crate::theme::control(ui, reason.is_none(), egui::Button::new(text).frame(false))
+                .on_hover_text(&name)
+                .on_disabled_hover_text(format!("{name}  ·  {}", reason.unwrap_or_default()));
         ui.ctx().accesskit_node_builder(step_button.id, |n| {
             let status = match mark {
                 "▶" => "Current",
@@ -163,11 +163,10 @@ fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&
                     .strong(),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let response = ui
-                    .add_enabled_ui(reason.is_none(), |ui| {
-                        crate::widgets::design::btn_primary(ui, action)
-                    })
-                    .inner;
+                let response = crate::theme::enabled_ui(ui, reason.is_none(), |ui| {
+                    crate::widgets::design::btn_primary(ui, action)
+                })
+                .inner;
                 if state.guided_step != GuidedStep::Landing
                     && ui
                         .add(egui::Button::new("Previous step").frame(false))
@@ -206,7 +205,7 @@ fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&
         )
     }) {
         ui.label("Wait for the job or cancel it to change these settings.");
-        ui.disable();
+        crate::theme::disable(ui);
     }
     clicked && !busy
 }
@@ -324,7 +323,7 @@ pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
                 state.paused = None;
             }
             if state.job.is_some() {
-                ui.disable();
+                crate::theme::disable(ui);
             }
             if tool == ForwardModel {
                 forward_model::forward_model_step(ui, state);
