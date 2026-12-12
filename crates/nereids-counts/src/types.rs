@@ -144,6 +144,8 @@ pub struct CountsFit {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CountsStop {
+    /// Final omitted flat-flux fraction, limit and grid reselections at this level.
+    pub omission: Option<(f64, f64, usize)>,
     pub last_invalid: Option<Box<CountsError>>,
     pub refinement_level: usize,
     pub parameter_names: Vec<String>,
@@ -157,6 +159,18 @@ pub struct CountsStop {
 }
 
 impl CountsStop {
+    fn diagnostic(&self) -> String {
+        let mut detail = self
+            .last_invalid
+            .as_ref()
+            .map(|e| format!(" {e}"))
+            .unwrap_or_default();
+        if let Some((fraction, limit, repeats)) = self.omission {
+            detail.push_str(&format!(" Omitted flat-flux fraction {fraction:.16e}, pre_origin_limit {limit:.16e}, grid reselections {repeats}."));
+        }
+        detail
+    }
+
     fn names(&self, indices: impl Iterator<Item = usize>) -> String {
         let names = indices
             .map(|i| {
@@ -202,7 +216,7 @@ pub enum CountsError {
     Resolution(nereids_physics::resolution::ResolutionError),
     #[error("The fit is pressing against the pre-origin limit. {0}")]
     PreOriginLimit(nereids_physics::resolution::ResolutionError),
-    #[error("Fit {} after {} iterations at deviance {:.6}. Inspect the last parameters and active bounds before restarting.", if .0.cancelled { "cancelled" } else { "reached the iteration limit" }, .0.iterations, .0.deviance)]
+    #[error("Fit {} after {} iterations at deviance {:.6}. Inspect the last parameters and active bounds before restarting.{}", if .0.cancelled { "cancelled" } else { "reached the iteration limit" }, .0.iterations, .0.deviance, .0.diagnostic())]
     IterationLimit(CountsStop),
     #[error(
         "After three grid reselections the omitted flat-flux fraction {fraction:.16e} exceeds pre_origin_limit {limit:.16e}."
@@ -212,7 +226,7 @@ pub enum CountsError {
         fraction: f64,
         limit: f64,
     },
-    #[error("No feasible step reduced deviance {:.6} after {} iterations. Active bounds ({}), insensitive parameters ({}).{}", .0.deviance, .0.iterations, .0.names(.0.active_bounds.iter().enumerate().filter_map(|(i,b)| matches!(b,Some(crate::ActiveBound::Upper | crate::ActiveBound::Lower)).then_some(i))), .0.names(.0.insensitive.iter().copied()), .0.last_invalid.as_ref().map(|e| format!(" {e}")).unwrap_or_default())]
+    #[error("No feasible step reduced deviance {:.6} after {} iterations. Active bounds ({}), insensitive parameters ({}).{}", .0.deviance, .0.iterations, .0.names(.0.active_bounds.iter().enumerate().filter_map(|(i,b)| matches!(b,Some(crate::ActiveBound::Upper | crate::ActiveBound::Lower)).then_some(i))), .0.names(.0.insensitive.iter().copied()), .0.diagnostic())]
     NoProgress(CountsStop),
     #[error("{0}")]
     Physics(String),

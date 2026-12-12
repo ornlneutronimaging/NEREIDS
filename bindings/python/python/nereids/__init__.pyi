@@ -118,7 +118,6 @@ class CountsFit:
     def temperature_uncertainty(self) -> float | None: ...
     @property
     def uncertainties(self) -> list[float | None]: ...
-
 class CountsFitError(ValueError): ...
 class CountsPreOriginLimitError(CountsFitError): ...
 class TransmissionPreOriginLimitError(ValueError): ...
@@ -133,6 +132,9 @@ class FitDidNotConverge(ValueError):
     iterations: int
     cancelled: bool
 class CountsDidNotConverge(FitDidNotConverge, CountsFitError):
+    max_pre_origin_fraction: float | None
+    pre_origin_limit: float | None
+    omission_repeats: int | None
     insensitive: list[str]
 class TransmissionDidNotConverge(FitDidNotConverge):
     insensitive: list[str]
@@ -167,7 +169,6 @@ class CountsMap:
     @property
     def n_total(self) -> int: ...
 class EdgeMismatchError(ValueError): ...
-
 class EnergyLaw:
     """Energy-dependence law for an Ikeda–Carpenter parameter."""
     @staticmethod
@@ -189,7 +190,6 @@ class EnergyLaw:
     def sqrt_e(a0: float, a1: float) -> EnergyLaw:
         """`a0·√(E[eV]) + a1` — leading epithermal scaling of the fast rate α(E)."""
         ...
-
 class IkedaCarpenter:
     """Moderator resolution on the emission clock, with optional burst and channel broadening."""
     def __init__(

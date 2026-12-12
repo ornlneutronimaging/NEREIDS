@@ -352,26 +352,21 @@ impl DetectorQuadrature {
             let kernel_at = |t: f64| resolution.kernel(t, scale.energy_ev(t));
             let moderator = matches!(resolution, Resolution::IkedaCarpenter(_));
             if moderator {
-                let bytes = |exact: bool| {
-                    grid.nodes().iter().fold(0usize, |total, &t| {
+                let entry = size_of::<(usize, f64)>();
+                let capacity = MAX_RESPONSE_BYTES / entry;
+                let fits = grid.nodes().iter().try_fold(capacity, |left, &t| {
+                    left.checked_sub(kernel_at(t).bin_range(t, edges).len())
+                });
+                if fits.is_none() {
+                    let mut entries = grid.nodes().iter().flat_map(|&t| {
                         let kernel = kernel_at(t);
-                        let bins = kernel.bin_range(t, edges);
-                        let count = if exact {
-                            bins.filter(|&i| {
-                                kernel.probability(edges[i] - t, edges[i + 1] - t) > 0.
-                            })
-                            .count()
-                        } else {
-                            bins.len()
-                        };
-                        total.saturating_add(count.saturating_mul(size_of::<(usize, f64)>()))
-                    })
-                };
-                if bytes(false) > MAX_RESPONSE_BYTES {
-                    let needed = bytes(true);
-                    if needed > MAX_RESPONSE_BYTES {
+                        kernel.bin_range(t, edges).filter(move |&i| {
+                            kernel.probability(edges[i] - t, edges[i + 1] - t) > 0.
+                        })
+                    });
+                    if entries.nth(capacity).is_some() {
                         return Err(ResolutionError::ResponseSize {
-                            needed,
+                            needed: (capacity + 1) * entry,
                             limit: MAX_RESPONSE_BYTES,
                         });
                     }

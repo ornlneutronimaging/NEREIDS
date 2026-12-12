@@ -25,6 +25,7 @@ impl From<PoissonError> for CountsError {
             }
             PoissonError::NoProgress(f) | PoissonError::IterationLimit(f) => {
                 let state = crate::CountsStop {
+                    omission: None,
                     last_invalid: f.last_invalid,
                     refinement_level: 0,
                     cancelled: f.cancelled,
@@ -273,9 +274,19 @@ fn solve<'a>(
     let (model, fit, max_grid_shift) = loop {
         let model = CountsModel::for_region(data, config, levels[level].clone())?;
         let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {
-            named_error(e, data, level, || {
+            let mut error = named_error(e, data, level, || {
                 counts_parameter_names(config, data, model.norm_start - model.beam_start)
-            })
+            });
+            if matches!(
+                calibration.resolution,
+                nereids_physics::resolution::Resolution::IkedaCarpenter(_)
+            ) && let CountsError::IterationLimit(state) | CountsError::NoProgress(state) =
+                &mut error
+            {
+                state.omission =
+                    Some((model.max_pre_origin_fraction(), config.pre_origin_limit, 0));
+            }
+            error
         })?;
         offset = fit.iterations;
         if levels.len() == level + 1 {

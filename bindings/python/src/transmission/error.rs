@@ -58,6 +58,9 @@ pub(super) fn error(e: TransmissionError) -> PyErr {
             .import("nereids.solver_errors")?
             .getattr("TransmissionDidNotConverge")?;
         let error = PyErr::from_value(class.call1((message,))?);
+        if let Some(reason) = last.response_error {
+            error.set_cause(py, Some(PyValueError::new_err(reason.to_string())));
+        }
         let value = error.value(py);
         value.setattr("parameters", parameters)?;
         value.setattr("parameter_names", parameter_names)?;

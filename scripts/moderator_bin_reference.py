@@ -30,6 +30,10 @@ def fold_cdf(x, burst, channel):
     return np.where(x <= 0, tail, 1-tail)
 
 
+def rate(time):
+    return .48 * np.sqrt(0.5*1.67492749804e-27/1.602176634e-19) * 25e6/time + .27
+
+
 def response(r, beta, burst, channel, edge, center):
     bounds = [edge, edge + 0.16]
     shifts = [c + n*burst for c in [-channel, 0, channel] for n in [-12, -6, -3, 0, 3, 6, 12]]
@@ -37,7 +41,7 @@ def response(r, beta, burst, channel, edge, center):
     times, weights = nodes(np.clip([lo, hi] + [t-s for t in bounds for s in shifts], lo, hi))
     mass = 0.
     for time, weight in zip(times, weights):
-        alpha = .48 * np.sqrt(0.5*1.67492749804e-27/1.602176634e-19) * 25e6/time + .27
+        alpha = rate(time)
         limits = [t-time for t in bounds]
         stop = limits[1] + channel + 12*burst
         if stop <= 0:
@@ -67,3 +71,20 @@ if __name__ == "__main__":
         for center, burst, channel in [(128., 2., .35), (255.7, .1, .025), (500., 0., 0.)]:
             for k in [0, 1, 2, 40]:
                 record(.13, .1, burst, channel, center, center, k)
+
+        center = 127.8
+        a = rate(center)
+        for side in [.99, 1.01]:
+            for beta in [a*side, .75*a*side, 1.25*a*side]:
+                record(.13, beta, 0., 0., center, center, 8)
+            record(.13, a*(1 + (side-1)*1e-5), 0., 0., center, center, 6)
+            for beta in [.8*a*side, 1.2*a*side]:
+                record(.13, beta, .1, 0., center, center, 6)
+            record(.13, 14., 12*side/14, 0., center, center, 5)
+            record(.13, .1, 2*side/a, .1, center, center, 24)
+            record(.13, .1, 0., 16*side/a, center, center, 20)
+            record(.13, 2., side, 0., center, center, 6)
+            for product in [7., 12.]:
+                sigma = product*side/a
+                for k in [int(10*sigma/.16), int(10*sigma/.16)+3]:
+                    record(.13, .1, sigma, 0., center, center, k)

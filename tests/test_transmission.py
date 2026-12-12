@@ -190,8 +190,20 @@ def test_calibration_exchange():
                           fixed_log_beam={"knots_us": [e[0], e[-1]], "coefficients": [np.log(4e6)] * 4})
     target = nereids.fit_counts(initial, initial, e, isotope, **sample_options,
                                 shape=(.48, .27, .2, .13, 0., 0.))
-    fitted = nereids.fit_counts(np.rint(target.expected_sample), np.rint(target.expected_open), e,
-                                isotope, **sample_options, shape=(.48, .27, .2, (0., 0., .3), 0., 0.))
+    def recover(max_iter):
+        return nereids.fit_counts(np.rint(target.expected_sample), np.rint(target.expected_open), e,
+                                  isotope, **sample_options, shape=(.48, .27, .2, (0., 0., .3), 0., 0.),
+                                  max_iter=max_iter)
+    for budget, repeats in [(1, 0), (5, 1)]:
+        with pytest.raises(nereids.CountsDidNotConverge, match="iteration limit.*flat-flux fraction") as stop:
+            recover(budget)
+        assert stop.value.omission_repeats == repeats
+        assert stop.value.pre_origin_limit == 1e-6
+        if repeats:
+            assert 0 < stop.value.max_pre_origin_fraction <= 1e-6
+        else:
+            assert stop.value.max_pre_origin_fraction > .03
+    fitted = recover(200)
     assert fitted.roles[-1] == "storage fraction"
     assert fitted.fitted_calibration.as_dict()["values"][0] == pytest.approx(.13, abs=1e-5)
     cube = initial[:, None, None]

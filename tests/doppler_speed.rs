@@ -407,7 +407,7 @@ fn moderator_window_calibration() {
             for free_path in [false, true] {
                 let mut shape = prompt.map(Fixed);
                 let path = if free_path {
-                    free(25.0005, 24.97, 25.03)
+                    free(25.003, 24.97, 25.03)
                 } else {
                     shape[0] = free(1.05 * prompt[0], 0.2, 0.8);
                     Fixed(25.)
@@ -582,9 +582,9 @@ fn moderator_window_calibration() {
                     ));
                 }
                 let limits = if size == 1974 {
-                    [(2, 32.), (12, 36.)]
+                    [(2, 10.5), (12, 11.)]
                 } else {
-                    [(2, 76.), (12, 98.)]
+                    [(2, 28.), (12, 28.25)]
                 };
                 for (knots, seconds) in limits {
                     cfg.interior_knots = knots;

@@ -53,6 +53,7 @@ pub(crate) struct LmState {
     pub(crate) active_bounds: Vec<ActiveBound>,
     pub(crate) moving: Vec<usize>,
     pub(crate) cancelled: bool,
+    pub(crate) response_error: Option<Box<ResolutionError>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -442,6 +443,7 @@ pub(crate) fn solve_controlled(
     let mut damping = 1.0e-3;
     let mut growth = 2.0;
     let mut trial_error = None;
+    let size = std::cell::RefCell::new(None);
     let mut cached_linearization = None;
     let mut had_sensitivity = vec![false; start.len()];
     let mut previous = parameters.clone();
@@ -449,6 +451,7 @@ pub(crate) fn solve_controlled(
     'iterations: for iterations in offset..=limit {
         let cancelled = control.report(iterations, cost, &previous, &parameters);
         if previous != parameters {
+            size.take();
             moving = previous
                 .iter()
                 .zip(&parameters)
@@ -457,19 +460,22 @@ pub(crate) fn solve_controlled(
                 .collect();
             previous.clone_from(&parameters);
         }
+        let active_bounds: Vec<_> = parameters
+            .iter()
+            .zip(bounds)
+            .map(|(&p, &b)| ActiveBound::at(p, b))
+            .collect();
+        let state = |active_bounds| LmState {
+            parameters: parameters.clone(),
+            chi_square: cost,
+            iterations,
+            active_bounds,
+            moving: moving.clone(),
+            cancelled,
+            response_error: size.borrow().clone(),
+        };
         if cancelled {
-            return Err(LmError::IterationLimit(LmState {
-                active_bounds: parameters
-                    .iter()
-                    .zip(bounds)
-                    .map(|(&p, &b)| ActiveBound::at(p, b))
-                    .collect(),
-                parameters,
-                chi_square: cost,
-                iterations,
-                moving,
-                cancelled,
-            }));
+            return Err(LmError::IterationLimit(state(active_bounds)));
         }
         let linear = match cached_linearization.take() {
             Some(linear) => linear,
@@ -478,11 +484,6 @@ pub(crate) fn solve_controlled(
         for (seen, &scale) in had_sensitivity.iter_mut().zip(&linear.scales) {
             *seen |= scale != 0.;
         }
-        let active_bounds: Vec<_> = parameters
-            .iter()
-            .zip(bounds)
-            .map(|(&p, &b)| ActiveBound::at(p, b))
-            .collect();
         let gradient_roundoff: Vec<f64> = linear
             .columns
             .iter()
@@ -507,45 +508,7 @@ pub(crate) fn solve_controlled(
                 free: free.len(),
             });
         }
-        let state = |active_bounds| LmState {
-            parameters: parameters.clone(),
-            chi_square: cost,
-            iterations,
-            active_bounds,
-            moving: moving.clone(),
-            cancelled,
-        };
         let step = |lambda| linear.trial(&parameters, bounds, &free, lambda, &residuals);
-        let evaluate = |(parameters, predicted): (Vec<f64>, f64)| -> Result<Trial, LmError> {
-            let next = problem.residuals(&parameters)?;
-            let next_cost = chi_square(&next)?;
-            let linear = if next_cost < cost && iterations < limit {
-                match problem.linearize(&parameters, &next) {
-                    Ok(jac) => Some(jac),
-                    Err(
-                        e @ LmError::Model(ModelError::Resolution(ResolutionError::ResponseSize {
-                            ..
-                        })),
-                    ) => return Err(e),
-                    Err(_) => None,
-                }
-            } else {
-                None
-            };
-            let reduction = residuals
-                .iter()
-                .zip(&next)
-                .map(|(a, b)| (a - b) * (a + b))
-                .sum();
-            Ok(Trial {
-                linear,
-                parameters,
-                residuals: next,
-                cost: next_cost,
-                reduction,
-                predicted,
-            })
-        };
         let dof = included - free.len();
         let variance = if dof == 0 { 1.0 } else { cost / dof as f64 };
         let roundoff: f64 = residual_roundoff
@@ -553,6 +516,53 @@ pub(crate) fn solve_controlled(
             .zip(&residuals)
             .map(|(e, r)| e * (2.0 * r.abs() + e))
             .sum();
+        let remember = |e: &LmError| {
+            if let LmError::Model(ModelError::Resolution(
+                reason @ ResolutionError::ResponseSize { .. },
+            )) = e
+            {
+                size.replace(Some(Box::new(reason.clone())));
+            }
+        };
+        let gain_ok =
+            |reduction: f64, predicted: f64| predicted > 0. && reduction >= 0.1 * predicted;
+        let evaluate =
+            |(parameters, predicted): (Vec<f64>, f64), damped: bool| -> Result<Trial, LmError> {
+                let next = problem.residuals(&parameters).inspect_err(remember)?;
+                let next_cost = chi_square(&next)?;
+                let reduction = residuals
+                    .iter()
+                    .zip(&next)
+                    .map(|(a, b)| (a - b) * (a + b))
+                    .sum();
+                // Nocedal and Wright, Algorithm 4.1.
+                let enough = if damped {
+                    gain_ok(reduction, predicted)
+                } else {
+                    reduction > roundoff
+                };
+                let linear = if next_cost < cost && enough && iterations < limit {
+                    match problem.linearize(&parameters, &next).inspect_err(remember) {
+                        Ok(jac) => Some(jac),
+                        Err(
+                            e @ LmError::Model(ModelError::Resolution(
+                                ResolutionError::ResponseSize { .. },
+                            )),
+                        ) => return Err(e),
+                        Err(_) => None,
+                    }
+                } else {
+                    None
+                };
+                Ok(Trial {
+                    linear,
+                    parameters,
+                    residuals: next,
+                    cost: next_cost,
+                    reduction,
+                    predicted,
+                })
+            };
         let undamped = step(0.0);
         let singular = matches!(undamped, Err(LmError::SingularNormalMatrix));
         if let Ok((parameters_gn, predicted)) = undamped {
@@ -565,7 +575,7 @@ pub(crate) fn solve_controlled(
                 variance,
             );
             if (statistical.is_some() || step_size.is_some())
-                && let Some(trial) = match evaluate((parameters_gn, predicted)) {
+                && let Some(trial) = match evaluate((parameters_gn, predicted), false) {
                     Ok(t) => Some(t),
                     Err(e @ LmError::Model(_)) => {
                         trial_error = Some(e);
@@ -588,7 +598,7 @@ pub(crate) fn solve_controlled(
                                 -1.
                             };
                             probe[j] = (parameters[j] + sign * h).clamp(bounds[j].0, bounds[j].1);
-                            if let Ok(inward) = evaluate((probe, 0.))
+                            if let Ok(inward) = evaluate((probe, 0.), false)
                                 && inward.reduction > roundoff
                                 && inward.cost < cost
                             {
@@ -690,14 +700,8 @@ pub(crate) fn solve_controlled(
             }
             return Err(LmError::IterationLimit(state(active_bounds)));
         }
-        // Nocedal and Wright, Algorithm 4.1: require a positive fraction of predicted decrease.
-        const MIN_GAIN_RATIO: f64 = 0.1;
-        match step(damping).and_then(evaluate) {
-            Ok(trial)
-                if trial.predicted > 0.0
-                    && trial.cost < cost
-                    && trial.reduction >= MIN_GAIN_RATIO * trial.predicted =>
-            {
+        match step(damping).and_then(|s| evaluate(s, true)) {
+            Ok(trial) if trial.cost < cost && gain_ok(trial.reduction, trial.predicted) => {
                 trial_error = None;
                 let gain = trial.reduction / trial.predicted;
                 cached_linearization = trial.linear;
@@ -735,7 +739,7 @@ pub(crate) fn solve_controlled(
                             if trial_point == parameters {
                                 break;
                             }
-                            if let Ok(trial) = evaluate((trial_point.clone(), predicted))
+                            if let Ok(trial) = evaluate((trial_point.clone(), predicted), false)
                                 && trial.cost < cost
                                 && trial.reduction > roundoff
                             {

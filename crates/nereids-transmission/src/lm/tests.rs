@@ -190,6 +190,15 @@ fn nonfinite_model_outputs() {
     }
     let limited = |p| least_squares(&Oversized, &[Some(1.)], &[1.], &[p], &[OPEN]);
     close(limited(0.1).unwrap().state.parameters[0], 1.);
+    let Err(LmError::IterationLimit(last)) =
+        solve(&Oversized, &[Some(1.)], &[1.], &[0.1], &[OPEN], 1)
+    else {
+        panic!()
+    };
+    assert!(matches!(
+        last.response_error.as_deref(),
+        Some(ResolutionError::ResponseSize { .. })
+    ));
     assert!(matches!(
         limited(2.),
         Err(LmError::Model(ModelError::Resolution(
@@ -474,6 +483,22 @@ fn discontinuous_prediction_at_the_mean() {
 
 #[test]
 fn uphill_jump_rejects_small_predicted_gain() {
+    struct Weak;
+    impl Model for Weak {
+        fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            out[0] = p[0] * 0.01;
+            Ok(())
+        }
+        fn jacobian(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            assert_eq!(p, [0.]);
+            out[0] = 1.;
+            Ok(())
+        }
+    }
+    assert!(matches!(
+        solve(&Weak, &[Some(1.)], &[1.], &[0.], &[OPEN], 1),
+        Err(LmError::IterationLimit(_))
+    ));
     let model = Curve {
         x: vec![0.; 2],
         equation: |_, p: &[f64]| {

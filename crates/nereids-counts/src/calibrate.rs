@@ -173,13 +173,13 @@ impl CalibrationModel<'_> {
                             e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
                         )) => break Ok(Err(CountsError::PreOriginLimit(e))),
                         Err(
-                            e @ (CountsError::InvalidBin { .. }
-                            | CountsError::Resolution(
+                            e @ CountsError::Resolution(
                                 nereids_physics::resolution::ResolutionError::ResponseSize {
                                     ..
                                 },
-                            )),
-                        ) if v[i] != p[i] => {
+                            ),
+                        ) => break Ok(Err(e)),
+                        Err(e @ CountsError::InvalidBin { .. }) if v[i] != p[i] => {
                             let next = v[i].midpoint(p[i]);
                             if halvings == 30 || next == v[i] || next == p[i] {
                                 break Ok(Err(e));
@@ -439,11 +439,28 @@ fn fit_reference(
     let mut offset = 0;
     let mut repeats = 0;
     let (mut fit, max_grid_shift, fraction) = loop {
+        let result = fit_poisson(&model, &observed, &start, &bounds, control, offset);
+        let last = match &result {
+            Ok(fit) | Err(PoissonError::IterationLimit(fit) | PoissonError::NoProgress(fit)) => {
+                Some(fit)
+            }
+            _ => None,
+        };
+        let omission = if model.layout.get().is_some()
+            && let Some(last) = last
+        {
+            let pulse = reference.calibration(&last.parameters)?.resolution;
+            let fraction = model.prepare(&last.parameters)?.final_omission(&pulse)?;
+            Some((fraction, config.pre_origin_limit, repeats))
+        } else {
+            None
+        };
         let named_error = |e| {
             let mut error =
                 crate::fit::named_error(e, data, model.level, || parameter_names.clone());
             if let CountsError::IterationLimit(state) | CountsError::NoProgress(state) = &mut error
             {
+                state.omission = omission;
                 for (i, value) in state
                     .parameters
                     .iter_mut()
@@ -457,13 +474,9 @@ fn fit_reference(
             }
             error
         };
-        let fit = fit_poisson(&model, &observed, &start, &bounds, control, offset)
-            .map_err(named_error)?;
+        let fit = result.map_err(named_error)?;
         offset = fit.iterations;
-        let final_model = model.prepare(&fit.parameters)?;
-        let fraction = if model.layout.get().is_some() {
-            let pulse = reference.calibration(&fit.parameters)?.resolution;
-            let fraction = final_model.final_omission(&pulse)?;
+        let fraction = if let Some((fraction, _, _)) = omission {
             if fraction > config.pre_origin_limit {
                 if repeats == 3 {
                     let CountsError::NoProgress(state) = named_error(PoissonError::NoProgress(fit))
@@ -484,7 +497,7 @@ fn fit_reference(
             }
             fraction
         } else {
-            final_model.max_pre_origin_fraction()
+            model.prepare(&fit.parameters)?.max_pre_origin_fraction()
         };
         repeats = 0;
         let fine = CalibrationModel {

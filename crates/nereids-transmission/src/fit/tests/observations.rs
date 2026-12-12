@@ -71,6 +71,36 @@ pub(super) fn infinite_sigma_per_pixel() {
         Err(TransmissionError::InsufficientPoints { included: 0, .. })
     ));
     assert_eq!(PREPARED_BUILDS.get() - builds, 2);
+    let builds = PREPARED_BUILDS.get();
+    let ranged = TransmissionCube {
+        columns: 4,
+        times_us: &[390., 400., 410., 420.],
+        bin_edges_us: Some(&[385., 395., 405., 415., 425.]),
+        transmission: &[0.8; 16],
+        sigma: &[
+            0.1, 0.1, 0.1, inf, inf, inf, 0.1, 0.1, 0.1, inf, 0.1, inf, 0.1, 0.1, 0.1, 0.1,
+        ],
+        excluded: Some(&[
+            true, false, false, false, false, false, false, true, true, false, false, false, true,
+            false, false, true,
+        ]),
+        ..cube
+    };
+    let ranged = map_transmission(
+        &ranged,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    assert_eq!(PREPARED_BUILDS.get() - builds, 4);
+    for (i, p) in ranged.pixels.iter().enumerate() {
+        let v = &p.as_ref().unwrap().predicted;
+        assert!(v[0].is_nan() && v[3].is_nan());
+        assert_eq!(v[1].is_nan(), i == 1 || i == 2);
+        assert!((v[2] - 0.8).abs() < 1e-10);
+    }
     let second = map.pixels[1].as_ref().unwrap();
     assert_eq!(second.degrees_of_freedom, 0);
     assert!(second.predicted[1].is_nan());
@@ -446,6 +476,7 @@ pub(super) fn solver_error_roles(config: &TransmissionConfig, times: &[f64]) {
         } if role == "flight path"
     ));
     let failure = LmError::IterationLimit(LmState {
+        response_error: None,
         parameters: vec![0.3, 26.],
         chi_square: 12.,
         iterations: 500,

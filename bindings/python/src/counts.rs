@@ -53,12 +53,6 @@ fn error(e: CountsError) -> PyErr {
         .unwrap_or_else(|err| err);
     }
     let no_progress = matches!(e, CountsError::NoProgress(_));
-    let omission = match &e {
-        CountsError::OmissionLimit {
-            fraction, limit, ..
-        } => Some((*fraction, *limit)),
-        _ => None,
-    };
     let (CountsError::IterationLimit(state)
     | CountsError::NoProgress(state)
     | CountsError::OmissionLimit { state, .. }) = e
@@ -92,10 +86,9 @@ fn error(e: CountsError) -> PyErr {
             error.set_cause(py, Some(self::error(*invalid)));
         }
         let value = error.value(py);
-        if let Some((fraction, limit)) = omission {
-            value.setattr("max_pre_origin_fraction", fraction)?;
-            value.setattr("pre_origin_limit", limit)?;
-        }
+        value.setattr("max_pre_origin_fraction", state.omission.map(|o| o.0))?;
+        value.setattr("pre_origin_limit", state.omission.map(|o| o.1))?;
+        value.setattr("omission_repeats", state.omission.map(|o| o.2))?;
         value.setattr("parameters", state.parameters)?;
         value.setattr("parameter_names", state.parameter_names)?;
         value.setattr("active_bounds", bounds)?;

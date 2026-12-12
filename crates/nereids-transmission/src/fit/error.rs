@@ -6,6 +6,7 @@ pub struct LastIterate {
     pub insensitive: Vec<String>,
     pub moving: Vec<String>,
     pub cancelled: bool,
+    pub response_error: Option<Box<nereids_physics::resolution::ResolutionError>>,
     pub parameters: Vec<Estimate>,
     pub chi_square: f64,
     pub iterations: usize,
@@ -41,7 +42,7 @@ pub enum TransmissionError {
     ArithmeticOverflow,
     #[error("{0}")]
     IterationLimit(LastIterate),
-    #[error("No feasible step reduced chi-square {} after {} iterations. Active bounds ({}), insensitive parameters ({}).", .0.chi_square, .0.iterations, .0.bound_names(), names(.0.insensitive.iter()))]
+    #[error("No feasible step reduced chi-square {} after {} iterations. Active bounds ({}), insensitive parameters ({}).{}", .0.chi_square, .0.iterations, .0.bound_names(), names(.0.insensitive.iter()), .0.diagnostic())]
     NoProgress(LastIterate),
     #[error("The prediction grid did not converge at refinement level {level}.")]
     GridNotConverged {
@@ -60,6 +61,13 @@ fn names<'a>(roles: impl Iterator<Item = &'a String>) -> String {
 }
 
 impl LastIterate {
+    fn diagnostic(&self) -> String {
+        self.response_error
+            .as_ref()
+            .map(|e| format!(" {e}"))
+            .unwrap_or_default()
+    }
+
     fn bound_names(&self) -> String {
         use super::ActiveBound;
         names(
@@ -94,8 +102,10 @@ impl std::fmt::Display for LastIterate {
         };
         write!(
             f,
-            "Fit {stop} after {} iterations at chi-square {:.6}. Inspect the last parameters and active bounds before restarting.",
-            self.iterations, self.chi_square
+            "Fit {stop} after {} iterations at chi-square {:.6}. Inspect the last parameters and active bounds before restarting.{}",
+            self.iterations,
+            self.chi_square,
+            self.diagnostic()
         )
     }
 }

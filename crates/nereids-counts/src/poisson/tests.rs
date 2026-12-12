@@ -344,7 +344,7 @@ impl PoissonModel for IsolatedPoint {
                 value: 0.,
             }));
         }
-        if self.crossing == 0. && p[0] != 1. {
+        if self.crossing == 0. && p[0] > 1.5 {
             use nereids_physics::resolution::ResolutionError::ResponseSize;
             let (needed, limit) = (2, 1);
             let e = ResponseSize { needed, limit };
@@ -412,7 +412,7 @@ fn no_admissible_descent() {
                         .contains("beam flux (0) for the open arm at bin 0")
                 );
             } else if crossing == 0. {
-                assert!(err.to_string().contains("needs 2 bytes"));
+                assert!(err.to_string().contains("needs at least 2 bytes"));
             } else {
                 assert!(state.last_invalid.is_none());
             }

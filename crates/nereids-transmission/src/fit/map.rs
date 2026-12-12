@@ -182,12 +182,15 @@ pub fn map_transmission_with_control(
         layout,
     };
     let mut global = vec![true; n];
-    for spectrum in cube.sigma.chunks(n) {
-        for (excluded, &sigma) in global.iter_mut().zip(spectrum) {
-            *excluded &= sigma == f64::INFINITY;
+    for i in 0..count {
+        let data = pixel(i);
+        for (j, unused) in global.iter_mut().enumerate() {
+            *unused &= data.sigma[j] == f64::INFINITY || data.excluded.is_some_and(|m| m[j]);
         }
     }
     let mut shared = Vec::new();
+    let mut previous = Vec::new();
+    let mut exceptional = Vec::new();
     let mut pixels = Vec::new();
     for i in 0..count {
         if (progress.cancel)(i, count) {
@@ -203,13 +206,16 @@ pub fn map_transmission_with_control(
                     || (data.bin_edges_us.is_some() && data.sigma[j] == f64::INFINITY)
             })
             .collect();
-        let mut single = Vec::new();
+        if domain != previous {
+            exceptional.clear();
+        }
         let levels = if domain == global {
             &mut shared
         } else {
-            &mut single
+            &mut exceptional
         };
         let result = fit_cached(&data, config, levels, Some(&domain), control);
+        previous = domain;
         if matches!(&result, Err(TransmissionError::IterationLimit(s)) if s.cancelled) {
             break;
         }

@@ -333,6 +333,7 @@ impl<'a> Prepared<'a> {
             insensitive: insensitive.into_iter().map(free_name).collect(),
             moving: s.moving.iter().copied().map(free_name).collect(),
             cancelled: s.cancelled,
+            response_error: s.response_error,
             chi_square: s.chi_square,
             iterations: s.iterations,
         };

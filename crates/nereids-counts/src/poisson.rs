@@ -412,6 +412,15 @@ impl Scoring {
         const MAX_DAMPING: f64 = 1e4;
         let mut crossing = None;
         let mut last_invalid = None;
+        let mut size = None;
+        let mut remember = |error| match error {
+            PoissonError::Model(
+                e @ crate::CountsError::Resolution(
+                    nereids_physics::resolution::ResolutionError::ResponseSize { .. },
+                ),
+            ) => size = Some(Box::new(e)),
+            e => last_invalid = Some(e),
+        };
         let mut valid_trial = false;
         let mut search = |direction: &[f64],
                           small_gain: Option<f64>,
@@ -496,7 +505,7 @@ impl Scoring {
                                     | PoissonError::Overflow { .. }
                                     | PoissonError::NumericalRange
                                     | PoissonError::NonFiniteJacobian { .. }),
-                                ) => last_invalid = Some(e),
+                                ) => remember(e),
                                 Err(e) => return Err(e),
                             }
                         }
@@ -514,7 +523,7 @@ impl Scoring {
                             e @ (PoissonError::InvalidExpected(_)
                             | PoissonError::NumericalRange
                             | PoissonError::Model(_)),
-                        ) => last_invalid = Some(e),
+                        ) => remember(e),
                         Err(e) => return Err(e),
                     }
                 }
@@ -525,7 +534,8 @@ impl Scoring {
         let finish = |step: Option<Step>,
                       crossing: Option<PoissonError>,
                       valid: bool,
-                      invalid: Option<PoissonError>| {
+                      invalid: Option<PoissonError>,
+                      size: Option<Box<crate::CountsError>>| {
             if let Some(step) = step {
                 return Ok(step);
             }
@@ -533,16 +543,14 @@ impl Scoring {
                 if let Some(error) = crossing {
                     return Err(error);
                 }
+                if size.is_some() {
+                    return Ok(Step::NoDescent(size));
+                }
                 if !valid && let Some(error) = invalid {
                     return match error {
-                        PoissonError::Model(
-                            e @ (crate::CountsError::InvalidBin { .. }
-                            | crate::CountsError::Resolution(
-                                nereids_physics::resolution::ResolutionError::ResponseSize {
-                                    ..
-                                },
-                            )),
-                        ) => Ok(Step::NoDescent(Some(Box::new(e)))),
+                        PoissonError::Model(e @ crate::CountsError::InvalidBin { .. }) => {
+                            Ok(Step::NoDescent(Some(Box::new(e))))
+                        }
                         _ => Err(error),
                     };
                 }
@@ -568,6 +576,7 @@ impl Scoring {
                 crossing,
                 valid_trial,
                 last_invalid,
+                size,
             );
         }
         let local: Vec<_> = self.free.iter().map(|&j| parameters[j]).collect();
@@ -631,6 +640,7 @@ impl Scoring {
                 crossing,
                 valid_trial,
                 last_invalid,
+                size,
             );
         }
         Err(PoissonError::NumericalRange)

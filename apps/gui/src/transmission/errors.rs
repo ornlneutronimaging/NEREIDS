@@ -37,6 +37,7 @@ pub(crate) fn fit_error(error: TransmissionError) -> String {
         TransmissionError::SingularNormalMatrix => "The data cannot distinguish the free fit parameters.".into(),
         TransmissionError::ArithmeticOverflow => "The fit exceeded the numerical range.".into(),
         TransmissionError::NoProgress(_) => error.to_string(),
+        TransmissionError::IterationLimit(ref last) if last.response_error.is_some() => error.to_string(),
         TransmissionError::IterationLimit(last) => format!("The fit reached its limit of {} iterations (chi-square {:.2}).", last.iterations, last.chi_square),
         TransmissionError::GridNotConverged { level, max_grid_shift } => {
             let mut message = format!("The prediction grid did not converge at refinement level {level}.");

@@ -9,7 +9,7 @@ class FitDidNotConverge(ValueError):
 
 
 class CountsDidNotConverge(FitDidNotConverge, CountsFitError):
-    __slots__ = ("insensitive",)
+    __slots__ = ("insensitive", "max_pre_origin_fraction", "pre_origin_limit", "omission_repeats")
 
 
 class TransmissionDidNotConverge(FitDidNotConverge):

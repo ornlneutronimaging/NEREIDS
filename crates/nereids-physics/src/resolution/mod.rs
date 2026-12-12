@@ -50,7 +50,7 @@ pub enum ResolutionError {
     )]
     GridRange,
     #[error(
-        "Detector response needs {needed} bytes, exceeding the {limit} byte limit. Narrow the time window, reduce the pulse widths or use a coarser detector grid."
+        "Detector response needs at least {needed} bytes, exceeding the {limit} byte limit. Narrow the time window, reduce the pulse widths or use a coarser detector grid."
     )]
     ResponseSize { needed: usize, limit: usize },
     #[error(
