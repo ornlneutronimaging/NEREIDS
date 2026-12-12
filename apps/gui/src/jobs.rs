@@ -88,8 +88,16 @@ impl Job {
     pub(crate) fn indicator(&self, ui: &mut egui::Ui) {
         let total = self.progress.total.load(Relaxed);
         let n = self.progress.done();
+        if crate::theme::settings(ui.ctx()).reduced_motion {
+            ui.label(self.text());
+            return;
+        }
         if total > 0 && n > 0 {
-            ui.add(egui::ProgressBar::new(n as f32 / total as f32).desired_width(140.));
+            ui.add(
+                egui::ProgressBar::new(n as f32 / total as f32)
+                    .fill(crate::theme::ThemeColors::from_ctx(ui.ctx()).accent)
+                    .desired_width(140.),
+            );
         } else {
             ui.spinner();
         }

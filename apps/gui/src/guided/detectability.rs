@@ -2,6 +2,7 @@
 //! verdict badges, hero stats, and delta-T spectrum plot.
 
 use super::tool_groups;
+use crate::quantity as q;
 use crate::state::{AppState, EndfStatus, FetchTarget, PeriodicTableTarget};
 use crate::widgets::design;
 use egui_plot::{HLine, Line, PlotPoints};
@@ -12,12 +13,12 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
         design::content_header(ui, "Detectability", "Trace element sensitivity analysis");
     });
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(
-                !state.is_fetching_endf && !state.is_fetching_detect_endf,
-                egui::Button::new("Copy matrix from Set up"),
-            )
-            .clicked()
+        if crate::theme::control(
+            ui,
+            !state.is_fetching_endf && !state.is_fetching_detect_endf,
+            egui::Button::new("Copy matrix from Set up"),
+        )
+        .clicked()
         {
             copy_config_to_detect_matrix(state);
         }
@@ -56,19 +57,20 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
         let mut matrix_remove = None;
         for (idx, matrix) in state.detect_matrix_entries.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                let dot_color = design::isotope_dot_color(&matrix.symbol);
+                let dot_color = crate::theme::ThemeColors::from_ctx(ui.ctx())
+                    .series(crate::theme::ordinal(ui.ctx(), matrix.z, matrix.a));
                 let (dot_rect, _) =
                     ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
-                ui.add_enabled_ui(!locked, |ui| {
+                crate::theme::enabled_ui(ui, !locked, |ui| {
                     let z_changed = design::field(ui, "Z", "", "", |ui| {
-                        ui.add(egui::DragValue::new(&mut matrix.z).range(1..=118))
+                        ui.add(egui::DragValue::new(&mut matrix.z).range(q::ATOMIC_NUMBER))
                     })
                     .changed();
                     let a_changed = design::field(ui, "A", "", "", |ui| {
-                        ui.add(egui::DragValue::new(&mut matrix.a).range(1..=300))
+                        ui.add(egui::DragValue::new(&mut matrix.a).range(q::MASS_NUMBER))
                     })
                     .changed();
                     if z_changed && matrix.z > matrix.a {
@@ -89,9 +91,9 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                     }
                 });
                 ui.label(&matrix.symbol);
-                ui.add_enabled_ui(!locked, |ui| {
-                    if design::field(ui, "Density", "atoms/barn", "", |ui| {
-                        ui.add(design::density_input(&mut matrix.initial_density).range(1e-6..=1.))
+                crate::theme::enabled_ui(ui, !locked, |ui| {
+                    if design::field(ui, q::DENSITY.name, q::DENSITY.unit, "", |ui| {
+                        ui.add(design::density_input(&mut matrix.initial_density))
                     })
                     .changed()
                     {
@@ -99,27 +101,19 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                     }
                 });
 
-                match matrix.endf_status {
-                    EndfStatus::Loaded => design::badge(ui, "OK", design::BadgeVariant::Green),
-                    EndfStatus::Fetching => {
-                        ui.label("Loading");
-                    }
-                    EndfStatus::Failed => design::badge(ui, "ERR", design::BadgeVariant::Red),
-                    EndfStatus::Pending => design::badge(ui, "...", design::BadgeVariant::Orange),
-                }
+                design::fetch_badge(ui, matrix.endf_status);
 
-                ui.add_enabled_ui(!locked, |ui| {
-                    if ui.small_button("\u{00d7}").clicked() {
+                crate::theme::enabled_ui(ui, !locked, |ui| {
+                    if ui.small_button("Remove").clicked() {
                         matrix_remove = Some(idx);
                     }
                 });
             });
         }
-        if ui
-            .add_enabled_ui(!locked, |ui| {
-                tool_groups::controls(ui, &mut state.detect_groups)
-            })
-            .inner
+        if crate::theme::enabled_ui(ui, !locked, |ui| {
+            tool_groups::controls(ui, &mut state.detect_groups)
+        })
+        .inner
         {
             state.detect_stale = true;
         }
@@ -129,7 +123,7 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
         }
 
         ui.add_space(4.0);
-        ui.add_enabled_ui(!locked, |ui| {
+        crate::theme::enabled_ui(ui, !locked, |ui| {
             if ui.button("Add Matrix Isotope...").clicked() {
                 state.periodic_table_open = true;
                 state.periodic_table_target = PeriodicTableTarget::DetectMatrix;
@@ -146,19 +140,20 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
         let mut to_remove = None;
         for (idx, entry) in state.detect_trace_entries.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                let dot_color = design::isotope_dot_color(&entry.symbol);
+                let dot_color = crate::theme::ThemeColors::from_ctx(ui.ctx())
+                    .series(crate::theme::ordinal(ui.ctx(), entry.z, entry.a));
                 let (dot_rect, _) =
                     ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
-                ui.add_enabled_ui(!locked, |ui| {
+                crate::theme::enabled_ui(ui, !locked, |ui| {
                     let z_changed = design::field(ui, "Z", "", "", |ui| {
-                        ui.add(egui::DragValue::new(&mut entry.z).range(1..=118))
+                        ui.add(egui::DragValue::new(&mut entry.z).range(q::ATOMIC_NUMBER))
                     })
                     .changed();
                     let a_changed = design::field(ui, "A", "", "", |ui| {
-                        ui.add(egui::DragValue::new(&mut entry.a).range(1..=300))
+                        ui.add(egui::DragValue::new(&mut entry.a).range(q::MASS_NUMBER))
                     })
                     .changed();
                     if z_changed && entry.z > entry.a {
@@ -179,13 +174,9 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                     }
                 });
                 ui.label(&entry.symbol);
-                ui.add_enabled_ui(!locked, |ui| {
-                    if design::field(ui, "Concentration", "ppm", "", |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut entry.concentration_ppm)
-                                .speed(10.)
-                                .range(0.1..=1e6),
-                        )
+                crate::theme::enabled_ui(ui, !locked, |ui| {
+                    if design::field(ui, q::CONCENTRATION.name, q::CONCENTRATION.unit, "", |ui| {
+                        ui.add(q::concentration_input(&mut entry.concentration_ppm))
                     })
                     .changed()
                     {
@@ -193,15 +184,10 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                     }
                 });
 
-                match entry.endf_status {
-                    EndfStatus::Loaded => design::badge(ui, "OK", design::BadgeVariant::Green),
-                    EndfStatus::Fetching => design::badge(ui, "…", design::BadgeVariant::Orange),
-                    EndfStatus::Failed => design::badge(ui, "ERR", design::BadgeVariant::Red),
-                    EndfStatus::Pending => design::badge(ui, "...", design::BadgeVariant::Orange),
-                }
+                design::fetch_badge(ui, entry.endf_status);
 
-                ui.add_enabled_ui(!locked, |ui| {
-                    if ui.small_button("\u{00d7}").clicked() {
+                crate::theme::enabled_ui(ui, !locked, |ui| {
+                    if ui.small_button("Remove").clicked() {
                         to_remove = Some(idx);
                     }
                 });
@@ -213,7 +199,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
         }
 
         ui.add_space(4.0);
-        ui.add_enabled_ui(!locked, |ui| {
+        crate::theme::enabled_ui(ui, !locked, |ui| {
             if ui.button("Add Trace...").clicked() {
                 state.periodic_table_open = true;
                 state.periodic_table_target = PeriodicTableTarget::DetectTrace;
@@ -255,44 +241,44 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_snr_threshold)
                         .speed(0.1)
-                        .range(0.1..=10.0),
+                        .range(nereids_analysis::defaults::SIGNAL_TO_NOISE)
+                        .custom_formatter(|x, _| q::NUMBER.editable(x)),
                 )
             });
-            design::field(ui, "Incident counts", "counts/bin", "", |ui| {
+            design::field(ui, q::INCIDENT, q::PER_BIN, "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_i0)
                         .speed(100.0)
-                        .range(1.0..=1e8),
+                        .range(nereids_analysis::defaults::INCIDENT_RANGE)
+                        .custom_formatter(|x, _| q::NUMBER.editable(x)),
                 )
             })
-            .on_hover_text("More counts per bin lower the detection threshold.");
-            design::field(ui, "Minimum energy", "eV", "", |ui| {
+            .on_hover_text(q::INCIDENT_HINT);
+            design::field(ui, q::MIN_ENERGY, q::ENERGY.unit, "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_energy_min)
                         .speed(0.1)
-                        .range(0.001..=1e4),
+                        .range(q::ENERGY.range())
+                        .custom_formatter(|x, _| q::ENERGY.editable(x)),
                 )
             });
-            design::field(ui, "Maximum energy", "eV", "", |ui| {
+            design::field(ui, q::MAX_ENERGY, q::ENERGY.unit, "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_energy_max)
                         .speed(1.0)
-                        .range(0.01..=1e6),
+                        .range(q::ENERGY.range())
+                        .custom_formatter(|x, _| q::ENERGY.editable(x)),
                 )
             });
-            design::field(ui, "Energy points", "", "", |ui| {
+            design::field(ui, q::ENERGY_POINTS, "", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_n_energy_points)
                         .speed(10.0)
-                        .range(100..=50000),
+                        .range(nereids_analysis::defaults::ENERGY_POINTS),
                 )
             });
-            design::field(ui, "Temperature", "K", "", |ui| {
-                ui.add(
-                    egui::DragValue::new(&mut state.detect_temperature_k)
-                        .range(1.0..=5000.0)
-                        .speed(1.0),
-                )
+            design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
+                ui.add(q::temperature_input(&mut state.detect_temperature_k))
             });
         });
 
@@ -323,13 +309,16 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     ui.horizontal(|ui| {
-        let can_run = tool_groups::detect_ready(state);
+        let can_run = tool_groups::detect_ready(state) && state.job.is_none();
 
-        ui.add_enabled_ui(can_run, |ui| {
-            if state.job.is_none() && design::btn_primary(ui, "Run Analysis").clicked() {
+        crate::theme::enabled_ui(ui, can_run, |ui| {
+            if design::btn_primary(ui, "Run Analysis").clicked() {
                 crate::jobs::start(state, crate::notice::Operation::Detect, run_detectability);
             }
         });
+        if !can_run && state.job.is_none() {
+            ui.label("Load nuclear data for the matrix and a trace isotope to run.");
+        }
     });
 
     let has_failed = state
@@ -364,7 +353,7 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
                     "Configure matrix and trace isotopes, then click Run Analysis.",
                 )
                 .italics()
-                .color(crate::theme::semantic::ORANGE),
+                .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),
             );
         });
         return;
@@ -378,8 +367,8 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         .count();
     let summary = if n_detect == n_total && !state.detect_stale {
         format!(
-            "ALL DETECTABLE (>{:.0}\u{03c3})",
-            state.detect_snr_threshold
+            "ALL DETECTABLE (>{}σ)",
+            q::NUMBER.value(state.detect_snr_threshold)
         )
     } else {
         format!("{}/{} DETECTABLE", n_detect, n_total)
@@ -399,14 +388,14 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
             .partial_cmp(&b.peak_snr)
             .unwrap_or(std::cmp::Ordering::Equal)
     }) {
-        let snr_str = format!("{:.1}\u{03c3}", best.peak_snr);
-        let energy_str = format!("{:.2} eV", best.peak_energy_ev);
+        let snr_str = format!("{}σ", q::NUMBER.value(best.peak_snr));
+        let energy_str = q::ENERGY.with_unit(best.peak_energy_ev);
         design::stat_row(
             ui,
             &[
                 (&snr_str, "Best SNR"),
                 (best_name, "Best Isotope"),
-                (&energy_str, "Peak Energy"),
+                (&energy_str, q::PEAK),
             ],
         );
     }
@@ -422,10 +411,11 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(format!(
-                    "\u{26a0} Matrix is opaque at {:.0}% of energies — reduce matrix density",
-                    max_opaque * 100.0,
+                    "\u{26a0} Matrix is opaque at {}% of energies — {}",
+                    q::NUMBER.value(max_opaque * 100.0),
+                    q::REDUCE,
                 ))
-                .color(crate::theme::semantic::ORANGE),
+                .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),
             );
         });
         ui.add_space(4.0);
@@ -437,17 +427,17 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
             .spacing([12.0, 4.0])
             .show(ui, |ui| {
                 ui.label(egui::RichText::new("Isotope").strong());
-                ui.label(egui::RichText::new("Peak E (eV)").strong());
+                ui.label(egui::RichText::new(format!("Peak {}", q::ENERGY.heading())).strong());
                 ui.label(egui::RichText::new("Peak SNR").strong());
-                ui.label(egui::RichText::new("\u{0394}T/ppm").strong());
+                ui.label(egui::RichText::new(q::DELTA_PPM).strong());
                 ui.label(egui::RichText::new("Verdict").strong());
                 ui.end_row();
 
                 for (name, report) in &state.detect_results {
                     ui.label(name);
-                    ui.label(format!("{:.2}", report.peak_energy_ev));
-                    ui.label(format!("{:.2}\u{03c3}", report.peak_snr));
-                    ui.label(format!("{:.2e}", report.peak_delta_t_per_ppm));
+                    ui.label(q::ENERGY.value(report.peak_energy_ev));
+                    ui.label(format!("{}σ", q::NUMBER.value(report.peak_snr)));
+                    ui.label(q::NUMBER.value(report.peak_delta_t_per_ppm));
                     if report.detectable {
                         design::badge(ui, "DETECTABLE", design::BadgeVariant::Green);
                     } else if report.opaque {
@@ -468,46 +458,60 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         .any(|(_, r)| !r.delta_t_spectrum.is_empty())
     {
         design::card_with_header(ui, "\u{0394}T Spectrum", None, |ui| {
-            ui.label(
-                egui::RichText::new("Transmission difference per trace")
-                    .small()
-                    .weak(),
-            );
+            ui.label(egui::RichText::new(q::DIFFERENCE).small().weak());
             let plot_height = ui.available_height().clamp(200.0, 300.0);
+            let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
+            let ctx = ui.ctx().clone();
+            let ordinal = |name: &str| {
+                state
+                    .detect_trace_entries
+                    .iter()
+                    .find(|e| e.symbol == name)
+                    .map_or(0, |e| crate::theme::ordinal(&ctx, e.z, e.a))
+            };
             ui.horizontal_wrapped(|ui| {
-                design::key(ui, egui::Color32::from_gray(180), "Threshold");
+                design::key(ui, palette.fg2, q::Series::Threshold);
                 for (name, _) in &state.detect_results {
-                    design::key(ui, design::isotope_dot_color(name), name);
+                    let i = ordinal(name);
+                    design::key(ui, palette.series(i), q::Series::Isotope(name, i));
                 }
             });
-            design::plot(ui, "detect_delta_t_plot")
-                .height(plot_height)
-                .x_axis_label("Energy (eV)")
-                .y_axis_label("|\u{0394}T|")
-                .show(ui, |plot_ui| {
-                    let threshold = state.detect_results[0].1.threshold;
-                    plot_ui.hline(
-                        HLine::new("threshold", threshold)
-                            .color(egui::Color32::from_rgb(200, 200, 200))
-                            .style(egui_plot::LineStyle::dashed_loose()),
-                    );
+            design::spectrum(ui, "Detectability spectrum", |ui, graph| {
+                graph
+                    .height(plot_height)
+                    .x_axis_label(q::ENERGY_AXIS)
+                    .y_axis_label("|\u{0394}T|")
+                    .show(ui, |plot_ui| {
+                        let threshold = state.detect_results[0].1.threshold;
+                        plot_ui.hline(
+                            HLine::new(q::Series::Threshold.name(), threshold)
+                                .color(palette.fg2)
+                                .style(q::Series::Threshold.style()),
+                        );
 
-                    for (name, report) in &state.detect_results {
-                        if report.delta_t_spectrum.is_empty() {
-                            continue;
+                        for (name, report) in &state.detect_results {
+                            if report.delta_t_spectrum.is_empty() {
+                                continue;
+                            }
+                            let n = report.energies.len().min(report.delta_t_spectrum.len());
+                            let points: PlotPoints = (0..n)
+                                .filter(|&i| {
+                                    report.energies[i].is_finite()
+                                        && report.delta_t_spectrum[i].is_finite()
+                                })
+                                .map(|i| [report.energies[i], report.delta_t_spectrum[i]])
+                                .collect();
+                            let i = ordinal(name);
+                            let role = q::Series::Isotope(name, i);
+                            plot_ui.line(
+                                Line::new(role.name(), points)
+                                    .color(palette.series(i))
+                                    .style(role.style())
+                                    .width(1.5_f32),
+                            );
                         }
-                        let n = report.energies.len().min(report.delta_t_spectrum.len());
-                        let points: PlotPoints = (0..n)
-                            .filter(|&i| {
-                                report.energies[i].is_finite()
-                                    && report.delta_t_spectrum[i].is_finite()
-                            })
-                            .map(|i| [report.energies[i], report.delta_t_spectrum[i]])
-                            .collect();
-                        let color = design::isotope_dot_color(name);
-                        plot_ui.line(Line::new(name.as_str(), points).color(color).width(1.5_f32));
-                    }
-                });
+                    })
+            });
         });
     }
 }

@@ -2,7 +2,8 @@ use crate::state::{AppState, ThemePreference};
 use crate::theme::ThemeColors;
 
 /// Render the top toolbar.
-pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) -> Option<egui::Id> {
+    let mut help = None;
     let ctx = ui.ctx().clone();
     let colors = ThemeColors::from_ctx(&ctx);
     egui::Panel::top("toolbar")
@@ -19,7 +20,11 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
 
                 let logo = egui::Image::from_bytes(
                     "bytes://nereids-logo.svg",
-                    include_bytes!("../../../../nereids-logo.svg"),
+                    include_bytes!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/",
+                        env!("NEREIDS_LOGO")
+                    )),
                 )
                 .fit_to_exact_size(egui::vec2(22.0, 22.0));
                 ui.add(logo);
@@ -41,7 +46,7 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.data_mut(|d| d.insert_temp(egui::Id::new("navigation"), start..end));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    help_menu(&ctx, ui, state);
+                    help = help_menu(&ctx, ui, state);
                     ui.checkbox(&mut state.expert, "Expert");
                     if !state.expert {
                         let n = advanced_count(state);
@@ -53,57 +58,111 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                         }
                     }
                     if crate::guided::can_save(state)
-                        && ui
-                            .add_enabled(state.job.is_none(), egui::Button::new("Save"))
-                            .on_disabled_hover_text("Wait for the current job or cancel it.")
-                            .clicked()
+                        && crate::theme::control(
+                            ui,
+                            state.job.is_none(),
+                            egui::Button::new(if state.job.is_some() {
+                                "Save · busy"
+                            } else {
+                                "Save"
+                            })
+                            .frame(state.job.is_none()),
+                        )
+                        .on_disabled_hover_text("Wait for the current job or cancel it.")
+                        .clicked()
                     {
                         crate::project::save_project_dialog(state);
                     }
                 });
             });
         });
+    help
 }
 
-/// Show log location and copy-path actions.
-fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) {
-    ui.menu_button("Help", |ui| {
-        ui.strong("Keyboard shortcuts");
-        ui.label("Cmd / Ctrl + Enter    Run fit");
-        ui.label("Esc    Cancel job");
-        ui.label("Cmd / Ctrl + Z    Undo");
-        ui.label("Cmd / Ctrl + Shift + Z    Redo");
-        ui.label("Ctrl + Y    Redo");
-        ui.label("Alt + ← / →    Previous / next step");
-        ui.label("Cmd / Ctrl + S    Save project");
-        ui.label("Cmd / Ctrl + O    Open project");
-        ui.separator();
-        ui.label("Minimum window size  1024 × 700");
-        ui.horizontal(|ui| {
-            for mode in [
-                ThemePreference::Auto,
-                ThemePreference::Light,
-                ThemePreference::Dark,
-            ] {
-                ui.selectable_value(&mut state.theme_preference, mode, format!("{mode:?}"));
-            }
-        });
-        if ui.button("Processing history").clicked() {
-            state.show_history_window = true;
-            ui.close();
-        }
-        if ui.button("Open log folder").clicked() {
-            let file = crate::logging::log_file_path();
-            let dir = crate::logging::log_dir();
-            std::thread::spawn(move || reveal_log_in_file_manager(&file, &dir));
-            ui.close();
-        }
-        if ui.button("Copy log path").clicked() {
-            let path = crate::logging::log_file_path().display().to_string();
-            ctx.copy_text(path);
-            ui.close();
+/// Show shortcuts, display settings, documentation and log location actions.
+fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) -> Option<egui::Id> {
+    let menu = ui.menu_button("Help", |ui| {
+        let layer = ui.layer_id();
+        ctx.memory_mut(|m| m.set_modal_layer(layer));
+        ui.set_max_height(ctx.content_rect().height() - 70.);
+        egui::ScrollArea::vertical()
+            .max_height(ctx.content_rect().height() - 70.)
+            .show(ui, |ui| {
+                if let Some(id) = ctx.memory(|m| m.focused())
+                    && let Some(r) = ctx.read_response(id)
+                    && r.layer_id == layer
+                    && r.rect.height() < ui.clip_rect().height() * 0.5
+                    && !ui.clip_rect().contains_rect(r.rect)
+                {
+                    ui.scroll_to_rect_animation(r.rect, None, egui::style::ScrollAnimation::none());
+                }
+                ui.strong("Keyboard shortcuts");
+                ui.label("Cmd / Ctrl + Enter    Run fit");
+                ui.label("Esc    Cancel job");
+                ui.label("Cmd / Ctrl + Z    Undo");
+                ui.label("Cmd / Ctrl + Shift + Z    Redo");
+                ui.label("Ctrl + Y    Redo");
+                ui.label("Alt + ← / →    Previous / next step");
+                ui.label("Cmd / Ctrl + S    Save project");
+                ui.label("Cmd / Ctrl + O    Open project");
+                ui.separator();
+                ui.label("Minimum window size  1024 × 700");
+                ui.horizontal(|ui| {
+                    for mode in [
+                        ThemePreference::Auto,
+                        ThemePreference::Light,
+                        ThemePreference::Dark,
+                    ] {
+                        ui.selectable_value(&mut state.theme_preference, mode, format!("{mode:?}"));
+                    }
+                });
+                use crate::theme::TextSize;
+                ui.label("Text size");
+                ui.horizontal_wrapped(|ui| {
+                    for size in [
+                        TextSize::Small,
+                        TextSize::Default,
+                        TextSize::Large,
+                        TextSize::Larger,
+                    ] {
+                        ui.selectable_value(&mut state.display.size, size, format!("{size:?}"));
+                    }
+                });
+                ui.checkbox(&mut state.display.contrast, "Increase contrast");
+                ui.checkbox(&mut state.display.reduced_motion, "Reduce motion");
+                ui.hyperlink_to(
+                    "Documentation",
+                    "https://ornlneutronimaging.github.io/NEREIDS/",
+                );
+                if ui.button("About NEREIDS").clicked() {
+                    state.about = true;
+                    ui.close();
+                }
+                if ui.button("Processing history").clicked() {
+                    state.show_history_window = true;
+                    ui.close();
+                }
+                if ui.button("Open log folder").clicked() {
+                    let file = crate::logging::log_file_path();
+                    let dir = crate::logging::log_dir();
+                    std::thread::spawn(move || reveal_log_in_file_manager(&file, &dir));
+                    ui.close();
+                }
+                if ui.button("Copy log path").clicked() {
+                    let path = crate::logging::log_file_path().display().to_string();
+                    ctx.copy_text(path);
+                    ui.close();
+                }
+            });
+        if let Some(id) = ctx.memory(|m| m.focused())
+            && let Some(r) = ctx.read_response(id)
+            && r.layer_id == layer
+            && r.rect.contains_rect(ui.min_rect())
+        {
+            ctx.accesskit_node_builder(id, |n| n.set_label("Help contents"));
         }
     });
+    menu.inner.map(|_| menu.response.id)
 }
 
 /// Reveal the log file or its parent directory on a worker thread.
@@ -188,5 +247,35 @@ fn advanced_count(state: &AppState) -> usize {
             state.detect_temperature_k != defaults::TEMPERATURE_K,
         ]),
         _ => 0,
+    }
+}
+
+pub(crate) fn about(ctx: &egui::Context, state: &mut AppState) {
+    if !state.about {
+        return;
+    }
+    let citation = env!("NEREIDS_CITATION");
+    let response = egui::Modal::new(egui::Id::new("about")).show(ctx, |ui| {
+        ui.set_max_width(440.);
+        ui.heading(concat!("NEREIDS ", env!("CARGO_PKG_VERSION")));
+        if citation.is_empty() {
+            ui.label(env!("CARGO_PKG_DESCRIPTION"));
+            ui.label("Citation unavailable in this build.");
+        } else {
+            ui.label("Project citation");
+            ui.label(citation);
+        }
+        ui.label(concat!(env!("CARGO_PKG_LICENSE"), " License"));
+        ui.horizontal(|ui| {
+            if !citation.is_empty() && ui.button("Copy citation").clicked() {
+                ctx.copy_text(citation.into());
+            }
+            if ui.button("Close").clicked() {
+                state.about = false;
+            }
+        });
+    });
+    if response.should_close() {
+        state.about = false;
     }
 }

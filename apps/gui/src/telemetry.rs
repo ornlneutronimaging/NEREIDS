@@ -65,7 +65,7 @@ pub(crate) fn memory_breakdown(state: &AppState) -> Vec<(&'static str, u64)> {
     if let Some(ref result) = state.spatial_result {
         for map in (0..result.density_count()).filter_map(|i| result.density_plane(i, false)) {
             let s = map.shape();
-            items.push(("Density map", (s[0] * s[1] * 8) as u64));
+            items.push((crate::quantity::DENSITY_MAP, (s[0] * s[1] * 8) as u64));
         }
         let s = result.converged_map.shape();
         items.push(("Convergence", (s[0] * s[1]) as u64));
@@ -73,7 +73,7 @@ pub(crate) fn memory_breakdown(state: &AppState) -> Vec<(&'static str, u64)> {
         items.push(("Chi² map", (s[0] * s[1] * 8) as u64));
     }
     if let Some(ref e) = state.energies {
-        items.push(("Energy grid", (e.len() * 8) as u64));
+        items.push((crate::quantity::GRID, (e.len() * 8) as u64));
     }
     if let Some(v) = state.spectrum_values() {
         items.push(("Spectrum values", (v.len() * 8) as u64));

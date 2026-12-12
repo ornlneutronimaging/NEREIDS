@@ -1,10 +1,11 @@
 use super::*;
+use crate::quantity as q;
 fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolStripCenter) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if !state.rois.is_empty() {
+            ui.label(crate::widgets::image_view::region_state(state.selected_roi));
             let has_sel = state.selected_roi.is_some_and(|i| i < state.rois.len());
-            if ui
-                .add_enabled(has_sel, egui::Button::new("⌫"))
+            if crate::theme::control(ui, has_sel, egui::Button::new("Delete region"))
                 .on_hover_text("Delete selected ROI")
                 .clicked()
                 && let Some(idx) = state.selected_roi
@@ -23,10 +24,13 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
                 state.settings_changed();
             }
 
-            if ui
-                .add_enabled(!state.rois.is_empty(), egui::Button::new("⊘"))
-                .on_hover_text("Clear all ROIs")
-                .clicked()
+            if crate::theme::control(
+                ui,
+                !state.rois.is_empty(),
+                egui::Button::new("Clear regions"),
+            )
+            .on_hover_text("Clear all ROIs")
+            .clicked()
             {
                 let n = state.rois.len();
                 state.log_provenance(
@@ -46,16 +50,20 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
         match center {
             ImageToolStripCenter::None => {}
             ImageToolStripCenter::Tof { n_bins } => {
-                let slider_width = (ui.available_width() - 118.0).clamp(180.0, 360.0);
-                let slider = egui::Slider::new(
-                    &mut state.analyze_tof_slice_index,
-                    0..=n_bins.saturating_sub(1),
-                )
-                .show_value(true);
+                let bins = 0..=n_bins.saturating_sub(1);
                 design::field(ui, "Time bin", "", "", |ui| {
-                    ui.add_sized([slider_width, 18.0], slider)
+                    ui.spacing_mut().slider_width = (ui.available_width() - 74.).clamp(55., 360.);
+                    let slider =
+                        egui::Slider::new(&mut state.analyze_tof_slice_index, bins.clone())
+                            .show_value(false);
+                    let r = ui.add(slider);
+                    let index = ui
+                        .add(egui::DragValue::new(&mut state.analyze_tof_slice_index).range(bins));
+                    ui.ctx()
+                        .accesskit_node_builder(index.id, |n| n.set_label(q::BIN_INDEX));
+                    r
                 })
-                .on_hover_text("TOF slice shown in the image");
+                .on_hover_text(format!("Selected {} slice", q::FLIGHT_TIME));
             }
         }
     });
@@ -80,15 +88,24 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .unwrap()
                     .index_axis(Axis(0), state.analyze_tof_slice_index)
                     .to_owned();
-                ("Sample counts at the selected time bin", s)
+                (q::SAMPLE_BIN, s)
             } else {
                 let s = norm
                     .transmission
                     .index_axis(Axis(0), state.analyze_tof_slice_index)
                     .to_owned();
-                ("Transmission at the selected time bin", s)
+                (q::TRANSMISSION_BIN, s)
             };
-            ui.label(label);
+            if ui.available_width() < 250. && crate::theme::settings(ui.ctx()).size.scale() > 1. {
+                ui.label(if show_counts {
+                    q::COUNTS
+                } else {
+                    q::TRANSMISSION
+                })
+                .on_hover_text(label);
+            } else {
+                ui.label(label);
+            }
             let reserve = if state.expert || !state.rois.is_empty() {
                 80.
             } else {
@@ -125,7 +142,7 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
             image_tool_strip(ui, state, ImageToolStripCenter::Tof { n_bins: n_tof });
         }
     } else if let Some(ref preview) = state.preview_image {
-        ui.label("Preview (summed counts):");
+        ui.label(q::SUMMED);
         let sel_roi = state.selected_roi;
         let sel_px = if sel_roi.is_some() {
             None
@@ -135,7 +152,7 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let (editor_result, image_rect) = show_image_with_roi_editor(
             ui,
             preview,
-            "Preview (summed counts):",
+            q::SUMMED,
             crate::state::Colormap::Viridis,
             &state.rois,
             sel_roi,
@@ -179,7 +196,7 @@ fn image_color_bar(
                 egui::pos2(x1, response.rect.bottom()),
             ),
             0.0,
-            egui::Color32::from_rgb(r, g, b),
+            crate::theme::map_color((r, g, b)),
         );
     }
     painter.rect_stroke(
@@ -192,25 +209,12 @@ fn image_color_bar(
         egui::vec2(width, 16.),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.label(egui::RichText::new(format_value(vmin)).small().weak());
+            ui.label(egui::RichText::new(q::NUMBER.value(vmin)).small().weak());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(format_value(vmax)).small().weak());
+                ui.label(egui::RichText::new(q::NUMBER.value(vmax)).small().weak());
             });
         },
     );
-}
-
-fn format_value(value: f64) -> String {
-    if !value.is_finite() {
-        "NaN".to_string()
-    } else if value.abs() >= 1.0e4 || (value != 0.0 && value.abs() < 1.0e-3) {
-        format!("{value:.3e}")
-    } else {
-        format!("{value:.4}")
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
-    }
 }
 
 /// Apply the result of the ROI editor interaction to the state.

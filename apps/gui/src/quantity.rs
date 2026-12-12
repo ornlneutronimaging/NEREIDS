@@ -1,0 +1,295 @@
+use nereids_analysis::{Quality, defaults};
+use std::ops::RangeInclusive;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Quantity {
+    pub(crate) name: &'static str,
+    pub(crate) unit: &'static str,
+    digits: usize,
+    lower: f64,
+}
+
+const fn quantity(name: &'static str, unit: &'static str, digits: usize, lower: f64) -> Quantity {
+    Quantity {
+        name,
+        unit,
+        digits,
+        lower,
+    }
+}
+pub(crate) const ATOMIC_NUMBER: RangeInclusive<u32> = 1..=118;
+pub(crate) const MASS_NUMBER: RangeInclusive<u32> = 1..=999;
+pub(crate) const FLIGHT_TIME: &str = "time of flight";
+pub(crate) const INVALID_TIME: &str = "Minimum time of flight must be less than the maximum.";
+pub(crate) const DENSITY: Quantity = quantity("Density", "atoms/barn", 4, 0.);
+pub(crate) const TEMPERATURE: Quantity =
+    quantity("Temperature", "K", 5, defaults::MIN_TEMPERATURE_K);
+pub(crate) const ORIGIN: Quantity = quantity("Time origin", "µs", 7, f64::MIN);
+pub(crate) const PATH: Quantity = quantity("Flight path", "m", 7, f64::MIN_POSITIVE);
+pub(crate) const ENERGY: Quantity = quantity("Energy", "eV", 5, f64::MIN_POSITIVE);
+pub(crate) const QUALITY: Quantity = quantity("Fit quality", "", 4, 0.);
+pub(crate) const NUMBER: Quantity = quantity("Value", "", 4, f64::MIN);
+pub(crate) const VIEW: &str = "View";
+pub(crate) const SINGLE_FIT: &str = "Single fit";
+pub(crate) const MAP: &str = "Map";
+pub(crate) const COUNTS: &str = "Counts";
+pub(crate) const TRANSMISSION: &str = "Transmission";
+pub(crate) const MARKERS: &str = "Resonance markers";
+pub(crate) const ENERGY_AXIS: &str = "Energy (eV)";
+pub(crate) const TIME_AXIS: &str = "Time (µs)";
+pub(crate) const MISSING_PATH: &str = "A flight path is required. Enter it in Set up.";
+pub(crate) const CALIBRATE_ORIGIN: &str = "Calibrate time origin";
+pub(crate) const CALIBRATE_PATH: &str = "Calibrate flight path";
+pub(crate) const FIT_TEMPERATURE: &str = "Fit temperature";
+
+pub(crate) const SIMULATED: &str = "Simulated transmission";
+pub(crate) const COUNTS_CONVERGED: &str = "Counts fit converged";
+pub(crate) const DENSITY_MAP: &str = "Density map";
+pub(crate) const OPEN_BEAM_REQUIRED: &str =
+    " — An open beam is required to normalize and fit counts.";
+pub(crate) const PREPARE: &str = "Prepare transmission";
+pub(crate) const PREVIEW: &str = "Transmission preview";
+pub(crate) const PREVIEW_SPECTRUM: &str = "Transmission preview spectrum";
+pub(crate) const UNWEIGHTED: &str =
+    "Unweighted transmission ready. Reported errors use the residual variance.";
+pub(crate) const WEIGHTED: &str = "Transmission ready with supplied uncertainties.";
+pub(crate) const MISSING_LABEL: &str = "Every density map requires a fit-result label";
+pub(crate) const RELOAD_COUNTS: &str = "Reload files on Load to inspect the measured counts.";
+pub(crate) const SAMPLE_BIN: &str = "Sample counts at the selected time bin";
+pub(crate) const TRANSMISSION_BIN: &str = "Transmission at the selected time bin";
+pub(crate) const SUMMED: &str = "Preview (summed counts)";
+pub(crate) const FIT_DIRECT: &str =
+    "Fit transmission directly. Counts need raw sample and open beam data.";
+pub(crate) const FIT_PAIRED: &str =
+    "Fit the sample and open beam counts together, including their counting noise.";
+pub(crate) const FIT_NORMALIZED: &str = "Fit the normalized transmission using its uncertainties.";
+pub(crate) const COUNTS_HINT: &str = "Fit paired sample and open-beam counts for each pixel.";
+pub(crate) const CHI_SQUARE: &str = "chi-square";
+pub(crate) const DEVIANCE: &str = "deviance";
+pub(crate) const INCIDENT: &str = "Incident counts";
+pub(crate) const PER_BIN: &str = "counts/bin";
+pub(crate) const INCIDENT_HINT: &str = "More counts per bin lower the detection threshold.";
+pub(crate) const DIFFERENCE: &str = "Transmission difference per trace";
+pub(crate) const PRE_NORMALIZED: &str = "Pre-normalized transmission";
+pub(crate) const SUPPLY_ERRORS: &str =
+    "Supply transmission uncertainties or choose an unweighted fit.";
+pub(crate) const REDUCE: &str = "reduce matrix density";
+
+pub(crate) const FIT_ENERGY: &str = "Fit energy scale";
+pub(crate) const AXIS_ERROR: &str = "Check the energy axis and detector geometry.";
+pub(crate) const AXIS_UNAVAILABLE: &str = "Energy axis unavailable.";
+pub(crate) const RESIDUAL_LENGTH: &str = "Residuals and energy bins have different lengths.";
+pub(crate) const MIN_ENERGY: &str = "Minimum energy";
+pub(crate) const MAX_ENERGY: &str = "Maximum energy";
+pub(crate) const ENERGY_POINTS: &str = "Energy points";
+pub(crate) const PEAK: &str = "Peak energy";
+pub(crate) const ENERGY_BINS: &str = "Energy bins";
+pub(crate) const BIN_INDEX: &str = "Time bin index";
+pub(crate) const GRID: &str = "Energy grid";
+pub(crate) const REFERENCE: &str = "Reference energy";
+pub(crate) const DELTA_PPM: &str = "ΔT/ppm";
+pub(crate) const CONCENTRATION: Quantity = quantity(
+    "Concentration",
+    "ppm",
+    4,
+    *defaults::CONCENTRATION_PPM.start(),
+);
+pub(crate) fn concentration_input(value: &mut f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .speed(10.)
+        .range(defaults::CONCENTRATION_PPM)
+        .max_decimals(1)
+        .custom_formatter(|x, _| CONCENTRATION.editable(x))
+}
+
+pub(crate) const BEAM_FAILURE: &str =
+    "The open beam could not be paired. Choose a beam with matching dimensions and time bins.";
+pub(crate) const NORMALIZATION_FAILURE: &str =
+    "Normalization failed. Check the sample, open beam and exposure values.";
+pub(crate) const BEAM_SHAPE: &str =
+    "Sample and open beam dimensions differ. Supply matching stacks.";
+pub(crate) const REBIN_COUNTS: &str = "Sample and open-beam counts are required. Load both stacks.";
+pub(crate) const REBIN_SHAPE: &str =
+    "Check that sample, open beam and bin edges have matching dimensions.";
+pub(crate) const TRACE_FAILURE: &str =
+    "Some trace concentrations could not be evaluated. Check the isotope data and energy range.";
+pub(crate) const MISSING_BEAM: &str =
+    "An open beam is required to normalize and fit counts. Load an open beam.";
+pub(crate) const MISSING_WIDTHS: &str =
+    "The Gaussian pulse widths are incomplete. Enter both timing and path widths.";
+pub(crate) fn dimensions(shape: &[usize]) -> String {
+    if shape.is_empty() {
+        "scalar".into()
+    } else {
+        shape
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(" × ")
+    }
+}
+
+pub(crate) fn beam_dimensions(sample: &[usize], beam: &[usize]) -> String {
+    format!(
+        "Sample dimensions {} differ from open-beam dimensions {}.",
+        dimensions(sample),
+        dimensions(beam)
+    )
+}
+pub(crate) fn invalid_bin_count(bins: usize, frames: usize) -> String {
+    format!(
+        "The energy grid has {bins} points for {frames} frames. Check the spectrum units and bin edges."
+    )
+}
+
+pub(crate) const CALIBRATION_FAILURE: &str =
+    "Calibration failed. Check the reference pixel, flight path and time origin.";
+
+pub(crate) const PULSE_FAILURE: &str =
+    "The pulse could not be loaded. Check the pulse file and flight path.";
+
+pub(crate) const DETECT_FAILURE: &str =
+    "Detectability could not be calculated. Check the trace data and energy range.";
+
+impl Quantity {
+    pub(crate) fn range(self) -> RangeInclusive<f64> {
+        self.lower..=f64::MAX
+    }
+    pub(crate) fn editable(self, x: f64) -> String {
+        let text = self.value(x);
+        if !x.is_finite() || text.parse::<f64>() == Ok(x) {
+            text
+        } else {
+            x.to_string()
+        }
+    }
+    pub(crate) fn value(self, x: f64) -> String {
+        if !x.is_finite() {
+            return "—".into();
+        }
+        if x == 0. {
+            return "0".into();
+        }
+        let decimals = self.digits - 1;
+        let scientific = format!("{x:.decimals$e}");
+        let power = scientific
+            .split_once('e')
+            .unwrap()
+            .1
+            .parse::<i32>()
+            .unwrap();
+        if power < -2 || power >= self.digits as i32 {
+            return scientific;
+        }
+        let places = (decimals as i32 - power) as usize;
+        let value = format!("{x:.places$}");
+        if places == 0 {
+            value
+        } else {
+            value.trim_end_matches('0').trim_end_matches('.').into()
+        }
+    }
+    pub(crate) fn with_unit(self, x: f64) -> String {
+        format!("{} {}", self.value(x), self.unit)
+    }
+    pub(crate) fn heading(self) -> String {
+        format!("{} ({})", self.name, self.unit)
+    }
+}
+pub(crate) fn for_unit(unit: &str) -> Quantity {
+    [DENSITY, TEMPERATURE, ORIGIN, PATH, ENERGY]
+        .into_iter()
+        .find(|q| q.unit == unit)
+        .unwrap_or(NUMBER)
+}
+
+pub(crate) fn temperature_input(value: &mut f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .range(TEMPERATURE.range())
+        .speed(0.1)
+        .custom_formatter(|x, _| TEMPERATURE.editable(x))
+}
+
+pub(crate) fn metric(counts: bool) -> &'static str {
+    if counts {
+        "deviance per degree of freedom"
+    } else {
+        "χ² per degree of freedom"
+    }
+}
+pub(crate) fn judgement(q: Quality) -> &'static str {
+    match q {
+        Quality::Good => "Good",
+        Quality::Caution => "Caution",
+        Quality::Poor => "Poor",
+        Quality::Unknown => "Unknown",
+        Quality::Unweighted => "Unweighted · not judged",
+    }
+}
+pub(crate) fn quality(counts: bool, reduced: Option<f64>, unweighted: bool) -> String {
+    let verdict = judgement(Quality::from_reduced(reduced, unweighted));
+    let value = reduced.map_or_else(|| "—".into(), |x| QUALITY.value(x));
+    format!(
+        "{}   {verdict}   ·   {}   {value}",
+        QUALITY.name,
+        metric(counts)
+    )
+}
+
+pub(crate) fn abundance(fraction: f64) -> String {
+    format!("{}%", NUMBER.value(fraction * 100.))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Series<'a> {
+    Measured,
+    Transmission,
+    Fit,
+    Beam,
+    Bin,
+    Threshold,
+    Combined,
+    Isotope(&'a str, usize),
+    Minimum,
+    Maximum,
+    Residual,
+    Zero,
+    Band,
+}
+impl<'a> Series<'a> {
+    pub(crate) fn name(self) -> &'a str {
+        match self {
+            Self::Measured => "Measured",
+            Self::Transmission => TRANSMISSION,
+            Self::Fit => "Fit",
+            Self::Beam => "Open beam (scaled)",
+            Self::Bin => "Selected time bin",
+            Self::Threshold => "Threshold",
+            Self::Combined => "Combined",
+            Self::Isotope(name, _) => name,
+            Self::Minimum => "Fit min",
+            Self::Maximum => "Fit max",
+            Self::Residual => "Residual",
+            Self::Zero => "Zero",
+            Self::Band => "Within two standard deviations",
+        }
+    }
+    pub(crate) fn style(self) -> egui_plot::LineStyle {
+        use egui_plot::LineStyle::*;
+        match self {
+            Self::Beam | Self::Threshold => Dashed { length: 8. },
+            Self::Bin | Self::Zero => Dashed { length: 3. },
+            Self::Minimum | Self::Maximum => Dotted { spacing: 4. },
+            Self::Isotope(_, i) => match i % 7 {
+                0 => Dashed { length: 8. },
+                1 => Dotted { spacing: 4. },
+                2 => Dashed { length: 3. },
+                3 => Dotted { spacing: 9. },
+                4 => Dashed { length: 14. },
+                5 => Dotted { spacing: 15. },
+                _ => Dashed { length: 5. },
+            },
+            _ => Solid,
+        }
+    }
+}

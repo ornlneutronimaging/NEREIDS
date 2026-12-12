@@ -77,11 +77,11 @@ fn forward_and_trace_tools() {
     assert_eq!(gui.state().state.detect_groups[0].members[0].ratio, 0.4);
     press(&mut gui, "Add Trace...");
     press(&mut gui, "F");
-    press(&mut gui, "F-19 (100.00%)");
+    press(&mut gui, "F-19");
     let mut f = fixture::material(9, 19);
     f.ranges.clear();
     f.smooth = fe.smooth;
-    finish_selection(&mut gui, "Add Selected (1)", FetchTarget::DetectTrace, f);
+    finish_selection(&mut gui, "Add selected", FetchTarget::DetectTrace, f);
     activate(&mut gui, Role::CheckBox, "Expert");
     gui.get_by_label("Advanced").click_accesskit();
     gui.run_steps(3);
@@ -135,6 +135,9 @@ pub(super) fn tool_round_trip(gui: &mut Gui, mut visit: impl FnMut(&mut Gui, &st
         press(gui, tool.label());
         assert_eq!(gui.state().state.guided_step, tool);
         visit(gui, tool.label());
+        if std::env::var_os("NEREIDS_DISPLAY_MATRIX").is_some() {
+            access::focus(gui);
+        }
         press(gui, &format!("Back to {}", origin.label()));
         assert_eq!(gui.state().state.guided_step, origin);
     }

@@ -1,4 +1,5 @@
 use super::Action;
+use crate::quantity as q;
 use nereids_analysis::{AnalysisError, Diagnostic, Remedy};
 use nereids_io::error::IoError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,9 +39,7 @@ impl Operation {
             Self::Events => {
                 "The events could not be binned. Check the time range and detector dimensions."
             }
-            Self::Beam => {
-                "The open beam could not be paired. Choose a beam with matching dimensions and time bins."
-            }
+            Self::Beam => q::BEAM_FAILURE,
             Self::Axis => {
                 "The spectrum does not match the images. Supply one center per frame or the bin edges."
             }
@@ -48,9 +47,7 @@ impl Operation {
                 "The uncertainties could not be used. Supply one positive uncertainty per observation."
             }
             Self::Rebin => "The frames could not be combined. Check the bin edges and factor.",
-            Self::Normalize => {
-                "Normalization failed. Check the sample, open beam and exposure values."
-            }
+            Self::Normalize => q::NORMALIZATION_FAILURE,
             Self::Pixel => {
                 "The pixel could not be fitted. Check the fit range and starting values."
             }
@@ -58,19 +55,15 @@ impl Operation {
                 "The region could not be fitted. Select a region with valid measurements."
             }
             Self::Map => "The map could not be fitted. Check the selected area and fit settings.",
-            Self::Calibrate => {
-                "Calibration failed. Check the reference pixel, flight path and time origin."
-            }
+            Self::Calibrate => q::CALIBRATION_FAILURE,
             Self::Forward => {
                 "The spectrum could not be predicted. Check the isotopes and pulse settings."
             }
-            Self::Detect => {
-                "Detectability could not be calculated. Check the trace data and energy range."
-            }
+            Self::Detect => q::DETECT_FAILURE,
             Self::Fetch => {
                 "Nuclear data are unavailable. Retry the download or choose another library."
             }
-            Self::Pulse => "The pulse could not be loaded. Check the pulse file and flight path.",
+            Self::Pulse => q::PULSE_FAILURE,
             Self::Export => "The result could not be exported. Choose an empty writable folder.",
             Self::Open => {
                 "The project could not be opened. Check the project file and its linked data."
@@ -120,20 +113,13 @@ pub(crate) fn missing_sample() -> AnalysisError {
     )
 }
 pub(crate) fn unmatched_beam(sample: &[usize], beam: &[usize]) -> AnalysisError {
-    use crate::fit_display::dimensions;
     AnalysisError::Input(Diagnostic::explained(
-        "Sample and open beam dimensions differ. Supply matching stacks.",
-        format!(
-            "Sample dimensions {} differ from open-beam dimensions {}.",
-            dimensions(sample),
-            dimensions(beam)
-        ),
+        q::BEAM_SHAPE,
+        q::beam_dimensions(sample, beam),
     ))
 }
 pub(crate) fn invalid_bin_count(bins: usize, frames: usize) -> AnalysisError {
-    let message = format!(
-        "The energy grid has {bins} points for {frames} frames. Check the spectrum units and bin edges."
-    );
+    let message = q::invalid_bin_count(bins, frames);
     AnalysisError::Input(message.into())
 }
 pub(crate) fn missing_pulse() -> AnalysisError {
@@ -147,16 +133,10 @@ pub(crate) fn missing_uncertainties() -> AnalysisError {
     AnalysisError::Input("Supply the original uncertainties or fit the map again.".into())
 }
 pub(crate) fn rebin_counts() -> AnalysisError {
-    AnalysisError::Input(
-        Diagnostic::from("Sample and open-beam counts are required. Load both stacks.")
-            .with_remedy(Remedy::ReviewInputs),
-    )
+    AnalysisError::Input(Diagnostic::from(q::REBIN_COUNTS).with_remedy(Remedy::ReviewInputs))
 }
 pub(crate) fn rebin_shape() -> AnalysisError {
-    AnalysisError::Input(
-        Diagnostic::from("Check that sample, open beam and bin edges have matching dimensions.")
-            .with_remedy(Remedy::ReviewInputs),
-    )
+    AnalysisError::Input(Diagnostic::from(q::REBIN_SHAPE).with_remedy(Remedy::ReviewInputs))
 }
 pub(crate) fn missing_matrix() -> AnalysisError {
     AnalysisError::Input(
@@ -167,10 +147,7 @@ pub(crate) fn missing_trace() -> AnalysisError {
     AnalysisError::Input("No trace isotope has data. Load nuclear data for a trace isotope.".into())
 }
 pub(crate) fn trace_failure(detail: String) -> AnalysisError {
-    AnalysisError::Input(Diagnostic::explained(
-        "Some trace concentrations could not be evaluated. Check the isotope data and energy range.",
-        detail,
-    ))
+    AnalysisError::Input(Diagnostic::explained(q::TRACE_FAILURE, detail))
 }
 pub(crate) fn incomplete_group(library: &str) -> AnalysisError {
     let message = format!(
@@ -204,12 +181,7 @@ pub(crate) fn fetch_failed(symbols: &str) -> AnalysisError {
 }
 
 pub(crate) fn missing_beam() -> AnalysisError {
-    AnalysisError::Input(
-        Diagnostic::from(
-            "An open beam is required to normalize and fit counts. Load an open beam.",
-        )
-        .with_remedy(Remedy::ReviewInputs),
-    )
+    AnalysisError::Input(Diagnostic::from(q::MISSING_BEAM).with_remedy(Remedy::ReviewInputs))
 }
 
 pub(crate) fn missing_edges() -> AnalysisError {
@@ -220,9 +192,7 @@ pub(crate) fn missing_edges() -> AnalysisError {
 }
 
 pub(crate) fn missing_widths() -> AnalysisError {
-    AnalysisError::Input(
-        "The Gaussian pulse widths are incomplete. Enter both timing and path widths.".into(),
-    )
+    AnalysisError::Input(q::MISSING_WIDTHS.into())
 }
 
 pub(crate) enum FileError {

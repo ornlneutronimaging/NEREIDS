@@ -1,5 +1,6 @@
+use crate::quantity as q;
 mod image;
-pub(super) mod results;
+pub(crate) mod results;
 pub(crate) mod run;
 mod spectrum;
 mod ticks;
@@ -68,11 +69,11 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    ui.add_space(8.);
     if ui.available_width() < 1100. {
+        ui.spacing_mut().item_spacing.y = 2.;
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
-                egui::vec2(218., 224.),
+                egui::vec2(218., 194.),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| image_panel(ui, state),
             );
@@ -81,9 +82,14 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.label("Click a pixel or Shift-drag on the image to select a region.");
             });
         });
-        let height = (ui.ctx().content_rect().bottom() - ui.cursor().top() - 44.).max(304.);
+        let height = (ui.ctx().content_rect().bottom()
+            - ui.cursor().top()
+            - ui.spacing().interact_size.y
+            - 20.)
+            .max(280.);
         spectrum_view(ui, state, height);
     } else {
+        ui.add_space(8.);
         options(ui, state);
         ui.horizontal_top(|ui| {
             let width = ui.available_width().min(1500.) * 0.33;
@@ -102,7 +108,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
 
 fn options(ui: &mut egui::Ui, state: &mut AppState) {
     design::card(ui, |ui| {
-        ui.spacing_mut().interact_size.y = 25.;
+        ui.spacing_mut().interact_size.y = crate::theme::size(ui, 25.);
         ui.horizontal_wrapped(|ui| {
             let previous = state.target;
             design::field(ui, "Fit target", "", "", |ui| {
@@ -140,13 +146,11 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
         });
         fit_controls(ui, state);
         if !counts_available(state) {
-            ui.label("Fit transmission directly. Counts need raw sample and open beam data.");
+            ui.label(q::FIT_DIRECT);
         } else if display_as_counts(state) {
-            ui.label(
-                "Fit the sample and open beam counts together, including their counting noise.",
-            );
+            ui.label(q::FIT_PAIRED);
         } else {
-            ui.label("Fit the normalized transmission using its uncertainties.");
+            ui.label(q::FIT_NORMALIZED);
         }
         if state.target == Selection::Region && state.rois.is_empty() {
             ui.label("Shift-drag to draw a region first.");
@@ -171,7 +175,7 @@ fn target_name(target: Selection) -> &'static str {
     match target {
         Selection::Pixel => "Pixel",
         Selection::Region => "Region",
-        Selection::Map => "Map",
+        Selection::Map => q::MAP,
     }
 }
 
@@ -222,20 +226,20 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
     let mut choice = selected;
     design::field(ui, "Fit path", "", "", |ui| {
         egui::ComboBox::from_id_salt("fit_input")
-            .width(184.)
+            .width(130.)
             .selected_text(match selected {
-                FitInput::NormalizedTransmission => "Normalized transmission",
-                FitInput::RawCounts => "Raw counts",
+                FitInput::NormalizedTransmission => q::TRANSMISSION,
+                FitInput::RawCounts => q::COUNTS,
             })
             .show_ui(ui, |ui| {
                 ui.selectable_value(
                     &mut choice,
                     FitInput::NormalizedTransmission,
-                    "Normalized transmission",
+                    q::TRANSMISSION,
                 );
-                ui.add_enabled_ui(has_counts, |ui| {
-                    ui.selectable_value(&mut choice, FitInput::RawCounts, "Raw counts")
-                        .on_hover_text("Fit paired sample and open-beam counts for each pixel.");
+                crate::theme::enabled_ui(ui, has_counts, |ui| {
+                    ui.selectable_value(&mut choice, FitInput::RawCounts, q::COUNTS)
+                        .on_hover_text(q::COUNTS_HINT);
                 });
             })
             .response
@@ -260,11 +264,22 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
         for group in &mut settings.spectrum.groups {
             let mut value = group.density.start();
             let mut free = matches!(group.density, Param::Free { .. });
-            let edited = design::field(ui, &group.name, "atoms/barn", "", |ui| {
+            let density = design::field(ui, &group.name, q::DENSITY.unit, "", |ui| {
                 ui.add(design::density_input(&mut value))
-            })
-            .changed();
-            if ui.checkbox(&mut free, "Free").changed() || edited {
+            });
+            ui.ctx().accesskit_node_builder(density.id, |node| {
+                node.set_label(format!("{} {}", group.name, q::DENSITY.name.to_lowercase()))
+            });
+            let edited = density.changed();
+            let toggle = ui.checkbox(&mut free, "Free");
+            ui.ctx().accesskit_node_builder(toggle.id, |node| {
+                node.set_label(format!(
+                    "Free {} {}",
+                    group.name,
+                    q::DENSITY.name.to_lowercase()
+                ))
+            });
+            if toggle.changed() || edited {
                 group.density =
                     defaults::edit_parameter(group.density, value, free, defaults::density(value));
                 for e in &mut state.isotope_entries {
@@ -282,8 +297,8 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
             ui.separator();
         }
         let value = format!(
-            "{} K · {}",
-            state.temperature_k,
+            "{} · {}",
+            q::TEMPERATURE.with_unit(state.temperature_k),
             if state.fit_temperature {
                 "Free"
             } else {
@@ -291,23 +306,20 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
             }
         );
         let mut temperature = |ui: &mut egui::Ui| {
-            changed |= design::field(ui, "Temperature", "K", "", |ui| {
-                ui.add(
-                    egui::DragValue::new(&mut state.temperature_k)
-                        .range(defaults::MIN_TEMPERATURE_K..=f64::INFINITY)
-                        .speed(0.1)
-                        .min_decimals(1),
-                )
+            changed |= design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
+                ui.add(q::temperature_input(&mut state.temperature_k))
             })
             .changed();
             changed |= ui
-                .checkbox(&mut state.fit_temperature, "Fit temperature")
+                .checkbox(&mut state.fit_temperature, q::FIT_TEMPERATURE)
                 .changed();
         };
         if settings.spectrum.groups.len() > 1 && !state.expert {
-            let menu = ui.menu_button(format!("Temperature   {value} ▾"), temperature);
+            let caption = format!("{}   {value} ▾", q::TEMPERATURE.name);
+            let menu = ui.menu_button(caption, temperature);
+            menu.response.clone().on_hover_text(&value);
             ui.ctx().accesskit_node_builder(menu.response.id, |node| {
-                node.set_label("Temperature");
+                node.set_label(q::TEMPERATURE.name);
                 node.set_value(value);
                 node.set_expanded(menu.inner.is_some());
             });
@@ -318,8 +330,13 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some((low, high)) = &mut state.fit_energy_range {
         ui.horizontal(|ui| {
             for (value, label) in [(low, "Min"), (high, "Max")] {
-                changed |= design::field(ui, label, "eV", "", |ui| {
-                    ui.add(egui::DragValue::new(value).speed(0.1))
+                changed |= design::field(ui, label, q::ENERGY.unit, "", |ui| {
+                    ui.add(
+                        egui::DragValue::new(value)
+                            .speed(0.1)
+                            .range(q::ENERGY.range())
+                            .custom_formatter(|x, _| q::ENERGY.editable(x)),
+                    )
                 })
                 .changed();
             }
@@ -344,8 +361,12 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 changed = true;
             }
             if let Some(e) = state.normalization_reference_ev.as_mut() {
-                changed |= design::field(ui, "Reference energy", "eV", "", |ui| {
-                    ui.add(egui::DragValue::new(e).range(1e-12..=1e9))
+                changed |= design::field(ui, q::REFERENCE, q::ENERGY.unit, "", |ui| {
+                    ui.add(
+                        egui::DragValue::new(e)
+                            .range(q::ENERGY.range())
+                            .custom_formatter(|x, _| q::ENERGY.editable(x)),
+                    )
                 })
                 .changed();
             }
@@ -399,18 +420,18 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     } else {
         &mut state.transmission_settings.spectrum
     };
-    ui.checkbox(&mut settings.calibrate_time_zero, "Calibrate time origin");
-    ui.checkbox(&mut settings.calibrate_flight_path, "Calibrate flight path");
+    ui.checkbox(&mut settings.calibrate_time_zero, q::CALIBRATE_ORIGIN);
+    ui.checkbox(&mut settings.calibrate_flight_path, q::CALIBRATE_PATH);
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
         ui.label(reason);
     }
-    if ui
-        .add_enabled(
-            state.job.is_none(),
-            egui::Button::new("Calibrate reference pixel"),
-        )
-        .on_disabled_hover_text("Wait for the current job or cancel it.")
-        .clicked()
+    if crate::theme::control(
+        ui,
+        state.job.is_none(),
+        egui::Button::new("Calibrate reference pixel"),
+    )
+    .on_disabled_hover_text("Wait for the current job or cancel it.")
+    .clicked()
     {
         crate::jobs::start(state, crate::notice::Operation::Calibrate, |state| {
             if state.input_mode == InputMode::TransmissionTiff {
@@ -424,13 +445,14 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
                     state.calibration = Some(c);
                     super::normalize::beamline_changed(state);
                     let (label, value) = match quality.statistic {
-                        nereids_analysis::Statistic::ChiSquare(v) => ("chi-square", v),
-                        nereids_analysis::Statistic::Deviance(v) => ("deviance", v),
+                        nereids_analysis::Statistic::ChiSquare(v) => (q::CHI_SQUARE, v),
+                        nereids_analysis::Statistic::Deviance(v) => (q::DEVIANCE, v),
                     };
                     state.notices.info(format!(
-                    "Reference calibration applied with {label} {value:.1} for {} degrees of freedom.",
-                    quality.degrees_of_freedom
-                ));
+                        "Reference calibration applied with {label} {} for {} degrees of freedom.",
+                        q::QUALITY.value(value),
+                        quality.degrees_of_freedom
+                    ));
                     state.calibration_report = Some(quality);
                 }
                 Err(e) => state

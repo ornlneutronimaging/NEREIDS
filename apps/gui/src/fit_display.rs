@@ -1,18 +1,6 @@
 use ndarray::Array2;
 use nereids_analysis::EstimateRole as E;
 
-pub(crate) fn dimensions(shape: &[usize]) -> String {
-    if shape.is_empty() {
-        "scalar".into()
-    } else {
-        shape
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(" × ")
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GridDiagnostics {
     pub(crate) bin_averaged: bool,
@@ -98,7 +86,7 @@ impl SpectrumDisplay {
             termination: match f.termination.as_str() {
                 "Statistical convergence" => Some("Statistical convergence"),
                 "Step-size convergence" => Some("Step-size convergence"),
-                "Stationary Poisson score" => Some("Counts fit converged"),
+                "Stationary Poisson score" => Some(crate::quantity::COUNTS_CONVERGED),
                 _ => None,
             },
             grid: Some(GridDiagnostics {

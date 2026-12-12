@@ -1,6 +1,7 @@
 use crate::guided::analyze::Selection;
 use crate::notice::Action;
 use crate::notice::Operation;
+use crate::quantity as q;
 use crate::state::{AppState, FitInput, GuidedStep, ResolutionMode, RoiSelection};
 use nereids_analysis::{FitSettings, Geometry};
 use nereids_io::project::{FitContext, PulseInput, ResultInputs};
@@ -46,7 +47,7 @@ pub(crate) fn replace(s: &mut AppState, action: String, run: impl FnOnce(&mut Ap
     );
 }
 
-pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
+pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState, opening: bool) {
     if s.allow_close {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
@@ -71,40 +72,53 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
         match &prompt {
             Confirm::Replace(text, _) => {
                 ui.label(text);
-                if ui.button("Replace").clicked() {
-                    choice = 1;
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("Replace").clicked() {
+                        choice = 1;
+                    }
+                    let cancel = crate::widgets::design::btn_primary(ui, "Cancel");
+                    if opening {
+                        cancel.request_focus();
+                    }
+                    if cancel.clicked() {
+                        choice = 4;
+                    }
+                });
             }
             Confirm::Close => {
                 ui.heading("Close project?");
                 ui.label("Unsaved settings, regions and results will be lost.");
                 if s.job.is_some() {
                     ui.label("Wait for the job to finish or cancel it first.");
+                } else if !crate::guided::can_save(s) {
+                    ui.label("Load data before saving a project.");
                 }
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            s.job.is_none() && crate::guided::can_save(s),
-                            egui::Button::new("Save"),
-                        )
-                        .clicked()
+                    if crate::theme::enabled_ui(
+                        ui,
+                        s.job.is_none() && crate::guided::can_save(s),
+                        |ui| crate::widgets::design::btn_primary(ui, "Save"),
+                    )
+                    .inner
+                    .clicked()
                     {
                         choice = 2;
                     }
-                    if ui
-                        .add_enabled(
-                            s.job.as_ref().is_none_or(|j| j.can_cancel()),
-                            egui::Button::new("Discard"),
-                        )
-                        .clicked()
+                    if crate::theme::control(
+                        ui,
+                        s.job.as_ref().is_none_or(|j| j.can_cancel()),
+                        egui::Button::new("Discard")
+                            .frame(s.job.as_ref().is_none_or(|j| j.can_cancel())),
+                    )
+                    .clicked()
                     {
                         choice = 3;
                     }
+                    if ui.button("Cancel").clicked() {
+                        choice = 4;
+                    }
                 });
             }
-        }
-        if ui.button("Cancel").clicked() {
-            choice = 4;
         }
     });
     match choice {
@@ -181,9 +195,9 @@ impl Inputs {
         let a = &self.settings.spectrum;
         let c = &b.settings.spectrum;
         Some(if self.geometry.flight_path_m != b.geometry.flight_path_m {
-            "Flight path"
+            q::PATH.name
         } else if self.geometry.time_zero_us != b.geometry.time_zero_us {
-            "Time origin"
+            q::ORIGIN.name
         } else if self.calibration != b.calibration {
             "Reference calibration"
         } else if self.library != b.library {
@@ -205,7 +219,7 @@ impl Inputs {
         } else if self.axis != b.axis {
             "Binning"
         } else if a.temperature != c.temperature {
-            "Temperature"
+            q::TEMPERATURE.name
         } else if a.energy_range_ev != c.energy_range_ev {
             "Fit window"
         } else if !a
@@ -216,7 +230,7 @@ impl Inputs {
         {
             "Isotopes"
         } else if a.groups != c.groups {
-            "Density"
+            q::DENSITY.name
         } else if self.settings != b.settings {
             "Fit settings"
         } else if target != Some(Selection::Pixel) && self.rois != b.rois {

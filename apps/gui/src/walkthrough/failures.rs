@@ -130,17 +130,23 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     assert_eq!(gui.state().state.geometry.flight_path_m, Some(flight));
     assert_eq!(crate::edits::stale(&gui.state().state), None);
     visit(gui, "after-undo");
-    gui.get_by_label("✓ Ready").click();
+    access::opener(gui, "✓ Ready");
+    gui.get_by_label("✓ Ready").click_accesskit();
     gui.run_steps(3);
     assert!(gui.state().state.notices.details.is_some());
     visit(gui, "status-detail");
-    gui.state_mut().state.notices.details = None;
+    access::dialog(gui);
+    access::dismiss(gui, "Close", "✓ Ready");
+    access::opener(gui, "Home");
     let path = copy_fixture(root, "single-pixel.h5");
     crate::project::load_project_from_path(&mut gui.state_mut().state, &path);
     gui.run_steps(3);
     gui.get_by_label("Open single-pixel.h5 and discard the unsaved project and results?");
+    assert!(gui.get_by_label("Cancel").is_focused());
     visit(gui, "replace-confirmation");
-    press(gui, "Cancel");
+    access::dialog(gui);
+    access::dismiss(gui, "Cancel", "Home");
+    access::opener(gui, "Expert");
     gui.input_mut()
         .viewports
         .get_mut(&egui::ViewportId::ROOT)
@@ -150,7 +156,8 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     gui.run_steps(3);
     gui.get_by_label("Discard");
     visit(gui, "close-unsaved");
-    press(gui, "Cancel");
+    access::dialog(gui);
+    access::dismiss(gui, "Cancel", "Expert");
     output(gui, root, &mut visit);
     fits(gui, &mut visit);
     tools(gui, root, &mut visit);
@@ -177,7 +184,30 @@ fn running(gui: &mut Gui, button: &str, visit: &mut Visit<'_>) {
         gui.step();
     }
     gui.run_steps(2);
+    if access::matrix() {
+        access::running(gui);
+    }
     let text = gui.state().state.job.as_ref().unwrap().text();
+    if gui
+        .state()
+        .state
+        .egui_ctx
+        .as_ref()
+        .unwrap()
+        .content_rect()
+        .width()
+        >= 1440.
+    {
+        for (i, step) in GuidedStep::STEPS.into_iter().enumerate().skip(1) {
+            let name = format!("{i}  {}", step.label());
+            assert!(
+                gui.output().shapes.iter().any(
+                    |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains(&name))
+                ),
+                "missing step {name}"
+            );
+        }
+    }
     let map = button == "Fit map";
     assert_eq!(text.contains(" of "), map, "{text}");
     gui.get_by_label("Cancel");
@@ -191,6 +221,9 @@ fn running(gui: &mut Gui, button: &str, visit: &mut Visit<'_>) {
     );
     dispatch(gui, Role::Button, "Cancel");
     gui.state_mut().state.pause_publish = false;
+    if access::matrix() {
+        access::idle(gui);
+    }
 }
 
 fn fits(gui: &mut Gui, visit: &mut Visit<'_>) {
@@ -207,11 +240,12 @@ fn fits(gui: &mut Gui, visit: &mut Visit<'_>) {
         Pixel,
         "The fit window contains no usable bins. Widen the fit window.",
     );
+    access::opener(gui, "Show log");
     dispatch(gui, Role::Button, "Show log");
     assert!(gui.state().state.notices.log.is_some());
     visit(gui, "log");
-    gui.state_mut().state.notices.log = None;
-    gui.run_steps(3);
+    access::dialog(gui);
+    access::dismiss(gui, "Close", "Show log");
     dispatch(gui, Role::Button, "Use full range");
     assert!(gui.state().state.fit_energy_range.is_none());
     dispatch(gui, Role::Button, "Dismiss");
@@ -420,7 +454,7 @@ fn output(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     press(gui, "Save");
     activate(gui, Role::RadioButton, "Embed all data (for sharing)");
     let label = gui
-        .get(By::new().role(Role::Button).label_contains("Save (~"))
+        .get(By::new().role(Role::Button).label("Save project"))
         .accesskit_node()
         .label()
         .unwrap();
@@ -671,7 +705,7 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
         let e = |t: f64| 0.5 * 1.67492749804e-27 * (12.5e6 / t).powi(2) / 1.602176634e-19;
         assert!((energies[0] / e(405.) - 1.).abs() < 1e-8);
         step(gui, GuidedStep::Analyze);
-        choose_panel(gui, "Normalized transmission");
+        choose_panel(gui, "Transmission");
         press(gui, "Fit pixel");
         assert!(
             gui.state()
@@ -699,19 +733,6 @@ pub(super) fn late_spectrum(gui: &mut Gui, root: &std::path::Path) {
     gui.get_by_label_contains("then choose the file again.");
     gui.get_by_label("Check the file picker.");
     assert!(gui.state().state.spectrum_path.is_none());
-}
-
-pub(super) fn check_expiry(gui: &mut Gui) {
-    gui.run_steps(2);
-    assert!(gui.query_by_label("Dismiss message").is_none());
-    let notices = &gui.state().state.notices;
-    assert!(notices.latest.action != Some(crate::notice::Action::Repeat));
-    assert!(
-        notices
-            .active
-            .iter()
-            .all(|n| n.action != Some(crate::notice::Action::Repeat))
-    );
 }
 
 pub(super) fn missing_report(gui: &mut Gui) {

@@ -265,7 +265,7 @@ fn reports_and_actions() {
     assert!(crate::jobs::cancel(s));
     drop(release);
     settle(&mut gui);
-    failures::check_expiry(&mut gui);
+    check_expiry(&mut gui);
     press(&mut gui, "Dismiss");
     assert!(gui.query_by_label("Check the file picker.").is_none());
     super::failures::exercise(&mut gui, root, |_, _| {});
@@ -488,7 +488,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
             timed(gui, op);
         }
         if matches!(op, Save | Map) {
-            failures::check_expiry(gui);
+            check_expiry(gui);
             assert!(gui.state().state.notices.details.is_none());
             assert!(!root.join("other.nrd.h5").exists());
         }
@@ -567,7 +567,7 @@ fn responsive_jobs() {
     gui.get_by_label_contains("is still stopping. Wait a moment and try again.");
     tx.send(()).unwrap();
     settle(&mut gui);
-    failures::check_expiry(&mut gui);
+    check_expiry(&mut gui);
     let s = &mut gui.state_mut().state;
     let dir = tempfile::tempdir().unwrap();
     let restore = crate::logging::install_panic_hook(dir.path().to_owned());
@@ -602,6 +602,19 @@ fn physical_jobs() {
     gui.run_steps(2);
     settle(&mut gui);
     jobs(&mut gui, dir.path(), Duration::from_secs(20));
+}
+
+fn check_expiry(gui: &mut Gui) {
+    gui.run_steps(2);
+    assert!(gui.query_by_label("Dismiss message").is_none());
+    let notices = &gui.state().state.notices;
+    assert!(notices.latest.action != Some(crate::notice::Action::Repeat));
+    assert!(
+        notices
+            .active
+            .iter()
+            .all(|n| n.action != Some(crate::notice::Action::Repeat))
+    );
 }
 
 fn history(gui: &mut Gui, path: &std::path::Path) {
