@@ -123,9 +123,14 @@ pub(crate) fn store_pixel(
     if let Err(e) = &result {
         let index = p.0 * out.status.ncols() + p.1;
         match e {
-            AnalysisError::Input(_) if e.detail() != e.summary() => {
-                out.solver_failures
-                    .insert(index, SolverFailure::Input(e.detail()));
+            AnalysisError::Input(diagnostic) => {
+                if let Some(context) = diagnostic.context.as_deref() {
+                    out.solver_failures
+                        .insert(index, SolverFailure::InputContext(context.clone()));
+                } else if e.detail() != e.summary() {
+                    out.solver_failures
+                        .insert(index, SolverFailure::Input(e.detail()));
+                }
             }
             AnalysisError::Model { context, .. } => {
                 out.solver_failures.insert(
@@ -216,6 +221,7 @@ pub(crate) fn calibration_report(
 ) -> CalibrationReport {
     use nereids_physics::calibration::FitStatistic;
     CalibrationReport {
+        threads_used: Some(s.threads_used),
         errors_scaled_by_residual_variance,
         standard_errors: crate::calibration::standard_errors(&c),
         calibration: crate::calibration::save(&c),

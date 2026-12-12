@@ -11,6 +11,20 @@ pub(super) fn contracts() {
     );
     assert!(crate::citation::format("").is_none());
     assert_eq!(
+        crate::citation::format(cff),
+        crate::citation::format(&format!("{cff} # DOI"))
+    );
+    for bad in ["title: |", "title: >", "authors: [{name: Team}]"] {
+        assert!(crate::citation::format(&format!("{cff}\n{bad}")).is_none());
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CITATION.cff");
+    if root.exists() || root.with_file_name(".git").exists() {
+        let text = std::fs::read_to_string(root).unwrap();
+        let expected = "Chen Zhang, Jean-Christophe Bilheux, Shiming Tang, Hassina Bilheux (2026). NEREIDS: Neutron Resonance Resolved Imaging Data Analysis System. https://doi.org/10.5281/zenodo.18973054";
+        assert_eq!(crate::citation::format(&text).as_deref(), Some(expected));
+        assert_eq!(env!("NEREIDS_CITATION"), expected);
+    }
+    assert_eq!(
         crate::citation::format(cff).unwrap(),
         "Team (2026). Example. https://doi.org/10.1000/release"
     );
@@ -125,7 +139,7 @@ fn table_layout(gui: &mut Gui) {
                 let window = ctx.memory(|m| m.area_rect(layer.id).unwrap());
                 assert!(ctx.content_rect().contains_rect(window) && window.contains_rect(viewport));
                 let bounds = egui::Rect::from_min_size(viewport.min - offset, content);
-                let border = ThemeColors::from_ctx(&ctx).border;
+                let border = ThemeColors::from_ctx(&ctx).fg;
                 for axis in 0..2 {
                     if content[axis] > viewport.size()[axis] {
                         let cross = 1 - axis;
@@ -205,55 +219,60 @@ pub(super) fn name(node: &egui_kittest::Node<'_>) -> String {
     label
 }
 
-pub(super) fn focus(gui: &mut Gui) {
-    let ctx = gui.state().state.egui_ctx.clone().unwrap();
+mod navigation;
+pub(super) use navigation::focus;
 
-    let controls: Vec<_> = gui
-        .query_all(By::new())
-        .filter_map(|n| {
-            let a = n.accesskit_node();
-            if !a.data().supports_action(Action::Focus) {
-                return None;
-            }
-            let label = name(&n);
-            (!a.is_disabled()).then(|| (a.locate(), label, n.rect()))
-        })
-        .collect();
-    assert!(!controls.is_empty());
-    ctx.memory_mut(|m| {
-        if let Some(id) = m.focused() {
-            m.surrender_focus(id);
+pub(super) fn charges(gui: &mut Gui) {
+    let check = |gui: &mut Gui, sample: f64, beam: f64| {
+        for (name, expected) in [("Sample charge", sample), ("Open beam charge", beam)] {
+            let field = gui.get_by_label(name);
+            assert_eq!(field.accesskit_node().numeric_value(), Some(expected));
         }
-    });
-    gui.run_steps(2);
-    for (id, label, _) in &controls {
-        gui.key_press(egui::Key::Tab);
-        gui.run_steps(2);
-        let actual = gui.query_all(By::new()).find(|n| n.is_focused());
-        assert_eq!(
-            actual.as_ref().map(|n| n.accesskit_node().locate()),
-            Some(*id),
-            "Tab expected {label}, got {:?}, order {controls:?}",
-            actual.as_ref().map(name)
-        );
-    }
-    for ((target_node, target_tree), label, rect) in controls {
-        gui.event(egui::Event::AccessKitActionRequest(
-            egui::accesskit::ActionRequest {
-                target_node,
-                target_tree,
-                action: Action::Focus,
-                data: None,
-            },
-        ));
-        gui.step();
-        assert_ring(gui, &label, rect);
-    }
-    ctx.memory_mut(|m| {
-        if let Some(id) = m.focused() {
-            m.surrender_focus(id)
-        }
-    });
+        focus(gui);
+        let s = &gui.state().state;
+        assert_eq!((s.proton_charge_sample, s.proton_charge_ob), (sample, beam));
+        assert_eq!(s.counts_charge_ratio(), sample / beam);
+    };
+    check(gui, 2e12, 3e12);
+    let s = &mut gui.state_mut().state;
+    (s.proton_charge_sample, s.proton_charge_ob) = (0.0009, 1_000_001.);
+    gui.run_steps(3);
+    check(gui, 0.0009, 1_000_001.);
+    number(gui, "Sample charge", 2. / 3.);
+    number(gui, "Open beam charge", 5. / 7.);
+    focus(gui);
+    number(gui, "Sample charge", 1.);
+    number(gui, "Open beam charge", 1.);
+}
+
+pub(super) fn exposure(gui: &mut Gui) {
+    let s = &mut gui.state_mut().state;
+    let old = (
+        s.proton_charge_sample,
+        s.proton_charge_ob,
+        s.counts_charge_ratio_override,
+    );
+    s.proton_charge_sample = 2.;
+    s.proton_charge_ob = 3.;
+    s.counts_charge_ratio_override = None;
+    gui.run_steps(4);
+    gui.get_by_label("Exposure ratio");
+    focus(gui);
+    let s = &mut gui.state_mut().state;
+    assert_eq!(s.counts_charge_ratio(), 2. / 3.);
+    assert!(s.counts_charge_ratio_override.is_none());
+    s.counts_charge_ratio_override = Some(1e-308);
+    gui.run_steps(4);
+    let field = gui.get_by_label("Exposure ratio");
+    assert_eq!(field.accesskit_node().numeric_value(), Some(1e-308));
+    focus(gui);
+    let s = &mut gui.state_mut().state;
+    assert_eq!(s.counts_charge_ratio_override, Some(1e-308));
+    (
+        s.proton_charge_sample,
+        s.proton_charge_ob,
+        s.counts_charge_ratio_override,
+    ) = old;
     gui.run_steps(2);
 }
 
@@ -299,8 +318,51 @@ pub(super) fn walk(gui: &mut Gui) {
                 gui.set_size(dims);
                 gui.state_mut().state.theme_preference = theme;
                 gui.state_mut().state.display.size = size;
-                gui.run_steps(2);
+                gui.state().state.egui_ctx.as_ref().unwrap().data_mut(|d| {
+                    d.remove::<(egui::Rect, [egui::Rect; 2])>(egui::Id::new("map label bounds"))
+                });
+                gui.run_steps(4);
                 surface::layout(gui);
+                if size == TextSize::Default && theme == ThemePreference::Light && dims.x == 1440. {
+                    focus(gui);
+                }
+                let ctx = gui.state().state.egui_ctx.as_ref().unwrap();
+                let (page, content) = ctx
+                    .data(|d| {
+                        d.get_temp::<(egui::Rect, egui::Vec2)>(egui::Id::new("page viewport"))
+                    })
+                    .unwrap();
+                if content.y > page.height() {
+                    let ink = ThemeColors::from_ctx(ctx).fg;
+                    assert!(gui.output().shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Rect(r)
+                        if r.fill == ink && r.rect.left() >= page.right() && r.rect.height() >= 12. && r.rect.width() >= 3. && ctx.content_rect().contains_rect(r.rect))), "no page scrollbar {:?} {page:?} {content:?}",gui.state().state.guided_step);
+                }
+                let state = &gui.state().state;
+                if state.guided_step == GuidedStep::Results
+                    && state.inspecting_map()
+                    && state.results_tab <= 1
+                    && gui.query_by_label("fit-status").is_none()
+                    && gui.query_by_label("Map").is_some()
+                {
+                    let (bar, labels) = ctx
+                        .data(|d| {
+                            d.get_temp::<(egui::Rect, [egui::Rect; 2])>(egui::Id::new(
+                                "map label bounds",
+                            ))
+                        })
+                        .expect("map scale endpoints");
+                    let widest = labels[0].right().max(labels[1].right());
+                    assert!(
+                        (1.9..=3.1).contains(&(bar.right() - widest)),
+                        "bar {bar:?} endpoints {labels:?}"
+                    );
+                    for label in labels {
+                        assert!(
+                            bar.contains_rect(label) && label.right() <= page.right(),
+                            "{label:?} outside {bar:?} or {page:?}"
+                        );
+                    }
+                }
                 if gui.state().state.guided_step == GuidedStep::Analyze {
                     spectrum_labels(gui);
                 }
@@ -469,6 +531,7 @@ pub(super) fn dialog(gui: &mut Gui) {
     }
     let mut seen = Vec::new();
     let mut visited = Vec::new();
+    let mut positions = Vec::new();
     for _ in 0..controls.len() + 1 {
         gui.key_press(egui::Key::Tab);
         gui.run_steps(5);
@@ -489,18 +552,22 @@ pub(super) fn dialog(gui: &mut Gui) {
                 .position(|id| *id == n.accesskit_node().locate())
                 .expect("reachable focus target"),
         );
+        positions.push((visited.len() - 1, label.clone(), n.rect()));
         assert_ring(gui, &label, n.rect());
         assert!(!seen.contains(&label), "{seen:?} {label}");
         seen.push(label);
     }
     assert!(!seen.is_empty());
-    let first = visited
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, id)| *id)
-        .unwrap()
-        .0;
-    visited.rotate_left(first);
+    navigation::reading_order(&mut positions);
+    let first = positions[0].0;
+    for (i, (index, _, _)) in positions.iter().enumerate() {
+        assert_eq!(
+            *index,
+            (first + i) % positions.len(),
+            "Dialog tab order {positions:?}"
+        );
+    }
+    visited.sort_unstable();
     assert!(
         visited
             .iter()
@@ -513,25 +580,41 @@ pub(super) fn dialog(gui: &mut Gui) {
 fn rendered_names() {
     use crate::state::{Colormap, EndfStatus::*, RoiSelection};
     use crate::widgets::{design, image_view};
-    let mut value = 12346.;
-    let mut form = Harness::builder().build_ui(|ui| {
-        design::field(ui, "Concentration", "ppm", "", |ui| {
-            ui.add(crate::quantity::concentration_input(&mut value))
+    for original in [12346., 0.0009, 1_000_001.] {
+        let mut value = original;
+        let mut form = Harness::builder().build_ui(|ui| {
+            design::field(ui, "Concentration", "ppm", "", |ui| {
+                ui.add(crate::quantity::concentration_input(&mut value))
+            });
+            let _ = ui.button("Next");
         });
-        let _ = ui.button("Next");
-    });
-    form.run_steps(2);
-    form.get_by_label("Concentration").click();
-    form.run_steps(3);
-    form.get_by_label("Next").click();
-    form.run_steps(3);
-    drop(form);
-    assert_eq!(value, 12346.);
+        form.run_steps(2);
+        form.get_by_label("Concentration").click();
+        form.run_steps(3);
+        form.get_by_label("Next").click();
+        form.run_steps(3);
+        drop(form);
+        assert_eq!(value, original);
+    }
     let ctx = egui::Context::default();
+    let unknown = crate::theme::Curve::new("Fe-56", 26, 56);
+    assert!(matches!(
+        unknown.style(&ctx).1,
+        crate::quantity::Series::Unknown(_)
+    ));
     let fe = crate::theme::ordinal(&ctx, 26, 56);
     assert_eq!(fe, 0);
     assert_eq!(crate::theme::ordinal(&ctx, 9, 19), 1);
     assert_eq!(crate::theme::ordinal(&ctx, 26, 56), fe);
+    let same_label = crate::theme::Curve::new("Fe-56", 9, 19);
+    assert!(matches!(
+        same_label.style(&ctx).1,
+        crate::quantity::Series::Isotope(_, 1)
+    ));
+    assert!(matches!(
+        unknown.style(&ctx).1,
+        crate::quantity::Series::Isotope(_, 0)
+    ));
     for (status, word) in [
         (Pending, "Pending"),
         (Fetching, "Loading"),

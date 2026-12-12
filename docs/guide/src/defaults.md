@@ -1,5 +1,6 @@
 | Quantity | Default from 0.4.0 | Was |
 |---|---|---|
+| Iteration limit | Transmission 500, counts 200 | — |
 | Temperature | 293.6 K fixed; when free, bounds [1 K, none] | GUI 296 K; Python lower bound 0 |
 | Density | free, start 1e-3 atoms/barn, lower 0, no upper | same |
 | Normalization | amplitude free in [0.5, 1.5]; slope terms fixed at 0 unless "baseline" is on, then ±0.05 | GUI and Python fixed at 1 |

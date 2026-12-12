@@ -37,9 +37,14 @@ pub fn energy_grid(
     n: usize,
     spacing: Spacing,
 ) -> Result<Vec<f64>, AnalysisError> {
-    if !(low.is_finite() && high.is_finite() && low > 0. && high > low && n >= 2) {
+    if n < 2 {
         return Err(AnalysisError::Input(
-            "Enter positive increasing energy limits and at least two points.".into(),
+            "Enter at least two energy points.".into(),
+        ));
+    }
+    if !(low.is_finite() && high.is_finite() && low > 0. && high > low) {
+        return Err(AnalysisError::Input(
+            "Enter finite, positive energy limits in increasing order.".into(),
         ));
     }
     Ok(match spacing {

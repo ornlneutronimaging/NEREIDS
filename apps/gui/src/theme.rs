@@ -75,12 +75,12 @@ impl ThemeColors {
                 warning: rgb(254, 199, 108),
                 error: rgb(255, 154, 150),
                 series: [
-                    rgb(158, 144, 227),
+                    rgb(130, 112, 219),
                     rgb(221, 204, 119),
-                    rgb(26, 179, 77),
+                    rgb(21, 147, 63),
                     rgb(136, 204, 238),
-                    rgb(222, 124, 173),
-                    rgb(205, 130, 193),
+                    rgb(210, 75, 143),
+                    rgb(201, 120, 188),
                 ],
                 fit: rgb(248, 248, 248),
                 measured: rgb(248, 168, 136),
@@ -102,11 +102,11 @@ impl ThemeColors {
                 error: rgb(161, 39, 51),
                 series: [
                     rgb(51, 34, 136),
-                    rgb(122, 106, 30),
+                    rgb(151, 132, 38),
                     rgb(17, 119, 51),
-                    rgb(23, 113, 158),
+                    rgb(29, 143, 201),
                     rgb(136, 34, 85),
-                    rgb(168, 67, 151),
+                    rgb(170, 68, 153),
                 ],
                 fit: rgb(24, 32, 40),
                 measured: rgb(136, 24, 16),
@@ -131,6 +131,35 @@ impl ThemeColors {
     }
     pub(crate) fn shadow(self) -> Color32 {
         Color32::from_black_alpha(if self.bg.r() < 128 { 76 } else { 20 })
+    }
+}
+
+#[derive(Clone)]
+#[cfg_attr(test, derive(serde::Serialize))]
+pub(crate) struct Curve {
+    pub(crate) name: String,
+    pub(crate) key: (u32, u32),
+}
+
+impl Curve {
+    pub(crate) fn new(name: &str, z: u32, a: u32) -> Self {
+        Self {
+            name: name.to_owned(),
+            key: (z, a),
+        }
+    }
+    pub(crate) fn style(&self, ctx: &egui::Context) -> (Color32, crate::quantity::Series<'_>) {
+        use crate::quantity::Series;
+        let palette = ThemeColors::from_ctx(ctx);
+        let index = ctx.data_mut(|d| {
+            d.get_temp_mut_or_default::<Vec<(u32, u32)>>(egui::Id::new("isotope order"))
+                .iter()
+                .position(|key| *key == self.key)
+        });
+        match index {
+            Some(i) => (palette.series(i), Series::Isotope(&self.name, i)),
+            None => (palette.fg2, Series::Unknown(&self.name)),
+        }
     }
 }
 
@@ -243,6 +272,8 @@ pub(crate) fn apply_theme(ctx: &egui::Context, dark: bool, display: Display) {
     let mut style = (*ctx.global_style()).clone();
     style.visuals = v;
     style.animation_time = 0.;
+    style.spacing.scroll = egui::style::ScrollStyle::solid();
+    style.spacing.scroll.foreground_color = true;
     let scale = display.size.scale();
     for (role, font) in &mut style.text_styles {
         font.size = scale
@@ -315,12 +346,29 @@ pub(crate) fn enabled_ui<R>(
     enabled: bool,
     draw: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
-    ui.add_enabled_ui(enabled, |ui| {
+    let response = ui.add_enabled_ui(enabled, |ui| {
         if !ui.is_enabled() {
             disable(ui);
         }
         draw(ui)
-    })
+    });
+    if !enabled && settings(ui.ctx()).contrast {
+        let r = response.response.rect.expand(1.);
+        let path = [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+            r.left_top(),
+        ];
+        ui.painter().extend(egui::Shape::dashed_line(
+            &path,
+            Stroke::new(1.0_f32, ThemeColors::from_ctx(ui.ctx()).border),
+            4.,
+            3.,
+        ));
+    }
+    response
 }
 
 pub(crate) fn control(

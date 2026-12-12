@@ -77,6 +77,7 @@ pub enum FitStatistic {
 
 #[derive(Clone, Debug)]
 pub struct CalibrationStatistics {
+    pub threads_used: usize,
     pub statistic: FitStatistic,
     pub degrees_of_freedom: usize,
     pub termination: &'static str,

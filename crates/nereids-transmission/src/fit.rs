@@ -781,6 +781,7 @@ pub fn calibrate_transmission_with_control(
     Ok((
         result,
         CalibrationStatistics {
+            threads_used: 1,
             statistic: FitStatistic::ChiSquare(fit.chi_square),
             degrees_of_freedom: fit.degrees_of_freedom,
             termination: match fit.termination {

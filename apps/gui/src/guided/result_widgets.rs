@@ -123,9 +123,17 @@ pub(crate) fn tile_toolbelt(
             });
         }
 
-        if crate::theme::control(ui, !busy, egui::Button::new("Save PNG").small())
-            .on_disabled_hover_text("Wait for the job to finish or cancel it first.")
-            .clicked()
+        if crate::theme::control(
+            ui,
+            !busy,
+            egui::Button::new(if busy {
+                "Save PNG · wait for job"
+            } else {
+                "Save PNG"
+            })
+            .small(),
+        )
+        .clicked()
         {
             dialogs.save_file(
                 crate::file_dialog::DialogIntent::SaveTilePng {
@@ -271,16 +279,23 @@ pub(crate) fn draw_colorbar(
     );
 
     let label_x = bar_rect.right() + 4.0;
-    painter.galley(
-        egui::pos2(label_x, bar_rect.top()),
-        high,
-        ui.visuals().text_color(),
-    );
-    painter.galley(
-        egui::pos2(label_x, bar_rect.bottom() - low.size().y),
-        low,
-        ui.visuals().text_color(),
-    );
+    let top = egui::pos2(label_x, bar_rect.top());
+    let bottom = egui::pos2(label_x, bar_rect.bottom() - low.size().y);
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new("map label bounds"),
+            (
+                rect,
+                [
+                    egui::Rect::from_min_size(top, high.size()),
+                    egui::Rect::from_min_size(bottom, low.size()),
+                ],
+            ),
+        )
+    });
+    painter.galley(top, high, ui.visuals().text_color());
+    painter.galley(bottom, low, ui.visuals().text_color());
 }
 
 /// Pixel inspector: shows per-isotope density at the selected pixel.

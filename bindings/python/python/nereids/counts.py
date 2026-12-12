@@ -112,7 +112,7 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
                      t0_us, flight_path_m=None, family=None, shape=None,
                      grid=None, width_reference_ev=defaults.reference_ev,
                      open_beam_background_shape=None, open_beam_background_scale=_open,
-                     sample_background_shape=None, sample_background_scale=_sample, max_iter=_counts["max_iterations"], progress=None, **kwargs):
+                     sample_background_shape=None, sample_background_scale=_sample, max_iter=_counts["max_iterations"], progress=None, threads=None, **kwargs):
     """Fit an instrument to reference counts on measured time-bin edges."""
     return run("calibrate", "counts", sample_counts, open_beam_counts, bin_edges_us, isotopes,
                t0_us=t0_us, flight_path_m=flight_path_m, family=family, shape=shape, grid=grid,
@@ -120,7 +120,7 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
                open_beam_background_shape=open_beam_background_shape,
                open_beam_background_scale=open_beam_background_scale,
                sample_background_shape=sample_background_shape,
-               sample_background_scale=sample_background_scale, max_iter=max_iter, progress=progress, **kwargs)
+               sample_background_scale=sample_background_scale, max_iter=max_iter, progress=progress, threads=threads, **kwargs)
 
 
 def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t0_us=None,
@@ -138,8 +138,8 @@ def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t
 
 
 def predict_counts(bin_edges_us, beam_coefficients, isotopes=None, *, refinement_level=0,
-                   open_beam_background_shape=None, open_beam_background_scale=1.,
-                   sample_background_shape=None, sample_background_scale=1., **kwargs):
+                   open_beam_background_shape=None, open_beam_background_scale=_open,
+                   sample_background_shape=None, sample_background_scale=_sample, **kwargs):
     """Predict the open and sample count spectra at the supplied beam and geometry.
 
     Coefficients describe the log beam on the included bins. With a supplied beam shape,

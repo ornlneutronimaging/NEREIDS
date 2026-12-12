@@ -16,6 +16,8 @@ pub enum Remedy {
 pub struct Diagnostic {
     message: String,
     #[serde(skip)]
+    pub context: Option<Box<ModelContext>>,
+    #[serde(skip)]
     detail: Option<String>,
     #[serde(skip)]
     remedy: Option<Remedy>,
@@ -27,6 +29,7 @@ impl From<String> for Diagnostic {
             message,
             detail: None,
             remedy: None,
+            context: None,
         }
     }
 }
@@ -43,7 +46,13 @@ impl Diagnostic {
             message: summary.into(),
             detail: Some(reason.to_string()),
             remedy: None,
+            context: None,
         }
+    }
+
+    pub(crate) fn with_context(mut self, context: ModelContext) -> Self {
+        self.context = Some(Box::new(context));
+        self
     }
 
     pub fn with_remedy(mut self, remedy: Remedy) -> Self {

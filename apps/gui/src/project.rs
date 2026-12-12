@@ -115,10 +115,8 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
                     ui,
                     false,
                     egui::RadioButton::new(false, "Embed all data (for sharing)"),
-                )
-                .on_disabled_hover_text(
-                    "Raw data not in memory. Reload data in the Load step to enable embedding.",
                 );
+                ui.label("Reload raw data in Load to enable embedding.");
             }
 
             if state.save_data_mode == SaveDataMode::Embedded && can_embed {

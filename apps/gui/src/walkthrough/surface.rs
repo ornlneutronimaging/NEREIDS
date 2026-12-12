@@ -265,6 +265,11 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     pick(gui, "Open data", &sample);
     if kind == InputMode::Hdf5Event {
         replace_kind(gui, "Event file");
+        if access::matrix() {
+            number(gui, "Start", 400.123456789);
+            number(gui, "End", 560.987654321);
+            access::focus(gui);
+        }
         number(gui, "Bins", 16.);
         number(gui, "Start", 400.);
         number(gui, "End", 560.);
@@ -327,6 +332,10 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         shortcut(gui, egui::Modifiers::COMMAND, egui::Key::S);
         assert!(gui.state().state.show_save_modal);
         press(gui, "Cancel");
+        if access::matrix() && !is_transmission {
+            let s = &mut gui.state_mut().state;
+            (s.proton_charge_sample, s.proton_charge_ob) = (2e12, 3e12);
+        }
         let saved = root.join("setup.nrd.h5");
         save(gui, &saved);
         pick(gui, "Open project", &saved);
@@ -347,6 +356,9 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         number(gui, "Temperature", 305.);
     }
     press(gui, "Continue to Normalize");
+    if access::matrix() && !is_transmission {
+        access::charges(gui);
+    }
     access::walk(gui);
     press(
         gui,
@@ -677,6 +689,9 @@ fn extras(gui: &mut Gui) {
     let prev = |gui: &mut Gui| shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
     prev(gui);
     activate(gui, Role::CheckBox, "Expert");
+    if access::matrix() {
+        access::exposure(gui);
+    }
     activate(gui, Role::CheckBox, "Expert");
     combo(gui, "Fit target", "Map");
     press(gui, "Fit map");
@@ -685,6 +700,9 @@ fn extras(gui: &mut Gui) {
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
     access::walk(gui);
     combo(gui, "Map", "Fit quality");
+    if access::matrix() {
+        access::walk(gui);
+    }
     combo(gui, "Map", "Fit status");
     access::walk(gui);
     access::pixels(gui);

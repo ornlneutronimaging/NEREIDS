@@ -2,7 +2,24 @@ use std::collections::BTreeMap;
 
 type Fields<'a> = BTreeMap<&'a str, &'a str>;
 
-// Only top-level scalars and the authors and identifiers lists belong to the software citation.
+fn scalar(raw: &str) -> Option<&str> {
+    let text = raw.trim();
+    let first = text.chars().next()?;
+    if matches!(first, '"' | '\'') {
+        let (quoted, suffix) = text[1..].split_once(first)?;
+        return (!quoted.is_empty()
+            && !quoted.contains('\\')
+            && (suffix.is_empty() || suffix.trim_start().starts_with('#')))
+        .then_some(quoted);
+    }
+    let value = text
+        .split_once(" #")
+        .map_or(text, |(value, _)| value.trim_end());
+    (!value.contains(": ") && !value.starts_with(['[', '{', '|', '>', '!', '&', '*', '#']))
+        .then_some(value)
+}
+
+// The software citation uses top-level scalars and block lists of flat records.
 pub(crate) fn format(cff: &str) -> Option<String> {
     let mut root = Fields::new();
     let mut authors = Vec::new();
@@ -10,31 +27,35 @@ pub(crate) fn format(cff: &str) -> Option<String> {
     let mut section = "";
     for line in cff.lines() {
         let trimmed = line.trim_start();
-        if trimmed.starts_with('#') {
+        if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
         let item = trimmed.strip_prefix("- ");
-        let Some((key, value)) = item.unwrap_or(trimmed).split_once(':') else {
-            continue;
-        };
-        let value = value.trim().trim_matches(['"', '\'']);
+        let (key, raw) = item.unwrap_or(trimmed).split_once(':')?;
+        if key.is_empty() || key.contains(char::is_whitespace) {
+            return None;
+        }
         if line == trimmed && item.is_none() {
             section = key;
-            if !value.is_empty() {
-                root.insert(key, value);
+            if matches!(section, "authors" | "identifiers") {
+                if !raw.trim().is_empty() && !raw.trim().starts_with('#') {
+                    return None;
+                }
+            } else if root.insert(key, scalar(raw)?).is_some() {
+                return None;
             }
             continue;
         }
         let list = match section {
             "authors" => &mut authors,
             "identifiers" => &mut identifiers,
-            _ => continue,
+            _ => return None,
         };
         if item.is_some() {
             list.push(Fields::new());
         }
-        if let Some(fields) = list.last_mut() {
-            fields.insert(key, value);
+        if list.last_mut()?.insert(key, scalar(raw)?).is_some() {
+            return None;
         }
     }
 
@@ -56,6 +77,7 @@ pub(crate) fn format(cff: &str) -> Option<String> {
         return None;
     }
     let year = root.get("date-released")?.get(..4)?;
+    year.parse::<u16>().ok()?;
     let title = root.get("title")?;
     let mut primary = root.get("doi").copied();
     let mut concept = root.get("concept-doi").copied();
@@ -90,6 +112,9 @@ pub(crate) fn format(cff: &str) -> Option<String> {
         }
     }
     let doi = concept.or(primary)?.trim_start_matches("https://doi.org/");
+    if !doi.starts_with("10.") || !doi.contains('/') || doi.contains(char::is_whitespace) {
+        return None;
+    }
     let mut citation = format!("{names} ({year}). {title}. https://doi.org/{doi}");
     if concept.is_some()
         && let Some(version) = root.get("version")

@@ -109,7 +109,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             bin_edges_us=None, incident_flux=None, region_mask=None, region_parameters=None,
             baseline=False, fit_b0=True, fit_b1=True, fit_b2=True, b0_init=None, b1_init=None, b2_init=None,
             b0_bounds=None, b1_bounds=None, b2_bounds=None, fit_energy_scale=False, c=None,
-            fixed_log_beam=None, interior_knots=None, max_iter=None, nodes_per_bin=None, shared_beam_shape=None,
+            fixed_log_beam=None, interior_knots=None, max_iter=None, threads=None, nodes_per_bin=None, shared_beam_shape=None,
             open_beam_background_shape=None, open_beam_background_scale=None, sample_background_shape=None,
             sample_background_scale=None, unweighted=False, energies_ev=None, proton_charges=None,
             detect_pixels=_policy["detect_pixels"], selection=None, nominal_time=None, nominal_path=None, endf_library=None):
@@ -188,7 +188,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
     for i, scale in enumerate((open_beam_background_scale, sample_background_scale)):
         if scale is not None:
             settings.background_scales[i] = _parameter(scale)
-    for field, value in dict(beam_shape=fixed_log_beam, interior_knots=interior_knots, max_iterations=max_iter,
+    for field, value in dict(beam_shape=fixed_log_beam, interior_knots=interior_knots, max_iterations=max_iter, threads=threads,
                              nodes_per_bin=nodes_per_bin, shared_beam_shape=shared_beam_shape).items():
         if value is not None:
             setattr(settings, field, value)
@@ -222,7 +222,7 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
         report = a.calibrate(data, selection, items, settings, callback, calibration=calibration)
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
         return report.calibration, {key: report.statistic, "degrees_of_freedom": report.degrees_of_freedom,
-            "termination": report.termination, "iterations": report.iterations,
+            "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
             "refinement_level": report.grid.level, "max_grid_shift": report.grid.max_shift,
             "reference_energy_ev": report.reference_energy_ev,
             "errors_scaled_by_residual_variance": report.errors_scaled_by_residual_variance,
@@ -347,6 +347,6 @@ class _Map:
                 try:
                     self._report.pixel(*p)
                 except AnalysisError as exc:
-                    values[p] = exc
+                    values[p] = str(exc)
         setattr(self, name, values)
         return values

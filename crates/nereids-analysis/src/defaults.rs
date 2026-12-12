@@ -51,11 +51,6 @@ pub const PULSE_FAMILIES: [PulseFamily; 3] = [
     PulseFamily::Gaussian,
     PulseFamily::Tabulated,
 ];
-pub const CHARGE_RANGE: std::ops::RangeInclusive<f64> = 0.001..=1e6;
-pub const CONCENTRATION_PPM: std::ops::RangeInclusive<f64> = 0.1..=1e6;
-pub const SIGNAL_TO_NOISE: std::ops::RangeInclusive<f64> = 0.1..=10.;
-pub const INCIDENT_RANGE: std::ops::RangeInclusive<f64> = 1.0..=1e8;
-pub const ENERGY_POINTS: std::ops::RangeInclusive<usize> = 100..=50_000;
 pub const MIN_TEMPERATURE_K: f64 = 1.;
 pub const DETECT_PIXELS: bool = true;
 pub const TEMPERATURE_K: f64 = policy().temperature;
@@ -153,15 +148,7 @@ pub fn reference(
     let scale = crate::energy_scale(geometry, true)?;
     let (time, path) = calibration(scale.t0_us, scale.flight_path_m);
     let is_free = |p: &Param| matches!(p, Param::Free { .. });
-    // An empty reference with a free normalization has no resonances to locate the energy scale.
-    let normalization_only = settings.path == FitPath::Counts
-        && settings.time_zero_us.is_none()
-        && settings.flight_path_m.is_none()
-        && settings.spectrum.groups.is_empty()
-        && settings.spectrum.normalization.iter().any(is_free)
-        && settings.instrument.is_none();
-    let mut explicit =
-        normalization_only || settings.time_zero_us.is_some() || settings.flight_path_m.is_some();
+    let mut explicit = settings.time_zero_us.is_some() || settings.flight_path_m.is_some();
     let widths: &mut [Param] = match &mut settings.instrument {
         Some(Gaussian(p)) => {
             explicit |= p.iter().any(is_free);
@@ -228,7 +215,7 @@ pub fn reference(
         varied |= is_free(&p);
         *slot = Some(p);
     }
-    if !varied && !normalization_only {
+    if !varied {
         return Err(Input(
             "Free at least one geometry or pulse parameter for calibration.".into(),
         ));
@@ -322,6 +309,11 @@ pub fn markdown() -> String {
         "must be supplied"
     };
     let rows = [
+        (
+            "Iteration limit",
+            format!("Transmission {TRANSMISSION_ITERATIONS}, counts {COUNTS_ITERATIONS}"),
+            "—",
+        ),
         (
             "Temperature",
             format!(

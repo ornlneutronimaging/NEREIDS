@@ -1,5 +1,6 @@
 //! Count and edge rebinning for the guided workflow.
 
+use crate::quantity as q;
 use std::sync::Arc;
 
 use crate::state::{AppState, InputMode};
@@ -62,7 +63,8 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui.horizontal(|ui| {
                 design::field(ui, "Factor", "", "", |ui| {
                     ui.add(
-                        egui::DragValue::new(&mut state.rebin_factor)
+                        q::NUMBER
+                            .input(&mut state.rebin_factor)
                             .range(1..=n)
                             .speed(0.2),
                     )

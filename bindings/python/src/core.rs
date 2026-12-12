@@ -644,31 +644,6 @@ pub(super) fn members(
     }
 }
 
-pub(super) fn with_fit_progress<T>(
-    callback: Option<&Py<PyAny>>,
-    run: impl FnOnce(&dyn Fn(usize, f64, f64) -> bool) -> T,
-) -> PyResult<T> {
-    let failure = std::cell::RefCell::new(None);
-    let progress = |iteration, statistic, change| {
-        Python::attach(|py| {
-            py.check_signals()?;
-            match callback {
-                Some(cb) => cb.call1(py, (iteration, statistic, change))?.is_truthy(py),
-                None => Ok(false),
-            }
-        })
-        .unwrap_or_else(|err| {
-            *failure.borrow_mut() = Some(err);
-            true
-        })
-    };
-    let result = run(&progress);
-    match failure.into_inner() {
-        Some(err) => Err(err),
-        None => Ok(result),
-    }
-}
-
 pub(super) fn with_progress<T>(
     callback: Option<&Py<PyAny>>,
     run: impl FnOnce(&nereids_analysis::Progress<'_>) -> T,

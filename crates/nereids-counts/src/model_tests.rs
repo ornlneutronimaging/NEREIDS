@@ -690,6 +690,16 @@ fn poisson_joint_geometry_calibration() {
     };
     let built = crate::model::SPECTRUM_BUILDS.get();
     let (fitted, stats) = calibrate_counts(&d, &r, &config()).unwrap();
+    assert_eq!(stats.threads_used, 1);
+    use crate::calibrate::calibration_workers;
+    for (limit, bins, columns, used) in [
+        (4, 1023, 4, 1),
+        (2, 1024, 4, 2),
+        (4, 1024, 3, 3),
+        (9, 1024, 5, 4),
+    ] {
+        assert_eq!(calibration_workers(Some(limit), bins, columns), used);
+    }
     assert_eq!(
         crate::model::SPECTRUM_BUILDS.get() - built,
         stats.refinement_level + 2

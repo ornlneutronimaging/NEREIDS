@@ -59,7 +59,7 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
                     "The prediction is sensitive to bin spacing. Reduce the energy grid spacing."
                 }
                 CountsError::DerivativeWorker { .. } => {
-                    "Check the fit settings and retry with one thread."
+                    "A calibration worker failed. Retry with threads=1 or set RAYON_NUM_THREADS=1."
                 }
                 _ => "The count prediction is invalid. Check the fit range and pulse settings.",
             };
@@ -641,7 +641,7 @@ pub fn open_beam_shape(
     selection: &Selection,
     settings: &FitSettings,
     calibration: Option<&Calibration>,
-    progress: &dyn Fn(usize, f64, f64) -> bool,
+    progress: &Progress<'_>,
 ) -> Result<BeamShape, AnalysisError> {
     let isotopes = Isotopes::new();
     let input = Inputs::new(dataset, &isotopes, settings, calibration)?;
@@ -651,7 +651,7 @@ pub fn open_beam_shape(
         data,
         &input.counts_calibration()?,
         &config(&input)?,
-        &settings.control(progress),
+        &settings.control(&|done, value, _| progress(done, settings.max_iterations, Some(value))),
     )
     .map(|fit| fit.beam_shape)
     .map_err(error)

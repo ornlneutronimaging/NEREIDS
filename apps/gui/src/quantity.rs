@@ -19,6 +19,11 @@ const fn quantity(name: &'static str, unit: &'static str, digits: usize, lower: 
 }
 pub(crate) const ATOMIC_NUMBER: RangeInclusive<u32> = 1..=118;
 pub(crate) const MASS_NUMBER: RangeInclusive<u32> = 1..=999;
+pub(crate) const CHARGE_RANGE: RangeInclusive<f64> = 0.001..=1e6;
+const CONCENTRATION_PPM: RangeInclusive<f64> = 0.1..=1e6;
+pub(crate) const SIGNAL_TO_NOISE: RangeInclusive<f64> = 0.1..=10.;
+pub(crate) const INCIDENT_RANGE: RangeInclusive<f64> = 1.0..=1e8;
+pub(crate) const ENERGY_POINT_RANGE: RangeInclusive<usize> = 100..=50_000;
 pub(crate) const FLIGHT_TIME: &str = "time of flight";
 pub(crate) const INVALID_TIME: &str = "Minimum time of flight must be less than the maximum.";
 pub(crate) const DENSITY: Quantity = quantity("Density", "atoms/barn", 4, 0.);
@@ -88,18 +93,13 @@ pub(crate) const BIN_INDEX: &str = "Time bin index";
 pub(crate) const GRID: &str = "Energy grid";
 pub(crate) const REFERENCE: &str = "Reference energy";
 pub(crate) const DELTA_PPM: &str = "ΔT/ppm";
-pub(crate) const CONCENTRATION: Quantity = quantity(
-    "Concentration",
-    "ppm",
-    4,
-    *defaults::CONCENTRATION_PPM.start(),
-);
+pub(crate) const CONCENTRATION: Quantity =
+    quantity("Concentration", "ppm", 4, *CONCENTRATION_PPM.start());
 pub(crate) fn concentration_input(value: &mut f64) -> egui::DragValue<'_> {
-    egui::DragValue::new(value)
+    CONCENTRATION
+        .bounded_input(value, CONCENTRATION_PPM)
         .speed(10.)
-        .range(defaults::CONCENTRATION_PPM)
         .max_decimals(1)
-        .custom_formatter(|x, _| CONCENTRATION.editable(x))
 }
 
 pub(crate) const BEAM_FAILURE: &str =
@@ -155,6 +155,26 @@ impl Quantity {
     pub(crate) fn range(self) -> RangeInclusive<f64> {
         self.lower..=f64::MAX
     }
+    pub(crate) fn input<N: egui::emath::Numeric>(self, value: &mut N) -> egui::DragValue<'_> {
+        egui::DragValue::new(value).custom_formatter(move |v, _| {
+            if N::INTEGRAL {
+                v.to_string()
+            } else {
+                self.editable(v)
+            }
+        })
+    }
+    pub(crate) fn bounded_input<N: egui::emath::Numeric>(
+        self,
+        value: &mut N,
+        range: RangeInclusive<N>,
+    ) -> egui::DragValue<'_> {
+        // Losing focus parses and clamps even unedited text. Include the imported value.
+        let current = value.to_f64();
+        let low = range.start().to_f64().min(current);
+        let high = range.end().to_f64().max(current);
+        self.input(value).range(low..=high)
+    }
     pub(crate) fn editable(self, x: f64) -> String {
         let text = self.value(x);
         if !x.is_finite() || text.parse::<f64>() == Ok(x) {
@@ -204,10 +224,10 @@ pub(crate) fn for_unit(unit: &str) -> Quantity {
 }
 
 pub(crate) fn temperature_input(value: &mut f64) -> egui::DragValue<'_> {
-    egui::DragValue::new(value)
+    TEMPERATURE
+        .input(value)
         .range(TEMPERATURE.range())
         .speed(0.1)
-        .custom_formatter(|x, _| TEMPERATURE.editable(x))
 }
 
 pub(crate) fn metric(counts: bool) -> &'static str {
@@ -250,6 +270,7 @@ pub(crate) enum Series<'a> {
     Threshold,
     Combined,
     Isotope(&'a str, usize),
+    Unknown(&'a str),
     Minimum,
     Maximum,
     Residual,
@@ -266,7 +287,7 @@ impl<'a> Series<'a> {
             Self::Bin => "Selected time bin",
             Self::Threshold => "Threshold",
             Self::Combined => "Combined",
-            Self::Isotope(name, _) => name,
+            Self::Isotope(name, _) | Self::Unknown(name) => name,
             Self::Minimum => "Fit min",
             Self::Maximum => "Fit max",
             Self::Residual => "Residual",
@@ -280,10 +301,11 @@ impl<'a> Series<'a> {
             Self::Beam | Self::Threshold => Dashed { length: 8. },
             Self::Bin | Self::Zero => Dashed { length: 3. },
             Self::Minimum | Self::Maximum => Dotted { spacing: 4. },
+            Self::Unknown(_) => Dotted { spacing: 3. },
             Self::Isotope(_, i) => match i % 7 {
-                0 => Dashed { length: 8. },
-                1 => Dotted { spacing: 4. },
-                2 => Dashed { length: 3. },
+                0 => Dashed { length: 11. },
+                1 => Dotted { spacing: 6. },
+                2 => Dashed { length: 2. },
                 3 => Dotted { spacing: 9. },
                 4 => Dashed { length: 14. },
                 5 => Dotted { spacing: 15. },

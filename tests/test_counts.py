@@ -101,36 +101,38 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     expected = nereids.predict_counts(edges, [np.log(100.)], [], t0_us=0., flight_path_m=10.,
                                       c=2, normalization=(.4,0.,0.), fixed_log_beam=kwargs["fixed_log_beam"])
     np.testing.assert_allclose(expected, [[100.], [80.]])
-    for cal in (False, True):
-        func = nereids.calibrate_counts if cal else nereids.fit_counts
-        # An active lower bound requires a gain update before convergence.
-        options = dict(kwargs, b0_bounds=(.6, 2.))
-        if cal:
-            options["t0_us"] = 0.
-        with pytest.raises(nereids.CountsDidNotConverge) as initial:
-            func([80], [100], edges, [], **options, b0_init=1.17, progress=lambda *_: True)
-        start = dict(zip(initial.value.parameter_names, initial.value.parameters))
-        assert start["normalization coefficient 1"] == 1.17
-        assert start["beam gain"] == pytest.approx(np.log(100.))
-        for cancelled, limit in ((False, 1), (True, 10)):
-            history = []
-            def report(iteration, statistic, change):
-                history.append((iteration, statistic, change))
-                return cancelled and iteration == 1
-            with pytest.raises(nereids.CountsDidNotConverge) as stopped:
-                func([80], [100], edges, [], **options, progress=report, max_iter=limit)
-            err = stopped.value
-            assert history[0][2] == 0. and history[-1][2] > 0.
-            assert err.iterations == history[-1][0] == 1
-            assert not err.no_progress and err.insensitive == []
-            assert err.statistic == history[-1][1] and err.cancelled == cancelled
-            assert err.moving and len(err.parameters) == len(err.parameter_names) == len(err.active_bounds)
+    with pytest.raises(nereids.AnalysisError):
+        nereids.calibrate_counts([80], [100], edges, [], **kwargs)
+    # An active lower bound requires a gain update before convergence.
+    options = dict(kwargs, b0_bounds=(.6, 2.))
+    with pytest.raises(nereids.CountsDidNotConverge) as initial:
+        nereids.fit_counts([80], [100], edges, [], **options, b0_init=1.17, progress=lambda *_: True)
+    start = dict(zip(initial.value.parameter_names, initial.value.parameters))
+    assert start["normalization coefficient 1"] == 1.17
+    assert start["beam gain"] == pytest.approx(np.log(100.))
+    for cancelled, limit in ((False, 1), (True, 10)):
+        history = []
+        def report(iteration, total, statistic):
+            history.append((iteration, total, statistic))
+            return cancelled and iteration == 1
+        with pytest.raises(nereids.CountsDidNotConverge) as stopped:
+            nereids.fit_counts([80], [100], edges, [], **options, progress=report, max_iter=limit)
+        err = stopped.value
+        assert history[0][:2] == (0, limit) and history[-1][1] == limit
+        assert history[0][2] > history[-1][2]
+        assert err.iterations == history[-1][0] == 1
+        assert not err.no_progress and err.insensitive == []
+        assert err.statistic == history[-1][2] and err.cancelled == cancelled
+        assert err.moving and len(err.parameters) == len(err.parameter_names) == len(err.active_bounds)
     with pytest.raises(nereids.CountsFitError) as invalid:
         nereids.fit_counts([80], [100], edges, [], t0_us=0., flight_path_m=10.,
                           normalization=[-1., 0., 0.], fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4})
     assert (invalid.value.arm, invalid.value.time_us, invalid.value.value) == ("sample", 100.5, -1.)
     limited = nereids.map_counts([[[80]]], [[[100]]], edges, [], max_iter=0, **kwargs)
-    error = limited.errors[0, 0]
+    with pytest.raises(nereids.CountsDidNotConverge) as stopped:
+        limited._report.pixel(0, 0)
+    error = stopped.value
+    assert limited.errors[0, 0] == error.summary
     assert isinstance(error, nereids.CountsDidNotConverge)
     assert isinstance(error, nereids.FitDidNotConverge)
     assert error.iterations == 0 and error.summary and error.detail
@@ -146,12 +148,12 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert np.isnan(result.refinement_level_map[0, 1])
     failed = nereids.map_counts([[[80, 0]]], [[[100, 0]]], edges, [], detect_pixels=False, **kwargs)
     assert failed.n_failed == 1 and failed.detected_count == 0
-    assert isinstance(failed.errors[0, 1], nereids.CountsFitError)
-    assert "no included counts" in failed.errors[0, 1].detail
+    assert isinstance(failed.errors[0, 1], str)
     assert str(failed.errors[0, 1]) == "There are no counts in the selected bins. Widen the fit range."
     with pytest.raises(nereids.CountsFitError) as exc:
         failed._report.pixel(0, 1)
-    assert exc.value.kind == "Input" and str(exc.value) == str(failed.errors[0, 1])
+    assert exc.value.kind == "Input" and str(exc.value) == failed.errors[0, 1]
+    assert "no included counts" in exc.value.detail
     assert result.errors[0, 1] is None and result.fits[0, 1] is None
     assert result._report.status_counts.masked == 1
     from nereids import analysis as a
@@ -197,7 +199,18 @@ def test_fixed_transmission_normalization_and_pixel_errors():
         np.testing.assert_allclose(fit.expected_sample, sample, rtol=1e-7)
         assert fit.fitted_background == pytest.approx([2., 3.])
     reference = (args[0], [(_isotope(), .00015)])
-    cal, statistics = nereids.calibrate_counts(sample, beam, *reference, **(options | {"t0_us": (0., -.2, .2)}))
+    calibration = options | {"t0_us": (0., -.2, .2)}
+    seen = []
+    def cancel(done, total, statistic):
+        seen.append((done, total, statistic))
+        return True
+    with pytest.raises(nereids.CountsDidNotConverge) as stopped:
+        nereids.calibrate_counts(sample, beam, *reference, **calibration, max_iter=9, progress=cancel)
+    assert stopped.value.cancelled and seen == [(0, 9, stopped.value.statistic)]
+    cal, statistics = nereids.calibrate_counts(sample, beam, *reference, **calibration, threads=4)
+    assert statistics["threads_used"] == 1
+    with pytest.raises(nereids.AnalysisError, match="at least one calibration thread"):
+        nereids.calibrate_counts(sample, beam, *reference, **calibration, threads=0)
     single = nereids.fit_counts(sample, beam, *reference, **(options | {"t0_us": cal.t0_us}))
     assert cal.flight_path_m == 10.
     assert statistics["deviance"] == pytest.approx(single.statistic)

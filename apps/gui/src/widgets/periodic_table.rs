@@ -174,13 +174,9 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
 fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
     let c = crate::theme::ThemeColors::from_ctx(ui.ctx());
     let accent = c.accent;
-    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-    let background = ui.visuals().widgets.inactive.bg_fill;
-    ui.visuals_mut().widgets.inactive.bg_fill = c.border;
     let _scroll = egui::ScrollArea::both()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.visuals_mut().widgets.inactive.bg_fill = background;
             let prev_z = state.periodic_table_selected_z;
             let cell_size = egui::vec2(crate::theme::size(ui, 40.), crate::theme::size(ui, 28.));
             egui::Grid::new("pt_grid")
@@ -427,13 +423,15 @@ fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
                         ui.horizontal(|ui| {
                             design::field(ui, "Z", "", "", |ui| {
                                 ui.add(
-                                    egui::DragValue::new(&mut state.periodic_table_custom_z)
+                                    q::NUMBER
+                                        .input(&mut state.periodic_table_custom_z)
                                         .range(crate::quantity::ATOMIC_NUMBER),
                                 )
                             });
                             design::field(ui, "A", "", "", |ui| {
                                 ui.add(
-                                    egui::DragValue::new(&mut state.periodic_table_custom_a)
+                                    q::NUMBER
+                                        .input(&mut state.periodic_table_custom_a)
                                         .range(crate::quantity::MASS_NUMBER),
                                 )
                             });

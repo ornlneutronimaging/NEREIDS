@@ -186,7 +186,7 @@ class FitSettings(_Record):
 
     Calibration fits scalar geometry and widths unless triples hold companion scalars.
     Gaussian timing fits require a positive start. Tables start as measured.
-    Resolution objects stay constant. Empty counts references can fit normalization alone.
+    Resolution objects stay constant. At least one geometry or pulse parameter must vary.
     """
 
     def __init__(self, path, **fields):

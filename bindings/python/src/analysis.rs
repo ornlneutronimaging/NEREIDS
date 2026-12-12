@@ -61,6 +61,15 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
                     .collect::<Vec<_>>(),
             )?;
         }
+        if let analysis::AnalysisError::Input(diagnostic) = &e
+            && let Some(context) = diagnostic.context.as_deref()
+        {
+            for (name, field) in record(py, context)? {
+                if !field.is_none() {
+                    value.setattr(name.cast::<pyo3::types::PyString>()?, field)?;
+                }
+            }
+        }
         if let analysis::AnalysisError::Model { context, .. } = &e {
             value.setattr("value", context.value)?;
         }
@@ -392,7 +401,7 @@ impl _Dataset {
             "fit" => {
                 let result = py
                     .detach(|| {
-                        super::core::with_fit_progress(progress.as_ref(), |cb| {
+                        super::core::with_progress(progress.as_ref(), |cb| {
                             analysis::fit(dataset, &selection, &isotopes, &settings, cal, cb)
                         })
                     })?
@@ -407,7 +416,7 @@ impl _Dataset {
             "calibrate" => {
                 let result = py
                     .detach(|| {
-                        super::core::with_fit_progress(progress.as_ref(), |cb| {
+                        super::core::with_progress(progress.as_ref(), |cb| {
                             analysis::calibrate(dataset, &selection, &isotopes, &settings, cal, cb)
                         })
                     })?
@@ -417,7 +426,7 @@ impl _Dataset {
             "open" => {
                 let shape = py
                     .detach(|| {
-                        super::core::with_fit_progress(progress.as_ref(), |cb| {
+                        super::core::with_progress(progress.as_ref(), |cb| {
                             analysis::open_beam_shape(dataset, &selection, &settings, cal, cb)
                         })
                     })?

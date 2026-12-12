@@ -161,6 +161,8 @@ pub struct FitSettings {
     pub interior_knots: usize,
     pub nodes_per_bin: usize,
     pub max_iterations: usize,
+    #[serde(default)]
+    pub threads: Option<usize>,
     pub pre_origin_limit: f64,
 }
 
@@ -171,6 +173,7 @@ impl FitSettings {
     ) -> crate::solver::FitControl<'a> {
         crate::solver::FitControl {
             max_iterations: self.max_iterations,
+            threads: self.threads,
             progress,
         }
     }
@@ -183,6 +186,9 @@ impl FitSettings {
             ));
         }
         let invalid = |message: &str| crate::records::RecordError::Input(message.into());
+        if self.threads == Some(0) {
+            return Err(invalid("Choose at least one calibration thread."));
+        }
         if !spec.temperature.is_valid() {
             return Err(invalid("Choose a temperature start inside its bounds."));
         }
@@ -267,6 +273,7 @@ impl FitSettings {
             interior_knots: 0,
             nodes_per_bin: 0,
             max_iterations: 0,
+            threads: None,
             pre_origin_limit: 0.,
             background_shapes: [None, None],
         }

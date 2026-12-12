@@ -333,6 +333,19 @@ pub(super) fn descending_spectra(
 }
 
 pub(super) fn error_details() {
+    for (sample, beam) in [(0.0009, 1_000_001.), (2e12, 3e12)] {
+        let exposure = resolve_exposure(Some((sample, beam)), None).unwrap();
+        assert_eq!(exposure.ratio(), sample / beam);
+    }
+    for charges in [(f64::MAX, 0.1), (f64::MIN_POSITIVE, f64::MAX)] {
+        let error = resolve_exposure(Some(charges), None).unwrap_err();
+        assert!(error.to_string().contains("proton charge ratio"));
+    }
+    for spacing in [Spacing::Linear, Spacing::Log] {
+        for n in [0, 1, 2, 10, 99, 100, 50_000, 50_001] {
+            assert_eq!(energy_grid(1., 2., n, spacing).is_ok(), n >= 2);
+        }
+    }
     use nereids_counts::CountsError;
     use nereids_physics::resolution::ResolutionError;
     for (error, summary, detail) in [
@@ -391,6 +404,15 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
         );
         cases.push(r.into());
     }
+    let last = |iterations| LastIterate {
+        parameters: vec![],
+        refinement_level: 0,
+        cancelled: false,
+        moving: vec![],
+        insensitive: vec![],
+        chi_square: 1.,
+        iterations,
+    };
     cases.extend(
         [
             T::InvalidInput,
@@ -411,15 +433,10 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
             },
             T::SingularNormalMatrix,
             T::ArithmeticOverflow,
-            T::IterationLimit(LastIterate {
-                parameters: vec![],
-                refinement_level: 0,
-                cancelled: false,
-                moving: vec![],
-                insensitive: vec![],
-                chi_square: 1.,
-                iterations: 2,
-            }),
+            T::IterationLimit(last(2)),
+            T::IterationLimit(last(1)),
+            T::IterationLimit(last(0)),
+            T::NoProgress(last(2)),
             T::GridNotConverged {
                 level: 3,
                 max_grid_shift: Some(0.2),
@@ -434,8 +451,29 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
             )),
         ]
         .into_iter()
-        .map(crate::transmission::analysis_error),
+        .map(|e| {
+            let input = matches!(
+                e,
+                T::InsufficientPoints { .. } | T::Model(M::OutsideBounds(_))
+            );
+            let result = crate::transmission::analysis_error(e);
+            if input {
+                assert!(matches!(&result, AnalysisError::Input(d) if d.context.is_some()));
+            }
+            result
+        }),
     );
+    let last = |iterations| nereids_counts::CountsStop {
+        refinement_level: 0,
+        parameter_names: vec![],
+        moving: vec![],
+        insensitive: vec![],
+        active_bounds: vec![],
+        cancelled: false,
+        parameters: vec![],
+        deviance: 2.,
+        iterations,
+    };
     cases.extend(
         [
             C::EdgesRequired,
@@ -444,20 +482,17 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
             C::UnidentifiableParameters("density and amplitude".into()),
             C::NoCounts,
             C::NumericalRange,
+            C::DerivativeWorker {
+                parameter: role.to_string(),
+                reason: "panicked",
+            },
             C::GridNotConverged {
                 max_grid_shift: 0.2,
             },
-            C::IterationLimit(nereids_counts::CountsStop {
-                refinement_level: 0,
-                parameter_names: vec![],
-                moving: vec![],
-                insensitive: vec![],
-                active_bounds: vec![],
-                cancelled: false,
-                parameters: vec![],
-                deviance: 2.,
-                iterations: 2,
-            }),
+            C::IterationLimit(last(2)),
+            C::IterationLimit(last(1)),
+            C::IterationLimit(last(0)),
+            C::NoProgress(last(2)),
             C::Physics("invalid neutron energy".into()),
             C::Grid(GridError::TooFewEdges),
             C::Spline(SplineError::TooFewKnots),

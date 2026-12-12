@@ -43,6 +43,7 @@ pub struct MapReport {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SolverFailure {
     Input(String),
+    InputContext(ModelContext),
     Model(ModelContext, String),
     Stopped(FitStop),
 }

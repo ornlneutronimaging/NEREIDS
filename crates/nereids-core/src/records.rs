@@ -127,6 +127,8 @@ pub use map::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationReport {
+    #[serde(default)]
+    pub threads_used: Option<usize>,
     pub errors_scaled_by_residual_variance: bool,
     pub calibration: SavedCalibration,
     pub standard_errors: Vec<Option<f64>>,

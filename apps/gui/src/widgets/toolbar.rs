@@ -45,9 +45,18 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) -> Option<egui::I
                     let end = ui.next_widget_position().x;
                     ui.data_mut(|d| d.insert_temp(egui::Id::new("navigation"), start..end));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    help = help_menu(&ctx, ui, state);
-                    ui.checkbox(&mut state.expert, "Expert");
+                super::design::trailing(ui, |ui| {
+                    if crate::guided::can_save(state) {
+                        let busy = state.job.is_some();
+                        if crate::theme::control(ui, !busy, egui::Button::new("Save").frame(!busy))
+                            .clicked()
+                        {
+                            crate::project::save_project_dialog(state);
+                        }
+                        if busy {
+                            ui.label("Wait for job");
+                        }
+                    }
                     if !state.expert {
                         let n = advanced_count(state);
                         if n > 0 {
@@ -57,22 +66,8 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) -> Option<egui::I
                             ));
                         }
                     }
-                    if crate::guided::can_save(state)
-                        && crate::theme::control(
-                            ui,
-                            state.job.is_none(),
-                            egui::Button::new(if state.job.is_some() {
-                                "Save · busy"
-                            } else {
-                                "Save"
-                            })
-                            .frame(state.job.is_none()),
-                        )
-                        .on_disabled_hover_text("Wait for the current job or cancel it.")
-                        .clicked()
-                    {
-                        crate::project::save_project_dialog(state);
-                    }
+                    ui.checkbox(&mut state.expert, "Expert");
+                    help = help_menu(&ctx, ui, state);
                 });
             });
         });

@@ -387,7 +387,7 @@ pub fn fit(
     isotopes: &Isotopes,
     settings: &FitSettings,
     calibration: Option<&Calibration>,
-    progress: &dyn Fn(usize, f64, f64) -> bool,
+    progress: &Progress<'_>,
 ) -> Result<FitReport, AnalysisError> {
     if settings.region_nuisance.is_some() {
         return Err(AnalysisError::Input(
@@ -395,7 +395,8 @@ pub fn fit(
         ));
     }
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
-    let control = settings.control(progress);
+    let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
+    let control = settings.control(&notify);
     match settings.path {
         FitPath::Transmission => {
             transmission::fit(&inputs, &spectrum(dataset, selection)?, &control)
@@ -412,7 +413,7 @@ pub fn calibrate(
     reference: &Isotopes,
     settings: &FitSettings,
     calibration: Option<&Calibration>,
-    progress: &dyn Fn(usize, f64, f64) -> bool,
+    progress: &Progress<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
     if settings.region_nuisance.is_some() {
         return Err(AnalysisError::Input(
@@ -425,7 +426,8 @@ pub fn calibrate(
     }
     let settings = defaults::reference(settings, dataset.geometry)?;
     let inputs = Inputs::for_operation(dataset, reference, &settings, calibration, true)?;
-    let control = settings.control(progress);
+    let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
+    let control = settings.control(&notify);
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
             transmission::calibrate(&inputs, &spectrum(dataset, selection)?, &control)?
@@ -541,6 +543,9 @@ pub fn predict_pixel_with_exclusions(
                 .get(&(row * map.status.ncols() + column));
             match e {
                 PixelFailure::Input => AnalysisError::Input(match details {
+                    Some(SolverFailure::InputContext(context)) => {
+                        crate::Diagnostic::from(message).with_context(context.clone())
+                    }
                     Some(SolverFailure::Input(detail)) => {
                         crate::Diagnostic::explained(message, detail)
                     }

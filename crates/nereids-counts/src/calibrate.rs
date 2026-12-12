@@ -139,12 +139,7 @@ impl CalibrationModel<'_> {
             .enumerate()
             .filter_map(|(i, b)| b.free().then_some(i))
             .collect();
-        let workers = if self.data.open.len() >= 1024 {
-            self.workers
-        } else {
-            1
-        };
-        for batch in indices.chunks(workers) {
+        for batch in indices.chunks(self.workers) {
             let columns = std::thread::scope(|scope| {
                 let jobs: Vec<_> = batch[1..]
                     .iter()
@@ -322,6 +317,16 @@ pub fn predict_counts_at_level(
     model.expected(&p).map_err(CountsError::from)
 }
 
+pub(crate) fn calibration_workers(limit: Option<usize>, bins: usize, columns: usize) -> usize {
+    if bins < 1024 || columns < 2 {
+        return 1;
+    }
+    limit
+        .or_else(|| std::env::var("RAYON_NUM_THREADS").ok()?.parse().ok())
+        .unwrap_or(1)
+        .clamp(1, columns.min(4))
+}
+
 pub fn calibrate_counts(
     data: &CountsData,
     reference: &Reference,
@@ -396,13 +401,11 @@ pub fn calibrate_counts_with_control(
         observed.iter().flatten().count(),
         || parameter_names.clone(),
     )?;
+    let columns = geometry.iter().filter(|p| p.free()).count();
+    let workers = calibration_workers(control.threads, data.open.len(), columns);
     let mut model = CalibrationModel {
         level: 0,
-        workers: std::env::var("RAYON_NUM_THREADS")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(1)
-            .clamp(1, 4),
+        workers,
         data,
         config: &config,
         cache: std::cell::RefCell::new(Some((start[..geometry.len()].to_vec(), prepared))),
@@ -466,6 +469,7 @@ pub fn calibrate_counts_with_control(
     Ok((
         result,
         CalibrationStatistics {
+            threads_used: model.workers,
             statistic: FitStatistic::Deviance(2. * fit.half_deviance),
             degrees_of_freedom: fit.degrees_of_freedom,
             termination: "stationary",

@@ -72,15 +72,15 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
             let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
             design::field(ui, "Sample charge", "", "", |ui| {
                 ui.add(
-                    egui::DragValue::new(&mut state.proton_charge_sample)
-                        .range(nereids_analysis::defaults::CHARGE_RANGE)
+                    q::NUMBER
+                        .bounded_input(&mut state.proton_charge_sample, q::CHARGE_RANGE)
                         .speed(0.01),
                 )
             });
             design::field(ui, "Open beam charge", "", "", |ui| {
                 ui.add(
-                    egui::DragValue::new(&mut state.proton_charge_ob)
-                        .range(nereids_analysis::defaults::CHARGE_RANGE)
+                    q::NUMBER
+                        .bounded_input(&mut state.proton_charge_ob, q::CHARGE_RANGE)
                         .speed(0.01),
                 )
             });

@@ -71,17 +71,25 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
 
     if ui.available_width() < 1100. {
         ui.spacing_mut().item_spacing.y = 2.;
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(218., 194.),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| image_panel(ui, state),
-            );
-            ui.vertical(|ui| {
-                options(ui, state);
-                ui.label("Click a pixel or Shift-drag on the image to select a region.");
-            });
-        });
+        let strip = ui
+            .horizontal_top(|ui| {
+                let strip = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(218., 194.),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| image_panel(ui, state),
+                    )
+                    .inner;
+                ui.vertical(|ui| {
+                    options(ui, state);
+                    ui.label("Click a pixel or Shift-drag on the image to select a region.");
+                });
+                strip
+            })
+            .inner;
+        if let Some(strip) = strip {
+            image::image_tool_strip(ui, state, strip);
+        }
         let height = (ui.ctx().content_rect().bottom()
             - ui.cursor().top()
             - ui.spacing().interact_size.y
@@ -98,7 +106,9 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.label("Click a pixel or Shift-drag on the image to select a region.");
-                    image_panel(ui, state);
+                    if let Some(strip) = image_panel(ui, state) {
+                        image::image_tool_strip(ui, state, strip);
+                    }
                 },
             );
             spectrum_view(ui, state, 485.);
@@ -331,12 +341,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
         ui.horizontal(|ui| {
             for (value, label) in [(low, "Min"), (high, "Max")] {
                 changed |= design::field(ui, label, q::ENERGY.unit, "", |ui| {
-                    ui.add(
-                        egui::DragValue::new(value)
-                            .speed(0.1)
-                            .range(q::ENERGY.range())
-                            .custom_formatter(|x, _| q::ENERGY.editable(x)),
-                    )
+                    ui.add(q::ENERGY.input(value).speed(0.1).range(q::ENERGY.range()))
                 })
                 .changed();
             }
@@ -362,11 +367,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
             }
             if let Some(e) = state.normalization_reference_ev.as_mut() {
                 changed |= design::field(ui, q::REFERENCE, q::ENERGY.unit, "", |ui| {
-                    ui.add(
-                        egui::DragValue::new(e)
-                            .range(q::ENERGY.range())
-                            .custom_formatter(|x, _| q::ENERGY.editable(x)),
-                    )
+                    ui.add(q::ENERGY.input(e).range(q::ENERGY.range()))
                 })
                 .changed();
             }
@@ -375,9 +376,12 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                     .checkbox(&mut settings.shared_beam_shape, "Share beam shape")
                     .changed();
                 changed |= design::field(ui, "Beam knots", "", "", |ui| {
-                    ui.add(egui::DragValue::new(&mut settings.interior_knots))
+                    ui.add(q::NUMBER.input(&mut settings.interior_knots))
                 })
                 .changed();
+            }
+            if ui.available_size_before_wrap().x < crate::theme::size(ui, 202.) {
+                ui.end_row();
             }
             let limit = if counts {
                 &mut state.counts_max_iterations
@@ -385,12 +389,12 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 &mut settings.max_iterations
             };
             changed |= design::field(ui, "Iteration limit", "", "", |ui| {
-                ui.add(egui::DragValue::new(limit).range(1..=usize::MAX))
+                ui.add(q::NUMBER.input(limit).range(1..=usize::MAX))
             })
             .changed();
         });
         if counts {
-            crate::counts::controls(ui, state);
+            ui.horizontal_wrapped(|ui| crate::counts::controls(ui, state));
         } else {
             crate::transmission::controls(ui, state);
         }
@@ -407,10 +411,10 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         let (y, x) = state.selected_pixel.get_or_insert((height / 2, width / 2));
         ui.horizontal(|ui| {
             design::field(ui, "Row", "", "", |ui| {
-                ui.add(egui::DragValue::new(y).range(0..=height.saturating_sub(1)))
+                ui.add(q::NUMBER.input(y).range(0..=height.saturating_sub(1)))
             });
             design::field(ui, "Column", "", "", |ui| {
-                ui.add(egui::DragValue::new(x).range(0..=width.saturating_sub(1)))
+                ui.add(q::NUMBER.input(x).range(0..=width.saturating_sub(1)))
             });
         });
     }
@@ -430,7 +434,6 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         state.job.is_none(),
         egui::Button::new("Calibrate reference pixel"),
     )
-    .on_disabled_hover_text("Wait for the current job or cancel it.")
     .clicked()
     {
         crate::jobs::start(state, crate::notice::Operation::Calibrate, |state| {
@@ -461,8 +464,18 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
     }
+    if state.job.is_some() {
+        ui.label("Wait for the current job before calibrating.");
+    }
     if let Some(c) = &state.calibration {
         results::calibration_summary(ui, c);
+        if let Some(threads) = state
+            .calibration_report
+            .as_ref()
+            .and_then(|r| r.threads_used)
+        {
+            ui.label(format!("Calibration threads: {threads}"));
+        }
         if ui.button("Clear reference calibration").clicked() {
             if let Some(geometry) = state.before_calibration.take() {
                 state.geometry = geometry;

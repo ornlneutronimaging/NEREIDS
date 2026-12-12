@@ -233,14 +233,26 @@ fn actionable_messages() {
         assert!(
             [
                 "Supply", "Enter", "Run", "Check", "Include", "Free", "Choose", "Reduce", "Widen",
-                "Fix", "Adjust", "Narrow", "Mask", "Select", "Increase"
+                "Fix", "Adjust", "Narrow", "Mask", "Select", "Increase", "Retry"
             ]
             .iter()
             .any(|v| message.contains(v)),
             "{message}"
         );
         assert!(message.trim_end_matches('.').split(". ").count() <= 2);
-        for token in ["{", "}", "Some(", "Err(", "AnalysisError", "IoError"] {
+        for token in [
+            "{",
+            "}",
+            "Some(",
+            "Err(",
+            "AnalysisError",
+            "IoError",
+            "NoProgress",
+            "IterationLimit",
+            "DerivativeWorker",
+            "CountsError",
+            "TransmissionError",
+        ] {
             assert!(!message.contains(token));
         }
     }
@@ -567,6 +579,7 @@ fn embedded_project_matches_library_calls() {
     saved_cal.active_bounds = vec![None];
     saved_cal.covariance = vec![vec![Some(0.25)]];
     project.reports.calibration = Some(CalibrationReport {
+        threads_used: Some(1),
         calibration: crate::calibration::save(&saved_cal),
         standard_errors: crate::calibration::standard_errors(&saved_cal),
         statistic: Statistic::ChiSquare(12.),
@@ -704,6 +717,7 @@ fn embedded_project_matches_library_calls() {
         calibration.calibration,
         crate::calibration::save(&saved_cal)
     );
+    assert_eq!(calibration.threads_used, Some(1));
     assert_eq!(calibration.standard_errors, [Some(0.5)]);
     assert_eq!(calibration.degrees_of_freedom, 15);
     assert!(matches!(calibration.statistic, Statistic::ChiSquare(12.)));

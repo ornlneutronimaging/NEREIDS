@@ -116,7 +116,10 @@ def test_density_map_and_cancellation():
     limited = nereids.map_transmission(times, cube, np.broadcast_to(sigma[:, None, None], cube.shape),
                                        [(isotope[0][0], 2 * isotope[0][1])], temperature_k=0.,
                                        t0_us=0., flight_path_m=10., max_iter=0)
-    err = limited.errors[0, 0]
+    with pytest.raises(nereids.TransmissionDidNotConverge) as stopped:
+        limited._report.pixel(0, 0)
+    err = stopped.value
+    assert limited.errors[0, 0] == err.summary
     assert isinstance(err, nereids.TransmissionDidNotConverge)
     assert isinstance(err, a.AnalysisError) and err.iterations == 0
     assert err.summary and err.detail and err.parameter_names
@@ -139,8 +142,17 @@ def test_density_map_and_cancellation():
 
     failed = nereids.map_transmission(times, values[:, None, None], np.zeros_like(values[:, None, None]), isotope,
                                      temperature_k=0., t0_us=0., flight_path_m=10.)
-    assert isinstance(failed.errors[0, 0], ValueError)
-    assert failed.errors[0, 0].bin == 0
+    with pytest.raises(a.AnalysisError) as invalid:
+        failed._report.pixel(0, 0)
+    assert failed.errors[0, 0] == invalid.value.summary
+    assert invalid.value.bin == 0
+    short = nereids.map_transmission(times[:1], values[:1, None, None], sigma[:1, None, None], isotope,
+                                     temperature_k=0., t0_us=0., flight_path_m=10.)
+    with pytest.raises(a.AnalysisError) as insufficient:
+        short._report.pixel(0, 0)
+    assert short._report.status_counts.input == 1
+    assert insufficient.value.kind == "Input"
+    assert (insufficient.value.included, insufficient.value.free) == (1, 2)
     pair = np.tile(values[:, None, None], (1, 1, 2))
     errors = np.broadcast_to(sigma[:, None, None], pair.shape).copy()
     errors[-1, 0, 0] = np.inf
@@ -179,14 +191,15 @@ def test_calibration_exchange():
         material = isotope if calibrate else [(isotope[0][0], 2 * isotope[0][1])]
         geometry = dict(t0_us=(.02, -.3, .3), flight_path_m=10.) if calibrate else dict(t0_us=0., flight_path_m=10.)
         history = []
-        def report(iteration, statistic, change):
-            history.append((iteration, statistic, change))
+        def report(iteration, total, statistic):
+            history.append((iteration, total, statistic))
             return iteration == 1
         with pytest.raises(nereids.TransmissionDidNotConverge) as stop:
-            func(times, values, sigma, material, temperature_k=0., **geometry, progress=report)
-        assert history[0][2] == 0. and history[-1][2] > 0.
+            func(times, values, sigma, material, temperature_k=0., **geometry, progress=report, max_iter=17)
+        assert history[0][:2] == (0, 17) and history[-1][1] == 17
+        assert history[0][2] > history[-1][2]
         assert stop.value.cancelled and stop.value.iterations == history[-1][0] == 1
-        assert stop.value.statistic == history[-1][1] and stop.value.moving
+        assert stop.value.statistic == history[-1][2] and stop.value.moving
         assert stop.value.parameter_names[0].startswith("density group 1 (")
         assert "timing width" in stop.value.parameter_names
         assert len(stop.value.parameters) == len(stop.value.parameter_names) == len(stop.value.active_bounds)

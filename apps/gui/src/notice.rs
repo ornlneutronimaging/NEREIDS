@@ -419,7 +419,9 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
         FullRange if state.fit_energy_range.is_some() && ui.button("Use full range").clicked() => {
             state.fit_energy_range = None
         }
-        Settings if ui.button("Show fit settings").clicked() => state.expert = true,
+        Settings if !state.expert && ui.button("Show fit settings").clicked() => {
+            state.expert = true
+        }
         Inputs if ui.button("Review input files").clicked() => state.guided_step = GuidedStep::Load,
         InspectMap if ui.button("View fitted map").clicked() => {
             state.map_cursor = state.selected_pixel.or(Some((0, 0)));
@@ -516,6 +518,9 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                                     recovery(ui, state, action);
                                 }
                             });
+                            if n.action.is_some() && state.job.is_some() {
+                                ui.label("Wait for the current job.");
+                            }
                             if ui.button("Show log").clicked() {
                                 state.notices.log = Some(n.clone());
                             }
@@ -573,6 +578,9 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                                 Some(Action::Review) => state.guided_step = GuidedStep::Configure,
                                 _ => state.notices.log = Some(n.clone()),
                             }
+                        }
+                        if state.job.is_some() {
+                            ui.label("Wait for the current job.");
                         }
                         dismiss = ui.small_button("Dismiss").clicked();
                     });
