@@ -130,7 +130,12 @@ impl<M: Model> Problem<'_, M> {
         let mut derivatives = vec![f64::NAN; self.count * n];
         self.model
             .jacobian(parameters, &mut derivatives)
-            .map_err(LmError::Model)?;
+            .map_err(|error| match error {
+                ModelError::Resolution(
+                    e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
+                ) => LmError::PreOriginLimit(e),
+                e => LmError::Model(e),
+            })?;
         let mut columns = Vec::new();
         let mut scales = Vec::new();
         for j in 0..n {
@@ -496,15 +501,47 @@ fn solve(
                 }
             }
         }
-        if iterations == limit {
-            if let Some(LmError::Model(ModelError::Resolution(
-                e @ nereids_physics::resolution::ResolutionError::PreOrigin { limit, .. },
-            ))) = trial_error
-                && model
-                    .pre_origin_binding(&parameters, limit)
-                    .map_err(LmError::Model)?
+        let pressing = |error: &LmError| -> Result<Option<LmError>, LmError> {
+            let LmError::Model(ModelError::Resolution(
+                nereids_physics::resolution::ResolutionError::PreOrigin { limit, .. },
+            )) = error
+            else {
+                return Ok(None);
+            };
+            if !model
+                .pre_origin_binding(&parameters, *limit)
+                .map_err(LmError::Model)?
             {
-                return Err(LmError::PreOriginLimit(e));
+                return Ok(None);
+            }
+            let (trial, predicted) = step(0.).or_else(|_| step(1.))?;
+            if predicted <= 0. {
+                return Ok(None);
+            }
+            let relative = parameters
+                .iter()
+                .zip(&trial)
+                .map(|(p, t)| (t - p).abs() / p.abs().max(1.))
+                .fold(0., f64::max);
+            let scale = (1e-5 / relative).min(1.);
+            let near: Vec<_> = parameters
+                .iter()
+                .zip(trial)
+                .map(|(p, t)| (t - p).mul_add(scale, *p))
+                .collect();
+            Ok(match problem.residuals(&near) {
+                Err(LmError::Model(ModelError::Resolution(
+                    e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
+                ))) => Some(LmError::PreOriginLimit(e)),
+                Err(e) => return Err(e),
+                Ok(_) => None,
+            })
+        };
+        if iterations == limit {
+            if let Some(error) = &trial_error
+                && let Some(stop) = pressing(error)?
+            {
+                return Err(stop);
             }
             return Err(LmError::IterationLimit(state(active_bounds)));
         }
@@ -533,10 +570,13 @@ fn solve(
                 if damping >= 1.0 / f64::EPSILON
                     && let Some(error) = trial_error.take()
                 {
+                    if let Some(stop) = pressing(&error)? {
+                        return Err(stop);
+                    }
                     return Err(match error {
                         LmError::Model(ModelError::Resolution(
-                            e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
-                        )) => LmError::PreOriginLimit(e),
+                            nereids_physics::resolution::ResolutionError::PreOrigin { .. },
+                        )) => LmError::IterationLimit(state(active_bounds)),
                         e => e,
                     });
                 }

@@ -73,6 +73,35 @@ pub(super) fn storage_column(limited: &ResonanceData, mid: &[f64], early: &[f64]
             (d - c) / h
         );
     }
+    let target = model_at(2).predict(&[0.]).unwrap();
+    let objective = |level, r| {
+        model_at(level)
+            .predict(&[r])
+            .unwrap()
+            .iter()
+            .zip(&target)
+            .map(|(y, t)| ((y - t) / 0.003).powi(2))
+            .sum::<f64>()
+    };
+    let r = 0.13;
+    let derivative = |level| (objective(level, r + h) - objective(level, r - h)) / (2. * h);
+    let model = model_at(1);
+    let score: f64 = model
+        .predict(&[r])
+        .unwrap()
+        .iter()
+        .zip(&target)
+        .zip(model.jacobian(&[r]).unwrap())
+        .map(|((y, t), j)| 2. * (y - t) * j / 0.003_f64.powi(2))
+        .sum();
+    let fine = derivative(2);
+    let coarse = derivative(1);
+    eprintln!(
+        "full objective R derivative {fine:e}, shared-grid score {score:e}, refinement change {:e}",
+        fine - coarse
+    );
+    assert!((fine - score).abs() < 1e-6 * fine.abs());
+    assert!((fine - coarse).abs() < 1e-6 * fine.abs());
     let truncated = model_at(1);
     let target = truncated.predict(&[0.13]).unwrap();
     let perturbed = truncated.predict(&[0.13 + 1e-12]).unwrap();

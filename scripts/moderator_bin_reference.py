@@ -1,4 +1,4 @@
-"""Generate moderator bin masses for a uniform incident rate between 127.7 and 127.9 µs."""
+"""Generate moderator bin masses for a uniform incident rate over a 0.2 µs incident interval."""
 
 import itertools
 from pathlib import Path
@@ -30,10 +30,11 @@ def fold_cdf(x, burst, channel):
     return np.where(x <= 0, tail, 1-tail)
 
 
-def response(r, beta, burst, channel, edge):
+def response(r, beta, burst, channel, edge, center):
     bounds = [edge, edge + 0.16]
     shifts = [c + n*burst for c in [-channel, 0, channel] for n in [-12, -6, -3, 0, 3, 6, 12]]
-    times, weights = nodes(np.clip([127.7, 127.9] + [t-s for t in bounds for s in shifts], 127.7, 127.9))
+    lo, hi = center - .1, center + .1
+    times, weights = nodes(np.clip([lo, hi] + [t-s for t in bounds for s in shifts], lo, hi))
     mass = 0.
     for time, weight in zip(times, weights):
         alpha = .48 * np.sqrt(0.5*1.67492749804e-27/1.602176634e-19) * 25e6/time + .27
@@ -54,7 +55,15 @@ if __name__ == "__main__":
     folds = [(0., 0.)] + [(s, c) for width in [.01, .1, 1.] for s, c in [(width, 0.), (0., width), (width, width)]]
     path = Path(__file__).resolve().parents[1]/"crates/nereids-physics/tests/data/moderator_bins.csv"
     with path.open("w") as out:
-        print("fraction,beta,burst,channel,edge,mass", file=out)
+        def record(r, beta, burst, channel, center, start, k):
+            edge = start + .16*k
+            mass = response(r, beta, burst, channel, edge, center)
+            print(r, beta, burst, channel, center, start, k, format(mass, ".16e"), sep=",", file=out)
+
+        print("fraction,beta,burst,channel,source_center,first_edge,bin,mass", file=out)
         for r, beta in [(0., .1), (.13, .1), (.13, 5.), (.13, 7.), (.13, 9.5)]:
             for (burst, channel), edge in itertools.product(folds, [127.8, 133.8]):
-                print(r, beta, burst, channel, edge, format(response(r, beta, burst, channel, edge), ".16e"), sep=",", file=out)
+                record(r, beta, burst, channel, 127.8, edge, 0)
+        for center, burst, channel in [(128., 2., .35), (255.7, .1, .025), (500., 0., 0.)]:
+            for k in [0, 1, 2, 40]:
+                record(.13, .1, burst, channel, center, center, k)

@@ -228,10 +228,29 @@ fn limit_returns_last_state() {
     assert_eq!(last.active_bounds, [None]);
 }
 
-struct IsolatedPoint;
+struct IsolatedPoint {
+    crossing: f64,
+    binding: bool,
+}
 
 impl PoissonModel for IsolatedPoint {
+    fn pre_origin_binding(&self, _: &[f64]) -> Result<bool, PoissonError> {
+        Ok(self.binding)
+    }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        if p[0] > self.crossing {
+            return Err(PoissonError::Model(crate::CountsError::Resolution(
+                nereids_physics::resolution::ResolutionError::PreOrigin {
+                    low: 100.,
+                    high: 101.,
+                    energy: 50.,
+                    fraction: p[0],
+                    limit: self.crossing,
+                    cutoff: 101.,
+                    remedy: "Narrow the pulse",
+                },
+            )));
+        }
         Ok(vec![if p[0] == 1.0 { 2.0 } else { 10.0 }])
     }
     fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
@@ -241,10 +260,22 @@ impl PoissonModel for IsolatedPoint {
 
 #[test]
 fn no_admissible_descent() {
-    assert_eq!(
-        fit_poisson(&IsolatedPoint, &[Some(3)], &[1.0], &[(0.0, 2.0)]),
-        Err(PoissonError::NoDescent)
-    );
+    for (crossing, binding) in [(2., false), (1., false), (1.1, true), (1., true)] {
+        let result = fit_poisson(
+            &IsolatedPoint { crossing, binding },
+            &[Some(3)],
+            &[1.0],
+            &[(0.0, 2.0)],
+        );
+        if binding && crossing == 1. {
+            assert!(matches!(
+                result,
+                Err(PoissonError::Model(crate::CountsError::PreOriginLimit(_)))
+            ));
+        } else {
+            assert_eq!(result, Err(PoissonError::NoDescent));
+        }
+    }
 }
 
 struct Curve {

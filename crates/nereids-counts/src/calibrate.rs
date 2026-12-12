@@ -190,7 +190,7 @@ impl CalibrationModel<'_> {
                 (Ok(l), Ok(r)) => (l, r, width),
                 (Err(_), Ok(r)) if right[i] > p[i] => (predict(p)?, r, right[i] - p[i]),
                 (Ok(l), Err(_)) if left[i] < p[i] => (l, predict(p)?, p[i] - left[i]),
-                (Err(e), _) | (_, Err(e)) => return Err(e.into()),
+                (Err(e), _) | (_, Err(e)) => return Err(CountsError::PreOriginLimit(e)),
             };
             for (row, (a, b)) in rows.iter_mut().zip(l.into_iter().zip(r)) {
                 row[i] = (b - a) / width;

@@ -353,3 +353,7 @@ def _pre_origin_calibration():
             else:
                 with pytest.raises(error, match="pressing against.*127.800000.*pre_origin_limit"):
                     call()
+                fit["shape"] = (.48, .27, (.1, .08, .1), .13, 0., 0.)
+                with pytest.raises(error, match="pressing against.*127.800000.*pre_origin_limit"):
+                    call()
+                fit["shape"] = (.48, .27, (.1, .08, .2), .13, 0., 0.)

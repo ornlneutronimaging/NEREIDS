@@ -365,6 +365,56 @@ fn uphill_jump_rejects_small_predicted_gain() {
         panic!("{result:?}")
     };
     assert_eq!(last.parameters, [1.0]);
+    struct Barrier {
+        crossing: f64,
+        binding: bool,
+    }
+    impl Model for Barrier {
+        fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] > self.crossing {
+                return Err(ModelError::Resolution(
+                    nereids_physics::resolution::ResolutionError::PreOrigin {
+                        low: 100.,
+                        high: 101.,
+                        energy: 50.,
+                        fraction: p[0],
+                        limit: self.crossing,
+                        cutoff: 101.,
+                        remedy: "Narrow the pulse",
+                    },
+                ));
+            }
+            out[0] = if p[0] == 1. { 1. } else { 5. };
+            Ok(())
+        }
+        fn pre_origin_binding(&self, _: &[f64], _: f64) -> Result<bool, ModelError> {
+            Ok(self.binding)
+        }
+        fn jacobian(&self, _: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            out[0] = 1.;
+            Ok(())
+        }
+    }
+    for (crossing, binding) in [(1., false), (1.1, true), (1., true)] {
+        let result = least_squares(
+            &Barrier { crossing, binding },
+            &[Some(2.)],
+            &[1.],
+            &[1.],
+            &[OPEN],
+        );
+        if binding && crossing == 1. {
+            assert!(
+                matches!(result, Err(LmError::PreOriginLimit(_))),
+                "{result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, Err(LmError::IterationLimit(_))),
+                "{result:?}"
+            );
+        }
+    }
 }
 
 #[test]

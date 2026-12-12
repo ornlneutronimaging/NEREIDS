@@ -65,6 +65,7 @@ impl Resolution {
             super::DEFAULT_PRE_ORIGIN_LIMIT,
             false,
             &[],
+            self,
         )
     }
 
@@ -89,6 +90,7 @@ impl Resolution {
             pre_origin_limit,
             true,
             &[],
+            self,
         )
     }
 
@@ -104,7 +106,27 @@ impl Resolution {
         limit: f64,
         probes: &[Resolution],
     ) -> Result<DetectorQuadrature, ResolutionError> {
-        self.quadrature(edges, knots, features, level, order, limit, true, probes)
+        self.quadrature(
+            edges, knots, features, level, order, limit, true, probes, self,
+        )
+    }
+
+    /// Evaluate a response on the shared difference-stencil layout.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stencil_response(
+        &self,
+        edges: &[f64],
+        knots: &[f64],
+        features: &[(f64, f64)],
+        level: usize,
+        order: usize,
+        limit: f64,
+        probes: &[Resolution],
+        response: &Resolution,
+    ) -> Result<DetectorQuadrature, ResolutionError> {
+        self.quadrature(
+            edges, knots, features, level, order, limit, true, probes, response,
+        )
     }
 
     pub fn stencil_window(
@@ -138,12 +160,20 @@ impl Resolution {
         pre_origin_limit: f64,
         compact: bool,
         probes: &[Resolution],
+        response: &Resolution,
     ) -> Result<DetectorQuadrature, ResolutionError> {
         if edges.len() < 2 || source_knots_us.iter().any(|t| !t.is_finite()) {
             return Err(ResolutionError::InvalidTime);
         }
         let last = edges[edges.len() - 1];
         let window = self.stencil_window(edges, pre_origin_limit, probes)?;
+        let fraction = if std::ptr::eq(self, response) {
+            window.max_pre_origin_fraction
+        } else {
+            response
+                .detector_window(edges, pre_origin_limit)?
+                .max_pre_origin_fraction
+        };
         let (low, high) = window.bounds;
         if low <= 0. || !high.is_finite() {
             return Err(ResolutionError::GridRange);
@@ -155,11 +185,11 @@ impl Resolution {
             let boundaries = refine_times(&times, scale, features, level, order)?;
             let grid = FlightTimeGrid::on_boundaries(boundaries, order)?;
             return Ok(DetectorQuadrature::on_grid(
-                self,
+                response,
                 edges,
                 grid,
                 None,
-                window.max_pre_origin_fraction,
+                fraction,
                 pre_origin_limit,
                 compact,
             ));
@@ -234,11 +264,11 @@ impl Resolution {
         let detector_cells = refine_times(&split_times(fixed, &knots), scale, &[], level, order)?;
         let integration = FlightTimeGrid::on_boundaries(detector_cells, order.max(4))?;
         Ok(DetectorQuadrature::on_grid(
-            self,
+            response,
             edges,
             integration,
             Some(grid),
-            window.max_pre_origin_fraction,
+            fraction,
             pre_origin_limit,
             compact,
         ))

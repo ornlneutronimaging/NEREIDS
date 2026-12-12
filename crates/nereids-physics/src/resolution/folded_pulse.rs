@@ -34,6 +34,29 @@ fn integral(f: impl Fn(f64) -> f64, boundaries: &mut [f64]) -> f64 {
         .sum()
 }
 
+pub(super) fn tilted_moments(rate: f64, sigma: f64, channel: f64) -> [f64; 3] {
+    let variance = (rate * sigma).powi(2);
+    let gaussian = (0.5 * variance).exp();
+    let c = rate * channel;
+    if c == 0. && variance == 0. {
+        return [1., 0., 0.];
+    }
+    // The triangular moment-generating function has even coefficients 2/(k+2)!.
+    let (mut m0, mut m1, mut m2) = (1., 0., 0.);
+    let mut term = 1.;
+    for k in (2..=96).step_by(2).map(f64::from) {
+        term *= c * c / ((k + 1.) * (k + 2.));
+        m0 += term;
+        m1 += k * term;
+        m2 += k * (k - 1.) * term;
+    }
+    [
+        gaussian * m0,
+        gaussian * (m1 + variance * m0),
+        gaussian * (m2 + 2. * variance * m1 + (variance + variance * variance) * m0),
+    ]
+}
+
 impl FoldedPulse {
     pub(super) fn support(&self) -> (f64, f64) {
         let margin = 10. * self.sigma + self.channel;

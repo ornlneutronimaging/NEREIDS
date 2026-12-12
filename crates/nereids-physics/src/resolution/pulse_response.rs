@@ -5,7 +5,6 @@ const ORDER: usize = 8;
 
 struct Event {
     group: usize,
-    first_bin: Option<usize>,
     weight: f64,
     prompt: [[f64; 3]; ORDER],
     storage: f64,
@@ -16,6 +15,8 @@ pub(super) struct PulseResponse {
     attenuation: HashMap<u64, Vec<f64>>,
     beta: f64,
     events: Vec<Event>,
+    onset: Vec<(usize, usize, f64)>,
+    first_bins: Vec<Option<usize>>,
     ends: Vec<usize>,
     edges: Vec<f64>,
 }
@@ -26,9 +27,6 @@ impl PulseResponse {
         edges: &[f64],
         grid: &FlightTimeGrid,
     ) -> Option<Self> {
-        if !pulse.analytic() {
-            return None;
-        }
         let scale = EnergyScale::nominal(pulse.flight_path_m());
         let params = pulse.params();
         let energies: Vec<_> = grid
@@ -49,6 +47,13 @@ impl PulseResponse {
         if storage && beta >= 0.75 * low && beta <= 1.25 * high {
             return None;
         }
+        let sigma = params.burst_sigma_us.unwrap_or(0.);
+        let channel = params.channel_fwhm_us.unwrap_or(0.);
+        let margin = 10. * sigma + channel;
+        let fastest = high.max(if storage { beta } else { 0. });
+        if fastest * sigma > 2. || fastest * channel > 16. {
+            return None;
+        }
         let nodes: [f64; ORDER] =
             std::array::from_fn(|j| (PI * (j as f64 + 0.5) / ORDER as f64).cos());
         let denominators: [f64; ORDER] = std::array::from_fn(|j| {
@@ -65,11 +70,52 @@ impl PulseResponse {
             bands.push((a, half));
             basis_rates.extend(nodes.map(|x| half.mul_add(1. + x, a)));
         }
+        let moments: Vec<_> = basis_rates
+            .iter()
+            .map(|&a| super::folded_pulse::tilted_moments(a, sigma, channel))
+            .collect();
+        let slow_moment = if storage {
+            super::folded_pulse::tilted_moments(beta, sigma, channel)[0]
+        } else {
+            0.
+        };
+        let mut onset = Vec::new();
+        let mut first_bins = Vec::with_capacity(rates.len());
+        for (node, &time) in grid.nodes().iter().enumerate() {
+            let first = edges.partition_point(|&t| t <= time - margin);
+            let folded = super::folded_pulse::FoldedPulse {
+                pulse: super::ikeda_carpenter::Pulse {
+                    alpha: rates[node],
+                    beta,
+                    r: params.r.eval(energies[node]),
+                },
+                sigma,
+                channel,
+            };
+            first_bins.push(
+                (first < edges.len() && time + folded.support().1 >= edges[0])
+                    .then(|| first.saturating_sub(1)),
+            );
+            // Before the recurrence starts, each edge needs its exact folded CDF.
+            if margin > 0. {
+                for (j, &edge) in edges[first..]
+                    .iter()
+                    .enumerate()
+                    .take_while(|(_, e)| **e < time + margin)
+                {
+                    onset.push((
+                        first + j,
+                        node,
+                        grid.weights()[node] * (1. - folded.survival(edge - time)),
+                    ));
+                }
+            }
+        }
         let mut events = Vec::with_capacity(rates.len());
         let mut ends = Vec::with_capacity(edges.len());
-        for (i_edge, &edge) in edges.iter().enumerate() {
+        for &edge in edges {
             while let Some(&time) = grid.nodes().get(events.len()) {
-                if time > edge {
+                if time + margin > edge {
                     break;
                 }
                 let i = events.len();
@@ -79,21 +125,10 @@ impl PulseResponse {
                 let x = ((rate - a) / half - 1.).clamp(-1., 1.);
                 let delay = edge - time;
                 let r = params.r.eval(energies[i]);
-                let first_bin = if time == edge {
-                    i_edge
-                } else {
-                    i_edge.saturating_sub(1)
-                };
-                let horizon = super::ikeda_carpenter::Pulse {
-                    alpha: rate,
-                    beta,
-                    r,
-                }
-                .horizon();
-                if first_bin >= edges.len() - 1 || (i_edge == 0 && delay > horizon) {
+
+                if first_bins[i].is_none() {
                     events.push(Event {
                         group,
-                        first_bin: None,
                         weight: 0.,
                         prompt: [[0.; 3]; ORDER],
                         storage: 0.,
@@ -123,21 +158,23 @@ impl PulseResponse {
                         return [0.; 3];
                     }
                     let attenuation = w * (-d).exp();
+                    let [m0, m1, m2] = moments[group * ORDER + j];
                     [
-                        attenuation * (c0 + d * (c1 + 0.5 * d * c2)),
-                        attenuation * (c1 + d * c2),
-                        attenuation * c2,
+                        attenuation
+                            * (m0 * (c0 + d * (c1 + 0.5 * d * c2)) - m1 * (c1 + d * c2)
+                                + 0.5 * m2 * c2),
+                        attenuation * (m0 * (c1 + d * c2) - m1 * c2),
+                        attenuation * m0 * c2,
                     ]
                 });
                 events.push(Event {
                     group,
-                    first_bin: Some(first_bin),
                     weight,
                     prompt,
                     storage: if r == 0. {
                         0.
                     } else {
-                        storage_weight * (-beta * delay).exp()
+                        storage_weight * slow_moment * (-beta * delay).exp()
                     },
                 });
             }
@@ -161,16 +198,22 @@ impl PulseResponse {
             attenuation,
             beta: if storage { beta } else { 0. },
             events,
+            first_bins,
+            onset,
             ends,
             edges: edges.to_vec(),
         })
     }
 
     pub(super) fn first_bin(&self, node: usize) -> Option<usize> {
-        self.events.get(node)?.first_bin
+        *self.first_bins.get(node)?
     }
 
     pub(super) fn apply(&self, values: &[f64]) -> Vec<f64> {
+        let mut cdf = vec![0.; self.edges.len()];
+        for &(edge, node, mass) in &self.onset {
+            cdf[edge] += mass * values[node];
+        }
         let mut states = vec![[0.; 3]; self.rates.len()];
         let nonnegative = values.iter().all(|&v| v >= 0.);
         let mut last = vec![f64::NEG_INFINITY; self.rates.len() / ORDER];
@@ -213,7 +256,7 @@ impl PulseResponse {
             }
             let mut incident = 0.;
             for (event, &v) in self.events[start..end].iter().zip(&values[start..end]) {
-                if v == 0. || event.first_bin.is_none() {
+                if v == 0. || event.weight == 0. {
                     continue;
                 }
                 last[event.group] = self.edges[i];
@@ -229,7 +272,7 @@ impl PulseResponse {
             }
             let survival = slow + states.iter().map(|s| s[0]).sum::<f64>();
             if i > 0 {
-                let bin = incident + (previous - survival);
+                let bin = incident + (previous - survival) + (cdf[i] - cdf[i - 1]);
                 bins.push(if nonnegative { bin.max(0.) } else { bin });
             }
             previous = survival;

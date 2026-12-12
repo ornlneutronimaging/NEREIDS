@@ -315,18 +315,26 @@ fn moderator_window_calibration() {
         n_energies: 32,
         n_tau: 129,
     };
-    let truth = [0.48, 0.27, 0.1, 0.13, 0., 0.];
-    let resolver = Moderator::new(grid.clone(), truth);
-    let resolution = resolver.resolution(&truth, 25.).unwrap();
     let mut failures = vec![];
     let mut overruns = vec![];
     let all: Vec<_> = (0..=2773).map(|i| 127.8 + 0.16 * f64::from(i)).collect();
-    for size in [1974, 2773] {
+    for (size, channel) in [(1974, 0.), (2773, 0.), (2773, 0.1)] {
+        let truth = [0.48, 0.27, 0.1, 0.13, 0., channel];
+        let resolver = Moderator::new(grid.clone(), truth);
+        let resolution = resolver.resolution(&truth, 25.).unwrap();
+
         let edges = &all[2773 - size..];
         let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
-        let q = resolution
-            .detector_quadrature_with_limit(edges, &knots, &features, 0, 4, 1e-6)
-            .unwrap();
+        let q = timed(
+            &mut overruns,
+            &format!("{size} detector build, channel {channel} us"),
+            1.,
+            || {
+                resolution
+                    .detector_quadrature_with_limit(edges, &knots, &features, 0, 4, 1e-6)
+                    .unwrap()
+            },
+        );
         let open = q
             .integrate(&vec![1e6 / 0.16; q.grid.nodes().len()])
             .unwrap();
@@ -349,7 +357,7 @@ fn moderator_window_calibration() {
         };
         let y = predict_sampled_transmission(&times, Some(edges), None, &config).unwrap();
         let err = vec![0.003; size];
-        if size == 2773 {
+        if size == 2773 && channel == 0. {
             for fraction in [0., 7e-11, truth[3]] {
                 let mut costs = [0.; 2];
                 for (i, cost) in costs.iter_mut().enumerate() {
@@ -423,14 +431,22 @@ fn moderator_window_calibration() {
         };
         config.layout.time_zero_us = free(0.015, -0.3, 0.3);
         config.layout.path_m = free(25.0005, 24.97, 25.03);
-        for (stage, limit) in [(0, 10.), (1, 30.), (2, 90.)] {
+        let stages = if channel > 0. {
+            &[(3, 30.), (4, 90.)][..]
+        } else {
+            &[(0, 10.), (1, 30.), (2, 90.)][..]
+        };
+        for &(stage, limit) in stages {
             let mut shape: [Parameter; 6] = truth.map(Fixed);
-            if stage >= 1 {
+            if (1..=2).contains(&stage) {
                 shape[0] = free(0.47, 0.2, 0.8);
                 shape[1] = free(0.28, 0.01, 0.6);
             }
             if stage == 2 {
                 shape[3] = free(0., 0., 0.3);
+            }
+            if stage == 4 {
+                shape[5] = free(0.12, 0., 0.25);
             }
             let trans = Moderator::new(grid.clone(), shape);
             let counts = Moderator::new(grid.clone(), shape.map(count_parameter));
@@ -470,7 +486,7 @@ fn moderator_window_calibration() {
                             "{name}: {} iterations, {builds} pulse builds, pre-origin {:.8e}",
                             stats.iterations, stats.max_pre_origin_fraction
                         );
-                        if stage == 0 && builds != 1 {
+                        if (stage == 0 || stage == 3) && builds != 1 {
                             failures
                                 .push(format!("{name}: expected one pulse build, got {builds}"));
                         }
@@ -481,7 +497,8 @@ fn moderator_window_calibration() {
                         let fraction = ic.params().r.eval(50.);
                         let geometry = cal.energy_scale;
                         eprintln!("{name}: geometry {geometry:?}, shape {:?}", ic.params());
-                        if (fraction - truth[3]).abs() >= 0.005
+                        if (ic.params().channel_fwhm_us.unwrap_or(0.) - channel).abs() >= 0.005
+                            || (fraction - truth[3]).abs() >= 0.005
                             || (geometry.flight_path_m - 25.).abs() >= 0.01
                         {
                             failures

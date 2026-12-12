@@ -397,15 +397,45 @@ fn folded_moderator_quadrature_between_references() {
     {
         let v: Vec<f64> = row.split(',').map(|x| x.parse().unwrap()).collect();
         let res = Resolution::IkedaCarpenter(Arc::new(make(v[0], v[1], v[2], v[3])));
+        let source = v[4];
+        let k = v[6] as usize;
+        let edges: Vec<_> = (0..=k + 1)
+            .filter(|&j| j < 4 || j >= k)
+            .map(|j| v[5] + 0.16 * j as f64)
+            .collect();
         let grid = FlightTimeGrid::on_boundaries(
-            (0..=8).map(|i| 127.7 + 0.025 * f64::from(i)).collect(),
+            (0..=8)
+                .map(|i| source - 0.1 + 0.025 * f64::from(i))
+                .collect(),
             8,
         )
         .unwrap();
-        let q = DetectorQuadrature::on_grid(&res, &[v[4], v[4] + 0.16], grid, None, 0., 1e-6, true);
-        let mass = q.integrate(&vec![1.; q.grid.nodes().len()]).unwrap()[0];
-        largest = largest.max((mass - v[5]).abs() / v[5]);
-        assert!((mass - v[5]).abs() < 1e-8 * v[5], "{row}: {mass}");
+        let q = DetectorQuadrature::on_grid(&res, &edges, grid, None, 0., 1e-6, true);
+        let mass = *q
+            .integrate(&vec![1.; q.grid.nodes().len()])
+            .unwrap()
+            .last()
+            .unwrap();
+        largest = largest.max((mass - v[7]).abs() / v[7]);
+        assert!((mass - v[7]).abs() < 1e-8 * v[7], "{row}: {mass}");
+    }
+    for (burst, channel) in [(0., 0.1), (0., 1.), (0.15, 0.025), (0.01, 0.)] {
+        let res = Resolution::IkedaCarpenter(Arc::new(make(0.13, 0.1, burst, channel)));
+        let edges = [127.8, 127.96, 128.12, 128.28, 133.8, 133.96, 180., 180.16];
+        let project = |compact| {
+            let grid =
+                FlightTimeGrid::on_boundaries(vec![100., 127.7, 127.9, 128.4, 170.], 8).unwrap();
+            let input: Vec<_> = grid.nodes().iter().map(|t| 1. + 0.8 * t.cos()).collect();
+            let q = DetectorQuadrature::on_grid(&res, &edges, grid, None, 0., 1e-6, compact);
+            assert_eq!(q.response.is_empty(), compact);
+            q.integrate(&input).unwrap()
+        };
+        for (fast, exact) in project(true).into_iter().zip(project(false)) {
+            assert!(
+                (fast - exact).abs() < 1e-8 * exact,
+                "{burst} {channel}: {fast} {exact}"
+            );
+        }
     }
     eprintln!("largest relative error in independent bin integral {largest:e}");
     let edges: Vec<_> = (0..=91).map(|i| 127.8 + f64::from(i) * 0.16).collect();

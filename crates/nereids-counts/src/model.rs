@@ -345,7 +345,7 @@ impl<'a> Prepared<'a> {
         let mut run_starts = Vec::new();
         let mut first_bins = Vec::new();
         for (start, end) in runs {
-            let quadrature = layout.stencil_quadrature(
+            let quadrature = layout.stencil_response(
                 &edges[start..=end],
                 &source_knots,
                 &features,
@@ -353,12 +353,8 @@ impl<'a> Prepared<'a> {
                 config.nodes_per_bin,
                 config.pre_origin_limit,
                 probes,
+                &calibration.resolution,
             )?;
-            let quadrature = if probes.is_empty() {
-                quadrature
-            } else {
-                quadrature.translated_response(&calibration.resolution, &edges[start..=end], 0.)?
-            };
             let boundaries = quadrature.grid.cell_boundaries();
             // The nuisance beam's knot interval belongs to the trial prediction.
             let (lo, hi) = if probes.is_empty() {
