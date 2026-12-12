@@ -1,6 +1,7 @@
 use super::*;
 use ndarray::{Array2, Array3};
-use nereids_io::project::{load_project, save_project, save_project_with_data};
+use nereids_analysis::load_project;
+use nereids_io::project::{save_project, save_project_with_data};
 
 fn refit_active_mask(state: &AppState) -> Option<Array2<bool>> {
     assert!(state.rois.is_empty());
@@ -94,7 +95,7 @@ fn test_save_restore_refit_active_mask_without_raw_stacks() {
 
     assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
 
-    assert!(!restored.status_message.contains("WARNING"));
+    assert!(!restored.notices.latest.detail.contains("WARNING"));
     assert!(
         !restored
             .provenance_log
@@ -142,7 +143,7 @@ fn test_save_restore_refit_active_mask_with_raw_stacks() {
     assert!(restored.sample_data.is_some());
     assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
 
-    assert!(!restored.status_message.contains("WARNING"));
+    assert!(!restored.notices.latest.detail.contains("WARNING"));
     assert!(
         !restored
             .provenance_log
@@ -170,8 +171,8 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
             .is_none()
     );
     state.normalized = Some(Arc::new(NormalizedData {
-        transmission: sample.clone(),
-        uncertainty: Array3::ones(sample.dim()),
+        transmission: sample.clone().into(),
+        uncertainty: Array3::ones(sample.dim()).into(),
     }));
     state.uncertainty_is_estimated = true;
     let at_save_mask = refit_active_mask(&state).unwrap();
@@ -189,7 +190,13 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
     state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
 
     assert!(restored.normalized.is_none());
-    assert!(restored.status_message.contains("open beam is required"));
+    assert!(
+        restored
+            .notices
+            .latest
+            .detail
+            .contains("open beam is required")
+    );
     assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
     assert_eq!(
         restored.detected_dead_pixels.as_ref().unwrap(),
@@ -197,11 +204,11 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
     );
 
     assert!(
-        restored.status_message.contains("WARNING"),
+        restored.notices.latest.detail.contains("WARNING"),
         "status must surface the drift: {}",
-        restored.status_message
+        restored.notices.latest.detail
     );
-    assert!(restored.status_message.contains("2 pixel(s)"));
+    assert!(restored.notices.latest.detail.contains("2 pixel(s)"));
     assert!(
         restored
             .provenance_log
@@ -252,11 +259,11 @@ fn test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement
     );
 
     assert!(
-        restored.status_message.contains("WARNING")
-            && restored.status_message.contains("4 × 4")
-            && restored.status_message.contains("2 × 2"),
+        restored.notices.latest.detail.contains("WARNING")
+            && restored.notices.latest.detail.contains("4 × 4")
+            && restored.notices.latest.detail.contains("2 × 2"),
         "status must surface the drop: {}",
-        restored.status_message
+        restored.notices.latest.detail
     );
 }
 
@@ -294,10 +301,10 @@ fn test_restore_drops_wrong_geometry_detected_component_with_notice() {
     }
 
     assert!(
-        restored.status_message.contains("WARNING")
-            && restored.status_message.contains("detected mask"),
+        restored.notices.latest.detail.contains("WARNING")
+            && restored.notices.latest.detail.contains("detected mask"),
         "status must surface the drop: {}",
-        restored.status_message
+        restored.notices.latest.detail
     );
     assert!(
         restored
@@ -327,10 +334,10 @@ fn test_restore_drops_both_wrong_geometry_mask_components() {
     assert!(restored.dead_pixels.is_none());
 
     assert!(
-        restored.status_message.contains("declared mask")
-            && restored.status_message.contains("detected mask"),
+        restored.notices.latest.detail.contains("declared mask")
+            && restored.notices.latest.detail.contains("detected mask"),
         "status must surface both drops: {}",
-        restored.status_message
+        restored.notices.latest.detail
     );
     assert_eq!(
         restored
@@ -364,9 +371,9 @@ fn independent_panel_settings_and_session_calibration() {
     state.set_fit_input(FitInput::RawCounts);
     state.temperature_k = 357.;
     state.normalization_reference_ev = Some(12.);
-    state.spectrum_unit = SpectrumUnit::TofMicroseconds;
-    state.spectrum_kind = SpectrumValueKind::BinEdges;
-    state.spectrum_values = Some(Arc::new(vec![10., 14., 21.]));
+    state.axis.unit = SpectrumUnit::TofMicroseconds;
+    state.axis.kind = SpectrumValueKind::BinEdges;
+    state.axis.values = vec![10., 14., 21.];
     let mut cal = Calibration::new(
         EnergyScale {
             t0_us: 2.,
@@ -381,8 +388,12 @@ fn independent_panel_settings_and_session_calibration() {
     state.calibration = Some(cal);
     save_project(&path, &snapshot_from_state(&state)).unwrap();
     let external = dir.path().join("external.h5");
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    let fixture = crate::walkthrough::copy_fixture(dir.path(), "single-pixel.h5");
     let mut snapshot = load_project(&fixture).unwrap();
+    snapshot.resolution_kind = "gaussian".into();
+    snapshot.resolution_enabled = true;
+    snapshot.delta_t_us = Some(0.);
+    snapshot.delta_l_m = Some(0.);
     snapshot.flight_path_m = 0.;
     snapshot.delay_us = 0.;
     snapshot.transmission.time_zero_us = Some(FitParameter::Fixed(4.));
@@ -399,6 +410,11 @@ fn independent_panel_settings_and_session_calibration() {
     ] {
         snapshot.transmission.flight_path_m = Some(path_setting);
         snapshot.fit_input = "raw_counts".into();
+        snapshot.single_fit_densities = Some(vec![0.001]);
+        snapshot.single_fit_labels = Some(vec!["Reference".into()]);
+        snapshot.single_fit_chi_squared = Some(1.);
+        snapshot.single_fit_converged = Some(true);
+        snapshot.uncertainty_is_estimated = Some(true);
         nereids_io::project::save_project_with_data(
             &external,
             &snapshot,
@@ -411,25 +427,40 @@ fn independent_panel_settings_and_session_calibration() {
         .unwrap();
         let mut loaded = AppState::default();
         state_from_snapshot(load_project(&external).unwrap(), &mut loaded, &external).unwrap();
+        let summary = &loaded.last_fit_feedback.as_ref().unwrap().summary;
+        assert!(
+            summary.contains("χ²") && summary.contains("Good") && !summary.contains("Unweighted"),
+            "{summary}"
+        );
         assert_eq!(
-            (loaded.beamline.delay_us, loaded.beamline.flight_path_m),
+            (
+                loaded.geometry.time_zero_us.unwrap_or(f64::NAN),
+                loaded.geometry.flight_path_m.unwrap_or_default()
+            ),
             (4., 20.)
         );
         assert_eq!(loaded.fit_energy_scale, fit);
+        assert_eq!(loaded.resolution_mode, ResolutionMode::default());
+        let cache = crate::state::SessionCache::from_state(&loaded).unwrap();
+        let mut legacy = serde_json::to_value(&cache).unwrap();
+        legacy.as_object_mut().unwrap().remove("widths_unset");
+        let mut resumed = AppState::default();
+        serde_json::from_value::<crate::state::SessionCache>(legacy)
+            .unwrap()
+            .apply_to(&mut resumed);
+        assert_eq!(resumed.resolution_mode, ResolutionMode::default());
         assert_eq!(
             loaded
-                .status_message
+                .notices
+                .latest
+                .detail
                 .contains("Replaced custom flight path fit bounds with 19 to 21 m"),
             fit
         );
         let energy = |t: f64| 0.5 * 1.67492749804e-27 * (20e6 / (t - 4.)).powi(2) / 1.602176634e-19;
-        assert!(
-            (loaded.energies.as_ref().unwrap()[0] / (energy(400.) * energy(410.)).sqrt() - 1.)
-                .abs()
-                < 1e-8
-        );
-        loaded.beamline.delay_us = 7.;
-        loaded.beamline.flight_path_m = 40.;
+        assert!((loaded.energies.as_ref().unwrap()[0] / energy(405.) - 1.).abs() < 1e-8);
+        loaded.geometry.time_zero_us = Some(7.);
+        loaded.geometry.flight_path_m = Some(40.);
         let panel = snapshot_from_state(&loaded).transmission;
         assert_eq!(panel.time_zero_us, Some(FitParameter::Fixed(7.)));
         assert_eq!(
@@ -449,10 +480,7 @@ fn independent_panel_settings_and_session_calibration() {
     state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
     assert_eq!(restored.temperature_k, 357.);
     assert_eq!(restored.normalization_reference_ev, Some(12.));
-    assert_eq!(
-        restored.spectrum_values.as_deref().unwrap(),
-        &[10., 14., 21.]
-    );
+    assert_eq!(restored.spectrum_values().unwrap(), &[10., 14., 21.]);
     restored.set_fit_input(FitInput::NormalizedTransmission);
     assert_eq!(restored.temperature_k, 318.);
     let panel = crate::panel_settings::transmission(&restored);

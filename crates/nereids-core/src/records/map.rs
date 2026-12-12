@@ -1,0 +1,144 @@
+use super::*;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EstimateMap {
+    pub value: Array2<f64>,
+    pub standard_error: Array2<f64>,
+    pub bound: Array2<u8>,
+    pub determined: Array2<u8>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MapReport {
+    pub complete: bool,
+    pub provenance: Arc<Provenance>,
+    pub names: Vec<String>,
+    #[serde(default)]
+    pub parameter_names: Vec<String>,
+    pub estimates: BTreeMap<String, EstimateMap>,
+    pub status: Array2<u8>,
+    pub statistic: Array2<f64>,
+    pub degrees_of_freedom: Array2<usize>,
+    pub iterations: Array2<usize>,
+    pub refinement_level: Array2<u8>,
+    pub termination: Array2<u8>,
+    pub max_shift: Array2<f64>,
+    #[serde(default)]
+    pub max_pre_origin_fraction: Option<Array2<f64>>,
+    pub reference_ev: Array2<f64>,
+    pub dropped_bins: Array2<usize>,
+    #[serde(default)]
+    pub failure_messages: BTreeMap<usize, String>,
+    pub status_counts: BTreeMap<String, usize>,
+    pub shared_beam: Option<Vec<f64>>,
+    #[serde(default)]
+    pub beam_knots_us: Vec<f64>,
+    #[serde(default)]
+    pub solver_failures: BTreeMap<usize, SolverFailure>,
+    pub domain_excluded: Vec<bool>,
+    pub unweighted: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SolverFailure {
+    Input(String),
+    Model(ModelContext, String),
+    Stopped(FitStop),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelContext {
+    pub bin: Option<usize>,
+    pub time_us: Option<f64>,
+    pub energy_ev: Option<f64>,
+    pub parameter: Option<String>,
+    pub arm: Option<String>,
+    pub quantity: Option<String>,
+    pub value: Option<f64>,
+    pub included: Option<usize>,
+    pub free: Option<usize>,
+    pub level: Option<usize>,
+    pub max_grid_shift: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FitStop {
+    pub parameters: Vec<f64>,
+    pub parameter_names: Vec<String>,
+    pub active_bounds: Vec<Bound>,
+    pub moving: Vec<String>,
+    pub insensitive: Vec<String>,
+    pub cancelled: bool,
+    pub no_progress: bool,
+    pub refinement_level: usize,
+    pub statistic: Option<Statistic>,
+    pub iterations: usize,
+}
+
+pub mod pixel_status {
+    pub const MASKED: u8 = 0;
+    pub const FITTED: u8 = 1;
+    pub const INPUT: u8 = 2;
+    pub const GEOMETRY: u8 = 3;
+    pub const MODEL: u8 = 4;
+    pub const IO: u8 = 5;
+    pub const CONVERGENCE: u8 = 6;
+    pub const CANCELLED: u8 = 7;
+    pub const UNVISITED: u8 = 8;
+}
+
+impl MapReport {
+    pub fn pixel(&self, row: usize, column: usize) -> Option<Result<Vec<Estimate>, PixelFailure>> {
+        let p = (row, column);
+        let status = *self.status.get(p)?;
+        let failure = match status {
+            pixel_status::MASKED | pixel_status::UNVISITED => return None,
+            pixel_status::FITTED => None,
+            pixel_status::INPUT => Some(PixelFailure::Input),
+            pixel_status::GEOMETRY => Some(PixelFailure::Geometry),
+            pixel_status::MODEL => Some(PixelFailure::Model),
+            pixel_status::IO => Some(PixelFailure::Io),
+            pixel_status::CONVERGENCE => Some(PixelFailure::Convergence),
+            _ => Some(PixelFailure::Cancelled),
+        };
+        if let Some(error) = failure {
+            return Some(Err(error));
+        }
+        Some(Ok(self
+            .names
+            .iter()
+            .map(|n| {
+                let m = &self.estimates[n];
+                Estimate {
+                    name: n.clone(),
+                    value: m.value[p],
+                    standard_error: m.standard_error[p]
+                        .is_finite()
+                        .then_some(m.standard_error[p]),
+                    bound: match m.bound[p] {
+                        0 => Bound::Free,
+                        1 => Bound::Lower,
+                        2 => Bound::Upper,
+                        _ => Bound::Fixed,
+                    },
+                }
+            })
+            .collect()))
+    }
+
+    pub fn reduced_statistics(&self) -> Array2<f64> {
+        Array2::from_shape_fn(self.status.dim(), |p| {
+            self.pixel_statistic(p)
+                .reduced(self.degrees_of_freedom[p])
+                .unwrap_or(f64::NAN)
+        })
+    }
+
+    pub fn pixel_statistic(&self, p: (usize, usize)) -> Statistic {
+        match self.provenance.settings.path {
+            FitPath::Counts => Statistic::Deviance(self.statistic[p]),
+            FitPath::Transmission => Statistic::ChiSquare(self.statistic[p]),
+        }
+    }
+}

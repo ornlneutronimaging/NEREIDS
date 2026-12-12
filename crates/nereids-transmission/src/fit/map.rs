@@ -66,6 +66,29 @@ pub fn map_transmission_with_control(
     region: Option<&RegionNuisance<'_>>,
     control: &FitControl,
 ) -> Result<TransmissionMap, TransmissionError> {
+    let mut pixels = Vec::new();
+    let (region_fit, held_nuisance) =
+        visit_transmission_map(cube, config, progress, region, control, |_, fit| {
+            pixels.push(fit)
+        })?;
+    Ok(TransmissionMap {
+        rows: cube.rows,
+        columns: cube.columns,
+        complete: pixels.len() == cube.rows * cube.columns,
+        pixels,
+        region_fit,
+        held_nuisance,
+    })
+}
+
+pub fn visit_transmission_map(
+    cube: &TransmissionCube<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<&RegionNuisance<'_>>,
+    control: &FitControl,
+    sink: impl FnMut(usize, Result<TransmissionFit, TransmissionError>),
+) -> Result<RegionalFit, TransmissionError> {
     let count = cube
         .rows
         .checked_mul(cube.columns)
@@ -83,16 +106,71 @@ pub fn map_transmission_with_control(
         return Err(TransmissionError::InvalidInput);
     }
     crate::model::validate_axis(cube.times_us, cube.bin_edges_us)?;
-    let pixel = |i| {
-        let range = i * n..(i + 1) * n;
-        TransmissionData {
-            times_us: cube.times_us,
-            bin_edges_us: cube.bin_edges_us,
-            incident_flux: cube.incident_flux,
-            transmission: &cube.transmission[range.clone()],
-            sigma: &cube.sigma[range.clone()],
-            excluded: cube.excluded.map(|m| &m[range]),
+    let mut global = vec![true; n];
+    for spectrum in cube.sigma.chunks(n) {
+        for (excluded, &sigma) in global.iter_mut().zip(spectrum) {
+            *excluded &= sigma == f64::INFINITY;
         }
+    }
+    let mut sink = sink;
+    visit_transmission_pixels(
+        PixelAxis {
+            times: cube.times_us,
+            edges: cube.bin_edges_us,
+            flux: cube.incident_flux,
+            count,
+            global: &global,
+        },
+        config,
+        progress,
+        region,
+        control,
+        |i| {
+            let range = i * n..(i + 1) * n;
+            Ok((
+                &cube.transmission[range.clone()],
+                &cube.sigma[range.clone()],
+                cube.excluded.map(|m| &m[range]),
+            ))
+        },
+        |i, _, fit| sink(i, fit),
+    )
+}
+
+type RegionalFit = (Option<TransmissionFit>, Vec<(Role, ActiveBound, bool)>);
+
+pub struct PixelAxis<'a> {
+    pub times: &'a [f64],
+    pub edges: Option<&'a [f64]>,
+    pub flux: Option<&'a [(f64, f64)]>,
+    pub count: usize,
+    pub global: &'a [bool],
+}
+
+pub fn visit_transmission_pixels<V: AsRef<[f64]>, M: AsRef<[bool]>>(
+    axis: PixelAxis<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<&RegionNuisance<'_>>,
+    control: &FitControl,
+    read: impl Fn(usize) -> Result<(V, V, Option<M>), TransmissionError>,
+    mut sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
+) -> Result<RegionalFit, TransmissionError> {
+    let n = axis.times.len();
+    let count = axis.count;
+    if n == 0 || count == 0 || axis.global.len() != n {
+        return Err(TransmissionError::InvalidInput);
+    }
+    crate::model::validate_axis(axis.times, axis.edges)?;
+    let pixel = |i| {
+        let (values, sigma, mask) = read(i)?;
+        if values.as_ref().len() != n
+            || sigma.as_ref().len() != n
+            || mask.as_ref().is_some_and(|m| m.as_ref().len() != n)
+        {
+            return Err(TransmissionError::InvalidInput);
+        }
+        Ok((values, sigma, mask))
     };
     let mut layout = config.layout.clone();
     let mut region_fit = None;
@@ -109,10 +187,10 @@ pub fn map_transmission_with_control(
             if !selected {
                 continue;
             }
-            let data = pixel(index);
+            let (values, errors, mask) = pixel(index)?;
             for i in 0..n {
-                let s = data.sigma[i];
-                if data.excluded.is_some_and(|m| m[i]) {
+                let s = errors.as_ref()[i];
+                if mask.as_ref().is_some_and(|m| m.as_ref()[i]) {
                     continue;
                 }
                 excluded[i] = false;
@@ -122,7 +200,7 @@ pub fn map_transmission_with_control(
                 if !s.is_finite() || s <= 0. {
                     return Err(TransmissionError::InvalidSigma { point: i });
                 }
-                let x = data.transmission[i];
+                let x = values.as_ref()[i];
                 if !x.is_finite() {
                     return Err(TransmissionError::InvalidInput);
                 }
@@ -143,20 +221,15 @@ pub fn map_transmission_with_control(
                 transmission: &mean,
                 sigma: &sigma,
                 excluded: Some(&excluded),
-                ..pixel(0)
+                times_us: axis.times,
+                bin_edges_us: axis.edges,
+                incident_flux: axis.flux,
             },
             config,
             control,
         ) {
             Err(TransmissionError::IterationLimit(s)) if s.cancelled => {
-                return Ok(TransmissionMap {
-                    rows: cube.rows,
-                    columns: cube.columns,
-                    pixels: vec![],
-                    complete: false,
-                    region_fit: None,
-                    held_nuisance,
-                });
+                return Ok((None, held_nuisance));
             }
             other => other?,
         };
@@ -180,40 +253,36 @@ pub fn map_transmission_with_control(
         groups: config.groups,
         layout,
     };
-    let mut global = vec![true; n];
-    for spectrum in cube.sigma.chunks(n) {
-        for (excluded, &sigma) in global.iter_mut().zip(spectrum) {
-            *excluded &= sigma == f64::INFINITY;
-        }
-    }
-    let mut models = std::collections::HashMap::new();
-    let mut pixels = Vec::new();
+    let mut domain = Vec::new();
+    let mut levels = Vec::new();
     for i in 0..count {
         if (progress.cancel)(i, count) {
             break;
         }
-        let data = pixel(i);
-        let (domain, levels) = models.entry(data.excluded).or_insert_with(|| {
-            let mut domain = global.clone();
-            if let Some(mask) = data.excluded {
-                for (excluded, user) in domain.iter_mut().zip(mask) {
-                    *excluded |= user;
-                }
-            }
-            (domain, Vec::new())
-        });
-        let result = fit_cached(&data, config, levels, Some(domain), control);
+        let (values, errors, mask) = pixel(i)?;
+        let data = TransmissionData {
+            times_us: axis.times,
+            bin_edges_us: axis.edges,
+            incident_flux: axis.flux,
+            transmission: values.as_ref(),
+            sigma: errors.as_ref(),
+            excluded: mask.as_ref().map(AsRef::as_ref),
+        };
+        let next: Vec<_> = axis
+            .global
+            .iter()
+            .enumerate()
+            .map(|(j, &flag)| flag || data.excluded.is_some_and(|m| m[j]))
+            .collect();
+        if domain != next {
+            levels.clear();
+            domain = next;
+        }
+        let result = fit_cached(&data, config, &mut levels, Some(&domain), control);
         if matches!(&result, Err(TransmissionError::IterationLimit(s)) if s.cancelled) {
             break;
         }
-        pixels.push(result);
+        sink(i, &data, result);
     }
-    Ok(TransmissionMap {
-        rows: cube.rows,
-        columns: cube.columns,
-        region_fit,
-        held_nuisance,
-        complete: pixels.len() == count,
-        pixels,
-    })
+    Ok((region_fit, held_nuisance))
 }

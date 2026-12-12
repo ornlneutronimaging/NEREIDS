@@ -72,7 +72,7 @@ pub(crate) struct FitFeedback {
 }
 
 /// A single provenance event in the session audit trail.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ProvenanceEvent {
     pub(crate) timestamp: std::time::SystemTime,
     pub(crate) kind: ProvenanceEventKind,
@@ -204,14 +204,12 @@ pub(crate) enum SaveDataMode {
 #[derive(Debug, Clone)]
 pub(crate) struct TileDisplayState {
     pub(crate) colormap: Colormap,
-    pub(crate) show_colorbar: bool,
 }
 
 impl Default for TileDisplayState {
     fn default() -> Self {
         Self {
             colormap: Colormap::Viridis,
-            show_colorbar: false,
         }
     }
 }
@@ -230,7 +228,10 @@ pub(crate) enum PeriodicTableTarget {
 #[derive(Clone, Debug)]
 pub(crate) enum ResolutionMode {
     /// Analytical Gaussian: Δt (μs) and ΔL (m).
-    Gaussian { delta_t_us: f64, delta_l_m: f64 },
+    Gaussian {
+        delta_t_us: Option<f64>,
+        delta_l_m: Option<f64>,
+    },
     /// Tabulated from a VENUS/FTS resolution file.
     Tabulated {
         path: PathBuf,
@@ -276,82 +277,19 @@ impl PartialEq for ResolutionMode {
 impl Default for ResolutionMode {
     fn default() -> Self {
         Self::Gaussian {
-            delta_t_us: 1.0,
-            delta_l_m: 0.01,
+            delta_t_us: None,
+            delta_l_m: None,
         }
     }
 }
 
 /// A trace isotope entry for detectability analysis.
+#[derive(Clone)]
 pub(crate) struct DetectTraceEntry {
     pub(crate) z: u32,
     pub(crate) a: u32,
     pub(crate) symbol: String,
     pub(crate) concentration_ppm: f64,
-    pub(crate) resonance_data: Option<ResonanceData>,
+    pub(crate) resonance_data: Option<Arc<ResonanceData>>,
     pub(crate) endf_status: EndfStatus,
-}
-
-/// Progress state for spatial mapping.
-///
-/// The counter and cancellation token are shared with the mapping worker.
-pub(crate) struct FittingProgress {
-    pub(crate) cancel: Arc<AtomicBool>,
-    counter: Arc<AtomicUsize>,
-    total: usize,
-}
-
-impl FittingProgress {
-    pub(crate) fn new(total: usize) -> (Self, Arc<AtomicUsize>) {
-        let counter = Arc::new(AtomicUsize::new(0));
-        let handle = Arc::clone(&counter);
-        (
-            Self {
-                counter,
-                total,
-                cancel: Arc::new(AtomicBool::new(false)),
-            },
-            handle,
-        )
-    }
-
-    /// Current number of completed pixels (reads atomic).
-    pub(crate) fn done(&self) -> usize {
-        self.counter.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    pub(crate) fn total(&self) -> usize {
-        self.total
-    }
-
-    pub(crate) fn fraction(&self) -> f32 {
-        self.done() as f32 / self.total.max(1) as f32
-    }
-}
-
-/// Cached residuals data for the Studio dock, avoiding per-frame model rebuild.
-#[derive(Clone, Debug)]
-pub(crate) struct CachedResiduals {
-    /// Generation counter of the `pixel_fit_result` that produced this cache.
-    pub(crate) fit_gen: u64,
-    /// Selected pixel at cache time.
-    pub(crate) pixel: (usize, usize),
-    /// Resolution enabled flag at cache time.
-    pub(crate) resolution_enabled: bool,
-    /// Resolution mode at cache time (compared via PartialEq).
-    pub(crate) resolution_mode: ResolutionMode,
-    /// Flight path at cache time (affects Gaussian resolution).
-    pub(crate) flight_path_m: f64,
-    /// Effective temperature used for the forward model overlay.
-    pub(crate) temperature_k: f64,
-    /// Reduced chi-squared (stored so display doesn't need to re-extract).
-    pub(crate) chi2_r: f64,
-    /// Residual points: (energy_ev, residual_value).
-    pub(crate) residuals: Vec<(f64, f64)>,
-    /// RMS of residuals.
-    pub(crate) rms: f64,
-    /// Maximum absolute residual.
-    pub(crate) max_abs: f64,
-    /// Number of finite residual points.
-    pub(crate) n_points: usize,
 }

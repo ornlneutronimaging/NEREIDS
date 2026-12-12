@@ -2,15 +2,10 @@
 //! verdict badges, hero stats, and delta-T spectrum plot.
 
 use super::tool_groups;
-use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
+use crate::quantity as q;
+use crate::state::{AppState, EndfStatus, FetchTarget, PeriodicTableTarget};
 use crate::widgets::design;
-use egui_plot::{HLine, Line, Plot, PlotPoints};
-use nereids_io::endf::EndfLibrary;
-use std::sync::Arc;
-use std::sync::mpsc;
-
-/// Fraction of opaque energy bins above which we show a warning.
-const OPAQUE_WARN_FRACTION: f64 = 0.5;
+use egui_plot::{HLine, Line, PlotPoints};
 
 /// Draw the Detectability tool content.
 pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
@@ -18,13 +13,12 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
         design::content_header(ui, "Detectability", "Trace element sensitivity analysis");
     });
     ui.horizontal(|ui| {
-        design::teleport_pill(ui, "← Configure", GuidedStep::Configure, state);
-        if ui
-            .add_enabled(
-                !state.is_fetching_endf && !state.is_fetching_detect_endf,
-                egui::Button::new("Copy matrix from Config"),
-            )
-            .clicked()
+        if crate::theme::control(
+            ui,
+            !state.is_fetching_endf && !state.is_fetching_detect_endf,
+            egui::Button::new("Copy matrix from Set up"),
+        )
+        .clicked()
         {
             copy_config_to_detect_matrix(state);
         }
@@ -33,7 +27,7 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.add_space(8.0);
 
     let isotope_locked = state.is_fetching_detect_endf;
-    detect_library_selector(ui, state, isotope_locked);
+    ui.label(design::library_name(state.endf_library));
 
     ui.add_space(8.0);
 
@@ -43,10 +37,12 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     detect_trace_card(ui, state, isotope_locked);
     ui.add_space(8.0);
 
-    detect_resolution_card(ui, state);
-    ui.add_space(8.0);
+    if state.expert {
+        detect_resolution_card(ui, state);
+        ui.add_space(8.0);
 
-    detect_advanced_config(ui, state);
+        detect_advanced_config(ui, state);
+    }
     ui.add_space(8.0);
 
     detect_action_buttons(ui, state);
@@ -55,69 +51,28 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     detect_results_panel(ui, state);
 }
 
-/// ENDF library selector, shared by matrix and trace isotopes.
-pub(crate) fn detect_library_selector(ui: &mut egui::Ui, state: &mut AppState, locked: bool) {
-    let prev_lib = state.detect_endf_library;
-    ui.add_enabled_ui(!locked, |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Library:");
-            egui::ComboBox::from_id_salt("detect_endf_lib")
-                .selected_text(design::library_name(state.detect_endf_library))
-                .show_ui(ui, |ui| {
-                    for (val, label) in [
-                        (EndfLibrary::EndfB8_0, "ENDF/B-VIII.0"),
-                        (EndfLibrary::EndfB8_1, "ENDF/B-VIII.1"),
-                        (EndfLibrary::Jeff3_3, "JEFF-3.3"),
-                        (EndfLibrary::Jendl5, "JENDL-5"),
-                        (EndfLibrary::Tendl2023, "TENDL-2023"),
-                        (EndfLibrary::Cendl3_2, "CENDL-3.2"),
-                    ] {
-                        ui.selectable_value(&mut state.detect_endf_library, val, label);
-                    }
-                });
-        });
-    });
-    if state.detect_endf_library != prev_lib {
-        tool_groups::clear(&mut state.detect_groups);
-        for m in &mut state.detect_matrix_entries {
-            m.resonance_data = None;
-            m.endf_status = EndfStatus::Pending;
-        }
-        for t in &mut state.detect_trace_entries {
-            t.resonance_data = None;
-            t.endf_status = EndfStatus::Pending;
-        }
-        state.detect_results.clear();
-    }
-}
-
 /// Card: matrix isotopes list with add/remove, density, ENDF badges.
 pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked: bool) {
     design::card_with_header(ui, "Matrix Isotopes", None, |ui| {
         let mut matrix_remove = None;
         for (idx, matrix) in state.detect_matrix_entries.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                let dot_color = design::isotope_dot_color(&matrix.symbol);
+                let dot_color = crate::theme::ThemeColors::from_ctx(ui.ctx())
+                    .series(crate::theme::ordinal(ui.ctx(), matrix.z, matrix.a));
                 let (dot_rect, _) =
                     ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
-                ui.add_enabled_ui(!locked, |ui| {
-                    let z_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut matrix.z)
-                                .prefix("Z=")
-                                .range(1..=118),
-                        )
-                        .changed();
-                    let a_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut matrix.a)
-                                .prefix("A=")
-                                .range(1..=300),
-                        )
-                        .changed();
+                crate::theme::enabled_ui(ui, !locked, |ui| {
+                    let z_changed = design::field(ui, "Z", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut matrix.z).range(q::ATOMIC_NUMBER))
+                    })
+                    .changed();
+                    let a_changed = design::field(ui, "A", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut matrix.a).range(q::MASS_NUMBER))
+                    })
+                    .changed();
                     if z_changed && matrix.z > matrix.a {
                         matrix.a = matrix.z;
                     }
@@ -132,55 +87,43 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                         );
                         matrix.resonance_data = None;
                         matrix.endf_status = EndfStatus::Pending;
-                        state.detect_results.clear();
+                        state.detect_stale = true;
                     }
                 });
                 ui.label(&matrix.symbol);
-                ui.add_enabled_ui(!locked, |ui| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut matrix.initial_density)
-                                .speed(0.0001)
-                                .range(1e-6..=1.0)
-                                .max_decimals(6),
-                        )
-                        .changed()
+                crate::theme::enabled_ui(ui, !locked, |ui| {
+                    if design::field(ui, q::DENSITY.name, q::DENSITY.unit, "", |ui| {
+                        ui.add(design::density_input(&mut matrix.initial_density))
+                    })
+                    .changed()
                     {
-                        state.detect_results.clear();
+                        state.detect_stale = true;
                     }
                 });
 
-                match matrix.endf_status {
-                    EndfStatus::Loaded => design::badge(ui, "OK", design::BadgeVariant::Green),
-                    EndfStatus::Fetching => {
-                        ui.spinner();
-                    }
-                    EndfStatus::Failed => design::badge(ui, "ERR", design::BadgeVariant::Red),
-                    EndfStatus::Pending => design::badge(ui, "...", design::BadgeVariant::Orange),
-                }
+                design::fetch_badge(ui, matrix.endf_status);
 
-                ui.add_enabled_ui(!locked, |ui| {
-                    if ui.small_button("\u{00d7}").clicked() {
+                crate::theme::enabled_ui(ui, !locked, |ui| {
+                    if ui.small_button("Remove").clicked() {
                         matrix_remove = Some(idx);
                     }
                 });
             });
         }
-        if ui
-            .add_enabled_ui(!locked, |ui| {
-                tool_groups::controls(ui, &mut state.detect_groups)
-            })
-            .inner
+        if crate::theme::enabled_ui(ui, !locked, |ui| {
+            tool_groups::controls(ui, &mut state.detect_groups)
+        })
+        .inner
         {
-            state.detect_results.clear();
+            state.detect_stale = true;
         }
         if let Some(idx) = matrix_remove {
             state.detect_matrix_entries.remove(idx);
-            state.detect_results.clear();
+            state.detect_stale = true;
         }
 
         ui.add_space(4.0);
-        ui.add_enabled_ui(!locked, |ui| {
+        crate::theme::enabled_ui(ui, !locked, |ui| {
             if ui.button("Add Matrix Isotope...").clicked() {
                 state.periodic_table_open = true;
                 state.periodic_table_target = PeriodicTableTarget::DetectMatrix;
@@ -197,27 +140,22 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
         let mut to_remove = None;
         for (idx, entry) in state.detect_trace_entries.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                let dot_color = design::isotope_dot_color(&entry.symbol);
+                let dot_color = crate::theme::ThemeColors::from_ctx(ui.ctx())
+                    .series(crate::theme::ordinal(ui.ctx(), entry.z, entry.a));
                 let (dot_rect, _) =
                     ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
-                ui.add_enabled_ui(!locked, |ui| {
-                    let z_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut entry.z)
-                                .prefix("Z=")
-                                .range(1..=118),
-                        )
-                        .changed();
-                    let a_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut entry.a)
-                                .prefix("A=")
-                                .range(1..=300),
-                        )
-                        .changed();
+                crate::theme::enabled_ui(ui, !locked, |ui| {
+                    let z_changed = design::field(ui, "Z", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut entry.z).range(q::ATOMIC_NUMBER))
+                    })
+                    .changed();
+                    let a_changed = design::field(ui, "A", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut entry.a).range(q::MASS_NUMBER))
+                    })
+                    .changed();
                     if z_changed && entry.z > entry.a {
                         entry.a = entry.z;
                     }
@@ -232,33 +170,24 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                         );
                         entry.resonance_data = None;
                         entry.endf_status = EndfStatus::Pending;
-                        state.detect_results.clear();
+                        state.detect_stale = true;
                     }
                 });
                 ui.label(&entry.symbol);
-                ui.add_enabled_ui(!locked, |ui| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut entry.concentration_ppm)
-                                .prefix("ppm=")
-                                .speed(10.0)
-                                .range(0.1..=1e6),
-                        )
-                        .changed()
+                crate::theme::enabled_ui(ui, !locked, |ui| {
+                    if design::field(ui, q::CONCENTRATION.name, q::CONCENTRATION.unit, "", |ui| {
+                        ui.add(q::concentration_input(&mut entry.concentration_ppm))
+                    })
+                    .changed()
                     {
-                        state.detect_results.clear();
+                        state.detect_stale = true;
                     }
                 });
 
-                match entry.endf_status {
-                    EndfStatus::Loaded => design::badge(ui, "OK", design::BadgeVariant::Green),
-                    EndfStatus::Fetching => design::badge(ui, "…", design::BadgeVariant::Orange),
-                    EndfStatus::Failed => design::badge(ui, "ERR", design::BadgeVariant::Red),
-                    EndfStatus::Pending => design::badge(ui, "...", design::BadgeVariant::Orange),
-                }
+                design::fetch_badge(ui, entry.endf_status);
 
-                ui.add_enabled_ui(!locked, |ui| {
-                    if ui.small_button("\u{00d7}").clicked() {
+                crate::theme::enabled_ui(ui, !locked, |ui| {
+                    if ui.small_button("Remove").clicked() {
                         to_remove = Some(idx);
                     }
                 });
@@ -266,11 +195,11 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
         }
         if let Some(idx) = to_remove {
             state.detect_trace_entries.remove(idx);
-            state.detect_results.clear();
+            state.detect_stale = true;
         }
 
         ui.add_space(4.0);
-        ui.add_enabled_ui(!locked, |ui| {
+        crate::theme::enabled_ui(ui, !locked, |ui| {
             if ui.button("Add Trace...").clicked() {
                 state.periodic_table_open = true;
                 state.periodic_table_target = PeriodicTableTarget::DetectTrace;
@@ -287,12 +216,12 @@ pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         ui,
         &mut state.detect_resolution_enabled,
         &mut state.detect_resolution_mode,
-        state.beamline.flight_path_m,
+        state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::Detectability,
     );
     if res.changed {
-        state.detect_results.clear();
+        state.detect_stale = true;
     }
 }
 
@@ -308,55 +237,48 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
     egui::CollapsingHeader::new("Advanced")
         .default_open(false)
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("SNR threshold:");
+            design::field(ui, "SNR threshold", "", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_snr_threshold)
                         .speed(0.1)
-                        .range(0.1..=10.0),
-                );
+                        .range(nereids_analysis::defaults::SIGNAL_TO_NOISE)
+                        .custom_formatter(|x, _| q::NUMBER.editable(x)),
+                )
             });
-            ui.horizontal(|ui| {
-                ui.label("I\u{2080} (counts/bin):").on_hover_text(
-                    "Expected counts per energy bin. Higher means better Poisson \
-                     statistics and a lower detection threshold (SNR \u{221d} \u{221a}I\u{2080}).",
-                );
+            design::field(ui, q::INCIDENT, q::PER_BIN, "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_i0)
                         .speed(100.0)
-                        .range(1.0..=1e8),
-                );
-            });
-            ui.horizontal(|ui| {
-                ui.label("E_min (eV):");
+                        .range(nereids_analysis::defaults::INCIDENT_RANGE)
+                        .custom_formatter(|x, _| q::NUMBER.editable(x)),
+                )
+            })
+            .on_hover_text(q::INCIDENT_HINT);
+            design::field(ui, q::MIN_ENERGY, q::ENERGY.unit, "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_energy_min)
                         .speed(0.1)
-                        .range(0.001..=1e4),
-                );
-                ui.label("E_max:");
+                        .range(q::ENERGY.range())
+                        .custom_formatter(|x, _| q::ENERGY.editable(x)),
+                )
+            });
+            design::field(ui, q::MAX_ENERGY, q::ENERGY.unit, "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_energy_max)
                         .speed(1.0)
-                        .range(0.01..=1e6),
-                );
+                        .range(q::ENERGY.range())
+                        .custom_formatter(|x, _| q::ENERGY.editable(x)),
+                )
             });
-            ui.horizontal(|ui| {
-                let label = ui.label("Energy points:");
+            design::field(ui, q::ENERGY_POINTS, "", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_n_energy_points)
                         .speed(10.0)
-                        .range(100..=50000),
+                        .range(nereids_analysis::defaults::ENERGY_POINTS),
                 )
-                .labelled_by(label.id);
             });
-            ui.horizontal(|ui| {
-                ui.label("Temperature (K):");
-                ui.add(
-                    egui::DragValue::new(&mut state.detect_temperature_k)
-                        .range(1.0..=5000.0)
-                        .speed(1.0),
-                );
+            design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
+                ui.add(q::temperature_input(&mut state.detect_temperature_k))
             });
         });
 
@@ -367,7 +289,7 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
         || state.detect_n_energy_points != prev_npts
         || state.detect_temperature_k != prev_temp
     {
-        state.detect_results.clear();
+        state.detect_stale = true;
     }
 }
 
@@ -387,17 +309,15 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     ui.horizontal(|ui| {
-        let can_run = tool_groups::detect_ready(state);
+        let can_run = tool_groups::detect_ready(state) && state.job.is_none();
 
-        ui.add_enabled_ui(can_run, |ui| {
+        crate::theme::enabled_ui(ui, can_run, |ui| {
             if design::btn_primary(ui, "Run Analysis").clicked() {
-                run_detectability(state);
+                crate::jobs::start(state, crate::notice::Operation::Detect, run_detectability);
             }
         });
-
-        if state.is_fetching_detect_endf {
-            ui.spinner();
-            ui.label("Fetching ENDF data…");
+        if !can_run && state.job.is_none() {
+            ui.label("Load nuclear data for the matrix and a trace isotope to run.");
         }
     });
 
@@ -410,6 +330,7 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             .iter()
             .any(|t| t.endf_status == EndfStatus::Failed);
     if has_failed && !state.is_fetching_detect_endf && ui.button("Retry failed").clicked() {
+        state.paused = None;
         for e in &mut state.detect_matrix_entries {
             if e.endf_status == EndfStatus::Failed {
                 e.endf_status = EndfStatus::Pending;
@@ -432,7 +353,7 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
                     "Configure matrix and trace isotopes, then click Run Analysis.",
                 )
                 .italics()
-                .color(crate::theme::semantic::ORANGE),
+                .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),
             );
         });
         return;
@@ -444,10 +365,10 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         .iter()
         .filter(|(_, r)| r.detectable)
         .count();
-    let summary = if n_detect == n_total {
+    let summary = if n_detect == n_total && !state.detect_stale {
         format!(
-            "ALL DETECTABLE (>{:.0}\u{03c3})",
-            state.detect_snr_threshold
+            "ALL DETECTABLE (>{}σ)",
+            q::NUMBER.value(state.detect_snr_threshold)
         )
     } else {
         format!("{}/{} DETECTABLE", n_detect, n_total)
@@ -467,14 +388,14 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
             .partial_cmp(&b.peak_snr)
             .unwrap_or(std::cmp::Ordering::Equal)
     }) {
-        let snr_str = format!("{:.1}\u{03c3}", best.peak_snr);
-        let energy_str = format!("{:.2} eV", best.peak_energy_ev);
+        let snr_str = format!("{}σ", q::NUMBER.value(best.peak_snr));
+        let energy_str = q::ENERGY.with_unit(best.peak_energy_ev);
         design::stat_row(
             ui,
             &[
                 (&snr_str, "Best SNR"),
                 (best_name, "Best Isotope"),
-                (&energy_str, "Peak Energy"),
+                (&energy_str, q::PEAK),
             ],
         );
     }
@@ -486,14 +407,15 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         .iter()
         .map(|(_, r)| r.opaque_fraction)
         .fold(0.0f64, f64::max);
-    if max_opaque > OPAQUE_WARN_FRACTION {
+    if state.detect_results.iter().any(|(_, r)| r.opaque) {
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(format!(
-                    "\u{26a0} Matrix is opaque at {:.0}% of energies — reduce matrix density",
-                    max_opaque * 100.0,
+                    "\u{26a0} Matrix is opaque at {}% of energies — {}",
+                    q::NUMBER.value(max_opaque * 100.0),
+                    q::REDUCE,
                 ))
-                .color(crate::theme::semantic::ORANGE),
+                .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),
             );
         });
         ui.add_space(4.0);
@@ -505,20 +427,20 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
             .spacing([12.0, 4.0])
             .show(ui, |ui| {
                 ui.label(egui::RichText::new("Isotope").strong());
-                ui.label(egui::RichText::new("Peak E (eV)").strong());
+                ui.label(egui::RichText::new(format!("Peak {}", q::ENERGY.heading())).strong());
                 ui.label(egui::RichText::new("Peak SNR").strong());
-                ui.label(egui::RichText::new("\u{0394}T/ppm").strong());
+                ui.label(egui::RichText::new(q::DELTA_PPM).strong());
                 ui.label(egui::RichText::new("Verdict").strong());
                 ui.end_row();
 
                 for (name, report) in &state.detect_results {
                     ui.label(name);
-                    ui.label(format!("{:.2}", report.peak_energy_ev));
-                    ui.label(format!("{:.2}\u{03c3}", report.peak_snr));
-                    ui.label(format!("{:.2e}", report.peak_delta_t_per_ppm));
+                    ui.label(q::ENERGY.value(report.peak_energy_ev));
+                    ui.label(format!("{}σ", q::NUMBER.value(report.peak_snr)));
+                    ui.label(q::NUMBER.value(report.peak_delta_t_per_ppm));
                     if report.detectable {
                         design::badge(ui, "DETECTABLE", design::BadgeVariant::Green);
-                    } else if report.opaque_fraction > OPAQUE_WARN_FRACTION {
+                    } else if report.opaque {
                         design::badge(ui, "OPAQUE MATRIX", design::BadgeVariant::Red);
                     } else {
                         design::badge(ui, "NOT DETECTED", design::BadgeVariant::Red);
@@ -536,139 +458,159 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         .any(|(_, r)| !r.delta_t_spectrum.is_empty())
     {
         design::card_with_header(ui, "\u{0394}T Spectrum", None, |ui| {
-            ui.label(
-                egui::RichText::new("Transmission difference per trace")
-                    .small()
-                    .weak(),
-            );
+            ui.label(egui::RichText::new(q::DIFFERENCE).small().weak());
             let plot_height = ui.available_height().clamp(200.0, 300.0);
-            Plot::new("detect_delta_t_plot")
-                .height(plot_height)
-                .x_axis_label("Energy (eV)")
-                .y_axis_label("|\u{0394}T|")
-                .legend(egui_plot::Legend::default())
-                .show(ui, |plot_ui| {
-                    let threshold = state.detect_snr_threshold / state.detect_i0.sqrt();
-                    plot_ui.hline(
-                        HLine::new("threshold", threshold)
-                            .color(egui::Color32::from_rgb(200, 200, 200))
-                            .style(egui_plot::LineStyle::dashed_loose()),
-                    );
+            let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
+            let ctx = ui.ctx().clone();
+            let ordinal = |name: &str| {
+                state
+                    .detect_trace_entries
+                    .iter()
+                    .find(|e| e.symbol == name)
+                    .map_or(0, |e| crate::theme::ordinal(&ctx, e.z, e.a))
+            };
+            ui.horizontal_wrapped(|ui| {
+                design::key(ui, palette.fg2, q::Series::Threshold);
+                for (name, _) in &state.detect_results {
+                    let i = ordinal(name);
+                    design::key(ui, palette.series(i), q::Series::Isotope(name, i));
+                }
+            });
+            design::spectrum(ui, "Detectability spectrum", |ui, graph| {
+                graph
+                    .height(plot_height)
+                    .x_axis_label(q::ENERGY_AXIS)
+                    .y_axis_label("|\u{0394}T|")
+                    .show(ui, |plot_ui| {
+                        let threshold = state.detect_results[0].1.threshold;
+                        plot_ui.hline(
+                            HLine::new(q::Series::Threshold.name(), threshold)
+                                .color(palette.fg2)
+                                .style(q::Series::Threshold.style()),
+                        );
 
-                    for (name, report) in &state.detect_results {
-                        if report.delta_t_spectrum.is_empty() {
-                            continue;
+                        for (name, report) in &state.detect_results {
+                            if report.delta_t_spectrum.is_empty() {
+                                continue;
+                            }
+                            let n = report.energies.len().min(report.delta_t_spectrum.len());
+                            let points: PlotPoints = (0..n)
+                                .filter(|&i| {
+                                    report.energies[i].is_finite()
+                                        && report.delta_t_spectrum[i].is_finite()
+                                })
+                                .map(|i| [report.energies[i], report.delta_t_spectrum[i]])
+                                .collect();
+                            let i = ordinal(name);
+                            let role = q::Series::Isotope(name, i);
+                            plot_ui.line(
+                                Line::new(role.name(), points)
+                                    .color(palette.series(i))
+                                    .style(role.style())
+                                    .width(1.5_f32),
+                            );
                         }
-                        let n = report.energies.len().min(report.delta_t_spectrum.len());
-                        let points: PlotPoints = (0..n)
-                            .filter(|&i| {
-                                report.energies[i].is_finite()
-                                    && report.delta_t_spectrum[i].is_finite()
-                            })
-                            .map(|i| [report.energies[i], report.delta_t_spectrum[i]])
-                            .collect();
-                        let color = design::isotope_dot_color(name);
-                        plot_ui.line(Line::new(name.as_str(), points).color(color).width(1.5_f32));
-                    }
-                });
+                    })
+            });
         });
     }
 }
 
 /// Run detectability analysis for all trace candidates against the matrix.
-fn run_detectability(state: &mut AppState) {
-    use nereids_transmission::detectability::{TraceConfig, TraceWindow, trace_detectability};
-
+pub(crate) fn run_detectability(state: &mut AppState) {
     let matrix_isotopes: Vec<_> = state
         .detect_matrix_entries
         .iter()
         .filter(|e| e.enabled)
-        .filter_map(|e| e.resonance_data.clone().map(|rd| (rd, e.initial_density)))
+        .filter_map(|e| {
+            e.resonance_data
+                .as_deref()
+                .cloned()
+                .map(|rd| (rd, e.initial_density))
+        })
         .chain(tool_groups::materials(&state.detect_groups).map(|(_, rd, n)| (rd.clone(), n)))
         .collect();
 
     if matrix_isotopes.is_empty() {
-        state.status_message = "Matrix isotope(s) need ENDF data".into();
+        state.notices.analysis(
+            crate::notice::Operation::Detect,
+            crate::notice::operation::missing_matrix(),
+        );
         return;
     }
 
     let e_min = state.detect_energy_min;
     let e_max = state.detect_energy_max;
-    if e_min >= e_max {
-        state.status_message = format!(
-            "E_min ({:.3} eV) must be less than E_max ({:.3} eV)",
-            e_min, e_max
-        );
-        return;
-    }
-
     let n = state.detect_n_energy_points;
-    let energies: Vec<f64> = (0..n)
-        .map(|i| e_min * (e_max / e_min).powf(i as f64 / (n - 1).max(1) as f64))
-        .collect();
+    let energies =
+        match nereids_analysis::energy_grid(e_min, e_max, n, nereids_analysis::Spacing::Log) {
+            Ok(grid) => grid,
+            Err(e) => {
+                state.notices.analysis(crate::notice::Operation::Detect, e);
+                return;
+            }
+        };
 
     let res_fn = match design::build_resolution_function(
         state.detect_resolution_enabled,
         &state.detect_resolution_mode,
-        state.beamline.flight_path_m,
+        state.geometry.flight_path_m.unwrap_or_default(),
     ) {
         Ok(rf) => rf,
         Err(msg) => {
-            state.status_message = msg;
-            state.detect_results.clear();
+            state
+                .notices
+                .analysis(crate::notice::Operation::Detect, msg);
+            state.detect_stale = true;
             return;
         }
     };
 
-    let members: Vec<_> = matrix_isotopes.iter().map(|(d, n)| (d, *n)).collect();
-    let config = TraceWindow {
-        matrix: &members,
-        energies: &energies,
-        i0: state.detect_i0,
-        temperature_k: state.detect_temperature_k,
-        resolution: res_fn.as_ref(),
-        snr_threshold: state.detect_snr_threshold,
-    };
-
-    let mut results = Vec::new();
-    let mut errors = Vec::new();
-    for trace_entry in &state.detect_trace_entries {
-        let trace_rd = match &trace_entry.resonance_data {
-            Some(rd) => rd,
-            None => continue,
-        };
-        match trace_detectability(&TraceConfig {
-            window: &config,
-            trace: trace_rd,
-            trace_ppm: trace_entry.concentration_ppm,
-        }) {
-            Ok(report) => results.push((trace_entry.symbol.clone(), report)),
-            Err(e) => {
-                errors.push(format!(
-                    "{}: {}",
-                    trace_entry.symbol,
-                    crate::transmission::fit_error(e)
-                ));
-            }
-        }
-    }
-
-    results.sort_by(|(_, a), (_, b)| {
-        b.peak_snr
-            .partial_cmp(&a.peak_snr)
-            .unwrap_or(std::cmp::Ordering::Equal)
+    let traces = state.detect_trace_entries.iter().filter_map(|e| {
+        Some((
+            e.symbol.clone(),
+            e.resonance_data.as_deref().cloned()?,
+            e.concentration_ppm,
+        ))
     });
+    let traces = traces.collect::<Vec<_>>();
+    let total = traces.len();
+    let traces = traces
+        .into_iter()
+        .enumerate()
+        .map_while(|(i, t)| (!state.progress.update(i, total)).then_some(t));
+    let (results, errors) = nereids_analysis::detectability(
+        &matrix_isotopes,
+        traces,
+        &energies,
+        state.detect_temperature_k,
+        res_fn.as_ref(),
+        state.detect_i0,
+        state.detect_snr_threshold,
+    );
 
     if results.is_empty() && errors.is_empty() {
-        state.status_message = "No trace isotopes had data to analyze".into();
+        state.notices.analysis(
+            crate::notice::Operation::Detect,
+            crate::notice::operation::missing_trace(),
+        );
         return;
     }
 
     state.detect_results = results;
     if errors.is_empty() {
-        state.status_message = "Detectability analysis complete".into();
+        state.notices.info("Detectability analysis complete".into());
     } else {
-        state.status_message = format!("Detectability analysis failed for {}", errors.join("; "));
+        state.notices.analysis(
+            crate::notice::Operation::Detect,
+            crate::notice::operation::trace_failure(
+                errors
+                    .iter()
+                    .map(|(name, e)| format!("{name}: {e}"))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
+        );
     }
 }
 
@@ -680,9 +622,16 @@ pub(crate) use tool_groups::copy_config_to_detect_matrix;
 /// so the receiver routes each result to the correct list regardless of
 /// list mutations during the background fetch.
 pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
+    if state.job.is_some() {
+        return;
+    }
+    if state.paused == Some(crate::notice::Operation::Fetch) {
+        return;
+    }
     use nereids_core::types::Isotope;
     use nereids_io::endf as retrieval;
 
+    let mut missing = Vec::new();
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_matrix: Vec<usize> = Vec::new();
     let mut failed_trace: Vec<usize> = Vec::new();
@@ -691,28 +640,22 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
         if entry.endf_status == EndfStatus::Pending {
             match Isotope::new(entry.z, entry.a) {
                 Ok(isotope) => {
-                    if retrieval::mat_number(&isotope, state.detect_endf_library).is_some() {
+                    if retrieval::mat_number(&isotope, state.endf_library).is_some() {
                         work.push(design::EndfWorkItem {
                             z: entry.z,
                             a: entry.a,
                             target: FetchTarget::DetectMatrix,
                             isotope,
                             symbol: entry.symbol.clone(),
-                            library: state.detect_endf_library,
+                            library: state.endf_library,
                         });
                     } else {
-                        state.status_message = format!(
-                            "No MAT number for matrix {} \u{2014} isotope not in database",
-                            entry.symbol
-                        );
+                        missing.push(entry.symbol.clone());
                         failed_matrix.push(i);
                     }
                 }
-                Err(e) => {
-                    state.status_message = format!(
-                        "Matrix isotope Z={} A={} is not supported: {}",
-                        entry.z, entry.a, e
-                    );
+                Err(_) => {
+                    missing.push(entry.symbol.clone());
                     failed_matrix.push(i);
                 }
             }
@@ -723,25 +666,22 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
         if entry.endf_status == EndfStatus::Pending {
             match Isotope::new(entry.z, entry.a) {
                 Ok(isotope) => {
-                    if retrieval::mat_number(&isotope, state.detect_endf_library).is_some() {
+                    if retrieval::mat_number(&isotope, state.endf_library).is_some() {
                         work.push(design::EndfWorkItem {
                             z: entry.z,
                             a: entry.a,
                             target: FetchTarget::DetectTrace,
                             isotope,
                             symbol: entry.symbol.clone(),
-                            library: state.detect_endf_library,
+                            library: state.endf_library,
                         });
                     } else {
-                        state.status_message = format!(
-                            "No MAT number for {} \u{2014} isotope not in database",
-                            entry.symbol
-                        );
+                        missing.push(entry.symbol.clone());
                         failed_trace.push(i);
                     }
                 }
-                Err(e) => {
-                    state.status_message = format!("Invalid isotope {}: {}", entry.symbol, e);
+                Err(_) => {
+                    missing.push(entry.symbol.clone());
                     failed_trace.push(i);
                 }
             }
@@ -755,44 +695,11 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
     }
 
     tool_groups::enqueue(
+        &mut missing,
         &mut state.detect_groups,
-        state.detect_endf_library,
+        state.endf_library,
         FetchTarget::DetectMatrix,
         &mut work,
     );
-    if work.is_empty() {
-        state.status_message =
-            "No supported isotopes found \u{2014} none have MAT numbers in the ENDF database"
-                .into();
-        return;
-    }
-
-    for item in &work {
-        match item.target {
-            FetchTarget::DetectMatrix => {
-                for entry in state.detect_matrix_entries.iter_mut() {
-                    if entry.z == item.z && entry.a == item.a {
-                        entry.endf_status = EndfStatus::Fetching;
-                    }
-                }
-            }
-            FetchTarget::DetectTrace => {
-                for entry in state.detect_trace_entries.iter_mut() {
-                    if entry.z == item.z && entry.a == item.a {
-                        entry.endf_status = EndfStatus::Fetching;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let (tx, rx) = mpsc::channel();
-    state.pending_detect_endf = Some(rx);
-    state.is_fetching_detect_endf = true;
-    state.status_message = "Fetching ENDF data (Detect)...".into();
-    let cancel = Arc::clone(&state.cancel_token);
-
-    tracing::info!(isotopes = work.len(), "spawning ENDF fetch (detectability)");
-    std::thread::spawn(move || design::endf_fetch_worker(work, cancel, tx));
+    crate::jobs::fetch(state, work, missing);
 }

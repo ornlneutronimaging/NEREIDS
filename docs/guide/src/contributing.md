@@ -89,8 +89,8 @@ Before a release or a documentation-focused PR, verify:
   `mcp` and `gui`.
 - GUI installation docs cover both `pip install "nereids[gui]"` and the
   direct `nereids-gui` package, plus Homebrew/source options.
-- GUI screenshots still match the current landing, guided workflow, studio,
-  and tools screens.
+- Regenerate the [GUI walkthrough](gui-walkthrough.md#regenerate-the-figures)
+  from the physical fixture and check the image list.
 - Notebook release notes state whether notebooks were smoke-run, which subset
   was run, and which require ENDF network access or external PLEIADES/Git LFS
   data.

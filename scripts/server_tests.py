@@ -10,6 +10,7 @@ from pathlib import Path
 
 from branch_tests import MANIFEST, owner, suite_target
 from check_graph import metadata
+from check_gui import check_gui
 from test_tiers import rust_annotations, tier, workspace_files
 
 
@@ -59,6 +60,8 @@ def libtest_suites(scope):
 
 
 def rust_tests(packages, pattern):
+    if not packages or "nereids-gui" in packages:
+        check_gui()
     scope = [arg for p in packages for arg in ("-p", p)] if packages else ["--workspace", "--exclude", "nereids-python"]
     discover = nextest_suites if shutil.which("cargo-nextest") else libtest_suites
     annotations = rust_annotations(workspace_files())
@@ -121,8 +124,10 @@ def main():
     if args.filter and not args.package:
         parser.error("--filter requires --package")
     report = []
-    gate, groups = rust_tests(args.package, args.filter)
     with tempfile.TemporaryDirectory() as tmp:
+        if not args.package:
+            os.environ["NEREIDS_GUI_REPORTS"] = str(Path(tmp) / "gui-reports.json")
+        gate, groups = rust_tests(args.package, args.filter)
         json_file = Path(tmp) / "pytest.json"
         if not args.package:
             setup = run(["pixi", "run", "build"]).returncode

@@ -111,6 +111,7 @@ pub struct CountsData {
 pub struct CountsFit {
     pub parameter_names: Vec<String>,
     /// Regional covariance is conditional on the supplied or pooled beam shape.
+    pub beam_gain: Option<f64>,
     pub beam_shape_held: bool,
     pub refinement_level: usize,
     /// Maximum shift in standard errors, or None in the absence of an interior parameter.

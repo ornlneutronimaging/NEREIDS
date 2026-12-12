@@ -7,12 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed defaults in 0.4.0
+
+- Temperature stays constant at 293.6 K unless varied, with a 1 K lower limit. The GUI used 296 K with a 1 K limit, Python and MCP used 293.6 K with a 0 K limit, and MCP forward prediction used 0 K.
+- Normalization amplitude starts at 1 and varies from 0.5 to 1.5. All three held it at 1 or used 0.9 to 1.1 with a baseline. The GUI also offered an amplitude-only fit from zero without an upper limit. Baseline slopes still vary within ±0.05 when enabled.
+- Transmission background terms start at zero and can vary independently. The GUI linked A, B and C to amplitude and held D and F at zero. Python and MCP already accepted separate terms.
+- Measured times, resolution and energy-scale calibration require a time origin and flight path. The GUI used zero delay and sometimes 25 m, Python and MCP assumed zero delay and obtained the path from inputs. Energy-only fits without broadening can omit both.
+- Reference calibration varies time origin by ±10 µs and flight path by ±5% by default. The GUI used these bounds. Python and MCP held scalar inputs constant. Ordinary fits still hold geometry constant.
+- Resolution stays off until selected. The GUI offered preset widths of 1 µs and 0.01 m. Python and MCP used no broadening. During reference calibration, a positive Gaussian time width varies from 0 to 20 µs and tabulated scale and exponent vary from 0.1 to 10 and −1 to 1. The GUI used these ranges while Python and MCP required explicit bounds. The width reference is 1 eV as in Python and MCP. The GUI used the normalization or table reference.
+- Fit windows use the energy of the time-bin midpoint on the active scale. The GUI used nominal geometric energy centres for transmission, Python and MCP used time midpoints, and the Python conversion helper used geometric energy centres.
+- Supply transmission uncertainties or explicitly choose an unweighted fit with residual-variance-scaled errors. The GUI assumed 1, Python required uncertainties and MCP assumed 0.01.
+- Declared and detected masks apply together. The GUI combined them, Python relied on callers and MCP ignored masks. Exposure uses an explicit ratio or the charge ratio. Only absent exposure data implies equal exposures. The GUI consulted charges and Python and MCP defaulted to 1.
+- Fitted time origin and path are absolute as in Python and MCP. The GUI reported an offset and a ratio.
+- MCP model grids use 2,000 points and detectability uses 100,000 incident counts, aligned with the shared tool defaults. MCP used 1,000 points and 1,000,000 counts.
+- `tof_to_energy_centers` requires `delay_us`. It returns the energy at each time midpoint, which differs from the geometric mean of edge energies.
+- Reference calibration holds a supplied resolution object or a kernel selected with `family="fixed"`. Supply a positive starting time width to fit Gaussian timing. Tabulated widths start at scale 1 and exponent 0. Scalar widths follow the same rule with or without a family name. Any explicit instrument triple holds companion scalars. At least one instrument parameter must vary.
+- `CountsFitError` aliases `AnalysisError`. An `except CountsFitError` clause catches analysis errors from both fitting paths.
+- `map_counts` detects and masks dead and hot pixels by default. Use `detect_pixels=False` to disable detection. Results report `detected_count` and `exposure_source`. Invalid charges raise an error when used to derive exposure.
+- Map summaries omit lazy fits. Legacy error entries are strings and unavailable diagnostic values are NaN. A replayed pixel has `covariance=None`. Fit a single spectrum for full covariance.
+- One-dimensional count background templates specify counts per bin per pixel. A region of N live pixels uses N times the template on each arm. MCP used the template once for the entire region.
+
 ### Changed
 
-- Python and MCP transmission fits use detector-time bin centres in microseconds, measured transmission and positive standard deviations. `fit_transmission` estimates one spectrum and `map_transmission` estimates the live pixels of a cube. A map callback receives completed and total pixels and can request cancellation.
+- Python and MCP transmission fits use detector-time bin centres in microseconds, measured transmission and either positive standard deviations or explicit unweighted fitting. `fit_transmission` estimates one spectrum and `map_transmission` estimates the live pixels of a cube. A map callback receives completed and total pixels and can request cancellation.
 - `calibrate_transmission` and `calibrate_counts` estimate instrument resolution and energy scale from a known reference. Both fitting paths accept either calibration. The GUI can calibrate on a selected reference pixel and apply the result to subsequent fits in the session.
 - Sample normalization uses three coefficients in log energy. Each fit reports the reference energy in eV. An explicit reference overrides the default geometric midpoint of the included energy window. A map fits the coefficients independently per pixel.
-- Transmission results include predicted values, chi-square, degrees of freedom, parameter roles, active bounds and unscaled covariance. The fitting functions supersede the typed spectrum and spatial calls, cross-section precomputation and separate energy and resolution calibration functions. Counts retain the iteration-limit option. Transmission uses its bounded least-squares solver and rejects solver-selection arguments.
+- Transmission results include predicted values, chi-square, degrees of freedom, parameter roles, active bounds and covariance with the error-scaling convention. The fitting functions supersede the typed spectrum and spatial calls, cross-section precomputation and separate energy and resolution calibration functions. Counts retain the iteration-limit option. Transmission uses its bounded least-squares solver and rejects solver-selection arguments.
 
 - Doppler broadening integrates the resonance formula at each requested energy.
   Python callers pass isotope data and an optional channel to `doppler_broaden`.

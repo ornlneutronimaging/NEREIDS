@@ -29,6 +29,10 @@ def compare(stub_path, module):
     source = stub_path.read_text()
     nodes = ast.parse(source).body
     declared = {n.name for n in nodes if isinstance(n, (ast.ClassDef, ast.FunctionDef))}
+    aliases = {node.targets[0].id: node.value.id for node in nodes if isinstance(node, ast.Assign)
+               and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Name)
+               and node.value.id in declared}
+    declared.update(aliases)
     scope = {}
     exec(compile(source, str(stub_path), "exec"), scope)
     errors = []
@@ -37,6 +41,8 @@ def compare(stub_path, module):
         if actual != expected:
             errors.append(f"{name} {field}: wheel {actual!s}, stub {expected!s}")
 
+    for name, target in aliases.items():
+        same(name, "alias", getattr(module, name), getattr(module, target))
     same(module.__name__, "exports", sorted(module.__all__), sorted(declared))
     for name in sorted(set(module.__all__) & declared):
         live, stub = getattr(module, name), scope[name]

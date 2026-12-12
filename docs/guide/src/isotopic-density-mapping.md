@@ -17,7 +17,7 @@ for run in [ref, sample]:
     nr.require_matching_edges(edges, run.tof_edges_us)
 ```
 
-The model below defines the synthetic iron line in the example files. For measured data, load the material evaluation with `nr.load_endf_file` or `nr.load_endf`. Supply the reference density in atoms/barn and temperature in kelvin. A scalar holds a calibration parameter fixed. A triple gives its start, lower bound and upper bound.
+The model below defines the synthetic iron line in the example files. For measured data, load the material evaluation with `nr.load_endf_file` or `nr.load_endf`. Supply the reference density in atoms/barn and temperature in kelvin. Scalar geometry starts a calibration with the [shared bounds](defaults.md). An explicit triple sets a start, lower bound and upper bound and holds companion scalars constant.
 
 ```python
 iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")

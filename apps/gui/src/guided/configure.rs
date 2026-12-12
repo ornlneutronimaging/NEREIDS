@@ -1,126 +1,81 @@
-//! Step 2: Configuration — beamline parameters, isotope selection, ENDF fetch.
-
+use crate::quantity as q;
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
-use crate::widgets::design::{self, ChipAction, NavAction};
+use crate::widgets::design::{self, ChipAction};
 use nereids_io::endf::EndfLibrary;
-use std::sync::Arc;
-use std::sync::mpsc;
 
-pub(crate) fn flight_path_field(ui: &mut egui::Ui, path: &mut f64) {
-    let label = ui.label("Flight Path (m):");
-    ui.add(
-        egui::DragValue::new(path)
-            .speed(0.1)
-            .range(0.0..=f64::MAX)
-            .custom_formatter(|value, decimals| {
-                if value > 0. {
-                    egui::emath::format_with_decimals_in_range(value, decimals)
-                } else {
-                    String::new()
-                }
-            })
-            .custom_parser(|s| {
-                if s.trim().is_empty() {
-                    Some(0.)
-                } else {
-                    s.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.)
-                }
-            }),
-    )
-    .labelled_by(label.id);
+fn geometry_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    unit: &str,
+    value: &mut Option<f64>,
+    recorded: &mut Option<f64>,
+    calibrated: bool,
+) {
+    let hint = if value.is_none() {
+        ""
+    } else if calibrated {
+        "calibrated"
+    } else if value == recorded {
+        "from file"
+    } else {
+        "entered"
+    };
+    let length = unit == q::PATH.unit;
+    let previous = *value;
+    design::field(ui, label, unit, hint, |ui| {
+        design::optional_number(
+            ui,
+            value,
+            0.1,
+            q::for_unit(unit),
+            if length {
+                q::PATH.range()
+            } else {
+                q::ORIGIN.range()
+            },
+        )
+    });
+    if *value != previous {
+        *recorded = None;
+    }
 }
 
 /// Draw the Configure step content.
 pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            design::content_header(
-                ui,
-                "Configure",
-                "Set beamline parameters and select isotopes",
-            );
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            design::teleport_pill(ui, "Forward Model →", GuidedStep::ForwardModel, state);
-        });
-    });
-
-    let previous_beamline = state.beamline;
-    let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
-    design::card_with_header(ui, "Beamline Parameters", None, |ui| {
-        if let Some(reason) = state.fit_path_requirement() {
-            ui.label(reason);
+    super::continue_to(ui, state, GuidedStep::Normalize);
+    let previous_beamline = state.geometry;
+    design::card_with_header(ui, "Geometry", None, |ui| {
+        geometry_field(
+            ui,
+            q::PATH.name,
+            q::PATH.unit,
+            &mut state.geometry.flight_path_m,
+            &mut state.file_geometry.flight_path_m,
+            state.calibration.is_some(),
+        );
+        geometry_field(
+            ui,
+            q::ORIGIN.name,
+            q::ORIGIN.unit,
+            &mut state.geometry.time_zero_us,
+            &mut state.file_geometry.time_zero_us,
+            state.calibration.is_some(),
+        );
+        if previous_beamline != state.geometry {
+            state.before_calibration = None;
+            state.calibration = None;
+            state.calibration_report = None;
+            super::normalize::beamline_changed(state);
         }
-        egui::Grid::new("beamline_grid")
-            .num_columns(4)
-            .spacing([8.0, 6.0])
-            .show(ui, |ui| {
-                flight_path_field(ui, &mut state.beamline.flight_path_m);
-                let label = ui.label("Delay (μs):");
-                ui.add(
-                    egui::DragValue::new(&mut state.beamline.delay_us)
-                        .range(0.0..=1000.0)
-                        .speed(0.1),
-                )
-                .labelled_by(label.id);
-                ui.end_row();
-
-                let label = ui.label("Temperature (K):");
-                ui.add(
-                    egui::DragValue::new(&mut state.temperature_k)
-                        .range(1.0..=5000.0)
-                        .speed(1.0),
-                )
-                .labelled_by(label.id);
-                let label = ui.label("PC sample:");
-                ui.add(
-                    egui::DragValue::new(&mut state.proton_charge_sample)
-                        .range(0.001..=1e6)
-                        .speed(0.01),
-                )
-                .labelled_by(label.id);
-                ui.end_row();
-
-                let label = ui.label("PC open beam:");
-                ui.add(
-                    egui::DragValue::new(&mut state.proton_charge_ob)
-                        .range(0.001..=1e6)
-                        .speed(0.01),
-                )
-                .labelled_by(label.id);
-                ui.end_row();
-            });
     });
-
-    if previous_beamline.flight_path_m != state.beamline.flight_path_m
-        || previous_beamline.delay_us != state.beamline.delay_us
-    {
-        super::normalize::beamline_changed(state);
-    }
-    if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
-        super::normalize::charges_changed(state);
-    }
-
-    let res = design::resolution_card(
-        ui,
-        &mut state.resolution_enabled,
-        &mut state.resolution_mode,
-        state.beamline.flight_path_m,
-        &mut state.file_dialogs,
-        crate::file_dialog::ResolutionTarget::Configure,
-    );
-    if res.changed {
-        state.transmission_settings.instrument = None;
-        state.spatial_result = None;
-        state.pixel_fit_result = None;
-    }
-
     let prev_lib = state.endf_library;
     design::card(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Isotopes").size(14.0).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_enabled_ui(!state.is_fetching_endf, |ui| {
+        ui.strong("Isotopes");
+        crate::theme::enabled_ui(
+            ui,
+            !state.is_fetching_endf && !state.is_fetching_fm_endf && !state.is_fetching_detect_endf,
+            |ui| {
+                design::field(ui, "Nuclear data library", "", "", |ui| {
                     egui::ComboBox::from_id_salt("endf_lib")
                         .selected_text(design::library_name(state.endf_library))
                         .show_ui(ui, |ui| {
@@ -154,57 +109,101 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                                 EndfLibrary::Cendl3_2,
                                 "CENDL-3.2",
                             );
-                        });
+                        })
+                        .response
                 });
-            });
-        });
+            },
+        );
         if state.endf_library != prev_lib {
-            for e in &mut state.isotope_entries {
-                e.resonance_data = None;
-                e.endf_status = EndfStatus::Pending;
+            for entry in state
+                .isotope_entries
+                .iter_mut()
+                .chain(&mut state.fm_isotope_entries)
+                .chain(&mut state.detect_matrix_entries)
+            {
+                entry.resonance_data = None;
+                entry.endf_status = EndfStatus::Pending;
             }
-            for g in &mut state.isotope_groups {
-                for m in &mut g.members {
-                    m.resonance_data = None;
-                    m.endf_status = EndfStatus::Pending;
-                }
+            for entry in &mut state.detect_trace_entries {
+                entry.resonance_data = None;
+                entry.endf_status = EndfStatus::Pending;
             }
-            state.spatial_result = None;
-            state.pixel_fit_result = None;
+            for groups in [
+                &mut state.isotope_groups,
+                &mut state.fm_groups,
+                &mut state.detect_groups,
+            ] {
+                super::tool_groups::clear(groups);
+            }
+            state.fm_stale = true;
+            state.detect_stale = true;
+            state.settings_changed();
         }
-
         ui.add_space(8.0);
 
-        let chip_result = isotope_chips_flow(ui, state);
+        let compact = !state.expert
+            && (!state.isotope_entries.is_empty() || !state.isotope_groups.is_empty());
+        let chip_result = if compact {
+            let names = state
+                .isotope_entries
+                .iter()
+                .map(|e| (&e.symbol, e.initial_density, e.enabled, e.endf_status))
+                .chain(
+                    state
+                        .isotope_groups
+                        .iter()
+                        .map(|g| (&g.name, g.initial_density, g.enabled, g.overall_status())),
+                )
+                .map(|(label, density, enabled, status)| {
+                    let state = design::fetch_label(status, enabled);
+                    format!("{label}  {}  {state}", q::DENSITY.value(density))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let menu = ui.menu_button(format!("Edit isotopes   {names} ▾"), |ui| {
+                isotope_chips_flow(ui, state)
+            });
+            ui.ctx().accesskit_node_builder(menu.response.id, |node| {
+                node.set_label("Edit isotopes");
+                node.set_value(names);
+            });
+            menu.inner.unwrap_or(ChipFlowResult { changed: false })
+        } else {
+            isotope_chips_flow(ui, state)
+        };
         if chip_result.changed {
-            state.spatial_result = None;
-            state.pixel_fit_result = None;
+            state.settings_changed();
         }
 
         ui.add_space(6.0);
 
         let any_fetch_active =
             state.is_fetching_endf || state.is_fetching_fm_endf || state.is_fetching_detect_endf;
-        ui.add_enabled_ui(!state.is_fetching_endf, |ui| {
-            ui.horizontal(|ui| {
+        crate::theme::enabled_ui(ui, !state.is_fetching_endf, |ui| {
+            let add = |ui: &mut egui::Ui| {
                 if ui.button("Add Isotope...").clicked() {
                     state.periodic_table_open = true;
                     state.periodic_table_target = PeriodicTableTarget::Configure;
                     state.periodic_table_selected_z = None;
-                    state.periodic_table_density = 0.001;
+                    state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
                 }
                 if ui.button("Add Element...").clicked() {
                     state.periodic_table_open = true;
                     state.periodic_table_target = PeriodicTableTarget::ConfigureGroup;
                     state.periodic_table_selected_z = None;
-                    state.periodic_table_density = 0.001;
+                    state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
                 }
-                ui.add_enabled_ui(!any_fetch_active, |ui| {
-                    if ui.button("Load local ENDF file\u{2026}").clicked() {
+                crate::theme::enabled_ui(ui, !any_fetch_active, |ui| {
+                    if state.expert && ui.button("Load local ENDF file\u{2026}").clicked() {
                         install_local_endf_dialog(state);
                     }
                 });
-            });
+            };
+            if compact {
+                ui.menu_button("Add isotope or element ▾", add);
+            } else {
+                ui.horizontal(add);
+            }
         });
 
         let has_pending = state
@@ -217,16 +216,16 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .iter()
                         .any(|m| m.endf_status == EndfStatus::Pending)
             });
+        if has_pending
+            && state.paused == Some(crate::notice::Operation::Fetch)
+            && ui.button("Retry nuclear data").clicked()
+        {
+            state.paused = None;
+        }
         if has_pending && !state.is_fetching_endf {
             fetch_endf_data(state);
         }
-        if state.is_fetching_endf {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Fetching ENDF data…");
-            });
-        }
+
         let has_failed = state
             .isotope_entries
             .iter()
@@ -240,6 +239,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         if has_failed && !state.is_fetching_endf {
             ui.add_space(4.0);
             if ui.button("Retry failed").clicked() {
+                state.paused = None;
                 for e in &mut state.isotope_entries {
                     if e.endf_status == EndfStatus::Failed {
                         e.endf_status = EndfStatus::Pending;
@@ -258,51 +258,32 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
 
-    density_edit_window(ui, state);
-
-    let has_enabled_iso = state.isotope_entries.iter().any(|e| e.enabled);
-    let has_enabled_grp = state.isotope_groups.iter().any(|g| g.enabled);
-    let has_enabled = has_enabled_iso || has_enabled_grp;
-    let all_iso_loaded = state
-        .isotope_entries
-        .iter()
-        .filter(|e| e.enabled)
-        .all(|e| e.endf_status == EndfStatus::Loaded);
-    let all_grp_loaded = state
-        .isotope_groups
-        .iter()
-        .filter(|g| g.enabled)
-        .all(|g| g.overall_status() == EndfStatus::Loaded);
-    let all_loaded = all_iso_loaded && all_grp_loaded;
-    let can_continue = has_enabled && all_loaded;
-    let has_any_failed = state
-        .isotope_entries
-        .iter()
-        .any(|e| e.enabled && e.endf_status == EndfStatus::Failed)
-        || state.isotope_groups.iter().any(|g| {
-            g.enabled
-                && g.members
-                    .iter()
-                    .any(|m| m.endf_status == EndfStatus::Failed)
-        });
-    let nav_hint = if !has_enabled {
-        "Add an isotope or element group to continue"
-    } else if has_any_failed {
-        "Some isotopes failed \u{2014} remove or retry"
-    } else {
-        "Waiting for ENDF data\u{2026}"
-    };
-    match design::nav_buttons(
+    let res = design::resolution_card(
         ui,
-        Some("\u{2190} Back"),
-        "Continue \u{2192}",
-        can_continue,
-        nav_hint,
-    ) {
-        NavAction::Back => state.nav_prev(),
-        NavAction::Continue => state.nav_next(),
-        NavAction::None => {}
+        &mut state.resolution_enabled,
+        &mut state.resolution_mode,
+        state.geometry.flight_path_m.unwrap_or_default(),
+        &mut state.file_dialogs,
+        crate::file_dialog::ResolutionTarget::Configure,
+    );
+    if res.changed {
+        state.before_calibration = None;
+        state.calibration = None;
+        state.calibration_report = None;
+        state.transmission_settings.instrument = None;
+        state.counts_settings.instrument = None;
+        state.settings_changed();
     }
+    ui.collapsing("Calibrate from a reference sample", |ui| {
+        if design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
+            ui.add(q::temperature_input(&mut state.temperature_k))
+        })
+        .changed()
+        {
+            state.settings_changed();
+        }
+        super::analyze::reference(ui, state);
+    });
 }
 
 struct ChipFlowResult {
@@ -320,13 +301,10 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
     let n_cols = ((avail_w / chip_width).floor() as usize).max(1);
 
     if locked {
-        ui.disable();
+        crate::theme::disable(ui);
     }
 
     let n_individual = state.isotope_entries.len();
-    let n_groups = state.isotope_groups.len();
-    let total = n_individual + n_groups;
-
     egui::Grid::new("isotope_chip_grid")
         .num_columns(n_cols)
         .spacing([6.0, 6.0])
@@ -391,87 +369,34 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
         changed = true;
     }
 
-    if (total > 0) && !locked && ui.small_button("Edit densities...").clicked() {
-        state.editing_isotope_density = Some(0);
-    }
-
     ChipFlowResult { changed }
 }
 
-fn density_edit_window(ui: &mut egui::Ui, state: &mut AppState) {
-    if state.editing_isotope_density.is_none() {
-        return;
-    }
-    if state.is_fetching_endf {
-        state.editing_isotope_density = None;
-        return;
-    }
-
-    let mut close = false;
-    let mut open = true;
-    egui::Window::new("Edit Densities")
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ui.ctx(), |ui| {
-            for entry in state.isotope_entries.iter_mut() {
-                ui.horizontal(|ui| {
-                    ui.label(&entry.symbol);
-                    ui.add(
-                        egui::DragValue::new(&mut entry.initial_density)
-                            .prefix("\u{03c1}\u{2080}=")
-                            .speed(0.0001)
-                            .range(0.0..=1.0),
-                    );
-                });
-            }
-            if !state.isotope_groups.is_empty() && !state.isotope_entries.is_empty() {
-                ui.separator();
-            }
-            for group in state.isotope_groups.iter_mut() {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&group.name).strong());
-                    ui.add(
-                        egui::DragValue::new(&mut group.initial_density)
-                            .prefix("\u{03c1}\u{2080}=")
-                            .speed(0.0001)
-                            .range(0.0..=1.0),
-                    );
-                });
-            }
-            ui.add_space(4.0);
-            if ui.button("Done").clicked() {
-                close = true;
-            }
-        });
-
-    if !open || close {
-        state.editing_isotope_density = None;
-    }
-}
-
 fn fetch_endf_data(state: &mut AppState) {
+    if state.job.is_some() {
+        return;
+    }
+    if state.paused == Some(crate::notice::Operation::Fetch) {
+        return;
+    }
     use nereids_core::types::Isotope;
     use nereids_io::endf as retrieval;
 
+    let mut missing = Vec::new();
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_indices: Vec<usize> = Vec::new();
     for (i, entry) in state.isotope_entries.iter().enumerate() {
         if entry.enabled && entry.endf_status == EndfStatus::Pending {
             let isotope = match Isotope::new(entry.z, entry.a) {
                 Ok(iso) => iso,
-                Err(e) => {
-                    state.status_message = format!("Invalid isotope {}: {}", entry.symbol, e);
+                Err(_) => {
+                    missing.push(entry.symbol.clone());
                     failed_indices.push(i);
                     continue;
                 }
             };
             if retrieval::mat_number(&isotope, state.endf_library).is_none() {
-                state.status_message = format!(
-                    "No MAT number for {} — isotope not in database",
-                    entry.symbol
-                );
+                missing.push(entry.symbol.clone());
                 failed_indices.push(i);
                 continue;
             }
@@ -500,17 +425,14 @@ fn fetch_endf_data(state: &mut AppState) {
             }
             let isotope = match Isotope::new(member.z, member.a) {
                 Ok(iso) => iso,
-                Err(e) => {
-                    state.status_message = format!("Invalid isotope {}: {}", member.symbol, e);
+                Err(_) => {
+                    missing.push(member.symbol.clone());
                     failed_group_members.push((gi, mi));
                     continue;
                 }
             };
             if retrieval::mat_number(&isotope, state.endf_library).is_none() {
-                state.status_message = format!(
-                    "No MAT number for {} \u{2014} isotope not in database",
-                    member.symbol
-                );
+                missing.push(member.symbol.clone());
                 failed_group_members.push((gi, mi));
                 continue;
             }
@@ -528,33 +450,7 @@ fn fetch_endf_data(state: &mut AppState) {
         state.isotope_groups[gi].members[mi].endf_status = EndfStatus::Failed;
     }
 
-    if work.is_empty() {
-        return;
-    }
-
-    for item in &work {
-        for entry in state.isotope_entries.iter_mut() {
-            if entry.z == item.z && entry.a == item.a {
-                entry.endf_status = EndfStatus::Fetching;
-            }
-        }
-        for group in state.isotope_groups.iter_mut() {
-            for member in &mut group.members {
-                if (member.z, member.a) == (item.z, item.a) {
-                    member.endf_status = EndfStatus::Fetching;
-                }
-            }
-        }
-    }
-
-    let (tx, rx) = mpsc::channel();
-    state.pending_endf = Some(rx);
-    state.is_fetching_endf = true;
-    state.status_message = "Fetching ENDF data...".into();
-    let cancel = Arc::clone(&state.cancel_token);
-
-    tracing::info!(isotopes = work.len(), "spawning ENDF fetch (configure)");
-    std::thread::spawn(move || design::endf_fetch_worker(work, cancel, tx));
+    crate::jobs::fetch(state, work, missing);
 }
 
 /// Return distinct enabled isotopes whose fetch failed, including group members.
@@ -630,8 +526,15 @@ fn render_failed_cache_hint(ui: &mut egui::Ui, state: &AppState) {
             continue;
         };
         let path = default_cache_file_path(&iso, library);
+        let location = dirs::home_dir()
+            .and_then(|home| {
+                path.strip_prefix(home)
+                    .ok()
+                    .map(|rest| std::path::Path::new("~").join(rest))
+            })
+            .unwrap_or(path);
         ui.label(
-            egui::RichText::new(format!("    {}", path.display()))
+            egui::RichText::new(format!("    {}", location.display()))
                 .small()
                 .weak()
                 .monospace(),
@@ -650,7 +553,7 @@ fn render_failed_cache_hint(ui: &mut egui::Ui, state: &AppState) {
 }
 
 /// Open a local ENDF picker for the currently selected library.
-fn install_local_endf_dialog(state: &mut AppState) {
+pub(crate) fn install_local_endf_dialog(state: &mut AppState) {
     state.file_dialogs.pick_file(
         crate::file_dialog::DialogIntent::InstallLocalEndf {
             library: state.endf_library,
@@ -673,7 +576,10 @@ pub(crate) fn install_local_endf(
     let (data, endf_text) = match EndfRetriever::read_local(path) {
         Ok(v) => v,
         Err(e) => {
-            state.status_message = format!("Could not read local ENDF: {e}");
+            state.notices.io(
+                crate::notice::Operation::Fetch,
+                crate::notice::operation::FileError::LocalEvaluation(e.to_string()),
+            );
             return;
         }
     };
@@ -682,20 +588,27 @@ pub(crate) fn install_local_endf(
     let label = format!("{}-{a}", isotope.element_symbol().unwrap_or("?"));
 
     if !isotope_in_selection(state, z, a) {
-        state.status_message = format!(
-            "ENDF file is for {label}, but no matching isotope in your selection. Add it first.",
+        state.notices.analysis(
+            crate::notice::Operation::Fetch,
+            crate::notice::operation::unselected_isotope(&label),
         );
         return;
     }
 
+    if state.progress.publish().is_err() {
+        return;
+    }
     let retriever = EndfRetriever::new();
     if let Err(e) = retriever.install_endf_text(&isotope, library, &endf_text) {
-        state.status_message = format!("Could not install local ENDF for {label}: {e}");
+        state.notices.io(
+            crate::notice::Operation::Fetch,
+            crate::notice::operation::FileError::InstallEvaluation(format!("{label}: {e}")),
+        );
         return;
     }
 
     mark_isotope_pending(state, z, a);
-    state.status_message = format!("Loaded local ENDF for {label}");
+    state.notices.info(format!("Loaded local ENDF for {label}"));
 }
 
 #[cfg(test)]

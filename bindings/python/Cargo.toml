@@ -13,12 +13,13 @@ crate-type = ["cdylib"]
 
 [dependencies]
 endf-mat = { workspace = true }
-nereids-counts.workspace = true
+nereids-analysis = { workspace = true, features = ["hdf5"] }
 nereids-core = { workspace = true }
 nereids-endf = { workspace = true }
 nereids-physics = { workspace = true }
 nereids-io = { workspace = true, features = ["hdf5"] }
-nereids-transmission.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 pyo3 = { workspace = true }
 numpy = { workspace = true }
 ndarray = { workspace = true }

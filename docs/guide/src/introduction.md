@@ -30,7 +30,7 @@ NEREIDS ships in several interfaces:
 | **Desktop GUI** (`nereids-gui`) | Interactive analysis with visual feedback |
 | **MCP server** (`nereids-mcp`) | Local AI-agent assisted analysis through manifest-driven workflows |
 
-![NEREIDS landing page](images/landing.png)
+![NEREIDS Home](images/counts-home-light-1440.png)
 
 ## Relationship to SAMMY
 

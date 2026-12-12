@@ -1,4 +1,5 @@
 use super::*;
+use crate::quantity as q;
 fn has_fit_details(state: &AppState) -> bool {
     if state.pixel_fit_result.is_some() || state.last_fit_feedback.is_some() {
         return true;
@@ -14,9 +15,10 @@ fn has_fit_details(state: &AppState) -> bool {
 
 pub(super) fn fit_info_button(ui: &mut egui::Ui, state: &mut AppState) {
     let enabled = has_fit_details(state);
-    let response = ui.add_enabled(
+    let response = crate::theme::control(
+        ui,
         enabled,
-        egui::Button::new(egui::RichText::new("i").strong()).small(),
+        egui::Button::new(egui::RichText::new("Fit details").strong()).small(),
     );
     if response.clicked() {
         state.show_analyze_fit_info = true;
@@ -39,13 +41,13 @@ pub(super) fn fit_info_drawer(ctx: &egui::Context, state: &mut AppState) {
 
     let mut open = state.show_analyze_fit_info;
     egui::Window::new("Fit Details")
-        .open(&mut open)
         .default_width(360.0)
         .default_height(420.0)
         .resizable(true)
         .collapsible(false)
         .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-24.0, 96.0))
         .show(ctx, |ui| {
+            open = !crate::widgets::design::dialog_close(ui);
             egui::ScrollArea::vertical()
                 .id_salt("analyze_fit_details_drawer")
                 .auto_shrink([false, false])
@@ -53,7 +55,7 @@ pub(super) fn fit_info_drawer(ctx: &egui::Context, state: &mut AppState) {
                     fit_feedback_panel(ui, state);
 
                     let selected_fit = state
-                        .selected_pixel
+                        .display_pixel()
                         .and_then(|(y, x)| selected_pixel_fit_result_for_overlay(state, y, x));
                     if let Some(ref result) = selected_fit {
                         ui.add_space(8.0);
@@ -81,6 +83,7 @@ pub(super) fn isotope_track_picker(ctx: &egui::Context, state: &mut AppState) {
         label: String,
         color: egui::Color32,
     }
+    let palette = crate::theme::ThemeColors::from_ctx(ctx);
     let mut entries: Vec<PickerRow> = Vec::new();
     for entry in &state.isotope_entries {
         if entry.enabled && entry.resonance_data.is_some() {
@@ -88,10 +91,11 @@ pub(super) fn isotope_track_picker(ctx: &egui::Context, state: &mut AppState) {
                 z: entry.z,
                 a: entry.a,
                 label: isotope_track_label(&entry.symbol, entry.a),
-                color: design::isotope_dot_color(&entry.symbol),
+                color: palette.series(crate::theme::ordinal(ctx, entry.z, entry.a)),
             });
         }
     }
+
     for group in &state.isotope_groups {
         if group.enabled && group.overall_status() == EndfStatus::Loaded {
             for member in &group.members {
@@ -100,7 +104,7 @@ pub(super) fn isotope_track_picker(ctx: &egui::Context, state: &mut AppState) {
                         z: member.z,
                         a: member.a,
                         label: isotope_track_label(&member.symbol, member.a),
-                        color: design::isotope_dot_color(&member.symbol),
+                        color: palette.series(crate::theme::ordinal(ctx, member.z, member.a)),
                     });
                 }
             }
@@ -113,15 +117,15 @@ pub(super) fn isotope_track_picker(ctx: &egui::Context, state: &mut AppState) {
     }
 
     let mut open = state.show_isotope_track_picker;
-    egui::Window::new("Tick Strips")
-        .open(&mut open)
+    egui::Window::new(q::MARKERS)
         .default_width(280.0)
         .default_height(320.0)
         .resizable(true)
         .collapsible(false)
         .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-24.0, -120.0))
         .show(ctx, |ui| {
-            ui.label(egui::RichText::new("Show diagnostic tick strip for:").small());
+            open = !crate::widgets::design::dialog_close(ui);
+            ui.label(egui::RichText::new(q::MARKERS).small());
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 if ui.small_button("Show all").clicked() {
@@ -140,7 +144,7 @@ pub(super) fn isotope_track_picker(ctx: &egui::Context, state: &mut AppState) {
                         let key = (row.z, row.a);
                         let mut visible = !state.hidden_isotope_tracks.contains(&key);
                         ui.horizontal(|ui| {
-                            if ui.checkbox(&mut visible, "").changed() {
+                            if ui.checkbox(&mut visible, &row.label).changed() {
                                 if visible {
                                     state.hidden_isotope_tracks.remove(&key);
                                 } else {
@@ -151,7 +155,6 @@ pub(super) fn isotope_track_picker(ctx: &egui::Context, state: &mut AppState) {
                             let (rect, _) = ui
                                 .allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                             ui.painter().circle_filled(rect.center(), 4.0, row.color);
-                            ui.label(egui::RichText::new(&row.label).color(row.color));
                         });
                     }
                 });
@@ -164,17 +167,9 @@ fn fit_feedback_panel(ui: &mut egui::Ui, state: &AppState) {
         return;
     };
 
-    let (border_color, bg_color) = if fb.success {
-        (
-            egui::Color32::from_rgb(60, 160, 60),
-            egui::Color32::from_rgba_premultiplied(30, 80, 30, 40),
-        )
-    } else {
-        (
-            egui::Color32::from_rgb(200, 60, 60),
-            egui::Color32::from_rgba_premultiplied(80, 30, 30, 40),
-        )
-    };
+    let c = crate::theme::ThemeColors::from_ctx(ui.ctx());
+    let bg_color = c.bg3;
+    let border_color = if fb.success { c.success } else { c.error };
     egui::Frame::default()
         .fill(bg_color)
         .stroke(egui::Stroke::new(1.5_f32, border_color))
@@ -187,17 +182,21 @@ fn fit_feedback_panel(ui: &mut egui::Ui, state: &AppState) {
                     .strong(),
             );
             for (symbol, density) in &fb.densities {
-                ui.label(format!("{symbol}: {density:.4e} at/barn"));
+                ui.label(format!("{symbol}: {}", q::DENSITY.with_unit(*density)));
             }
             if let Some(t) = fb.temperature_k {
-                ui.label(format!("T = {t:.1} K"));
+                ui.label(format!(
+                    "{} {}",
+                    q::TEMPERATURE.name,
+                    q::TEMPERATURE.with_unit(t)
+                ));
             }
 
             for w in &fb.warnings {
                 ui.label(
                     egui::RichText::new(format!("\u{26A0} {w}"))
-                        .color(egui::Color32::from_rgb(220, 160, 40))
-                        .size(11.0),
+                        .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning)
+                        .size(crate::theme::size(ui, 11.0)),
                 );
             }
         });
@@ -212,128 +211,187 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
 
     ui.add_space(12.0);
     ui.label(egui::RichText::new("Convergence").strong());
-    let conv_f64 = result.converged_map.mapv(|b| if b { 1.0 } else { 0.0 });
-    show_preview(ui, &conv_f64, "Convergence map");
+    if result.partial() {
+        ui.label(crate::state::MAP_CANCELLED);
+    }
     ui.label(
         egui::RichText::new(format!(
             "{}/{} converged",
             result.n_converged, result.n_total
         ))
-        .size(11.0),
+        .size(crate::theme::size(ui, 11.0)),
     );
 
     for w in &result.warnings {
         ui.label(
             egui::RichText::new(format!("\u{26A0} {w}"))
-                .color(egui::Color32::from_rgb(220, 160, 40))
-                .size(11.0),
+                .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning)
+                .size(crate::theme::size(ui, 11.0)),
         );
     }
 }
 
-fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
+pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
+    use nereids_analysis::{Bound, EstimateRole};
+    let report = result.report.as_deref();
     ui.horizontal_wrapped(|ui| {
-        let (label, color) = if result.converged {
-            ("Converged", crate::theme::semantic::GREEN)
+        let (label, color) = crate::guided::result_widgets::fit_status(ui, result);
+        let mark = if label == "Converged" { "✓" } else { "⚠" };
+        ui.label(
+            egui::RichText::new(format!("{mark} {label}"))
+                .color(color)
+                .strong(),
+        );
+        ui.separator();
+        if let Some(report) = report {
+            ui.label(crate::guided::result_widgets::quality(report));
         } else {
-            ("NOT converged", crate::theme::semantic::RED)
-        };
-        ui.label(egui::RichText::new(label).color(color).strong());
-
-        let (gof_label, quality) = state
-            .counts_pixel
-            .as_ref()
-            .or_else(|| {
-                state
-                    .counts_spatial
-                    .as_ref()?
-                    .get(state.selected_pixel?)?
-                    .as_ref()?
-                    .as_ref()
-                    .ok()
-            })
-            .map_or(("chi2_r", result.reduced_chi_squared), |f| {
-                ("Half deviance", f.half_deviance)
-            });
-        if state.uncertainty_is_estimated {
-            ui.label(
-                egui::RichText::new(format!("{} = {:.4} (approx.)", gof_label, quality))
-                    .color(crate::theme::semantic::ORANGE),
-            );
-        } else {
-            ui.label(format!("{} = {:.4}", gof_label, quality));
-        }
-        if let Some(grid) = result.grid {
-            ui.label(if grid.bin_averaged {
-                "Bin-averaged prediction"
-            } else {
-                "Point prediction"
-            });
-            ui.label(format!("Grid refinement level: {}", grid.level));
-            if let Some(shift) = grid.max_shift {
-                ui.label(format!("Largest grid shift: {shift:.3e} standard errors"));
-            } else {
-                ui.label("Grid shift unchecked (no interior parameter)");
-            }
-        }
-        if let Some(reason) = result.termination {
-            ui.label(reason);
-        }
-        if result.termination.is_some() || result.iterations > 0 {
-            ui.label(format!("iter = {}", result.iterations));
-        }
-        if let Some(t) = result.temperature_k {
-            if !state.uncertainty_is_estimated {
-                if let Some(u) = result.temperature_k_unc {
-                    ui.label(format!("T = {t:.1} \u{00b1} {u:.1} K"));
-                } else {
-                    ui.label(format!("T = {t:.1} K"));
-                }
-            } else {
-                ui.label(format!("T = {t:.1} K"));
-            }
+            ui.label(q::quality(
+                false,
+                Some(result.reduced_chi_squared),
+                state.uncertainty_is_estimated
+                    && state.counts_spatial.is_none()
+                    && state.fit_input != FitInput::RawCounts,
+            ));
         }
     });
-
-    ui.add_space(4.0);
-
-    let mut fit_labels: Vec<String> = state
-        .isotope_entries
-        .iter()
-        .filter(|e| e.enabled && e.resonance_data.is_some())
-        .map(|e| e.symbol.clone())
-        .collect();
-    for g in &state.isotope_groups {
-        if g.enabled && g.overall_status() == EndfStatus::Loaded {
-            fit_labels.push(g.name.clone());
-        }
-    }
-    egui::Grid::new("analyze_fit_result_grid")
-        .num_columns(3)
-        .spacing([8.0, 4.0])
+    ui.add_space(6.);
+    egui::Grid::new("fit_parameters")
+        .num_columns(5)
+        .striped(true)
+        .spacing([20., 6.])
         .show(ui, |ui| {
-            ui.label(egui::RichText::new("Entity").small().strong());
-            ui.label(egui::RichText::new("Density").small().strong());
-            ui.label(egui::RichText::new("Unc.").small().strong());
+            for header in ["Quantity", "Value ± error", "Unit", "Setting", "At bound"] {
+                ui.strong(header);
+            }
             ui.end_row();
-
-            for i in 0..result.densities.len() {
-                let name = fit_labels.get(i).map(|s| s.as_str()).unwrap_or("?");
-                ui.label(name);
-                ui.label(format!("{:.6e}", result.densities[i]));
-                if state.uncertainty_is_estimated {
-                    ui.label("approx.");
-                } else {
-                    let unc_str = result
+            if let Some(report) = report {
+                let groups = &report.provenance.settings.spectrum.groups;
+                for e in &report.estimates {
+                    let group = groups
+                        .iter()
+                        .find(|g| EstimateRole::Density(g).name() == e.name);
+                    let (name, unit) = if let Some(g) = group {
+                        (g.name.as_str(), q::DENSITY.unit)
+                    } else if e.name == EstimateRole::Temperature.name() {
+                        (q::TEMPERATURE.name, q::TEMPERATURE.unit)
+                    } else if e.name == EstimateRole::TimeOrigin.name() && e.bound != Bound::Fixed {
+                        (q::ORIGIN.name, q::ORIGIN.unit)
+                    } else if e.name == EstimateRole::FlightPath.name() {
+                        if result.energy_scale_flight_path_m.is_none()
+                            || (e.bound == Bound::Fixed && !state.expert)
+                        {
+                            continue;
+                        }
+                        (q::PATH.name, q::PATH.unit)
+                    } else if state.expert && e.bound != Bound::Fixed {
+                        (e.name.as_str(), "")
+                    } else {
+                        continue;
+                    };
+                    let format = |x| q::for_unit(unit).value(x);
+                    let fixed = e.bound == Bound::Fixed;
+                    let value = if fixed {
+                        format(e.value)
+                    } else {
+                        let error = e
+                            .standard_error
+                            .filter(|v| v.is_finite())
+                            .map_or_else(|| "—".into(), format);
+                        format!("{} ± {error}", format(e.value))
+                    };
+                    ui.label(name);
+                    ui.monospace(value);
+                    ui.label(unit);
+                    ui.label(if report.undetermined.contains(&e.name) {
+                        "Undetermined"
+                    } else if fixed {
+                        "Fixed"
+                    } else {
+                        "Free"
+                    });
+                    ui.label(match e.bound {
+                        Bound::Lower => "Lower",
+                        Bound::Upper => "Upper",
+                        _ => "—",
+                    });
+                    ui.end_row();
+                }
+                if report.estimate(EstimateRole::Temperature).is_none() {
+                    let t = report.provenance.settings.spectrum.temperature;
+                    ui.label(q::TEMPERATURE.name);
+                    ui.monospace(q::TEMPERATURE.value(t.start()));
+                    ui.label(q::TEMPERATURE.unit);
+                    ui.label(if matches!(t, nereids_analysis::Param::Fixed(_)) {
+                        "Fixed"
+                    } else {
+                        "Free"
+                    });
+                    ui.label("—");
+                    ui.end_row();
+                }
+            } else {
+                for (i, &d) in result.densities.iter().enumerate() {
+                    let label = state
+                        .spatial_result
+                        .as_ref()
+                        .and_then(|m| m.isotope_labels.get(i))
+                        .or_else(|| {
+                            state
+                                .isotope_entries
+                                .iter()
+                                .filter(|e| e.enabled)
+                                .nth(i)
+                                .map(|e| &e.symbol)
+                        });
+                    let err = result
                         .uncertainties
                         .as_ref()
                         .and_then(|u| u.get(i))
-                        .map_or("N/A".to_string(), |u| format!("{:.2e}", u));
-                    ui.label(unc_str);
+                        .map_or_else(|| "—".into(), |v| q::DENSITY.value(*v));
+                    ui.label(label.map_or(q::DENSITY.name, String::as_str));
+                    ui.monospace(format!("{} ± {err}", q::DENSITY.value(d)));
+                    ui.label(q::DENSITY.unit);
+                    ui.label("—");
+                    ui.label("—");
+                    ui.end_row();
                 }
-                ui.end_row();
             }
         });
+    if report.is_some_and(|r| r.errors_scaled_by_residual_variance) {
+        ui.label("Standard errors scaled by the residual variance");
+    }
+    if state.expert {
+        ui.horizontal_wrapped(|ui| {
+            if let Some(grid) = result.grid {
+                ui.label(if grid.bin_averaged {
+                    "Bin-averaged prediction"
+                } else {
+                    "Point prediction"
+                });
+                ui.label(format!("Grid refinement level: {}", grid.level));
+                if let Some(shift) = grid.max_shift {
+                    ui.label(format!(
+                        "Largest grid shift: {} standard errors",
+                        q::NUMBER.value(shift)
+                    ));
+                } else {
+                    ui.label("Grid check requires a free parameter away from its bounds");
+                }
+            }
+            if let Some(reason) = result.termination {
+                ui.label(reason);
+            }
+            if result.termination.is_some() || result.iterations > 0 {
+                ui.label(format!("iter = {}", result.iterations));
+            }
+        });
+        if let Some(r) = report
+            && r.dropped_bins > 0
+        {
+            ui.label(format!("Dropped bins: {}", r.dropped_bins));
+        }
+    }
 }
 
 pub(super) fn calibration_summary(
@@ -341,35 +399,31 @@ pub(super) fn calibration_summary(
     cal: &nereids_physics::calibration::Calibration,
 ) {
     use nereids_physics::calibration::CalibrationRole;
+    let errors = nereids_analysis::calibration::standard_errors(cal);
     for (role, label, value, unit) in [
         (
             CalibrationRole::TimeZero,
-            "Time zero",
+            q::ORIGIN.name,
             cal.energy_scale.t0_us,
-            "μs",
+            q::ORIGIN.unit,
         ),
         (
             CalibrationRole::FlightPath,
-            "Flight path",
+            q::PATH.name,
             cal.energy_scale.flight_path_m,
-            "m",
+            q::PATH.unit,
         ),
     ] {
         let detail = match cal.covariance_roles.iter().position(|r| *r == role) {
             None => " (fixed)".into(),
-            Some(i) => match cal
-                .covariance
-                .get(i)
-                .and_then(|row| row.get(i))
-                .copied()
-                .flatten()
-            {
-                Some(variance) if variance.is_finite() && variance >= 0.0 => {
-                    format!(" ± {:.6}", variance.sqrt())
-                }
+            Some(i) => match errors.get(i).copied().flatten() {
+                Some(error) => format!(" ± {}", q::for_unit(unit).value(error)),
                 _ => " (uncertainty unavailable)".into(),
             },
         };
-        ui.label(format!("{label}: {value:.6}{detail} {unit}"));
+        ui.label(format!(
+            "{label}: {}{detail} {unit}",
+            q::for_unit(unit).value(value)
+        ));
     }
 }

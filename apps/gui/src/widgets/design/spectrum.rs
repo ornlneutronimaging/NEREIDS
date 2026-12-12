@@ -1,4 +1,5 @@
 use super::*;
+use crate::quantity as q;
 
 /// Parameters for [`build_spectrum_x_axis`].
 pub(crate) struct SpectrumXAxisParams<'a> {
@@ -21,7 +22,7 @@ pub(crate) fn build_spectrum_x_axis(
     p: &SpectrumXAxisParams<'_>,
 ) -> Option<(Vec<f64>, &'static str)> {
     match p.axis {
-        SpectrumAxis::EnergyEv => Some((p.energies?.to_vec(), "Energy (eV)")),
+        SpectrumAxis::EnergyEv => Some((p.energies?.to_vec(), q::ENERGY_AXIS)),
         SpectrumAxis::TofMicroseconds => {
             let v = match p.spectrum_values {
                 Some(v) => v,
@@ -29,66 +30,24 @@ pub(crate) fn build_spectrum_x_axis(
                     return Some(((0..p.n_tof).map(|i| i as f64).collect(), "Frame index"));
                 }
             };
-            let can_convert = p.flight_path_m.is_finite() && p.flight_path_m > 0.0;
-            match (p.spectrum_unit, p.spectrum_kind) {
-                (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinEdges) => {
-                    let centers: Vec<f64> = v
-                        .windows(2)
-                        .take(p.n_tof)
-                        .map(|w| 0.5 * (w[0] + w[1]))
-                        .collect();
-                    Some((centers, "TOF (\u{03bc}s)"))
-                }
-                (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinCenters) => {
-                    Some((v.iter().take(p.n_tof).copied().collect(), "TOF (\u{03bc}s)"))
-                }
-                (SpectrumUnit::EnergyEv, SpectrumValueKind::BinEdges) => {
-                    if can_convert {
-                        let tof_vals: Vec<f64> = v
-                            .windows(2)
-                            .take(p.n_tof)
-                            .map(|w| {
-                                let center = 0.5 * (w[0] + w[1]);
-                                if center > 0.0 {
-                                    nereids_core::units::EnergyScale::nominal(p.flight_path_m)
-                                        .tof_us(center)
-                                        + p.delay_us
-                                } else {
-                                    f64::NAN
-                                }
-                            })
-                            .collect();
-                        Some((tof_vals, "TOF (\u{03bc}s)"))
-                    } else {
-                        let centers: Vec<f64> = v
-                            .windows(2)
-                            .take(p.n_tof)
-                            .map(|w| 0.5 * (w[0] + w[1]))
-                            .collect();
-                        Some((centers, "Energy (eV)"))
-                    }
-                }
-                (SpectrumUnit::EnergyEv, SpectrumValueKind::BinCenters) => {
-                    if can_convert {
-                        let tof_vals: Vec<f64> = v
-                            .iter()
-                            .take(p.n_tof)
-                            .map(|&e| {
-                                if e > 0.0 {
-                                    nereids_core::units::EnergyScale::nominal(p.flight_path_m)
-                                        .tof_us(e)
-                                        + p.delay_us
-                                } else {
-                                    f64::NAN
-                                }
-                            })
-                            .collect();
-                        Some((tof_vals, "TOF (\u{03bc}s)"))
-                    } else {
-                        Some((v.iter().take(p.n_tof).copied().collect(), "Energy (eV)"))
-                    }
-                }
-            }
+            let axis = nereids_analysis::Axis {
+                values: v.to_vec(),
+                unit: p.spectrum_unit,
+                kind: p.spectrum_kind,
+            };
+            let geometry = nereids_analysis::Geometry {
+                time_zero_us: Some(p.delay_us),
+                flight_path_m: (p.flight_path_m > 0.).then_some(p.flight_path_m),
+            };
+            let scale = nereids_analysis::energy_scale(geometry, false).ok()?;
+            let (mut values, label) =
+                if p.spectrum_unit == SpectrumUnit::EnergyEv && geometry.flight_path_m.is_none() {
+                    (axis.energies(scale).ok()?, q::ENERGY_AXIS)
+                } else {
+                    (axis.detector_times(scale).ok()?, q::TIME_AXIS)
+                };
+            values.truncate(p.n_tof);
+            Some((values, label))
         }
     }
 }
@@ -99,8 +58,9 @@ pub(crate) fn build_spectrum_x_axis(
 /// for each resonance within the data x-range. The caller is responsible
 /// for collecting resonance data from both individual entries and group members.
 pub(crate) fn draw_resonance_dips(
+    color: Color32,
     plot_ui: &mut egui_plot::PlotUi,
-    all_resonance_data: &[nereids_endf::resonance::ResonanceData],
+    all_resonance_data: &[&nereids_endf::resonance::ResonanceData],
     x_values: &[f64],
 ) {
     let (x_min, x_max) = x_values
@@ -115,11 +75,7 @@ pub(crate) fn draw_resonance_dips(
             for lg in &range.l_groups {
                 for res in &lg.resonances {
                     if res.energy >= x_min && res.energy <= x_max {
-                        plot_ui.vline(
-                            VLine::new("", res.energy)
-                                .color(RESONANCE_DIP_COLOR)
-                                .width(0.5_f32),
-                        );
+                        plot_ui.vline(VLine::new("", res.energy).color(color).width(1.0_f32));
                     }
                 }
             }
@@ -140,12 +96,12 @@ pub(crate) fn resonance_energy_to_axis(
         SpectrumAxis::TofMicroseconds => {
             let can_convert = energy_ev > 0.0 && flight_path_m.is_finite() && flight_path_m > 0.0;
             if can_convert {
-                Some(
-                    nereids_core::units::EnergyScale {
-                        t0_us: delay_us,
-                        flight_path_m,
-                    }
-                    .tof_us(energy_ev),
+                nereids_analysis::detector_time(
+                    energy_ev,
+                    nereids_analysis::Geometry {
+                        time_zero_us: Some(delay_us),
+                        flight_path_m: Some(flight_path_m),
+                    },
                 )
             } else if matches!(spectrum_unit, SpectrumUnit::EnergyEv) {
                 Some(energy_ev)
@@ -157,61 +113,23 @@ pub(crate) fn resonance_energy_to_axis(
 }
 
 pub(crate) fn build_fit_line(
-    state: &AppState,
+    color: Color32,
     result: &crate::fit_display::SpectrumDisplay,
     x_values: &[f64],
     n_plot: usize,
 ) -> Option<Line<'static>> {
-    let energies = state.energies.as_ref()?;
-    let fitted = crate::transmission::fitted_spectrum(state, result, energies)?;
+    let fitted = &result.report.as_ref()?.predicted;
     let fit_points = x_values
         .iter()
         .zip(fitted)
         .take(n_plot)
-        .filter(|(x, _)| x.is_finite())
-        .map(|(&x, y)| [x, y])
+        .filter_map(|(&x, &y)| nereids_analysis::plot_point(x, y))
         .collect::<PlotPoints>();
     Some(
-        Line::new("Fit", fit_points)
+        Line::new(q::Series::Fit.name(), fit_points)
             .width(1.25_f32)
-            .color(egui::Color32::from_rgba_unmultiplied(0, 122, 255, 170)),
+            .color(color),
     )
-}
-
-/// Collect individual and grouped resonance data with their density indices.
-pub(crate) fn collect_all_resonance_data_with_mapping(
-    state: &AppState,
-) -> (
-    Vec<nereids_endf::resonance::ResonanceData>,
-    Vec<usize>,
-    Vec<f64>,
-) {
-    let mut all_rd = Vec::new();
-    let mut indices = Vec::new();
-    let mut ratios = Vec::new();
-    let mut density_idx = 0usize;
-
-    for e in &state.isotope_entries {
-        if e.enabled && e.resonance_data.is_some() {
-            all_rd.push(e.resonance_data.clone().unwrap());
-            indices.push(density_idx);
-            ratios.push(1.0);
-            density_idx += 1;
-        }
-    }
-    for g in &state.isotope_groups {
-        if g.enabled && g.overall_status() == EndfStatus::Loaded {
-            for m in &g.members {
-                if let Some(rd) = &m.resonance_data {
-                    all_rd.push(rd.clone());
-                    indices.push(density_idx);
-                    ratios.push(m.ratio);
-                }
-            }
-            density_idx += 1;
-        }
-    }
-    (all_rd, indices, ratios)
 }
 
 /// Build an `Option<Resolution>` from the current resolution settings.
@@ -222,28 +140,26 @@ pub(crate) fn build_resolution_function(
     enabled: bool,
     mode: &ResolutionMode,
     flight_path_m: f64,
-) -> Result<Option<Resolution>, String> {
+) -> Result<Option<Resolution>, nereids_analysis::AnalysisError> {
     if !enabled {
         return Ok(None);
     }
     if !flight_path_m.is_finite() || flight_path_m <= 0. {
-        return Err(crate::state::BROADENING_PATH_REQUIRED.into());
+        return Err(nereids_analysis::AnalysisError::Geometry(
+            crate::state::BROADENING_PATH_REQUIRED.into(),
+        ));
     }
     match mode {
         ResolutionMode::Gaussian {
-            delta_t_us,
-            delta_l_m,
-        } => {
-            let params = GaussianParams::new(flight_path_m, *delta_t_us, *delta_l_m, 0.0)
-                .map_err(|e| format!("Invalid resolution parameters: {e}"))?;
-            Ok(Some(Resolution::Gaussian(params)))
-        }
+            delta_t_us: Some(t),
+            delta_l_m: Some(l),
+        } => nereids_analysis::calibration::gaussian(flight_path_m, *t, *l).map(Some),
+        ResolutionMode::Gaussian { .. } => Err(crate::notice::operation::missing_widths()),
         ResolutionMode::Tabulated {
             data: Some(tab), ..
-        } => Resolution::Tabulated(Arc::clone(tab))
-            .with_flight_path(flight_path_m)
-            .map(Some)
-            .map_err(|e| e.to_string()),
-        ResolutionMode::Tabulated { data: None, .. } => Err("Resolution file not loaded".into()),
+        } => nereids_analysis::calibration::tabulated(Arc::clone(tab), flight_path_m).map(Some),
+        ResolutionMode::Tabulated { data: None, .. } => {
+            Err(crate::notice::operation::missing_pulse())
+        }
     }
 }

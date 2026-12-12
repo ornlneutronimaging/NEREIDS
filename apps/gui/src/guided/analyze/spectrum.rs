@@ -1,16 +1,8 @@
 use super::*;
+use crate::quantity as q;
 pub(super) fn isotope_track_label(symbol: &str, a: u32) -> String {
     let bare_symbol = symbol.split_once('-').map_or(symbol, |(s, _)| s);
     format!("{}{}", superscript_u32(a), bare_symbol)
-}
-
-pub(super) fn compact_isotope_label_from_name(name: &str) -> String {
-    if let Some((symbol, mass)) = name.split_once('-')
-        && let Ok(a) = mass.parse::<u32>()
-    {
-        return format!("{}{}", superscript_u32(a), symbol);
-    }
-    name.to_string()
 }
 
 fn superscript_u32(value: u32) -> String {
@@ -40,7 +32,8 @@ enum SpectrumSelection {
 }
 
 fn active_spectrum_selection(state: &AppState) -> Option<SpectrumSelection> {
-    if let Some(index) = state.selected_roi
+    if !state.inspecting_map()
+        && let Some(index) = state.selected_roi
         && let Some(&roi) = state.rois.get(index)
         && roi.y_end > roi.y_start
         && roi.x_end > roi.x_start
@@ -49,132 +42,109 @@ fn active_spectrum_selection(state: &AppState) -> Option<SpectrumSelection> {
     }
 
     state
-        .selected_pixel
+        .display_pixel()
         .map(|(y, x)| SpectrumSelection::Pixel { y, x })
 }
 
-fn roi_mean_at(data: &ndarray::Array3<f64>, i: usize, roi: RoiSelection) -> f64 {
-    let shape = data.shape();
-    let y0 = roi.y_start.min(shape[1]);
-    let y1 = roi.y_end.min(shape[1]);
-    let x0 = roi.x_start.min(shape[2]);
-    let x1 = roi.x_end.min(shape[2]);
-    if y0 >= y1 || x0 >= x1 {
-        return f64::NAN;
-    }
-
-    let mut sum = 0.0;
-    let mut n = 0usize;
-    for yy in y0..y1 {
-        for xx in x0..x1 {
-            let v = data[[i, yy, xx]];
-            if v.is_finite() {
-                sum += v;
-                n += 1;
-            }
-        }
-    }
-    if n == 0 { f64::NAN } else { sum / n as f64 }
-}
-
+#[cfg(test)]
 pub(super) fn region_transmission(
     state: &AppState,
-    norm: &nereids_io::reduce::NormalizedData,
+    norm: &crate::state::NormalizedData,
 ) -> Result<Vec<f64>, String> {
-    let (_, h, w) = norm.transmission.dim();
-    let mask = super::run::region_mask(state, h, w);
-    let pixels = mask
-        .indexed_iter()
-        .filter_map(|(p, &masked)| (!masked).then_some(p))
-        .collect::<Vec<_>>();
-    let (mut values, _, missing) = super::run::region(state, norm, &pixels)?;
-    for (value, excluded) in values.iter_mut().zip(missing) {
-        if excluded {
-            *value = f64::NAN;
-        }
-    }
-    Ok(values)
+    Ok(super::run::region_data(state, norm)?.plot_values())
 }
 
 pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let selection = active_spectrum_selection(state);
 
-    ui.horizontal(|ui| {
-        ui.label("Selection:");
-        match selection {
-            Some(SpectrumSelection::Roi { .. }) if state.rois.len() > 1 => {
-                ui.label(format!("Union of {} regions", state.rois.len()));
+    let compact = !state.expert
+        && matches!(selection, Some(SpectrumSelection::Pixel { .. }))
+        && ui.available_width() >= 680.;
+    if !compact {
+        ui.horizontal(|ui| {
+            ui.label("Selection:");
+            match selection {
+                Some(SpectrumSelection::Roi { .. }) if state.rois.len() > 1 => {
+                    ui.label(format!("Union of {} regions", state.rois.len()));
+                }
+                Some(SpectrumSelection::Roi { index, roi }) => {
+                    ui.label(format!(
+                        "ROI {}  y:{}-{} x:{}-{}",
+                        index + 1,
+                        roi.y_start,
+                        roi.y_end.saturating_sub(1),
+                        roi.x_start,
+                        roi.x_end.saturating_sub(1)
+                    ));
+                }
+                Some(SpectrumSelection::Pixel { y, x }) => {
+                    ui.label(format!("Pixel ({y}, {x})"));
+                }
+                None => {
+                    ui.label("(none)");
+                }
             }
-            Some(SpectrumSelection::Roi { index, roi }) => {
-                ui.label(format!(
-                    "ROI {}  y:{}-{} x:{}-{}",
-                    index + 1,
-                    roi.y_start,
-                    roi.y_end.saturating_sub(1),
-                    roi.x_start,
-                    roi.x_end.saturating_sub(1)
-                ));
-            }
-            Some(SpectrumSelection::Pixel { y, x }) => {
-                ui.label(format!("Pixel ({y}, {x})"));
-            }
-            None => {
-                ui.label("(none)");
-            }
-        }
-        if let Some(ref norm) = state.normalized {
-            let shape = norm.transmission.shape();
-            let height = shape[1];
-            let width = shape[2];
+            if state.expert
+                && state.guided_step == crate::state::GuidedStep::Analyze
+                && let Some(ref norm) = state.normalized
+            {
+                let shape = norm.transmission.shape();
+                let height = shape[1];
+                let width = shape[2];
 
-            let mut y_val = state.selected_pixel.map_or(0, |(y, _)| y);
-            let mut x_val = state.selected_pixel.map_or(0, |(_, x)| x);
-            let pixel_mode = !matches!(selection, Some(SpectrumSelection::Roi { .. }));
+                let mut y_val = state.selected_pixel.map_or(0, |(y, _)| y);
+                let mut x_val = state.selected_pixel.map_or(0, |(_, x)| x);
+                let pixel_mode = !matches!(selection, Some(SpectrumSelection::Roi { .. }));
 
-            let y_changed = ui
-                .add_enabled(
-                    pixel_mode,
-                    egui::DragValue::new(&mut y_val)
-                        .prefix("y: ")
-                        .range(0..=height.saturating_sub(1)),
-                )
+                let y_changed = design::field(ui, "Row", "", "", |ui| {
+                    crate::theme::control(
+                        ui,
+                        pixel_mode,
+                        egui::DragValue::new(&mut y_val).range(0..=height.saturating_sub(1)),
+                    )
+                })
                 .changed();
-            let x_changed = ui
-                .add_enabled(
-                    pixel_mode,
-                    egui::DragValue::new(&mut x_val)
-                        .prefix("x: ")
-                        .range(0..=width.saturating_sub(1)),
-                )
+                let x_changed = design::field(ui, "Column", "", "", |ui| {
+                    crate::theme::control(
+                        ui,
+                        pixel_mode,
+                        egui::DragValue::new(&mut x_val).range(0..=width.saturating_sub(1)),
+                    )
+                })
                 .changed();
-
-            if y_changed || x_changed {
-                state.selected_pixel = Some((y_val, x_val));
-                state.selected_roi = None;
-                state.clear_spectrum_fit();
+                if y_changed || x_changed {
+                    state.selected_pixel = Some((y_val, x_val));
+                    state.selected_roi = None;
+                    state.settings_changed();
+                }
             }
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            fit_info_button(ui, state);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if state.guided_step == crate::state::GuidedStep::Analyze
+                    && (state.has_results() || state.last_fit_feedback.is_some())
+                {
+                    fit_info_button(ui, state);
+                }
+            });
         });
-    });
+    }
 
-    ui.horizontal(|ui| {
-        ui.label("Axis:");
-        ui.selectable_value(
-            &mut state.analyze_spectrum_axis,
-            SpectrumAxis::EnergyEv,
-            "Energy (eV)",
-        );
-        ui.selectable_value(
-            &mut state.analyze_spectrum_axis,
-            SpectrumAxis::TofMicroseconds,
-            "TOF (\u{03bc}s)",
-        );
-        ui.separator();
-        ui.checkbox(&mut state.show_resonance_dips, "Resonance tracks");
-    });
-
+    if state.expert {
+        ui.horizontal(|ui| {
+            ui.label("Axis:");
+            ui.selectable_value(
+                &mut state.analyze_spectrum_axis,
+                SpectrumAxis::EnergyEv,
+                q::ENERGY_AXIS,
+            );
+            ui.selectable_value(
+                &mut state.analyze_spectrum_axis,
+                SpectrumAxis::TofMicroseconds,
+                q::TIME_AXIS,
+            );
+            ui.separator();
+            ui.checkbox(&mut state.show_resonance_dips, q::MARKERS);
+        });
+    }
     let norm = match state.normalized {
         Some(ref n) => n,
         None => {
@@ -188,18 +158,22 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
         axis: state.analyze_spectrum_axis,
         energies: state.energies.as_deref(),
-        spectrum_values: state.spectrum_values.as_ref().map(|v| v.as_slice()),
-        spectrum_unit: state.spectrum_unit,
-        spectrum_kind: state.spectrum_kind,
-        flight_path_m: state.beamline.flight_path_m,
-        delay_us: state.beamline.delay_us,
+        spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
+        spectrum_unit: state.axis.unit,
+        spectrum_kind: state.axis.kind,
+        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
+        delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
         n_tof,
     }) else {
-        ui.label("Load and normalize data to see spectrum.");
+        if let Some(reason) = state.fit_path_requirement() {
+            ui.label(reason);
+        } else {
+            ui.label("Load and normalize data to see spectrum.");
+        }
         return;
     };
 
-    let selection = match selection {
+    let selection = match active_spectrum_selection(state) {
         Some(selection) => selection,
         None => {
             ui.label("Select a pixel or ROI to view its spectrum.");
@@ -220,71 +194,95 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    let show_counts = display_as_counts(state);
-
-    let observed = state
-        .counts_pixel
-        .as_ref()
-        .and(state.counts_observed.as_ref());
-    let counts_scale: Vec<f64> = if show_counts {
-        let ob = state.open_beam_data.as_ref().unwrap();
-        let c = state.counts_charge_ratio();
-        (0..n_plot)
-            .map(|i| match selection {
-                _ if let Some(data) = observed => c * data.open[i] as f64,
-                SpectrumSelection::Pixel { y, x } => c * ob[[i, y, x]],
-                SpectrumSelection::Roi { roi, .. } => c * roi_mean_at(ob, i, roi),
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let measured_points: PlotPoints = if show_counts {
-        let sample = state.sample_data.as_ref().unwrap();
-        (0..n_plot)
-            .filter(|&i| x_values[i].is_finite())
-            .map(|i| {
-                let y_value = match selection {
-                    _ if let Some(data) = observed => data.sample[i] as f64,
-                    SpectrumSelection::Pixel { y, x } => sample[[i, y, x]],
-                    SpectrumSelection::Roi { roi, .. } => roi_mean_at(sample, i, roi),
-                };
-                [x_values[i], y_value]
-            })
-            .collect()
-    } else {
-        let region = match selection {
-            SpectrumSelection::Roi { .. } => match region_transmission(state, norm) {
-                Ok(values) => Some(values),
-                Err(error) => {
-                    ui.label(error);
-                    return;
-                }
-            },
-            _ => None,
+    let show_counts = if state.guided_step == crate::state::GuidedStep::Results {
+        let path = if state.inspecting_map() {
+            state
+                .spatial_result
+                .as_ref()
+                .and_then(|m| m.report.as_ref().map(|r| r.provenance.settings.path))
+        } else {
+            state
+                .pixel_fit_result
+                .as_ref()
+                .and_then(|f| f.report.as_ref().map(|r| r.provenance.settings.path))
         };
-        (0..n_plot)
-            .filter(|&i| x_values[i].is_finite())
-            .map(|i| {
-                let y_value = match selection {
-                    SpectrumSelection::Pixel { y, x } => norm.transmission[[i, y, x]],
-                    SpectrumSelection::Roi { .. } => region.as_ref().unwrap()[i],
-                };
-                [x_values[i], y_value]
-            })
-            .collect()
+        path.map_or_else(
+            || display_as_counts(state),
+            |p| p == nereids_analysis::FitPath::Counts,
+        )
+    } else {
+        display_as_counts(state)
     };
-    let measured_points = Points::new("Measured", measured_points)
-        .radius(1.4_f32)
-        .color(crate::theme::semantic::RED);
 
-    let ob_line = if show_counts {
+    let matches_selection = |report: &nereids_analysis::FitReport| {
+        use nereids_analysis::Selection;
+        match (selection, &report.selection) {
+            (SpectrumSelection::Pixel { y, x }, Selection::Pixel(row, col)) => {
+                (y, x) == (*row, *col)
+            }
+            (SpectrumSelection::Roi { .. }, Selection::Region(rects)) => {
+                matches!(super::run::selected_region(state), Selection::Region(current) if current == *rects)
+            }
+            _ => false,
+        }
+    };
+    let observed = state
+        .pixel_fit_result
+        .as_ref()
+        .filter(|_| !state.inspecting_map())
+        .and_then(|fit| fit.report.as_deref())
+        .filter(|r| matches_selection(r))
+        .and_then(|r| r.counts.as_ref());
+    let data = match selection {
+        SpectrumSelection::Pixel { y, x } => {
+            super::run::display_spectrum(state, norm, nereids_analysis::Selection::Pixel(y, x))
+        }
+        SpectrumSelection::Roi { .. } => super::run::region_data(state, norm),
+    };
+    let data = match data {
+        Ok(d) => d,
+        Err(e) => {
+            ui.label(e);
+            return;
+        }
+    };
+    let (measured, counts_scale) = if show_counts && let Some([sample, open]) = &data.counts {
+        (
+            sample.clone(),
+            nereids_analysis::scaled_open(open, state.counts_charge_ratio()),
+        )
+    } else if show_counts && let Some(f) = observed {
+        (
+            f.sample.iter().map(|&v| v as f64).collect(),
+            f.scaled_open.clone(),
+        )
+    } else if show_counts {
+        ui.label(q::RELOAD_COUNTS);
+        return;
+    } else {
+        (data.plot_values(), vec![])
+    };
+    let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
+    let measured_points: PlotPoints = x_values
+        .iter()
+        .zip(measured)
+        .filter(|(x, _)| x.is_finite())
+        .map(|(&x, y)| [x, y])
+        .collect();
+    let measured_points = Points::new(q::Series::Measured.name(), measured_points)
+        .radius(1.4_f32)
+        .color(palette.measured);
+
+    let ob_line = if show_counts && counts_scale.len() >= n_plot {
         let pts: PlotPoints = (0..n_plot)
             .filter(|&i| x_values[i].is_finite())
             .map(|i| [x_values[i], counts_scale[i]])
             .collect();
-        Some(Line::new("c \u{00B7} OB", pts))
+        Some(
+            Line::new(q::Series::Beam.name(), pts)
+                .color(palette.beam)
+                .style(q::Series::Beam.style()),
+        )
     } else {
         None
     };
@@ -292,39 +290,42 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let fit_result_for_overlay = match selection {
         SpectrumSelection::Pixel { y, x } => selected_pixel_fit_result_for_overlay(state, y, x),
         SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
-    };
+    }
+    .filter(|fit| {
+        fit.report.as_ref().is_none_or(|report| {
+            matches_selection(report)
+                && (report.provenance.settings.path == nereids_analysis::FitPath::Counts)
+                    == show_counts
+        })
+    });
     let fit_line = if show_counts {
-        let fitted = state.counts_pixel.as_ref().or_else(|| match selection {
-            SpectrumSelection::Pixel { y, x } => state
-                .counts_spatial
-                .as_ref()?
-                .get((y, x))?
-                .as_ref()?
-                .as_ref()
-                .ok(),
-            SpectrumSelection::Roi { .. } => None,
-        });
+        let fitted = fit_result_for_overlay
+            .as_ref()
+            .and_then(|s| s.report.as_ref()?.counts.as_ref())
+            .or(observed);
         fitted.map(|fit| {
             Line::new(
-                "Fitted sample",
+                q::Series::Fit.name(),
                 x_values
                     .iter()
                     .zip(&fit.expected_sample)
                     .map(|(&x, &s)| [x, s])
                     .collect::<PlotPoints>(),
             )
+            .color(palette.fit)
+            .width(1.8_f32)
         })
     } else {
         fit_result_for_overlay
             .as_ref()
-            .and_then(|result| design::build_fit_line(state, result, &x_values, n_plot))
+            .and_then(|result| design::build_fit_line(palette.fit, result, &x_values, n_plot))
     };
 
     let tof_marker_x = x_values
         .get(state.analyze_tof_slice_index.min(n_plot.saturating_sub(1)))
         .copied();
 
-    const STRIP_HEIGHT: f32 = 18.0;
+    let strip_height = crate::theme::size(ui, 18.);
     const MAX_VISIBLE_STRIPS: usize = 6;
     let mut strip_rows: Vec<TickRow<'_>> = Vec::new();
     if state.show_resonance_dips {
@@ -336,11 +337,12 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     z: entry.z,
                     a: entry.a,
                     label: isotope_track_label(&entry.symbol, entry.a),
-                    color: design::isotope_dot_color(&entry.symbol),
+                    color: palette.series(crate::theme::ordinal(ui.ctx(), entry.z, entry.a)),
                     data,
                 });
             }
         }
+
         for group in &state.isotope_groups {
             if group.enabled && group.overall_status() == EndfStatus::Loaded {
                 for member in &group.members {
@@ -349,7 +351,11 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                             z: member.z,
                             a: member.a,
                             label: isotope_track_label(&member.symbol, member.a),
-                            color: design::isotope_dot_color(&member.symbol),
+                            color: palette.series(crate::theme::ordinal(
+                                ui.ctx(),
+                                member.z,
+                                member.a,
+                            )),
                             data,
                         });
                     }
@@ -371,55 +377,82 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let footer_height = if total_strip_count > 0
         && (overflow_count > 0 || !state.hidden_isotope_tracks.is_empty())
     {
-        STRIP_HEIGHT + 4.0
+        strip_height + 4.0
     } else {
         0.0
     };
     let strips_total_height = if n_strips > 0 || footer_height > 0.0 {
-        (n_strips as f32) * STRIP_HEIGHT + 4.0 + footer_height
+        (n_strips as f32) * strip_height + 4.0 + footer_height
     } else {
         0.0
     };
 
-    let plot_height = (ui.available_height() - 20.0 - strips_total_height).max(0.0);
+    ui.horizontal_wrapped(|ui| {
+        if compact && let SpectrumSelection::Pixel { y, x } = selection {
+            ui.strong(format!("Pixel ({y}, {x})"));
+            ui.separator();
+        }
+        design::key(ui, palette.measured, q::Series::Measured);
+        if fit_line.is_some() {
+            design::key(ui, palette.fit, q::Series::Fit);
+        }
+        if ob_line.is_some() {
+            design::key(ui, palette.beam, q::Series::Beam);
+        }
+        if tof_marker_x.is_some() {
+            design::key(ui, palette.time_bin, q::Series::Bin);
+        }
+    });
+    let plot_height = (ui.available_height() - strips_total_height).max(132.);
 
     let y_label = if show_counts {
-        "Counts"
+        q::COUNTS
     } else {
-        "Transmission"
+        q::TRANSMISSION
     };
-    let plot_response = Plot::new("spectrum_plot")
-        .height(plot_height)
-        .x_axis_label(x_label)
-        .y_axis_label(y_label)
-        .legend(egui_plot::Legend::default().position(Corner::RightBottom))
-        .link_axis("analyze_xaxis", [true, false])
-        .show(ui, |plot_ui| {
-            plot_ui.points(measured_points);
-            if let Some(ob) = ob_line {
-                plot_ui.line(ob);
-            }
-            if let Some(fit) = fit_line {
-                plot_ui.line(fit);
-            }
+    let plot_response = design::spectrum(ui, "Measured spectrum", |ui, graph| {
+        graph
+            .height(plot_height)
+            .x_axis_label(x_label)
+            .y_axis_label(y_label)
+            .link_axis("analyze_xaxis", [true, false])
+            .show(ui, |plot_ui| {
+                plot_ui.points(measured_points);
+                if let Some(ob) = ob_line {
+                    plot_ui.line(ob);
+                }
+                if let Some(fit) = fit_line {
+                    plot_ui.line(fit);
+                }
 
-            if let Some(xv) = tof_marker_x {
-                plot_ui.vline(
-                    VLine::new("TOF position", xv)
-                        .color(egui::Color32::from_rgb(255, 165, 0))
-                        .style(egui_plot::LineStyle::dashed_dense()),
-                );
-            }
+                if let Some(xv) = tof_marker_x {
+                    plot_ui.vline(
+                        VLine::new(q::Series::Bin.name(), xv)
+                            .color(palette.time_bin)
+                            .style(q::Series::Bin.style()),
+                    );
+                }
 
-            if state.analyze_spectrum_axis == SpectrumAxis::EnergyEv
-                && let Some((min_ev, max_ev)) = state.fit_energy_range
-            {
-                let style = egui_plot::LineStyle::dashed_dense();
-                let colour = egui::Color32::from_rgb(160, 160, 160);
-                plot_ui.vline(VLine::new("Fit min", min_ev).color(colour).style(style));
-                plot_ui.vline(VLine::new("Fit max", max_ev).color(colour).style(style));
-            }
-        });
+                if state.analyze_spectrum_axis == SpectrumAxis::EnergyEv
+                    && let Some((min_ev, max_ev)) = state.fit_energy_range
+                {
+                    let style = q::Series::Minimum.style();
+                    let colour = palette.fg2;
+                    plot_ui.vline(
+                        VLine::new(q::Series::Minimum.name(), min_ev)
+                            .color(colour)
+                            .style(style),
+                    );
+                    plot_ui.vline(
+                        VLine::new(q::Series::Maximum.name(), max_ev)
+                            .color(colour)
+                            .style(style),
+                    );
+                }
+            })
+    });
+    #[cfg(test)]
+    crate::walkthrough::surface::record_plot(ui.ctx(), *plot_response.transform.frame());
 
     let mut dragged_ruler = None;
     let mut open_picker = false;

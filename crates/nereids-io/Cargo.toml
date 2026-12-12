@@ -11,7 +11,7 @@ categories = ["science"]
 
 [features]
 default = []
-hdf5 = ["dep:hdf5", "dep:serde_json", "dep:serde"]
+hdf5 = ["dep:hdf5", "dep:serde_json", "dep:ron", "dep:serde-value"]
 
 [dependencies]
 endf-mat = { workspace = true }
@@ -19,11 +19,13 @@ zip = { workspace = true }
 dirs = { workspace = true }
 reqwest = { workspace = true }
 nereids-core = { workspace = true }
-ndarray = { workspace = true }
+ndarray = { workspace = true, features = ["serde"] }
 thiserror = { workspace = true }
+ron = { version = "0.12", optional = true }
+serde-value = { version = "0.7", optional = true }
 tiff = { workspace = true }
 hdf5 = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
+serde = {workspace=true, features=["rc"]}
 serde_json = { workspace = true, features = ["float_roundtrip"], optional = true }
 nereids-endf = { workspace = true }
 tempfile = "3"

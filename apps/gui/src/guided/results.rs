@@ -1,116 +1,483 @@
-//! Step 5: Results — compact summary + "Open in Studio" entry point.
-//!
-//! The Results step shows a quick-look summary (convergence stats, density
-//! table, thumbnail map).  Detailed analysis (pixel inspector, export,
-//! colormaps, per-tile toolbelt) lives exclusively in Studio mode.
+use super::{analyze, landing, result_widgets};
+use crate::quantity as q;
+use crate::state::{AppState, Colormap};
+use crate::widgets::{design, image_view};
+use egui_plot::Line;
 
-use super::result_widgets;
-use crate::state::{AppState, StudioDocTab, UiMode};
-use crate::widgets::design;
-use crate::widgets::image_view::show_preview;
-
-/// Draw the Results step content.
 pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
-    design::content_header(ui, "Results", "Analysis summary");
-
-    match state.spatial_result {
-        Some(ref r) => {
-            let has_temp = r.temperature_map.is_some();
-            let needed = r.density_maps.len() + 1 + has_temp as usize;
-            if state.tile_display.len() < needed {
-                let n = r.density_maps.len();
-                state.init_tile_display(n);
-            }
-        }
-        None => {
-            ui.label("Run spatial mapping (Analyze step) to see results here.");
-            if design::nav_buttons(
-                ui,
-                Some("\u{2190} Back"),
-                "Open in Studio",
-                false,
-                "Run analysis first",
-            ) == design::NavAction::Back
-            {
-                state.nav_prev();
-            }
-            return;
+    if let Some(map) = &state.spatial_result
+        && state.pixel_fit_result.is_none()
+        && state.display_pixel().is_none()
+        && !map.converged_map.is_empty()
+    {
+        let (h, w) = map.converged_map.dim();
+        state.map_cursor = Some((h / 2, w / 2));
+    }
+    let format = state.export_kind();
+    state.notices.active.retain(
+        |n| !matches!(n.action, Some(crate::notice::Action::ExportAs(kind, _)) if kind != format),
+    );
+    let exporting = state.results_tab == 3;
+    let disabled = if exporting && state.export_directory.is_none() {
+        Some("Choose an export folder.")
+    } else {
+        None
+    };
+    if super::title(
+        ui,
+        state,
+        if exporting {
+            "Export results"
+        } else {
+            "Export"
+        },
+        disabled,
+    ) {
+        if exporting {
+            crate::jobs::start(
+                state,
+                crate::notice::Operation::Export,
+                result_widgets::run_export,
+            );
+        } else {
+            state.results_tab = 3;
         }
     }
+    ui.add_space(8.);
 
-    let result = state.spatial_result.as_ref().unwrap();
-
-    result_widgets::summary_card(
-        ui,
-        result,
-        state.uncertainty_is_estimated && state.counts_spatial.is_none(),
-        state.counts_spatial.as_ref(),
-    );
-    ui.add_space(4.0);
-
+    ui.horizontal_wrapped(|ui| {
+        if state.pixel_fit_result.is_some() && state.spatial_result.is_some() {
+            let mut map = state.map_cursor.is_some();
+            design::field(ui, q::VIEW, "", "", |ui| {
+                egui::ComboBox::from_id_salt("result_view")
+                    .width(crate::theme::size(ui, 94.))
+                    .selected_text(if map { q::MAP } else { q::SINGLE_FIT })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut map, false, q::SINGLE_FIT);
+                        ui.selectable_value(&mut map, true, q::MAP);
+                    })
+                    .response
+            });
+            if map != state.map_cursor.is_some() {
+                state.map_cursor = map.then_some(state.selected_pixel.unwrap_or((0, 0)));
+                state.results_tab = 0;
+            }
+            ui.separator();
+        }
+        for (idx, name) in ["Fit", "Residuals", "Provenance"].into_iter().enumerate() {
+            ui.selectable_value(&mut state.results_tab, idx, name);
+        }
+        if state.spatial_result.is_some() {
+            ui.selectable_value(&mut state.results_tab, 4, "Summary");
+        }
+        ui.separator();
+        landing::tools(ui, state);
+    });
+    ui.separator();
+    if state.results_tab == 3 {
+        if exporting {
+            export(ui, state);
+        }
+        return;
+    }
+    if state.results_tab == 4
+        && let Some(map) = &state.spatial_result
     {
-        let conv_pct = if result.n_total > 0 {
-            100.0 * result.n_converged as f64 / result.n_total as f64
-        } else {
-            0.0
-        };
-        let (quality_label, values): (_, Vec<f64>) = if let Some(fits) = &state.counts_spatial {
-            (
-                "Mean half deviance",
-                fits.iter()
-                    .flatten()
-                    .filter_map(|r| r.as_ref().ok().map(|f| f.half_deviance))
-                    .collect(),
-            )
-        } else {
-            (
-                "Mean χ²ᵣ",
-                result
-                    .chi_squared_map
-                    .iter()
-                    .copied()
-                    .filter(|x| x.is_finite())
-                    .collect(),
-            )
-        };
-        let mean_chi2 = values.iter().sum::<f64>() / values.len() as f64;
-        let n_iso = result.density_maps.len();
-        let pct = format!("{conv_pct:.1}%");
-        let chi2 = format!("{mean_chi2:.2}");
-        let n_iso_str = format!("{n_iso}");
-        design::stat_row(
+        result_widgets::summary_card(
             ui,
-            &[
-                (&pct, "Converged"),
-                (&chi2, quality_label),
-                (&n_iso_str, "Isotopes"),
-            ],
+            map,
+            state.uncertainty_is_estimated,
+            state.counts_spatial.as_ref(),
+        );
+        return;
+    }
+    let mapped = state.inspecting_map();
+    if state.results_tab == 2 {
+        provenance(ui, state);
+        return;
+    }
+    let compact = ui.ctx().content_rect().height() < 800.;
+    if mapped && ui.available_width() >= 940. {
+        ui.horizontal_top(|ui| {
+            let width = (ui.available_width() * 0.36).min(540.);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 480.),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| map_view(ui, state),
+            );
+            ui.vertical(|ui| details(ui, state, if compact { 260. } else { 390. }));
+        });
+    } else {
+        if mapped {
+            map_view(ui, state);
+        }
+        details(
+            ui,
+            state,
+            if mapped {
+                230.
+            } else if compact {
+                280.
+            } else {
+                340.
+            },
         );
     }
-    ui.add_space(12.0);
+}
 
-    if let Some(data) = result.density_maps.first() {
-        design::card_with_header(ui, "Density Map Preview", None, |ui| {
-            if let Some(sym) = result.isotope_labels.first() {
-                ui.label(egui::RichText::new(sym).small());
+fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
+    use crate::notice::Operation::Inspect;
+    if state.inspecting_map()
+        && state.job.is_none()
+        && state.paused != Some(Inspect)
+        && let Some((y, x)) = state.display_pixel()
+        && state
+            .spatial_result
+            .as_ref()
+            .is_some_and(|m| m.report.is_some() && m.converged_map.get((y, x)) == Some(&true))
+        && analyze::map_pixel(state, y, x).is_none()
+    {
+        crate::jobs::start(state, Inspect, move |s| {
+            if let Err(e) = analyze::run::inspect(s, y, x) {
+                s.notices.analysis(Inspect, e);
+            } else {
+                s.notices.info("Pixel ready".into());
             }
-            show_preview(ui, data, "Results preview");
         });
     }
-    ui.add_space(12.0);
-
-    match design::nav_buttons(
-        ui,
-        Some("\u{2190} Back"),
-        "Open in Studio \u{2192}",
-        true,
-        "",
-    ) {
-        design::NavAction::Back => state.nav_prev(),
-        design::NavAction::Continue => {
-            state.studio_doc_tab = StudioDocTab::Analysis;
-            state.ui_mode = UiMode::Studio;
+    if state.results_tab == 1 {
+        let report = state
+            .pixel_fit_result
+            .as_ref()
+            .filter(|_| !state.inspecting_map())
+            .and_then(|f| f.report.clone())
+            .or_else(|| {
+                let (y, x) = state.display_pixel()?;
+                analyze::map_pixel(state, y, x)
+            });
+        if let Some(report) = report {
+            let raw = report
+                .counts
+                .as_ref()
+                .map_or(&report.residuals, |c| &c.sample_residuals);
+            let mut show_raw = ui.data(|d| {
+                d.get_temp::<bool>(egui::Id::new("raw residuals"))
+                    .unwrap_or_default()
+            });
+            if state.expert && ui.checkbox(&mut show_raw, "Raw residuals").changed() {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("raw residuals"), show_raw));
+            }
+            let standardized = !(state.expert && show_raw);
+            let residuals = if standardized {
+                let Some(r) = &report.standardized_residuals else {
+                    ui.label("Residual uncertainty is unavailable. Fit again or view raw residuals in Expert.");
+                    return;
+                };
+                r
+            } else {
+                raw
+            };
+            if let Some(rms) = residuals.rms {
+                ui.label(format!(
+                    "Root mean square residual   {}",
+                    q::NUMBER.value(rms)
+                ));
+            }
+            let source = &report.provenance;
+            let Some(energies) = nereids_analysis::energy_scale(source.geometry, false)
+                .ok()
+                .and_then(|scale| source.axis.energies(scale).ok())
+            else {
+                ui.label(q::AXIS_UNAVAILABLE);
+                return;
+            };
+            if energies.len() != residuals.values.len() {
+                ui.label(q::RESIDUAL_LENGTH);
+                return;
+            }
+            let points: Vec<[f64; 2]> = energies
+                .into_iter()
+                .zip(&residuals.values)
+                .filter_map(|(energy, v)| Some([energy, (*v)?]))
+                .collect();
+            if state.expert
+                && let Some(max) = residuals.max_abs
+            {
+                ui.label(format!(
+                    "Maximum absolute residual   {}   ·   {} points",
+                    q::NUMBER.value(max),
+                    points.len()
+                ));
+            }
+            let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
+            let zero = palette.fg2;
+            design::spectrum(ui, "Residuals plot", |ui, graph| {
+                graph
+                    .height(height)
+                    .x_axis_label(q::ENERGY_AXIS)
+                    .y_axis_label(if standardized {
+                        "Standardized residual"
+                    } else {
+                        "Residual"
+                    })
+                    .show(ui, |plot| {
+                        if standardized && !points.is_empty() {
+                            let a = points[0][0];
+                            let b = points[points.len() - 1][0];
+                            plot.polygon(
+                                egui_plot::Polygon::new(
+                                    q::Series::Band.name(),
+                                    vec![[a, -2.], [b, -2.], [b, 2.], [a, 2.]],
+                                )
+                                .fill_color(zero.gamma_multiply(0.14))
+                                .stroke(egui::Stroke::new(1_f32, palette.border)),
+                            );
+                        }
+                        plot.hline(
+                            egui_plot::HLine::new(q::Series::Zero.name(), 0.)
+                                .color(zero)
+                                .style(q::Series::Zero.style()),
+                        );
+                        plot.line(
+                            Line::new(q::Series::Residual.name(), points).color(palette.accent),
+                        );
+                    })
+            });
+        } else {
+            ui.label("Select a fitted pixel to view residuals.");
         }
-        design::NavAction::None => {}
+        return;
+    }
+    analyze::spectrum_view(ui, state, height);
+    if !state.inspecting_map()
+        && let Some(single) = &state.pixel_fit_result
+    {
+        analyze::results::fit_results_panel(ui, state, single);
+    } else {
+        result_widgets::pixel_inspector(ui, state);
+    }
+}
+
+fn provenance(ui: &mut egui::Ui, state: &AppState) {
+    let provenance = state
+        .pixel_fit_result
+        .as_ref()
+        .filter(|_| !state.inspecting_map())
+        .and_then(|r| r.report.as_ref().map(|f| &f.provenance))
+        .or_else(|| {
+            state
+                .spatial_result
+                .as_ref()?
+                .report
+                .as_ref()
+                .map(|m| &m.provenance)
+        });
+    let Some(p) = provenance else {
+        ui.label("This project has no recorded fit settings.");
+        return;
+    };
+    let settings = &p.settings;
+    ui.heading(format!(
+        "{} fit",
+        match settings.path {
+            nereids_analysis::FitPath::Counts => q::COUNTS,
+            nereids_analysis::FitPath::Transmission => q::TRANSMISSION,
+        }
+    ));
+    for (quantity, value) in [
+        (q::PATH, p.geometry.flight_path_m),
+        (q::ORIGIN, p.geometry.time_zero_us),
+        (q::TEMPERATURE, Some(settings.spectrum.temperature.start())),
+    ] {
+        if let Some(value) = value {
+            ui.label(format!("{}   {}", quantity.name, quantity.with_unit(value)));
+        }
+    }
+    for group in &settings.spectrum.groups {
+        ui.label(format!(
+            "{}   {}",
+            group.name,
+            q::DENSITY.with_unit(group.density.start())
+        ));
+    }
+    if let Some((low, high)) = settings.spectrum.energy_range_ev {
+        ui.label(format!(
+            "Fit window   {} to {}",
+            q::ENERGY.value(low),
+            q::ENERGY.with_unit(high)
+        ));
+    }
+    if state.expert
+        && let Ok(text) =
+            serde_json::to_string_pretty(&(&p.settings, &p.geometry, &p.calibration, &p.exposure))
+    {
+        ui.monospace(text);
+    }
+}
+
+fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
+    let Some(map) = state.spatial_result.as_ref() else {
+        return;
+    };
+    let n = map.density_count();
+    let mut labels = map.isotope_labels.clone();
+    if map.temperature_plane().is_some() {
+        labels.push(q::TEMPERATURE.name.into());
+    }
+    if map.report.is_some() {
+        labels.push(q::QUALITY.name.into());
+    }
+    labels.push("Fit status".into());
+    let mut index = state.map_display_isotope.min(labels.len() - 1);
+    if index < n && map.density_plane(index, false).is_none() {
+        index = labels.len() - 1;
+    }
+    design::field(ui, q::MAP, "", "", |ui| {
+        egui::ComboBox::from_id_salt("map")
+            .selected_text(&labels[index])
+            .show_ui(ui, |ui| {
+                for (i, name) in labels.iter().enumerate() {
+                    if (i >= n || map.density_plane(i, false).is_some())
+                        && ui.selectable_value(&mut index, i, name).clicked()
+                    {
+                        state.map_display_isotope = i;
+                    }
+                }
+            })
+            .response
+    });
+    let status = index == labels.len() - 1;
+    let quality = map.report.is_some() && index == labels.len() - 2;
+    let i = if quality { n + 1 } else { index };
+    let data = if quality || status {
+        Some(&map.chi_squared_map)
+    } else if i < n {
+        map.density_plane(i, false)
+    } else {
+        map.temperature_plane()
+    };
+    let Some(data) = data else {
+        return;
+    };
+    let label = if status {
+        "fit-status"
+    } else if quality {
+        "fit-quality"
+    } else if i < n {
+        labels[i].as_str()
+    } else {
+        "temperature"
+    };
+    let cmap = state
+        .tile_display
+        .get(i)
+        .map_or(Colormap::Viridis, |tile| tile.colormap);
+    let quantity = if quality {
+        q::QUALITY
+    } else if i < n {
+        q::DENSITY
+    } else {
+        q::TEMPERATURE
+    };
+    if status {
+        ui.label("Fit status");
+    } else if quality {
+        ui.label(q::metric(state.counts_spatial.is_some()));
+    } else {
+        ui.label(quantity.heading());
+    }
+    let selected = state.display_pixel();
+    ui.horizontal_top(|ui| {
+        let height = if ui.ctx().content_rect().width() < 1100. {
+            260.
+        } else {
+            360.
+        };
+        let size = ui
+            .allocate_ui_with_layout(
+                egui::vec2(ui.available_width() - crate::theme::size(ui, 90.), height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    let (pixel, rect) = image_view::show_colormapped_image_with_roi(
+                        ui, data, label, cmap, map, selected, &map.rois,
+                    );
+                    if let Some(pixel) = pixel {
+                        if state.paused == Some(crate::notice::Operation::Inspect) {
+                            state.paused = None;
+                        }
+                        if state.pixel_fit_result.is_some() {
+                            state.map_cursor = Some(pixel);
+                        } else {
+                            state.selected_pixel = Some(pixel);
+                            state.selected_roi = None;
+                        }
+                    }
+                    rect.height()
+                },
+            )
+            .inner;
+        if !status {
+            result_widgets::draw_colorbar(quantity, ui, data, cmap, size);
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        if status {
+            let (r, g, b) = image_view::FITTED;
+            crate::theme::swatch(ui, (r, g, b));
+            ui.label("Fitted");
+        }
+        for ((r, g, b), label) in [
+            (image_view::FAILED, "Failed"),
+            (image_view::MASKED, "Masked"),
+            (image_view::UNFITTED, "Unfitted"),
+        ] {
+            crate::theme::swatch(ui, (r, g, b));
+            ui.label(label);
+        }
+    });
+    if state.expert && !status {
+        result_widgets::tile_toolbelt(
+            ui,
+            i,
+            label,
+            &mut state.tile_display,
+            &mut state.file_dialogs,
+            state.job.is_some(),
+        );
+    }
+    for warning in &map.warnings {
+        ui.label(warning);
+    }
+}
+
+fn export(ui: &mut egui::Ui, state: &mut AppState) {
+    if let Some(reason) = crate::edits::stale(state) {
+        ui.strong(format!(
+            "{reason} changed. Export uses the settings saved with this fit."
+        ));
+    }
+    if !state.inspecting_map() {
+        ui.label("Export the fit report, including uncertainties and settings, as fit.json.");
+    } else {
+        design::field(ui, "Format", "", "", |ui| {
+            let current_label = state.export_format.label();
+            egui::ComboBox::from_id_salt("dock_export_format")
+                .selected_text(current_label)
+                .show_ui(ui, |ui| {
+                    for fmt in crate::state::ExportFormat::ALL {
+                        ui.selectable_value(&mut state.export_format, fmt, fmt.label());
+                    }
+                })
+                .response
+        });
+    }
+    if ui.button("Choose export folder").clicked() {
+        state.file_dialogs.pick_folder(
+            crate::file_dialog::DialogIntent::ExportDirectory,
+            Default::default(),
+        );
+    }
+    if let Some(dir) = &state.export_directory {
+        ui.label(dir.display().to_string());
     }
 }

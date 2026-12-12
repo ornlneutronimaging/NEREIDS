@@ -1,129 +1,77 @@
 use super::*;
+use crate::quantity as q;
 fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolStripCenter) {
-    ui.horizontal(|ui| {
-        let has_sel = state.selected_roi.is_some_and(|i| i < state.rois.len());
-        if ui
-            .add_enabled(has_sel, egui::Button::new("⌫"))
-            .on_hover_text("Delete selected ROI")
-            .clicked()
-            && let Some(idx) = state.selected_roi
-            && idx < state.rois.len()
-        {
-            state.log_provenance(
-                crate::state::ProvenanceEventKind::ConfigChanged,
-                format!("ROI #{} deleted", idx + 1),
-            );
-            state.rois.remove(idx);
-            state.selected_roi = match state.selected_roi {
-                Some(s) if s == idx => None,
-                Some(s) if s > idx => Some(s - 1),
-                other => other,
-            };
-            state.clear_analyze_downstream();
-        }
+    ui.horizontal_wrapped(|ui| {
+        if !state.rois.is_empty() {
+            ui.label(crate::widgets::image_view::region_state(state.selected_roi));
+            let has_sel = state.selected_roi.is_some_and(|i| i < state.rois.len());
+            if crate::theme::control(ui, has_sel, egui::Button::new("Delete region"))
+                .on_hover_text("Delete selected ROI")
+                .clicked()
+                && let Some(idx) = state.selected_roi
+                && idx < state.rois.len()
+            {
+                state.log_provenance(
+                    crate::state::ProvenanceEventKind::ConfigChanged,
+                    format!("ROI #{} deleted", idx + 1),
+                );
+                state.rois.remove(idx);
+                state.selected_roi = match state.selected_roi {
+                    Some(s) if s == idx => None,
+                    Some(s) if s > idx => Some(s - 1),
+                    other => other,
+                };
+                state.settings_changed();
+            }
 
-        if ui
-            .add_enabled(!state.rois.is_empty(), egui::Button::new("⊘"))
+            if crate::theme::control(
+                ui,
+                !state.rois.is_empty(),
+                egui::Button::new("Clear regions"),
+            )
             .on_hover_text("Clear all ROIs")
             .clicked()
-        {
-            let n = state.rois.len();
-            state.log_provenance(
-                crate::state::ProvenanceEventKind::ConfigChanged,
-                format!("Cleared all {n} ROIs"),
-            );
-            state.rois.clear();
-            state.selected_roi = None;
-            state.clear_analyze_downstream();
+            {
+                let n = state.rois.len();
+                state.log_provenance(
+                    crate::state::ProvenanceEventKind::ConfigChanged,
+                    format!("Cleared all {n} ROIs"),
+                );
+                state.rois.clear();
+                state.selected_roi = None;
+                state.settings_changed();
+            }
+
+            ui.separator();
         }
-
-        ui.separator();
-
+        if !state.expert {
+            return;
+        }
         match center {
             ImageToolStripCenter::None => {}
             ImageToolStripCenter::Tof { n_bins } => {
-                let slider_width = (ui.available_width() - 118.0).clamp(180.0, 360.0);
-                let slider = egui::Slider::new(
-                    &mut state.analyze_tof_slice_index,
-                    0..=n_bins.saturating_sub(1),
-                )
-                .show_value(true);
-                ui.add_sized([slider_width, 18.0], slider)
-                    .on_hover_text("TOF slice shown in the image");
-            }
-            ImageToolStripCenter::Isotope { labels } => {
-                let n_isotopes = labels.len();
-                if n_isotopes > 1 {
-                    let idx = state.map_display_isotope.min(n_isotopes - 1);
-                    let current = labels.get(idx).map(String::as_str).unwrap_or("?");
-                    egui::ComboBox::from_id_salt("isotope_map_select")
-                        .selected_text(current)
-                        .width(88.0)
-                        .show_ui(ui, |ui| {
-                            for (i, name) in labels.iter().enumerate() {
-                                ui.selectable_value(&mut state.map_display_isotope, i, name);
-                            }
-                        })
-                        .response
-                        .on_hover_text("Density map isotope");
-                }
+                let bins = 0..=n_bins.saturating_sub(1);
+                design::field(ui, "Time bin", "", "", |ui| {
+                    ui.spacing_mut().slider_width = (ui.available_width() - 74.).clamp(55., 360.);
+                    let slider =
+                        egui::Slider::new(&mut state.analyze_tof_slice_index, bins.clone())
+                            .show_value(false);
+                    let r = ui.add(slider);
+                    let index = ui
+                        .add(egui::DragValue::new(&mut state.analyze_tof_slice_index).range(bins));
+                    ui.ctx()
+                        .accesskit_node_builder(index.id, |n| n.set_label(q::BIN_INDEX));
+                    r
+                })
+                .on_hover_text(format!("Selected {} slice", q::FLIGHT_TIME));
             }
         }
-
-        ui.separator();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            run_action_buttons(ui, state);
-        });
     });
 }
 
 /// Display the spatial result or preview image with pixel and region selection.
 pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
-    if let Some(ref result) = state.spatial_result {
-        let n_isotopes = result.density_maps.len();
-        if n_isotopes == 0 {
-            ui.label("No density maps available.");
-            return;
-        }
-
-        let idx = state.map_display_isotope.min(n_isotopes - 1);
-        let isotope_labels = result
-            .isotope_labels
-            .iter()
-            .map(|s| compact_isotope_label_from_name(s))
-            .collect();
-
-        let (clicked, image_rect) = show_colormapped_image_with_roi(
-            ui,
-            &result.density_maps[idx],
-            &result.isotope_labels[idx],
-            crate::state::Colormap::Viridis,
-            &state.rois,
-            if state.selected_roi.is_some() {
-                None
-            } else {
-                state.selected_pixel
-            },
-        );
-        image_color_bar(
-            ui,
-            &result.density_maps[idx],
-            crate::state::Colormap::Viridis,
-            image_rect.width(),
-        );
-        image_tool_strip(
-            ui,
-            state,
-            ImageToolStripCenter::Isotope {
-                labels: isotope_labels,
-            },
-        );
-        if let Some((y, x)) = clicked {
-            state.selected_pixel = Some((y, x));
-            state.selected_roi = None;
-            state.clear_spectrum_fit();
-        }
-    } else if let Some(ref norm) = state.normalized {
+    if let Some(ref norm) = state.normalized {
         let n_tof = norm.transmission.shape()[0];
         if n_tof == 0 {
             ui.label("(no data)");
@@ -140,15 +88,30 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .unwrap()
                     .index_axis(Axis(0), state.analyze_tof_slice_index)
                     .to_owned();
-                ("Sample counts (TOF slice):", s)
+                (q::SAMPLE_BIN, s)
             } else {
                 let s = norm
                     .transmission
                     .index_axis(Axis(0), state.analyze_tof_slice_index)
                     .to_owned();
-                ("Transmission (TOF slice):", s)
+                (q::TRANSMISSION_BIN, s)
             };
-            ui.label(label);
+            if ui.available_width() < 250. && crate::theme::settings(ui.ctx()).size.scale() > 1. {
+                ui.label(if show_counts {
+                    q::COUNTS
+                } else {
+                    q::TRANSMISSION
+                })
+                .on_hover_text(label);
+            } else {
+                ui.label(label);
+            }
+            let reserve = if state.expert || !state.rois.is_empty() {
+                80.
+            } else {
+                44.
+            };
+            let height = (ui.available_height() - reserve).max(120.);
 
             let sel_roi = state.selected_roi;
             let sel_px = if sel_roi.is_some() {
@@ -156,15 +119,19 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
             } else {
                 state.selected_pixel
             };
-            let (editor_result, image_rect) = show_image_with_roi_editor(
-                ui,
-                &slice,
-                label,
-                crate::state::Colormap::Viridis,
-                &state.rois,
-                sel_roi,
-                sel_px,
-            );
+            let (editor_result, image_rect) = ui
+                .allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
+                    show_image_with_roi_editor(
+                        ui,
+                        &slice,
+                        label,
+                        crate::state::Colormap::Viridis,
+                        &state.rois,
+                        sel_roi,
+                        sel_px,
+                    )
+                })
+                .inner;
             apply_roi_editor_result(state, editor_result);
             image_color_bar(
                 ui,
@@ -175,7 +142,7 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
             image_tool_strip(ui, state, ImageToolStripCenter::Tof { n_bins: n_tof });
         }
     } else if let Some(ref preview) = state.preview_image {
-        ui.label("Preview (summed counts):");
+        ui.label(q::SUMMED);
         let sel_roi = state.selected_roi;
         let sel_px = if sel_roi.is_some() {
             None
@@ -185,7 +152,7 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let (editor_result, image_rect) = show_image_with_roi_editor(
             ui,
             preview,
-            "Preview (summed counts):",
+            q::SUMMED,
             crate::state::Colormap::Viridis,
             &state.rois,
             sel_roi,
@@ -202,14 +169,6 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
     } else {
         ui.label("Load and normalize data to see preview.");
     }
-
-    ui.add_space(8.0);
-    ui.separator();
-    let fit_controls_height = (ui.available_height() - 4.0).max(120.0);
-    egui::ScrollArea::vertical()
-        .id_salt("analyze_image_fit_controls")
-        .max_height(fit_controls_height)
-        .show(ui, |ui| fit_controls(ui, state, fit_controls_height));
 }
 
 fn image_color_bar(
@@ -237,7 +196,7 @@ fn image_color_bar(
                 egui::pos2(x1, response.rect.bottom()),
             ),
             0.0,
-            egui::Color32::from_rgb(r, g, b),
+            crate::theme::map_color((r, g, b)),
         );
     }
     painter.rect_stroke(
@@ -246,31 +205,28 @@ fn image_color_bar(
         egui::Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color),
         egui::StrokeKind::Inside,
     );
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(format_value(vmin)).small().weak());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(format_value(vmax)).small().weak());
-        });
-    });
-}
-
-fn format_value(value: f64) -> String {
-    if !value.is_finite() {
-        "NaN".to_string()
-    } else if value.abs() >= 1.0e4 || (value != 0.0 && value.abs() < 1.0e-3) {
-        format!("{value:.3e}")
-    } else {
-        format!("{value:.4}")
-    }
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 16.),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.label(egui::RichText::new(q::NUMBER.value(vmin)).small().weak());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(q::NUMBER.value(vmax)).small().weak());
+            });
+        },
+    );
 }
 
 /// Apply the result of the ROI editor interaction to the state.
 fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
     match result {
         RoiEditorResult::DrawnNew(roi) => {
+            if state.target != Selection::Map {
+                state.target = Selection::Region;
+            }
             state.rois.push(roi);
             state.selected_roi = Some(state.rois.len() - 1);
-            state.clear_analyze_downstream();
+            state.settings_changed();
             state.log_provenance(
                 crate::state::ProvenanceEventKind::ConfigChanged,
                 format!(
@@ -286,7 +242,7 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
         RoiEditorResult::Moved { index, new_roi } => {
             if index < state.rois.len() {
                 state.rois[index] = new_roi;
-                state.clear_analyze_downstream();
+                state.settings_changed();
                 state.selected_roi = Some(index);
                 state.log_provenance(
                     crate::state::ProvenanceEventKind::ConfigChanged,
@@ -305,21 +261,21 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
             if index < state.rois.len() {
                 state.rois[index] = new_roi;
                 state.selected_roi = Some(index);
-                state.clear_spectrum_fit();
+                state.settings_changed();
             }
         }
         RoiEditorResult::Selected(idx) => {
             state.selected_roi = Some(idx);
-            state.clear_spectrum_fit();
+            state.settings_changed();
         }
         RoiEditorResult::Deselected => {
             state.selected_roi = None;
-            state.clear_spectrum_fit();
+            state.settings_changed();
         }
         RoiEditorResult::ClickedPixel(y, x) => {
             state.selected_pixel = Some((y, x));
             state.selected_roi = None;
-            state.clear_spectrum_fit();
+            state.settings_changed();
         }
         RoiEditorResult::None => {}
     }

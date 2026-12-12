@@ -1,7 +1,8 @@
 use super::*;
+use crate::quantity as q;
 /// Apply a [`ProjectSnapshot`] to [`AppState`], restoring the full session.
 pub(super) fn state_from_snapshot(
-    snap: ProjectSnapshot,
+    mut snap: ProjectSnapshot,
     state: &mut AppState,
     path: &Path,
 ) -> Result<(), nereids_io::error::IoError> {
@@ -12,16 +13,18 @@ pub(super) fn state_from_snapshot(
         .map(crate::project_calibration::load)
         .transpose()
         .map_err(|e| nereids_io::error::IoError::Hdf5Error(format!("calibration: {e}")))?;
+    state.before_calibration = None;
+    state.kind_override = None;
+    state.map_changed = Ok(false);
+    state.pixel_changed = Ok(false);
     state.calibration = calibration;
-
-    state.cancel_pending_tasks();
+    state.calibration_report = snap.reports.calibration;
+    state.unweighted = snap.unweighted;
 
     state.is_saving = false;
-    state.pending_save = None;
 
     state.counts_spatial = None;
     state.counts_pixel = None;
-    state.counts_observed = None;
     state.spatial_result = None;
     state.pixel_fit_result = None;
     state.last_fit_feedback = None;
@@ -30,14 +33,14 @@ pub(super) fn state_from_snapshot(
     state.energies = None;
     state.preview_image = None;
     state.tile_display.clear();
-    state.residuals_cache = None;
     state.sample_data = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
-    state.spectrum_values = None;
+    state.axis.values.clear();
     state.dead_pixels = None;
     state.file_dead_pixels = None;
     state.detected_dead_pixels = None;
+    state.detected_total = None;
     state.fm_spectrum = None;
     state.fm_per_isotope_spectra.clear();
     state.detect_results.clear();
@@ -57,7 +60,19 @@ pub(super) fn state_from_snapshot(
         _ => None,
     };
 
-    state.rebuild_pipeline();
+    state.uncertainties = None;
+    state.results_tab = 0;
+    state.map_cursor = None;
+    state.selected_pixel = None;
+    state.target = crate::guided::analyze::Selection::Pixel;
+    state.nexus_metadata = None;
+    state.nexus_probe_error = None;
+    state.hdf5_tree = None;
+    state.fm_isotope_entries.clear();
+    state.fm_groups.clear();
+    state.detect_trace_entries.clear();
+    state.detect_matrix_entries.clear();
+    state.detect_groups.clear();
 
     state.input_mode = if snap.input_mode.is_empty() {
         match (snap.data_type.as_str(), snap.hdf5_path.is_some()) {
@@ -76,12 +91,16 @@ pub(super) fn state_from_snapshot(
         }
     };
 
+    state.applied_event_params = None;
     if snap.event_n_bins > 0 {
         state.event_n_bins = snap.event_n_bins as usize;
         state.event_tof_min_us = snap.event_tof_min_us;
         state.event_tof_max_us = snap.event_tof_max_us;
         state.event_height = snap.event_height as usize;
         state.event_width = snap.event_width as usize;
+        if state.input_mode == InputMode::Hdf5Event {
+            state.applied_event_params = Some(state.draft_binning());
+        }
     } else if matches!(state.input_mode, InputMode::Hdf5Event) {
         state.event_n_bins = 0;
         state.event_tof_min_us = 0.0;
@@ -92,22 +111,19 @@ pub(super) fn state_from_snapshot(
 
     let saved_time = snap.transmission.time_zero_us;
     let saved_path = snap.transmission.flight_path_m;
-    state.beamline.flight_path_m = saved_path.map_or(snap.flight_path_m, FitParameter::start);
-    state.beamline.delay_us = saved_time.map_or(snap.delay_us, FitParameter::start);
-    let geometry_changed = state.beamline.flight_path_m != snap.flight_path_m
-        || state.beamline.delay_us != snap.delay_us;
+    let length = saved_path.map_or(snap.flight_path_m, FitParameter::start);
+    let time = saved_time.map_or(snap.delay_us, FitParameter::start);
+    state.geometry = nereids_analysis::Geometry {
+        flight_path_m: (length.is_finite() && length > 0.).then_some(length),
+        time_zero_us: time.is_finite().then_some(time),
+    };
+    let geometry_changed =
+        length != snap.flight_path_m || time.to_bits() != snap.delay_us.to_bits();
     state.proton_charge_sample = snap.proton_charge_sample;
     state.proton_charge_ob = snap.proton_charge_ob;
 
-    state.endf_library = match snap.endf_library.as_str() {
-        "ENDF/B-VIII.1" => nereids_io::endf::EndfLibrary::EndfB8_1,
-        "JEFF-3.3" => nereids_io::endf::EndfLibrary::Jeff3_3,
-        "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
-        "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
-        "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
-        "ENDF/B-VIII.0" => nereids_io::endf::EndfLibrary::EndfB8_0,
-        _ => nereids_io::endf::EndfLibrary::default(),
-    };
+    state.endf_library =
+        nereids_io::endf::EndfLibrary::from_name(&snap.endf_library).unwrap_or_default();
 
     let endf_cache: HashMap<String, ResonanceData> = snap.endf_cache.into_iter().collect();
 
@@ -130,7 +146,7 @@ pub(super) fn state_from_snapshot(
                 a: snap.isotope_a[i],
                 symbol,
                 initial_density: snap.isotope_density.get(i).copied().unwrap_or(0.0),
-                resonance_data: rd,
+                resonance_data: rd.map(Arc::new),
                 enabled: snap.isotope_enabled.get(i).copied().unwrap_or(true),
                 endf_status: status,
             }
@@ -159,7 +175,7 @@ pub(super) fn state_from_snapshot(
                         a,
                         symbol,
                         ratio,
-                        resonance_data: rd,
+                        resonance_data: rd.map(Arc::new),
                         endf_status: status,
                     }
                 },
@@ -184,7 +200,7 @@ pub(super) fn state_from_snapshot(
                 initial_density: 0.,
                 enabled: false,
                 endf_status: EndfStatus::Loaded,
-                resonance_data: Some(data.clone()),
+                resonance_data: Some(Arc::new(data.clone())),
             });
         }
     }
@@ -210,19 +226,19 @@ pub(super) fn state_from_snapshot(
     crate::panel_settings::sync_geometry(
         &mut state.transmission_settings,
         state.fit_energy_scale,
-        state.beamline,
+        state.geometry,
     );
     let mut geometry_notices = Vec::new();
     for (name, unit, saved, current) in [
         (
-            "time origin",
-            "µs",
+            q::ORIGIN.name.to_lowercase(),
+            q::ORIGIN.unit,
             saved_time,
             state.transmission_settings.time_zero_us,
         ),
         (
-            "flight path",
-            "m",
+            q::PATH.name.to_lowercase(),
+            q::PATH.unit,
             saved_path,
             state.transmission_settings.flight_path_m,
         ),
@@ -233,8 +249,15 @@ pub(super) fn state_from_snapshot(
                     lower: Some(lo),
                     upper: Some(hi),
                     ..
-                }) => format!("Replaced custom {name} fit bounds with {lo} to {hi} {unit}."),
-                _ => format!("Cleared {name} fit bounds because the flight path is unset."),
+                }) => format!(
+                    "Replaced custom {name} fit bounds with {} to {} {unit}.",
+                    q::for_unit(unit).value(lo),
+                    q::for_unit(unit).value(hi)
+                ),
+                _ => format!(
+                    "Cleared {name} fit bounds because the {} is unset.",
+                    q::PATH.name.to_lowercase()
+                ),
             };
             geometry_notices.push(message);
         }
@@ -244,52 +267,48 @@ pub(super) fn state_from_snapshot(
     state.counts_charge_ratio_override = snap.counts_charge_ratio_override;
 
     state.resolution_enabled = snap.resolution_enabled;
-    state.resolution_mode = match snap.resolution_kind.as_str() {
-        "none" => ResolutionMode::default(),
-        "tabulated" => {
-            if let Some(p) = snap.tabulated_path {
-                ResolutionMode::Tabulated {
-                    path: PathBuf::from(p),
-                    data: None,
-                    error: None,
-                }
-            } else {
-                ResolutionMode::Gaussian {
-                    delta_t_us: snap.delta_t_us.unwrap_or(0.0),
-                    delta_l_m: snap.delta_l_m.unwrap_or(0.0),
-                }
-            }
+    state.resolution_mode = match (snap.resolution_kind.as_str(), snap.tabulated_path) {
+        ("none", _) => ResolutionMode::default(),
+        ("tabulated", Some(path)) => {
+            let mut mode = ResolutionMode::default();
+            crate::widgets::design::apply_resolution_file(
+                &mut mode,
+                path.into(),
+                state.geometry.flight_path_m.unwrap_or_default(),
+            );
+            mode
         }
+        _ if (snap.delta_t_us, snap.delta_l_m) == (Some(0.), Some(0.)) => ResolutionMode::default(),
         _ => ResolutionMode::Gaussian {
-            delta_t_us: snap.delta_t_us.unwrap_or(0.0),
-            delta_l_m: snap.delta_l_m.unwrap_or(0.0),
+            delta_t_us: snap.delta_t_us,
+            delta_l_m: snap.delta_l_m,
         },
     };
 
-    state.rois = snap
-        .rois
-        .iter()
-        .map(|r| RoiSelection {
-            y_start: r[0] as usize,
-            y_end: r[1] as usize,
-            x_start: r[2] as usize,
-            x_end: r[3] as usize,
-        })
-        .collect();
+    let regions = |rois: &[[u64; 4]]| {
+        rois.iter()
+            .map(|r| RoiSelection {
+                y_start: r[0] as usize,
+                y_end: r[1] as usize,
+                x_start: r[2] as usize,
+                x_end: r[3] as usize,
+            })
+            .collect()
+    };
+    state.rois = regions(&snap.rois);
     state.selected_roi = None;
-    state.fitting_rois = state.rois.clone();
 
-    state.spectrum_unit = match snap.spectrum_unit.as_str() {
+    state.axis.unit = match snap.spectrum_unit.as_str() {
         "energy_ev" => SpectrumUnit::EnergyEv,
         _ => SpectrumUnit::TofMicroseconds,
     };
-    state.spectrum_kind = match snap.spectrum_kind.as_str() {
+    state.axis.kind = match snap.spectrum_kind.as_str() {
         "bin_centers" => SpectrumValueKind::BinCenters,
         _ => SpectrumValueKind::BinEdges,
     };
 
     if let Some(edges) = snap.measured_edges_us {
-        state.spectrum_values = Some(Arc::new(edges));
+        state.axis.values = edges;
     }
 
     state.rebin_factor = snap.rebin_factor as usize;
@@ -340,11 +359,9 @@ pub(super) fn state_from_snapshot(
             state.open_beam_data = Some(Arc::new(data));
         }
         if let Some(data) = snap.spectrum_values {
-            state.spectrum_values = Some(Arc::new(data));
-            if state.open_beam_data.is_some()
-                && state.spectrum_unit == SpectrumUnit::TofMicroseconds
-            {
-                state.open_beam_tof_axis = state.spectrum_values.clone();
+            state.axis.values = data;
+            if state.open_beam_data.is_some() && state.axis.unit == SpectrumUnit::TofMicroseconds {
+                state.open_beam_tof_axis = state.spectrum_values().cloned().map(Arc::new);
             }
         }
         state.last_save_mode = SaveDataMode::Embedded;
@@ -352,6 +369,9 @@ pub(super) fn state_from_snapshot(
         state.last_save_mode = SaveDataMode::Linked;
     }
 
+    if snap.normalized.is_none() && state.input_mode == InputMode::TransmissionTiff {
+        state.uncertainties = snap.normalized_uncertainty.take().map(Arc::new);
+    }
     if let Some(transmission) = snap.normalized {
         let shape = transmission.raw_dim();
 
@@ -359,12 +379,12 @@ pub(super) fn state_from_snapshot(
             .normalized_uncertainty
             .unwrap_or_else(|| ndarray::Array3::zeros(shape));
         state.normalized = Some(Arc::new(NormalizedData {
-            transmission,
-            uncertainty,
+            transmission: transmission.into(),
+            uncertainty: uncertainty.into(),
         }));
     }
     state.energies = snap.energies;
-    if state.spectrum_unit == SpectrumUnit::TofMicroseconds
+    if state.axis.unit == SpectrumUnit::TofMicroseconds
         && let Some(energies) = &mut state.energies
         && energies.first() < energies.last()
     {
@@ -372,15 +392,15 @@ pub(super) fn state_from_snapshot(
     }
 
     if geometry_changed
-        && state.spectrum_unit == SpectrumUnit::TofMicroseconds
-        && state.spectrum_values.is_some()
+        && state.axis.unit == SpectrumUnit::TofMicroseconds
+        && state.spectrum_values().is_some()
         && let Some(norm) = &state.normalized
     {
         match crate::guided::normalize::compute_energies(state, norm.transmission.dim().0) {
             Ok(energies) => state.energies = Some(energies),
             Err(message) => {
                 state.energies = None;
-                geometry_notices.push(message);
+                geometry_notices.push(message.to_string());
             }
         }
     }
@@ -400,8 +420,8 @@ pub(super) fn state_from_snapshot(
                 "restored declared pixel mask {} does not match the \
                  restored transmission geometry {}; declared mask \
                  dropped",
-                crate::fit_display::dimensions(m.shape()),
-                crate::fit_display::dimensions(&[dims.0, dims.1])
+                q::dimensions(m.shape()),
+                q::dimensions(&[dims.0, dims.1])
             ));
             declared = None;
         }
@@ -412,8 +432,8 @@ pub(super) fn state_from_snapshot(
                 "restored detected pixel mask {} does not match the \
                  restored transmission geometry {}; detected mask \
                  dropped",
-                crate::fit_display::dimensions(m.shape()),
-                crate::fit_display::dimensions(&[dims.0, dims.1])
+                q::dimensions(m.shape()),
+                q::dimensions(&[dims.0, dims.1])
             ));
             detected = None;
         }
@@ -424,6 +444,7 @@ pub(super) fn state_from_snapshot(
         mask_notices.push(notice);
     }
 
+    let mut detected_count = None;
     let detected_drift: Option<String> = match (&state.detected_dead_pixels, &state.sample_data) {
         (Some(persisted), Some(sample)) => {
             let ob = state.open_beam_data.as_deref();
@@ -433,12 +454,9 @@ pub(super) fn state_from_snapshot(
                 InputMode::Hdf5Histogram | InputMode::Hdf5Event => Some((sample.as_ref(), ob)),
             };
             stacks.and_then(|(s, o)| {
-                match nereids_io::reduce::detect_bad_pixels(
-                    s,
-                    o,
-                    Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
-                ) {
+                match nereids_analysis::detected_mask(s, o, state.detect_pixels) {
                     Ok(fresh) if fresh.dim() == persisted.dim() => {
+                        detected_count = Some(state.detected_count());
                         let n_diff = fresh
                             .iter()
                             .zip(persisted.iter())
@@ -456,8 +474,8 @@ pub(super) fn state_from_snapshot(
                     Ok(fresh) => Some(format!(
                         "recomputed dead/hot detection is {} but the saved detected \
                          mask is {}; saved mask kept active",
-                        crate::fit_display::dimensions(fresh.shape()),
-                        crate::fit_display::dimensions(persisted.shape())
+                        q::dimensions(fresh.shape()),
+                        q::dimensions(persisted.shape())
                     )),
                     Err(e) => Some(format!(
                         "dead/hot detection drift check failed ({e}); saved detected \
@@ -484,6 +502,8 @@ pub(super) fn state_from_snapshot(
             .converged_map
             .unwrap_or_else(|| ndarray::Array2::from_elem((1, 1), false));
         let result = MapDisplay {
+            rois: regions(snap.reports.map_rois.as_deref().unwrap_or(&snap.rois)),
+            report: None,
             density_maps,
             uncertainty_maps,
             chi_squared_map,
@@ -504,12 +524,6 @@ pub(super) fn state_from_snapshot(
             anorm_map: snap.anorm_map,
             background_maps: snap.background_maps,
 
-            back_d_map: None,
-            back_f_map: None,
-
-            t0_us_map: None,
-            l_scale_map: None,
-
             energy_scale_flight_path_m: None,
 
             baseline_global: snap.baseline_global,
@@ -521,12 +535,13 @@ pub(super) fn state_from_snapshot(
             n_failed: snap.n_failed.unwrap_or(0),
         };
         state.init_tile_display(n_maps);
-        state.spatial_result = Some(result);
+        state.spatial_result = Some(Arc::new(result));
     }
 
     if let Some(densities) = snap.single_fit_densities {
         let uncertainties = snap.single_fit_uncertainties;
         let result = crate::fit_display::SpectrumDisplay {
+            report: None,
             densities,
             uncertainties,
             reduced_chi_squared: snap.single_fit_chi_squared.unwrap_or(f64::NAN),
@@ -539,10 +554,6 @@ pub(super) fn state_from_snapshot(
             anorm: snap.single_fit_anorm.unwrap_or(1.0),
             background: snap.single_fit_background.unwrap_or([0.0, 0.0, 0.0]),
 
-            back_d: None,
-            back_f: None,
-            t0_us: None,
-            l_scale: None,
             energy_scale_flight_path_m: None,
 
             baseline: snap.single_fit_baseline,
@@ -556,20 +567,15 @@ pub(super) fn state_from_snapshot(
                 .zip(result.densities.iter())
                 .map(|(s, &d)| (s.clone(), d))
                 .collect();
-            let chi2_suffix = if state.uncertainty_is_estimated {
-                " (approx.)"
-            } else {
-                ""
-            };
-            let summary = if result.converged && !result.reduced_chi_squared.is_finite() {
-                "Converged".to_string()
-            } else if result.converged {
-                format!(
-                    "Converged, chi2_r = {:.4}{}",
-                    result.reduced_chi_squared, chi2_suffix
+            let summary = if result.converged {
+                let counts = state.fit_input == crate::state::FitInput::RawCounts;
+                q::quality(
+                    false,
+                    snap.single_fit_chi_squared,
+                    state.uncertainty_is_estimated && !counts,
                 )
             } else {
-                "Did not converge".to_string()
+                "Did not converge".into()
             };
             state.last_fit_feedback = Some(FitFeedback {
                 success: result.converged,
@@ -582,9 +588,63 @@ pub(super) fn state_from_snapshot(
         }
         state.selected_pixel = snap.single_fit_pixel;
         state.pixel_fit_result = Some(result);
-        state.fit_result_gen += 1;
     }
 
+    let fit_path = match state.fit_input {
+        FitInput::RawCounts => nereids_analysis::FitPath::Counts,
+        FitInput::NormalizedTransmission => nereids_analysis::FitPath::Transmission,
+    };
+    let settings = crate::panel_settings::settings(state, fit_path);
+    let exposure = state.exposure();
+    let geometry = state.geometry;
+    let library = library_name(state.endf_library);
+    let changed = |source: &nereids_analysis::Provenance| -> Result<bool, String> {
+        let settings = settings.as_ref().map_err(ToString::to_string)?;
+        let exposure_changed = match source.exposure {
+            Some(e) => e != *exposure.as_ref().map_err(|e| e.to_string())?,
+            None => false,
+        };
+        Ok(settings != &source.settings
+            || geometry != source.geometry
+            || source.endf_library.as_deref().is_some_and(|s| s != library)
+            || detected_count.is_some_and(|count| count != source.detected_count)
+            || exposure_changed)
+    };
+    if let Some(map) = snap.reports.map {
+        state.map_changed = changed(&map.provenance);
+        let (mut view, counts) = MapDisplay::from_report(map);
+        view.rois = regions(snap.reports.map_rois.as_deref().unwrap_or(&snap.rois));
+        state.init_tile_display(view.density_count());
+        state.spatial_result = Some(Arc::new(view));
+        state.counts_spatial = counts;
+    }
+    if let Some(fit) = snap.reports.fit {
+        state.pixel_changed = changed(&fit.provenance);
+        match &fit.selection {
+            nereids_analysis::Selection::Pixel(y, x) => {
+                state.selected_pixel = Some((*y, *x));
+                state.selected_roi = None;
+            }
+            nereids_analysis::Selection::Region(rects) => {
+                state.selected_roi = rects.first().and_then(|r| {
+                    state.rois.iter().position(|live| {
+                        (live.y_start, live.y_end, live.x_start, live.x_end)
+                            == (r.y_start, r.y_end, r.x_start, r.x_end)
+                    })
+                });
+                state.target = crate::guided::analyze::Selection::Region;
+            }
+            nereids_analysis::Selection::Map(_) => {}
+        }
+        state.counts_pixel = fit.counts.clone();
+        state.pixel_fit_result = Some(crate::fit_display::SpectrumDisplay::from_report(fit));
+    }
+
+    if let Some(saved) = snap.reports.inputs.as_ref() {
+        state.selected_pixel = saved.selected_pixel;
+        state.uncertainty_revision = saved.uncertainty_revision;
+    }
+    crate::edits::restored(state, snap.reports.inputs.as_ref(), settings.as_ref().ok());
     state.provenance_log = snap
         .provenance
         .iter()
@@ -622,23 +682,32 @@ pub(super) fn state_from_snapshot(
         state.uncertainty_is_estimated = false;
     }
 
-    if state.spatial_result.is_some() {
-        state.ui_mode = UiMode::Studio;
-    } else if state.normalized.is_some() {
-        state.ui_mode = UiMode::Guided;
-        state.guided_step = GuidedStep::Analyze;
-    } else if !state.pipeline.is_empty() {
-        state.ui_mode = UiMode::Guided;
-        state.guided_step = state.pipeline[0].step;
-    }
+    state.guided_step = if state.has_results() {
+        GuidedStep::Results
+    } else if state.normalized.is_some() && state.energies.is_some() {
+        GuidedStep::Analyze
+    } else if crate::guided::load::has_required_data(state) {
+        GuidedStep::Configure
+    } else {
+        GuidedStep::Load
+    };
 
+    if state.guided_step == GuidedStep::Load
+        && let Some(source) = &state.hdf5_path
+    {
+        match nereids_io::nexus::probe_nexus(source) {
+            Ok(metadata) => state.nexus_metadata = Some(metadata),
+            Err(error) => state.nexus_probe_error = Some(format!("Probe failed: {error}")),
+        }
+    }
+    state.file_geometry = state.geometry;
     let mut status = geometry_notices.join(" ");
     if !status.is_empty() {
         status.push(' ');
     }
     status.push_str(&format!("Project loaded from {}", path.display()));
     if unnormalized_counts {
-        status.push_str(" — An open beam is required to normalize and fit counts.");
+        status.push_str(q::OPEN_BEAM_REQUIRED);
     }
     if !missing.is_empty() {
         status.push_str(&format!(" (missing files: {})", missing.join(", ")));
@@ -653,7 +722,22 @@ pub(super) fn state_from_snapshot(
     if let Some(ref msg) = detected_drift {
         status.push_str(&format!(" — WARNING: {msg}"));
     }
-    state.status_message = status;
+    let warning = unnormalized_counts
+        || !geometry_notices.is_empty()
+        || !missing.is_empty()
+        || !mask_notices.is_empty()
+        || !snap.endf_cache_notices.is_empty()
+        || snap.load_notice.is_some()
+        || detected_drift.is_some();
+    if warning {
+        state.notices.warn(
+            crate::notice::operation::PROJECT_WARNING,
+            status,
+            crate::notice::Action::Review,
+        );
+    } else {
+        state.notices.info(status);
+    }
 
     state.cached_session = None;
     state.clear_dirty();

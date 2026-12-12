@@ -6,18 +6,18 @@ fn test_tof_to_energy_with_delay() {
         flight_path_m: 25.,
         delay_us: 10.,
     };
-    let energies = tof_edges_to_energy(&[100., 200., 300.], &params).unwrap();
+    let energies = tof_edges_to_energy_centers(&[100., 200., 300.], &params).unwrap();
     for (energy, expected) in
         energies
             .iter()
-            .zip([38.8454041991696, 90.49580313435354, 403.3208016234768])
+            .zip([56.71698772830145, 166.67849454847772])
     {
         assert!((energy - expected).abs() < 1e-10);
     }
 }
 
 #[test]
-fn test_energy_centers_geometric_mean() {
+fn test_energy_at_time_midpoint() {
     let params = BeamlineParams {
         flight_path_m: 25.0,
         delay_us: 0.0,
@@ -28,7 +28,7 @@ fn test_energy_centers_geometric_mean() {
     for (energy, expected) in
         centers
             .iter()
-            .zip([27.224154109584692, 54.448308219169384, 163.34492465750816])
+            .zip([26.66855912775643, 52.270375890402605, 145.19548858445168])
     {
         assert!((energy - expected).abs() < 1e-10);
     }
@@ -81,6 +81,6 @@ fn test_invalid_energy_conversion() {
             flight_path_m,
             delay_us,
         };
-        assert!(tof_edges_to_energy(edges, &params).is_err(), "{name}");
+        assert!(tof_edges_to_energy_centers(edges, &params).is_err(), "{name}");
     }
 }
