@@ -1,0 +1,138 @@
+use super::*;
+#[test]
+fn forward_and_trace_tools() {
+    use crate::state::FetchTarget;
+    let mut gui = start();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    pick(&mut gui, "Open project", &path);
+    step(&mut gui, GuidedStep::Landing);
+    tool_round_trip(&mut gui, |_, _| {});
+    let fe = gui.state().state.isotope_entries[0]
+        .resonance_data
+        .clone()
+        .unwrap();
+    step(&mut gui, GuidedStep::Landing);
+    activate(&mut gui, Role::Button, "Forward model");
+    press(&mut gui, "Copy from Set up");
+    let state = &gui.state().state;
+    assert_eq!(state.fm_isotope_entries[0].initial_density, 0.4);
+    let curve = state.fm_spectrum.as_ref().unwrap();
+    assert_eq!(curve.len(), 16, "{}", state.status_message);
+    let sigma = |mass: f64, temperature: f64, energy: f64| {
+        1. + 8.617333262e-5 * temperature / (2. * mass * energy)
+    };
+    for (&v, &e) in curve.iter().zip(state.fm_energies.as_ref().unwrap()) {
+        let expected = (-0.4 * sigma(fe.awr, state.fm_temperature_k, e)).exp();
+        assert!(
+            (v - expected).abs() < 1e-9,
+            "forward {v}, expected {expected}"
+        );
+    }
+    eprintln!("Forward transmission = {}", curve[0]);
+    let group = crate::state::IsotopeGroupEntry {
+        z: 26,
+        name: "mixture".into(),
+        initial_density: 0.25,
+        enabled: true,
+        members: [(26, 56, 0.4), (9, 19, 0.6)]
+            .map(|(z, a, ratio)| {
+                let mut material = fe.clone();
+                material.isotope = nereids_core::types::Isotope::new(z, a).unwrap();
+                if z == 9 {
+                    for (_, value) in &mut material.smooth.get_mut(&1).unwrap().points {
+                        *value *= 2.;
+                    }
+                }
+                crate::state::GroupMemberState {
+                    z,
+                    a,
+                    ratio,
+                    symbol: format!("{}-{a}", endf_mat::element_symbol(z).unwrap()),
+                    endf_status: crate::state::EndfStatus::Loaded,
+                    resonance_data: Some(material),
+                }
+            })
+            .to_vec(),
+    };
+    gui.state_mut().state.isotope_groups.push(group);
+    press(&mut gui, "Copy from Set up");
+    let state = &gui.state().state;
+    for (&v, &e) in state
+        .fm_spectrum
+        .as_ref()
+        .unwrap()
+        .iter()
+        .zip(state.fm_energies.as_ref().unwrap())
+    {
+        assert!((v - (-0.8 * sigma(fe.awr, state.fm_temperature_k, e)).exp()).abs() < 1e-9);
+    }
+    press(&mut gui, "Apply to Set up");
+    assert_eq!(gui.state().state.isotope_groups[0].members[1].ratio, 0.6);
+    step(&mut gui, GuidedStep::Landing);
+    activate(&mut gui, Role::Button, "Detectability");
+    press(&mut gui, "Copy matrix from Set up");
+    assert_eq!(gui.state().state.detect_groups[0].members[0].ratio, 0.4);
+    press(&mut gui, "Add Trace...");
+    press(&mut gui, "F");
+    press(&mut gui, "F-19 (100.00%)");
+    let mut f = fixture::material(9, 19);
+    f.ranges.clear();
+    f.smooth = fe.smooth;
+    finish_selection(&mut gui, "Add Selected (1)", FetchTarget::DetectTrace, f);
+    activate(&mut gui, Role::CheckBox, "Expert");
+    gui.get_by_label("Advanced").click_accesskit();
+    gui.run_steps(3);
+    number(&mut gui, "Energy points:", 100.);
+    press(&mut gui, "Run Analysis");
+    let s = &gui.state().state;
+    assert_eq!(s.status_message, "Detectability analysis complete");
+    let (symbol, report) = &s.detect_results[0];
+    assert_eq!(symbol, "F-19");
+    assert_eq!(report.energies.len(), 100);
+    let matrix = 0.65_f64;
+    let ppm = 1000.;
+    let base = (-0.8 * sigma(fe.awr, s.detect_temperature_k, 1.)).exp();
+    let contrast =
+        base * (-(-ppm * 1e-6 * matrix * sigma(19., s.detect_temperature_k, 1.)).exp_m1());
+    let snr = contrast * (s.detect_i0 / base).sqrt();
+    assert!((report.peak_snr - snr).abs() < 1e-9);
+    assert!((report.peak_delta_t_per_ppm * ppm - contrast).abs() < 1e-11);
+    eprintln!("Trace contrast = {contrast}, SNR = {}", report.peak_snr);
+    step(&mut gui, GuidedStep::Landing);
+    activate(&mut gui, Role::Button, "Forward model");
+    combo(&mut gui, "Family", "From file");
+    assert!(gui.state().state.fm_spectrum.is_none());
+    assert_eq!(
+        gui.state().state.status_message,
+        "Resolution file not loaded"
+    );
+    step(&mut gui, GuidedStep::Configure);
+    number(&mut gui, "Flight path (m)", 0.);
+    step(&mut gui, GuidedStep::Landing);
+    activate(&mut gui, Role::Button, "Detectability");
+    combo(&mut gui, "Family", "Gaussian");
+    press(&mut gui, "Run Analysis");
+    assert_eq!(
+        gui.state().state.status_message,
+        crate::state::BROADENING_PATH_REQUIRED
+    );
+    assert!(gui.state().state.detect_results.is_empty());
+    step(&mut gui, GuidedStep::Landing);
+    activate(&mut gui, Role::Button, "Forward model");
+    assert!(gui.state().state.fm_spectrum.is_none());
+    assert_eq!(
+        gui.state().state.status_message,
+        crate::state::BROADENING_PATH_REQUIRED
+    );
+}
+
+pub(super) fn tool_round_trip(gui: &mut Gui, mut visit: impl FnMut(&mut Gui, &str)) {
+    let origin = gui.state().state.guided_step;
+    for tool in [GuidedStep::ForwardModel, GuidedStep::Detectability] {
+        press(gui, tool.label());
+        assert_eq!(gui.state().state.guided_step, tool);
+        visit(gui, tool.label());
+        press(gui, &format!("Back to {}", origin.label()));
+        assert_eq!(gui.state().state.guided_step, origin);
+    }
+}

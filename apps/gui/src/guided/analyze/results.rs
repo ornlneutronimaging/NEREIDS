@@ -53,7 +53,7 @@ pub(super) fn fit_info_drawer(ctx: &egui::Context, state: &mut AppState) {
                     fit_feedback_panel(ui, state);
 
                     let selected_fit = state
-                        .selected_pixel
+                        .display_pixel()
                         .and_then(|(y, x)| selected_pixel_fit_result_for_overlay(state, y, x));
                     if let Some(ref result) = selected_fit {
                         ui.add_space(8.0);
@@ -187,7 +187,7 @@ fn fit_feedback_panel(ui: &mut egui::Ui, state: &AppState) {
                     .strong(),
             );
             for (symbol, density) in &fb.densities {
-                ui.label(format!("{symbol}: {density:.4e} at/barn"));
+                ui.label(format!("{symbol}: {density:.4e} atoms/barn"));
             }
             if let Some(t) = fb.temperature_k {
                 ui.label(format!("T = {t:.1} K"));
@@ -215,8 +215,6 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
     if result.partial() {
         ui.label(crate::state::MAP_CANCELLED);
     }
-    let conv_f64 = result.converged_map.mapv(|b| if b { 1.0 } else { 0.0 });
-    show_preview(ui, &conv_f64, "Convergence map");
     ui.label(
         egui::RichText::new(format!(
             "{}/{} converged",
@@ -234,8 +232,10 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
     }
 }
 
-fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
-    if let Some(report) = &result.report {
+pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
+    if state.expert
+        && let Some(report) = &result.report
+    {
         crate::guided::result_widgets::parameter_list(ui, report);
     }
     ui.horizontal_wrapped(|ui| {
@@ -246,10 +246,17 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDispl
             .report
             .as_ref()
             .and_then(|r| r.counts.as_ref())
-            .or(state.counts_pixel.as_ref())
-            .map_or(("chi2_r", result.reduced_chi_squared), |f| {
-                ("Half deviance", f.half_deviance)
-            });
+            .or(state
+                .counts_pixel
+                .as_ref()
+                .filter(|_| !state.inspecting_map()))
+            .map_or(
+                (
+                    "Fit quality (reduced chi-square)",
+                    result.reduced_chi_squared,
+                ),
+                |f| ("Fit quality (half deviance)", f.half_deviance),
+            );
         if result
             .report
             .as_ref()
@@ -342,8 +349,12 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDispl
         .spacing([8.0, 4.0])
         .show(ui, |ui| {
             ui.label(egui::RichText::new("Entity").small().strong());
-            ui.label(egui::RichText::new("Density").small().strong());
-            ui.label(egui::RichText::new("Unc.").small().strong());
+            ui.label(egui::RichText::new("Density (atoms/barn)").small().strong());
+            ui.label(
+                egui::RichText::new("Standard error (atoms/barn)")
+                    .small()
+                    .strong(),
+            );
             ui.end_row();
 
             for i in 0..result.densities.len() {
@@ -372,7 +383,7 @@ pub(super) fn calibration_summary(
     for (role, label, value, unit) in [
         (
             CalibrationRole::TimeZero,
-            "Time zero",
+            "Time origin",
             cal.energy_scale.t0_us,
             "μs",
         ),

@@ -66,7 +66,7 @@ fn dispatch_tiff_sample_sets_path_and_invalidates() {
     };
     state
         .file_dialogs
-        .inject(DialogIntent::TiffSample, PathBuf::from("/data/sample.tif"));
+        .inject(DialogIntent::OpenData, PathBuf::from("/data/sample.tif"));
     dispatch_results(&mut state);
     assert_eq!(state.sample_path, Some(PathBuf::from("/data/sample.tif")));
     assert!(!state.load_error);
@@ -222,7 +222,7 @@ fn dispatch_save_tile_png_saves_matching_density_tile() {
 }
 
 #[test]
-fn dispatch_save_tile_png_maps_tiles_like_studio() {
+fn dispatch_save_tile_png_temperature_and_invalid_index() {
     let mut state = AppState {
         spatial_result: Some(spatial_result_with(&["Fe56"], true)),
         ..Default::default()
@@ -384,7 +384,7 @@ fn second_request_while_native_pending_does_not_supersede() {
     dialogs.linux.tier = Some(LinuxTier::Native);
     dialogs.linux.active_native = Some(native_request(DialogIntent::OpenProject));
     dialogs.pending = Some((DialogIntent::ExportDirectory, PathBuf::from("/tmp/x")));
-    dialogs.pick_file(DialogIntent::TiffSample, DialogOptions::default());
+    dialogs.pick_file(DialogIntent::OpenData, DialogOptions::default());
     let req = dialogs
         .linux
         .active_native

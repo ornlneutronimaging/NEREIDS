@@ -1,5 +1,5 @@
-//! Step 1: Data loading — multi-format TIFF + spectrum file input.
-
+use crate::state::{DataType, FitInput, FittingType, GuidedStep};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::file_dialog::{DialogIntent, DialogOptions};
@@ -8,236 +8,309 @@ use crate::theme::ThemeColors;
 use crate::widgets::design;
 use ndarray::Axis;
 
-const INPUT_MODE_LABELS: [&str; 4] = [
-    "TIFF Pair + Spectrum",
-    "Transmission TIFF",
-    "HDF5 Histogram",
-    "HDF5 Event",
+const KINDS: [(InputMode, &str); 4] = [
+    (InputMode::TiffPair, "Image stack"),
+    (InputMode::TransmissionTiff, "Pre-normalized transmission"),
+    (InputMode::Hdf5Histogram, "Histogram file"),
+    (InputMode::Hdf5Event, "Event file"),
 ];
 
-const INPUT_MODES: [InputMode; 4] = [
-    InputMode::TiffPair,
-    InputMode::TransmissionTiff,
-    InputMode::Hdf5Histogram,
-    InputMode::Hdf5Event,
-];
+pub(crate) fn open_data(state: &mut AppState) {
+    state.guided_step = GuidedStep::Load;
+    state.file_dialogs.pick_file(
+        DialogIntent::OpenData,
+        DialogOptions {
+            title: Some("Open sample data"),
+            filters: vec![(
+                "TIFF or NeXus",
+                &["tif", "tiff", "h5", "hdf5", "nxs", "nx5"],
+            )],
+            ..Default::default()
+        },
+    );
+}
 
-/// Draw the Load step content.
-pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
-    design::content_header(ui, "Load Data", "Select input format and load files");
-
-    let mut tab_idx = INPUT_MODES
-        .iter()
-        .position(|&m| m == state.input_mode)
-        .unwrap_or(0);
-    if design::underline_tabs(ui, &INPUT_MODE_LABELS, &mut tab_idx) {
-        state.input_mode = INPUT_MODES[tab_idx];
-        if matches!(
-            state.input_mode,
-            InputMode::Hdf5Histogram | InputMode::Hdf5Event
-        ) {
-            reset_nexus_flight_path(state);
-        }
-        state.invalidate_results();
-        state.sample_data = None;
-        state.open_beam_data = None;
-        state.open_beam_tof_axis = None;
-        state.hdf5_ob_path = None;
-        state.load_error = false;
-    }
-
-    ui.add_space(8.0);
-
-    match state.input_mode {
-        InputMode::TiffPair => tiff_pair_tab(ui, state),
-        InputMode::TransmissionTiff => transmission_tiff_tab(ui, state),
-        InputMode::Hdf5Histogram => hdf5_histogram_tab(ui, state),
-        InputMode::Hdf5Event => hdf5_event_tab(ui, state),
-    }
-
-    ui.add_space(12.0);
-    let can_continue = has_required_data(state);
-    let nav_hint = if state.load_error {
-        "Loading failed \u{2014} fix files or retry"
+fn select_kind(state: &mut AppState, kind: InputMode) {
+    state.invalidate_results();
+    state.target = super::analyze::Selection::Pixel;
+    state.input_mode = kind;
+    state.fitting_type = Some(FittingType::Spatial);
+    state.data_type = Some(match kind {
+        InputMode::Hdf5Event => DataType::Events,
+        InputMode::TransmissionTiff => DataType::Transmission,
+        _ => DataType::PreNormalized,
+    });
+    state.fit_input = if kind == InputMode::TransmissionTiff {
+        FitInput::NormalizedTransmission
     } else {
-        "Select files to continue"
+        FitInput::RawCounts
     };
-    match design::nav_buttons(
-        ui,
-        Some("\u{2190} Back"),
-        "Continue \u{2192}",
-        can_continue,
-        nav_hint,
-    ) {
-        design::NavAction::Back => state.nav_prev(),
-        design::NavAction::Continue => state.nav_next(),
-        design::NavAction::None => {}
+    state.panels_initialized = false;
+    state.project_file_path = None;
+    state.sample_data = None;
+    state.open_beam_data = None;
+    state.open_beam_tof_axis = None;
+    state.open_beam_path = None;
+    state.hdf5_ob_path = None;
+    state.uncertainties = None;
+    state.unweighted = false;
+    state.uncertainty_is_estimated = false;
+    state.load_error = false;
+    if matches!(kind, InputMode::TiffPair | InputMode::TransmissionTiff) {
+        if state.hdf5_path.is_some() && state.calibration.is_none() {
+            state.geometry.flight_path_m = None;
+            state.geometry.time_zero_us = None;
+        }
+        state.hdf5_path = None;
+        state.nexus_metadata = None;
+        state.hdf5_tree = None;
+    } else {
+        state.sample_path = None;
+        state.spectrum_path = None;
+        reset_nexus_flight_path(state);
     }
 }
 
-/// Check whether the minimum data for this input mode is loaded.
-fn has_required_data(state: &AppState) -> bool {
-    match state.input_mode {
-        InputMode::TiffPair => {
-            state.sample_data.is_some()
-                && state.open_beam_data.is_some()
-                && state.spectrum_values().is_some()
-        }
-        InputMode::TransmissionTiff => {
-            state.sample_data.is_some() && state.spectrum_values().is_some()
-        }
-        InputMode::Hdf5Histogram => {
-            state.sample_data.is_some()
-                && state.spectrum_values().is_some()
-                && state.open_beam_data.is_some()
-        }
-        InputMode::Hdf5Event => {
-            state.hdf5_path.is_some()
-                && state.open_beam_data.is_some()
-                && state.nexus_metadata.as_ref().is_some_and(|m| m.has_events)
-        }
-    }
-}
-
-/// TIFF Pair tab: Sample + Open Beam drop zones + Spectrum.
-fn tiff_pair_tab(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card(ui, |ui| {
-        ui.label(
-            egui::RichText::new("Load raw sample + open beam TIFF stacks with TOF spectrum.")
-                .size(10.0)
-                .color(ThemeColors::from_ctx(ui.ctx()).fg3),
+pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    if name.ends_with(".tiff") || name.ends_with(".tif") || path.is_dir() {
+        let transmission = name.contains("transmission") || name.contains("normalized");
+        select_kind(
+            state,
+            if transmission {
+                InputMode::TransmissionTiff
+            } else {
+                InputMode::TiffPair
+            },
         );
-        ui.add_space(8.0);
-
-        tiff_drop_zone(
-            ui,
-            &mut state.file_dialogs,
-            DialogIntent::TiffSample,
-            "Sample",
-            &state.sample_path,
-        );
-
-        ui.add_space(6.0);
-        tiff_drop_zone(
-            ui,
-            &mut state.file_dialogs,
-            DialogIntent::TiffOpenBeam,
-            "Open Beam",
-            &state.open_beam_path,
-        );
-
-        ui.add_space(8.0);
-        spectrum_section(ui, state);
-    });
-
-    let can_load = state.sample_path.is_some()
-        && state.open_beam_path.is_some()
-        && state.spectrum_path.is_some()
-        && (state.sample_data.is_none() || state.open_beam_data.is_none())
-        && !state.load_error;
-    if can_load {
-        load_all_data(state);
-    }
-
-    load_status_ui(ui, state);
-    show_loaded_info(ui, state);
-}
-
-/// Transmission TIFF tab: pre-normalized TIFF + Spectrum.
-fn transmission_tiff_tab(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card(ui, |ui| {
-        ui.label(
-            egui::RichText::new(
-                "Load a pre-normalized transmission TIFF stack and its time or energy spectrum.",
-            )
-            .size(10.0)
-            .color(ThemeColors::from_ctx(ui.ctx()).fg3),
-        );
-        ui.add_space(8.0);
-
-        tiff_drop_zone(
-            ui,
-            &mut state.file_dialogs,
-            DialogIntent::TiffSample,
-            "Transmission",
-            &state.sample_path,
-        );
-
-        ui.add_space(8.0);
-        spectrum_section(ui, state);
-    });
-
-    let can_load = state.sample_path.is_some()
-        && state.spectrum_path.is_some()
-        && state.sample_data.is_none()
-        && !state.load_error;
-    if can_load {
-        load_all_data(state);
-    }
-
-    load_status_ui(ui, state);
-    show_loaded_info(ui, state);
-}
-
-/// TIFF drop zone: click-to-browse file, with "or browse folder" link below.
-///
-/// Opens a dialog tagged with `intent`; the pick (file or folder — both
-/// land in the same path field) is applied by the dispatch handler.
-fn tiff_drop_zone(
-    ui: &mut egui::Ui,
-    dialogs: &mut crate::file_dialog::FileDialogs,
-    intent: DialogIntent,
-    label: &str,
-    path: &Option<std::path::PathBuf>,
-) {
-    let loaded = path.is_some();
-    let display = path
-        .as_ref()
-        .map_or(format!("Click to select {label}..."), |p| {
-            p.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string()
-        });
-    let hint = "TIFF file or folder of TIFFs";
-
-    let resp = design::drop_zone(ui, loaded, &display, hint);
-    if resp.clicked() {
-        dialogs.pick_file(
-            intent.clone(),
-            DialogOptions {
-                filters: vec![("TIFF", &["tif", "tiff"])],
-                ..Default::default()
+        state.spectrum_path = None;
+        on_tiff_sample_picked(state, path);
+    } else {
+        on_hdf5_sample_picked(state, path);
+        let events = state
+            .nexus_metadata
+            .as_ref()
+            .is_some_and(|m| m.has_events && !m.has_histogram);
+        select_kind(
+            state,
+            if events {
+                InputMode::Hdf5Event
+            } else {
+                InputMode::Hdf5Histogram
             },
         );
     }
-    if ui.small_button("or browse folder\u{2026}").clicked() {
-        dialogs.pick_folder(intent, Default::default());
+    state.guided_step = GuidedStep::Load;
+}
+
+pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
+    let options = nereids_io::tiff::TiffOptions {
+        pixel_policy: nereids_io::tiff::PixelValuePolicy::Allow,
+        sum_chunks: false,
+    };
+    match nereids_io::tiff::load(&path, None, &options) {
+        Ok((cube, _)) => {
+            if state
+                .sample_data
+                .as_ref()
+                .is_some_and(|s| s.dim() != cube.dim())
+            {
+                state.status_message = "Supply one uncertainty per observation.".into();
+                return;
+            }
+            state.invalidate_fit_results();
+            state.uncertainties = Some(Arc::new(cube));
+            state.unweighted = false;
+            state.status_message = format!(
+                "Uncertainties loaded from {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            );
+        }
+        Err(e) => state.status_message = format!("Could not load uncertainties: {e}"),
     }
+}
+
+pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
+    design::content_header(
+        ui,
+        "Load",
+        "Check the input kind and choose matching files.",
+    );
+    let mut kind = state.input_mode;
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_label("Input kind")
+            .width(220.)
+            .selected_text(KINDS.iter().find(|(k, _)| *k == kind).unwrap().1)
+            .show_ui(ui, |ui| {
+                for (k, name) in KINDS {
+                    ui.selectable_value(&mut kind, k, name);
+                }
+            });
+        if ui.button("Choose sample").clicked() {
+            open_data(state);
+        }
+        if matches!(kind, InputMode::TransmissionTiff | InputMode::TiffPair)
+            && ui.button("Sample folder").clicked()
+        {
+            state
+                .file_dialogs
+                .pick_folder(DialogIntent::OpenData, Default::default());
+        }
+    });
+    if kind != state.input_mode {
+        select_kind(state, kind);
+    }
+    ui.add_space(8.);
+    design::card(ui, |ui| {
+        let tiff = matches!(kind, InputMode::TransmissionTiff | InputMode::TiffPair);
+        let sample = if tiff {
+            &state.sample_path
+        } else {
+            &state.hdf5_path
+        };
+        ui.label(format!(
+            "Sample   {}",
+            sample.as_ref().map_or_else(
+                || "Choose a TIFF stack or NeXus file".into(),
+                |p| p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            )
+        ));
+        if tiff {
+            if kind == InputMode::TiffPair {
+                ui.horizontal(|ui| {
+                    if ui.button("Open beam").clicked() {
+                        state.file_dialogs.pick_file(
+                            DialogIntent::TiffOpenBeam,
+                            DialogOptions {
+                                filters: vec![("TIFF", &["tif", "tiff"])],
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    if ui.button("Open beam folder").clicked() {
+                        state
+                            .file_dialogs
+                            .pick_folder(DialogIntent::TiffOpenBeam, Default::default());
+                    }
+                    if let Some(path) = &state.open_beam_path {
+                        ui.label(path.file_name().unwrap_or_default().to_string_lossy());
+                    }
+                });
+            }
+            spectrum_section(ui, state);
+            if state.sample_path.is_some()
+                && state.spectrum_path.is_some()
+                && (kind == InputMode::TransmissionTiff || state.open_beam_path.is_some())
+                && (state.sample_data.is_none()
+                    || state.spectrum_values().is_none()
+                    || kind == InputMode::TiffPair && state.open_beam_data.is_none())
+                && !state.load_error
+            {
+                load_all_data(state);
+            }
+            if kind == InputMode::TransmissionTiff {
+                ui.horizontal(|ui| {
+                    if ui.button("Supply uncertainties").clicked() {
+                        state.file_dialogs.pick_file(
+                            DialogIntent::Uncertainties,
+                            DialogOptions {
+                                filters: vec![("TIFF", &["tif", "tiff"])],
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    if state
+                        .uncertainties
+                        .as_ref()
+                        .zip(state.sample_data.as_ref())
+                        .is_some_and(|(u, s)| u.dim() != s.dim())
+                    {
+                        ui.label("Supply one uncertainty per observation.");
+                    } else if state.uncertainties.is_some()
+                        || state.normalized.is_some() && !state.unweighted
+                    {
+                        ui.label("Supplied");
+                    }
+                    if ui
+                        .checkbox(
+                            &mut state.unweighted,
+                            "Unweighted (scale errors by residual variance)",
+                        )
+                        .changed()
+                    {
+                        state.uncertainties = None;
+                        state.invalidate_fit_results();
+                    }
+                });
+                if state.uncertainties.is_none() && !state.unweighted && state.normalized.is_none()
+                {
+                    ui.label("Supply transmission uncertainties or choose an unweighted fit.");
+                }
+            }
+        } else {
+            show_nexus_metadata(ui, state);
+            if kind == InputMode::Hdf5Histogram
+                && state
+                    .nexus_metadata
+                    .as_ref()
+                    .is_some_and(|m| m.has_histogram)
+                && state.sample_data.is_none()
+                && !state.load_error
+            {
+                load_hdf5_histogram(state);
+            }
+            hdf5_ob_picker(ui, state);
+            if kind == InputMode::Hdf5Event {
+                super::bin::bin_step(ui, state);
+            }
+            if state.expert {
+                show_hdf5_tree(ui, state);
+            }
+        }
+        load_status_ui(ui, state);
+        show_loaded_info(ui, state);
+    });
+    if state.expert
+        && has_required_data(state)
+        && matches!(kind, InputMode::TiffPair | InputMode::Hdf5Histogram)
+    {
+        super::rebin::rebin_step(ui, state);
+    }
+    ui.add_space(12.);
+    super::continue_to(ui, state, GuidedStep::Configure);
+}
+
+pub(crate) fn has_required_data(state: &AppState) -> bool {
+    !state.load_error
+        && state.sample_data.is_some()
+        && state.spectrum_values().is_some()
+        && if state.input_mode == InputMode::TransmissionTiff {
+            state.unweighted
+                || state
+                    .uncertainties
+                    .as_ref()
+                    .zip(state.sample_data.as_ref())
+                    .is_some_and(|(u, s)| u.dim() == s.dim())
+                || state.normalized.is_some()
+        } else {
+            state.open_beam_data.is_some()
+        }
 }
 
 /// Select a spectrum file and its axis units.
 fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
-    ui.label(egui::RichText::new("Spectrum File").strong());
-
-    let loaded = state.spectrum_path.is_some();
-    let display =
-        state
-            .spectrum_path
-            .as_ref()
-            .map_or("Click to select spectrum file...".to_string(), |p| {
-                p.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string()
-            });
-    let resp = design::drop_zone(
-        ui,
-        loaded,
-        &display,
-        "CSV/TXT/DAT with bin edges or centers",
-    );
-    if resp.clicked() {
+    if let Some(path) = &state.spectrum_path {
+        ui.label(path.file_name().unwrap_or_default().to_string_lossy());
+    }
+    if ui.button("Spectrum file").clicked() {
         state.file_dialogs.pick_file(
             DialogIntent::SpectrumFile,
             DialogOptions {
@@ -306,66 +379,12 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
             .color(tc.fg2),
         );
     }
-    if ui.small_button("\u{21bb} Reload").clicked() {
+    if state.expert && ui.button("Reload").clicked() {
         state.sample_data = None;
         state.open_beam_data = None;
-        state.open_beam_tof_axis = None;
         state.load_error = false;
-        state.nexus_probe_error = None;
         state.invalidate_results();
     }
-}
-
-/// HDF5 Histogram tab: load pre-histogrammed NeXus data.
-fn hdf5_histogram_tab(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card(ui, |ui| {
-        ui.label(
-            egui::RichText::new("Load pre-histogrammed NeXus/HDF5 data.")
-                .size(10.0)
-                .color(ThemeColors::from_ctx(ui.ctx()).fg3),
-        );
-        ui.add_space(8.0);
-        hdf5_drop_zone(ui, state);
-        show_nexus_metadata(ui, state);
-    });
-
-    hdf5_ob_picker(ui, state);
-
-    show_hdf5_tree(ui, state);
-
-    let can_load = state.hdf5_path.is_some()
-        && state
-            .nexus_metadata
-            .as_ref()
-            .is_some_and(|m| m.has_histogram)
-        && state.sample_data.is_none()
-        && !state.load_error;
-    if can_load {
-        load_hdf5_histogram(state);
-    }
-
-    load_status_ui(ui, state);
-    show_loaded_info(ui, state);
-}
-
-/// HDF5 Event tab: load raw neutron events and histogram them.
-fn hdf5_event_tab(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card(ui, |ui| {
-        ui.label(
-            egui::RichText::new("Load raw neutron events from NeXus/HDF5 and histogram them.")
-                .size(10.0)
-                .color(ThemeColors::from_ctx(ui.ctx()).fg3),
-        );
-        ui.add_space(8.0);
-        hdf5_drop_zone(ui, state);
-        show_nexus_metadata(ui, state);
-    });
-
-    hdf5_ob_picker(ui, state);
-
-    show_hdf5_tree(ui, state);
-
-    show_loaded_info(ui, state);
 }
 
 /// Select an open beam for normalization and counts fitting.
@@ -381,10 +400,10 @@ fn hdf5_ob_picker(ui: &mut egui::Ui, state: &mut AppState) {
         let display = state
             .hdf5_ob_path
             .as_ref()
-            .map(|p| p.display().to_string())
+            .and_then(|p| p.file_name())
+            .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Click to select open beam...".to_string());
-        let resp = design::drop_zone(ui, loaded, &display, "Open beam HDF5 (.h5, .hdf5, .nxs)");
-        if resp.clicked() {
+        if ui.button("Open beam").clicked() {
             state.file_dialogs.pick_file(
                 DialogIntent::Hdf5OpenBeam {
                     mode: state.input_mode,
@@ -402,39 +421,10 @@ fn hdf5_ob_picker(ui: &mut egui::Ui, state: &mut AppState) {
                 },
             );
         }
-        if loaded && ui.small_button("Clear OB").clicked() {
-            state.hdf5_ob_path = None;
-            state.open_beam_data = None;
-            state.open_beam_tof_axis = None;
-            state.invalidate_fit_results();
-            state.status_message = "Open beam cleared".into();
+        if loaded {
+            ui.label(display);
         }
     });
-}
-
-/// HDF5 file drop zone with auto-probe on selection.
-fn hdf5_drop_zone(ui: &mut egui::Ui, state: &mut AppState) {
-    let loaded = state.hdf5_path.is_some();
-    let display =
-        state
-            .hdf5_path
-            .as_ref()
-            .map_or("Click to select NeXus/HDF5 file...".to_string(), |p| {
-                p.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string()
-            });
-    let resp = design::drop_zone(ui, loaded, &display, "HDF5/NeXus (.h5, .hdf5, .nxs, .nx5)");
-    if resp.clicked() {
-        state.file_dialogs.pick_file(
-            DialogIntent::Hdf5Sample,
-            DialogOptions {
-                filters: vec![("NeXus/HDF5", &["h5", "hdf5", "nxs", "nx5"])],
-                ..Default::default()
-            },
-        );
-    }
 }
 
 /// Display probed NeXus metadata (or inline probe error).
@@ -544,7 +534,6 @@ fn load_status_ui(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(egui::RichText::new(&state.status_message).color(crate::theme::semantic::RED));
             if ui.button("Retry").clicked() {
                 state.load_error = false;
-                state.sample_data = None;
                 state.open_beam_data = None;
                 state.open_beam_tof_axis = None;
                 state.axis.values.clear();
@@ -567,11 +556,7 @@ fn load_hdf5_histogram(state: &mut AppState) {
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
             let angle_note = if data.n_rotation_angles > 1 {
-                format!(
-                    " ({} rotation angles summed — multi-angle analysis not yet supported, \
-                     see #430)",
-                    data.n_rotation_angles
-                )
+                format!(" ({} rotation angles summed)", data.n_rotation_angles)
             } else {
                 String::new()
             };
@@ -591,15 +576,17 @@ fn load_hdf5_histogram(state: &mut AppState) {
                 nereids_io::spectrum::SpectrumValueKind::BinCenters
             };
 
-            if let Some(fp) = data.flight_path_m
-                && fp.is_finite()
-                && fp > 0.0
-            {
-                state.geometry.flight_path_m = Some(fp);
-            }
+            if state.calibration.is_none() && state.project_file_path.is_none() {
+                if let Some(fp) = data.flight_path_m
+                    && fp.is_finite()
+                    && fp > 0.0
+                {
+                    state.geometry.flight_path_m = Some(fp);
+                }
 
-            state.geometry.time_zero_us =
-                nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+                state.geometry.time_zero_us =
+                    nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+            }
 
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
@@ -625,9 +612,14 @@ fn load_hdf5_histogram(state: &mut AppState) {
 
 mod tiff;
 use tiff::load_all_data;
-pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked, on_tiff_sample_picked};
+use tiff::on_tiff_sample_picked;
+pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked};
 
 fn reset_nexus_flight_path(state: &mut AppState) {
+    if state.calibration.is_some() {
+        return;
+    }
+    state.geometry.time_zero_us = None;
     state.geometry.flight_path_m = state
         .nexus_metadata
         .as_ref()
@@ -690,11 +682,7 @@ pub(crate) fn on_hdf5_ob_picked(
             state.open_beam_tof_axis = Some(Arc::new(ob.tof_edges_us));
             state.hdf5_ob_path = Some(path);
             let angle_note = if n_rotation_angles > 1 {
-                format!(
-                    " ({} rotation angles summed — multi-angle analysis not yet supported, \
-                     see #430)",
-                    n_rotation_angles
-                )
+                format!(" ({} rotation angles summed)", n_rotation_angles)
             } else {
                 String::new()
             };

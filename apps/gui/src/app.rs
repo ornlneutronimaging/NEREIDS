@@ -3,9 +3,7 @@
 use crate::guided;
 use crate::state::{
     AppState, EndfStatus, FetchTarget, GuidedStep, ProvenanceEventKind, SaveDataMode, SessionCache,
-    UiMode,
 };
-use crate::studio;
 use crate::theme;
 use crate::widgets;
 
@@ -41,6 +39,13 @@ impl NereidsApp {
             state.cached_session = Some(cache);
         }
 
+        if let Some((expert, theme, recent)) =
+            storage.and_then(|s| eframe::get_value(s, "preferences"))
+        {
+            state.expert = expert;
+            state.theme_preference = theme;
+            state.recent = recent;
+        }
         Self {
             state,
             memory: crate::telemetry::MemoryTelemetry::new(),
@@ -48,7 +53,18 @@ impl NereidsApp {
     }
 
     fn save_session_cache(&self, storage: &mut dyn eframe::Storage) {
-        if let Some(cache) = SessionCache::from_state(&self.state) {
+        eframe::set_value(
+            storage,
+            "preferences",
+            &(
+                self.state.expert,
+                self.state.theme_preference,
+                &self.state.recent,
+            ),
+        );
+        if let Some(cache) =
+            SessionCache::from_state(&self.state).or_else(|| self.state.cached_session.clone())
+        {
             eframe::set_value(storage, SESSION_CACHE_KEY, &cache);
         } else {
             storage.set_string(SESSION_CACHE_KEY, String::new());
@@ -113,20 +129,7 @@ impl eframe::App for NereidsApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
 
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {
-            let has_results =
-                self.state.spatial_result.is_some() || self.state.pixel_fit_result.is_some();
-            if has_results && !self.state.is_saving {
-                crate::project::save_project_quick(&mut self.state);
-            }
-        }
-
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::O))
-            && !self.state.file_dialogs.dialog_in_flight()
-        {
-            crate::project::load_project_dialog(&mut self.state);
-        }
-
+        guided::shortcuts(&ctx, &mut self.state);
         widgets::toolbar::toolbar(ui, &mut self.state);
 
         if let Some(msg) = self.state.file_dialogs.take_warning() {
@@ -150,24 +153,16 @@ impl eframe::App for NereidsApp {
 
         widgets::statusbar::status_bar(ui, &self.state, self.memory.rss_bytes);
 
-        match self.state.ui_mode {
-            UiMode::Guided => {
-                guided::sidebar::guided_sidebar(ui, &mut self.state);
-                guided::sidebar::history_window(&ctx, &mut self.state);
-                egui::CentralPanel::default().show_inside(ui, |ui| {
-                    if self.state.guided_step == GuidedStep::Analyze {
-                        guided::guided_content(ui, &mut self.state);
-                    } else {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            guided::guided_content(ui, &mut self.state);
-                        });
-                    }
+        guided::history_window(&ctx, &mut self.state);
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt(self.state.guided_step as usize)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add_space(12.);
+                    guided::guided_content(ui, &mut self.state);
                 });
-            }
-            UiMode::Studio => {
-                studio::studio_content(ui, &mut self.state);
-            }
-        }
+        });
 
         crate::project::save_modal(&ctx, &mut self.state);
 
@@ -200,7 +195,7 @@ fn poll_pending_tasks(state: &mut AppState) {
                     )
                 } else {
                     format!(
-                        "Spatial map: {}/{} converged — \u{26A0} {} configuration warning(s), see Analyze panel",
+                        "Spatial map: {}/{} converged — \u{26A0} {} configuration warning(s), see Results",
                         result.n_converged,
                         result.n_total,
                         result.warnings.len()
@@ -220,9 +215,15 @@ fn poll_pending_tasks(state: &mut AppState) {
                         )
                     },
                 );
-                state.init_tile_display(result.density_count());
+                let count = result.density_count();
+                state.selected_roi = None;
                 state.clear_spectrum_fit();
                 state.spatial_result = Some(result);
+                state.init_tile_display(count);
+                state.results_tab = 0;
+                if state.guided_step == GuidedStep::Analyze {
+                    state.guided_step = GuidedStep::Results;
+                }
                 state.is_fitting = false;
                 state.fitting_progress = None;
                 state.pending_spatial = None;
@@ -239,7 +240,6 @@ fn poll_pending_tasks(state: &mut AppState) {
                 };
                 state.is_fitting = false;
                 state.fitting_progress = None;
-                state.residuals_cache = None;
                 state.pending_spatial = None;
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -251,7 +251,6 @@ fn poll_pending_tasks(state: &mut AppState) {
                 };
                 state.is_fitting = false;
                 state.fitting_progress = None;
-                state.residuals_cache = None;
                 state.pending_spatial = None;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -575,6 +574,7 @@ fn poll_pending_tasks(state: &mut AppState) {
                 };
                 tracing::info!(path = %path.display(), mode = %mode_label, "project saved");
                 state.project_file_path = Some(path.clone());
+                state.remember(path.clone());
                 state.last_save_mode = mode;
                 state.status_message =
                     format!("Project saved ({mode_label}) to {}", path.display());

@@ -11,7 +11,7 @@ use crate::state::{
 };
 use egui::{Color32, CornerRadius};
 use nereids_core::types::Isotope;
-use nereids_io::endf::{self as retrieval, EndfLibrary};
+use nereids_io::endf::{self as retrieval};
 
 #[derive(Clone, Copy)]
 enum ElementCategory {
@@ -204,7 +204,10 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
     egui::Window::new("Periodic Table")
         .open(&mut open)
         .collapsible(false)
-        .resizable(false)
+        .resizable(true)
+        .default_size([690., 550.])
+        .max_size(ctx.content_rect().size() - egui::vec2(64., 96.))
+        .scroll([true, true])
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             let prev_z = state.periodic_table_selected_z;
@@ -271,9 +274,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                             .size(14.0),
                     );
 
-                    let lib: EndfLibrary = *state
-                        .periodic_table_library
-                        .get_or_insert(target_library(state));
+                    let lib = state.endf_library;
                     let known_a: std::collections::HashSet<u32> =
                         retrieval::known_isotopes_for(z, lib).into_iter().collect();
                     let natural = nereids_core::types::Isotope::natural_isotopes(z);
@@ -316,7 +317,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
 
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
-                            ui.label("Density (at/barn):");
+                            ui.label("Density (atoms/barn):");
                             ui.add(
                                 egui::DragValue::new(&mut state.periodic_table_density)
                                     .speed(0.0001)
@@ -325,36 +326,13 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                             );
 
                             let fetching = state.is_fetching_endf;
-                            ui.add_enabled_ui(!fetching, |ui| {
-                                let lib = state
-                                    .periodic_table_library
-                                    .get_or_insert(target_library(state));
-                                egui::ComboBox::from_id_salt("pt_lib")
-                                    .selected_text(super::design::library_name(*lib))
-                                    .show_ui(ui, |ui| {
-                                        for (val, label) in [
-                                            (EndfLibrary::EndfB8_0, "ENDF/B-VIII.0"),
-                                            (EndfLibrary::EndfB8_1, "ENDF/B-VIII.1"),
-                                            (EndfLibrary::Jeff3_3, "JEFF-3.3"),
-                                            (EndfLibrary::Jendl5, "JENDL-5"),
-                                            (EndfLibrary::Tendl2023, "TENDL-2023"),
-                                            (EndfLibrary::Cendl3_2, "CENDL-3.2"),
-                                        ] {
-                                            ui.selectable_value(lib, val, label);
-                                        }
-                                    });
-                            });
-
+                            ui.label(lib_label);
                             let already = state.isotope_groups.iter().any(|g| g.z == z);
                             let covered = missing_a.is_empty();
                             if ui
                                 .add_enabled(
-                                    !already && covered,
-                                    egui::Button::new(
-                                        egui::RichText::new(format!("Add {sym} Group"))
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(accent),
+                                    !fetching && !already && covered,
+                                    egui::Button::new(format!("Add {sym} Group")),
                                 )
                                 .clicked()
                             {
@@ -379,10 +357,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                     ui.label("Click an element to add it as a natural isotope group.");
                 }
             } else {
-                let lib: EndfLibrary = {
-                    let target = target_library(state);
-                    *state.periodic_table_library.get_or_insert(target)
-                };
+                let lib = state.endf_library;
                 if let Some(z) = state.periodic_table_selected_z {
                     let name = endf_mat::element_name(z).unwrap_or("Unknown");
                     let sym = endf_mat::element_symbol(z).unwrap_or("??");
@@ -501,7 +476,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                         let label = if is_ppm {
                             "Conc. (ppm):"
                         } else {
-                            "Density (at/barn):"
+                            "Density (atoms/barn):"
                         };
                         ui.label(label);
                         ui.add(
@@ -518,56 +493,12 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                             PeriodicTableTarget::DetectMatrix
                             | PeriodicTableTarget::DetectTrace => state.is_fetching_detect_endf,
                         };
-                        let prev_lib = *state
-                            .periodic_table_library
-                            .get_or_insert(target_library(state));
-                        ui.add_enabled_ui(!fetching, |ui| {
-                            let lib = state
-                                .periodic_table_library
-                                .as_mut()
-                                .expect("initialized via get_or_insert above");
-                            egui::ComboBox::from_id_salt("pt_lib")
-                                .selected_text(super::design::library_name(*lib))
-                                .show_ui(ui, |ui| {
-                                    for (val, label) in [
-                                        (EndfLibrary::EndfB8_0, "ENDF/B-VIII.0"),
-                                        (EndfLibrary::EndfB8_1, "ENDF/B-VIII.1"),
-                                        (EndfLibrary::Jeff3_3, "JEFF-3.3"),
-                                        (EndfLibrary::Jendl5, "JENDL-5"),
-                                        (EndfLibrary::Tendl2023, "TENDL-2023"),
-                                        (EndfLibrary::Cendl3_2, "CENDL-3.2"),
-                                    ] {
-                                        ui.selectable_value(lib, val, label);
-                                    }
-                                });
-                        });
-                        let new_lib = state
-                            .periodic_table_library
-                            .expect("initialized via get_or_insert above");
-                        if new_lib != prev_lib {
-                            let before = state.periodic_table_selected_isotopes.len();
-                            state.periodic_table_selected_isotopes.retain(|&(z, a)| {
-                                retrieval::has_endf_evaluation_for(z, a, new_lib)
-                            });
-                            let dropped = before - state.periodic_table_selected_isotopes.len();
-                            if dropped > 0 {
-                                let lib_label = super::design::library_name(new_lib);
-                                state.status_message = format!(
-                                    "Dropped {} isotope{} not in {lib_label}",
-                                    dropped,
-                                    if dropped == 1 { "" } else { "s" },
-                                );
-                            }
-                        }
-
+                        ui.label(super::design::library_name(lib));
                         let n_sel = state.periodic_table_selected_isotopes.len();
                         if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(format!("Add Selected ({n_sel})"))
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(accent),
+                            .add_enabled(
+                                !fetching,
+                                egui::Button::new(format!("Add Selected ({n_sel})")),
                             )
                             .clicked()
                         {
@@ -592,7 +523,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
 }
 
 mod selection;
-use selection::{add_element_group, add_selected_isotopes, close_modal, target_library};
+use selection::{add_element_group, add_selected_isotopes, close_modal};
 
 /// Toggle the isotope selection and show its natural abundance when available.
 fn isotope_chip(

@@ -1,5 +1,3 @@
-//! Shared result display widgets used by both Guided Results step and Studio mode.
-
 use crate::state::{AppState, Colormap, ExportFormat, ProvenanceEventKind, TileDisplayState};
 use crate::widgets::design::{self, BadgeVariant};
 use crate::widgets::image_view::{apply_colormap, data_range, render_to_rgba};
@@ -41,9 +39,9 @@ pub(crate) fn summary_card(
             ));
 
             let gof_label = if counts.is_some() {
-                "deviance / dof"
+                "Fit quality (deviance per degree of freedom)"
             } else {
-                "chi2_r"
+                "Fit quality (reduced chi-square)"
             };
             if let Some(mean_chi2) =
                 nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
@@ -121,8 +119,6 @@ pub(crate) fn tile_toolbelt(
                         ui.selectable_value(&mut tile.colormap, cmap, cmap.label());
                     }
                 });
-
-            ui.checkbox(&mut tile.show_colorbar, "Bar");
         }
 
         if ui.small_button("Save PNG").clicked() {
@@ -167,6 +163,8 @@ pub(crate) fn save_tile_png(
                     .is_some()
                     .then_some("temperature"),
             )
+        } else if tile_idx == n_density + 1 && result.report.is_some() {
+            (Some(&result.chi_squared_map), Some("fit-quality"))
         } else {
             (None, None)
         };
@@ -185,7 +183,7 @@ pub(crate) fn save_tile_png(
             .tile_display
             .get(tile_idx)
             .map_or(Colormap::Viridis, |t| t.colormap);
-        let rgba = render_to_rgba(data, colormap);
+        let rgba = render_to_rgba(data, colormap, Some(result));
         let (h, w) = (data.shape()[0] as u32, data.shape()[1] as u32);
         match image::save_buffer(path, &rgba, w, h, image::ColorType::Rgba8) {
             Ok(()) => format!("Saved PNG: {}", path.display()),
@@ -248,7 +246,7 @@ pub(crate) fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colo
 
 /// Pixel inspector: shows per-isotope density at the selected pixel.
 pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
-    let (y, x) = match state.selected_pixel {
+    let (y, x) = match state.display_pixel() {
         Some(px) => px,
         None => return,
     };
@@ -263,6 +261,19 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
         return;
     }
 
+    use crate::widgets::image_view::{MASKED, UNFITTED, status_color};
+    if let Some(color) = status_color(result, y, x) {
+        let status = match color {
+            MASKED => "Masked",
+            UNFITTED => "Unfitted",
+            _ => "Failed",
+        };
+        ui.label(format!("Pixel ({y}, {x}) · {status}"));
+        if let Some(Err(error)) = result.report.as_ref().and_then(|r| r.pixel(y, x)) {
+            ui.label(error.to_string());
+        }
+        return;
+    }
     let converged = result.converged_map[[y, x]];
     let loaded = crate::guided::analyze::map_pixel(state, y, x);
     let report = loaded.as_deref();
@@ -287,13 +298,16 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
                     ui.label(e.to_string());
                 }
                 (
-                    "Half deviance",
+                    "Fit quality (half deviance)",
                     fits.pixel_statistic((y, x))
                         .half_deviance()
                         .unwrap_or(f64::NAN),
                 )
             } else {
-                ("chi2_r", result.chi_squared_map[[y, x]])
+                (
+                    "Fit quality (reduced chi-square)",
+                    result.chi_squared_map[[y, x]],
+                )
             };
             if result
                 .report
@@ -353,11 +367,18 @@ pub(crate) fn run_export(state: &mut AppState) {
         None => return,
     };
 
-    let Some(maps) = state.spatial_result.as_ref() else {
-        return;
+    let result = if let Some(report) = state
+        .pixel_fit_result
+        .as_ref()
+        .filter(|_| !state.inspecting_map())
+        .and_then(|r| r.report.as_ref())
+    {
+        export_fit(&dir, report)
+    } else if let Some(maps) = &state.spatial_result {
+        write_export(&dir, state, maps)
+    } else {
+        Err("This project has no fit report. Run the fit again.".into())
     };
-
-    let result = write_export(&dir, state, maps);
 
     match result {
         Ok(msg) => {
@@ -366,7 +387,11 @@ pub(crate) fn run_export(state: &mut AppState) {
                 ProvenanceEventKind::Exported,
                 format!(
                     "Exported {} to {}",
-                    state.export_format.label(),
+                    if state.pixel_fit_result.is_some() && !state.inspecting_map() {
+                        "fit report"
+                    } else {
+                        state.export_format.label()
+                    },
                     dir.display()
                 ),
             );
@@ -375,6 +400,18 @@ pub(crate) fn run_export(state: &mut AppState) {
             state.export_status = Some(format!("Error: {e}"));
         }
     }
+}
+
+fn export_fit(
+    dir: &std::path::Path,
+    report: &nereids_analysis::FitReport,
+) -> Result<String, String> {
+    let stage = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+    let file = stage.path().join("fit.json");
+    let data = serde_json::to_vec_pretty(report).map_err(|e| e.to_string())?;
+    std::fs::write(&file, data).map_err(|e| e.to_string())?;
+    publish_files(dir, &[file], |src, dst| std::fs::rename(src, dst))?;
+    Ok(format!("Exported fit.json to {}", dir.display()))
 }
 
 fn write_export(

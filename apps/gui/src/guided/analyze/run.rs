@@ -6,7 +6,7 @@ use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_physics::calibration::Calibration;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Selection {
     Pixel,
     Region,
@@ -121,7 +121,7 @@ pub(crate) fn calibrate_pixel(
 ) -> Result<(Calibration, nereids_analysis::CalibrationReport), String> {
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
         return Err(format!(
-            "{reason} Check Delay (μs) and Flight Path in Configure."
+            "{reason} Check time origin and flight path in Set up."
         ));
     }
     let (y, x) = state
@@ -242,12 +242,12 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     state.counts_pixel = f.counts.clone();
     let summary = if let Some(c) = &f.counts {
         format!(
-            "Half deviance {:.4}, {} degrees of freedom",
+            "Fit quality (half deviance) {:.4}, {} degrees of freedom",
             c.half_deviance, c.degrees_of_freedom
         )
     } else {
         format!(
-            "Reduced χ² = {:.4}{}",
+            "Fit quality (reduced chi-square) = {:.4}{}",
             f.statistic
                 .reduced(f.degrees_of_freedom)
                 .unwrap_or(f64::NAN),
@@ -274,8 +274,10 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
         warnings: result.warnings.clone(),
     });
     state.status_message = summary;
+    state.map_cursor = None;
     state.pixel_fit_result = Some(result);
-    state.fit_result_gen = state.fit_result_gen.wrapping_add(1);
+    state.guided_step = crate::state::GuidedStep::Results;
+    state.results_tab = 0;
     Ok(())
 }
 fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
@@ -328,13 +330,8 @@ mod tests {
         assert!(!second.cancel.load(Ordering::Relaxed));
         let state = AppState::default();
         assert_eq!(
-            [
-                EndfLibrary::default(),
-                state.endf_library,
-                state.fm_endf_library,
-                state.detect_endf_library
-            ],
-            [EndfLibrary::EndfB8_1; 4]
+            [EndfLibrary::default(), state.endf_library,],
+            [EndfLibrary::EndfB8_1; 2]
         );
     }
 

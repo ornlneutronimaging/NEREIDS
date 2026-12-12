@@ -9,12 +9,6 @@ use nereids_io::spectrum::SpectrumValueKind;
 
 /// Render the Rebin step.
 pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
-    design::content_header(
-        ui,
-        "Rebin Energy Axis",
-        "Optionally coarsen the energy binning (this step can be skipped)",
-    );
-
     let n_bins = current_bin_count(state);
 
     design::card_with_header(ui, "Rebinning", None, |ui| {
@@ -99,12 +93,6 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(n) = n_bins {
         let label = format!("{n}");
         design::stat_row(ui, &[(&label, "energy bins")]);
-    }
-
-    match design::nav_buttons(ui, Some("\u{2190} Back"), "Continue \u{2192}", true, "") {
-        design::NavAction::Back => state.nav_prev(),
-        design::NavAction::Continue => state.nav_next(),
-        design::NavAction::None => {}
     }
 }
 

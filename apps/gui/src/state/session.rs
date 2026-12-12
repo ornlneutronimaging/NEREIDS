@@ -22,6 +22,8 @@ pub(crate) struct SessionCache {
     pub(crate) isotopes: Vec<CachedIsotope>,
     /// Selected ENDF library name.
     pub(crate) endf_library_name: String,
+    #[serde(default)]
+    resolution_enabled: bool,
     /// Resolution broadening: "gaussian" or "tabulated".
     pub(crate) resolution_kind: String,
     /// Gaussian Δt (μs), only used when resolution_kind == "gaussian".
@@ -36,9 +38,6 @@ pub(crate) struct SessionCache {
     /// Whether rebinning has been applied.
     #[serde(default)]
     pub(crate) rebin_applied: bool,
-    /// Whether the sidebar is collapsed (icon-only mode).
-    #[serde(default)]
-    pub(crate) sidebar_collapsed: bool,
     #[serde(default, skip_serializing, alias = "background_enabled")]
     pub(crate) transmission_background: bool,
     #[serde(default)]
@@ -101,7 +100,7 @@ pub(crate) struct CachedGroupMember {
 impl SessionCache {
     /// Build a session cache from the current application state.
     pub(crate) fn from_state(state: &AppState) -> Option<Self> {
-        if state.fitting_type.is_none() || state.data_type.is_none() || state.pipeline.is_empty() {
+        if state.fitting_type.is_none() || state.data_type.is_none() {
             return None;
         }
         Some(Self {
@@ -126,6 +125,7 @@ impl SessionCache {
                 })
                 .collect(),
             endf_library_name: crate::widgets::design::library_name(state.endf_library).to_string(),
+            resolution_enabled: state.resolution_enabled,
             resolution_kind: match &state.resolution_mode {
                 ResolutionMode::Gaussian { .. } => "gaussian".to_string(),
                 ResolutionMode::Tabulated { .. } => "tabulated".to_string(),
@@ -144,7 +144,6 @@ impl SessionCache {
             },
             rebin_factor: state.rebin_factor,
             rebin_applied: state.rebin_applied,
-            sidebar_collapsed: state.sidebar_collapsed,
             transmission_background: false,
             background: Some(state.transmission_settings.background),
             counts_fit_anorm: state.counts_fit_anorm,
@@ -237,6 +236,7 @@ impl SessionCache {
 
         state.fit_input = self.fit_input;
 
+        state.resolution_enabled = self.resolution_enabled;
         state.resolution_mode = if self.resolution_kind == "tabulated" {
             if let Some(ref p) = self.resolution_path {
                 ResolutionMode::Tabulated {
@@ -260,8 +260,6 @@ impl SessionCache {
         state.rebin_factor = self.rebin_factor;
         state.rebin_applied = self.rebin_applied;
 
-        state.sidebar_collapsed = self.sidebar_collapsed;
-
         if let Some(background) = self.background {
             state.transmission_settings.background = background;
         } else if self.transmission_background {
@@ -275,28 +273,21 @@ impl SessionCache {
             .or_else(|| self.legacy_charge_ratio.filter(|&c| c != 1.0));
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;
-
-        state.rebuild_pipeline();
     }
 
     /// Describe the cached workflow and isotope selection.
     pub(crate) fn summary(&self) -> String {
-        let fitting = match self.fitting_type {
-            Some(FittingType::Spatial) => "Spatial",
-            Some(FittingType::Single) => "Single",
-            None => "Unknown",
-        };
         let data = match self.data_type {
             Some(DataType::Events) => "Events",
-            Some(DataType::PreNormalized) => "Pre-norm",
+            Some(DataType::PreNormalized) => "Raw counts",
             Some(DataType::Transmission) => "Transmission",
             None => "Unknown",
         };
         let n_iso = self.isotopes.iter().filter(|i| i.enabled).count();
         if n_iso > 0 {
-            format!("{fitting} + {data}, {n_iso} isotope(s)")
+            format!("{data}, {n_iso} isotope(s)")
         } else {
-            format!("{fitting} + {data}")
+            data.to_string()
         }
     }
 }

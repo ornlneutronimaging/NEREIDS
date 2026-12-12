@@ -1,10 +1,4 @@
-//! Design system widgets: cards, underline tabs, badges, buttons, drop zones.
-//!
-//! Widget colors use the active theme and shared semantic palette.
-
-use crate::state::{
-    AppState, EndfFetchResult, EndfStatus, FetchTarget, GuidedStep, ResolutionMode, SpectrumAxis,
-};
+use crate::state::{EndfFetchResult, EndfStatus, FetchTarget, ResolutionMode, SpectrumAxis};
 use crate::theme::{ThemeColors, semantic};
 use egui::{Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Shadow, Stroke, Ui};
 use egui_plot::{Line, PlotPoints, VLine};
@@ -68,70 +62,6 @@ pub(crate) fn card_with_header(
     });
 }
 
-pub(crate) fn card_button(response: Response, label: &str) -> Response {
-    let response = response.interact(Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
-    });
-    response
-}
-
-/// Return whether the active tab changed.
-pub(crate) fn underline_tabs(ui: &mut Ui, labels: &[&str], selected: &mut usize) -> bool {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let prev = *selected;
-
-    let mut active_rect = None;
-
-    let row = ui.horizontal(|ui| {
-        for (i, label) in labels.iter().enumerate() {
-            let active = i == *selected;
-            let color = if active { tc.accent } else { tc.fg3 };
-            let text = RichText::new(*label).size(12.0).color(color);
-            let response = ui.add(egui::Label::new(text).sense(Sense::click()));
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::SelectableLabel,
-                    response.enabled(),
-                    active,
-                    label,
-                )
-            });
-            if active {
-                active_rect = Some(response.rect);
-            }
-            if response.clicked() {
-                *selected = i;
-            }
-        }
-    });
-
-    let row_rect = row.response.rect;
-    let baseline = row_rect.bottom() + 2.0;
-    let painter = ui.painter();
-
-    painter.line_segment(
-        [
-            egui::pos2(row_rect.left(), baseline),
-            egui::pos2(row_rect.right(), baseline),
-        ],
-        Stroke::new(1.0_f32, tc.border),
-    );
-
-    if let Some(rect) = active_rect {
-        painter.line_segment(
-            [
-                egui::pos2(rect.left(), baseline),
-                egui::pos2(rect.right(), baseline),
-            ],
-            Stroke::new(2.0_f32, tc.accent),
-        );
-    }
-
-    ui.add_space(10.0);
-    *selected != prev
-}
-
 /// Badge color variant.
 #[derive(Clone, Copy)]
 pub(crate) enum BadgeVariant {
@@ -163,87 +93,14 @@ pub(crate) fn btn_primary(ui: &mut Ui, text: &str) -> Response {
     ui.add(
         egui::Button::new(
             RichText::new(text)
-                .size(11.0)
+                .size(14.0)
                 .strong()
                 .color(Color32::WHITE),
         )
+        .min_size(egui::vec2(128., 32.))
         .fill(tc.accent)
         .corner_radius(CornerRadius::same(6)),
     )
-}
-
-/// Draw a toolbar button with the supplied active state.
-pub(crate) fn btn_icon(ui: &mut Ui, label: &str, active: bool) -> Response {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let (fill, text_color, stroke) = if active {
-        (tc.accent, Color32::WHITE, Stroke::NONE)
-    } else {
-        (tc.bg2, tc.fg2, Stroke::new(1.0_f32, tc.border))
-    };
-    ui.add(
-        egui::Button::new(RichText::new(label).size(11.0).strong().color(text_color))
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(CornerRadius::same(5)),
-    )
-}
-
-/// Return the response for a loaded or empty file drop zone.
-pub(crate) fn drop_zone(ui: &mut Ui, loaded: bool, label: &str, hint: &str) -> Response {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let height = 72.0;
-    let width = ui.available_width();
-
-    let (response, painter) = ui.allocate_painter(egui::Vec2::new(width, height), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
-    });
-    let rect = response.rect;
-
-    let (border_color, border_width, fill) = if loaded {
-        (
-            semantic::GREEN,
-            2.0,
-            Color32::from_rgba_unmultiplied(
-                semantic::GREEN.r(),
-                semantic::GREEN.g(),
-                semantic::GREEN.b(),
-                13,
-            ),
-        )
-    } else {
-        (tc.fg3, 1.5_f32, Color32::TRANSPARENT)
-    };
-
-    painter.rect_filled(rect, CornerRadius::same(10), fill);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(10),
-        Stroke::new(border_width, border_color),
-        egui::StrokeKind::Inside,
-    );
-
-    let label_color = if loaded { semantic::GREEN } else { tc.fg2 };
-    let label_y = rect.center().y - 6.0;
-    painter.text(
-        egui::pos2(rect.center().x, label_y),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(13.0),
-        label_color,
-    );
-
-    if !hint.is_empty() {
-        painter.text(
-            egui::pos2(rect.center().x, label_y + 16.0),
-            egui::Align2::CENTER_CENTER,
-            hint,
-            egui::FontId::proportional(10.0),
-            tc.fg3,
-        );
-    }
-
-    response
 }
 
 /// Compact progress bar (80×3px) + text label for toolbar display.
@@ -482,53 +339,6 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Color32 {
     )
 }
 
-/// Action returned by the navigation button bar.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NavAction {
-    None,
-    Back,
-    Continue,
-}
-
-/// Back/Continue navigation bar with optional guard.
-///
-/// `back_label`: `Some("← Back")` or `None` to hide.
-/// `continue_label`: e.g. `"Continue →"`.
-/// `can_continue`: `false` disables the Continue button.
-/// `hint`: shown when Continue is disabled.
-pub(crate) fn nav_buttons(
-    ui: &mut Ui,
-    back_label: Option<&str>,
-    continue_label: &str,
-    can_continue: bool,
-    hint: &str,
-) -> NavAction {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let mut action = NavAction::None;
-
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        if let Some(label) = back_label
-            && ui.button(label).clicked()
-        {
-            action = NavAction::Back;
-        }
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_enabled_ui(can_continue, |ui| {
-                if btn_primary(ui, continue_label).clicked() {
-                    action = NavAction::Continue;
-                }
-            });
-            if !can_continue && !hint.is_empty() {
-                ui.label(RichText::new(hint).size(10.0).color(tc.fg3));
-            }
-        });
-    });
-
-    action
-}
-
 /// Result from the resolution card widget.
 pub(crate) struct ResolutionCardResult {
     pub(crate) changed: bool,
@@ -542,42 +352,51 @@ pub(crate) fn resolution_card(
     flight_path_m: f64,
     dialogs: &mut crate::file_dialog::FileDialogs,
     target: crate::file_dialog::ResolutionTarget,
+    expert: bool,
 ) -> ResolutionCardResult {
     let mut changed = false;
 
-    card_with_header(ui, "Instrument Resolution", None, |ui| {
-        let prev_enabled = *enabled;
-        ui.checkbox(enabled, "Enable broadening");
-        if *enabled != prev_enabled {
+    card_with_header(ui, "Pulse family", None, |ui| {
+        let mut choice = if !*enabled {
+            "None"
+        } else if matches!(mode, ResolutionMode::Gaussian { .. }) {
+            "Gaussian"
+        } else {
+            "From file"
+        };
+        let previous = choice;
+        egui::ComboBox::from_label("Family")
+            .selected_text(choice)
+            .show_ui(ui, |ui| {
+                for item in ["None", "Gaussian", "From file"] {
+                    ui.selectable_value(&mut choice, item, item);
+                }
+            });
+        if choice != previous {
+            *enabled = choice != "None";
+            if choice == "Gaussian" {
+                *mode = ResolutionMode::default();
+            }
+            if choice == "From file" {
+                *mode = ResolutionMode::Tabulated {
+                    path: Default::default(),
+                    data: None,
+                    error: None,
+                };
+            }
             changed = true;
         }
-
         if !*enabled {
             return;
         }
-
         if !flight_path_m.is_finite() || flight_path_m <= 0. {
             ui.label(crate::state::BROADENING_PATH_REQUIRED);
             return;
         }
-        let is_gaussian = matches!(mode, ResolutionMode::Gaussian { .. });
-        ui.horizontal(|ui| {
-            if ui.radio(is_gaussian, "Gaussian (parametric)").clicked() && !is_gaussian {
-                *mode = ResolutionMode::default();
-                changed = true;
-            }
-            if ui.radio(!is_gaussian, "From file").clicked() && is_gaussian {
-                *mode = ResolutionMode::Tabulated {
-                    path: std::path::PathBuf::new(),
-                    data: None,
-                    error: None,
-                };
-                changed = true;
-            }
-        });
-
-        ui.add_space(4.0);
-
+        if !expert && matches!(mode, ResolutionMode::Gaussian { .. }) {
+            ui.label("Use Expert to edit the pulse widths.");
+            return;
+        }
         match mode {
             ResolutionMode::Gaussian {
                 delta_t_us,
@@ -585,13 +404,12 @@ pub(crate) fn resolution_card(
             } => {
                 ui.horizontal(|ui| {
                     ui.label(format!("Flight path: {flight_path_m:.2} m"));
-                    ui.label("(from Beamline)");
                 });
                 let prev_dt = *delta_t_us;
                 let prev_dl = *delta_l_m;
                 ui.horizontal(|ui| {
                     let time_label = ui
-                        .label("Timing W (µs)")
+                        .label("Timing width (µs)")
                         .on_hover_text("Gaussian width W = √2 σ");
                     ui.add(
                         egui::DragValue::new(delta_t_us)
@@ -600,7 +418,7 @@ pub(crate) fn resolution_card(
                     )
                     .labelled_by(time_label.id);
                     let path_label = ui
-                        .label("Path W (m)")
+                        .label("Path width (m)")
                         .on_hover_text("Gaussian width W = √2 σ");
                     ui.add(
                         egui::DragValue::new(delta_l_m)
@@ -689,18 +507,6 @@ pub(crate) fn library_name(lib: EndfLibrary) -> &'static str {
         EndfLibrary::Jendl5 => "JENDL-5",
         EndfLibrary::Tendl2023 => "TENDL-2023",
         EndfLibrary::Cendl3_2 => "CENDL-3.2",
-    }
-}
-
-/// Accent-filled pill button that navigates to another guided step.
-pub(crate) fn teleport_pill(ui: &mut Ui, label: &str, target: GuidedStep, state: &mut AppState) {
-    let accent = ThemeColors::from_ctx(ui.ctx()).accent;
-    let btn = egui::Button::new(RichText::new(label).small().color(Color32::WHITE))
-        .fill(accent)
-        .corner_radius(12.0);
-    if ui.add(btn).clicked() {
-        state.status_message = String::new();
-        state.guided_step = target;
     }
 }
 

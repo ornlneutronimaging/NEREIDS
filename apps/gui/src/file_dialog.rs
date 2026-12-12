@@ -11,21 +11,26 @@ pub(crate) enum DialogIntent {
     /// Open a `.nrd.h5` project (toolbar, Ctrl/Cmd+O).
     OpenProject,
     /// Save the project with the data mode selected when the dialog opened.
-    SaveProjectAs { mode: SaveDataMode },
-    /// Export directory for spatial-map results (Studio dock).
+    SaveProjectAs {
+        mode: SaveDataMode,
+    },
+    /// Export directory for maps and spectrum reports.
     ExportDirectory,
     /// Save one result tile as a colormapped PNG (tile toolbelt).
-    SaveTilePng { tile_idx: usize, label: String },
+    SaveTilePng {
+        tile_idx: usize,
+        label: String,
+    },
     /// Install a local ENDF file into the selected library.
-    InstallLocalEndf { library: EndfLibrary },
-    /// Select the sample counts or transmission TIFF stack.
-    TiffSample,
+    InstallLocalEndf {
+        library: EndfLibrary,
+    },
+    OpenData,
+    Uncertainties,
     /// Open-beam TIFF stack — file or folder (Load step).
     TiffOpenBeam,
     /// TOF spectrum file (Load step).
     SpectrumFile,
-    /// Sample NeXus/HDF5 file (Load step, histogram + event tabs).
-    Hdf5Sample,
     /// Select an open beam with the sample mode and binning captured at request time.
     Hdf5OpenBeam {
         mode: InputMode,
@@ -593,6 +598,8 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
         return;
     };
     match intent {
+        DialogIntent::OpenData => crate::guided::load::recognize(state, path),
+        DialogIntent::Uncertainties => crate::guided::load::uncertainties(state, path),
         DialogIntent::OpenProject => crate::project::load_project_from_path(state, &path),
         DialogIntent::SaveProjectAs { mode } => {
             crate::project::on_save_project_picked(state, path, mode);
@@ -604,10 +611,10 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
         DialogIntent::InstallLocalEndf { library } => {
             crate::guided::configure::install_local_endf(state, &path, library);
         }
-        DialogIntent::TiffSample => crate::guided::load::on_tiff_sample_picked(state, path),
+
         DialogIntent::TiffOpenBeam => crate::guided::load::on_tiff_open_beam_picked(state, path),
         DialogIntent::SpectrumFile => crate::guided::load::on_spectrum_picked(state, path),
-        DialogIntent::Hdf5Sample => crate::guided::load::on_hdf5_sample_picked(state, path),
+
         DialogIntent::Hdf5OpenBeam { mode, event_params } => {
             crate::guided::load::on_hdf5_ob_picked(
                 state,

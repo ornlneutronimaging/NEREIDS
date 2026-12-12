@@ -2,14 +2,11 @@ use crate::state::AppState;
 pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
     let geometry_changed = state.calibration.is_none()
         && ui
-            .checkbox(
-                &mut state.fit_energy_scale,
-                "Fit detector time offset and flight path",
-            )
+            .checkbox(&mut state.fit_energy_scale, "Fit energy scale")
             .changed();
     let mut changed = geometry_changed;
     let settings = &mut state.transmission_settings;
-    ui.collapsing("Fit normalization constant and additive background", |ui| {
+    ui.horizontal_wrapped(|ui| {
         use nereids_analysis::{Param, defaults};
         let amplitude = &mut settings.spectrum.normalization[0];
         let mut vary = matches!(amplitude, Param::Free { .. });
@@ -18,11 +15,11 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
             changed = true;
         }
         for (term, label) in settings.background.iter_mut().zip([
-            "Background A",
-            "Background B",
-            "Background C",
-            "Background D",
-            "Background F",
+            "Background term 1",
+            "Background term 2",
+            "Background term 3",
+            "Background term 4",
+            "Background term 5",
         ]) {
             let mut vary = matches!(term, Param::Free { .. });
             if ui.checkbox(&mut vary, label).changed() {

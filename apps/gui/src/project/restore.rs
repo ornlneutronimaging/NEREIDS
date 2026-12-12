@@ -1,7 +1,7 @@
 use super::*;
 /// Apply a [`ProjectSnapshot`] to [`AppState`], restoring the full session.
 pub(super) fn state_from_snapshot(
-    snap: ProjectSnapshot,
+    mut snap: ProjectSnapshot,
     state: &mut AppState,
     path: &Path,
 ) -> Result<(), nereids_io::error::IoError> {
@@ -31,7 +31,6 @@ pub(super) fn state_from_snapshot(
     state.energies = None;
     state.preview_image = None;
     state.tile_display.clear();
-    state.residuals_cache = None;
     state.sample_data = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
@@ -58,7 +57,19 @@ pub(super) fn state_from_snapshot(
         _ => None,
     };
 
-    state.rebuild_pipeline();
+    state.uncertainties = None;
+    state.results_tab = 0;
+    state.map_cursor = None;
+    state.selected_pixel = None;
+    state.target = crate::guided::analyze::Selection::Pixel;
+    state.nexus_metadata = None;
+    state.nexus_probe_error = None;
+    state.hdf5_tree = None;
+    state.fm_isotope_entries.clear();
+    state.fm_groups.clear();
+    state.detect_trace_entries.clear();
+    state.detect_matrix_entries.clear();
+    state.detect_groups.clear();
 
     state.input_mode = if snap.input_mode.is_empty() {
         match (snap.data_type.as_str(), snap.hdf5_path.is_some()) {
@@ -355,6 +366,9 @@ pub(super) fn state_from_snapshot(
         state.last_save_mode = SaveDataMode::Linked;
     }
 
+    if snap.normalized.is_none() && state.input_mode == InputMode::TransmissionTiff {
+        state.uncertainties = snap.normalized_uncertainty.take().map(Arc::new);
+    }
     if let Some(transmission) = snap.normalized {
         let shape = transmission.raw_dim();
 
@@ -554,7 +568,7 @@ pub(super) fn state_from_snapshot(
                 "Converged".to_string()
             } else if result.converged {
                 format!(
-                    "Converged, chi2_r = {:.4}{}",
+                    "Converged, fit quality = {:.4}{}",
                     result.reduced_chi_squared, chi2_suffix
                 )
             } else {
@@ -571,7 +585,6 @@ pub(super) fn state_from_snapshot(
         }
         state.selected_pixel = snap.single_fit_pixel;
         state.pixel_fit_result = Some(result);
-        state.fit_result_gen += 1;
     }
 
     if let Some(map) = snap.reports.map {
@@ -597,13 +610,12 @@ pub(super) fn state_from_snapshot(
                     })
                     .collect();
                 state.selected_roi = Some(0);
+                state.target = crate::guided::analyze::Selection::Region;
             }
             nereids_analysis::Selection::Map(_) => {}
         }
         state.counts_pixel = fit.counts.clone();
         state.pixel_fit_result = Some(crate::fit_display::SpectrumDisplay::from_report(fit));
-
-        state.fit_result_gen = state.fit_result_gen.wrapping_add(1);
     }
 
     state.provenance_log = snap
@@ -643,16 +655,24 @@ pub(super) fn state_from_snapshot(
         state.uncertainty_is_estimated = false;
     }
 
-    if state.spatial_result.is_some() {
-        state.ui_mode = UiMode::Studio;
-    } else if state.normalized.is_some() {
-        state.ui_mode = UiMode::Guided;
-        state.guided_step = GuidedStep::Analyze;
-    } else if !state.pipeline.is_empty() {
-        state.ui_mode = UiMode::Guided;
-        state.guided_step = state.pipeline[0].step;
-    }
+    state.guided_step = if state.has_results() {
+        GuidedStep::Results
+    } else if state.normalized.is_some() && state.energies.is_some() {
+        GuidedStep::Analyze
+    } else if crate::guided::load::has_required_data(state) {
+        GuidedStep::Configure
+    } else {
+        GuidedStep::Load
+    };
 
+    if state.guided_step == GuidedStep::Load
+        && let Some(source) = &state.hdf5_path
+    {
+        match nereids_io::nexus::probe_nexus(source) {
+            Ok(metadata) => state.nexus_metadata = Some(metadata),
+            Err(error) => state.nexus_probe_error = Some(format!("Probe failed: {error}")),
+        }
+    }
     let mut status = geometry_notices.join(" ");
     if !status.is_empty() {
         status.push(' ');

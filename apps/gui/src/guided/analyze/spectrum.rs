@@ -4,15 +4,6 @@ pub(super) fn isotope_track_label(symbol: &str, a: u32) -> String {
     format!("{}{}", superscript_u32(a), bare_symbol)
 }
 
-pub(super) fn compact_isotope_label_from_name(name: &str) -> String {
-    if let Some((symbol, mass)) = name.split_once('-')
-        && let Ok(a) = mass.parse::<u32>()
-    {
-        return format!("{}{}", superscript_u32(a), symbol);
-    }
-    name.to_string()
-}
-
 fn superscript_u32(value: u32) -> String {
     value
         .to_string()
@@ -40,7 +31,8 @@ enum SpectrumSelection {
 }
 
 fn active_spectrum_selection(state: &AppState) -> Option<SpectrumSelection> {
-    if let Some(index) = state.selected_roi
+    if !state.inspecting_map()
+        && let Some(index) = state.selected_roi
         && let Some(&roi) = state.rois.get(index)
         && roi.y_end > roi.y_start
         && roi.x_end > roi.x_start
@@ -49,7 +41,7 @@ fn active_spectrum_selection(state: &AppState) -> Option<SpectrumSelection> {
     }
 
     state
-        .selected_pixel
+        .display_pixel()
         .map(|(y, x)| SpectrumSelection::Pixel { y, x })
 }
 
@@ -87,7 +79,10 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.label("(none)");
             }
         }
-        if let Some(ref norm) = state.normalized {
+        if state.expert
+            && state.guided_step == crate::state::GuidedStep::Analyze
+            && let Some(ref norm) = state.normalized
+        {
             let shape = norm.transmission.shape();
             let height = shape[1];
             let width = shape[2];
@@ -120,26 +115,29 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            fit_info_button(ui, state);
+            if state.has_results() || state.last_fit_feedback.is_some() {
+                fit_info_button(ui, state);
+            }
         });
     });
 
-    ui.horizontal(|ui| {
-        ui.label("Axis:");
-        ui.selectable_value(
-            &mut state.analyze_spectrum_axis,
-            SpectrumAxis::EnergyEv,
-            "Energy (eV)",
-        );
-        ui.selectable_value(
-            &mut state.analyze_spectrum_axis,
-            SpectrumAxis::TofMicroseconds,
-            "TOF (\u{03bc}s)",
-        );
-        ui.separator();
-        ui.checkbox(&mut state.show_resonance_dips, "Resonance tracks");
-    });
-
+    if state.expert {
+        ui.horizontal(|ui| {
+            ui.label("Axis:");
+            ui.selectable_value(
+                &mut state.analyze_spectrum_axis,
+                SpectrumAxis::EnergyEv,
+                "Energy (eV)",
+            );
+            ui.selectable_value(
+                &mut state.analyze_spectrum_axis,
+                SpectrumAxis::TofMicroseconds,
+                "TOF (\u{03bc}s)",
+            );
+            ui.separator();
+            ui.checkbox(&mut state.show_resonance_dips, "Resonance tracks");
+        });
+    }
     let norm = match state.normalized {
         Some(ref n) => n,
         None => {
@@ -162,7 +160,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     }) else {
         if let Some(reason) = state.fit_path_requirement() {
             ui.label(format!(
-                "{reason} Check Delay (μs) and Flight path in Configure."
+                "{reason} Check time origin and flight path in Set up."
             ));
         } else {
             ui.label("Load and normalize data to see spectrum.");
@@ -193,7 +191,10 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     let show_counts = display_as_counts(state);
 
-    let observed = state.counts_pixel.as_ref();
+    let observed = state
+        .counts_pixel
+        .as_ref()
+        .filter(|_| !state.inspecting_map());
     let data = match selection {
         SpectrumSelection::Pixel { y, x } => {
             super::run::display_spectrum(state, norm, nereids_analysis::Selection::Pixel(y, x))
@@ -248,7 +249,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let fitted = fit_result_for_overlay
             .as_ref()
             .and_then(|s| s.report.as_ref()?.counts.as_ref())
-            .or(state.counts_pixel.as_ref());
+            .or(observed);
         fitted.map(|fit| {
             Line::new(
                 "Fitted sample",

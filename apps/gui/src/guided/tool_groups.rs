@@ -124,23 +124,13 @@ pub(super) fn materials(
 }
 
 pub(crate) fn copy_config_to_detect_matrix(state: &mut AppState) {
-    let library_changed = state.endf_library != state.detect_endf_library;
-
     state.detect_matrix_entries = state
         .isotope_entries
         .iter()
         .map(|e| e.clone_with_normalized_status())
         .collect();
     state.detect_groups = copy(&state.isotope_groups);
-    state.detect_endf_library = state.endf_library;
     state.detect_results.clear();
-
-    if library_changed {
-        for t in &mut state.detect_trace_entries {
-            t.resonance_data = None;
-            t.endf_status = EndfStatus::Pending;
-        }
-    }
 }
 
 pub(super) fn detect_ready(state: &AppState) -> bool {

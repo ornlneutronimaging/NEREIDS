@@ -1,14 +1,12 @@
-//! Step 2: Configuration — beamline parameters, isotope selection, ENDF fetch.
-
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
-use crate::widgets::design::{self, ChipAction, NavAction};
+use crate::widgets::design::{self, ChipAction};
 use nereids_io::endf::EndfLibrary;
 use std::sync::Arc;
 use std::sync::mpsc;
 
 pub(crate) fn flight_path_field(ui: &mut egui::Ui, entered: &mut Option<f64>) {
     let mut path = entered.unwrap_or_default();
-    let label = ui.label("Flight Path (m):");
+    let label = ui.label("Flight path (m)");
     ui.add(
         egui::DragValue::new(&mut path)
             .speed(0.1)
@@ -64,67 +62,26 @@ pub(crate) fn time_zero_field(ui: &mut egui::Ui, label: &str, value: &mut Option
 
 /// Draw the Configure step content.
 pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            design::content_header(
-                ui,
-                "Configure",
-                "Set beamline parameters and select isotopes",
-            );
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            design::teleport_pill(ui, "Forward Model →", GuidedStep::ForwardModel, state);
-        });
-    });
-
+    design::content_header(
+        ui,
+        "Set up",
+        "Check the geometry and choose the materials to fit.",
+    );
     let previous_beamline = state.geometry;
-    let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
-    design::card_with_header(ui, "Beamline Parameters", None, |ui| {
+    design::card_with_header(ui, "Geometry", None, |ui| {
+        ui.horizontal(|ui| {
+            flight_path_field(ui, &mut state.geometry.flight_path_m);
+            time_zero_field(ui, "Time origin (µs)", &mut state.geometry.time_zero_us);
+        });
         if let Some(reason) = state.fit_path_requirement() {
             ui.label(reason);
         }
-        egui::Grid::new("beamline_grid")
-            .num_columns(4)
-            .spacing([8.0, 6.0])
-            .show(ui, |ui| {
-                flight_path_field(ui, &mut state.geometry.flight_path_m);
-                time_zero_field(ui, "Delay (μs):", &mut state.geometry.time_zero_us);
-                ui.end_row();
-
-                let label = ui.label("Temperature (K):");
-                ui.add(
-                    egui::DragValue::new(&mut state.temperature_k)
-                        .range(1.0..=5000.0)
-                        .speed(1.0),
-                )
-                .labelled_by(label.id);
-                let label = ui.label("PC sample:");
-                ui.add(
-                    egui::DragValue::new(&mut state.proton_charge_sample)
-                        .range(0.001..=1e6)
-                        .speed(0.01),
-                )
-                .labelled_by(label.id);
-                ui.end_row();
-
-                let label = ui.label("PC open beam:");
-                ui.add(
-                    egui::DragValue::new(&mut state.proton_charge_ob)
-                        .range(0.001..=1e6)
-                        .speed(0.01),
-                )
-                .labelled_by(label.id);
-                ui.end_row();
-            });
+        if previous_beamline != state.geometry {
+            state.calibration = None;
+            state.calibration_report = None;
+            super::normalize::beamline_changed(state);
+        }
     });
-
-    if previous_beamline != state.geometry {
-        super::normalize::beamline_changed(state);
-    }
-    if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
-        super::normalize::charges_changed(state);
-    }
-
     let res = design::resolution_card(
         ui,
         &mut state.resolution_enabled,
@@ -132,77 +89,95 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::Configure,
+        state.expert,
     );
     if res.changed {
+        state.calibration = None;
+        state.calibration_report = None;
         state.transmission_settings.instrument = None;
-        state.spatial_result = None;
-        state.pixel_fit_result = None;
+        state.counts_settings.instrument = None;
+        state.clear_analyze_downstream();
     }
-
     let prev_lib = state.endf_library;
     design::card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Isotopes").size(14.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_enabled_ui(!state.is_fetching_endf, |ui| {
-                    egui::ComboBox::from_id_salt("endf_lib")
-                        .selected_text(design::library_name(state.endf_library))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut state.endf_library,
-                                EndfLibrary::EndfB8_0,
-                                "ENDF/B-VIII.0",
-                            );
-                            ui.selectable_value(
-                                &mut state.endf_library,
-                                EndfLibrary::EndfB8_1,
-                                "ENDF/B-VIII.1",
-                            );
-                            ui.selectable_value(
-                                &mut state.endf_library,
-                                EndfLibrary::Jeff3_3,
-                                "JEFF-3.3",
-                            );
-                            ui.selectable_value(
-                                &mut state.endf_library,
-                                EndfLibrary::Jendl5,
-                                "JENDL-5",
-                            );
-                            ui.selectable_value(
-                                &mut state.endf_library,
-                                EndfLibrary::Tendl2023,
-                                "TENDL-2023",
-                            );
-                            ui.selectable_value(
-                                &mut state.endf_library,
-                                EndfLibrary::Cendl3_2,
-                                "CENDL-3.2",
-                            );
-                        });
-                });
+                ui.add_enabled_ui(
+                    !state.is_fetching_endf
+                        && !state.is_fetching_fm_endf
+                        && !state.is_fetching_detect_endf,
+                    |ui| {
+                        ui.label("Nuclear data library");
+                        egui::ComboBox::from_id_salt("endf_lib")
+                            .selected_text(design::library_name(state.endf_library))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut state.endf_library,
+                                    EndfLibrary::EndfB8_0,
+                                    "ENDF/B-VIII.0",
+                                );
+                                ui.selectable_value(
+                                    &mut state.endf_library,
+                                    EndfLibrary::EndfB8_1,
+                                    "ENDF/B-VIII.1",
+                                );
+                                ui.selectable_value(
+                                    &mut state.endf_library,
+                                    EndfLibrary::Jeff3_3,
+                                    "JEFF-3.3",
+                                );
+                                ui.selectable_value(
+                                    &mut state.endf_library,
+                                    EndfLibrary::Jendl5,
+                                    "JENDL-5",
+                                );
+                                ui.selectable_value(
+                                    &mut state.endf_library,
+                                    EndfLibrary::Tendl2023,
+                                    "TENDL-2023",
+                                );
+                                ui.selectable_value(
+                                    &mut state.endf_library,
+                                    EndfLibrary::Cendl3_2,
+                                    "CENDL-3.2",
+                                );
+                            });
+                    },
+                );
             });
         });
         if state.endf_library != prev_lib {
-            for e in &mut state.isotope_entries {
-                e.resonance_data = None;
-                e.endf_status = EndfStatus::Pending;
+            for entry in state
+                .isotope_entries
+                .iter_mut()
+                .chain(&mut state.fm_isotope_entries)
+                .chain(&mut state.detect_matrix_entries)
+            {
+                entry.resonance_data = None;
+                entry.endf_status = EndfStatus::Pending;
             }
-            for g in &mut state.isotope_groups {
-                for m in &mut g.members {
-                    m.resonance_data = None;
-                    m.endf_status = EndfStatus::Pending;
-                }
+            for entry in &mut state.detect_trace_entries {
+                entry.resonance_data = None;
+                entry.endf_status = EndfStatus::Pending;
             }
-            state.spatial_result = None;
-            state.pixel_fit_result = None;
+            for groups in [
+                &mut state.isotope_groups,
+                &mut state.fm_groups,
+                &mut state.detect_groups,
+            ] {
+                super::tool_groups::clear(groups);
+            }
+            state.fm_spectrum = None;
+            state.fm_per_isotope_spectra.clear();
+            state.detect_results.clear();
+            state.clear_analyze_downstream();
         }
-
         ui.add_space(8.0);
 
         let chip_result = isotope_chips_flow(ui, state);
         if chip_result.changed {
-            state.spatial_result = None;
-            state.pixel_fit_result = None;
+            state.clear_analyze_downstream();
         }
 
         ui.add_space(6.0);
@@ -224,7 +199,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                     state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
                 }
                 ui.add_enabled_ui(!any_fetch_active, |ui| {
-                    if ui.button("Load local ENDF file\u{2026}").clicked() {
+                    if state.expert && ui.button("Load local ENDF file\u{2026}").clicked() {
                         install_local_endf_dialog(state);
                     }
                 });
@@ -282,51 +257,11 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
 
-    density_edit_window(ui, state);
-
-    let has_enabled_iso = state.isotope_entries.iter().any(|e| e.enabled);
-    let has_enabled_grp = state.isotope_groups.iter().any(|g| g.enabled);
-    let has_enabled = has_enabled_iso || has_enabled_grp;
-    let all_iso_loaded = state
-        .isotope_entries
-        .iter()
-        .filter(|e| e.enabled)
-        .all(|e| e.endf_status == EndfStatus::Loaded);
-    let all_grp_loaded = state
-        .isotope_groups
-        .iter()
-        .filter(|g| g.enabled)
-        .all(|g| g.overall_status() == EndfStatus::Loaded);
-    let all_loaded = all_iso_loaded && all_grp_loaded;
-    let can_continue = has_enabled && all_loaded;
-    let has_any_failed = state
-        .isotope_entries
-        .iter()
-        .any(|e| e.enabled && e.endf_status == EndfStatus::Failed)
-        || state.isotope_groups.iter().any(|g| {
-            g.enabled
-                && g.members
-                    .iter()
-                    .any(|m| m.endf_status == EndfStatus::Failed)
-        });
-    let nav_hint = if !has_enabled {
-        "Add an isotope or element group to continue"
-    } else if has_any_failed {
-        "Some isotopes failed \u{2014} remove or retry"
-    } else {
-        "Waiting for ENDF data\u{2026}"
-    };
-    match design::nav_buttons(
-        ui,
-        Some("\u{2190} Back"),
-        "Continue \u{2192}",
-        can_continue,
-        nav_hint,
-    ) {
-        NavAction::Back => state.nav_prev(),
-        NavAction::Continue => state.nav_next(),
-        NavAction::None => {}
-    }
+    ui.collapsing("Calibrate from a reference sample", |ui| {
+        super::analyze::reference(ui, state);
+    });
+    ui.add_space(12.);
+    super::continue_to(ui, state, GuidedStep::Normalize);
 }
 
 struct ChipFlowResult {
@@ -348,9 +283,6 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
     }
 
     let n_individual = state.isotope_entries.len();
-    let n_groups = state.isotope_groups.len();
-    let total = n_individual + n_groups;
-
     egui::Grid::new("isotope_chip_grid")
         .num_columns(n_cols)
         .spacing([6.0, 6.0])
@@ -415,64 +347,7 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
         changed = true;
     }
 
-    if (total > 0) && !locked && ui.small_button("Edit densities...").clicked() {
-        state.editing_isotope_density = Some(0);
-    }
-
     ChipFlowResult { changed }
-}
-
-fn density_edit_window(ui: &mut egui::Ui, state: &mut AppState) {
-    if state.editing_isotope_density.is_none() {
-        return;
-    }
-    if state.is_fetching_endf {
-        state.editing_isotope_density = None;
-        return;
-    }
-
-    let mut close = false;
-    let mut open = true;
-    egui::Window::new("Edit Densities")
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ui.ctx(), |ui| {
-            for entry in state.isotope_entries.iter_mut() {
-                ui.horizontal(|ui| {
-                    ui.label(&entry.symbol);
-                    ui.add(
-                        egui::DragValue::new(&mut entry.initial_density)
-                            .prefix("\u{03c1}\u{2080}=")
-                            .speed(0.0001)
-                            .range(0.0..=1.0),
-                    );
-                });
-            }
-            if !state.isotope_groups.is_empty() && !state.isotope_entries.is_empty() {
-                ui.separator();
-            }
-            for group in state.isotope_groups.iter_mut() {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&group.name).strong());
-                    ui.add(
-                        egui::DragValue::new(&mut group.initial_density)
-                            .prefix("\u{03c1}\u{2080}=")
-                            .speed(0.0001)
-                            .range(0.0..=1.0),
-                    );
-                });
-            }
-            ui.add_space(4.0);
-            if ui.button("Done").clicked() {
-                close = true;
-            }
-        });
-
-    if !open || close {
-        state.editing_isotope_density = None;
-    }
 }
 
 fn fetch_endf_data(state: &mut AppState) {

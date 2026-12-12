@@ -10,6 +10,9 @@ publish = false
 name = "nereids-gui"
 path = "src/main.rs"
 
+[features]
+gallery = ["egui_kittest/wgpu"]
+
 [dependencies]
 nereids-analysis = { workspace = true, features = ["hdf5"] }
 endf-mat = { workspace = true }

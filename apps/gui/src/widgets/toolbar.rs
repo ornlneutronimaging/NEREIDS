@@ -1,6 +1,4 @@
-//! Top toolbar: logo, mode toggle, studio tools, progress, home, theme.
-
-use crate::state::{AppState, GuidedStep, ThemePreference, UiMode};
+use crate::state::{AppState, ThemePreference};
 use crate::theme::ThemeColors;
 use crate::widgets::design;
 
@@ -29,46 +27,17 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
 
                 ui.label(egui::RichText::new("NEREIDS").strong().size(14.0));
 
-                ui.add_space(20.0);
-
-                ui.selectable_value(&mut state.ui_mode, UiMode::Guided, "Guided");
-                ui.selectable_value(&mut state.ui_mode, UiMode::Studio, "Studio");
-
-                help_menu(&ctx, ui);
-
+                crate::guided::step_bar(ui, state);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let icon = match state.theme_preference {
-                        ThemePreference::Light => "\u{2600}",
-                        ThemePreference::Dark => "\u{263D}",
-                        ThemePreference::Auto => "A",
-                    };
-                    if design::btn_icon(ui, icon, false).clicked() {
-                        state.theme_preference = match state.theme_preference {
-                            ThemePreference::Light => ThemePreference::Dark,
-                            ThemePreference::Dark => ThemePreference::Auto,
-                            ThemePreference::Auto => ThemePreference::Light,
-                        };
+                    help_menu(&ctx, ui, state);
+                    ui.checkbox(&mut state.expert, "Expert");
+                    if crate::guided::can_save(state)
+                        && ui
+                            .add_enabled(!state.is_saving, egui::Button::new("Save"))
+                            .clicked()
+                    {
+                        crate::project::save_project_dialog(state);
                     }
-
-                    if design::btn_primary(ui, "\u{2302} Home").clicked() {
-                        state.guided_step = GuidedStep::Landing;
-                        state.ui_mode = UiMode::Guided;
-                    }
-
-                    let has_results =
-                        state.spatial_result.is_some() || state.pixel_fit_result.is_some();
-                    if has_results {
-                        if state.is_saving {
-                            ui.add_enabled(false, egui::Button::new("\u{1F4BE} Saving..."));
-                        } else if design::btn_primary(ui, "\u{1F4BE} Save").clicked() {
-                            crate::project::save_project_dialog(state);
-                        }
-                    }
-
-                    if design::btn_primary(ui, "\u{1F4C2} Open").clicked() {
-                        crate::project::load_project_dialog(state);
-                    }
-
                     if state.is_fitting && ui.button("Cancel map").clicked() {
                         state.cancel_spatial_map();
                         state.status_message = crate::state::MAP_CANCELLED.into();
@@ -97,8 +66,29 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 /// Show log location and copy-path actions.
-fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui) {
+fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) {
     ui.menu_button("Help", |ui| {
+        ui.strong("Keyboard shortcuts");
+        ui.label("Cmd / Ctrl + Enter    Run fit");
+        ui.label("Esc    Cancel map");
+        ui.label("Alt + ← / →    Previous / next step");
+        ui.label("Cmd / Ctrl + S    Save project");
+        ui.label("Cmd / Ctrl + O    Open project");
+        ui.separator();
+        ui.label("Minimum window size  1024 × 700");
+        ui.horizontal(|ui| {
+            for mode in [
+                ThemePreference::Auto,
+                ThemePreference::Light,
+                ThemePreference::Dark,
+            ] {
+                ui.selectable_value(&mut state.theme_preference, mode, format!("{mode:?}"));
+            }
+        });
+        if ui.button("Processing history").clicked() {
+            state.show_history_window = true;
+            ui.close();
+        }
         if ui.button("Open log folder").clicked() {
             let file = crate::logging::log_file_path();
             let dir = crate::logging::log_dir();

@@ -1783,7 +1783,7 @@ source = "Selecting the export directory gives the chosen path. Refused renames 
 kind = "closed-form"
 source = "An unknown flight path leaves the selected resolution untouched. With a positive path, an empty tabulated resolution file yields a parse error and no table."
 
-["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_maps_tiles_like_studio"]
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_temperature_and_invalid_index"]
 kind = "closed-form"
 source = "For one density plus temperature, temperature is tile 1 and tile 2 is outside the map array."
 
@@ -1887,10 +1887,6 @@ source = "Invalidating an isotope key includes every matching group member."
 kind = "closed-form"
 source = "Invalidating an individual isotope removes the cached resonance data for that key."
 
-["nereids-gui::bin/nereids-gui::rerun::tests::clean_workflow_skips_rerun"]
-kind = "closed-form"
-source = "An empty set of invalidated stages requires zero dispatches."
-
 ["nereids-gui::bin/nereids-gui::startup::fits_embedded_project_in_both_panels"]
 kind = "closed-form"
 source = "For a constant one-barn cross section, Beer-Lambert density = -ln(50/100) = ln(2); joint Poisson means equal 50 sample and 100 open-beam counts. Fixture apps/gui/tests/data/single-pixel.h5 from generate_project.py. A negative reference energy and a fully fixed reference calibration each give a diagnostic."
@@ -1907,13 +1903,13 @@ source = "First seeded Gaussian draw of the density-temperature coverage fixture
 kind = "closed-form"
 source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 yield uphill chi-square changes below and above the scaled-step bound."
 
-["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_cards"]
+["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_steps"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3, AccessKit Click on each named workflow button opens the TIFF pair form with three named file pickers. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=mL²/[2(t-0.25 microseconds)²]. A histogram and event fixture omits the flight path. After entry of 12.5 m, its first energy is the geometric mean of E(400 us) and E(410 us)."
+source = "egui_kittest 0.34.3, AccessKit navigation and file pickers in the six-step flow. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=mL²/[2(t-0.25 microseconds)²]. A histogram and event fixture omits the flight path. After entry of 12.5 m, its first energy is the energy of the midpoint at 405 us."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::measured_tiff_axis_and_normalization"]
 kind = "closed-form"
-source = "Four 4-by-4 TIFF frames start at S=50 and O=100, increasing by one count per frame. T=(S/O)(Q_open/Q_sample) and var(T)=T²(1/S+1/O). Each frame energy is the geometric mean of its edge energies, E=mL²/(2t²). An energy-axis transmission of 0.5 at unit cross section gives density ln(2) without a flight path."
+source = "Four 4-by-4 TIFF frames start at S=50 and O=100, increasing by one count per frame. T=(S/O)(Q_open/Q_sample) and var(T)=T²(1/S+1/O). Each frame energy uses the midpoint between its time edges, E=mL²/(2t²). An energy-axis transmission of 0.5 at unit cross section gives density ln(2) without a flight path."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::configured_single_and_natural_group"]
 kind = "closed-form"
@@ -1938,7 +1934,7 @@ kind = "closed-form"
 source = "walkthrough/fixture.rs: t=t0+L sqrt(m/2E) for L=25 m and t0=2 μs, known reference densities 0.001 atoms/barn each, Gaussian timing width 1 μs and path width 0.01 m. The status shows the returned chi-square or deviance to one decimal place and the integer degrees of freedom."
 tier = "slow"
 
-["nereids-gui::bin/nereids-gui::walkthrough::forward_and_trace_tools"]
+["nereids-gui::bin/nereids-gui::walkthrough::tools::forward_and_trace_tools"]
 kind = "closed-form"
 source = "Beer–Lambert optical depth is 0.4 + 0.25(0.4 + 2×0.6) = 0.8 for one- and two-barn members with common mass. Matrix density is 0.65 atoms/barn and trace density is 1000 ppm of the matrix. Maxwellian factor is 1+kT/(2AE), SNR=contrast sqrt(I0/T). Enabled broadening requires a flight path and a valid resolution."
 
@@ -2088,4 +2084,9 @@ version = "h5py 3.16.0 and NumPy 2.5.5"
 ["nereids-gui::walkthrough_equivalence::seeded_walkthrough_fits"]
 kind = "other-implementation"
 source = "Single fits on the two-isotope Gaussian-broadened Poisson TIFFs generated with seed 1947 in apps/gui/src/walkthrough/fixture.rs, compared against both direct Rust fitting APIs."
+tier = "slow"
+
+["nereids-gui::bin/nereids-gui::walkthrough::surface::input_round_trips"]
+kind = "other-implementation"
+source = "egui_kittest 0.34.3 with apps/gui/tests/data/generate_project.py (h5py 3.16.0) and 8x8 TIFFs at 30, 50 or 80 per 100 counts or transmission 0.5. Reopened estimates equal those exported by the fit."
 tier = "slow"

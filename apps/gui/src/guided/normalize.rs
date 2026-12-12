@@ -1,9 +1,7 @@
-//! Step 3: Normalize — transmission computation and preview.
-
 use crate::state::{
     AppState, EndfStatus, InputMode, ProvenanceEventKind, SpectrumAxis, SpectrumDataSource,
 };
-use crate::widgets::design::{self, NavAction};
+use crate::widgets::design;
 use crate::widgets::image_view::show_preview;
 use egui_plot::{Line, Plot, PlotPoints, VLine};
 use ndarray::Axis;
@@ -19,10 +17,8 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
     design::content_header(ui, "Normalize", subtitle);
 
     let has_data = state.normalized.is_some() && state.energies.is_some();
-
     normalization_controls_card(ui, state);
-
-    if has_data {
+    if has_data && state.expert {
         if let (Some(norm), Some(energies)) = (&state.normalized, &state.energies) {
             let shape = norm.transmission.shape();
             let bins = format!("{}", shape[0]);
@@ -43,73 +39,29 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
         }
     }
 
-    let can_continue = has_data;
-    match design::nav_buttons(
-        ui,
-        Some("\u{2190} Back"),
-        "Continue \u{2192}",
-        can_continue,
-        "Normalize data to continue",
-    ) {
-        NavAction::Back => state.nav_prev(),
-        NavAction::Continue => state.nav_next(),
-        NavAction::None => {}
-    }
-
-    if has_data {
+    if has_data && state.normalized.is_some() {
+        super::continue_to(ui, state, crate::state::GuidedStep::Analyze);
         ui.add_space(8.0);
         transmission_preview_card(ui, state);
     }
 }
 
 fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card_with_header(ui, "Normalization", None, |ui| match state.input_mode {
-        InputMode::TransmissionTiff | InputMode::Hdf5Histogram | InputMode::Hdf5Event => {
-            if state.input_mode == InputMode::TransmissionTiff
-                && ui
-                    .checkbox(
-                        &mut state.unweighted,
-                        "Fit unweighted (scale errors by residual variance)",
-                    )
-                    .changed()
-            {
-                state.normalized = None;
-                state.preparation_error = None;
-                state.clear_analyze_downstream();
-            }
-            if state.normalized.is_some() && state.energies.is_some() {
-                let label = if state.open_beam_data.is_some() {
-                    "Normalized (sample/OB). Counts-domain fitting available."
-                } else {
-                    "Transmission data ready (pre-normalized)."
-                };
-                ui.label(label);
-            } else if state.sample_data.is_some() && state.spectrum_values().is_some() {
-                prepare_transmission(state);
-                ui.label(
-                    state
-                        .preparation_error
-                        .as_ref()
-                        .unwrap_or(&state.status_message),
-                );
-            } else {
-                ui.label("Load data first (Step 1).");
-            }
-        }
-        InputMode::TiffPair => {
+    design::card_with_header(ui, "Exposure and masks", None, |ui| {
+        if state.input_mode != InputMode::TransmissionTiff {
             let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
             egui::Grid::new("norm_params")
                 .num_columns(4)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
-                    let label = ui.label("PC sample:");
+                    let label = ui.label("Sample charge");
                     ui.add(
                         egui::DragValue::new(&mut state.proton_charge_sample)
                             .range(0.001..=1e6)
                             .speed(0.01),
                     )
                     .labelled_by(label.id);
-                    let label = ui.label("PC open beam:");
+                    let label = ui.label("Open beam charge");
                     ui.add(
                         egui::DragValue::new(&mut state.proton_charge_ob)
                             .range(0.001..=1e6)
@@ -121,27 +73,32 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
             if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
                 charges_changed(state);
             }
-            ui.add_space(6.0);
-
-            let can_normalize =
-                state.sample_data.is_some() && state.open_beam_data.is_some() && !state.is_fitting;
-            ui.add_enabled_ui(can_normalize, |ui| {
-                if ui.button("Normalize").clicked() {
-                    normalize_data(state);
-                }
-            });
-
-            if state.normalized.is_some() {
-                ui.label("Transmission computed.");
-                if let Some(ref dead) = state.dead_pixels {
-                    let n_dead = dead.iter().filter(|&&d| d).count();
-                    ui.label(format!("Masked pixels (dead/hot): {}", n_dead));
-                }
-            } else if state.sample_data.is_some() && state.open_beam_data.is_some() {
-                ui.label("Click Normalize to compute transmission.");
+        }
+        if state.normalized.is_none() || state.energies.is_none() {
+            let label = if state.input_mode == InputMode::TransmissionTiff {
+                "Prepare transmission"
             } else {
-                ui.label("Load sample and open beam data first (Step 1).");
+                "Normalize"
+            };
+            if design::btn_primary(ui, label).clicked() {
+                state.preparation_error = None;
+                if state.input_mode == InputMode::TiffPair {
+                    normalize_data(state);
+                } else {
+                    prepare_transmission(state);
+                }
             }
+            if let Some(error) = &state.preparation_error {
+                ui.label(error);
+            }
+        } else {
+            ui.label(format!(
+                "Transmission ready   ·   {} masked pixels",
+                state
+                    .dead_pixels
+                    .as_ref()
+                    .map_or(0, |m| m.iter().filter(|&&v| v).count())
+            ));
         }
     });
 }
@@ -149,11 +106,16 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
 fn transmission_preview_card(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Transmission Preview", None, |ui| {
         let available_width = ui.available_width();
+        if available_width < 1060. {
+            ui.allocate_ui(egui::vec2(240., 140.), |ui| preview_image_panel(ui, state));
+            preview_spectrum_panel(ui, state);
+            return;
+        }
         let image_width = 220.0_f32.min(available_width * 0.35);
 
         ui.horizontal(|ui| {
             ui.allocate_ui_with_layout(
-                egui::vec2(image_width, ui.available_height()),
+                egui::vec2(image_width, 260.),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
                     preview_image_panel(ui, state);
@@ -290,36 +252,37 @@ fn preview_spectrum(state: &mut AppState) -> Result<&[f64], &str> {
 }
 
 fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
-    ui.horizontal(|ui| {
-        ui.label("Source:");
-        ui.selectable_value(
-            &mut state.normalize_spectrum_source,
-            SpectrumDataSource::FullImage,
-            "Full Image",
-        );
-        ui.selectable_value(
-            &mut state.normalize_spectrum_source,
-            SpectrumDataSource::RoiAverage,
-            "ROI Average",
-        );
-    });
+    if state.expert {
+        ui.horizontal(|ui| {
+            ui.label("Source:");
+            ui.selectable_value(
+                &mut state.normalize_spectrum_source,
+                SpectrumDataSource::FullImage,
+                "Full Image",
+            );
+            ui.selectable_value(
+                &mut state.normalize_spectrum_source,
+                SpectrumDataSource::RoiAverage,
+                "ROI Average",
+            );
+        });
 
-    ui.horizontal(|ui| {
-        ui.label("Axis:");
-        ui.selectable_value(
-            &mut state.normalize_spectrum_axis,
-            SpectrumAxis::EnergyEv,
-            "Energy (eV)",
-        );
-        ui.selectable_value(
-            &mut state.normalize_spectrum_axis,
-            SpectrumAxis::TofMicroseconds,
-            "TOF (\u{03bc}s)",
-        );
-        ui.separator();
-        ui.checkbox(&mut state.show_resonance_dips, "Resonance dips");
-    });
-
+        ui.horizontal(|ui| {
+            ui.label("Axis:");
+            ui.selectable_value(
+                &mut state.normalize_spectrum_axis,
+                SpectrumAxis::EnergyEv,
+                "Energy (eV)",
+            );
+            ui.selectable_value(
+                &mut state.normalize_spectrum_axis,
+                SpectrumAxis::TofMicroseconds,
+                "TOF (\u{03bc}s)",
+            );
+            ui.separator();
+            ui.checkbox(&mut state.show_resonance_dips, "Resonance dips");
+        });
+    }
     let norm = match state.normalized {
         Some(ref n) => n,
         None => return,
@@ -362,6 +325,11 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .copied();
 
     Plot::new("normalize_spectrum_plot")
+        .height(if ui.available_width() < 1060. {
+            175.
+        } else {
+            300.
+        })
         .x_axis_label(x_label)
         .y_axis_label("Transmission")
         .legend(egui_plot::Legend::default())
@@ -485,8 +453,9 @@ fn prepare(state: &mut AppState) -> Result<(), String> {
         return normalize_hdf5_with_ob(state, energies);
     }
 
-    let uncertainty = nereids_analysis::transmission_uncertainty(None, state.unweighted)
-        .map_err(|e| e.to_string())?;
+    let uncertainty =
+        nereids_analysis::transmission_uncertainty(state.uncertainties.clone(), state.unweighted)
+            .map_err(|e| e.to_string())?;
     state.normalized = Some(Arc::new(
         nereids_analysis::prepare_transmission(&uncertainty, sample).map_err(|e| e.to_string())?,
     ));
@@ -494,13 +463,17 @@ fn prepare(state: &mut AppState) -> Result<(), String> {
     if let Some(message) = state.set_detected_dead_pixels(None) {
         state.log_provenance(ProvenanceEventKind::ConfigChanged, message);
     }
-    state.uncertainty_is_estimated = true;
+    state.uncertainty_is_estimated = state.unweighted;
+    state.status_message = if state.unweighted {
+        "Unweighted transmission ready. Reported errors use the residual variance."
+    } else {
+        "Transmission ready with supplied uncertainties."
+    }
+    .into();
     state.log_provenance(
         ProvenanceEventKind::Normalized,
-        "Transmission prepared for an unweighted fit.",
+        state.status_message.clone(),
     );
-    state.status_message =
-        "Unweighted transmission ready. Reported errors use the residual variance.".into();
     Ok(())
 }
 

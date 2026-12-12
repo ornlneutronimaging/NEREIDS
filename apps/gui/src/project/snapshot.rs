@@ -97,7 +97,11 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
     }
 
     let normalized = state.normalized.as_ref().map(|nd| nd.transmission.clone());
-    let normalized_uncertainty = state.normalized.as_ref().map(|nd| nd.uncertainty.clone());
+    let normalized_uncertainty = state
+        .normalized
+        .as_ref()
+        .map(|nd| nd.uncertainty.clone())
+        .or_else(|| state.uncertainties.as_deref().cloned());
 
     let (
         density_maps,

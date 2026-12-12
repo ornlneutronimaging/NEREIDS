@@ -78,7 +78,6 @@ pub(crate) struct AppState {
     pub(crate) fit_energy_scale: bool,
     /// Optional energy interval in eV for fitted detector bins.
     pub(crate) fit_energy_range: Option<(f64, f64)>,
-    pub(crate) show_advanced_solver: Option<bool>,
 
     pub(crate) unweighted: bool,
     /// Whether uncertainties were estimated without an open-beam measurement.
@@ -108,10 +107,6 @@ pub(crate) struct AppState {
 
     pub(crate) pixel_fit_result: Option<SpectrumDisplay>,
     pub(crate) counts_pixel: Option<Arc<nereids_analysis::CountSpectra>>,
-    /// Generation counter; incremented each time `pixel_fit_result` is replaced.
-    pub(crate) fit_result_gen: u64,
-    /// Cached residuals for the Studio dock (keyed by `fit_result_gen` + resolution config).
-    pub(crate) residuals_cache: Option<CachedResiduals>,
     pub(crate) spatial_result: Option<MapDisplay>,
     pub(crate) map_pixel_cache: std::cell::RefCell<
         Option<(
@@ -126,16 +121,17 @@ pub(crate) struct AppState {
 
     pub(crate) fitting_type: Option<FittingType>,
     pub(crate) data_type: Option<DataType>,
-    pub(crate) pipeline: Vec<PipelineEntry>,
-    pub(crate) wizard_step: u8,
-
-    pub(crate) ui_mode: UiMode,
+    pub(crate) expert: bool,
+    pub(crate) recent: Vec<PathBuf>,
+    pub(crate) tool_origin: GuidedStep,
+    pub(crate) target: crate::guided::analyze::Selection,
+    pub(crate) results_tab: usize,
+    pub(crate) map_cursor: Option<(usize, usize)>,
+    pub(crate) uncertainties: Option<Arc<Array3<f64>>>,
     pub(crate) guided_step: GuidedStep,
     pub(crate) theme_preference: ThemePreference,
     /// Cached resolved dark-mode boolean; used to skip redundant `apply_theme`.
     pub(crate) last_applied_dark_mode: Option<bool>,
-    /// Whether the guided-mode sidebar is collapsed (icon-only mode).
-    pub(crate) sidebar_collapsed: bool,
     pub(crate) status_message: String,
     pub(crate) is_fitting: bool,
     pub(crate) is_fetching_endf: bool,
@@ -185,7 +181,6 @@ pub(crate) struct AppState {
 
     pub(crate) fm_isotope_entries: Vec<IsotopeEntry>,
     pub(crate) fm_groups: Vec<IsotopeGroupEntry>,
-    pub(crate) fm_endf_library: EndfLibrary,
     pub(crate) pending_fm_endf: Option<mpsc::Receiver<EndfFetchResult>>,
     pub(crate) is_fetching_fm_endf: bool,
     pub(crate) fm_temperature_k: f64,
@@ -207,19 +202,15 @@ pub(crate) struct AppState {
     pub(crate) detect_results: Vec<(String, TraceMetrics)>,
     pub(crate) pending_detect_endf: Option<mpsc::Receiver<EndfFetchResult>>,
     pub(crate) is_fetching_detect_endf: bool,
-    pub(crate) detect_endf_library: EndfLibrary,
     pub(crate) detect_temperature_k: f64,
     pub(crate) detect_resolution_enabled: bool,
     pub(crate) detect_resolution_mode: ResolutionMode,
-
-    pub(crate) editing_isotope_density: Option<usize>,
 
     pub(crate) periodic_table_open: bool,
     pub(crate) periodic_table_target: PeriodicTableTarget,
     pub(crate) periodic_table_selected_z: Option<u32>,
     pub(crate) periodic_table_selected_isotopes: Vec<(u32, u32)>,
     pub(crate) periodic_table_density: f64,
-    pub(crate) periodic_table_library: Option<EndfLibrary>,
     pub(crate) periodic_table_custom_z: u32,
     pub(crate) periodic_table_custom_a: u32,
 
@@ -227,13 +218,6 @@ pub(crate) struct AppState {
 
     /// Earliest invalidated workflow stage.
     pub(crate) dirty_from: Option<GuidedStep>,
-
-    pub(crate) studio_doc_tab: StudioDocTab,
-    pub(crate) studio_dock_tab: usize,
-    pub(crate) studio_show_dock: bool,
-    pub(crate) studio_analysis_isotope: usize,
-    /// Last isotope symbol displayed in the Studio analysis tab.
-    pub(crate) studio_analysis_prev_symbol: Option<String>,
 
     pub(crate) fitting_progress: Option<FittingProgress>,
 
@@ -280,7 +264,7 @@ impl AppState {
         if path.is_finite() && path > 0. {
             Ok(path)
         } else {
-            Err("A flight path is required. Enter it in Configure.")
+            Err("A flight path is required. Enter it in Set up.")
         }
     }
 
@@ -350,20 +334,20 @@ impl AppState {
             self.discard_spatial_map();
             self.status_message = MAP_CANCELLED.into();
         }
+        self.map_cursor = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
         self.spatial_result = None;
         self.counts_spatial = None;
-        self.residuals_cache = None;
         self.last_fit_feedback = None;
         self.fitting_rois.clear();
         self.show_analyze_fit_info = false;
     }
 
     pub(crate) fn clear_spectrum_fit(&mut self) {
+        self.map_cursor = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
-        self.residuals_cache = None;
         self.last_fit_feedback = None;
         self.show_analyze_fit_info = false;
     }
@@ -421,9 +405,9 @@ impl AppState {
         self.cancel_pending_tasks();
         self.preparation_error = None;
         self.normalized = None;
+        self.map_cursor = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
-        self.residuals_cache = None;
         self.spatial_result = None;
         self.counts_spatial = None;
         self.last_fit_feedback = None;
@@ -453,9 +437,9 @@ impl AppState {
         self.selected_pixel = None;
         self.rois.clear();
         self.selected_roi = None;
+        self.map_cursor = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
-        self.residuals_cache = None;
         self.spatial_result = None;
         self.counts_spatial = None;
         self.last_fit_feedback = None;
@@ -476,11 +460,6 @@ impl AppState {
         self.dirty_from = None;
     }
 
-    /// Mark the pipeline as dirty from the given step.
-    ///
-    /// Uses min-semantics: if already dirty from an earlier step, keeps the
-    /// earlier one. Called by Studio parameter edits to track what needs
-    /// re-running.
     pub(crate) fn mark_dirty(&mut self, step: GuidedStep) {
         self.dirty_from = Some(match self.dirty_from {
             Some(existing) if existing.stage_order() <= step.stage_order() => existing,
@@ -502,64 +481,41 @@ impl AppState {
         });
     }
 
-    /// Index of the current step in the pipeline, or `None` if not a pipeline step.
-    pub(crate) fn pipeline_index(&self) -> Option<usize> {
-        self.pipeline
-            .iter()
-            .position(|e| e.step == self.guided_step)
+    pub(crate) fn remember(&mut self, path: PathBuf) {
+        self.recent.retain(|p| *p != path);
+        self.recent.insert(0, path);
+        self.recent.truncate(4);
     }
 
-    /// Return the one-based number for a required step.
-    pub(crate) fn step_display_number(&self, step: GuidedStep) -> Option<u8> {
-        let mut n = 0u8;
-        for entry in &self.pipeline {
-            if !entry.optional {
-                n += 1;
-            }
-            if entry.step == step {
-                return if entry.optional { None } else { Some(n) };
-            }
-        }
-        None
+    pub(crate) fn inspecting_map(&self) -> bool {
+        self.guided_step == GuidedStep::Results
+            && self.spatial_result.is_some()
+            && (self.pixel_fit_result.is_none() || self.map_cursor.is_some())
     }
 
-    /// Navigate to the next step in the pipeline.
-    pub(crate) fn nav_next(&mut self) {
-        if let Some(idx) = self.pipeline_index()
-            && idx + 1 < self.pipeline.len()
-        {
-            self.guided_step = self.pipeline[idx + 1].step;
-            self.status_message = String::new();
+    pub(crate) fn display_pixel(&self) -> Option<(usize, usize)> {
+        if self.inspecting_map() {
+            self.map_cursor.or(self.selected_pixel)
+        } else {
+            self.selected_pixel
         }
     }
 
-    /// Return to the preceding stage or the wizard at the start of the workflow.
+    pub(crate) fn has_results(&self) -> bool {
+        self.pixel_fit_result.is_some() || self.spatial_result.is_some()
+    }
+
     pub(crate) fn nav_prev(&mut self) {
-        if let Some(idx) = self.pipeline_index() {
-            if idx > 0 {
-                self.guided_step = self.pipeline[idx - 1].step;
-            } else {
-                self.guided_step = GuidedStep::Wizard;
-                self.wizard_step = 2;
-            }
-            self.status_message = String::new();
-        }
-    }
-
-    /// Recompute the pipeline from the current fitting_type and data_type.
-    pub(crate) fn rebuild_pipeline(&mut self) {
-        if let (Some(ft), Some(dt)) = (self.fitting_type, self.data_type) {
-            self.pipeline = GuidedStep::pipeline(ft, dt);
-        }
+        self.guided_step = match self.guided_step {
+            GuidedStep::ForwardModel | GuidedStep::Detectability => self.tool_origin,
+            step => GuidedStep::STEPS[(step as usize).saturating_sub(1)],
+        };
     }
 
     /// Allocate display entries for the current result tiles.
     pub(crate) fn init_tile_display(&mut self, n_density_maps: usize) {
-        let has_temp = self
-            .spatial_result
-            .as_ref()
-            .is_some_and(|r| r.temperature_plane().is_some());
-        let needed = n_density_maps + 1 + has_temp as usize;
+        let needed = n_density_maps + 2;
+
         self.tile_display
             .resize_with(needed, TileDisplayState::default);
     }
@@ -621,7 +577,6 @@ impl Default for AppState {
             fit_temperature: false,
             fit_energy_scale: false,
             fit_energy_range: None,
-            show_advanced_solver: None,
             unweighted: false,
             uncertainty_is_estimated: false,
             counts_fit_anorm: true,
@@ -639,8 +594,6 @@ impl Default for AppState {
 
             pixel_fit_result: None,
             counts_pixel: None,
-            fit_result_gen: 0,
-            residuals_cache: None,
             spatial_result: None,
             counts_spatial: None,
             map_pixel_cache: Default::default(),
@@ -648,14 +601,16 @@ impl Default for AppState {
 
             fitting_type: None,
             data_type: None,
-            pipeline: Vec::new(),
-            wizard_step: 0,
-
-            ui_mode: UiMode::Guided,
+            expert: false,
+            recent: Vec::new(),
+            tool_origin: GuidedStep::Landing,
+            target: crate::guided::analyze::Selection::Pixel,
+            results_tab: 0,
+            map_cursor: None,
+            uncertainties: None,
             guided_step: GuidedStep::Landing,
             theme_preference: ThemePreference::Auto,
             last_applied_dark_mode: None,
-            sidebar_collapsed: false,
             status_message: "Ready".into(),
             is_fitting: false,
             is_fetching_endf: false,
@@ -691,7 +646,6 @@ impl Default for AppState {
 
             fm_isotope_entries: Vec::new(),
             fm_groups: Vec::new(),
-            fm_endf_library: EndfLibrary::default(),
             pending_fm_endf: None,
             is_fetching_fm_endf: false,
             fm_temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
@@ -713,30 +667,21 @@ impl Default for AppState {
             detect_results: Vec::new(),
             pending_detect_endf: None,
             is_fetching_detect_endf: false,
-            detect_endf_library: EndfLibrary::default(),
             detect_temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
             detect_resolution_enabled: false,
             detect_resolution_mode: ResolutionMode::default(),
-
-            editing_isotope_density: None,
 
             periodic_table_open: false,
             periodic_table_target: PeriodicTableTarget::Configure,
             periodic_table_selected_z: None,
             periodic_table_selected_isotopes: Vec::new(),
             periodic_table_density: nereids_analysis::defaults::INITIAL_DENSITY,
-            periodic_table_library: None,
             periodic_table_custom_z: 94,
             periodic_table_custom_a: 239,
 
             hdf5_tree: None,
 
             dirty_from: None,
-            studio_doc_tab: StudioDocTab::Analysis,
-            studio_dock_tab: 0,
-            studio_show_dock: true,
-            studio_analysis_isotope: 0,
-            studio_analysis_prev_symbol: None,
             fitting_progress: None,
 
             provenance_log: Vec::new(),

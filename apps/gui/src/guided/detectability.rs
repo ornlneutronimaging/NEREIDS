@@ -2,10 +2,10 @@
 //! verdict badges, hero stats, and delta-T spectrum plot.
 
 use super::tool_groups;
-use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
+use crate::state::{AppState, EndfStatus, FetchTarget, PeriodicTableTarget};
 use crate::widgets::design;
 use egui_plot::{HLine, Line, Plot, PlotPoints};
-use nereids_io::endf::EndfLibrary;
+
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -15,11 +15,10 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
         design::content_header(ui, "Detectability", "Trace element sensitivity analysis");
     });
     ui.horizontal(|ui| {
-        design::teleport_pill(ui, "← Configure", GuidedStep::Configure, state);
         if ui
             .add_enabled(
                 !state.is_fetching_endf && !state.is_fetching_detect_endf,
-                egui::Button::new("Copy matrix from Config"),
+                egui::Button::new("Copy matrix from Set up"),
             )
             .clicked()
         {
@@ -30,7 +29,7 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.add_space(8.0);
 
     let isotope_locked = state.is_fetching_detect_endf;
-    detect_library_selector(ui, state, isotope_locked);
+    ui.label(design::library_name(state.endf_library));
 
     ui.add_space(8.0);
 
@@ -40,52 +39,18 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     detect_trace_card(ui, state, isotope_locked);
     ui.add_space(8.0);
 
-    detect_resolution_card(ui, state);
-    ui.add_space(8.0);
+    if state.expert {
+        detect_resolution_card(ui, state);
+        ui.add_space(8.0);
 
-    detect_advanced_config(ui, state);
+        detect_advanced_config(ui, state);
+    }
     ui.add_space(8.0);
 
     detect_action_buttons(ui, state);
     ui.add_space(12.0);
 
     detect_results_panel(ui, state);
-}
-
-/// ENDF library selector, shared by matrix and trace isotopes.
-pub(crate) fn detect_library_selector(ui: &mut egui::Ui, state: &mut AppState, locked: bool) {
-    let prev_lib = state.detect_endf_library;
-    ui.add_enabled_ui(!locked, |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Library:");
-            egui::ComboBox::from_id_salt("detect_endf_lib")
-                .selected_text(design::library_name(state.detect_endf_library))
-                .show_ui(ui, |ui| {
-                    for (val, label) in [
-                        (EndfLibrary::EndfB8_0, "ENDF/B-VIII.0"),
-                        (EndfLibrary::EndfB8_1, "ENDF/B-VIII.1"),
-                        (EndfLibrary::Jeff3_3, "JEFF-3.3"),
-                        (EndfLibrary::Jendl5, "JENDL-5"),
-                        (EndfLibrary::Tendl2023, "TENDL-2023"),
-                        (EndfLibrary::Cendl3_2, "CENDL-3.2"),
-                    ] {
-                        ui.selectable_value(&mut state.detect_endf_library, val, label);
-                    }
-                });
-        });
-    });
-    if state.detect_endf_library != prev_lib {
-        tool_groups::clear(&mut state.detect_groups);
-        for m in &mut state.detect_matrix_entries {
-            m.resonance_data = None;
-            m.endf_status = EndfStatus::Pending;
-        }
-        for t in &mut state.detect_trace_entries {
-            t.resonance_data = None;
-            t.endf_status = EndfStatus::Pending;
-        }
-        state.detect_results.clear();
-    }
 }
 
 /// Card: matrix isotopes list with add/remove, density, ENDF badges.
@@ -287,6 +252,7 @@ pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::Detectability,
+        true,
     );
     if res.changed {
         state.detect_results.clear();
@@ -668,14 +634,14 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
         if entry.endf_status == EndfStatus::Pending {
             match Isotope::new(entry.z, entry.a) {
                 Ok(isotope) => {
-                    if retrieval::mat_number(&isotope, state.detect_endf_library).is_some() {
+                    if retrieval::mat_number(&isotope, state.endf_library).is_some() {
                         work.push(design::EndfWorkItem {
                             z: entry.z,
                             a: entry.a,
                             target: FetchTarget::DetectMatrix,
                             isotope,
                             symbol: entry.symbol.clone(),
-                            library: state.detect_endf_library,
+                            library: state.endf_library,
                         });
                     } else {
                         state.status_message = format!(
@@ -700,14 +666,14 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
         if entry.endf_status == EndfStatus::Pending {
             match Isotope::new(entry.z, entry.a) {
                 Ok(isotope) => {
-                    if retrieval::mat_number(&isotope, state.detect_endf_library).is_some() {
+                    if retrieval::mat_number(&isotope, state.endf_library).is_some() {
                         work.push(design::EndfWorkItem {
                             z: entry.z,
                             a: entry.a,
                             target: FetchTarget::DetectTrace,
                             isotope,
                             symbol: entry.symbol.clone(),
-                            library: state.detect_endf_library,
+                            library: state.endf_library,
                         });
                     } else {
                         state.status_message = format!(
@@ -733,7 +699,7 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
 
     tool_groups::enqueue(
         &mut state.detect_groups,
-        state.detect_endf_library,
+        state.endf_library,
         FetchTarget::DetectMatrix,
         &mut work,
     );
