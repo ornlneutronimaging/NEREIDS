@@ -14,8 +14,8 @@ pub(super) fn state_from_snapshot(
         .map_err(|e| nereids_io::error::IoError::Hdf5Error(format!("calibration: {e}")))?;
     state.before_calibration = None;
     state.kind_override = None;
-    state.map_changed = false;
-    state.pixel_changed = false;
+    state.map_changed = Ok(false);
+    state.pixel_changed = Ok(false);
     state.calibration = calibration;
     state.calibration_report = snap.reports.calibration;
     state.unweighted = snap.unweighted;
@@ -267,11 +267,15 @@ pub(super) fn state_from_snapshot(
     state.resolution_enabled = snap.resolution_enabled;
     state.resolution_mode = match (snap.resolution_kind.as_str(), snap.tabulated_path) {
         ("none", _) => ResolutionMode::default(),
-        ("tabulated", Some(path)) => ResolutionMode::Tabulated {
-            path: PathBuf::from(path),
-            data: None,
-            error: None,
-        },
+        ("tabulated", Some(path)) => {
+            let mut mode = ResolutionMode::default();
+            crate::widgets::design::apply_resolution_file(
+                &mut mode,
+                path.into(),
+                state.geometry.flight_path_m.unwrap_or_default(),
+            );
+            mode
+        }
         _ if (snap.delta_t_us, snap.delta_l_m) == (Some(0.), Some(0.)) => ResolutionMode::default(),
         _ => ResolutionMode::Gaussian {
             delta_t_us: snap.delta_t_us,
@@ -279,16 +283,17 @@ pub(super) fn state_from_snapshot(
         },
     };
 
-    state.rois = snap
-        .rois
-        .iter()
-        .map(|r| RoiSelection {
-            y_start: r[0] as usize,
-            y_end: r[1] as usize,
-            x_start: r[2] as usize,
-            x_end: r[3] as usize,
-        })
-        .collect();
+    let regions = |rois: &[[u64; 4]]| {
+        rois.iter()
+            .map(|r| RoiSelection {
+                y_start: r[0] as usize,
+                y_end: r[1] as usize,
+                x_start: r[2] as usize,
+                x_end: r[3] as usize,
+            })
+            .collect()
+    };
+    state.rois = regions(&snap.rois);
     state.selected_roi = None;
 
     state.axis.unit = match snap.spectrum_unit.as_str() {
@@ -437,6 +442,7 @@ pub(super) fn state_from_snapshot(
         mask_notices.push(notice);
     }
 
+    let mut detected_count = None;
     let detected_drift: Option<String> = match (&state.detected_dead_pixels, &state.sample_data) {
         (Some(persisted), Some(sample)) => {
             let ob = state.open_beam_data.as_deref();
@@ -448,6 +454,7 @@ pub(super) fn state_from_snapshot(
             stacks.and_then(|(s, o)| {
                 match nereids_analysis::detected_mask(s, o, state.detect_pixels) {
                     Ok(fresh) if fresh.dim() == persisted.dim() => {
+                        detected_count = Some(state.detected_count());
                         let n_diff = fresh
                             .iter()
                             .zip(persisted.iter())
@@ -493,7 +500,7 @@ pub(super) fn state_from_snapshot(
             .converged_map
             .unwrap_or_else(|| ndarray::Array2::from_elem((1, 1), false));
         let result = MapDisplay {
-            rois: state.rois.clone(),
+            rois: regions(snap.reports.map_rois.as_deref().unwrap_or(&snap.rois)),
             report: None,
             density_maps,
             uncertainty_maps,
@@ -590,68 +597,47 @@ pub(super) fn state_from_snapshot(
         FitInput::RawCounts => nereids_analysis::FitPath::Counts,
         FitInput::NormalizedTransmission => nereids_analysis::FitPath::Transmission,
     };
-    let settings = crate::panel_settings::settings(state, fit_path).ok();
-    let exposure = state.exposure().ok();
+    let settings = crate::panel_settings::settings(state, fit_path);
+    let exposure = state.exposure();
     let geometry = state.geometry;
-    let changed = |source: &nereids_analysis::Provenance| {
-        settings.as_ref() != Some(&source.settings)
+    let library = library_name(state.endf_library);
+    let changed = |source: &nereids_analysis::Provenance| -> Result<bool, String> {
+        let settings = settings.as_ref().map_err(Clone::clone)?;
+        let exposure_changed = match source.exposure {
+            Some(e) => e != *exposure.as_ref().map_err(|e| e.to_string())?,
+            None => false,
+        };
+        Ok(settings != &source.settings
             || geometry != source.geometry
-            || source.exposure.is_some_and(|e| Some(e) != exposure)
+            || source.endf_library.as_deref().is_some_and(|s| s != library)
+            || detected_count.is_some_and(|count| count != source.detected_count)
+            || exposure_changed)
     };
     if let Some(map) = snap.reports.map {
         state.map_changed = changed(&map.provenance);
         let (mut view, counts) = MapDisplay::from_report(map);
-        view.rois = snap
-            .reports
-            .inputs
-            .as_ref()
-            .and_then(|v| v.map.as_ref())
-            .map_or_else(
-                || state.rois.clone(),
-                |c| {
-                    c.regions
-                        .iter()
-                        .map(|&[y_start, y_end, x_start, x_end]| RoiSelection {
-                            y_start,
-                            y_end,
-                            x_start,
-                            x_end,
-                        })
-                        .collect()
-                },
-            );
+        view.rois = regions(snap.reports.map_rois.as_deref().unwrap_or(&snap.rois));
         state.init_tile_display(view.density_count());
         state.spatial_result = Some(Arc::new(view));
         state.counts_spatial = counts;
     }
     if let Some(fit) = snap.reports.fit {
         state.pixel_changed = changed(&fit.provenance);
-        if snap.reports.inputs.is_some() {
-            if matches!(fit.selection, nereids_analysis::Selection::Region(_)) {
+        match &fit.selection {
+            nereids_analysis::Selection::Pixel(y, x) => {
+                state.selected_pixel = Some((*y, *x));
+                state.selected_roi = None;
+            }
+            nereids_analysis::Selection::Region(rects) => {
+                state.selected_roi = rects.first().and_then(|r| {
+                    state.rois.iter().position(|live| {
+                        (live.y_start, live.y_end, live.x_start, live.x_end)
+                            == (r.y_start, r.y_end, r.x_start, r.x_end)
+                    })
+                });
                 state.target = crate::guided::analyze::Selection::Region;
-                state.selected_roi = (!state.rois.is_empty()).then_some(0);
             }
-        } else {
-            match &fit.selection {
-                nereids_analysis::Selection::Pixel(y, x) => {
-                    state.selected_pixel = Some((*y, *x));
-                    state.selected_roi = None;
-                }
-                nereids_analysis::Selection::Region(rects) => {
-                    state.rois = rects
-                        .iter()
-                        .map(|r| crate::state::RoiSelection {
-                            y_start: r.y_start,
-                            y_end: r.y_end,
-                            x_start: r.x_start,
-                            x_end: r.x_end,
-                        })
-                        .collect();
-                    state.selected_roi = Some(0);
-                    state.target = crate::guided::analyze::Selection::Region;
-                }
-                nereids_analysis::Selection::Map(_) => {}
-            }
+            nereids_analysis::Selection::Map(_) => {}
         }
         state.counts_pixel = fit.counts.clone();
         state.pixel_fit_result = Some(crate::fit_display::SpectrumDisplay::from_report(fit));
@@ -661,7 +647,7 @@ pub(super) fn state_from_snapshot(
         state.selected_pixel = saved.selected_pixel;
         state.uncertainty_revision = saved.uncertainty_revision;
     }
-    crate::edits::restored(state, snap.reports.inputs.as_ref());
+    crate::edits::restored(state, snap.reports.inputs.as_ref(), detected_count);
     state.provenance_log = snap
         .provenance
         .iter()

@@ -5,18 +5,17 @@ use egui_plot::Line;
 
 pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(map) = &state.spatial_result
-        && state.selected_pixel.is_none()
+        && state.pixel_fit_result.is_none()
+        && state.display_pixel().is_none()
         && !map.converged_map.is_empty()
     {
         let (h, w) = map.converged_map.dim();
-        state.selected_pixel = Some((h / 2, w / 2));
+        state.map_cursor = Some((h / 2, w / 2));
     }
-    if state.inspecting_map() {
-        state
-            .notices
-            .active
-            .retain(|n| !matches!(n.action, Some(crate::notice::Action::ExportAs(_))));
-    }
+    let format = state.export_kind();
+    state.notices.active.retain(
+        |n| !matches!(n.action, Some(crate::notice::Action::ExportAs(kind, _)) if kind != format),
+    );
     let exporting = state.results_tab == 3;
     let disabled = if exporting && state.export_directory.is_none() {
         Some("Choose an export folder.")
@@ -53,7 +52,7 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
                 state.results_tab = 0;
             }
             if !map && ui.button("Inspect map").clicked() {
-                state.map_cursor = state.selected_pixel;
+                state.map_cursor = state.selected_pixel.or(Some((0, 0)));
                 state.results_tab = 0;
             }
         }

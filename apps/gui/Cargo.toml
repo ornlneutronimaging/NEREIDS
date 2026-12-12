@@ -49,6 +49,7 @@ egui-file-dialog = { workspace = true }
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen"] }
 
 [dev-dependencies]
+hdf5.workspace = true
 nereids-counts.workspace = true
 nereids-transmission.workspace = true
 tiff.workspace = true

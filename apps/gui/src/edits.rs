@@ -2,7 +2,6 @@ use crate::guided::analyze::Selection;
 use crate::notice::Action;
 use crate::state::{AppState, FitInput, GuidedStep, ResolutionMode, RoiSelection};
 use nereids_analysis::{FitSettings, Geometry, Operation};
-use nereids_io::endf::EndfLibrary;
 use nereids_io::project::{FitContext, PulseInput, ResultInputs};
 
 type Change = Box<dyn FnOnce(&mut AppState)>;
@@ -134,7 +133,8 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
 pub(crate) struct Inputs {
     geometry: Geometry,
     calibration: Option<nereids_core::records::SavedCalibration>,
-    library: EndfLibrary,
+    library: String,
+    detected_changed: bool,
     pulse: Option<PulseInput>,
     path: FitInput,
     settings: FitSettings,
@@ -155,7 +155,8 @@ impl Inputs {
         Self {
             geometry: s.geometry,
             calibration: s.calibration.as_ref().map(crate::project_calibration::save),
-            library: s.endf_library,
+            library: crate::widgets::design::library_name(s.endf_library).into(),
+            detected_changed: false,
             pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
                 ResolutionMode::Gaussian {
                     delta_t_us,
@@ -186,6 +187,8 @@ impl Inputs {
             "Reference calibration"
         } else if self.library != b.library {
             "Nuclear data library"
+        } else if self.detected_changed {
+            "Detected pixels"
         } else if self.path != b.path {
             "Fit path"
         } else if self.pulse != b.pulse {
@@ -345,9 +348,9 @@ pub(crate) fn finished(s: &mut AppState, op: Operation) {
         return;
     };
     if op == Operation::Map {
-        s.map_changed = input
+        s.map_changed = Ok(input
             .difference(&Inputs::read(s), Some(Selection::Map))
-            .is_some();
+            .is_some());
         s.computed.map = Some(input);
     } else {
         s.computed.single = Some((
@@ -358,7 +361,7 @@ pub(crate) fn finished(s: &mut AppState, op: Operation) {
                 Selection::Pixel
             },
         ));
-        s.pixel_changed = false;
+        s.pixel_changed = Ok(false);
     }
     s.history.dismissed = None;
 }
@@ -389,14 +392,14 @@ pub(crate) fn stale(s: &AppState) -> Option<&'static str> {
     }
     let t = target(s);
     let (old, fallback) = if t == Selection::Map {
-        (s.computed.map.as_ref(), s.map_changed)
+        (s.computed.map.as_ref(), &s.map_changed)
     } else {
-        (s.computed.single.as_ref().map(|v| &v.0), s.pixel_changed)
+        (s.computed.single.as_ref().map(|v| &v.0), &s.pixel_changed)
     };
     if let Some(old) = old {
         old.difference(&Inputs::read(s), Some(t))
     } else {
-        fallback.then_some("Settings")
+        matches!(fallback, Ok(true)).then_some("Settings")
     }
 }
 
@@ -404,7 +407,16 @@ pub(crate) fn banner(s: &mut AppState) {
     let step = s.guided_step;
     let text = match step {
         GuidedStep::Analyze | GuidedStep::Results => {
-            stale(s).map(|reason| format!("{reason} changed since this fit."))
+            let comparison = if target(s) == Selection::Map {
+                &s.map_changed
+            } else {
+                &s.pixel_changed
+            };
+            if comparison.is_err() {
+                Some("Could not check this result against the current settings. Review the fit inputs.".into())
+            } else {
+                stale(s).map(|reason| format!("{reason} changed since this fit."))
+            }
         }
         GuidedStep::ForwardModel => (s.fm_stale && s.fm_spectrum.is_some())
             .then(|| "Inputs changed since this prediction.".to_owned()),
@@ -490,15 +502,9 @@ pub(crate) struct Computed {
 
 pub(crate) fn saved(s: &AppState) -> ResultInputs {
     let context = |i: &Inputs| FitContext {
-        library: i.library,
         unweighted: i.unweighted,
         uncertainty_revision: i.uncertainty,
         pulse: i.pulse.clone(),
-        regions: i
-            .rois
-            .iter()
-            .map(|r| [r.y_start, r.y_end, r.x_start, r.x_end])
-            .collect(),
     };
     ResultInputs {
         selected_pixel: s.selected_pixel,
@@ -508,16 +514,23 @@ pub(crate) fn saved(s: &AppState) -> ResultInputs {
     }
 }
 
-pub(crate) fn restored(s: &mut AppState, saved: Option<&ResultInputs>) {
+pub(crate) fn restored(
+    s: &mut AppState,
+    saved: Option<&ResultInputs>,
+    detected_count: Option<usize>,
+) {
     let from_report =
         |p: &nereids_analysis::Provenance, changed: bool, context: Option<&FitContext>| {
             let mut inputs = Inputs::read(s);
             if let Some(context) = context {
-                inputs.library = context.library;
                 inputs.pulse = context.pulse.clone();
                 inputs.uncertainty = context.uncertainty_revision;
                 inputs.unweighted = context.unweighted;
             }
+            if let Some(library) = &p.endf_library {
+                inputs.library.clone_from(library);
+            }
+            inputs.detected_changed = detected_count.is_some_and(|n| n != p.detected_count);
             inputs.axis = p.axis.clone();
             inputs.calibration = p.calibration.clone();
             if changed {
@@ -536,7 +549,7 @@ pub(crate) fn restored(s: &mut AppState, saved: Option<&ResultInputs>) {
     let map = s.spatial_result.as_ref().and_then(|m| {
         let mut old = from_report(
             &m.report.as_ref()?.provenance,
-            s.map_changed,
+            s.map_changed.as_ref() != Ok(&false),
             saved.and_then(|v| v.map.as_ref()),
         );
         old.rois = m.rois.clone();
@@ -546,7 +559,7 @@ pub(crate) fn restored(s: &mut AppState, saved: Option<&ResultInputs>) {
         let f = r.report.as_ref()?;
         let mut old = from_report(
             &f.provenance,
-            s.pixel_changed,
+            s.pixel_changed.as_ref() != Ok(&false),
             saved.and_then(|v| v.single.as_ref()),
         );
         let target = match &f.selection {

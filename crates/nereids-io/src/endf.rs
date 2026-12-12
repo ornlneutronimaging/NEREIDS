@@ -18,7 +18,7 @@ const IAEA_MIN_REQUEST_INTERVAL: Duration = Duration::from_secs(3);
 static LAST_IAEA_REQUEST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 /// Evaluated neutron data libraries.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum EndfLibrary {
     /// ENDF/B-VIII.0.
     EndfB8_0,

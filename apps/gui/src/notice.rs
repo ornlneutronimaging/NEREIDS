@@ -25,7 +25,8 @@ pub(crate) enum Action {
     Review,
     Log,
     LocalData,
-    ExportAs(usize),
+    ExportAs(Option<crate::state::ExportFormat>, usize),
+    Uncertainties,
 }
 
 #[derive(Clone)]
@@ -228,7 +229,8 @@ impl Notices {
             detail,
             severity: Severity::Warning,
             operation: match action {
-                Action::ExportAs(_) => Some(Operation::Export),
+                Action::Uncertainties => Some(Operation::Uncertainty),
+                Action::ExportAs(..) => Some(Operation::Export),
                 Action::LocalData => Some(Operation::Fetch),
                 _ => None,
             },
@@ -392,8 +394,13 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.strong(&n.summary).on_hover_text(&n.detail);
                 let export_label;
                 let label = match n.action {
-                    Some(Action::ExportAs(number)) => {
-                        export_label = format!("Export as fit-{number}.json");
+                    Some(Action::Uncertainties) => "Choose uncertainties",
+                    Some(Action::ExportAs(format, number)) => {
+                        export_label = if format.is_some() {
+                            format!("Export to maps-{number}/")
+                        } else {
+                            format!("Export as fit-{number}.json")
+                        };
                         &export_label
                     }
                     Some(Action::Fit)
@@ -411,7 +418,11 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                     .clicked()
                 {
                     match n.action {
-                        Some(Action::ExportAs(number)) => {
+                        Some(Action::Uncertainties) => state.file_dialogs.pick_file(
+                            crate::file_dialog::DialogIntent::Uncertainties,
+                            Default::default(),
+                        ),
+                        Some(Action::ExportAs(_, number)) => {
                             crate::jobs::start(state, Operation::Export, move |s| {
                                 crate::guided::result_widgets::run_export_as(s, number)
                             })

@@ -356,27 +356,10 @@ pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
         } else {
             format!("fit-{number}.json")
         };
-        match export_fit(&dir, staging.path(), &name, report, &state.progress) {
-            Ok(msg) => Ok(msg),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let mut next = number + 1;
-                while dir
-                    .join(format!("fit-{next}.json"))
-                    .symlink_metadata()
-                    .is_ok()
-                {
-                    next += 1;
-                }
-                return state.notices.warn(
-                    &format!("Nothing was exported because {name} already exists."),
-                    error.to_string(),
-                    crate::notice::Action::ExportAs(next),
-                );
-            }
-            Err(error) => return state.notices.io(Export, Destination(error)),
-        }
+        export_fit(&dir, staging.path(), &name, report, &state.progress).map_err(Destination)
     } else if let Some(maps) = &state.spatial_result {
-        write_export(&dir, staging.path(), state, maps)
+        let folder = (number > 1).then(|| format!("maps-{number}"));
+        write_export(&dir, staging.path(), folder.as_deref(), state, maps)
     } else {
         return state
             .notices
@@ -397,6 +380,23 @@ pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
                     },
                     dir.display()
                 ),
+            );
+        }
+        Err(Destination(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let format = state.export_kind();
+            let next = (2..)
+                .find(|i| {
+                    let candidate = match format {
+                        Some(_) => format!("maps-{i}"),
+                        None => format!("fit-{i}.json"),
+                    };
+                    dir.join(candidate).symlink_metadata().is_err()
+                })
+                .unwrap();
+            state.notices.warn(
+                &format!("Nothing was exported because {e} already exists."),
+                e.to_string(),
+                crate::notice::Action::ExportAs(format, next),
             );
         }
         Err(e) => {
@@ -423,6 +423,7 @@ fn export_fit(
 fn write_export(
     dir: &std::path::Path,
     stage: &std::path::Path,
+    folder: Option<&str>,
     state: &AppState,
     maps: &crate::fit_display::MapDisplay,
 ) -> Result<String, IoError> {
@@ -490,13 +491,38 @@ fn write_export(
         })
         .map_err(IoError::Destination)?;
     state.progress.publish().map_err(IoError::WriteError)?;
-    publish_files(dir, &entries, |src, dst| std::fs::rename(src, dst))
-        .map_err(IoError::Destination)?;
+    let destination = if let Some(name) = folder {
+        let path = dir.join(name);
+        std::fs::create_dir(&path)
+            .map_err(|e| IoError::Destination(destination_error(&path, e)))?;
+        path
+    } else {
+        dir.to_owned()
+    };
+    if let Err(e) = publish_files(&destination, &entries, |src, dst| std::fs::rename(src, dst)) {
+        if folder.is_some() {
+            std::fs::remove_dir(&destination).map_err(IoError::Destination)?;
+        }
+        return Err(IoError::Destination(e));
+    }
     Ok(format!(
         "Exported {} file(s) to {}",
         entries.len(),
-        dir.display()
+        destination.display()
     ))
+}
+
+fn destination_error(path: &std::path::Path, error: std::io::Error) -> std::io::Error {
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
+        return std::io::Error::new(
+            error.kind(),
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 pub(crate) fn publish_files(
@@ -518,13 +544,16 @@ pub(crate) fn publish_files(
             Ok(())
         };
         if let Err(error) = publish() {
-            let mut message = format!("{}: {error}", dest.display());
+            let mut failure = destination_error(&dest, error);
             for path in published {
                 if let Err(error) = std::fs::remove_file(&path) {
-                    message.push_str(&format!("; removing {}: {error}", path.display()));
+                    failure = std::io::Error::other(format!(
+                        "{failure}. Could not remove {}. {error}",
+                        path.display()
+                    ));
                 }
             }
-            return Err(std::io::Error::new(error.kind(), message));
+            return Err(failure);
         }
     }
     Ok(())

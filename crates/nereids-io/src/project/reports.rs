@@ -11,11 +11,9 @@ pub enum PulseInput {
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
 pub struct FitContext {
-    pub library: crate::endf::EndfLibrary,
     pub pulse: Option<PulseInput>,
     pub unweighted: bool,
     pub uncertainty_revision: u64,
-    pub regions: Vec<[usize; 4]>,
 }
 
 #[derive(Debug, Default, Serialize, serde::Deserialize)]
@@ -31,6 +29,7 @@ pub struct ProjectReports {
     pub inputs: Option<ResultInputs>,
     pub fit: Option<Arc<FitReport>>,
     pub map: Option<Arc<MapReport>>,
+    pub map_rois: Option<Vec<[u64; 4]>>,
     pub calibration: Option<CalibrationReport>,
 }
 
@@ -148,6 +147,7 @@ pub(super) fn save(file: &hdf5::File, r: &ProjectReports) -> Result<(), IoError>
     if let Some(map) = &r.map {
         super::map::save(file, map)?;
     }
+    write(file, "results/map_rois", r.map_rois.as_ref())?;
     write(file, "results/calibration_report", r.calibration.as_ref())
 }
 
@@ -156,6 +156,7 @@ pub(super) fn load(file: &hdf5::File) -> Result<ProjectReports, IoError> {
         inputs: read(file, "results/inputs")?,
         fit: read(file, "results/fit_report")?,
         map: super::map::read(file)?.map(Arc::new),
+        map_rois: read(file, "results/map_rois")?,
         calibration: read(file, "results/calibration_report")?,
     };
     validate(&reports)?;

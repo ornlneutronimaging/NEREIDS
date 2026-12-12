@@ -307,11 +307,11 @@ pub(super) fn reload(state: &mut AppState) {
     } else {
         1
     };
-    if previous.is_some_and(|dim| dim != (bins.div_ceil(factor), h, w))
-        || state
-            .uncertainties
-            .as_ref()
-            .is_some_and(|u| u.dim() != sample.dim())
+    let protected = state.has_results()
+        || state.normalized.is_some()
+        || !state.rois.is_empty()
+        || state.is_fitting;
+    if protected && previous.is_some_and(|dim| dim != (bins.div_ceil(factor), h, w))
         || state
             .spatial_result
             .as_ref()
@@ -324,6 +324,15 @@ pub(super) fn reload(state: &mut AppState) {
         return;
     }
     state.invalidate_results();
+    state.uncertainties = None;
+    state.uncertainty_is_estimated = false;
+    if state.input_mode == InputMode::TransmissionTiff && !state.unweighted {
+        next.notices.warn(
+            "Supply uncertainties for the reloaded data or choose an unweighted fit.",
+            String::new(),
+            crate::notice::Action::Uncertainties,
+        );
+    }
     state.load_error = false;
     state.sample_data = next.sample_data;
     state.open_beam_data = next.open_beam_data;

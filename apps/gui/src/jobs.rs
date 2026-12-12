@@ -431,8 +431,8 @@ fn commit(
                 s.cached_session = None;
                 s.unsaved = op != Open;
                 if op != Open {
-                    s.pixel_changed = false;
-                    s.map_changed = false;
+                    s.pixel_changed = Ok(false);
+                    s.map_changed = Ok(false);
                 } else {
                     s.fm_stale = true;
                     s.detect_stale = true;

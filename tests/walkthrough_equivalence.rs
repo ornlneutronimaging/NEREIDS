@@ -44,6 +44,7 @@ fn dataset(dir: &Path, reference: bool) -> Dataset {
             exposure: nereids_analysis::Exposure::Override(1.),
         },
         pixel_mask: None,
+        endf_library: None,
         detected_count: 0,
     }
 }

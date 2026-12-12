@@ -273,6 +273,7 @@ impl<'a> Inputs<'a> {
         }
         settings.validate()?;
         let provenance = Arc::new(Provenance {
+            endf_library: dataset.endf_library.clone(),
             detected_count: dataset.detected_count,
             axis: dataset.axis.clone(),
             incident_flux: dataset.incident_flux.clone(),
@@ -581,6 +582,7 @@ pub fn predict_pixel_with_exclusions(
         }
     }
     let dataset = Dataset {
+        endf_library: provenance.endf_library.clone(),
         detected_count: provenance.detected_count,
         axis: provenance.axis.clone(),
         geometry: provenance.geometry,

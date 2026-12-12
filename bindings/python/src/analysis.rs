@@ -240,6 +240,7 @@ impl _Dataset {
             geometry,
             measurement,
             pixel_mask,
+            endf_library: None,
             detected_count: detected
                 .as_ref()
                 .map_or(0, |m| m.iter().filter(|&&v| v).count()),

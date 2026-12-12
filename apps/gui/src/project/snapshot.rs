@@ -25,18 +25,18 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         ),
     };
 
-    let rois: Vec<[u64; 4]> = state
-        .rois
-        .iter()
-        .map(|r| {
-            [
-                r.y_start as u64,
-                r.y_end as u64,
-                r.x_start as u64,
-                r.x_end as u64,
-            ]
-        })
-        .collect();
+    let regions = |rois: &[RoiSelection]| {
+        rois.iter()
+            .map(|r| {
+                [
+                    r.y_start as u64,
+                    r.y_end as u64,
+                    r.x_start as u64,
+                    r.x_end as u64,
+                ]
+            })
+            .collect()
+    };
 
     let n_iso = state.isotope_entries.len();
     let mut isotope_z = Vec::with_capacity(n_iso);
@@ -236,6 +236,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
                 .as_ref()
                 .and_then(|f| f.report.clone()),
             map: state.spatial_result.as_ref().and_then(|m| m.report.clone()),
+            map_rois: state.spatial_result.as_ref().map(|m| regions(&m.rois)),
             calibration: state.calibration_report.clone(),
         },
         unweighted: state.unweighted,
@@ -304,7 +305,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         delta_t_us,
         delta_l_m,
         tabulated_path,
-        rois,
+        rois: regions(&state.rois),
         endf_library: endf_library_name,
         data_mode: "linked".into(),
         sample_path: state
