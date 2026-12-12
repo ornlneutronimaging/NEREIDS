@@ -136,6 +136,14 @@ def _trace_contrast():
 
 
 def test_trace_detectability(iron):
+    for ppm, incident, threshold in [(.09, 10., 1.), (1., .9, 1.), (1., 10., 10.1)]:
+        with pytest.raises(nr.AnalysisError):
+            nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, ppm)], E,
+                                      i0=incident, snr_threshold=threshold)
+    for n in (99, 50001):
+        with pytest.raises(nr.AnalysisError):
+            nr.analysis.energy_grid(1., 100., n)
+
     report = nr.trace_detectability(iron, .00015, iron, 10000., E, 1e6, temperature_k=0.)
     (_, direct), = nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, 10000.)],
                                              E, i0=1e6, temperature_k=0.)
@@ -179,6 +187,9 @@ def test_normalize():
     assert inspect.signature(nr.normalize).parameters["dark_scales"].default == (1., 1.)
     sample = np.array([[[20., 40.]], [[60., 80.]]])
     beam = np.full_like(sample, 100.)
+    for charges in [(.0009, 2.), (1., 1000001.)]:
+        with pytest.raises(nr.AnalysisError):
+            nr.normalize(sample, beam, *charges)
     transmission, sigma = nr.normalize(sample, beam, 4., 2.)
     np.testing.assert_allclose(transmission, sample / 200)
     np.testing.assert_allclose(sigma, np.sqrt(sample + sample**2 / 100) / 200)

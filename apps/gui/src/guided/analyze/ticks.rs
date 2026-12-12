@@ -97,7 +97,7 @@ pub(super) fn draw_aligned_tick_row(
             egui::Align2::LEFT_CENTER,
             &row.label,
             egui::FontId::proportional(crate::theme::size(ui, 12.0)),
-            row.color,
+            ui.visuals().text_color(),
         );
     }
     let response = response.on_hover_text(format!(
@@ -195,6 +195,6 @@ pub(super) fn draw_dragged_resonance_ruler(
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(crate::theme::size(ui, 12.0)),
-        ruler.color,
+        ui.visuals().text_color(),
     );
 }

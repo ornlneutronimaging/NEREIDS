@@ -292,7 +292,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
     }];
     s.fm_spectrum = Some(vec![0.5]);
     s.detect_results.push((
-        "Fe-56".into(),
+        crate::theme::Curve::new("Fe-56", 26, 56),
         nereids_analysis::DetectabilityReport {
             energies: vec![1.],
             delta_t_spectrum: vec![0.],

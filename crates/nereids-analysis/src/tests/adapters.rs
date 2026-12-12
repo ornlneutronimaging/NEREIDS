@@ -328,6 +328,15 @@ pub(super) fn descending_spectra(
 }
 
 pub(super) fn error_details() {
+    assert_eq!(frame_centers(1., 2., 2).unwrap(), [1., 2.]);
+    for spacing in [Spacing::Linear, Spacing::Log] {
+        for n in [99, 100, 50_000, 50_001] {
+            assert_eq!(
+                energy_grid(1., 2., n, spacing).is_ok(),
+                (100..=50_000).contains(&n)
+            );
+        }
+    }
     use nereids_counts::CountsError;
     use nereids_physics::resolution::ResolutionError;
     for (error, summary, detail) in [

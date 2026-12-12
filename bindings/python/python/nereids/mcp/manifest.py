@@ -343,5 +343,5 @@ def _load_energy_grid(
             "energy_grid with start_ev, stop_ev, and n_points"
         )
     start, stop = float(start), float(stop)
-    grid = nereids.analysis.energy_grid(min(start, stop), max(start, stop), int(n_points))
+    grid = nereids.analysis._frame_centers(min(start, stop), max(start, stop), int(n_points))
     return grid if start < stop else grid[::-1]

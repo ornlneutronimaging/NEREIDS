@@ -518,6 +518,9 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                                     recovery(ui, state, action);
                                 }
                             });
+                            if n.action.is_some() && state.job.is_some() {
+                                ui.label("Wait for the current job.");
+                            }
                             if ui.button("Show log").clicked() {
                                 state.notices.log = Some(n.clone());
                             }
@@ -575,6 +578,9 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                                 Some(Action::Review) => state.guided_step = GuidedStep::Configure,
                                 _ => state.notices.log = Some(n.clone()),
                             }
+                        }
+                        if state.job.is_some() {
+                            ui.label("Wait for the current job.");
                         }
                         dismiss = ui.small_button("Dismiss").clicked();
                     });

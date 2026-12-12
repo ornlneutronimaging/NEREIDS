@@ -649,18 +649,15 @@ pub(super) fn map(
     Ok(RegionalFit { fit, held })
 }
 
-pub fn detectability(
+pub fn detectability<K>(
     matrix: &[(ResonanceData, f64)],
-    traces: impl IntoIterator<Item = (String, ResonanceData, f64)>,
+    traces: impl IntoIterator<Item = (K, ResonanceData, f64)>,
     energies: &[f64],
     temperature_k: f64,
     resolution: Option<&Resolution>,
     i0: f64,
     snr_threshold: f64,
-) -> (
-    Vec<(String, DetectabilityReport)>,
-    Vec<(String, AnalysisError)>,
-) {
+) -> (Vec<(K, DetectabilityReport)>, Vec<(K, AnalysisError)>) {
     use nereids_transmission::detectability::{TraceConfig, TraceWindow, trace_detectability};
     let members = matrix.iter().map(|(rd, n)| (rd, *n)).collect::<Vec<_>>();
     let window = TraceWindow {
@@ -674,6 +671,28 @@ pub fn detectability(
     let mut results = Vec::new();
     let mut errors = Vec::new();
     for (name, trace, trace_ppm) in traces {
+        use crate::defaults::{CONCENTRATION_PPM, INCIDENT_RANGE, SIGNAL_TO_NOISE};
+        if let Some((label, _, range)) = [
+            ("Trace concentration in ppm", trace_ppm, CONCENTRATION_PPM),
+            ("Incident counts", i0, INCIDENT_RANGE),
+            ("Signal-to-noise threshold", snr_threshold, SIGNAL_TO_NOISE),
+        ]
+        .into_iter()
+        .find(|(_, v, r)| !r.contains(v))
+        {
+            errors.push((
+                name,
+                AnalysisError::Input(
+                    format!(
+                        "{label} must be between {} and {}.",
+                        range.start(),
+                        range.end()
+                    )
+                    .into(),
+                ),
+            ));
+            continue;
+        }
         match trace_detectability(&TraceConfig {
             window: &window,
             trace: &trace,

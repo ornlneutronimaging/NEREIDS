@@ -151,42 +151,57 @@ fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&
         reason
     };
     let clicked = ui
-        .horizontal(|ui| {
-            let title = if state.guided_step == GuidedStep::Landing {
-                "Neutron resonance imaging"
-            } else {
-                state.guided_step.label()
-            };
-            let heading = ui.label(
-                RichText::new(title)
-                    .size(crate::theme::size(ui, 23.))
-                    .strong(),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let response = crate::theme::enabled_ui(ui, reason.is_none(), |ui| {
-                    crate::widgets::design::btn_primary(ui, action)
-                })
-                .inner;
-                if state.guided_step != GuidedStep::Landing
-                    && ui
-                        .add(egui::Button::new("Previous step").frame(false))
-                        .clicked()
-                {
-                    state.nav_prev();
+        .allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), crate::theme::size(ui, 26.).max(32.)),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                let title = if state.guided_step == GuidedStep::Landing {
+                    "Neutron resonance imaging"
+                } else {
+                    state.guided_step.label()
+                };
+                let heading = ui.label(
+                    RichText::new(title)
+                        .size(crate::theme::size(ui, 23.))
+                        .strong(),
+                );
+                let (left, click) = crate::widgets::design::trailing(ui, |ui| {
+                    let left = ui.next_widget_position().x;
+                    if state.guided_step != GuidedStep::Landing
+                        && ui
+                            .add(egui::Button::new("Previous step").frame(false))
+                            .clicked()
+                    {
+                        state.nav_prev();
+                    }
+                    let response = crate::theme::enabled_ui(ui, reason.is_none(), |ui| {
+                        crate::widgets::design::btn_primary(ui, action)
+                    })
+                    .inner;
+                    #[cfg(test)]
+                    crate::walkthrough::surface::record_title(
+                        ui.ctx(),
+                        heading.rect,
+                        response.rect,
+                    );
+                    (left, response.clicked())
+                });
+                let message = match (&state.job, reason) {
+                    (Some(job), Some(why)) => Some(format!("{} · {why}", job.text())),
+                    (Some(job), None) => Some(job.text()),
+                    (None, why) => why.map(str::to_owned),
+                };
+                if let Some(text) = message {
+                    let mut rect = heading.rect;
+                    rect.min.x = rect.max.x + ui.spacing().item_spacing.x;
+                    rect.max.x = left - ui.spacing().item_spacing.x;
+                    if rect.is_positive() {
+                        ui.put(rect, egui::Label::new(text).wrap());
+                    }
                 }
-                if let Some(job) = &state.job {
-                    ui.label(job.text());
-                }
-                if let Some(r) = reason {
-                    ui.add(egui::Label::new(r).wrap());
-                }
-                #[cfg(test)]
-                crate::walkthrough::surface::record_title(ui.ctx(), heading.rect, response.rect);
-                let _ = heading;
-                response.clicked()
-            })
-            .inner
-        })
+                click
+            },
+        )
         .inner;
     if busy && clicked {
         crate::jobs::cancel(state);

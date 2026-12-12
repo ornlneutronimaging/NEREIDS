@@ -1,11 +1,15 @@
 use crate::state::AppState;
 use crate::theme::ThemeColors;
 
+pub(crate) fn height(ui: &egui::Ui) -> f32 {
+    ui.spacing().interact_size.y + 6.
+}
+
 /// Render the bottom status bar.
 pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64) {
     let colors = ThemeColors::from_ctx(ui.ctx());
     let panel = egui::Panel::bottom("status_bar")
-        .exact_size(ui.spacing().interact_size.y + 6.)
+        .exact_size(height(ui))
         .frame(
             egui::Frame::NONE
                 .fill(colors.bg2)

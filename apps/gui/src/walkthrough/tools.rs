@@ -90,7 +90,8 @@ fn forward_and_trace_tools() {
     let s = &gui.state().state;
     assert_eq!(s.notices.latest.detail, "Detectability analysis complete");
     let (symbol, report) = &s.detect_results[0];
-    assert_eq!(symbol, "F-19");
+    assert_eq!(symbol.name, "F-19");
+    assert_eq!(symbol.key, (9, 19));
     assert_eq!(report.energies.len(), 100);
     let matrix = 0.65_f64;
     let ppm = 1000.;

@@ -7,12 +7,27 @@ pub fn resolve_exposure(
     charges: Option<(f64, f64)>,
     override_ratio: Option<f64>,
 ) -> Result<Exposure, AnalysisError> {
-    reduce::resolve_exposure(charges, override_ratio).map_err(|err| match err {
+    let exposure = reduce::resolve_exposure(charges, override_ratio).map_err(|err| match err {
         nereids_io::error::IoError::InvalidParameter(message) => {
             AnalysisError::Input(message.into())
         }
         _ => err.into(),
-    })
+    })?;
+    let range = crate::defaults::CHARGE_RANGE;
+    if override_ratio.is_none()
+        && let Some((sample, beam)) = charges
+        && (!range.contains(&sample) || !range.contains(&beam))
+    {
+        return Err(AnalysisError::Input(
+            format!(
+                "Sample and open beam charges must be between {} and {}.",
+                range.start(),
+                range.end()
+            )
+            .into(),
+        ));
+    }
+    Ok(exposure)
 }
 use std::sync::Arc;
 

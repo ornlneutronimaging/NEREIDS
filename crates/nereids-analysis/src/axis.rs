@@ -37,6 +37,25 @@ pub fn energy_grid(
     n: usize,
     spacing: Spacing,
 ) -> Result<Vec<f64>, AnalysisError> {
+    let range = crate::defaults::ENERGY_POINTS;
+    if !range.contains(&n) {
+        return Err(AnalysisError::Input(
+            format!(
+                "Choose between {} and {} energy points.",
+                range.start(),
+                range.end()
+            )
+            .into(),
+        ));
+    }
+    grid(low, high, n, spacing)
+}
+
+pub fn frame_centers(low: f64, high: f64, frames: usize) -> Result<Vec<f64>, AnalysisError> {
+    grid(low, high, frames, Spacing::Linear)
+}
+
+fn grid(low: f64, high: f64, n: usize, spacing: Spacing) -> Result<Vec<f64>, AnalysisError> {
     if !(low.is_finite() && high.is_finite() && low > 0. && high > low && n >= 2) {
         return Err(AnalysisError::Input(
             "Enter positive increasing energy limits and at least two points.".into(),

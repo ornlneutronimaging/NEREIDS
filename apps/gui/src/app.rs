@@ -152,14 +152,17 @@ impl eframe::App for NereidsApp {
                 crate::notice::Action::Log,
             );
         }
-        widgets::statusbar::status_bar(ui, &mut self.state, self.memory.rss_bytes);
+
         let before = ctx
             .input(|i| !i.events.is_empty() || i.pointer.any_down())
             .then(|| crate::edits::before(&self.state))
             .flatten();
         guided::history_window(&ctx, &mut self.state);
-        egui::CentralPanel::default().show_inside(ui, |ui| {
-            egui::ScrollArea::vertical()
+        let mut content = ui.available_rect_before_wrap();
+        content.max.y -= widgets::statusbar::height(ui);
+        let mut page = ui.new_child(egui::UiBuilder::new().max_rect(content));
+        egui::CentralPanel::default().show_inside(&mut page, |ui| {
+            let _page = egui::ScrollArea::vertical()
                 .id_salt(self.state.guided_step as usize)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -170,8 +173,16 @@ impl eframe::App for NereidsApp {
                     }
                     guided::guided_content(ui, &mut self.state);
                 });
+            #[cfg(test)]
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::new("page viewport"),
+                    (_page.inner_rect, _page.content_size),
+                )
+            });
         });
 
+        widgets::statusbar::status_bar(ui, &mut self.state, self.memory.rss_bytes);
         widgets::toolbar::about(&ctx, &mut self.state);
         crate::project::save_modal(&ctx, &mut self.state);
 

@@ -376,3 +376,7 @@ def detectability(matrix, traces, energies, *, temperature_k=defaults.temperatur
 
 def energy_grid(low, high, n, spacing="linear"):
     return np.asarray(_native._energy_grid(low, high, n, spacing))
+
+
+def _frame_centers(low, high, frames):
+    return np.asarray(_native._frame_centers(low, high, frames))

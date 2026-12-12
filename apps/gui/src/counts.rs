@@ -14,7 +14,8 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
         let mut ratio = state.counts_charge_ratio();
         if crate::widgets::design::field(ui, "Exposure ratio", "", "Sample / open beam", |ui| {
             ui.add(
-                egui::DragValue::new(&mut ratio)
+                crate::quantity::NUMBER
+                    .input(&mut ratio)
                     .speed(0.01)
                     .range(f64::MIN_POSITIVE..=f64::MAX),
             )

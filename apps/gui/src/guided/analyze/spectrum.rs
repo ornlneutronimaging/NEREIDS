@@ -100,7 +100,9 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     crate::theme::control(
                         ui,
                         pixel_mode,
-                        egui::DragValue::new(&mut y_val).range(0..=height.saturating_sub(1)),
+                        q::NUMBER
+                            .input(&mut y_val)
+                            .range(0..=height.saturating_sub(1)),
                     )
                 })
                 .changed();
@@ -108,7 +110,9 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     crate::theme::control(
                         ui,
                         pixel_mode,
-                        egui::DragValue::new(&mut x_val).range(0..=width.saturating_sub(1)),
+                        q::NUMBER
+                            .input(&mut x_val)
+                            .range(0..=width.saturating_sub(1)),
                     )
                 })
                 .changed();

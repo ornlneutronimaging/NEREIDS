@@ -1,6 +1,10 @@
 use super::*;
 use crate::quantity as q;
-fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolStripCenter) {
+pub(super) fn image_tool_strip(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    center: ImageToolStripCenter,
+) {
     ui.horizontal_wrapped(|ui| {
         if !state.rois.is_empty() {
             ui.label(crate::widgets::image_view::region_state(state.selected_roi));
@@ -57,8 +61,11 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
                         egui::Slider::new(&mut state.analyze_tof_slice_index, bins.clone())
                             .show_value(false);
                     let r = ui.add(slider);
-                    let index = ui
-                        .add(egui::DragValue::new(&mut state.analyze_tof_slice_index).range(bins));
+                    let index = ui.add(
+                        q::NUMBER
+                            .input(&mut state.analyze_tof_slice_index)
+                            .range(bins),
+                    );
                     ui.ctx()
                         .accesskit_node_builder(index.id, |n| n.set_label(q::BIN_INDEX));
                     r
@@ -70,7 +77,7 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
 }
 
 /// Display the spatial result or preview image with pixel and region selection.
-pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
+pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) -> Option<ImageToolStripCenter> {
     if let Some(ref norm) = state.normalized {
         let n_tof = norm.transmission.shape()[0];
         if n_tof == 0 {
@@ -139,7 +146,7 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 crate::state::Colormap::Viridis,
                 image_rect.width(),
             );
-            image_tool_strip(ui, state, ImageToolStripCenter::Tof { n_bins: n_tof });
+            return Some(ImageToolStripCenter::Tof { n_bins: n_tof });
         }
     } else if let Some(ref preview) = state.preview_image {
         ui.label(q::SUMMED);
@@ -164,11 +171,12 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
             crate::state::Colormap::Viridis,
             image_rect.width(),
         );
-        image_tool_strip(ui, state, ImageToolStripCenter::None);
         apply_roi_editor_result(state, editor_result);
+        return Some(ImageToolStripCenter::None);
     } else {
         ui.label("Load and normalize data to see preview.");
     }
+    None
 }
 
 fn image_color_bar(

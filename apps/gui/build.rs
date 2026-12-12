@@ -16,10 +16,13 @@ fn asset(name: &str) -> String {
 }
 
 fn main() {
-    let citation = std::fs::read_to_string(asset("CITATION.cff"))
-        .ok()
-        .and_then(|text| citation::format(&text))
-        .unwrap_or_default();
+    let path = asset("CITATION.cff");
+    let citation = match std::fs::read_to_string(&path) {
+        Ok(text) => citation::format(&text)
+            .unwrap_or_else(|| panic!("Invalid or unsupported citation in {path}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => panic!("Cannot read {path}: {error}"),
+    };
     println!("cargo:rustc-env=NEREIDS_CITATION={citation}");
     println!("cargo:rustc-env=NEREIDS_LOGO={}", asset("nereids-logo.svg"));
 }

@@ -113,6 +113,11 @@ fn _resolution(py: Python<'_>, resolution: PyResolution) -> PyResult<Bound<'_, P
 }
 
 #[pyfunction]
+fn _frame_centers(low: f64, high: f64, frames: usize) -> PyResult<Vec<f64>> {
+    analysis::frame_centers(low, high, frames).map_err(error)
+}
+
+#[pyfunction]
 fn _energy_grid(low: f64, high: f64, n: usize, spacing: &str) -> PyResult<Vec<f64>> {
     let spacing = match spacing {
         "log" => analysis::Spacing::Log,
@@ -591,5 +596,6 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_defaults, m)?)?;
     m.add_function(wrap_pyfunction!(_calibration_defaults, m)?)?;
     m.add_function(wrap_pyfunction!(_resolution, m)?)?;
+    m.add_function(wrap_pyfunction!(_frame_centers, m)?)?;
     m.add_function(wrap_pyfunction!(_energy_grid, m)?)
 }

@@ -254,28 +254,13 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let plot_height = ui.available_height().clamp(300.0, 350.0);
     let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
     let ctx = ui.ctx().clone();
-    let ordinal = |symbol: &str| {
-        state
-            .fm_isotope_entries
-            .iter()
-            .find(|e| e.symbol == symbol)
-            .map(|e| (e.z, e.a))
-            .or_else(|| {
-                state
-                    .fm_groups
-                    .iter()
-                    .flat_map(|g| &g.members)
-                    .find(|e| e.symbol == symbol)
-                    .map(|e| (e.z, e.a))
-            })
-            .map_or(0, |(z, a)| crate::theme::ordinal(&ctx, z, a))
-    };
+
     let combined_color = palette.fit;
     ui.horizontal_wrapped(|ui| {
         design::key(ui, combined_color, q::Series::Combined);
         for (symbol, _) in &state.fm_per_isotope_spectra {
-            let i = ordinal(symbol);
-            design::key(ui, palette.series(i), q::Series::Isotope(symbol, i));
+            let (color, role) = symbol.style(&ctx);
+            design::key(ui, color, role);
         }
     });
     design::spectrum(ui, "Forward model spectrum", |ui, graph| {
@@ -303,11 +288,11 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                         .filter(|&i| x_values[i].is_finite())
                         .map(|i| [x_values[i], spectrum[i]])
                         .collect();
-                    let i = ordinal(symbol);
-                    let role = q::Series::Isotope(symbol, i);
+                    let (color, role) = symbol.style(&ctx);
+
                     plot_ui.line(
                         Line::new(role.name(), points)
-                            .color(palette.series(i))
+                            .color(color)
                             .style(role.style()),
                     );
                 }
@@ -464,7 +449,10 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
             return;
         }
         match predict(std::slice::from_ref(material)) {
-            Ok(t) => state.fm_per_isotope_spectra.push(((*symbol).into(), t)),
+            Ok(t) => state.fm_per_isotope_spectra.push((
+                crate::theme::Curve::new(symbol, material.0.isotope.z(), material.0.isotope.a()),
+                t,
+            )),
             Err(e) => {
                 return state.notices.analysis(crate::notice::Operation::Forward, e);
             }

@@ -17,6 +17,23 @@ pub(crate) fn dialog_close(ui: &mut Ui) -> bool {
         || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
 }
 
+pub(crate) fn trailing<R>(ui: &mut Ui, draw: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = ui.next_auto_id().with("trailing width");
+    let width = ui.data(|d| d.get_temp::<f32>(id));
+    if let Some(width) = width {
+        ui.add_space((ui.available_width() - width).max(0.));
+    }
+    let row = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_max_width(f32::INFINITY);
+        draw(ui)
+    });
+    if width != Some(row.response.rect.width()) {
+        ui.data_mut(|d| d.insert_temp(id, row.response.rect.width()));
+        ui.ctx().request_repaint();
+    }
+    row.inner
+}
+
 pub(crate) fn field(
     ui: &mut Ui,
     label: &str,
@@ -116,11 +133,11 @@ pub(crate) fn optional_number(
 }
 
 pub(crate) fn density_input(value: &mut f64) -> egui::DragValue<'_> {
-    egui::DragValue::new(value)
+    q::DENSITY
+        .input(value)
         .speed(0.00001)
         .range(q::DENSITY.range())
         .max_decimals(10)
-        .custom_formatter(|v, _| q::DENSITY.editable(v))
 }
 
 pub(crate) fn plot<'a>(ui: &Ui, name: &'static str) -> egui_plot::Plot<'a> {
@@ -152,7 +169,7 @@ pub(crate) fn plot<'a>(ui: &Ui, name: &'static str) -> egui_plot::Plot<'a> {
 }
 
 pub(crate) fn key(ui: &mut Ui, color: Color32, series: q::Series<'_>) {
-    let width = if matches!(series, q::Series::Isotope(..)) {
+    let width = if matches!(series, q::Series::Isotope(..) | q::Series::Unknown(_)) {
         42.
     } else {
         18.
@@ -632,7 +649,30 @@ pub(crate) fn spectrum<R>(
         let first = ui.next_auto_id();
         let base = ui.unique_id().value();
         let graph = plot(ui, name);
+        let horizontal = egui::Id::new(base.wrapping_add(2));
+        let vertical = egui::Id::new(base.wrapping_add(3));
+        let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
+        let backwards = ui.input(|i| i.modifiers.shift);
+        let axes = tab
+            && [horizontal, vertical].iter().all(|id| {
+                ui.ctx()
+                    .read_response(*id)
+                    .is_some_and(|r| r.enabled() && r.sense.senses_drag())
+            });
+        // The left axis precedes the plot in reading order but receives its drag target last.
+        if axes {
+            ui.memory_mut(|m| {
+                if !backwards && m.has_focus(horizontal) {
+                    m.request_focus(vertical);
+                } else {
+                    m.interested_in_focus(vertical, ui.layer_id());
+                }
+            });
+        }
         let result = build(ui, graph);
+        if axes && backwards {
+            ui.memory_mut(|m| m.interested_in_focus(horizontal, ui.layer_id()));
+        }
         // A plot with one axis per direction allocates three consecutive drag targets.
         if first == egui::Id::new(base.wrapping_add(1)) {
             for (offset, target) in [

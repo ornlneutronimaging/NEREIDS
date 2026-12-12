@@ -162,7 +162,7 @@ pub(crate) struct Inputs {
 }
 
 impl Inputs {
-    fn read(s: &AppState) -> Self {
+    pub(crate) fn read(s: &AppState) -> Self {
         let settings = match s.fit_input {
             FitInput::RawCounts => crate::panel_settings::counts(s),
             FitInput::NormalizedTransmission => crate::panel_settings::transmission(s),
