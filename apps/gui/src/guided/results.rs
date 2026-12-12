@@ -5,57 +5,54 @@ use egui_plot::Line;
 
 pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(map) = &state.spatial_result
-        && state.selected_pixel.is_none()
+        && state.pixel_fit_result.is_none()
+        && state.display_pixel().is_none()
         && !map.converged_map.is_empty()
     {
         let (h, w) = map.converged_map.dim();
-        state.selected_pixel = Some((h / 2, w / 2));
+        state.map_cursor = Some((h / 2, w / 2));
     }
+    let format = state.export_kind();
+    state.notices.active.retain(
+        |n| !matches!(n.action, Some(crate::notice::Action::ExportAs(kind, _)) if kind != format),
+    );
     let exporting = state.results_tab == 3;
-    if state
-        .export_suggestion
-        .as_ref()
-        .is_some_and(|s| s.format != state.export_kind())
-    {
-        state.export_suggestion = None;
-        state.export_status = None;
-    }
     let disabled = if exporting && state.export_directory.is_none() {
         Some("Choose an export folder.")
     } else {
         None
     };
-    let action = if !exporting {
-        "Export".to_owned()
-    } else if let Some(offer) = &state.export_suggestion {
-        if offer.format.is_some() {
-            format!("Export to {}/", offer.name)
-        } else {
-            format!("Export as {}", offer.name)
-        }
-    } else {
-        "Export results".to_owned()
-    };
-    if super::title(ui, state, &action, disabled) {
+    if super::title(
+        ui,
+        state,
         if exporting {
-            result_widgets::run_export(state);
+            "Export results"
         } else {
-            state.export_status = None;
-            state.export_suggestion = None;
+            "Export"
+        },
+        disabled,
+    ) {
+        if exporting {
+            crate::jobs::start(
+                state,
+                crate::notice::Operation::Export,
+                result_widgets::run_export,
+            );
+        } else {
             state.results_tab = 3;
         }
     }
     ui.add_space(8.);
-    super::changed_notice(ui, state);
+
     ui.horizontal_wrapped(|ui| {
         if state.pixel_fit_result.is_some() && state.spatial_result.is_some() {
             let map = state.map_cursor.is_some();
-            if ui.selectable_label(!map, "Single fit").clicked() {
+            if map && ui.button("Single fit").clicked() {
                 state.map_cursor = None;
                 state.results_tab = 0;
             }
-            if ui.selectable_label(map, "Inspect map").clicked() {
-                state.map_cursor = state.selected_pixel;
+            if !map && ui.button("Inspect map").clicked() {
+                state.map_cursor = state.selected_pixel.or(Some((0, 0)));
                 state.results_tab = 0;
             }
         }
@@ -121,6 +118,25 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
+    use crate::notice::Operation::Inspect;
+    if state.inspecting_map()
+        && state.job.is_none()
+        && state.paused != Some(Inspect)
+        && let Some((y, x)) = state.display_pixel()
+        && state
+            .spatial_result
+            .as_ref()
+            .is_some_and(|m| m.report.is_some() && m.converged_map.get((y, x)) == Some(&true))
+        && analyze::map_pixel(state, y, x).is_none()
+    {
+        crate::jobs::start(state, Inspect, move |s| {
+            if let Err(e) = analyze::run::inspect(s, y, x) {
+                s.notices.analysis(Inspect, e);
+            } else {
+                s.notices.info("Pixel ready".into());
+            }
+        });
+    }
     if state.results_tab == 1 {
         let report = state
             .pixel_fit_result
@@ -132,12 +148,32 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 analyze::map_pixel(state, y, x)
             });
         if let Some(report) = report {
-            let residuals = report
+            let raw = report
                 .counts
                 .as_ref()
                 .map_or(&report.residuals, |c| &c.sample_residuals);
+            let mut show_raw = ui.data(|d| {
+                d.get_temp::<bool>(egui::Id::new("raw residuals"))
+                    .unwrap_or_default()
+            });
+            if state.expert && ui.checkbox(&mut show_raw, "Raw residuals").changed() {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("raw residuals"), show_raw));
+            }
+            let standardized = !(state.expert && show_raw);
+            let residuals = if standardized {
+                let Some(r) = &report.standardized_residuals else {
+                    ui.label("Residual uncertainty is unavailable. Fit again or view raw residuals in Expert.");
+                    return;
+                };
+                r
+            } else {
+                raw
+            };
             if let Some(rms) = residuals.rms {
-                ui.label(format!("Root mean square residual   {rms:.4e}"));
+                ui.label(format!(
+                    "Root mean square residual   {}",
+                    design::number(rms)
+                ));
             }
             let source = &report.provenance;
             let Some(energies) = nereids_analysis::energy_scale(source.geometry, false)
@@ -147,7 +183,6 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 ui.label("Energy axis unavailable.");
                 return;
             };
-            debug_assert_eq!(energies.len(), residuals.values.len());
             if energies.len() != residuals.values.len() {
                 ui.label("Residuals and energy bins have different lengths.");
                 return;
@@ -161,7 +196,8 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 && let Some(max) = residuals.max_abs
             {
                 ui.label(format!(
-                    "Maximum absolute residual   {max:.4e}   ·   {} points",
+                    "Maximum absolute residual   {}   ·   {} points",
+                    design::number(max),
                     points.len()
                 ));
             }
@@ -169,8 +205,24 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
             design::plot(ui, "residuals")
                 .height(height)
                 .x_axis_label("Energy (eV)")
-                .y_axis_label("Residual")
+                .y_axis_label(if standardized {
+                    "Standardized residual"
+                } else {
+                    "Residual"
+                })
                 .show(ui, |plot| {
+                    if standardized && !points.is_empty() {
+                        let a = points[0][0];
+                        let b = points[points.len() - 1][0];
+                        plot.polygon(
+                            egui_plot::Polygon::new(
+                                "Within two standard deviations",
+                                vec![[a, -2.], [b, -2.], [b, 2.], [a, 2.]],
+                            )
+                            .fill_color(zero.gamma_multiply(0.14))
+                            .stroke(egui::Stroke::NONE),
+                        );
+                    }
                     plot.hline(egui_plot::HLine::new("Zero", 0.).color(zero));
                     plot.line(Line::new("Residual", points));
                 });
@@ -212,10 +264,6 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
         nereids_analysis::FitPath::Counts => "Raw counts fit",
         nereids_analysis::FitPath::Transmission => "Transmission fit",
     });
-    if let Some(library) = &p.endf_library {
-        ui.label(format!("Nuclear data library   {library}"));
-    }
-    ui.label(format!("Detected pixels excluded   {}", p.detected_count));
     if let Some(path) = p.geometry.flight_path_m {
         ui.label(format!("Flight path   {path} m"));
     }
@@ -330,6 +378,9 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
                         ui, data, label, cmap, map, selected, &map.rois,
                     );
                     if let Some(pixel) = pixel {
+                        if state.paused == Some(crate::notice::Operation::Inspect) {
+                            state.paused = None;
+                        }
                         if state.pixel_fit_result.is_some() {
                             state.map_cursor = Some(pixel);
                         } else {
@@ -367,6 +418,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
             label,
             &mut state.tile_display,
             &mut state.file_dialogs,
+            state.job.is_some(),
         );
     }
     for warning in &map.warnings {
@@ -375,13 +427,13 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn export(ui: &mut egui::Ui, state: &mut AppState) {
-    if let Some(status) = &state.export_status {
-        ui.strong(status);
+    if let Some(reason) = crate::edits::stale(state) {
+        ui.strong(format!(
+            "{reason} changed. Export uses the settings saved with this fit."
+        ));
     }
     if !state.inspecting_map() {
-        if state.export_status.is_none() {
-            ui.label("Export the fit report, including uncertainties and settings, as fit.json.");
-        }
+        ui.label("Export the fit report, including uncertainties and settings, as fit.json.");
     } else {
         design::field(ui, "Format", "", "", |ui| {
             let current_label = state.export_format.label();

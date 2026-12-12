@@ -7,7 +7,7 @@ mod controls;
 mod fields;
 mod map;
 mod reports;
-pub use reports::ProjectReports;
+pub use reports::{FitContext, ProjectReports, PulseInput, ResultInputs};
 mod read_config;
 mod read_data;
 mod read_results;
@@ -564,6 +564,7 @@ pub fn read_project(
     path: &Path,
     migration_settings: impl Fn(FitPath) -> FitSettings,
 ) -> Result<ProjectSnapshot, IoError> {
+    std::fs::File::open(path).map_err(|e| IoError::FileNotFound(path.display().to_string(), e))?;
     let file = hdf5::File::open(path).map_err(|e| IoError::Hdf5Error(format!("open: {e}")))?;
 
     let mut snap = read_meta(&file)?;

@@ -171,6 +171,7 @@ fn defaults_and_quality() {
 
 #[test]
 fn actionable_messages() {
+    adapters::error_details();
     let mut cases = vec![
         AnalysisError::Input("Supply an uncertainty for every observation.".into()),
         energy_scale(Geometry::default(), true).unwrap_err(),
@@ -488,6 +489,18 @@ fn embedded_project_matches_library_calls() {
     }
     assert!(matches!(direct.parameters[0].role, Role::Density(0)));
     assert_eq!(tf.predicted, direct.predicted);
+    let points = &tf.standardized_residuals.as_ref().unwrap().values;
+    for (i, v) in points.iter().enumerate() {
+        assert_eq!(*v, tf.residuals.values[i].map(|r| r / sigma[i]));
+    }
+    let spectra = cf.counts.as_ref().unwrap();
+    let points = &cf.standardized_residuals.as_ref().unwrap().values;
+    for (i, v) in points.iter().enumerate() {
+        assert_eq!(
+            *v,
+            spectra.sample_residuals.values[i].map(|r| r / spectra.expected_sample[i].sqrt())
+        );
+    }
     assert!(
         matches!(tf.statistic,Statistic::ChiSquare(v) if v.to_bits()==direct.chi_square.to_bits())
     );
@@ -502,7 +515,7 @@ fn embedded_project_matches_library_calls() {
     };
     let weighted = fit(&unit, &selection, &isotopes, t, None, &no_progress).unwrap();
     unit.measurement = Measurement::Transmission {
-        values: observed,
+        values: observed.clone(),
         uncertainty: Uncertainty::Unweighted,
     };
     let unweighted = fit(&unit, &selection, &isotopes, t, None, &no_progress).unwrap();
@@ -512,6 +525,13 @@ fn embedded_project_matches_library_calls() {
         .statistic
         .reduced(weighted.degrees_of_freedom)
         .unwrap();
+    let points = &unweighted.standardized_residuals.as_ref().unwrap().values;
+    for (i, v) in points.iter().enumerate() {
+        assert_eq!(
+            *v,
+            weighted.residuals.values[i].map(|r| r / variance.sqrt())
+        );
+    }
     for (a, b) in weighted.estimates.iter().zip(&unweighted.estimates) {
         assert_eq!(a.value, b.value);
         assert_eq!(
@@ -578,6 +598,21 @@ fn embedded_project_matches_library_calls() {
     assert_eq!(arms.expected_open, direct.expected_open);
     assert_eq!(arms.expected_sample, direct.expected_sample);
     let mask = Array2::from_elem((1, 1), true);
+    let unweighted_map = map(&unit, &mask, &isotopes, t, None, &no_progress).unwrap();
+    let replay = |data: &Dataset| {
+        predict_pixel(data, &isotopes, &unweighted_map, 0, 0)
+            .unwrap()
+            .standardized_residuals
+            .unwrap()
+            .values
+    };
+    let reference = replay(&unit);
+    let sigma = ndarray::Array3::from_elem(observed.dim(), 2.);
+    unit.measurement = Measurement::Transmission {
+        values: observed,
+        uncertainty: Uncertainty::Supplied(Arc::new(sigma)),
+    };
+    assert_eq!(replay(&unit), reference);
     for (config, single) in [(t, &tf), (c, &cf)] {
         let m = map(&d, &mask, &isotopes, config, None, &no_progress).unwrap();
         let pixel = predict_pixel(&d, &isotopes, &m, 0, 0).unwrap();
@@ -635,6 +670,7 @@ fn embedded_project_matches_library_calls() {
     };
     *sample = Arc::new(sample.broadcast((times.len(), 1, 9)).unwrap().to_owned());
     *open_beam = Arc::new(open_beam.broadcast((times.len(), 1, 9)).unwrap().to_owned());
+    let tile_mask = Array2::from_elem((1, 9), true);
     let mut map_config = c.clone();
     map_config.beam_shape = None;
     map_config.spectrum.groups[0].density = Param::Fixed(0.4);
@@ -643,7 +679,7 @@ fn embedded_project_matches_library_calls() {
         let calls = std::cell::RefCell::new(Vec::new());
         let map = map(
             &tiled,
-            &Array2::from_elem((1, 9), true),
+            &tile_mask,
             &isotopes,
             &map_config,
             None,
@@ -668,50 +704,34 @@ fn embedded_project_matches_library_calls() {
         unreachable!()
     };
     Arc::make_mut(sample)[[0, 0, 4]] = -1.;
-    let partial = map(
-        &corrupt,
-        &Array2::from_elem((1, 9), true),
-        &isotopes,
-        &map_config,
-        None,
-        &no_progress,
-    )
-    .unwrap();
-    assert_eq!(partial.status_counts["fitted"], 8);
-    assert!(partial.pixel(0, 4).unwrap().is_err());
-    for settings in [t, c] {
-        let stopped = map(
-            &tiled,
-            &Array2::from_elem((1, 9), true),
+    let corrupt_map = |settings| {
+        map(
+            &corrupt,
+            &tile_mask,
             &isotopes,
             settings,
             None,
-            &|i, _, _| i == 2,
+            &no_progress,
         )
+        .unwrap()
+    };
+    let partial = corrupt_map(&map_config);
+    assert_eq!(partial.status_counts["fitted"], 8);
+    assert!(map_failure(&partial).unwrap().contains("total 1,"));
+    assert!(partial.pixel(0, 4).unwrap().is_err());
+    let masked = Array2::from_elem((1, 1), false);
+    for settings in [t, c] {
+        let stopped = map(&tiled, &tile_mask, &isotopes, settings, None, &|i, _, _| {
+            i == 2
+        })
         .unwrap();
         assert!(!stopped.complete);
         assert_eq!(stopped.status_counts["fitted"], 2);
-        let bad = map(
-            &corrupt,
-            &Array2::from_elem((1, 9), true),
-            &isotopes,
-            settings,
-            None,
-            &no_progress,
-        )
-        .unwrap();
+        let bad = corrupt_map(settings);
         assert!(bad.complete);
         assert!(bad.pixel(0, 4).unwrap().is_err());
         assert_eq!(bad.status_counts["fitted"], 8);
-        let empty = map(
-            &d,
-            &Array2::from_elem((1, 1), false),
-            &isotopes,
-            settings,
-            None,
-            &no_progress,
-        )
-        .unwrap();
+        let empty = map(&d, &masked, &isotopes, settings, None, &no_progress).unwrap();
         assert_eq!(empty.status_counts["masked"], 1);
         assert!(empty.pixel(0, 0).is_none());
     }
@@ -726,7 +746,7 @@ fn embedded_project_matches_library_calls() {
     let path = dir.path().join("fit.h5");
     let failed = predict_pixel(&tiled, &isotopes, &partial, 0, 4).unwrap_err();
     assert!(
-        matches!(&failed, AnalysisError::Io(message) if message.contains("nonnegative integer counts"))
+        matches!(&failed, AnalysisError::Io(message) if message.to_string().contains("nonnegative integer counts"))
     );
     let fitted = project.reports.map.replace(Arc::new(partial));
     save_project(&path, &project).unwrap();

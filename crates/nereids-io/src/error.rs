@@ -91,3 +91,86 @@ pub enum IoError {
         value: f64,
     },
 }
+
+impl IoError {
+    pub fn summary(&self) -> &'static str {
+        match self {
+            Self::FileNotFound(_, e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                "You cannot read this file. Check its permissions or choose another file."
+            }
+            Self::FileNotFound(..) => {
+                "The file could not be found. Check the location or choose another file."
+            }
+            Self::NotADirectory(_) => "The selected path is a file. Choose a folder.",
+            Self::NoMatchingFiles { .. } => {
+                "The folder contains no matching frames. Choose a folder with TIFF images."
+            }
+            Self::DimensionMismatch { .. } => {
+                "The TIFF frames have different sizes. Choose frames with matching dimensions."
+            }
+            Self::TiffDecode(_) | Self::ChunkMismatch { .. } => {
+                "The image stack is incomplete or inconsistent. Choose matching TIFF frames."
+            }
+            Self::BadPixelValue { .. } => {
+                "The images contain invalid counts. Check the data format or supply corrected counts."
+            }
+            Self::EdgeMismatch { .. } => {
+                "The sample and open beam use different bin edges. Choose matching time bins."
+            }
+            Self::ShapeMismatch(_) => {
+                "The data do not line up. Check the dimensions and bin edges."
+            }
+            Self::InvalidParameter(_) => {
+                "An input value is invalid. Check the selected data and units."
+            }
+            Self::TiffEncode(_) | Self::WriteError(_) => {
+                "The file could not be written. Check free space and write access."
+            }
+            Self::Hdf5Error(_) => {
+                "The archive could not be read. Check the selected file and its contents."
+            }
+        }
+    }
+}
+
+pub enum DataSource {
+    OpenBeam,
+    Spectrum,
+    Uncertainty,
+    Pulse,
+    Events,
+    Nexus,
+    Project,
+}
+
+impl IoError {
+    pub fn summary_for(&self, source: DataSource) -> &'static str {
+        use IoError::*;
+        match (source, self) {
+            (DataSource::OpenBeam, ShapeMismatch(_)) => {
+                "The open beam and sample have different dimensions. Choose an open beam with the same shape."
+            }
+            (DataSource::Spectrum, ShapeMismatch(_)) => {
+                "The spectrum length does not match the frame count. Supply one center per frame or all bin edges."
+            }
+            (DataSource::Uncertainty, ShapeMismatch(_)) => {
+                "The uncertainty stack has a different shape. Supply one uncertainty per observation."
+            }
+            (DataSource::Pulse, InvalidParameter(_)) => {
+                "The pulse file has invalid data. Choose a valid tabulated pulse file."
+            }
+            (DataSource::Events, FileNotFound(_, e))
+                if e.kind() == std::io::ErrorKind::NotFound =>
+            {
+                "The event file is missing. Choose the event file again before binning."
+            }
+            (DataSource::Nexus, Hdf5Error(_)) => {
+                "The NeXus archive could not be read. Choose an intact NeXus file."
+            }
+            (DataSource::Project, Hdf5Error(_)) => {
+                "The project archive could not be read. Choose an intact project file."
+            }
+            _ => self.summary(),
+        }
+    }
+}

@@ -117,18 +117,24 @@ impl<'a> Inputs<'a> {
         calibrating: bool,
     ) -> Result<Self, AnalysisError> {
         if settings.pre_origin_limit != defaults::PRE_ORIGIN_LIMIT {
-            return Err(AnalysisError::Input(format!(
-                "Use the supported pulse omission limit of {:e}.",
-                defaults::PRE_ORIGIN_LIMIT
-            )));
+            return Err(AnalysisError::Input(
+                format!(
+                    "Use the supported pulse omission limit of {:e}.",
+                    defaults::PRE_ORIGIN_LIMIT
+                )
+                .into(),
+            ));
         }
         if settings.path == FitPath::Transmission
             && settings.max_iterations != defaults::TRANSMISSION_ITERATIONS
         {
-            return Err(AnalysisError::Input(format!(
-                "Use the supported transmission iteration limit of {}.",
-                defaults::TRANSMISSION_ITERATIONS
-            )));
+            return Err(AnalysisError::Input(
+                format!(
+                    "Use the supported transmission iteration limit of {}.",
+                    defaults::TRANSMISSION_ITERATIONS
+                )
+                .into(),
+            ));
         }
         for (param, measured, name) in [
             (
@@ -145,9 +151,9 @@ impl<'a> Inputs<'a> {
             if let Some(param) = param
                 && measured != Some(param.start())
             {
-                return Err(AnalysisError::Geometry(format!(
-                    "Use the dataset {name} as the fixed value or starting point."
-                )));
+                return Err(AnalysisError::Geometry(
+                    format!("Use the dataset {name} as the fixed value or starting point.").into(),
+                ));
             }
         }
         if settings.path == FitPath::Counts {
@@ -250,6 +256,14 @@ impl<'a> Inputs<'a> {
             &settings.spectrum.excluded,
             settings.spectrum.energy_range_ev,
         )?;
+        if settings.spectrum.energy_range_ev.is_some() && excluded.iter().all(|v| *v) {
+            return Err(AnalysisError::Input(
+                crate::Diagnostic::from(
+                    "The fit window contains no usable bins. Widen the fit window.",
+                )
+                .with_remedy(crate::Remedy::WidenFitRange),
+            ));
+        }
         let edges = dataset.axis.bin_edges_us(scale)?;
         let spec = &settings.spectrum;
         if settings.path == FitPath::Transmission && spec.groups.is_empty() {
@@ -260,10 +274,9 @@ impl<'a> Inputs<'a> {
         let mut seen = std::collections::BTreeSet::new();
         for group in &spec.groups {
             if !seen.insert(&group.name) {
-                return Err(AnalysisError::Input(format!(
-                    "Duplicate group name '{}'.",
-                    group.name
-                )));
+                return Err(AnalysisError::Input(
+                    format!("Duplicate group name '{}'.", group.name).into(),
+                ));
             }
         }
         settings.validate()?;
@@ -519,10 +532,10 @@ pub fn predict_pixel_with_exclusions(
                 .cloned()
                 .unwrap_or_else(|| e.to_string());
             match e {
-                PixelFailure::Input => AnalysisError::Input(message),
-                PixelFailure::Geometry => AnalysisError::Geometry(message),
+                PixelFailure::Input => AnalysisError::Input(message.into()),
+                PixelFailure::Geometry => AnalysisError::Geometry(message.into()),
                 PixelFailure::Model => AnalysisError::Model {
-                    message,
+                    message: message.into(),
                     bin: None,
                     time_us: None,
                     energy_ev: None,
@@ -534,7 +547,7 @@ pub fn predict_pixel_with_exclusions(
                     statistic: None,
                     iterations: map.iterations[p],
                 },
-                PixelFailure::Io => AnalysisError::Io(message),
+                PixelFailure::Io => AnalysisError::Io(message.into()),
                 PixelFailure::Cancelled => AnalysisError::Cancelled,
             }
         })?;
@@ -561,7 +574,15 @@ pub fn predict_pixel_with_exclusions(
     };
     match (&mut measurement, provenance.exposure) {
         (Measurement::Counts { exposure, .. }, Some(stored)) => *exposure = stored,
-        (Measurement::Transmission { .. }, None) => {}
+        (Measurement::Transmission { uncertainty, .. }, None) => {
+            if map.unweighted {
+                *uncertainty = Uncertainty::Unweighted;
+            } else if observed && matches!(uncertainty, Uncertainty::Unweighted) {
+                return Err(AnalysisError::Input(
+                    "Supply the uncertainties used when fitting this map.".into(),
+                ));
+            }
+        }
         _ => {
             return Err(AnalysisError::Input(
                 "Supply the measurement used for this map.".into(),
@@ -627,6 +648,7 @@ pub fn predict_pixel_with_exclusions(
         dropped_bins: map.dropped_bins[p],
         predicted: vec![],
         residuals: crate::report::residuals(std::iter::empty()),
+        standardized_residuals: None,
         reference_energy_ev: map.reference_ev[p],
         errors_scaled_by_residual_variance: map.unweighted,
         counts: None,

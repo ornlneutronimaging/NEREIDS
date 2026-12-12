@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::fit_display::MapDisplay;
+use crate::state::NormalizedData;
 use nereids_endf::resonance::ResonanceData;
 use nereids_io::project::{EmbeddedData, PROJECT_SCHEMA_VERSION, ProjectSnapshot};
-use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 
 use crate::state::{
@@ -39,7 +39,9 @@ pub(crate) fn save_project_quick(state: &mut AppState) {
     if let Some(ref path) = state.project_file_path.clone() {
         let mode = if state.last_save_mode == SaveDataMode::Embedded && state.sample_data.is_none()
         {
-            state.status_message = "Raw data no longer in memory — saving in linked mode.".into();
+            state
+                .notices
+                .info("Raw data no longer in memory — saving in linked mode.".into());
             SaveDataMode::Linked
         } else {
             state.last_save_mode
@@ -227,12 +229,18 @@ pub(crate) fn on_save_project_picked(state: &mut AppState, path: PathBuf, mode: 
 /// Write the project on a background thread.
 fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
     if state.is_saving {
-        state.status_message = "Save already in progress.".into();
+        state.notices.refuse(
+            state.guided_step,
+            Some(crate::notice::Operation::Save),
+            "Save already in progress. Choose Save as again when it finishes.".into(),
+        );
         return;
     }
 
     let mode = if mode == SaveDataMode::Embedded && state.sample_data.is_none() {
-        state.status_message = "Sample data required for embed — saving in linked mode.".into();
+        state
+            .notices
+            .info("Sample data required for embed — saving in linked mode.".into());
         SaveDataMode::Linked
     } else {
         mode
@@ -240,43 +248,45 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
 
     tracing::info!(path = %path.display(), mode = ?mode, "saving project");
 
-    let snap = snapshot_from_state(state);
     let path = path.to_path_buf();
-
-    let embedded_data = if mode == SaveDataMode::Embedded {
-        Some((
-            state.sample_data.clone(),
-            state.open_beam_data.clone(),
-            state.spectrum_values().cloned().map(Arc::new),
-        ))
-    } else {
-        None
-    };
-
-    let (tx, rx) = std::sync::mpsc::channel();
-    let ctx = state.egui_ctx.clone();
-
-    state.is_saving = true;
-    state.pending_save = Some(rx);
-    state.status_message = "Saving project...".into();
-
-    let handle = std::thread::spawn(move || {
-        let result = if let Some((ref sample, ref open_beam, ref spectrum)) = embedded_data {
-            let emb = EmbeddedData {
-                sample: sample.as_deref(),
-                open_beam: open_beam.as_deref(),
-                spectrum: spectrum.as_ref().map(|v| v.as_slice()),
+    crate::jobs::start(state, crate::notice::Operation::Save, move |state| {
+        use crate::notice::operation::FileError;
+        use nereids_io::error::IoError;
+        let save = || -> Result<(), FileError> {
+            let snap = snapshot_from_state(state);
+            let dir = path.parent().unwrap_or_else(|| Path::new("."));
+            let stage = tempfile::tempdir_in(dir).map_err(FileError::Destination)?;
+            let file = stage.path().join("project.nrd.h5");
+            let data = EmbeddedData {
+                sample: state.sample_data.as_deref(),
+                open_beam: state.open_beam_data.as_deref(),
+                spectrum: state.spectrum_values().map(|v| v.as_slice()),
             };
-            nereids_io::project::save_project_with_data(&path, &snap, Some(&emb))
-        } else {
-            nereids_io::project::save_project(&path, &snap)
+            if mode == SaveDataMode::Embedded {
+                nereids_io::project::save_project_with_data(&file, &snap, Some(&data))
+            } else {
+                nereids_io::project::save_project(&file, &snap)
+            }?;
+            #[cfg(unix)]
+            match std::fs::metadata(&path) {
+                Ok(meta) => std::fs::set_permissions(&file, meta.permissions())
+                    .map_err(FileError::Destination)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(FileError::Destination(e)),
+            }
+            state.progress.publish().map_err(IoError::WriteError)?;
+            std::fs::rename(file, &path).map_err(FileError::Destination)
         };
-        let _ = tx.send(result.map(|()| (path, mode)).map_err(|e| e.to_string()));
-        if let Some(ctx) = ctx {
-            ctx.request_repaint();
+        match save() {
+            Ok(()) => {
+                state.project_file_path = Some(path);
+                state.last_save_mode = mode;
+                state.notices.info("Project saved".into());
+                state.log_provenance(ProvenanceEventKind::ProjectSaved, "Project saved");
+            }
+            Err(e) => state.notices.io(crate::notice::Operation::Save, e),
         }
     });
-    state.save_join_handle = Some(handle);
 }
 
 /// ISO 8601 UTC timestamp (no chrono dependency — use SystemTime).
@@ -326,19 +336,30 @@ pub(crate) fn load_project_dialog(state: &mut AppState) {
 
 /// Restore a saved desktop project.
 pub(crate) fn load_project_from_path(state: &mut AppState, path: &Path) {
-    tracing::info!(path = %path.display(), "loading project");
-    match nereids_analysis::load_project(path)
-        .and_then(|snap| state_from_snapshot(snap, state, path).map_err(Into::into))
-    {
-        Ok(()) => {
-            state.remember(path.to_owned());
-            tracing::info!(path = %path.display(), "project loaded");
-        }
-        Err(e) => {
-            tracing::error!(path = %path.display(), error = %e, "project load failed");
-            state.status_message = format!("Load failed: {e}");
-        }
-    }
+    let path = path.to_path_buf();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    crate::edits::request(
+        state,
+        state.unsaved,
+        format!("Open {name} and discard the unsaved project and results?"),
+        move |state| {
+            crate::jobs::start(state, crate::notice::Operation::Open, move |state| {
+                let path = path.as_path();
+                match nereids_analysis::load_project(path)
+                    .and_then(|snap| state_from_snapshot(snap, state, path).map_err(Into::into))
+                {
+                    Ok(()) => {
+                        state.remember(path.to_owned());
+                        tracing::info!(path = %path.display(), "project loaded");
+                    }
+                    Err(e) => {
+                        tracing::error!(path = %path.display(), error = %e, "project load failed");
+                        state.notices.analysis(crate::notice::Operation::Open, e);
+                    }
+                }
+            });
+        },
+    );
 }
 
 /// Parse a timestamp string ("YYYY-MM-DD HH:MM:SS UTC" or ISO 8601) into SystemTime.

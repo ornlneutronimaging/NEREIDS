@@ -3,8 +3,6 @@
 use ndarray::{Array2, Array3};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc;
 
 use crate::fit_display::MapDisplay;
 use crate::fit_display::SpectrumDisplay;
@@ -13,7 +11,19 @@ use nereids_analysis::Geometry;
 use nereids_endf::resonance::ResonanceData;
 use nereids_io::endf::EndfLibrary;
 use nereids_io::nexus::{Hdf5TreeEntry, NexusMetadata};
-use nereids_io::reduce::NormalizedData;
+pub(crate) struct NormalizedData {
+    pub(crate) transmission: Arc<Array3<f64>>,
+    pub(crate) uncertainty: Arc<Array3<f64>>,
+}
+
+impl From<nereids_io::reduce::NormalizedData> for NormalizedData {
+    fn from(data: nereids_io::reduce::NormalizedData) -> Self {
+        Self {
+            transmission: data.transmission.into(),
+            uncertainty: data.uncertainty.into(),
+        }
+    }
+}
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 
 mod session;
@@ -26,9 +36,6 @@ pub(crate) const MAP_CANCELLED: &str = "Spatial mapping cancelled.";
 
 pub(crate) const MEASURED_TIME_PATH_REQUIRED: &str =
     nereids_analysis::FlightPathReason::MeasuredTime.message();
-
-type MapResult =
-    Result<(MapDisplay, Option<crate::counts::PixelFits>), nereids_analysis::AnalysisError>;
 
 /// Main application state.
 pub(crate) struct AppState {
@@ -55,6 +62,7 @@ pub(crate) struct AppState {
     /// Dead-pixel mask declared by the input file.
     pub(crate) file_dead_pixels: Option<Array2<bool>>,
     pub(crate) detect_pixels: bool,
+    pub(crate) detected_total: Option<usize>,
     /// Dead and hot pixels from the latest detection.
     pub(crate) detected_dead_pixels: Option<Array2<bool>>,
 
@@ -112,7 +120,8 @@ pub(crate) struct AppState {
 
     pub(crate) pixel_fit_result: Option<SpectrumDisplay>,
     pub(crate) counts_pixel: Option<Arc<nereids_analysis::CountSpectra>>,
-    pub(crate) spatial_result: Option<MapDisplay>,
+    pub(crate) spatial_result: Option<Arc<MapDisplay>>,
+    pub(crate) map_inputs: Option<Arc<(nereids_analysis::Dataset, nereids_analysis::Isotopes)>>,
     pub(crate) map_pixel_cache: std::cell::RefCell<
         Option<(
             std::sync::Weak<nereids_analysis::MapReport>,
@@ -137,7 +146,19 @@ pub(crate) struct AppState {
     pub(crate) theme_preference: ThemePreference,
     /// Cached resolved dark-mode boolean; used to skip redundant `apply_theme`.
     pub(crate) last_applied_dark_mode: Option<bool>,
-    pub(crate) status_message: String,
+    pub(crate) notices: crate::notice::Notices,
+    pub(crate) job: Option<crate::jobs::Job>,
+    #[cfg(test)]
+    pub(crate) pause_publish: bool,
+    pub(crate) progress: crate::jobs::Progress,
+    pub(crate) computed: crate::edits::Computed,
+    pub(crate) uncertainty_revision: u64,
+    pub(crate) history: crate::edits::History,
+    pub(crate) confirm: Option<crate::edits::Confirm>,
+    pub(crate) unsaved: bool,
+    pub(crate) close_after_save: bool,
+    pub(crate) allow_close: bool,
+    pub(crate) paused: Option<crate::notice::Operation>,
     pub(crate) is_fitting: bool,
     pub(crate) is_fetching_endf: bool,
     /// Cloned egui context for background threads to request repaints.
@@ -145,8 +166,6 @@ pub(crate) struct AppState {
     /// Poll-based file-dialog service; picks are routed by
     /// `crate::file_dialog::dispatch_results` each frame.
     pub(crate) file_dialogs: crate::file_dialog::FileDialogs,
-    /// Dismissible native-dialog backend warning.
-    pub(crate) native_dialog_warning: Option<String>,
 
     /// Prevents auto-load retry after a loading failure; cleared when file paths change.
     pub(crate) load_error: bool,
@@ -178,20 +197,17 @@ pub(crate) struct AppState {
     pub(crate) analyze_spectrum_axis: SpectrumAxis,
     pub(crate) analyze_tof_slice_index: usize,
 
-    pub(crate) pending_spatial: Option<mpsc::Receiver<MapResult>>,
-    pub(crate) pending_endf: Option<mpsc::Receiver<EndfFetchResult>>,
-    pub(crate) cancel_token: Arc<AtomicBool>,
-
     pub(crate) preview_image: Option<Array2<f64>>,
     pub(crate) map_display_isotope: usize,
 
     pub(crate) fm_isotope_entries: Vec<IsotopeEntry>,
     pub(crate) fm_groups: Vec<IsotopeGroupEntry>,
-    pub(crate) pending_fm_endf: Option<mpsc::Receiver<EndfFetchResult>>,
     pub(crate) is_fetching_fm_endf: bool,
     pub(crate) fm_temperature_k: f64,
     pub(crate) fm_spectrum_axis: SpectrumAxis,
     pub(crate) fm_spectrum: Option<Vec<f64>>,
+    pub(crate) fm_stale: bool,
+    pub(crate) detect_stale: bool,
     pub(crate) fm_per_isotope_spectra: Vec<(String, Vec<f64>)>,
     pub(crate) fm_energies: Option<Vec<f64>>,
     pub(crate) fm_resolution_enabled: bool,
@@ -206,7 +222,6 @@ pub(crate) struct AppState {
     pub(crate) detect_energy_max: f64,
     pub(crate) detect_n_energy_points: usize,
     pub(crate) detect_results: Vec<(String, TraceMetrics)>,
-    pub(crate) pending_detect_endf: Option<mpsc::Receiver<EndfFetchResult>>,
     pub(crate) is_fetching_detect_endf: bool,
     pub(crate) detect_temperature_k: f64,
     pub(crate) detect_resolution_enabled: bool,
@@ -225,16 +240,12 @@ pub(crate) struct AppState {
     /// Earliest invalidated workflow stage.
     pub(crate) dirty_from: Option<GuidedStep>,
 
-    pub(crate) fitting_progress: Option<FittingProgress>,
-
     pub(crate) provenance_log: Vec<ProvenanceEvent>,
 
     pub(crate) tile_display: Vec<TileDisplayState>,
 
     pub(crate) export_format: ExportFormat,
     pub(crate) export_directory: Option<PathBuf>,
-    pub(crate) export_status: Option<String>,
-    pub(crate) export_suggestion: Option<ExportSuggestion>,
 
     /// Path of the last saved/loaded project file (.nrd.h5).
     pub(crate) project_file_path: Option<PathBuf>,
@@ -246,9 +257,8 @@ pub(crate) struct AppState {
     pub(crate) last_save_mode: SaveDataMode,
     /// Whether a background save is in progress.
     pub(crate) is_saving: bool,
-    /// Channel to receive the save result from the background thread.
-    pub(crate) pending_save: Option<mpsc::Receiver<Result<(PathBuf, SaveDataMode), String>>>,
-    /// Join handle for the background save thread (used to block on shutdown).
+    pub(crate) text_was_focused: bool,
+    pub(crate) retiring: Vec<crate::jobs::Job>,
     pub(crate) save_join_handle: Option<std::thread::JoinHandle<()>>,
 
     /// Cached session from a previous run (loaded at startup, cleared on use).
@@ -321,21 +331,9 @@ impl AppState {
                 && self.open_beam_data.is_some()
                 && self.input_mode != InputMode::TransmissionTiff
             {
-                crate::guided::normalize::normalize_data(self);
+                self.normalized = None;
             }
         }
-    }
-
-    pub(crate) fn cancel_spatial_map(&mut self) {
-        if let Some(progress) = self.fitting_progress.take() {
-            progress.cancel.store(true, Ordering::Relaxed);
-        }
-        self.is_fitting = false;
-    }
-
-    pub(crate) fn discard_spatial_map(&mut self) {
-        self.cancel_spatial_map();
-        self.pending_spatial = None;
     }
 
     pub(crate) fn draft_binning(&self) -> nereids_io::nexus::EventBinningParams {
@@ -355,97 +353,32 @@ impl AppState {
     }
 
     pub(crate) fn detected_count(&self) -> usize {
-        self.detected_dead_pixels
-            .as_ref()
-            .map_or(0, |mask| mask.iter().filter(|&&v| v).count())
+        self.detected_total.unwrap_or_default()
     }
 
     pub(crate) fn settings_changed(&mut self) {
         self.pixel_changed = Ok(self.pixel_fit_result.is_some());
         self.map_changed = Ok(self.spatial_result.is_some());
-        self.pending_changed = self.pending_spatial.is_some();
+        self.pending_changed = self.is_fitting;
     }
 
     pub(crate) fn clear_analyze_downstream(&mut self) {
-        self.pending_changed = self.pending_spatial.is_some();
+        self.pending_changed = self.is_fitting;
         self.map_cursor = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
+        self.map_inputs = None;
         self.spatial_result = None;
         self.counts_spatial = None;
         self.last_fit_feedback = None;
         self.show_analyze_fit_info = false;
     }
 
-    pub(crate) fn clear_spectrum_fit(&mut self) {
-        self.map_cursor = None;
-        self.pixel_fit_result = None;
-        self.counts_pixel = None;
-        self.last_fit_feedback = None;
-        self.show_analyze_fit_info = false;
-    }
-
-    /// Signal current workers, drop their receivers and renew the cancellation token.
-    pub(crate) fn cancel_pending_tasks(&mut self) {
-        self.cancel_token.store(true, Ordering::Relaxed);
-        self.cancel_token = Arc::new(AtomicBool::new(false));
-        self.discard_spatial_map();
-        self.pending_endf = None;
-        self.pending_fm_endf = None;
-        self.pending_detect_endf = None;
-        self.is_fetching_endf = false;
-        self.is_fetching_fm_endf = false;
-        self.is_fetching_detect_endf = false;
-        for e in &mut self.isotope_entries {
-            if e.endf_status == EndfStatus::Fetching {
-                e.endf_status = EndfStatus::Pending;
-            }
-        }
-        for g in self
-            .isotope_groups
-            .iter_mut()
-            .chain(&mut self.fm_groups)
-            .chain(&mut self.detect_groups)
-        {
-            for m in &mut g.members {
-                if m.endf_status == EndfStatus::Fetching {
-                    m.endf_status = EndfStatus::Pending;
-                }
-            }
-        }
-        for e in &mut self.fm_isotope_entries {
-            if e.endf_status == EndfStatus::Fetching {
-                e.endf_status = EndfStatus::Pending;
-            }
-        }
-        for e in &mut self.detect_matrix_entries {
-            if e.endf_status == EndfStatus::Fetching {
-                e.endf_status = EndfStatus::Pending;
-            }
-        }
-        for e in &mut self.detect_trace_entries {
-            if e.endf_status == EndfStatus::Fetching {
-                e.endf_status = EndfStatus::Pending;
-            }
-        }
-        self.fm_spectrum = None;
-        self.fm_per_isotope_spectra.clear();
-        self.detect_results.clear();
-    }
-
-    /// Invalidate normalized data and downstream fits while retaining the input sample.
     pub(crate) fn invalidate_fit_results(&mut self) {
-        self.cancel_pending_tasks();
         self.preparation_error = None;
         self.normalized = None;
-        self.map_cursor = None;
-        self.pixel_fit_result = None;
-        self.counts_pixel = None;
-        self.spatial_result = None;
-        self.counts_spatial = None;
-        self.last_fit_feedback = None;
-        self.export_status = None;
-        self.export_suggestion = None;
+        self.energies = None;
+        self.settings_changed();
     }
 
     /// Replace the detection component and merge it with the file mask when shapes agree.
@@ -455,6 +388,7 @@ impl AppState {
         detected: Option<Array2<bool>>,
     ) -> Option<String> {
         self.preview_spectrum = None;
+        self.detected_total = detected.as_ref().map(|m| m.iter().filter(|&&v| v).count());
         self.detected_dead_pixels = detected;
         let (mask, notice) = nereids_analysis::effective_pixel_mask(
             self.file_dead_pixels.as_ref(),
@@ -466,13 +400,14 @@ impl AppState {
 
     /// Cancel pending work and clear selections, normalization and results.
     pub(crate) fn invalidate_results(&mut self) {
-        self.cancel_pending_tasks();
+        crate::jobs::cancel(self);
         self.selected_pixel = None;
         self.rois.clear();
         self.selected_roi = None;
         self.map_cursor = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
+        self.map_inputs = None;
         self.spatial_result = None;
         self.counts_spatial = None;
         self.last_fit_feedback = None;
@@ -483,10 +418,9 @@ impl AppState {
         self.dead_pixels = None;
         self.file_dead_pixels = None;
         self.detected_dead_pixels = None;
+        self.detected_total = None;
         self.axis.values.clear();
         self.tile_display.clear();
-        self.export_status = None;
-        self.export_suggestion = None;
         self.rebin_applied = false;
         self.rebin_factor = 1;
         self.analyze_tof_slice_index = 0;
@@ -521,7 +455,9 @@ impl AppState {
     }
 
     pub(crate) fn export_kind(&self) -> Option<ExportFormat> {
-        self.inspecting_map().then_some(self.export_format)
+        (self.spatial_result.is_some()
+            && (self.pixel_fit_result.is_none() || self.inspecting_map()))
+        .then_some(self.export_format)
     }
 
     pub(crate) fn inspecting_map(&self) -> bool {
@@ -598,6 +534,7 @@ impl Default for AppState {
             file_dead_pixels: None,
             detect_pixels: nereids_analysis::defaults::DETECT_PIXELS,
             detected_dead_pixels: None,
+            detected_total: None,
             load_error: false,
             rebin_factor: 1,
             rebin_applied: false,
@@ -649,6 +586,7 @@ impl Default for AppState {
             counts_pixel: None,
             spatial_result: None,
             counts_spatial: None,
+            map_inputs: None,
             map_pixel_cache: Default::default(),
             last_fit_feedback: None,
 
@@ -664,12 +602,23 @@ impl Default for AppState {
             guided_step: GuidedStep::Landing,
             theme_preference: ThemePreference::Auto,
             last_applied_dark_mode: None,
-            status_message: "Ready".into(),
+            notices: Default::default(),
+            job: None,
+            #[cfg(test)]
+            pause_publish: false,
+            progress: Default::default(),
+            computed: Default::default(),
+            uncertainty_revision: 0,
+            history: Default::default(),
+            confirm: None,
+            unsaved: false,
+            close_after_save: false,
+            allow_close: false,
+            paused: None,
             is_fitting: false,
             is_fetching_endf: false,
             egui_ctx: None,
             file_dialogs: Default::default(),
-            native_dialog_warning: None,
 
             hdf5_path: None,
             hdf5_ob_path: None,
@@ -691,20 +640,17 @@ impl Default for AppState {
             analyze_spectrum_axis: SpectrumAxis::EnergyEv,
             analyze_tof_slice_index: 0,
 
-            pending_spatial: None,
-            pending_endf: None,
-            cancel_token: Arc::new(AtomicBool::new(false)),
-
             preview_image: None,
             map_display_isotope: 0,
 
             fm_isotope_entries: Vec::new(),
             fm_groups: Vec::new(),
-            pending_fm_endf: None,
             is_fetching_fm_endf: false,
             fm_temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
             fm_spectrum_axis: SpectrumAxis::EnergyEv,
             fm_spectrum: None,
+            fm_stale: false,
+            detect_stale: false,
             fm_per_isotope_spectra: Vec::new(),
             fm_energies: None,
             fm_resolution_enabled: false,
@@ -719,7 +665,6 @@ impl Default for AppState {
             detect_energy_max: nereids_analysis::defaults::TOOL_ENERGY_RANGE.1,
             detect_n_energy_points: nereids_analysis::defaults::TOOL_GRID_POINTS,
             detect_results: Vec::new(),
-            pending_detect_endf: None,
             is_fetching_detect_endf: false,
             detect_temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
             detect_resolution_enabled: false,
@@ -736,21 +681,19 @@ impl Default for AppState {
             hdf5_tree: None,
 
             dirty_from: None,
-            fitting_progress: None,
 
             provenance_log: Vec::new(),
             tile_display: Vec::new(),
             export_format: ExportFormat::Tiff,
             export_directory: None,
-            export_status: None,
-            export_suggestion: None,
 
             project_file_path: None,
             show_save_modal: false,
             save_data_mode: SaveDataMode::Linked,
             last_save_mode: SaveDataMode::Linked,
             is_saving: false,
-            pending_save: None,
+            text_was_focused: false,
+            retiring: Vec::new(),
             save_join_handle: None,
 
             cached_session: None,

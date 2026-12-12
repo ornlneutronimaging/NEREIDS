@@ -63,7 +63,7 @@ mod tests {
                 enabled: true,
                 initial_density: 0.015,
                 endf_status: EndfStatus::Loaded,
-                resonance_data: Some(data),
+                resonance_data: Some((data).into()),
             }],
             ..Default::default()
         };

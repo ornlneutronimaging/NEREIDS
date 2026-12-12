@@ -109,7 +109,7 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     failed = nereids.map_counts([[[80, 0]]], [[[100, 0]]], edges, [], detect_pixels=False, **kwargs)
     assert failed.n_failed == 1 and failed.detected_count == 0
     assert isinstance(failed.errors[0, 1], str)
-    assert "no included counts" in failed.errors[0, 1]
+    assert failed.errors[0, 1] == "There are no counts in the selected bins. Widen the fit range."
     with pytest.raises(nereids.CountsFitError) as exc:
         failed._report.pixel(0, 1)
     assert exc.value.kind == "Input" and str(exc.value) == failed.errors[0, 1]

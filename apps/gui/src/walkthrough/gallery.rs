@@ -98,6 +98,7 @@ pub(super) fn capture() {
         gui.get(By::new().role(Role::Button).label("Fit pixel"))
             .click_accesskit();
         gui.run_steps(4);
+        feedback::settle(&mut gui);
         check_status(&gui);
         assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
         let values = gui
@@ -128,11 +129,7 @@ pub(super) fn capture() {
         combo(&mut gui, "Fit target", "Map");
         press(&mut gui, "Fit map");
         let since = Instant::now();
-        while gui.state().state.is_fitting {
-            assert!(since.elapsed() < Duration::from_secs(240));
-            std::thread::sleep(Duration::from_millis(50));
-            gui.step();
-        }
+        feedback::settle_for(&mut gui, Duration::from_secs(240));
         gui.run_steps(4);
         let map = gui.state().state.spatial_result.as_ref().unwrap();
         assert_eq!(map.n_total, fixture::SIDE * fixture::SIDE);
@@ -160,6 +157,9 @@ pub(super) fn capture() {
             visit(&mut gui, "reference");
             step(&mut gui, GuidedStep::Load);
             visit(&mut gui, "load-expert");
+            activate(&mut gui, Role::CheckBox, "Expert");
+            failures::exercise(&mut gui, root, &mut visit);
+            failures::inputs(&mut gui, root, &mut visit);
         }
     }
 }

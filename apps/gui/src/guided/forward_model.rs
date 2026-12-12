@@ -6,8 +6,6 @@ use crate::widgets::design;
 use egui_plot::{Line, PlotPoints};
 
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-use std::sync::Arc;
-use std::sync::mpsc;
 
 /// Draw the Forward Model tool content.
 pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
@@ -25,7 +23,12 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
         );
         ui.add_enabled_ui(!state.is_fetching_endf, |ui| {
             if ui.button("Apply to Set up").clicked() {
-                push_fm_to_config(state);
+                crate::edits::request(
+                    state,
+                    !state.isotope_entries.is_empty() || !state.isotope_groups.is_empty(),
+                    "Replace the isotope list and pulse settings in Set up?".into(),
+                    push_fm_to_config,
+                );
             }
         });
         ui.separator();
@@ -66,8 +69,7 @@ pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         crate::file_dialog::ResolutionTarget::ForwardModel,
     );
     if res.changed {
-        state.fm_spectrum = None;
-        state.fm_per_isotope_spectra.clear();
+        state.fm_stale = true;
     }
 }
 
@@ -92,8 +94,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
                 })
                 .changed()
                 {
-                    state.fm_spectrum = None;
-                    state.fm_per_isotope_spectra.clear();
+                    state.fm_stale = true;
                 }
             });
         });
@@ -142,7 +143,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
                         design::badge(ui, "OK", design::BadgeVariant::Green);
                     }
                     EndfStatus::Fetching => {
-                        ui.spinner();
+                        ui.label("Loading");
                     }
                     EndfStatus::Failed => {
                         design::badge(ui, "ERR", design::BadgeVariant::Red);
@@ -167,8 +168,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
             changed |= tool_groups::controls(ui, &mut state.fm_groups)
         });
         if changed {
-            state.fm_spectrum = None;
-            state.fm_per_isotope_spectra.clear();
+            state.fm_stale = true;
         }
 
         ui.add_space(4.0);
@@ -189,17 +189,13 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
         if (has_pending || tool_groups::pending(&state.fm_groups)) && !state.is_fetching_fm_endf {
             fm_fetch_endf_data(state);
         }
-        if state.is_fetching_fm_endf {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Fetching ENDF data…");
-            });
-        }
+
         let has_failed = state
             .fm_isotope_entries
             .iter()
             .any(|e| e.enabled && e.endf_status == EndfStatus::Failed);
         if has_failed && !state.is_fetching_fm_endf && ui.button("Retry failed").clicked() {
+            state.paused = None;
             for e in &mut state.fm_isotope_entries {
                 if e.endf_status == EndfStatus::Failed {
                     e.endf_status = EndfStatus::Pending;
@@ -216,8 +212,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .iter()
         .any(|g| g.enabled && g.overall_status() != EndfStatus::Loaded)
     {
-        state.fm_spectrum = None;
-        state.fm_per_isotope_spectra.clear();
+        state.fm_stale = true;
         ui.label("All members of an enabled group need ENDF data.");
         return;
     }
@@ -228,7 +223,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .filter_map(|e| {
             Some((
                 e.symbol.as_str(),
-                e.resonance_data.as_ref()?,
+                e.resonance_data.as_deref()?,
                 e.initial_density,
             ))
         })
@@ -246,77 +241,29 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    let energies: Vec<f64> = if let Some(ref e) = state.energies {
-        e.clone()
-    } else {
-        let n = nereids_analysis::defaults::TOOL_GRID_POINTS;
-        let (e_min, e_max) = nereids_analysis::defaults::TOOL_ENERGY_RANGE;
-        nereids_analysis::energy_grid(e_min, e_max, n, nereids_analysis::Spacing::Log).unwrap()
-    };
-
-    let current_grid = state.energies.as_deref();
-    let cached_grid = state.fm_energies.as_deref();
-    if current_grid != cached_grid {
-        state.fm_spectrum = None;
-        state.fm_per_isotope_spectra.clear();
-        state.fm_energies = None;
-    }
-
-    if state.fm_spectrum.is_none() {
-        let instrument = match design::build_resolution_function(
-            state.fm_resolution_enabled,
-            &state.fm_resolution_mode,
-            state.geometry.flight_path_m.unwrap_or_default(),
-        ) {
-            Ok(instrument) => instrument,
-            Err(message) => {
-                ui.label(&message);
-                state.status_message = message;
-                return;
-            }
-        };
-        let isotopes: Vec<_> = enabled
+    if (state.fm_spectrum.is_none() || state.fm_stale)
+        && !tool_groups::pending(&state.fm_groups)
+        && !state
+            .fm_isotope_entries
             .iter()
-            .map(|(_, rd, density)| ((*rd).clone(), *density))
-            .collect();
-
-        let predict = |materials: &[(nereids_endf::resonance::ResonanceData, f64)]| {
-            nereids_analysis::predict(
-                &energies,
-                materials,
-                state.fm_temperature_k,
-                instrument.as_ref(),
-            )
-            .map(|r| r.predicted)
-            .map_err(|e| e.to_string())
-        };
-        match predict(&isotopes) {
-            Ok(combined) => state.fm_spectrum = Some(combined),
-            Err(e) => {
-                state.status_message = e;
-                state.fm_spectrum = Some(Vec::new());
-            }
+            .any(|e| e.enabled && e.endf_status == EndfStatus::Pending)
+    {
+        let retry = state.paused == Some(crate::notice::Operation::Forward);
+        if state.job.is_none() && (!retry || ui.button("Run again").clicked()) {
+            crate::jobs::start(state, crate::notice::Operation::Forward, predict_spectrum);
         }
-        state.fm_per_isotope_spectra.clear();
-        for ((symbol, _, _), material) in enabled.iter().zip(&isotopes) {
-            match predict(std::slice::from_ref(material)) {
-                Ok(t) => state.fm_per_isotope_spectra.push(((*symbol).into(), t)),
-                Err(e) => state.status_message = e,
-            }
+        if state.fm_spectrum.is_none() {
+            return;
         }
-
-        state.fm_energies = state.energies.clone();
     }
-
-    let plot_energies = state.fm_energies.as_ref().unwrap_or(&energies);
-
+    let Some(plot_energies) = state.fm_energies.as_ref() else {
+        return;
+    };
     if state.fm_spectrum_axis == SpectrumAxis::TofMicroseconds
         && let Some(reason) =
             nereids_analysis::FlightPathReason::MeasuredTime.missing(state.geometry)
     {
-        ui.label(format!(
-            "{reason} Check time origin and flight path in Set up."
-        ));
+        ui.label(reason);
         return;
     }
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
@@ -387,12 +334,13 @@ pub(crate) fn copy_config_to_fm(state: &mut AppState) {
     state.fm_temperature_k = state.temperature_k;
     state.fm_resolution_enabled = state.resolution_enabled;
     state.fm_resolution_mode = state.resolution_mode.clone();
-    state.fm_spectrum = None;
-    state.fm_per_isotope_spectra.clear();
+    state.fm_stale = true;
 }
 
 /// Push FM sandbox isotopes + settings back to main Configure.
 pub(crate) fn push_fm_to_config(state: &mut AppState) {
+    crate::edits::checkpoint(state);
+    state.unsaved = true;
     state.isotope_entries = state
         .fm_isotope_entries
         .iter()
@@ -403,7 +351,7 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
     state.temperature_k = state.fm_temperature_k;
     state.resolution_enabled = state.fm_resolution_enabled;
     state.resolution_mode = state.fm_resolution_mode.clone();
-    state.clear_analyze_downstream();
+    state.settings_changed();
     if state.tool_origin == crate::state::GuidedStep::Results {
         state.tool_origin = crate::state::GuidedStep::Configure;
     }
@@ -411,26 +359,30 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
 }
 
 pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
+    if state.job.is_some() {
+        return;
+    }
+    if state.paused == Some(crate::notice::Operation::Fetch) {
+        return;
+    }
     use nereids_core::types::Isotope;
     use nereids_io::endf as retrieval;
 
+    let mut missing = Vec::new();
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_indices: Vec<usize> = Vec::new();
     for (i, entry) in state.fm_isotope_entries.iter().enumerate() {
         if entry.enabled && entry.endf_status == EndfStatus::Pending {
             let isotope = match Isotope::new(entry.z, entry.a) {
                 Ok(iso) => iso,
-                Err(e) => {
-                    state.status_message = format!("Invalid isotope {}: {}", entry.symbol, e);
+                Err(_) => {
+                    missing.push(entry.symbol.clone());
                     failed_indices.push(i);
                     continue;
                 }
             };
             if retrieval::mat_number(&isotope, state.endf_library).is_none() {
-                state.status_message = format!(
-                    "No MAT number for {} — isotope not in database",
-                    entry.symbol
-                );
+                missing.push(entry.symbol.clone());
                 failed_indices.push(i);
                 continue;
             }
@@ -449,29 +401,83 @@ pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
     }
 
     tool_groups::enqueue(
+        &mut missing,
         &mut state.fm_groups,
         state.endf_library,
         FetchTarget::ForwardModel,
         &mut work,
     );
-    if work.is_empty() {
-        return;
-    }
+    crate::jobs::fetch(state, work, missing);
+}
 
-    for item in &work {
-        for entry in state.fm_isotope_entries.iter_mut() {
-            if entry.z == item.z && entry.a == item.a {
-                entry.endf_status = EndfStatus::Fetching;
+pub(crate) fn predict_spectrum(state: &mut AppState) {
+    let enabled: Vec<_> = state
+        .fm_isotope_entries
+        .iter()
+        .filter(|e| e.enabled)
+        .filter_map(|e| {
+            Some((
+                e.symbol.as_str(),
+                e.resonance_data.as_deref()?,
+                e.initial_density,
+            ))
+        })
+        .chain(tool_groups::materials(&state.fm_groups))
+        .collect();
+
+    let energies: Vec<f64> = if let Some(ref e) = state.energies {
+        e.clone()
+    } else {
+        let n = nereids_analysis::defaults::TOOL_GRID_POINTS;
+        let (e_min, e_max) = nereids_analysis::defaults::TOOL_ENERGY_RANGE;
+        nereids_analysis::energy_grid(e_min, e_max, n, nereids_analysis::Spacing::Log).unwrap()
+    };
+
+    let instrument = match design::build_resolution_function(
+        state.fm_resolution_enabled,
+        &state.fm_resolution_mode,
+        state.geometry.flight_path_m.unwrap_or_default(),
+    ) {
+        Ok(instrument) => instrument,
+        Err(e) => {
+            state.notices.analysis(crate::notice::Operation::Forward, e);
+            return;
+        }
+    };
+    let isotopes: Vec<_> = enabled
+        .iter()
+        .map(|(_, rd, density)| ((*rd).clone(), *density))
+        .collect();
+
+    let predict = |materials: &[(nereids_endf::resonance::ResonanceData, f64)]| {
+        nereids_analysis::predict(
+            &energies,
+            materials,
+            state.fm_temperature_k,
+            instrument.as_ref(),
+        )
+        .map(|r| r.predicted)
+    };
+    match predict(&isotopes) {
+        Ok(combined) => state.fm_spectrum = Some(combined),
+        Err(e) => {
+            state.notices.analysis(crate::notice::Operation::Forward, e);
+            return;
+        }
+    }
+    state.fm_per_isotope_spectra.clear();
+    for (i, ((symbol, _, _), material)) in enabled.iter().zip(&isotopes).enumerate() {
+        if state.progress.update(i + 1, enabled.len() + 1) {
+            return;
+        }
+        match predict(std::slice::from_ref(material)) {
+            Ok(t) => state.fm_per_isotope_spectra.push(((*symbol).into(), t)),
+            Err(e) => {
+                return state.notices.analysis(crate::notice::Operation::Forward, e);
             }
         }
     }
 
-    let (tx, rx) = mpsc::channel();
-    state.pending_fm_endf = Some(rx);
-    state.is_fetching_fm_endf = true;
-    state.status_message = "Fetching ENDF data (FM)...".into();
-    let cancel = Arc::clone(&state.cancel_token);
-
-    tracing::info!(isotopes = work.len(), "spawning ENDF fetch (forward model)");
-    std::thread::spawn(move || design::endf_fetch_worker(work, cancel, tx));
+    state.fm_energies = Some(energies);
+    state.notices.info("Forward model complete".into());
 }
