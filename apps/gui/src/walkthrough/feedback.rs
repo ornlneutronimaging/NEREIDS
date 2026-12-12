@@ -2,37 +2,26 @@ use super::*;
 pub(super) fn export(s: &mut crate::state::AppState) {
     crate::jobs::start(
         s,
-        nereids_analysis::Operation::Export,
+        crate::notice::Operation::Export,
         crate::guided::result_widgets::run_export,
     );
     crate::jobs::wait(s);
 }
 pub(super) fn settle(gui: &mut Gui) {
-    let map = gui
-        .state()
-        .state
-        .job
-        .as_ref()
-        .is_some_and(|job| job.op == Map);
+    settle_for(gui, Duration::from_secs(2));
+}
+
+pub(super) fn settle_for(gui: &mut Gui, limit: Duration) {
     let start = Instant::now();
-    let interval = Duration::from_millis(if map { 10 } else { 1 });
+    let interval = Duration::from_millis(if limit.as_secs() > 2 { 10 } else { 1 });
     for _ in 0..24000 {
-        if gui.state().state.job.is_none()
-            && gui.state().state.confirm.is_none()
-            && gui.state().state.retiring.is_empty()
-        {
+        if gui.state().state.job.is_none() && gui.state().state.retiring.is_empty() {
             gui.step();
-            if gui.state().state.job.is_none()
-                && gui.state().state.confirm.is_none()
-                && gui.state().state.retiring.is_empty()
-            {
+            if gui.state().state.job.is_none() && gui.state().state.retiring.is_empty() {
                 return;
             }
         }
-        if let Some(b) = gui.query_by_label("Replace") {
-            b.click_accesskit();
-        }
-        assert!(start.elapsed() < Duration::from_secs(if map { 240 } else { 20 }));
+        assert!(start.elapsed() < limit, "Job still running after {limit:?}");
         std::thread::sleep(interval);
         gui.step();
     }
@@ -70,9 +59,9 @@ pub(super) fn pick_path(gui: &mut Gui, label: &str, path: &std::path::Path) {
 }
 
 use crate::guided::{self, analyze::Selection};
+use crate::notice::Operation::{self, *};
 use crate::notice::Severity;
 use crate::state::{AppState, RoiSelection, SaveDataMode};
-use nereids_analysis::Operation::{self, *};
 use std::sync::Arc;
 
 const JOBS: [Operation; 18] = [
@@ -268,11 +257,15 @@ fn reports_and_actions() {
     gui.get_by_label("Check the file picker.");
     assert!(gui.query_by_label("PNG was not saved. Wait for the job to finish or cancel it, then choose Save PNG again.").is_some(), "Missing PNG retry message");
     assert!(!png.exists());
+    failures::late_spectrum(&mut gui, root);
+    shortcut(&mut gui, egui::Modifiers::COMMAND, egui::Key::S);
+    gui.get_by_label("Fit map is running. Wait for it to finish or cancel it, then try again.");
+    gui.get_by_label("Check the file picker.");
     let s = &mut gui.state_mut().state;
     assert!(crate::jobs::cancel(s));
     drop(release);
     settle(&mut gui);
-    gui.state_mut().state.notices.details = None;
+    press(&mut gui, "Dismiss message");
     gui.run_steps(2);
     press(&mut gui, "Dismiss");
     assert!(gui.query_by_label("Check the file picker.").is_none());
@@ -289,7 +282,7 @@ fn timed(gui: &mut Gui, op: Operation) {
     );
 }
 
-fn jobs(gui: &mut Gui, root: &std::path::Path) {
+fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
     let _ = copy_fixture(root, "missing-flight-path.h5");
     let s = &mut gui.state_mut().state;
     s.rois = vec![RoiSelection {
@@ -343,6 +336,32 @@ fn jobs(gui: &mut Gui, root: &std::path::Path) {
             .collect::<Vec<_>>()
     };
     let expected = isotopes(s);
+    let axis = s.axis.clone();
+    let provenance = s.provenance_log.clone();
+    let trace_entries = |s: &AppState| {
+        s.detect_trace_entries
+            .iter()
+            .map(|t| {
+                (
+                    t.z,
+                    t.a,
+                    t.symbol.clone(),
+                    t.concentration_ppm,
+                    t.endf_status,
+                    t.resonance_data.as_ref().map(Arc::as_ptr),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    s.detect_trace_entries.push(crate::state::DetectTraceEntry {
+        z: 9,
+        a: 19,
+        symbol: "F-19".into(),
+        concentration_ppm: 12.,
+        resonance_data: Some(fixture::material(9, 19).into()),
+        endf_status: crate::state::EndfStatus::Loaded,
+    });
+    let trace_list = trace_entries(s);
     let files = || {
         std::fs::read_dir(root)
             .unwrap()
@@ -386,7 +405,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path) {
             .load(std::sync::atomic::Ordering::Relaxed)
         {
             assert!(
-                t.elapsed().as_secs() < 240 && gui.state().state.job.is_some(),
+                t.elapsed() < limit && gui.state().state.job.is_some(),
                 "{op:?}"
             );
             std::thread::sleep(Duration::from_millis(2));
@@ -423,6 +442,9 @@ fn jobs(gui: &mut Gui, root: &std::path::Path) {
         assert_eq!(s.fm_spectrum, forward);
         assert_eq!(serde_json::to_vec(&s.detect_results).unwrap(), traces);
         assert_eq!(isotopes(s), expected);
+        assert_eq!(trace_entries(s), trace_list);
+        assert_eq!(s.axis, axis);
+        assert_eq!(s.provenance_log, provenance);
         assert!(
             s.notices
                 .active
@@ -442,7 +464,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path) {
         gui.state_mut().state = fresh;
         let start = Instant::now();
         while gui.state().state.job.is_some() {
-            assert!(start.elapsed() < Duration::from_secs(240));
+            assert!(start.elapsed() < limit);
             std::thread::sleep(Duration::from_millis(if op == Map { 10 } else { 1 }));
             timed(gui, op);
         }
@@ -495,7 +517,7 @@ fn responsive_jobs() {
     guided::normalize::normalize_data(s);
     step(&mut gui, GuidedStep::Analyze);
     press(&mut gui, "Fit pixel");
-    jobs(&mut gui, root);
+    jobs(&mut gui, root, Duration::from_secs(2));
     let s = &mut gui.state_mut().state;
     s.pause_publish = false;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -508,23 +530,32 @@ fn responsive_jobs() {
     assert!(!s.allow_close && s.job.is_some());
     crate::jobs::wait(s);
     let (tx, rx) = std::sync::mpsc::channel();
+    let (started, ready) = std::sync::mpsc::channel();
     crate::jobs::start(s, Nexus, move |_| {
+        started.send(()).unwrap();
         let _ = rx.recv_timeout(Duration::from_secs(2));
     });
+    ready.recv_timeout(Duration::from_secs(2)).unwrap();
     crate::jobs::cancel(s);
     crate::jobs::start(s, Nexus, |_| panic!("Duplicate reader"));
     assert!(s.job.is_none() && s.notices.latest.summary.contains("still stopping"));
+    gui.run_steps(2);
+    gui.get_by_label_contains("is still stopping. Wait a moment and try again.");
     tx.send(()).unwrap();
     settle(&mut gui);
     let s = &mut gui.state_mut().state;
-    let interface = std::thread::current().id();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().to_owned();
-    crate::jobs::start(s, Nexus, move |_| {
-        crate::logging::record_crash(interface, &path, "Interrupted");
-        panic!("Reader stopped")
-    });
+    let restore = crate::logging::install_panic_hook(dir.path().to_owned());
+    let _log = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(|| crate::logging::Recent)
+            .with_ansi(false)
+            .finish(),
+    );
+    crate::jobs::start(s, Nexus, |_| panic!("Reader stopped"));
     settle(&mut gui);
+    restore();
+    assert!(crate::logging::tail().contains("panic: Reader stopped"));
     let s = &gui.state().state;
     assert!(s.notices.latest.severity == Severity::Error);
     assert_eq!(
@@ -545,7 +576,7 @@ fn physical_jobs() {
     gui.get_by_label("Fit pixel").click_accesskit();
     gui.run_steps(2);
     settle(&mut gui);
-    jobs(&mut gui, dir.path());
+    jobs(&mut gui, dir.path(), Duration::from_secs(20));
 }
 
 fn history(gui: &mut Gui, path: &std::path::Path) {
@@ -716,7 +747,7 @@ pub(super) fn focused_escape(gui: &mut Gui) {
     let (tx, rx) = std::sync::mpsc::channel();
     crate::jobs::start(
         &mut gui.state_mut().state,
-        nereids_analysis::Operation::Inspect,
+        crate::notice::Operation::Inspect,
         move |_| {
             let _ = rx.recv_timeout(Duration::from_secs(2));
         },
@@ -760,5 +791,10 @@ pub(super) fn check_reopened_marks(gui: &Gui) {
         assert!(restored.spatial_result.as_ref().unwrap().rois.is_empty());
         assert_eq!(restored.map_changed, Ok(true));
         assert_eq!(restored.pixel_changed, Ok(changed));
+        if changed {
+            assert_eq!(crate::edits::stale(&restored), Some("Detected pixels"));
+            guided::normalize::normalize_data(&mut restored);
+            assert_eq!(crate::edits::stale(&restored), None);
+        }
     }
 }

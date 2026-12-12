@@ -63,6 +63,7 @@ pub(crate) struct AppState {
     pub(crate) file_dead_pixels: Option<Array2<bool>>,
     pub(crate) detect_pixels: bool,
     /// Dead and hot pixels from the latest detection.
+    pub(crate) detected_total: Option<usize>,
     pub(crate) detected_dead_pixels: Option<Array2<bool>>,
 
     pub(crate) spectrum_path: Option<PathBuf>,
@@ -157,7 +158,7 @@ pub(crate) struct AppState {
     pub(crate) unsaved: bool,
     pub(crate) close_after_save: bool,
     pub(crate) allow_close: bool,
-    pub(crate) paused: Option<nereids_analysis::Operation>,
+    pub(crate) paused: Option<crate::notice::Operation>,
     pub(crate) is_fitting: bool,
     pub(crate) is_fetching_endf: bool,
     /// Cloned egui context for background threads to request repaints.
@@ -352,9 +353,7 @@ impl AppState {
     }
 
     pub(crate) fn detected_count(&self) -> usize {
-        self.detected_dead_pixels
-            .as_ref()
-            .map_or(0, |mask| mask.iter().filter(|&&v| v).count())
+        self.detected_total.unwrap_or_default()
     }
 
     pub(crate) fn settings_changed(&mut self) {
@@ -389,6 +388,7 @@ impl AppState {
         detected: Option<Array2<bool>>,
     ) -> Option<String> {
         self.preview_spectrum = None;
+        self.detected_total = detected.as_ref().map(|m| m.iter().filter(|&&v| v).count());
         self.detected_dead_pixels = detected;
         let (mask, notice) = nereids_analysis::effective_pixel_mask(
             self.file_dead_pixels.as_ref(),
@@ -418,6 +418,7 @@ impl AppState {
         self.dead_pixels = None;
         self.file_dead_pixels = None;
         self.detected_dead_pixels = None;
+        self.detected_total = None;
         self.axis.values.clear();
         self.tile_display.clear();
         self.rebin_applied = false;
@@ -454,7 +455,9 @@ impl AppState {
     }
 
     pub(crate) fn export_kind(&self) -> Option<ExportFormat> {
-        self.inspecting_map().then_some(self.export_format)
+        (self.spatial_result.is_some()
+            && (self.pixel_fit_result.is_none() || self.inspecting_map()))
+        .then_some(self.export_format)
     }
 
     pub(crate) fn inspecting_map(&self) -> bool {
@@ -531,6 +534,7 @@ impl Default for AppState {
             file_dead_pixels: None,
             detect_pixels: nereids_analysis::defaults::DETECT_PIXELS,
             detected_dead_pixels: None,
+            detected_total: None,
             load_error: false,
             rebin_factor: 1,
             rebin_applied: false,

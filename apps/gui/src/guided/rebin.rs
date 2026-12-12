@@ -54,7 +54,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 .notices
                 .active
                 .iter()
-                .any(|n| n.operation == Some(nereids_analysis::Operation::Rebin))
+                .any(|n| n.operation == Some(crate::notice::Operation::Rebin))
             {
                 ui.label(egui::RichText::new(message.to_string()).color(tc.fg3));
             }
@@ -114,7 +114,7 @@ fn current_bin_count(state: &AppState) -> Option<usize> {
 }
 
 pub(crate) fn start(state: &mut AppState) {
-    let op = nereids_analysis::Operation::Rebin;
+    let op = crate::notice::Operation::Rebin;
     crate::jobs::start(state, op, move |s| {
         if let Err(error) = apply_rebin(s) {
             s.notices.analysis(op, error);
@@ -126,16 +126,15 @@ fn rebin_inputs(state: &AppState) -> Result<(), nereids_analysis::AnalysisError>
     if state.input_mode == InputMode::TransmissionTiff
         || (state.input_mode == InputMode::TiffPair && state.open_beam_data.is_none())
     {
-        return Err(nereids_analysis::AnalysisError::Input(
-            "Rebinning requires sample and open-beam counts.".into(),
-        ));
+        return Err(nereids_analysis::AnalysisError::rebin_counts());
     }
     if state.axis.kind != SpectrumValueKind::BinEdges {
         return Err(nereids_analysis::AnalysisError::missing_edges());
     }
-    let sample = state.sample_data.as_ref().ok_or_else(|| {
-        nereids_analysis::AnalysisError::Input("Load sample counts to rebin.".into())
-    })?;
+    let sample = state
+        .sample_data
+        .as_ref()
+        .ok_or_else(nereids_analysis::AnalysisError::missing_sample)?;
     let edges = state
         .spectrum_values()
         .ok_or_else(nereids_analysis::AnalysisError::missing_edges)?;
@@ -145,9 +144,7 @@ fn rebin_inputs(state: &AppState) -> Result<(), nereids_analysis::AnalysisError>
             .as_ref()
             .is_some_and(|ob| ob.shape() != sample.shape())
     {
-        return Err(nereids_analysis::AnalysisError::Input(
-            "Check that sample, open beam and bin edges have matching dimensions.".into(),
-        ));
+        return Err(nereids_analysis::AnalysisError::rebin_shape());
     }
     Ok(())
 }

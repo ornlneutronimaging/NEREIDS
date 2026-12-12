@@ -163,9 +163,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         n_tof,
     }) else {
         if let Some(reason) = state.fit_path_requirement() {
-            ui.label(format!(
-                "{reason} Check time origin and flight path in Set up."
-            ));
+            ui.label(reason);
         } else {
             ui.label("Load and normalize data to see spectrum.");
         }

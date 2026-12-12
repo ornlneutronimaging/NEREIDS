@@ -2,9 +2,15 @@ use super::*;
 use crate::state::FitInput;
 use std::path::Path;
 
-fn pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
+fn replace_pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     step(gui, GuidedStep::Load);
     pick(gui, "Choose sample", &directory.join(sample));
+    gui.get_by_label_contains(&format!("load {sample}?"));
+    press(gui, "Replace");
+    load_beam(gui, directory, open);
+}
+
+fn load_beam(gui: &mut Gui, directory: &Path, open: &str) {
     pick(gui, "Choose open beam", &directory.join(open));
     pick(gui, "Spectrum file", &directory.join("edges.txt"));
     if gui.state().state.isotope_entries.is_empty() {
@@ -53,7 +59,9 @@ pub(super) fn ready() -> (Gui, tempfile::TempDir) {
     fixture::generate(dir.path());
     let mut gui = start();
 
-    pair(&mut gui, dir.path(), "sample.tif", "open.tif");
+    step(&mut gui, GuidedStep::Load);
+    pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
+    load_beam(&mut gui, dir.path(), "open.tif");
     (gui, dir)
 }
 
@@ -62,7 +70,7 @@ fn fit(gui: &mut Gui, button: &str, truth: [f64; 2], limit: Duration) {
     gui.get(By::new().role(Role::Button).label(button))
         .click_accesskit();
     gui.run_steps(2);
-    super::feedback::settle(gui);
+    super::feedback::settle_for(gui, limit);
     assert!(start.elapsed() < limit, "fit {button} exceeded {limit:?}");
     let state = &gui.state().state;
     let fit = state
@@ -235,7 +243,7 @@ fn map(gui: &mut Gui, cancel: bool) {
         launch_map(gui);
     }
     let since = Instant::now();
-    feedback::settle(gui);
+    feedback::settle_for(gui, Duration::from_secs(20));
     let state = &gui.state().state;
     let results = state
         .spatial_result
@@ -475,7 +483,7 @@ fn checkbox(gui: &mut Gui, label: &str, checked: bool) {
 fn reference_calibration_in_both_panels() {
     use nereids_physics::calibration::CalibrationRole;
     let (mut gui, dir) = ready();
-    pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
+    replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
     choose_panel(&mut gui, "Normalized transmission");
     reference(&mut gui);
     for (time, role, truth) in [
@@ -520,7 +528,7 @@ fn reference_calibration_in_both_panels() {
             assert_eq!(calibration.energy_scale.t0_us, fixture::T0_US);
         }
         let calibrated = crate::project_calibration::save(calibration);
-        pair(&mut gui, dir.path(), "sample.tif", "open.tif");
+        replace_pair(&mut gui, dir.path(), "sample.tif", "open.tif");
         for name in ["Normalized transmission", "Raw counts"] {
             choose_panel(&mut gui, name);
             assert_eq!(
@@ -535,7 +543,7 @@ fn reference_calibration_in_both_panels() {
             );
         }
         if time {
-            pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
+            replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
             choose_panel(&mut gui, "Normalized transmission");
             reference(&mut gui);
             press(&mut gui, "Clear reference calibration");
@@ -564,7 +572,7 @@ fn reference_calibration_in_both_panels() {
         state.pixel_fit_result.as_ref().unwrap().densities,
         densities
     );
-    pair(
+    replace_pair(
         &mut fresh,
         dir.path(),
         "reference.tif",
@@ -587,7 +595,7 @@ fn check_calibration_status(gui: &mut Gui, label: &str) {
     let before = Instant::now();
     gui.get_by_label("Calibrate reference pixel")
         .click_accesskit();
-    feedback::settle(gui);
+    feedback::settle_for(gui, Duration::from_secs(20));
     assert!(before.elapsed() < Duration::from_secs(20));
     let message = gui
         .state()
@@ -645,7 +653,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     for escape in [true, false] {
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let state = &mut gui.state_mut().state;
-        crate::jobs::start(state, nereids_analysis::Operation::Map, move |_| {
+        crate::jobs::start(state, crate::notice::Operation::Map, move |_| {
             let _ = rx.recv_timeout(Duration::from_secs(1));
         });
         gui.step();
@@ -708,10 +716,14 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     let temp = tempfile::tempdir().unwrap();
     let project = copy_fixture(temp.path(), "single-pixel.h5");
     pick(gui, "Open project", &project);
+    gui.get_by_label_contains("discard the unsaved project and results?");
+    press(gui, "Replace");
     step(gui, GuidedStep::Configure);
     number(gui, "Flight path", 0.);
     step(gui, GuidedStep::Load);
     pick(gui, "Choose sample", &sample);
+    gui.get_by_label_contains("load transmission.tif?");
+    press(gui, "Replace");
     pick(gui, "Spectrum file", &axis);
     checkbox(gui, "Unweighted (scale errors by residual variance)", true);
     press(gui, "Continue to Set up");

@@ -176,7 +176,7 @@ fn init_inner() {
         )
         .try_init();
 
-    install_panic_hook();
+    let _restore = install_panic_hook(dir.clone());
 
     if log::set_logger(&LOG_BRIDGE).is_ok() {
         let hint = <EnvFilter as tracing_subscriber::layer::Filter<Registry>>::max_level_hint(
@@ -219,7 +219,7 @@ pub(crate) fn shutdown() {
     }
 }
 
-pub(crate) fn record_crash(interface: std::thread::ThreadId, dir: &std::path::Path, message: &str) {
+fn record_crash(interface: std::thread::ThreadId, dir: &std::path::Path, message: &str) {
     if std::thread::current().id() == interface {
         let _ = std::fs::write(
             dir.join("interrupted.log"),
@@ -228,9 +228,10 @@ pub(crate) fn record_crash(interface: std::thread::ThreadId, dir: &std::path::Pa
     }
 }
 
-fn install_panic_hook() {
+pub(crate) fn install_panic_hook(directory: PathBuf) -> impl FnOnce() {
     let interface = std::thread::current().id();
-    let previous = std::panic::take_hook();
+    let previous = std::sync::Arc::new(std::panic::take_hook());
+    let restore = previous.clone();
     std::panic::set_hook(Box::new(move |info| {
         let backtrace = std::backtrace::Backtrace::force_capture();
         let location = info
@@ -248,9 +249,10 @@ fn install_panic_hook() {
             backtrace = %backtrace,
             "panic: {payload}"
         );
-        record_crash(interface, &log_dir(), &format!("{location} {payload}"));
+        record_crash(interface, &directory, &format!("{location} {payload}"));
         previous(info);
     }));
+    move || std::panic::set_hook(Box::new(move |info| restore(info)))
 }
 
 #[cfg(test)]

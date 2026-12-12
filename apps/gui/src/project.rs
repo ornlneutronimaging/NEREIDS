@@ -245,7 +245,7 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
     tracing::info!(path = %path.display(), mode = ?mode, "saving project");
 
     let path = path.to_path_buf();
-    crate::jobs::start(state, nereids_analysis::Operation::Save, move |state| {
+    crate::jobs::start(state, crate::notice::Operation::Save, move |state| {
         use nereids_io::error::IoError;
         let save = || -> Result<(), IoError> {
             let snap = snapshot_from_state(state);
@@ -279,7 +279,7 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
                 state.notices.info("Project saved".into());
                 state.log_provenance(ProvenanceEventKind::ProjectSaved, "Project saved");
             }
-            Err(e) => state.notices.io(nereids_analysis::Operation::Save, e),
+            Err(e) => state.notices.io(crate::notice::Operation::Save, e),
         }
     });
 }
@@ -338,7 +338,7 @@ pub(crate) fn load_project_from_path(state: &mut AppState, path: &Path) {
         state.unsaved,
         format!("Open {name} and discard the unsaved project and results?"),
         move |state| {
-            crate::jobs::start(state, nereids_analysis::Operation::Open, move |state| {
+            crate::jobs::start(state, crate::notice::Operation::Open, move |state| {
                 let path = path.as_path();
                 match nereids_analysis::load_project(path)
                     .and_then(|snap| state_from_snapshot(snap, state, path).map_err(Into::into))
@@ -349,7 +349,7 @@ pub(crate) fn load_project_from_path(state: &mut AppState, path: &Path) {
                     }
                     Err(e) => {
                         tracing::error!(path = %path.display(), error = %e, "project load failed");
-                        state.notices.analysis(nereids_analysis::Operation::Open, e);
+                        state.notices.analysis(crate::notice::Operation::Open, e);
                     }
                 }
             });

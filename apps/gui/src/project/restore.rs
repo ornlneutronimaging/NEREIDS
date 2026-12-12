@@ -39,6 +39,7 @@ pub(super) fn state_from_snapshot(
     state.dead_pixels = None;
     state.file_dead_pixels = None;
     state.detected_dead_pixels = None;
+    state.detected_total = None;
     state.fm_spectrum = None;
     state.fm_per_isotope_spectra.clear();
     state.detect_results.clear();
@@ -120,15 +121,8 @@ pub(super) fn state_from_snapshot(
     state.proton_charge_sample = snap.proton_charge_sample;
     state.proton_charge_ob = snap.proton_charge_ob;
 
-    state.endf_library = match snap.endf_library.as_str() {
-        "ENDF/B-VIII.1" => nereids_io::endf::EndfLibrary::EndfB8_1,
-        "JEFF-3.3" => nereids_io::endf::EndfLibrary::Jeff3_3,
-        "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
-        "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
-        "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
-        "ENDF/B-VIII.0" => nereids_io::endf::EndfLibrary::EndfB8_0,
-        _ => nereids_io::endf::EndfLibrary::default(),
-    };
+    state.endf_library =
+        nereids_io::endf::EndfLibrary::from_name(&snap.endf_library).unwrap_or_default();
 
     let endf_cache: HashMap<String, ResonanceData> = snap.endf_cache.into_iter().collect();
 
@@ -398,7 +392,7 @@ pub(super) fn state_from_snapshot(
             Ok(energies) => state.energies = Some(energies),
             Err(message) => {
                 state.energies = None;
-                geometry_notices.push(message);
+                geometry_notices.push(message.to_string());
             }
         }
     }
@@ -602,7 +596,7 @@ pub(super) fn state_from_snapshot(
     let geometry = state.geometry;
     let library = library_name(state.endf_library);
     let changed = |source: &nereids_analysis::Provenance| -> Result<bool, String> {
-        let settings = settings.as_ref().map_err(Clone::clone)?;
+        let settings = settings.as_ref().map_err(ToString::to_string)?;
         let exposure_changed = match source.exposure {
             Some(e) => e != *exposure.as_ref().map_err(|e| e.to_string())?,
             None => false,
@@ -647,7 +641,12 @@ pub(super) fn state_from_snapshot(
         state.selected_pixel = saved.selected_pixel;
         state.uncertainty_revision = saved.uncertainty_revision;
     }
-    crate::edits::restored(state, snap.reports.inputs.as_ref(), detected_count);
+    crate::edits::restored(
+        state,
+        snap.reports.inputs.as_ref(),
+        detected_count,
+        settings.as_ref().ok(),
+    );
     state.provenance_log = snap
         .provenance
         .iter()
@@ -734,8 +733,7 @@ pub(super) fn state_from_snapshot(
         || detected_drift.is_some();
     if warning {
         state.notices.warn(
-            &nereids_analysis::AnalysisError::project_warning()
-                .summary(nereids_analysis::Operation::Open),
+            &nereids_analysis::AnalysisError::project_warning().summary(),
             status,
             crate::notice::Action::Review,
         );

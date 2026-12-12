@@ -83,7 +83,7 @@ pub(crate) fn load_all_data(state: &mut AppState) {
                 state.notices.info("Sample loaded".into());
             }
             Err(e) => {
-                state.notices.io(nereids_analysis::Operation::Tiff, e);
+                state.notices.io(crate::notice::Operation::Tiff, e);
                 state.load_error = true;
                 return;
             }
@@ -113,7 +113,7 @@ pub(crate) fn load_all_data(state: &mut AppState) {
                 state.notices.info("Sample and open beam loaded".into());
             }
             Err(e) => {
-                state.notices.io(nereids_analysis::Operation::Beam, e);
+                state.notices.io(crate::notice::Operation::Beam, e);
                 state.open_beam_data = None;
                 state.load_error = true;
                 return;
@@ -125,7 +125,7 @@ pub(crate) fn load_all_data(state: &mut AppState) {
         && sample.dim() != ob.dim()
     {
         state.notices.io(
-            nereids_analysis::Operation::Beam,
+            crate::notice::Operation::Beam,
             nereids_io::error::IoError::ShapeMismatch(format!(
                 "Sample dimensions {} differ from open beam {}",
                 crate::fit_display::dimensions(sample.shape()),
@@ -154,9 +154,9 @@ pub(crate) fn load_all_data(state: &mut AppState) {
                 } else if n_frames == Some(values.len()) {
                     SpectrumValueKind::BinCenters
                 } else {
-                    state.notices.fail(
-                        nereids_analysis::Operation::Axis,
-                        "Load sample frames to identify spectrum edges or centers",
+                    state.notices.analysis(
+                        crate::notice::Operation::Axis,
+                        nereids_analysis::AnalysisError::missing_sample(),
                     );
                     state.load_error = true;
                     return;
@@ -184,7 +184,7 @@ pub(crate) fn load_all_data(state: &mut AppState) {
                 state.notices.info("All data loaded".into());
             }
             Err(e) => {
-                state.notices.io(nereids_analysis::Operation::Axis, e);
+                state.notices.io(crate::notice::Operation::Axis, e);
                 state.load_error = true;
             }
         }
@@ -202,6 +202,7 @@ pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathB
     state.dead_pixels = None;
     state.file_dead_pixels = None;
     state.detected_dead_pixels = None;
+    state.detected_total = None;
     state.energies = None;
     state.pixel_fit_result = None;
     state.spatial_result = None;
@@ -219,6 +220,7 @@ pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::Pa
     state.dead_pixels = None;
     state.file_dead_pixels = None;
     state.detected_dead_pixels = None;
+    state.detected_total = None;
     state.energies = None;
     state.pixel_fit_result = None;
     state.spatial_result = None;
@@ -241,7 +243,7 @@ pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf)
 }
 
 pub(super) fn reload(state: &mut AppState) {
-    if let Some(path) = [
+    if let Some((path, error)) = [
         &state.sample_path,
         &state.open_beam_path,
         &state.spectrum_path,
@@ -250,11 +252,11 @@ pub(super) fn reload(state: &mut AppState) {
     ]
     .into_iter()
     .flatten()
-    .find(|p| !p.exists())
+    .find_map(|p| p.metadata().err().map(|e| (p, e)))
     {
-        state.notices.fail(
-            nereids_analysis::Operation::Tiff,
-            format!("File missing · {}", path.display()),
+        state.notices.io(
+            crate::notice::Operation::Tiff,
+            nereids_io::error::IoError::FileNotFound(path.display().to_string(), error),
         );
         return;
     }
@@ -283,16 +285,16 @@ pub(super) fn reload(state: &mut AppState) {
         return;
     }
     let Some(sample) = &next.sample_data else {
-        state.notices.fail(
-            nereids_analysis::Operation::Tiff,
-            "Choose a sample file before reloading.",
+        state.notices.io(
+            crate::notice::Operation::Tiff,
+            nereids_io::error::IoError::MissingSample,
         );
         return;
     };
     if next.spectrum_values().is_none() {
-        state.notices.fail(
-            nereids_analysis::Operation::Tiff,
-            "Choose a spectrum file before reloading.",
+        state.notices.io(
+            crate::notice::Operation::Axis,
+            nereids_io::error::IoError::MissingSpectrum,
         );
         return;
     }
@@ -318,7 +320,7 @@ pub(super) fn reload(state: &mut AppState) {
             .is_some_and(|m| m.converged_map.dim() != (h, w))
     {
         state.notices.io(
-            nereids_analysis::Operation::Tiff,
+            crate::notice::Operation::Tiff,
             nereids_io::error::IoError::ChangedDimensions,
         );
         return;
@@ -345,7 +347,7 @@ pub(super) fn reload(state: &mut AppState) {
     state.notices = next.notices;
 }
 
-pub(super) fn auto(s: &mut AppState, op: nereids_analysis::Operation, run: fn(&mut AppState)) {
+pub(super) fn auto(s: &mut AppState, op: crate::notice::Operation, run: fn(&mut AppState)) {
     if s.job.is_none() && s.paused != Some(op) && s.confirm.is_none() {
         crate::jobs::start(s, op, run);
     }
@@ -373,7 +375,7 @@ pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
                 .is_some_and(|s| s.dim() != cube.dim())
             {
                 state.notices.io(
-                    nereids_analysis::Operation::Uncertainty,
+                    crate::notice::Operation::Uncertainty,
                     nereids_io::error::IoError::ShapeMismatch(
                         "Supply one uncertainty per observation.".into(),
                     ),
@@ -390,8 +392,6 @@ pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
                 path.file_name().unwrap_or_default().to_string_lossy()
             ));
         }
-        Err(e) => state
-            .notices
-            .io(nereids_analysis::Operation::Uncertainty, e),
+        Err(e) => state.notices.io(crate::notice::Operation::Uncertainty, e),
     }
 }

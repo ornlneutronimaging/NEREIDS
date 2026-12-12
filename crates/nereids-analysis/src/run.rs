@@ -539,7 +539,7 @@ pub fn predict_pixel_with_exclusions(
                     statistic: None,
                     iterations: map.iterations[p],
                 },
-                PixelFailure::Io => AnalysisError::Io(message),
+                PixelFailure::Io => AnalysisError::Io(message.into()),
                 PixelFailure::Cancelled => AnalysisError::Cancelled,
             }
         })?;

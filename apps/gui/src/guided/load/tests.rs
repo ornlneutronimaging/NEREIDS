@@ -33,10 +33,10 @@ fn open_beam_grid_in_either_load_order() {
     std::fs::write(&bad, b"invalid").unwrap();
     session.hdf5_ob_path = Some(bad.clone());
     tiff::reload(&mut session);
-    assert!(session.notices.latest.operation == Some(nereids_analysis::Operation::Beam));
+    assert!(session.notices.latest.operation == Some(crate::notice::Operation::Beam));
     session.hdf5_path = Some(bad);
     tiff::reload(&mut session);
-    assert!(session.notices.latest.operation == Some(nereids_analysis::Operation::Nexus));
+    assert!(session.notices.latest.operation == Some(crate::notice::Operation::Nexus));
     assert!(Arc::ptr_eq(&sample, session.sample_data.as_ref().unwrap()));
     assert!(Arc::ptr_eq(&beam, session.open_beam_data.as_ref().unwrap()));
     assert_eq!((session.rebin_factor, session.rois.len()), (2, 1));

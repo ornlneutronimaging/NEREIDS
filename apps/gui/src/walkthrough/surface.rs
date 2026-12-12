@@ -245,7 +245,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     layout(gui);
     pick(gui, "Open data", &sample);
     if kind == InputMode::Hdf5Event {
-        combo(gui, "Input kind", "Event file");
+        replace_kind(gui, "Event file");
         number(gui, "Bins", 16.);
         number(gui, "Start", 400.);
         number(gui, "End", 560.);
@@ -258,6 +258,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         pick(gui, "Supply uncertainties", &error);
         activate(gui, Role::CheckBox, "Expert");
         press(gui, "Reload files");
+        press(gui, "Replace");
         assert!(gui.state().state.uncertainties.is_none());
         assert!(!crate::guided::load::has_required_data(&gui.state().state));
         activate(gui, Role::CheckBox, "Expert");
@@ -280,6 +281,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
             assert!(gui.state().state.open_beam_data.is_some());
             number(gui, "Start", 410.);
             press(gui, "Clear open beam");
+            press(gui, "Replace");
             pick(gui, "Choose open beam", &open);
             assert!(gui.state().state.open_beam_data.is_some());
             let snap = crate::project::snapshot_from_state(&gui.state().state);
@@ -393,7 +395,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         std::fs::write(root.join("fit-2.json"), b"another report").unwrap();
     }
     round_trip(gui, root);
-    assert_eq!(gui.state().state.pixel_changed, Ok(false));
+    check_unchanged_fit(&gui.state().state);
     if kind == InputMode::Hdf5Event {
         let saved = root.join("edited.nrd.h5");
         shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
@@ -431,6 +433,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         press(gui, "Forward model");
         press(gui, "Copy from Set up");
         press(gui, "Apply to Set up");
+        press(gui, "Replace");
         press(gui, "Back to Set up");
         assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
         assert!(gui.state().state.has_results());
@@ -481,8 +484,12 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         assert_eq!(gui.state().state.guided_step, GuidedStep::Load);
         gui.get_by_label("Reload files");
         dispatch(gui, Role::Button, "Reload files");
+        dispatch(gui, Role::Button, "Replace");
         let state = &gui.state().state;
-        assert!(state.notices.latest.detail.contains("File missing"));
+        assert_eq!(
+            state.notices.latest.summary,
+            "The file could not be found. Check the location or choose another file."
+        );
         let norm = state.normalized.clone().unwrap();
         let mut writer = TiffEncoder::new(std::fs::File::create(&sample).unwrap()).unwrap();
         for _ in 0..16 {
@@ -490,6 +497,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         }
         drop(writer);
         dispatch(gui, Role::Button, "Reload files");
+        dispatch(gui, Role::Button, "Replace");
         assert!(
             gui.state()
                 .state
@@ -500,8 +508,9 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         );
         std::fs::write(&sample, b"invalid TIFF").unwrap();
         dispatch(gui, Role::Button, "Reload files");
+        dispatch(gui, Role::Button, "Replace");
         let state = &gui.state().state;
-        assert!(state.notices.latest.operation == Some(nereids_analysis::Operation::Tiff));
+        assert!(state.notices.latest.operation == Some(crate::notice::Operation::Tiff));
         assert!(std::sync::Arc::ptr_eq(
             &norm,
             state.normalized.as_ref().unwrap()

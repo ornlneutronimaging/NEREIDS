@@ -1,9 +1,9 @@
 use super::*;
 use crate::guided::{self, analyze::Selection};
+use crate::notice::Operation::{self, *};
 use crate::notice::Severity;
 use crate::state::{AppState, EndfStatus, RoiSelection};
 use feedback::{pick_path, settle};
-use nereids_analysis::Operation::{self, *};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -391,21 +391,17 @@ fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
 }
 
 fn output(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
-    let blocked = root.join("read-only");
-    std::fs::create_dir(&blocked).unwrap();
-    let permissions = blocked.metadata().unwrap().permissions();
-    let mut locked = permissions.clone();
-    locked.set_readonly(true);
-    std::fs::set_permissions(&blocked, locked).unwrap();
+    let blocked = root.join("not-a-folder");
+    std::fs::write(&blocked, b"keep").unwrap();
     press(gui, "Export");
     pick_path(gui, "Choose export folder", &blocked);
     dispatch(gui, Role::Button, "Export results");
-    std::fs::set_permissions(&blocked, permissions).unwrap();
+    assert_eq!(std::fs::read(&blocked).unwrap(), b"keep");
     check(
         gui,
         visit,
         Export,
-        "You cannot write to this folder. Choose a writable folder.",
+        "The selected path is a file. Choose a folder.",
     );
     let out = root.join("reports");
     std::fs::create_dir(&out).unwrap();
@@ -481,6 +477,12 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
         "The application stopped unexpectedly. Reopen your last saved project.",
     );
     dispatch(gui, Role::Button, "Dismiss");
+    pick_path(gui, "Open project", &root.join("missing.nrd.h5"));
+    assert_eq!(
+        gui.state().state.notices.latest.summary,
+        "The file could not be found. Check the location or choose another file."
+    );
+    dispatch(gui, Role::Button, "Dismiss");
     let archive = root.join("truncated.nrd.h5");
     let bytes = std::fs::read(copy_fixture(root, "single-pixel.h5")).unwrap();
     std::fs::write(&archive, &bytes[..64]).unwrap();
@@ -533,7 +535,7 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     let events = copy_fixture(root, "missing-flight-path.h5");
     pick_path(gui, "Choose sample", &events);
     if gui.state().state.input_mode != crate::state::InputMode::Hdf5Event {
-        combo(gui, "Input kind", "Event file");
+        replace_kind(gui, "Event file");
     }
     std::fs::rename(&events, root.join("moved.h5")).unwrap();
     dispatch(gui, Role::Button, "Bin events");
@@ -557,6 +559,7 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     let short = root.join("short.txt");
     std::fs::write(&short, "1\n2\n3\n").unwrap();
     pick_path(gui, "Spectrum file", &short);
+    dispatch(gui, Role::Button, "Replace");
     check(
         gui,
         visit,
@@ -571,6 +574,7 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     )
     .unwrap();
     pick_path(gui, "Choose another spectrum", &centers);
+    dispatch(gui, Role::Button, "Replace");
     let s = &mut gui.state_mut().state;
     s.expert = true;
     s.rebin_factor = 2;
@@ -593,4 +597,105 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
         Uncertainty,
         "The uncertainty stack has a different shape. Supply one uncertainty per observation.",
     );
+}
+
+pub(super) fn missing_flight_path(gui: &mut Gui) {
+    use crate::guided::analyze::{Selection, run};
+    use crate::state::{FitInput, InputMode};
+    let dir = tempfile::tempdir().unwrap();
+    let file = copy_fixture(dir.path(), "missing-flight-path.h5");
+    pick(
+        gui,
+        "Open project",
+        &copy_fixture(dir.path(), "single-pixel.h5"),
+    );
+    press(gui, "Replace");
+    for mode in [InputMode::Hdf5Histogram, InputMode::Hdf5Event] {
+        let s = &mut gui.state_mut().state;
+        s.event_tof_min_us = 400.;
+        s.event_tof_max_us = 560.;
+        s.event_n_bins = 16;
+        s.event_height = 1;
+        s.event_width = 1;
+        step(gui, GuidedStep::Load);
+        pick(gui, "Choose sample", &file);
+        press(gui, "Replace");
+        if mode == InputMode::Hdf5Event {
+            replace_kind(gui, "Event file");
+        }
+        pick(gui, "Choose open beam", &file);
+        if mode == InputMode::Hdf5Event {
+            press(gui, "Bin events");
+        }
+        press(gui, "Continue to Set up");
+        shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowRight);
+        let s = &gui.state().state;
+        assert!(s.sample_data.is_some() && s.open_beam_data.is_some());
+        assert!(s.energies.is_none() && s.normalized.is_none());
+        assert!(s.notices.latest.detail.contains("flight path is required"));
+        let s = &mut gui.state_mut().state;
+        for input in [FitInput::NormalizedTransmission, FitInput::RawCounts] {
+            s.set_fit_input(input);
+            for selection in [Selection::Pixel, Selection::Region, Selection::Map] {
+                run(s, selection);
+                crate::jobs::wait(s);
+                assert!(
+                    s.notices.latest.detail.contains("flight path is required"),
+                    "{}",
+                    s.notices.latest.detail
+                );
+                assert!(
+                    !s.is_fitting && s.pixel_fit_result.is_none() && s.spatial_result.is_none()
+                );
+            }
+        }
+        s.clear_analyze_downstream();
+        gui.run_steps(2);
+        step(gui, GuidedStep::Configure);
+        assert_eq!(
+            gui.get(By::new().role(Role::SpinButton).label("Flight path"))
+                .value()
+                .as_deref(),
+            Some("Enter value")
+        );
+        number(gui, "Flight path", 12.5);
+        assert!(gui.state().state.geometry.time_zero_us.is_none());
+        number(gui, "Time origin", 0.);
+        press(gui, "Continue to Normalize");
+        press(gui, "Normalize");
+        let s = &gui.state().state;
+        assert!(s.normalized.is_some());
+        let energies = s.energies.as_ref().unwrap();
+        assert_eq!(energies.len(), 16);
+        let e = |t: f64| 0.5 * 1.67492749804e-27 * (12.5e6 / t).powi(2) / 1.602176634e-19;
+        assert!((energies[0] / e(405.) - 1.).abs() < 1e-8);
+        step(gui, GuidedStep::Analyze);
+        choose_panel(gui, "Normalized transmission");
+        press(gui, "Fit pixel");
+        assert!(
+            gui.state()
+                .state
+                .pixel_fit_result
+                .as_ref()
+                .unwrap()
+                .converged
+        );
+    }
+}
+
+pub(super) fn late_spectrum(gui: &mut Gui, root: &std::path::Path) {
+    let dialogs = &mut gui.state_mut().state.file_dialogs;
+    dialogs
+        .test_picks
+        .as_mut()
+        .unwrap()
+        .push_back(root.join("edges.txt"));
+    dialogs.pick_file(
+        crate::file_dialog::DialogIntent::SpectrumFile,
+        Default::default(),
+    );
+    gui.run_steps(3);
+    gui.get_by_label_contains("then choose the file again.");
+    gui.get_by_label("Check the file picker.");
+    assert!(gui.state().state.spectrum_path.is_none());
 }

@@ -1,6 +1,8 @@
 use crate::state::{AppState, GuidedStep};
-use nereids_analysis::{AnalysisError, Operation};
+use nereids_analysis::AnalysisError;
+mod operation;
 use nereids_io::error::IoError;
+pub(crate) use operation::Operation;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Severity {
@@ -22,6 +24,7 @@ impl Severity {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Action {
     Fit,
+    Repeat,
     Review,
     Log,
     LocalData,
@@ -184,7 +187,7 @@ impl Default for Notices {
 impl Notices {
     pub(crate) fn previous_crash(&mut self, dir: &std::path::Path) {
         if let Some(report) = crate::logging::take_crash(dir) {
-            self.fail(Operation::Crash, report);
+            self.error(Operation::Crash, Operation::Crash.failure().into(), report);
         }
     }
 
@@ -222,6 +225,18 @@ impl Notices {
         });
     }
 
+    pub(crate) fn refuse(&mut self, step: GuidedStep, message: String) {
+        self.route(Notice {
+            severity: Severity::Warning,
+            summary: message.clone(),
+            detail: message,
+            step,
+            action: Some(Action::Repeat),
+            operation: None,
+            lines: String::new(),
+        });
+    }
+
     pub(crate) fn warn(&mut self, summary: &str, detail: String, action: Action) {
         self.route(Notice {
             step: self.source,
@@ -245,7 +260,7 @@ impl Notices {
         } else {
             AnalysisError::unavailable_isotope(symbols)
         };
-        let summary = error.summary(Operation::Fetch);
+        let summary = error.summary();
         let detail = format!("{symbols}\n{}", detail.unwrap_or_else(|| error.to_string()));
         if partial {
             let action = if self.source == GuidedStep::Configure {
@@ -259,11 +274,13 @@ impl Notices {
         }
     }
 
-    pub(crate) fn fail(&mut self, op: Operation, detail: impl ToString) {
-        self.analysis(op, AnalysisError::Input(detail.to_string()));
-    }
-
     pub(crate) fn analysis(&mut self, op: Operation, error: AnalysisError) {
+        if let AnalysisError::Io(nereids_analysis::IoFailure { source, .. }) = &error {
+            return match source {
+                Some(source) => self.error(op, op.io_summary(source).into(), source.to_string()),
+                None => self.error(op, op.failure().into(), error.to_string()),
+            };
+        }
         let fields = serde_json::to_value(&error)
             .ok()
             .and_then(|v| {
@@ -279,7 +296,7 @@ impl Notices {
             .unwrap_or_default();
         self.error(
             op,
-            error.summary(op),
+            error.summary(),
             format!("{error}\n{fields}").trim_end().into(),
         );
     }
@@ -359,13 +376,43 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, op: Operation) {
 
 pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
     let step = state.guided_step;
+    if let Some(n) = state
+        .notices
+        .active
+        .iter()
+        .find(|n| n.step == step && n.action == Some(Action::Repeat))
+    {
+        let dismiss = ui
+            .horizontal_wrapped(|ui| {
+                ui.strong(n.severity.label()).on_hover_text(&n.summary);
+                ui.label(&n.summary);
+                ui.small_button("Dismiss message").clicked()
+            })
+            .inner;
+        if dismiss {
+            state
+                .notices
+                .active
+                .retain(|v| v.step != step || v.action != Some(Action::Repeat));
+            if state.notices.latest.action == Some(Action::Repeat) {
+                state.notices.latest = Notices::default().latest;
+            }
+        }
+    }
     let notice = state
         .notices
         .active
         .iter()
         .rev()
         .find(|v| v.step == step && v.severity == Severity::Error)
-        .or_else(|| state.notices.active.iter().rev().find(|v| v.step == step))
+        .or_else(|| {
+            state
+                .notices
+                .active
+                .iter()
+                .rev()
+                .find(|v| v.step == step && v.action != Some(Action::Repeat))
+        })
         .cloned();
     if let Some(n) = notice {
         let mut dismiss = false;

@@ -129,7 +129,7 @@ pub(super) fn capture() {
         combo(&mut gui, "Fit target", "Map");
         press(&mut gui, "Fit map");
         let since = Instant::now();
-        feedback::settle(&mut gui);
+        feedback::settle_for(&mut gui, Duration::from_secs(240));
         gui.run_steps(4);
         let map = gui.state().state.spatial_result.as_ref().unwrap();
         assert_eq!(map.n_total, fixture::SIDE * fixture::SIDE);

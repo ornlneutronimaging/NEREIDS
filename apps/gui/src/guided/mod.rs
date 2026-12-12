@@ -131,7 +131,7 @@ pub(crate) fn step_bar(ui: &mut egui::Ui, state: &mut AppState) {
 fn advance(state: &mut AppState) {
     if let Some(&step) = GuidedStep::STEPS.get(state.guided_step as usize + 1) {
         if let Some(reason) = blocked(state, step) {
-            state.notices.info(reason.into());
+            state.notices.refuse(state.guided_step, reason.into());
         } else {
             state.guided_step = step;
         }
@@ -193,9 +193,9 @@ fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&
     if state.job.as_ref().is_some_and(|j| {
         !matches!(
             j.op,
-            nereids_analysis::Operation::Map
-                | nereids_analysis::Operation::Pixel
-                | nereids_analysis::Operation::Region
+            crate::notice::Operation::Map
+                | crate::notice::Operation::Pixel
+                | crate::notice::Operation::Region
         ) || matches!(
             state.guided_step,
             GuidedStep::Load | GuidedStep::Landing | GuidedStep::Normalize
@@ -240,11 +240,14 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
             return;
         }
         if !can_save(state) {
+            state.notices.refuse(
+                state.guided_step,
+                "Finish Load before saving a project.".into(),
+            );
+        } else if state.is_saving {
             state
                 .notices
-                .info("Finish Load before saving a project.".into());
-        } else if state.is_saving {
-            state.notices.info("Save already in progress.".into());
+                .refuse(state.guided_step, "Save already in progress.".into());
         } else {
             crate::project::save_project_quick(state);
         }
@@ -306,7 +309,7 @@ pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
             } else {
                 crate::notice::present(ui, state);
             }
-            if state.paused == Some(nereids_analysis::Operation::Fetch)
+            if state.paused == Some(crate::notice::Operation::Fetch)
                 && ui.button("Retry nuclear data").clicked()
             {
                 state.paused = None;

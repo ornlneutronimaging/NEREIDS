@@ -24,13 +24,40 @@ pub enum AnalysisError {
         iterations: usize,
     },
     #[error("{0}")]
-    Io(String),
+    Io(#[source] IoFailure),
+    #[error("{summary} {detail}")]
+    Data { summary: String, detail: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, thiserror::Error)]
+#[serde(transparent)]
+#[error("{message}")]
+pub struct IoFailure {
+    message: String,
+    #[source]
+    #[serde(skip)]
+    pub source: Option<std::sync::Arc<nereids_io::error::IoError>>,
+}
+
+impl PartialEq for IoFailure {
+    fn eq(&self, other: &Self) -> bool {
+        self.message == other.message
+    }
+}
+
+impl From<String> for IoFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            source: None,
+        }
+    }
 }
 
 impl From<nereids_io::error::IoError> for AnalysisError {
     fn from(error: nereids_io::error::IoError) -> Self {
         use nereids_io::error::IoError;
-        let message = match error {
+        let message = match &error {
             IoError::BadPixelValue {
                 frame,
                 index,
@@ -67,7 +94,10 @@ impl From<nereids_io::error::IoError> for AnalysisError {
             }
             _ => format!("Check the input data. {error}"),
         };
-        Self::Io(message)
+        Self::Io(IoFailure {
+            message,
+            source: Some(std::sync::Arc::new(error)),
+        })
     }
 }
 
@@ -84,7 +114,7 @@ impl From<nereids_core::records::RecordError> for AnalysisError {
 impl From<AnalysisError> for PixelFailure {
     fn from(error: AnalysisError) -> Self {
         match error {
-            AnalysisError::Input(_) => Self::Input,
+            AnalysisError::Input(_) | AnalysisError::Data { .. } => Self::Input,
             AnalysisError::Geometry(_) => Self::Geometry,
             AnalysisError::Model { .. } => Self::Model,
             AnalysisError::Convergence { .. } => Self::Convergence,
@@ -126,133 +156,86 @@ impl AnalysisError {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Operation {
-    Tiff,
-    Nexus,
-    Events,
-    Beam,
-    Axis,
-    Uncertainty,
-    Rebin,
-    Normalize,
-    Pixel,
-    Region,
-    Map,
-    Calibrate,
-    Forward,
-    Detect,
-    Fetch,
-    Pulse,
-    Export,
-    Open,
-    Save,
-    Crash,
-    Inspect,
-}
-
-impl Operation {
-    pub fn failure(self) -> &'static str {
+impl AnalysisError {
+    pub fn summary(&self) -> String {
         match self {
-            Self::Tiff => {
-                "The image stack could not be read. Choose a complete set of matching TIFF frames."
-            }
-            Self::Nexus => {
-                "The histogram could not be read. Choose a NeXus file with histogram data."
-            }
-            Self::Events => {
-                "The events could not be binned. Check the time range and detector dimensions."
-            }
-            Self::Beam => {
-                "The open beam could not be paired. Choose a beam with matching dimensions and time bins."
-            }
-            Self::Axis => {
-                "The spectrum does not match the images. Supply one center per frame or the bin edges."
-            }
-            Self::Uncertainty => {
-                "The uncertainties could not be used. Supply one positive uncertainty per observation."
-            }
-            Self::Rebin => "The frames could not be combined. Check the bin edges and factor.",
-            Self::Normalize => {
-                "Normalization failed. Check the sample, open beam and exposure values."
-            }
-            Self::Pixel => {
-                "The pixel could not be fitted. Check the fit range and starting values."
-            }
-            Self::Region => {
-                "The region could not be fitted. Select a region with valid measurements."
-            }
-            Self::Map => "The map could not be fitted. Check the selected area and fit settings.",
-            Self::Calibrate => {
-                "Calibration failed. Check the reference pixel, flight path and time origin."
-            }
-            Self::Forward => {
-                "The spectrum could not be predicted. Check the isotopes and pulse settings."
-            }
-            Self::Detect => {
-                "Detectability could not be calculated. Check the trace data and energy range."
-            }
-            Self::Fetch => {
-                "Nuclear data are unavailable. Retry the download or choose another library."
-            }
-            Self::Pulse => "The pulse could not be loaded. Check the pulse file and flight path.",
-            Self::Export => "The result could not be exported. Choose an empty writable folder.",
-            Self::Open => {
-                "The project could not be opened. Check the project file and its linked data."
-            }
-            Self::Save => "The project could not be saved. Check free space and write access.",
-            Self::Crash => "The application stopped unexpectedly. Reopen your last saved project.",
-            Self::Inspect => {
-                "The fitted curve is unavailable. Check the source data and isotope selection."
-            }
+            Self::Convergence { iterations: 1, .. } =>
+                "The fit stopped after one iteration. Increase the iteration limit.".into(),
+            Self::Convergence { iterations, .. } if *iterations > 1 =>
+                format!("The fit stopped after {iterations} iterations. Increase the iteration limit or adjust the starting values."),
+            Self::Convergence { .. } =>
+                "The fit did not converge. Adjust the starting values or increase the iteration limit.".into(),
+            Self::Data {summary,..} => summary.clone(),
+            _ => self.to_string(),
         }
     }
-}
 
-impl AnalysisError {
-    pub fn summary(&self, action: Operation) -> String {
-        let message = match self {
-            Self::Cancelled => "Analysis cancelled. Run again to finish.",
-            Self::Io(_) if action == Operation::Open => {
-                "The project archive could not be read. Choose an intact project file."
-            }
-            Self::Convergence { iterations: 1, .. } => {
-                "The fit stopped after one iteration. Increase the iteration limit."
-            }
-            Self::Convergence { iterations, .. } if *iterations > 1 => {
-                return format!(
-                    "The fit stopped after {iterations} iterations. Increase the iteration limit or adjust the starting values."
-                );
-            }
-            Self::Convergence { .. } => {
-                "The fit did not converge. Adjust the starting values or increase the iteration limit."
-            }
-            Self::Geometry(s) | Self::Input(s) | Self::Model { message: s, .. }
-                if actionable(s) =>
-            {
-                s
-            }
-            Self::Geometry(_) => {
-                "The geometry is invalid. Check the flight path and time origin in Set up."
-            }
-            Self::Model { .. } => {
-                "The model could not predict the measurements. Check the fit range and pulse settings."
-            }
-            _ => action.failure(),
+    pub fn missing_sample() -> Self {
+        Self::Input("Sample data are missing. Load the sample frames.".into())
+    }
+    pub fn unmatched_beam(sample: &[usize], beam: &[usize]) -> Self {
+        let dimensions = |shape: &[usize]| {
+            shape
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(" × ")
         };
-        message.to_owned()
+        Self::Data {
+            summary: "Sample and open beam dimensions differ. Supply matching stacks.".into(),
+            detail: format!(
+                "Sample dimensions {} differ from open-beam dimensions {}.",
+                dimensions(sample),
+                dimensions(beam)
+            ),
+        }
+    }
+    pub fn invalid_bin_count(bins: usize, frames: usize) -> Self {
+        Self::Input(format!(
+            "The energy grid has {bins} points for {frames} frames. Check the spectrum units and bin edges."
+        ))
+    }
+    pub fn missing_pulse() -> Self {
+        Self::Input("The pulse data are missing. Load a tabulated pulse file.".into())
+    }
+    pub fn missing_report() -> Self {
+        Self::Input("This project has no fit report. Run the fit again.".into())
+    }
+    pub fn missing_uncertainties() -> Self {
+        Self::Input("Supply the original uncertainties or fit the map again.".into())
+    }
+    pub fn rebin_counts() -> Self {
+        Self::Input("Sample and open-beam counts are required. Load both stacks.".into())
+    }
+    pub fn rebin_shape() -> Self {
+        Self::Input("Check that sample, open beam and bin edges have matching dimensions.".into())
+    }
+    pub fn missing_matrix() -> Self {
+        Self::Input(
+            "The matrix has no usable isotope data. Load nuclear data for a matrix isotope.".into(),
+        )
+    }
+    pub fn missing_trace() -> Self {
+        Self::Input("No trace isotope has data. Load nuclear data for a trace isotope.".into())
+    }
+    pub fn trace_failure(detail: String) -> Self {
+        Self::Data { summary:"Some trace concentrations could not be evaluated. Check the isotope data and energy range.".into(), detail }
+    }
+    pub fn incomplete_group(library: &str) -> Self {
+        Self::Input(format!(
+            "{library} lacks some naturally occurring isotopes. Choose another library or individual isotopes."
+        ))
+    }
+    pub fn unselected_isotope(label: &str) -> Self {
+        Self::Input(format!(
+            "The file contains data for {label}. Add that isotope or choose a matching file."
+        ))
     }
 
     pub fn unavailable_isotope(symbol: &str) -> Self {
         Self::Input(format!(
             "The selected library has no data for {symbol}. Choose another library or remove the isotope."
         ))
-    }
-
-    pub fn worker_stopped() -> Self {
-        Self::Input(
-            "The worker stopped unexpectedly. Retry the operation or reopen the project.".into(),
-        )
     }
 
     pub fn project_warning() -> Self {
@@ -279,74 +262,6 @@ impl AnalysisError {
         Self::Input(
             "The Gaussian pulse widths are incomplete. Enter both timing and path widths.".into(),
         )
-    }
-}
-
-fn actionable(s: &str) -> bool {
-    s.len() <= 190
-        && s.split(". ").count() <= 2
-        && s.ends_with('.')
-        && !s.contains(['{', '}', '/', '\\', '\n', '#', ':'])
-        && ![
-            "Some(",
-            "Err(",
-            "Error(",
-            "Method ",
-            "MAT number",
-            "Stationary Poisson",
-        ]
-        .iter()
-        .any(|v| s.contains(v))
-        && s.split(". ").any(|sentence| {
-            [
-                "Retry ",
-                "Review ",
-                "Run ",
-                "Check ",
-                "Free ",
-                "Enter ",
-                "Use ",
-                "Increase ",
-                "Reduce ",
-                "Fix ",
-                "Widen ",
-                "Supply ",
-                "Select ",
-                "Choose ",
-                "Include ",
-                "Adjust ",
-                "Load ",
-                "Narrow ",
-            ]
-            .iter()
-            .any(|verb| sentence.starts_with(verb))
-        })
-}
-
-impl Operation {
-    pub fn io_summary(self, error: &nereids_io::error::IoError) -> &'static str {
-        use nereids_io::error::IoError::*;
-        match (self, error) {
-            (Self::Beam, ShapeMismatch(_)) => {
-                "The open beam and sample have different dimensions. Choose an open beam with the same shape."
-            }
-            (Self::Axis, ShapeMismatch(_)) => {
-                "The spectrum length does not match the frame count. Supply one center per frame or all bin edges."
-            }
-            (Self::Uncertainty, ShapeMismatch(_)) => {
-                "The uncertainty stack has a different shape. Supply one uncertainty per observation."
-            }
-            (Self::Pulse, InvalidParameter(_)) => {
-                "The pulse file has invalid data. Choose a valid tabulated pulse file."
-            }
-            (Self::Events, FileNotFound(_, e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                "The event file is missing. Choose the event file again before binning."
-            }
-            (Self::Nexus, Hdf5Error(_)) => {
-                "The NeXus archive could not be read. Choose an intact NeXus file."
-            }
-            _ => error.summary(),
-        }
     }
 }
 

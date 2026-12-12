@@ -40,7 +40,7 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui.add_enabled_ui(valid_range, |ui| {
                 if ui.button("Bin events").clicked() {
                     crate::edits::replace(state, "bin the events".into(), |s| {
-                        crate::jobs::start(s, nereids_analysis::Operation::Events, histogram_events)
+                        crate::jobs::start(s, crate::notice::Operation::Events, histogram_events)
                     });
                 }
                 if !valid_range {
@@ -116,6 +116,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
+            state.detected_total = None;
 
             state.log_provenance(
                 ProvenanceEventKind::DataLoaded,
@@ -129,7 +130,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             state.applied_event_params = Some(params);
         }
         Err(e) => {
-            state.notices.io(nereids_analysis::Operation::Events, e);
+            state.notices.io(crate::notice::Operation::Events, e);
         }
     }
 }

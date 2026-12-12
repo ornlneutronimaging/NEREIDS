@@ -20,23 +20,24 @@ struct Panel {
     calibration: Option<Calibration>,
 }
 
-fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, String> {
+fn dataset(
+    state: &AppState,
+    norm: Option<&NormalizedData>,
+) -> Result<Dataset, nereids_analysis::AnalysisError> {
     let measurement = if state.input_mode != crate::state::InputMode::TransmissionTiff
         && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
     {
         Measurement::Counts {
             sample: sample.clone(),
             open_beam: open_beam.clone(),
-            exposure: state.exposure().map_err(|e| e.to_string())?,
+            exposure: state.exposure()?,
         }
     } else {
-        let norm =
-            norm.ok_or_else(|| nereids_analysis::AnalysisError::missing_spectrum().to_string())?;
+        let norm = norm.ok_or_else(nereids_analysis::AnalysisError::missing_spectrum)?;
         let uncertainty = nereids_analysis::transmission_uncertainty(
             (!state.uncertainty_is_estimated).then(|| norm.uncertainty.clone()),
             state.unweighted,
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         Measurement::Transmission {
             values: state
                 .sample_data
@@ -95,13 +96,10 @@ pub(crate) fn inspect(
             && map.provenance.exposure.is_none()
             && crate::edits::map_uncertainty_changed(state)
         {
-            return Err(AnalysisError::Input(
-                "Supply the original uncertainties or fit the map again.".into(),
-            ));
+            return Err(AnalysisError::missing_uncertainties());
         }
-        let data = dataset(state, state.normalized.as_deref()).map_err(AnalysisError::Input)?;
-        let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings)
-            .map_err(AnalysisError::Input)?;
+        let data = dataset(state, state.normalized.as_deref())?;
+        let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings)?;
         Arc::new((data, isotopes))
     };
     let report = nereids_analysis::predict_pixel(&inputs.0, &inputs.1, map, y, x)?;
@@ -109,7 +107,9 @@ pub(crate) fn inspect(
     Ok(())
 }
 
-fn measured_axis(state: &AppState) -> Result<nereids_analysis::Axis, String> {
+fn measured_axis(
+    state: &AppState,
+) -> Result<nereids_analysis::Axis, nereids_analysis::AnalysisError> {
     Ok(if state.spectrum_values().is_some() {
         state.axis.clone()
     } else {
@@ -117,7 +117,7 @@ fn measured_axis(state: &AppState) -> Result<nereids_analysis::Axis, String> {
             values: state
                 .energies
                 .clone()
-                .ok_or_else(|| nereids_analysis::AnalysisError::missing_axis().to_string())?,
+                .ok_or_else(nereids_analysis::AnalysisError::missing_axis)?,
             unit: SpectrumUnit::EnergyEv,
             kind: SpectrumValueKind::BinCenters,
         }
@@ -125,9 +125,9 @@ fn measured_axis(state: &AppState) -> Result<nereids_analysis::Axis, String> {
 }
 
 impl Panel {
-    fn new(state: &AppState) -> Result<Self, String> {
+    fn new(state: &AppState) -> Result<Self, nereids_analysis::AnalysisError> {
         if let Some(reason) = state.fit_path_requirement() {
-            return Err(reason.into());
+            return Err(nereids_analysis::AnalysisError::Geometry(reason.into()));
         }
         let path = if display_as_counts(state) {
             FitPath::Counts
@@ -151,14 +151,12 @@ pub(crate) fn calibrate_pixel(
 ) -> Result<(Calibration, nereids_analysis::CalibrationReport), nereids_analysis::AnalysisError> {
     use nereids_analysis::AnalysisError;
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
-        return Err(AnalysisError::Geometry(format!(
-            "{reason} Check time origin and flight path in Set up."
-        )));
+        return Err(AnalysisError::Geometry(reason.into()));
     }
     let (y, x) = state
         .selected_pixel
         .ok_or_else(AnalysisError::missing_reference_pixel)?;
-    let p = Panel::new(state).map_err(AnalysisError::Input)?;
+    let p = Panel::new(state)?;
     let r = nereids_analysis::calibrate(
         &p.dataset,
         &Target::Pixel(y, x),
@@ -209,7 +207,7 @@ pub(crate) fn display_spectrum(
                 .map_err(|e| e.to_string())?;
         }
         return nereids_analysis::normalized_spectrum(
-            &measured_axis(state)?,
+            &measured_axis(state).map_err(|e| e.to_string())?,
             state.dead_pixels.as_ref(),
             &selection,
             &norm.transmission,
@@ -217,12 +215,12 @@ pub(crate) fn display_spectrum(
         )
         .map_err(|e| e.to_string());
     }
-    let data = dataset(state, Some(norm))?;
+    let data = dataset(state, Some(norm)).map_err(|e| e.to_string())?;
     nereids_analysis::spectrum(&data, &selection).map_err(|e| e.to_string())
 }
 
 pub(crate) fn run(state: &mut AppState, selection: Selection) {
-    use nereids_analysis::Operation;
+    use crate::notice::Operation;
     let op = match selection {
         Selection::Map => Operation::Map,
         Selection::Region => Operation::Region,
@@ -240,7 +238,7 @@ pub(crate) fn execute(
     state: &mut AppState,
     selection: Selection,
 ) -> Result<(), nereids_analysis::AnalysisError> {
-    let panel = Panel::new(state).map_err(nereids_analysis::AnalysisError::Input)?;
+    let panel = Panel::new(state)?;
     let target = match selection {
         Selection::Map => {
             let (_, h, w) = panel.dataset.shape();
@@ -268,7 +266,7 @@ pub(crate) fn execute(
             if let Some(summary) = message {
                 state
                     .notices
-                    .error(nereids_analysis::Operation::Map, summary, detail);
+                    .error(crate::notice::Operation::Map, summary, detail);
             } else {
                 state.notices.info(detail);
             }

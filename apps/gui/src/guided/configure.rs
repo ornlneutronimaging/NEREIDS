@@ -219,7 +219,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .any(|m| m.endf_status == EndfStatus::Pending)
             });
         if has_pending
-            && state.paused == Some(nereids_analysis::Operation::Fetch)
+            && state.paused == Some(crate::notice::Operation::Fetch)
             && ui.button("Retry nuclear data").clicked()
         {
             state.paused = None;
@@ -382,7 +382,7 @@ fn fetch_endf_data(state: &mut AppState) {
     if state.job.is_some() {
         return;
     }
-    if state.paused == Some(nereids_analysis::Operation::Fetch) {
+    if state.paused == Some(crate::notice::Operation::Fetch) {
         return;
     }
     use nereids_core::types::Isotope;
@@ -582,9 +582,9 @@ pub(crate) fn install_local_endf(
     let (data, endf_text) = match EndfRetriever::read_local(path) {
         Ok(v) => v,
         Err(e) => {
-            state.notices.fail(
-                nereids_analysis::Operation::Fetch,
-                format!("Could not read local ENDF: {e}"),
+            state.notices.io(
+                crate::notice::Operation::Fetch,
+                nereids_io::error::IoError::LocalEvaluation(e.to_string()),
             );
             return;
         }
@@ -594,9 +594,10 @@ pub(crate) fn install_local_endf(
     let label = format!("{}-{a}", isotope.element_symbol().unwrap_or("?"));
 
     if !isotope_in_selection(state, z, a) {
-        state.notices.fail(nereids_analysis::Operation::Fetch,format!(
-            "ENDF file is for {label}, but no matching isotope in your selection. Add it first.",
-        ));
+        state.notices.analysis(
+            crate::notice::Operation::Fetch,
+            nereids_analysis::AnalysisError::unselected_isotope(&label),
+        );
         return;
     }
 
@@ -605,9 +606,9 @@ pub(crate) fn install_local_endf(
     }
     let retriever = EndfRetriever::new();
     if let Err(e) = retriever.install_endf_text(&isotope, library, &endf_text) {
-        state.notices.fail(
-            nereids_analysis::Operation::Fetch,
-            format!("Could not install local ENDF for {label}: {e}"),
+        state.notices.io(
+            crate::notice::Operation::Fetch,
+            nereids_io::error::IoError::InstallEvaluation(format!("{label}: {e}")),
         );
         return;
     }

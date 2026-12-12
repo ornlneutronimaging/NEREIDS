@@ -597,8 +597,8 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
     let Some((intent, path)) = state.file_dialogs.take_any() else {
         return;
     };
+    use crate::notice::Operation as Op;
     use DialogIntent::*;
-    use nereids_analysis::Operation as Op;
     let op = match intent {
         OpenProject => return crate::project::load_project_from_path(state, &path),
         SaveProjectAs { mode } => return crate::project::on_save_project_picked(state, path, mode),
@@ -611,8 +611,7 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
             return;
         }
         SaveTilePng { .. } if state.job.is_some() => {
-            state.notices.info("PNG was not saved. Wait for the job to finish or cancel it, then choose Save PNG again.".into());
-            state.notices.details = Some(state.notices.latest.clone());
+            state.notices.refuse(state.guided_step, "PNG was not saved. Wait for the job to finish or cancel it, then choose Save PNG again.".into());
             return;
         }
         SaveTilePng { .. } => Op::Export,
@@ -631,6 +630,10 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
         SpectrumFile => Op::Axis,
         TiffOpenBeam | Hdf5OpenBeam { .. } => Op::Beam,
     };
+    if state.job.is_some() {
+        state.notices.refuse(state.guided_step, format!("{} did not start. Wait for the job to finish or cancel it, then choose the file again.",crate::notice::operation_name(op)));
+        return;
+    }
     let fitted = state.normalized.is_some() || state.has_results();
     let replace = match intent {
         OpenData => true,
@@ -704,9 +707,11 @@ pub(crate) fn on_resolution_file_picked(
     use crate::state::ResolutionMode;
 
     let Ok(flight_path_m) = state.require_flight_path() else {
-        state.notices.fail(
-            nereids_analysis::Operation::Pulse,
-            crate::state::BROADENING_PATH_REQUIRED,
+        state.notices.analysis(
+            crate::notice::Operation::Pulse,
+            nereids_analysis::AnalysisError::Geometry(
+                crate::state::BROADENING_PATH_REQUIRED.into(),
+            ),
         );
         return;
     };
@@ -730,7 +735,7 @@ pub(crate) fn on_resolution_file_picked(
         } = mode
         {
             state.notices.io(
-                nereids_analysis::Operation::Pulse,
+                crate::notice::Operation::Pulse,
                 nereids_io::error::IoError::InvalidParameter(message.clone()),
             );
             return;

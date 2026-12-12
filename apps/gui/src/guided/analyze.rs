@@ -180,11 +180,12 @@ pub(crate) fn run_selected(state: &mut AppState) {
         return;
     }
     if let Some(message) = super::blocked(state, crate::state::GuidedStep::Analyze) {
-        state.notices.info(message.into());
+        state.notices.refuse(state.guided_step, message.into());
     } else if state.target == Selection::Region && state.rois.is_empty() {
-        state
-            .notices
-            .info("Shift-drag on the image to draw a region.".into());
+        state.notices.refuse(
+            state.guided_step,
+            "Shift-drag on the image to draw a region.".into(),
+        );
     } else {
         run(state, state.target);
     }
@@ -408,7 +409,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         .on_disabled_hover_text("Wait for the current job or cancel it.")
         .clicked()
     {
-        crate::jobs::start(state, nereids_analysis::Operation::Calibrate, |state| {
+        crate::jobs::start(state, crate::notice::Operation::Calibrate, |state| {
             if state.input_mode == InputMode::TransmissionTiff {
                 super::normalize::prepare_transmission(state);
             }
@@ -431,7 +432,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
                 }
                 Err(e) => state
                     .notices
-                    .analysis(nereids_analysis::Operation::Calibrate, e),
+                    .analysis(crate::notice::Operation::Calibrate, e),
             }
         });
     }
@@ -612,7 +613,7 @@ mod fit_input_tests {
             let mut state = AppState::default();
             state.set_fit_input(FitInput::RawCounts);
             state.set_counts_charge_ratio_override(Some(1.0));
-            crate::jobs::start(&mut state, nereids_analysis::Operation::Map, |_| {});
+            crate::jobs::start(&mut state, crate::notice::Operation::Map, |_| {});
             edit(&mut state);
             assert!(state.pending_changed && state.is_fitting);
             assert!(!state.progress.stopped());

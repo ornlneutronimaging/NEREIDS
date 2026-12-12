@@ -89,9 +89,9 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         .kind_override
         .is_some_and(|k| matches!(k, InputMode::TiffPair | InputMode::TransmissionTiff) != tiff)
     {
-        state.notices.fail(
-            nereids_analysis::Operation::Tiff,
-            "Choose a file matching the selected input kind or change Input kind.",
+        state.notices.io(
+            crate::notice::Operation::Tiff,
+            nereids_io::error::IoError::WrongInputKind,
         );
         return;
     }
@@ -222,7 +222,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             && ui.button("Reload files").clicked()
         {
             crate::edits::replace(state, "reload the selected files".into(), |s| {
-                crate::jobs::start(s, nereids_analysis::Operation::Tiff, tiff::reload)
+                crate::jobs::start(s, crate::notice::Operation::Tiff, tiff::reload)
             });
         }
         if tiff {
@@ -236,7 +236,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                     || kind == InputMode::TiffPair && state.open_beam_data.is_none())
                 && !state.load_error
             {
-                auto(state, nereids_analysis::Operation::Tiff, load_all_data);
+                auto(state, crate::notice::Operation::Tiff, load_all_data);
             }
             if kind == InputMode::TransmissionTiff {
                 ui.horizontal(|ui| {
@@ -292,11 +292,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                 && state.sample_data.is_none()
                 && !state.load_error
             {
-                auto(
-                    state,
-                    nereids_analysis::Operation::Nexus,
-                    load_hdf5_histogram,
-                );
+                auto(state, crate::notice::Operation::Nexus, load_hdf5_histogram);
             }
 
             if state.expert {
@@ -417,7 +413,7 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
         && ui.button("Reload files").clicked()
     {
         crate::edits::replace(state, "reload the selected files".into(), |s| {
-            crate::jobs::start(s, nereids_analysis::Operation::Tiff, tiff::reload)
+            crate::jobs::start(s, crate::notice::Operation::Tiff, tiff::reload)
         });
     }
 }
@@ -614,6 +610,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
+            state.detected_total = None;
 
             let shape = data.counts.shape();
             state.log_provenance(
@@ -627,7 +624,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
             pair_open_beam(state, None);
         }
         Err(e) => {
-            state.notices.io(nereids_analysis::Operation::Nexus, e);
+            state.notices.io(crate::notice::Operation::Nexus, e);
             state.load_error = true;
         }
     }
@@ -676,7 +673,7 @@ pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathB
         Err(e) => {
             state.nexus_metadata = None;
             state.nexus_probe_error = Some(format!("Probe failed: {e}"));
-            state.notices.io(nereids_analysis::Operation::Nexus, e);
+            state.notices.io(crate::notice::Operation::Nexus, e);
         }
     }
 
@@ -715,7 +712,7 @@ pub(crate) fn on_hdf5_ob_picked(
             validate_open_beam(state);
         }
         Err(e) => {
-            state.notices.io(nereids_analysis::Operation::Beam, e);
+            state.notices.io(crate::notice::Operation::Beam, e);
             state.open_beam_data = None;
             state.open_beam_tof_axis = None;
             state.hdf5_ob_path = None;
@@ -765,7 +762,7 @@ fn validate_open_beam(state: &mut AppState) {
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
         state.invalidate_fit_results();
-        state.notices.io(nereids_analysis::Operation::Beam, error);
+        state.notices.io(crate::notice::Operation::Beam, error);
     }
 }
 

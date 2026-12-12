@@ -116,12 +116,15 @@ def _float_chunks(a):
 
 
 class Dataset(_Record):
-    """A detector measurement with 1-D count background templates interpreted per pixel."""
+    """A detector measurement with 1-D count background templates interpreted per pixel.
+
+    Use endf_library for hand-built evaluations. Named library loads carry their own source.
+    """
 
     def __init__(self, values, *, times_us=None, bin_edges_us=None, energies_ev=None,
                  energy_edges_ev=None, t0_us=None, flight_path_m=None, sigma=None,
                  unweighted=False, open_beam=None, pixel_mask=None, detected_pixels=None, proton_charges=None,
-                 exposure_ratio=None, incident_flux=None, detect_pixels=_policy["detect_pixels"]):
+                 exposure_ratio=None, incident_flux=None, detect_pixels=_policy["detect_pixels"], endf_library=None):
         if open_beam is not None and (sigma is not None or unweighted):
             raise _input("Supply either paired counts or transmission with its uncertainty.")
         if sigma is not None and unweighted:
@@ -149,8 +152,9 @@ class Dataset(_Record):
             None if pixel_mask is None else np.asarray(pixel_mask, dtype=bool),
             None if detected_pixels is None else np.asarray(detected_pixels, dtype=bool),
             proton_charges, exposure_ratio, flux, times_us, energies_ev, detect_pixels and open_beam is not None and np.ndim(values) == 3,
-            _float_chunks)
+            _float_chunks, endf_library)
         super().__init__(axis=axis, geometry=geometry, values=cube, open_beam=open_cube,
+                         endf_library=self._data.endf_library,
                          sigma=errors, unweighted=unweighted, pixel_mask=self._data.mask(),
                          detected_count=self._data.detected_count, exposure_source=self._data.exposure_source,
                          proton_charges=proton_charges, exposure_ratio=exposure_ratio, incident_flux=flux)
