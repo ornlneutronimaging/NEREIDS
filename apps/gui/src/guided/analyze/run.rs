@@ -55,10 +55,8 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
         geometry: state.geometry,
         incident_flux: None,
         measurement,
-        detected_count: state
-            .detected_dead_pixels
-            .as_ref()
-            .map_or(0, |m| m.iter().filter(|&&v| v).count()),
+        endf_library: Some(crate::widgets::design::library_name(state.endf_library).into()),
+        detected_count: state.detected_count(),
         pixel_mask: state.dead_pixels.clone(),
     })
 }
@@ -262,7 +260,7 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     });
     state.status_message = summary;
     state.map_cursor = None;
-    state.pixel_changed = false;
+    state.pixel_changed = Ok(false);
     state.pixel_fit_result = Some(result);
     state.guided_step = crate::state::GuidedStep::Results;
     state.results_tab = 0;

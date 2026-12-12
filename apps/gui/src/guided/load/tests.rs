@@ -17,6 +17,10 @@ fn open_beam_grid_in_either_load_order() {
     };
     tiff::reload(&mut session);
     let sample = session.sample_data.clone().unwrap();
+    session.sample_data = Some(Arc::new(ndarray::Array3::zeros((sample.dim().0 + 1, 1, 1))));
+    tiff::reload(&mut session);
+    assert_eq!(session.sample_data.as_ref().unwrap().dim(), sample.dim());
+    let sample = session.sample_data.clone().unwrap();
     let beam = session.open_beam_data.clone().unwrap();
     session.rebin_factor = 2;
     session.rois.push(crate::state::RoiSelection {

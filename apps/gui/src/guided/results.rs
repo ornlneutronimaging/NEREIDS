@@ -12,6 +12,14 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.selected_pixel = Some((h / 2, w / 2));
     }
     let exporting = state.results_tab == 3;
+    if state
+        .export_suggestion
+        .as_ref()
+        .is_some_and(|s| s.format != state.export_kind())
+    {
+        state.export_suggestion = None;
+        state.export_status = None;
+    }
     let disabled = if exporting && state.export_directory.is_none() {
         Some("Choose an export folder.")
     } else {
@@ -19,8 +27,12 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     };
     let action = if !exporting {
         "Export".to_owned()
-    } else if let Some(name) = &state.export_suggestion {
-        format!("Export as {name}")
+    } else if let Some(offer) = &state.export_suggestion {
+        if offer.format.is_some() {
+            format!("Export to {}/", offer.name)
+        } else {
+            format!("Export as {}", offer.name)
+        }
     } else {
         "Export results".to_owned()
     };
@@ -200,6 +212,10 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
         nereids_analysis::FitPath::Counts => "Raw counts fit",
         nereids_analysis::FitPath::Transmission => "Transmission fit",
     });
+    if let Some(library) = &p.endf_library {
+        ui.label(format!("Nuclear data library   {library}"));
+    }
+    ui.label(format!("Detected pixels excluded   {}", p.detected_count));
     if let Some(path) = p.geometry.flight_path_m {
         ui.label(format!("Flight path   {path} m"));
     }

@@ -764,7 +764,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     let existing = dir.path().join("W_density.tiff");
     std::fs::write(&existing, b"keep").unwrap();
     crate::guided::result_widgets::run_export(state);
-    assert!(state.export_status.as_ref().unwrap().starts_with("Error:"));
+    assert!(state.export_suggestion.is_some());
     assert_eq!(std::fs::read(existing).unwrap(), b"keep");
     state.export_format = crate::state::ExportFormat::Markdown;
     crate::guided::result_widgets::run_export(state);

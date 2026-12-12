@@ -18,6 +18,7 @@ fn transmission() -> Dataset {
             values: Arc::new(arr3(&[[[1., 3.]], [[2., 4.]]])),
             uncertainty: Uncertainty::Supplied(Arc::new(arr3(&[[[3., 4.]], [[4., 3.]]]))),
         },
+        endf_library: None,
         detected_count: 0,
         pixel_mask: None,
     }
@@ -367,6 +368,7 @@ fn embedded_project_matches_library_calls() {
             open_beam: open,
             exposure: Exposure::Override(1.),
         },
+        endf_library: None,
         detected_count: 0,
         pixel_mask: None,
     };

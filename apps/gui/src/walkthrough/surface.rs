@@ -199,15 +199,38 @@ fn flow(gui: &mut Gui, kind: InputMode) {
                 }
             }
         }
-        for _ in 0..16 {
-            writer.write_image::<Gray32Float>(8, 8, &pixels).unwrap();
+        for bin in 0..16 {
+            let frame = if bin == 7 && name == "transmission.tif" {
+                [0.45; 64]
+            } else {
+                pixels
+            };
+            writer.write_image::<Gray32Float>(8, 8, &frame).unwrap();
         }
         file
     };
     let sample = match kind {
         InputMode::TiffPair => stack("sample.tif", 50.),
-        InputMode::TransmissionTiff => stack("transmission.tif", 0.5),
-        _ => path.clone(),
+        InputMode::TransmissionTiff => stack("transmission.tif", 0.95),
+        _ => {
+            let sample = root.join("sample.h5");
+            std::fs::copy(&path, &sample).unwrap();
+            let file = hdf5::File::open_rw(&sample).unwrap();
+            let mut counts = [52.; 16];
+            counts[7] = 20.;
+            file.dataset("entry/histogram/counts")
+                .unwrap()
+                .write_raw(&counts)
+                .unwrap();
+            let events = file.dataset("entry/neutrons/event_time_offset").unwrap();
+            let times: Vec<_> = counts
+                .iter()
+                .enumerate()
+                .flat_map(|(bin, n)| std::iter::repeat_n(405. + bin as f64 * 10., *n as usize))
+                .collect();
+            events.write_raw(&times).unwrap();
+            sample
+        }
     };
     let axis = root.join("edges.txt");
     std::fs::write(
@@ -230,7 +253,14 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         pick(gui, "Spectrum file", &axis);
     }
     if is_transmission {
-        pick(gui, "Supply uncertainties", &stack("uncertainty.tif", 0.01));
+        let error = stack("uncertainty.tif", 0.01);
+        pick(gui, "Supply uncertainties", &error);
+        activate(gui, Role::CheckBox, "Expert");
+        press(gui, "Reload files");
+        assert!(gui.state().state.uncertainties.is_none());
+        assert!(!crate::guided::load::has_required_data(&gui.state().state));
+        activate(gui, Role::CheckBox, "Expert");
+        pick(gui, "Supply uncertainties", &error);
     } else {
         let open = if kind == InputMode::TiffPair {
             stack("beam.tif", 100.)
@@ -260,7 +290,15 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     press(gui, "Continue to Set up");
     layout(gui);
     add_iron(gui);
-    number(gui, "Flight path", 12.5);
+    number(
+        gui,
+        "Flight path",
+        if kind == InputMode::TiffPair {
+            12.5
+        } else {
+            45.5
+        },
+    );
     number(gui, "Time origin", 0.);
     layout(gui);
     {
@@ -272,6 +310,12 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         pick(gui, "Open project", &saved);
         assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
         assert!(!gui.state().state.has_results());
+    }
+    let pulse = root.join("pulse.txt");
+    if is_transmission {
+        std::fs::write(&pulse, "delay\n----\n1 0\n-1 0\n1 1\n3 0").unwrap();
+        combo(gui, "Family", "From file");
+        pick(gui, "Load resolution file…", &pulse);
     }
     let set_temperature = kind == InputMode::Hdf5Histogram;
     if set_temperature {
@@ -345,9 +389,10 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     }
     if is_transmission {
         std::fs::write(root.join("fit.json"), b"existing report").unwrap();
+        std::fs::write(root.join("fit-2.json"), b"another report").unwrap();
     }
     round_trip(gui, root);
-    assert!(!gui.state().state.pixel_changed);
+    assert_eq!(gui.state().state.pixel_changed, Ok(false));
     if kind == InputMode::Hdf5Event {
         let saved = root.join("edited.nrd.h5");
         shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
@@ -376,7 +421,16 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         gui.run_steps(3);
         let state = &gui.state().state;
         assert_eq!(state.spatial_result.as_ref().unwrap().rois, [roi]);
-        assert!(state.map_changed);
+        assert_eq!(state.map_changed, Ok(true));
+        let state = &mut gui.state_mut().state;
+        state.endf_library = nereids_io::endf::EndfLibrary::Jeff3_3;
+        let saved = root.join("library.nrd.h5");
+        save(gui, &saved);
+        pick(gui, "Open project", &saved);
+        let state = &gui.state().state;
+        assert_eq!(state.map_changed, Ok(true));
+        assert!(state.rois.is_empty());
+        assert_eq!(state.spatial_result.as_ref().unwrap().rois, [roi]);
         press(gui, "Forward model");
         press(gui, "Copy from Set up");
         press(gui, "Apply to Set up");
@@ -396,6 +450,9 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         assert!(nereids_analysis::load_project(&closing).is_ok());
     }
     if kind == InputMode::TransmissionTiff {
+        std::fs::remove_file(&pulse).unwrap();
+        pick(gui, "Open project", &root.join("fit.nrd.h5"));
+        gui.get_by_label_contains("Could not check this result against the current settings");
         let linked = root.join("linked.nrd.h5");
         crate::project::on_save_project_picked(
             &mut gui.state_mut().state,
@@ -479,17 +536,32 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
     pick(gui, "Choose export folder", root);
     let original = root.join("fit.json");
     let earlier = std::fs::read(&original).ok();
+    let count = || std::fs::read_dir(root).unwrap().count();
+    let before_export = count();
     press(gui, "Export results");
     let file = if let Some(earlier) = earlier {
         gui.get_by_label("Nothing was exported because fit.json already exists.");
         layout(gui);
         assert_eq!(std::fs::read(&original).unwrap(), earlier);
-        press(gui, "Export as fit-2.json");
+        assert_eq!(count(), before_export);
+        let alternate = if root.join("fit-2.json").exists() {
+            "fit-3.json"
+        } else {
+            "fit-2.json"
+        };
+        press(gui, &format!("Export as {alternate}"));
+        if alternate == "fit-3.json" {
+            assert_eq!(
+                std::fs::read(root.join("fit-2.json")).unwrap(),
+                b"another report"
+            );
+        }
         assert_eq!(std::fs::read(&original).unwrap(), earlier);
-        root.join("fit-2.json")
+        root.join(alternate)
     } else {
         original
     };
+    assert_eq!(count(), before_export + 1);
     let exported: serde_json::Value =
         serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     let fit = gui
@@ -508,6 +580,10 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
             nereids_analysis::FitPath::Transmission => "Transmission",
         }
     );
+    assert_eq!(
+        exported["provenance"]["endf_library"],
+        crate::widgets::design::library_name(gui.state().state.endf_library)
+    );
     let estimates = exported["estimates"].as_array().unwrap();
     assert!(!fit.provenance.settings.spectrum.groups.is_empty());
     for group in &fit.provenance.settings.spectrum.groups {
@@ -519,8 +595,10 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
             .find(|e| e["name"] == density.name)
             .unwrap();
         assert_eq!(row["value"].as_f64(), Some(density.value));
-        assert!(row.get("standard_error").is_some());
-        assert_eq!(row["standard_error"].as_f64(), density.standard_error);
+        assert_eq!(
+            row["standard_error"].as_f64().unwrap(),
+            density.standard_error.unwrap()
+        );
     }
     let saved = root.join("fit.nrd.h5");
     save(gui, &saved);
@@ -605,6 +683,33 @@ fn extras(gui: &mut Gui) {
     press(gui, "Single fit");
     assert!(!gui.state().state.inspecting_map());
     assert!(gui.state().state.pixel_fit_result.is_some());
+    if gui.state().state.input_mode == InputMode::TiffPair {
+        experiment::check_reopened_marks(gui);
+    }
+    if gui.state().state.input_mode == InputMode::Hdf5Histogram {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("fit.json"), b"original").unwrap();
+        press(gui, "Export");
+        pick(gui, "Choose export folder", root);
+        press(gui, "Export results");
+        gui.get_by_label("Export as fit-2.json");
+        press(gui, "Inspect map");
+        press(gui, "Export");
+        gui.get_by_label("Export results");
+        let density = "Fe-56_density.tiff";
+        std::fs::write(root.join(density), b"original").unwrap();
+        std::fs::create_dir(root.join("maps-2")).unwrap();
+        press(gui, "Export results");
+        gui.get_by_label(&format!(
+            "Nothing was exported because {density} already exists."
+        ));
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 3);
+        press(gui, "Export to maps-3/");
+        assert!(root.join("maps-3").join(density).is_file());
+        assert_eq!(std::fs::read(root.join(density)).unwrap(), b"original");
+        press(gui, "Single fit");
+    }
     prev(gui);
     prev(gui);
     activate(gui, Role::CheckBox, "Expert");

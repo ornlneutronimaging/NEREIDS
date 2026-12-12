@@ -176,6 +176,11 @@ pub(crate) enum ExportFormat {
     Markdown,
 }
 
+pub(crate) struct ExportSuggestion {
+    pub(crate) format: Option<ExportFormat>,
+    pub(crate) name: String,
+}
+
 impl ExportFormat {
     pub(crate) const ALL: [ExportFormat; 3] = [
         ExportFormat::Tiff,

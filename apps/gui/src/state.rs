@@ -37,8 +37,8 @@ pub(crate) struct AppState {
     pub(crate) panels_initialized: bool,
     pub(crate) input_mode: InputMode,
     pub(crate) kind_override: Option<InputMode>,
-    pub(crate) pixel_changed: bool,
-    pub(crate) map_changed: bool,
+    pub(crate) pixel_changed: Result<bool, String>,
+    pub(crate) map_changed: Result<bool, String>,
     pub(crate) pending_changed: bool,
     pub(crate) before_calibration: Option<Geometry>,
     pub(crate) sample_path: Option<PathBuf>,
@@ -234,7 +234,7 @@ pub(crate) struct AppState {
     pub(crate) export_format: ExportFormat,
     pub(crate) export_directory: Option<PathBuf>,
     pub(crate) export_status: Option<String>,
-    pub(crate) export_suggestion: Option<String>,
+    pub(crate) export_suggestion: Option<ExportSuggestion>,
 
     /// Path of the last saved/loaded project file (.nrd.h5).
     pub(crate) project_file_path: Option<PathBuf>,
@@ -354,9 +354,15 @@ impl AppState {
             .unwrap_or_else(|| self.draft_binning())
     }
 
+    pub(crate) fn detected_count(&self) -> usize {
+        self.detected_dead_pixels
+            .as_ref()
+            .map_or(0, |mask| mask.iter().filter(|&&v| v).count())
+    }
+
     pub(crate) fn settings_changed(&mut self) {
-        self.pixel_changed = self.pixel_fit_result.is_some();
-        self.map_changed = self.spatial_result.is_some();
+        self.pixel_changed = Ok(self.pixel_fit_result.is_some());
+        self.map_changed = Ok(self.spatial_result.is_some());
         self.pending_changed = self.pending_spatial.is_some();
     }
 
@@ -514,6 +520,10 @@ impl AppState {
         self.recent.truncate(4);
     }
 
+    pub(crate) fn export_kind(&self) -> Option<ExportFormat> {
+        self.inspecting_map().then_some(self.export_format)
+    }
+
     pub(crate) fn inspecting_map(&self) -> bool {
         self.guided_step == GuidedStep::Results
             && self.spatial_result.is_some()
@@ -573,8 +583,8 @@ impl Default for AppState {
             input_mode: InputMode::TiffPair,
             kind_override: None,
             before_calibration: None,
-            pixel_changed: false,
-            map_changed: false,
+            pixel_changed: Ok(false),
+            map_changed: Ok(false),
             pending_changed: false,
             sample_path: None,
             open_beam_path: None,

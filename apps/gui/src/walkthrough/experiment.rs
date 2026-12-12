@@ -750,3 +750,27 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
         Some(crate::state::BROADENING_PATH_REQUIRED)
     );
 }
+
+pub(super) fn check_reopened_marks(gui: &Gui) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reports.nrd.h5");
+    let state = &gui.state().state;
+    assert_eq!(state.map_changed, Ok(true));
+    assert_eq!(state.pixel_changed, Ok(false));
+    let mut snap = crate::project::snapshot_from_state(state);
+    snap.rois = vec![[1, 3, 1, 3]];
+    let mut restored = crate::state::AppState::default();
+    for changed in [false, true] {
+        if changed {
+            let mut mask = ndarray::Array2::from_elem((8, 8), false);
+            mask[[0, 0]] = true;
+            snap.detected_dead_pixels = Some(mask);
+        }
+        nereids_io::project::save_project(&path, &snap).unwrap();
+        crate::project::load_project_from_path(&mut restored, &path);
+        assert_eq!(restored.rois.len(), 1);
+        assert!(restored.spatial_result.as_ref().unwrap().rois.is_empty());
+        assert_eq!(restored.map_changed, Ok(true));
+        assert_eq!(restored.pixel_changed, Ok(changed));
+    }
+}

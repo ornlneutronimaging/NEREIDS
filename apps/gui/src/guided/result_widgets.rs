@@ -297,37 +297,25 @@ pub(crate) fn run_export(state: &mut AppState) {
         None => return,
     };
 
-    let name = state
+    let format = state.export_kind();
+    let offer = state
         .export_suggestion
         .take()
-        .unwrap_or_else(|| "fit.json".into());
-    let result = if let Some(map) = state
-        .spatial_result
-        .as_ref()
-        .filter(|_| state.inspecting_map())
-    {
-        write_export(&dir, state, map)
+        .filter(|s| s.format == format);
+    let name = offer.as_ref().map(|s| s.name.as_str());
+    let result = if let Some(map) = state.spatial_result.as_ref().filter(|_| format.is_some()) {
+        write_export(&dir, name, state, map)
     } else if let Some(report) = state
         .pixel_fit_result
         .as_ref()
         .and_then(|r| r.report.as_ref())
     {
-        match export_fit(&dir, &name, report) {
-            Ok(()) => Ok(format!("Exported {name} to {}", dir.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                state.export_suggestion = (2..)
-                    .map(|i| format!("fit-{i}.json"))
-                    .find(|candidate| dir.join(candidate).symlink_metadata().is_err());
-                state.status_message = "Export stopped. Choose another name or folder.".into();
-                state.export_status = Some(format!(
-                    "Nothing was exported because {name} already exists."
-                ));
-                return;
-            }
-            Err(e) => Err(format!("Could not export {name}. {e}")),
-        }
+        let file = name.unwrap_or("fit.json");
+        export_fit(&dir, file, report).map(|_| format!("Exported {file} to {}", dir.display()))
     } else {
-        Err("This project has no fit report. Run the fit again.".into())
+        Err(std::io::Error::other(
+            "This project has no fit report. Run the fit again.",
+        ))
     };
 
     match result {
@@ -335,6 +323,18 @@ pub(crate) fn run_export(state: &mut AppState) {
             state.status_message = "Export complete.".into();
             state.export_status = Some(msg.clone());
             state.log_provenance(ProvenanceEventKind::Exported, msg);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let name = (2..)
+                .map(|i| match format {
+                    Some(_) => format!("maps-{i}"),
+                    None => format!("fit-{i}.json"),
+                })
+                .find(|candidate| dir.join(candidate).symlink_metadata().is_err())
+                .unwrap();
+            state.export_suggestion = Some(crate::state::ExportSuggestion { format, name });
+            state.status_message = "Export stopped. Choose another name or folder.".into();
+            state.export_status = Some(format!("Nothing was exported because {e} already exists."));
         }
         Err(e) => {
             state.status_message = "Export stopped. See Results for details.".into();
@@ -356,9 +356,46 @@ fn export_fit(
 
 fn write_export(
     dir: &std::path::Path,
+    folder: Option<&str>,
     state: &AppState,
     maps: &crate::fit_display::MapDisplay,
-) -> Result<String, String> {
+) -> std::io::Result<String> {
+    let staging = tempfile::tempdir_in(dir)?;
+    stage_maps(staging.path(), state, maps).map_err(std::io::Error::other)?;
+    let entries = std::fs::read_dir(staging.path())?
+        .map(|file| file.map(|f| f.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let destination = if let Some(name) = folder {
+        let path = dir.join(name);
+        std::fs::create_dir(&path).map_err(|e| destination_error(&path, e))?;
+        path
+    } else {
+        dir.to_owned()
+    };
+    if let Err(e) = publish_files(&destination, &entries, |src, dst| std::fs::rename(src, dst)) {
+        if folder.is_some()
+            && let Err(cleanup) = std::fs::remove_dir(&destination)
+        {
+            return Err(std::io::Error::other(format!(
+                "{e}. Could not remove {}. {cleanup}",
+                destination.display()
+            )));
+        }
+        return Err(e);
+    }
+    Ok(format!(
+        "Exported {} {} file(s) to {}",
+        entries.len(),
+        state.export_format.label(),
+        destination.display()
+    ))
+}
+
+fn stage_maps(
+    stage: &std::path::Path,
+    state: &AppState,
+    maps: &crate::fit_display::MapDisplay,
+) -> Result<(), String> {
     let labels = &maps.isotope_labels;
     if labels.len() != maps.density_count() {
         return Err("Every density map requires a fit-result label".into());
@@ -383,8 +420,6 @@ fn write_export(
             .ok_or_else(|| "The map has no estimate for a fitted group.".to_owned())
     };
     let density = planes(false)?;
-    let staging = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
-    let stage = staging.path();
     match state.export_format {
         ExportFormat::Tiff => export_tiff(stage, &density, labels, maps.temperature_plane())?,
         ExportFormat::Hdf5 => export_hdf5(
@@ -405,21 +440,20 @@ fn write_export(
             &state.provenance_log,
         )?,
     }
-    let entries = std::fs::read_dir(stage)
-        .and_then(|files| {
-            files
-                .map(|file| file.map(|f| f.path()))
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|e| e.to_string())?;
-    publish_files(dir, &entries, |src, dst| std::fs::rename(src, dst))
-        .map_err(|e| e.to_string())?;
-    Ok(format!(
-        "Exported {} {} file(s) to {}",
-        entries.len(),
-        state.export_format.label(),
-        dir.display()
-    ))
+    Ok(())
+}
+
+fn destination_error(path: &std::path::Path, error: std::io::Error) -> std::io::Error {
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
+        return std::io::Error::new(
+            error.kind(),
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 pub(crate) fn publish_files(
@@ -441,13 +475,16 @@ pub(crate) fn publish_files(
             Ok(())
         };
         if let Err(error) = publish() {
-            let mut message = format!("{}: {error}", dest.display());
+            let mut failure = destination_error(&dest, error);
             for path in published {
                 if let Err(error) = std::fs::remove_file(&path) {
-                    message.push_str(&format!("; removing {}: {error}", path.display()));
+                    failure = std::io::Error::other(format!(
+                        "{failure}. Could not remove {}. {error}",
+                        path.display()
+                    ));
                 }
             }
-            return Err(std::io::Error::new(error.kind(), message));
+            return Err(failure);
         }
     }
     Ok(())

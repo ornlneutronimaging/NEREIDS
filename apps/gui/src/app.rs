@@ -241,7 +241,7 @@ fn poll_pending_tasks(state: &mut AppState) {
                 let count = result.density_count();
                 state.selected_roi = None;
                 state.clear_spectrum_fit();
-                state.map_changed = state.pending_changed;
+                state.map_changed = Ok(state.pending_changed);
                 state.spatial_result = Some(result);
                 state.init_tile_display(count);
                 state.results_tab = 0;

@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub struct ProjectReports {
     pub fit: Option<Arc<FitReport>>,
     pub map: Option<Arc<MapReport>>,
+    pub map_rois: Option<Vec<[u64; 4]>>,
     pub calibration: Option<CalibrationReport>,
 }
 
@@ -123,6 +124,7 @@ pub(super) fn save(file: &hdf5::File, r: &ProjectReports) -> Result<(), IoError>
     if let Some(map) = &r.map {
         super::map::save(file, map)?;
     }
+    write(file, "results/map_rois", r.map_rois.as_ref())?;
     write(file, "results/calibration_report", r.calibration.as_ref())
 }
 
@@ -130,6 +132,7 @@ pub(super) fn load(file: &hdf5::File) -> Result<ProjectReports, IoError> {
     let reports = ProjectReports {
         fit: read(file, "results/fit_report")?,
         map: super::map::read(file)?.map(Arc::new),
+        map_rois: read(file, "results/map_rois")?,
         calibration: read(file, "results/calibration_report")?,
     };
     validate(&reports)?;

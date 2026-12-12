@@ -220,19 +220,7 @@ pub fn select_instrument(
     selected: impl FnOnce() -> Result<Option<Resolution>, AnalysisError>,
 ) -> Result<(), AnalysisError> {
     if calibration.is_none() && settings.instrument.is_none() {
-        use crate::defaults::{PULSE_FAMILIES, PulseFamily};
         let pulse = selected()?.as_ref().map(save_resolution);
-        let family = match &pulse {
-            None => Some(PulseFamily::None),
-            Some(SavedResolution::Gaussian { .. }) => Some(PulseFamily::Gaussian),
-            Some(SavedResolution::Tabulated { .. }) => Some(PulseFamily::Tabulated),
-            Some(SavedResolution::Moderator { .. }) => None,
-        };
-        if family.is_some_and(|f| !PULSE_FAMILIES.contains(&f)) {
-            return Err(AnalysisError::Input(
-                "Select an available measured pulse family.".into(),
-            ));
-        }
         use crate::{Param::Fixed, TransmissionInstrument};
         settings.instrument = pulse.map(|r| match r {
             SavedResolution::Gaussian { widths } => {

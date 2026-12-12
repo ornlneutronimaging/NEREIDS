@@ -219,17 +219,22 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
 }
 
 fn changed_notice(ui: &mut egui::Ui, state: &AppState) {
-    let pixel = state.pixel_changed && state.pixel_fit_result.is_some();
-    let map = state.map_changed && state.spatial_result.is_some();
-    let changed = if state.guided_step == GuidedStep::Analyze {
-        pixel || map
-    } else if state.inspecting_map() {
-        map
-    } else {
-        pixel
-    };
-    if changed {
-        ui.strong("Settings changed since this result was computed");
+    let analyze = state.guided_step == GuidedStep::Analyze;
+    let pixel = state.pixel_fit_result.is_some() && (analyze || !state.inspecting_map());
+    let map = state.spatial_result.is_some() && (analyze || state.inspecting_map());
+    let checks = [
+        pixel.then_some(&state.pixel_changed),
+        map.then_some(&state.map_changed),
+    ];
+    for check in checks.into_iter().flatten() {
+        match check {
+            Ok(false) => continue,
+            Ok(true) => ui.strong("Settings changed since this result was computed"),
+            Err(reason) => ui.strong(format!(
+                "Could not check this result against the current settings. {reason}"
+            )),
+        };
+        break;
     }
 }
 
