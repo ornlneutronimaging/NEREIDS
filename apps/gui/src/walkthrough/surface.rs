@@ -12,6 +12,24 @@ const KINDS: [InputMode; 4] = [
 
 pub(super) fn defaults(index: usize) {
     let kind = KINDS[index];
+    if kind == InputMode::TransmissionTiff {
+        let mut plot = Harness::builder().with_size([640., 300.]).build_ui(|ui| {
+            crate::widgets::design::plot(ui, "transmission scale")
+                .height(240.)
+                .include_y(0.)
+                .include_y(1.)
+                .include_x(100.)
+                .show(ui, |_| {});
+        });
+        plot.run_steps(4);
+        assert!(
+            plot.output()
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0.5"))
+        );
+    }
+
     let mut gui = start();
     gui.set_size(egui::vec2(1024., 700.));
     flow(&mut gui, kind);

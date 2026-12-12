@@ -76,7 +76,17 @@ pub(crate) fn plot<'a>(ui: &Ui, name: &'static str) -> egui_plot::Plot<'a> {
             .unwrap_or(step);
         [nice; 3]
     };
+    let tick = |mark: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>| {
+        let precision = (-mark.step_size.log10()).ceil() as usize;
+        if precision > 8 {
+            format!("{:.3e}", mark.value)
+        } else {
+            format!("{:.precision$}", mark.value)
+        }
+    };
     egui_plot::Plot::new(name)
+        .x_axis_formatter(tick)
+        .y_axis_formatter(tick)
         .x_grid_spacer(egui_plot::uniform_grid_spacer(major))
         .y_grid_spacer(egui_plot::uniform_grid_spacer(major))
         .grid_spacing(64.0..=100.)
