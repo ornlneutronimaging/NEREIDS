@@ -15,10 +15,10 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
 
     match state.spatial_result {
         Some(ref r) => {
-            let has_temp = r.temperature_map.is_some();
-            let needed = r.density_maps.len() + 1 + has_temp as usize;
+            let has_temp = r.temperature_plane().is_some();
+            let needed = r.density_count() + 1 + has_temp as usize;
             if state.tile_display.len() < needed {
-                let n = r.density_maps.len();
+                let n = r.density_count();
                 state.init_tile_display(n);
             }
         }
@@ -57,7 +57,7 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         };
         let mean_chi2 = nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
             .unwrap_or(f64::NAN);
-        let n_iso = result.density_maps.len();
+        let n_iso = result.density_count();
         let pct = format!("{conv_pct:.1}%");
         let chi2 = format!("{mean_chi2:.2}");
         let n_iso_str = format!("{n_iso}");
@@ -72,7 +72,7 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     }
     ui.add_space(12.0);
 
-    if let Some(data) = result.density_maps.first() {
+    if let Some(data) = result.density_plane(0, false) {
         design::card_with_header(ui, "Density Map Preview", None, |ui| {
             if let Some(sym) = result.isotope_labels.first() {
                 ui.label(egui::RichText::new(sym).small());

@@ -215,7 +215,7 @@ fn poll_pending_tasks(state: &mut AppState) {
                         result.n_converged, result.n_total
                     ),
                 );
-                state.init_tile_display(result.density_maps.len());
+                state.init_tile_display(result.density_count());
                 state.clear_spectrum_fit();
                 state.spatial_result = Some(result);
                 state.is_fitting = false;

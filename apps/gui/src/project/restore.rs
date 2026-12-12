@@ -576,7 +576,7 @@ pub(super) fn state_from_snapshot(
 
     if let Some(map) = snap.reports.map {
         let (view, counts) = MapDisplay::from_report(map);
-        state.init_tile_display(view.density_maps.len());
+        state.init_tile_display(view.density_count());
         state.spatial_result = Some(view);
         state.counts_spatial = counts;
     }

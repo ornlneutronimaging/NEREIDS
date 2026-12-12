@@ -77,14 +77,16 @@ pub(crate) fn summary_card(
             }
 
             if let Some(mean_t) = result
-                .temperature_map
-                .as_ref()
+                .temperature_plane()
                 .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
             {
                 ui.label(format!("Mean temperature: {mean_t:.1} K"));
             }
-            for (label, map) in result.isotope_labels.iter().zip(&result.density_maps) {
-                if let Some(mean) = nereids_analysis::map_mean(map, &result.converged_map) {
+            for (i, label) in result.isotope_labels.iter().enumerate() {
+                if let Some(mean) = result
+                    .density_plane(i, false)
+                    .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
+                {
                     ui.label(format!("{label}: mean density = {mean:.4e} atoms/barn"));
                 }
             }
@@ -148,16 +150,19 @@ pub(crate) fn save_tile_png(
             state.status_message = "PNG save error: no results available".into();
             return;
         };
-        let n_density = result.density_maps.len().min(result.isotope_labels.len());
+        let n_density = result.density_count().min(result.isotope_labels.len());
         let (data, current_label) = if tile_idx < n_density {
             (
-                result.density_maps.get(tile_idx),
+                result.density_plane(tile_idx, false),
                 result.isotope_labels.get(tile_idx).map(String::as_str),
             )
         } else if tile_idx == n_density {
             (
-                result.temperature_map.as_ref(),
-                result.temperature_map.is_some().then_some("temperature"),
+                result.temperature_plane(),
+                result
+                    .temperature_plane()
+                    .is_some()
+                    .then_some("temperature"),
             )
         } else {
             (None, None)
@@ -304,26 +309,20 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
                 ui.label(format!("{pixel_label} = \u{2014}"));
             }
 
-            if let Some(ref t_map) = result.temperature_map {
+            if let Some(t_map) = result.temperature_plane() {
                 let t = t_map[[y, x]];
                 if t.is_finite() {
                     ui.label(format!("  T = {t:.1} K"));
                 }
             }
 
-            let enabled: Vec<_> = state
-                .isotope_entries
-                .iter()
-                .filter(|e| e.enabled && e.resonance_data.is_some())
-                .collect();
-
-            for (i, entry) in enabled.iter().enumerate() {
-                if i < result.density_maps.len() {
-                    let density = result.density_maps[i][[y, x]];
+            for (i, label) in result.isotope_labels.iter().enumerate() {
+                if let Some(map) = result.density_plane(i, false) {
+                    let density = map[[y, x]];
                     if !density.is_finite() {
-                        ui.label(format!("  {}: \u{2014} atoms/barn", entry.symbol));
+                        ui.label(format!("  {}: \u{2014} atoms/barn", label));
                     } else {
-                        let unc = result.uncertainty_maps.get(i).map(|u| u[[y, x]]).map_or(
+                        let unc = result.density_plane(i, true).map(|u| u[[y, x]]).map_or(
                             "N/A".to_string(),
                             |u| {
                                 if u.is_finite() {
@@ -335,7 +334,7 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
                         );
                         ui.label(format!(
                             "  {}: {:.6e} +/- {} atoms/barn",
-                            entry.symbol, density, unc
+                            label, density, unc
                         ));
                     }
                 }
@@ -381,7 +380,7 @@ fn write_export(
     maps: &crate::fit_display::MapDisplay,
 ) -> Result<String, String> {
     let labels = &maps.isotope_labels;
-    if labels.len() != maps.density_maps.len() {
+    if labels.len() != maps.density_count() {
         return Err("Every density map requires a fit-result label".into());
     }
     let mut seen = std::collections::HashSet::new();
@@ -397,20 +396,29 @@ fn write_export(
         }
     }
 
+    let planes = |errors| {
+        (0..maps.density_count())
+            .map(|i| maps.density_plane(i, errors).cloned())
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| "The map has no estimate for a fitted group.".to_owned())
+    };
+    let density = planes(false)?;
     let staging = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
     let stage = staging.path();
     match state.export_format {
-        ExportFormat::Tiff => export_tiff(
+        ExportFormat::Tiff => export_tiff(stage, &density, labels, maps.temperature_plane())?,
+        ExportFormat::Hdf5 => export_hdf5(
             stage,
-            &maps.density_maps,
+            maps,
+            state.counts_spatial.as_ref(),
             labels,
-            maps.temperature_map.as_ref(),
+            &density,
+            &planes(true)?,
         )?,
-        ExportFormat::Hdf5 => export_hdf5(stage, maps, state.counts_spatial.as_ref(), labels)?,
         ExportFormat::Markdown => export_markdown(
             stage,
             labels,
-            &maps.density_maps,
+            &density,
             &maps.converged_map,
             maps.n_converged,
             maps.n_total,
@@ -487,6 +495,8 @@ fn export_hdf5(
     maps: &crate::fit_display::MapDisplay,
     counts: Option<&crate::counts::PixelFits>,
     labels: &[String],
+    density: &[ndarray::Array2<f64>],
+    uncertainty: &[ndarray::Array2<f64>],
 ) -> Result<(), String> {
     let path = dir.join("nereids_results.hdf5");
     let half_deviance;
@@ -502,12 +512,12 @@ fn export_hdf5(
     };
     nereids_io::export::export_fit_maps_hdf5(
         &path,
-        &maps.density_maps,
-        &maps.uncertainty_maps,
+        density,
+        uncertainty,
         &stats,
         &maps.converged_map,
         labels,
-        maps.temperature_map.as_ref(),
+        maps.temperature_plane(),
     )
     .map_err(|e| e.to_string())?;
     Ok(())

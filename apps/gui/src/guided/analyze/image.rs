@@ -80,7 +80,7 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
 /// Display the spatial result or preview image with pixel and region selection.
 pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(ref result) = state.spatial_result {
-        let n_isotopes = result.density_maps.len();
+        let n_isotopes = result.density_count();
         if n_isotopes == 0 {
             ui.label("No density maps available.");
             return;
@@ -93,9 +93,13 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .map(|s| compact_isotope_label_from_name(s))
             .collect();
 
+        let Some(data) = result.density_plane(idx, false) else {
+            ui.label("No density estimate available.");
+            return;
+        };
         let (clicked, image_rect) = show_colormapped_image_with_roi(
             ui,
-            &result.density_maps[idx],
+            data,
             &result.isotope_labels[idx],
             crate::state::Colormap::Viridis,
             &state.rois,
@@ -107,7 +111,7 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
         );
         image_color_bar(
             ui,
-            &result.density_maps[idx],
+            data,
             crate::state::Colormap::Viridis,
             image_rect.width(),
         );

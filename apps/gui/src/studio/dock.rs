@@ -297,16 +297,15 @@ fn extract_pixel_fit_info(
     if py >= sr.converged_map.nrows() || px >= sr.converged_map.ncols() {
         return None;
     }
-    let n_isotopes = sr.density_maps.len();
+    let n_isotopes = sr.density_count();
     if n_isotopes == 0 {
         return None;
     }
     let densities: Vec<f64> = (0..n_isotopes)
-        .map(|i| sr.density_maps[i][[py, px]])
-        .collect();
+        .map(|i| sr.density_plane(i, false).map(|m| m[[py, px]]))
+        .collect::<Option<_>>()?;
     let temp = sr
-        .temperature_map
-        .as_ref()
+        .temperature_plane()
         .map_or(state.temperature_k, |m| m[[py, px]]);
     let chi2_r = sr.chi_squared_map[[py, px]];
     let converged = sr.converged_map[[py, px]];

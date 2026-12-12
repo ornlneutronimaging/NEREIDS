@@ -18,10 +18,10 @@ pub(crate) fn studio_content(ui: &mut egui::Ui, state: &mut AppState) {
     let has_results = state.spatial_result.is_some();
 
     if let Some(ref r) = state.spatial_result {
-        let has_temp = r.temperature_map.is_some();
-        let needed = r.density_maps.len() + 1 + has_temp as usize;
+        let has_temp = r.temperature_plane().is_some();
+        let needed = r.density_count() + 1 + has_temp as usize;
         if state.tile_display.len() < needed {
-            state.init_tile_display(r.density_maps.len());
+            state.init_tile_display(r.density_count());
         }
     }
 
@@ -78,12 +78,11 @@ fn doc_tab_bar(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn analysis_tab(ui: &mut egui::Ui, state: &mut AppState) {
-    let (n_density, symbols, density_maps) = match state.spatial_result {
+    let (n_density, symbols) = match state.spatial_result {
         Some(ref r) => {
             let symbols = r.isotope_labels.clone();
-            let n_density = r.density_maps.len().min(symbols.len());
-            let density_maps = r.density_maps.clone();
-            (n_density, symbols, density_maps)
+            let n_density = r.density_count().min(symbols.len());
+            (n_density, symbols)
         }
         None => return,
     };
@@ -96,7 +95,7 @@ fn analysis_tab(ui: &mut egui::Ui, state: &mut AppState) {
     let has_temp_map_early = state
         .spatial_result
         .as_ref()
-        .is_some_and(|r| r.temperature_map.is_some());
+        .is_some_and(|r| r.temperature_plane().is_some());
     let n_options_early = n_density + has_temp_map_early as usize;
     if state.studio_analysis_isotope >= n_options_early {
         state.studio_analysis_isotope = 0;
@@ -116,7 +115,7 @@ fn analysis_tab(ui: &mut egui::Ui, state: &mut AppState) {
             egui::vec2(left_width, ui.available_height().max(400.0)),
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
-                analysis_map_column(ui, state, n_density, &symbols, &density_maps);
+                analysis_map_column(ui, state, n_density, &symbols);
             },
         );
 
@@ -138,12 +137,11 @@ fn analysis_map_column(
     state: &mut AppState,
     n_density: usize,
     symbols: &[String],
-    density_maps: &[ndarray::Array2<f64>],
 ) {
     let has_temp_map = state
         .spatial_result
         .as_ref()
-        .is_some_and(|r| r.temperature_map.is_some());
+        .is_some_and(|r| r.temperature_plane().is_some());
     // The temperature tile follows the last density map.
     let n_options = n_density + has_temp_map as usize;
 
@@ -191,12 +189,15 @@ fn analysis_map_column(
         .is_some_and(|t| t.show_colorbar);
 
     let map_data: Option<&ndarray::Array2<f64>> = if tile_idx < n_density {
-        density_maps.get(tile_idx)
+        state
+            .spatial_result
+            .as_ref()
+            .and_then(|r| r.density_plane(tile_idx, false))
     } else if has_temp_map && tile_idx == n_density {
         state
             .spatial_result
             .as_ref()
-            .and_then(|r| r.temperature_map.as_ref())
+            .and_then(|r| r.temperature_plane())
     } else {
         None
     };

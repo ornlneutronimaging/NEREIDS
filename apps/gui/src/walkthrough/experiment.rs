@@ -228,8 +228,8 @@ fn map(gui: &mut Gui, cancel: bool) {
             fixture::THICK
         };
         for (i, expected) in truth.into_iter().enumerate() {
-            let v = results.density_maps[i][[y, x]];
-            let e = results.uncertainty_maps[i][[y, x]];
+            let v = results.density_plane(i, false).unwrap()[[y, x]];
+            let e = results.density_plane(i, true).unwrap()[[y, x]];
             assert!(e.is_finite() && e > 0. && v.is_finite());
             let pull = (v - expected) / e;
             pulls[i].push(pull);
@@ -261,8 +261,12 @@ fn map(gui: &mut Gui, cancel: bool) {
         FitInput::RawCounts => [0.; 2],
     };
     eprintln!("Predicted mean pulls: {expected_means:?}");
-    let densities = results.density_maps.clone();
-    let errors = results.uncertainty_maps.clone();
+    let densities = (0..results.density_count())
+        .map(|i| results.density_plane(i, false).unwrap().clone())
+        .collect::<Vec<_>>();
+    let errors = (0..results.density_count())
+        .map(|i| results.density_plane(i, true).unwrap().clone())
+        .collect::<Vec<_>>();
     press(gui, "i");
     gui.get_by_label(selected_reason);
     check_grid(gui, grid);
@@ -273,8 +277,11 @@ fn map(gui: &mut Gui, cancel: bool) {
     let mut fresh = start();
     pick(&mut fresh, "📂 Open", &saved);
     let restored = fresh.state().state.spatial_result.as_ref().unwrap();
-    assert_eq!(restored.density_maps, densities);
-    assert_eq!(restored.uncertainty_maps, errors);
+    assert_eq!(restored.density_count(), densities.len());
+    for (i, (density, error)) in densities.iter().zip(&errors).enumerate() {
+        assert_eq!(restored.density_plane(i, false), Some(density));
+        assert_eq!(restored.density_plane(i, true), Some(error));
+    }
     let n = (fixture::SIDE * fixture::SIDE) as f64;
     for (((mean, sd), tails), expected) in moments.into_iter().zip(outliers).zip(expected_means) {
         assert!(
@@ -505,10 +512,12 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     }
     let maps = gui.state().state.spatial_result.as_ref().unwrap();
     assert_eq!(maps.n_converged, 2, "{:?}", maps.warnings);
-    for &density in &maps.density_maps[0] {
+    for &density in maps.density_plane(0, false).unwrap() {
         assert!((density - std::f64::consts::LN_2).abs() < 1e-5);
     }
-    assert!(maps.uncertainty_maps[0][[0, 1]] > maps.uncertainty_maps[0][[0, 0]]);
+    assert!(
+        maps.density_plane(0, true).unwrap()[[0, 1]] > maps.density_plane(0, true).unwrap()[[0, 0]]
+    );
 }
 
 pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {

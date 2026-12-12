@@ -120,15 +120,42 @@ impl SpectrumDisplay {
 }
 
 impl MapDisplay {
+    pub(crate) fn density_count(&self) -> usize {
+        self.report.as_ref().map_or_else(
+            || self.density_maps.len(),
+            |m| m.provenance.settings.spectrum.groups.len(),
+        )
+    }
+
+    pub(crate) fn density_plane(&self, index: usize, error: bool) -> Option<&Array2<f64>> {
+        if let Some(map) = &self.report {
+            let group = map.provenance.settings.spectrum.groups.get(index)?;
+            let estimate = map.estimate(E::Density(group))?;
+            return Some(if error {
+                &estimate.standard_error
+            } else {
+                &estimate.value
+            });
+        }
+        (if error {
+            &self.uncertainty_maps
+        } else {
+            &self.density_maps
+        })
+        .get(index)
+    }
+
+    pub(crate) fn temperature_plane(&self) -> Option<&Array2<f64>> {
+        match &self.report {
+            Some(map) => map.estimate(E::Temperature).map(|e| &e.value),
+            None => self.temperature_map.as_ref(),
+        }
+    }
+
     pub(crate) fn from_report(
         map: std::sync::Arc<nereids_analysis::MapReport>,
     ) -> (Self, Option<crate::counts::PixelFits>) {
         let shape = map.status.dim();
-        let empty = || Array2::from_elem(shape, f64::NAN);
-        let parameter = |role, error: bool| {
-            map.estimate(role)
-                .map(|m| (if error { &m.standard_error } else { &m.value }).clone())
-        };
         let labels = map
             .provenance
             .settings
@@ -142,22 +169,6 @@ impl MapDisplay {
         let counts = (map.provenance.settings.path == nereids_analysis::FitPath::Counts)
             .then(|| map.clone());
         let view = Self {
-            density_maps: map
-                .provenance
-                .settings
-                .spectrum
-                .groups
-                .iter()
-                .map(|n| parameter(E::Density(n), false).unwrap_or_else(empty))
-                .collect(),
-            uncertainty_maps: map
-                .provenance
-                .settings
-                .spectrum
-                .groups
-                .iter()
-                .map(|n| parameter(E::Density(n), true).unwrap_or_else(empty))
-                .collect(),
             chi_squared_map: map.reduced_statistics(),
             converged_map: map.status.mapv(|s| s == 1),
             grid: Array2::from_shape_fn(shape, |p| {
@@ -168,16 +179,6 @@ impl MapDisplay {
                     max_shift: map.max_shift[p].is_finite().then_some(map.max_shift[p]),
                 })
             }),
-            temperature_map: parameter(E::Temperature, false),
-            temperature_uncertainty_map: parameter(E::Temperature, true),
-            baseline_maps: Some(std::array::from_fn(|i| {
-                parameter(E::Normalization(i), false).unwrap_or_else(empty)
-            })),
-            baseline_e_ref_ev: map.reference_ev.iter().copied().find(|v| v.is_finite()),
-            anorm_map: parameter(E::Normalization(0), false),
-            background_maps: Some(std::array::from_fn(|i| {
-                parameter(E::Background(i), false).unwrap_or_else(empty)
-            })),
             n_total,
             n_converged,
             n_failed: map

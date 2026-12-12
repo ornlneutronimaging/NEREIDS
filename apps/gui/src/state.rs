@@ -552,7 +552,7 @@ impl AppState {
         let has_temp = self
             .spatial_result
             .as_ref()
-            .is_some_and(|r| r.temperature_map.is_some());
+            .is_some_and(|r| r.temperature_plane().is_some());
         let needed = n_density_maps + 1 + has_temp as usize;
         self.tile_display
             .resize_with(needed, TileDisplayState::default);
