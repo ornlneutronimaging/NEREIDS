@@ -646,7 +646,7 @@ pub(super) fn map(
             cancel: &|d, _| progress(invalid + d, coords.len(), None),
         },
         nuisance.as_ref(),
-        &FitControl::new(input.settings.max_iterations),
+        &input.settings.control(&|_, _, _| false),
         |i| {
             let (y, x) = valid[i];
             let data = spectrum(input.dataset, &Selection::Pixel(y, x))

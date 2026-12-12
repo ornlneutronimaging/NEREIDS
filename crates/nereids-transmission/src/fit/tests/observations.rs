@@ -53,11 +53,16 @@ pub(super) fn infinite_sigma_per_pixel() {
         sigma: &[inf, 0.1, 0.1, inf, inf, inf],
     };
     let builds = PREPARED_BUILDS.get();
-    let map = map_transmission(
+    let map = map_transmission_with_control(
         &cube,
         &cfg,
         &Progress {
             cancel: &|_, _| false,
+        },
+        None,
+        &FitControl {
+            threads: Some(1),
+            ..FitControl::new(500)
         },
     )
     .unwrap();
@@ -86,11 +91,16 @@ pub(super) fn infinite_sigma_per_pixel() {
         ]),
         ..cube
     };
-    let ranged = map_transmission(
+    let ranged = map_transmission_with_control(
         &ranged,
         &cfg,
         &Progress {
             cancel: &|_, _| false,
+        },
+        None,
+        &FitControl {
+            threads: Some(1),
+            ..FitControl::new(500)
         },
     )
     .unwrap();

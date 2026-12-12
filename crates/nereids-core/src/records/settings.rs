@@ -187,7 +187,7 @@ impl FitSettings {
         }
         let invalid = |message: &str| crate::records::RecordError::Input(message.into());
         if self.threads == Some(0) {
-            return Err(invalid("Choose at least one calibration thread."));
+            return Err(invalid("Choose at least one worker thread."));
         }
         if !spec.temperature.is_valid() {
             return Err(invalid("Choose a temperature start inside its bounds."));

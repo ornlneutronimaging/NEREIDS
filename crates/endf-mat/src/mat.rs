@@ -1,5 +1,11 @@
 //! Material identifiers for ground-state neutron evaluations.
 
+mod endfb81;
+mod jeff33;
+mod jendl5;
+pub use endfb81::ENDFB81;
+pub use jeff33::JEFF33;
+pub use jendl5::JENDL5;
 mod endfb;
 use endfb::ENDF_MAT_TABLE;
 mod tendl;

@@ -1,6 +1,6 @@
 # Architecture
 
-NEREIDS is organized as a Rust workspace with seven library crates, a GUI
+NEREIDS is organized as a Rust workspace with eight library crates, a GUI
 application, Python bindings, and an unpublished test reference crate.
 
 ## Crate Dependency Graph
@@ -13,8 +13,11 @@ application, Python bindings, and an unpublished test reference crate.
 | `nereids-physics` | `nereids-core`, `nereids-endf` |
 | `nereids-io` | `endf-mat`, `nereids-core`, `nereids-endf` |
 | `nereids-counts`, `nereids-transmission` | `nereids-core`, `nereids-endf`, `nereids-physics` |
+| `nereids-analysis` | `nereids-core`, `nereids-endf`, `nereids-physics`, `nereids-io`, `nereids-counts`, `nereids-transmission` |
 
-The Python binding and GUI use all seven libraries. The MCP server uses the Python binding.
+The GUI and Python bindings call `nereids-analysis` for fits, maps and
+calibrations. They also use `endf-mat`, `nereids-core`, `nereids-endf`,
+`nereids-physics` and `nereids-io` directly. The MCP server uses the Python bindings.
 
 ## Crate Overview
 
@@ -28,6 +31,7 @@ The Python binding and GUI use all seven libraries. The MCP server uses the Pyth
 | `nereids-testref` | SAMMY reference readers and fixtures for tests only |
 | [`nereids-transmission`](api/nereids_transmission/) | Weighted transmission fits, calibration, maps and trace detectability |
 | [`nereids-counts`](api/nereids_counts/) | Joint Poisson counts fits, calibration and maps |
+| [`nereids-analysis`](api/nereids_analysis/) | Dataset selection, fit settings, calibration, mapping and reports for both paths |
 | `nereids-python` | PyO3 Python bindings (not published to crates.io) |
 | `nereids-gui` | egui desktop application (not published to crates.io) |
 
@@ -38,29 +42,24 @@ The parser retains File 3 cross sections by reaction MT. For a Breit-Wigner rang
 The standard analysis pipeline processes data through these stages:
 
 ```text
-Raw TOF data (TIFF/NeXus)
+GUI, Python or MCP via Python
+    │
+    ├── Detector data and ENDF retrieval             [nereids-io]
+    └── File 2 resonances and File 3 cross sections   [nereids-endf]
     │
     ▼
-Normalization (sample / open_beam → transmission)     [nereids-io]
+Dataset, selection, settings and calibration          [nereids-analysis]
+    │
+    ├── Transmission and uncertainties → χ² fit      [nereids-transmission]
+    └── Sample and open counts → joint Poisson fit    [nereids-counts]
+          Both paths use cross sections, Doppler
+          broadening and instrument response         [nereids-physics]
     │
     ▼
-Energy conversion (TOF bin edges → energy centers)    [nereids-io]
+Fit, calibration or pixel map report                 [nereids-analysis]
     │
     ▼
-ENDF text retrieval and caching                       [nereids-io]
-File 2 parameters and File 3 cross sections           [nereids-endf]
-    │
-    ▼
-Forward model (cross-sections → broadening → T(E))    [nereids-transmission]
-    │
-    ▼
-Fitting (minimize |T_measured - T_model|)              [nereids-transmission]
-    │
-    ▼
-Spatial mapping (fit each live pixel)                 [nereids-transmission]
-    │
-    ▼
-Density maps, chi² maps, convergence maps              [output]
+GUI, Python or MCP
 ```
 
 ## Key Design Decisions
@@ -83,13 +82,16 @@ for the full rationale.
 
 ### Spatial Mapping
 
-The GUI fits live pixels on a background thread. The transmission progress callback receives the number of completed pixels and can request cancellation between pixels.
+The GUI starts maps in a background job. Both paths fit selected pixels in
+parallel and report progress in detector order. The worker limit comes from
+`FitSettings.threads`, then `RAYON_NUM_THREADS`, and defaults to one. A progress
+callback can cancel the map between pixels.
 
 ### Python Bindings and MCP
 
 The Python bindings expose a high-level API (`load_endf`, `load_endf_file`,
 `forward_model`, `fit_transmission`, `map_transmission`). Raw detector
-histograms use `fit_counts` and `map_counts` from `nereids-counts`.
+histograms use `fit_counts` and `map_counts` through the same analysis layer.
 TIFF/NeXus I/O helpers (`load_tiff_stack`,
 `load_tiff_folder`, `probe_nexus`, `load_nexus_histogram`,
 `load_nexus_events`, `tof_to_energy_centers`) expose the same spectral-axis

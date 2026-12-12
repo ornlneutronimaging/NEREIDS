@@ -96,8 +96,43 @@ fn compare_source(source: &SourceSpectrum<'_>, energies: &[f64], reference: &Bro
     }
 }
 
+fn step_limits(text: &str, left: f64, right: f64) -> f64 {
+    let data = nereids_endf::parser::parse_endf(text).unwrap();
+    let e = 18.83_f64;
+    let table = &data.smooth[&1];
+    assert!(
+        table
+            .points
+            .windows(2)
+            .any(|w| w == [(e, left), (e, right)])
+    );
+    assert!((table.evaluate(e.next_down()) - left).abs() < 1e-12 * left);
+    assert_eq!(table.evaluate(e), right);
+    assert!((table.evaluate(e.next_up()) - right).abs() < 1e-12 * right);
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let probes = [e.next_down(), e, e.next_up()];
+    let values = broaden(&plan, &probes, 296.).unwrap();
+    let reference = plain(&plan, &probes, 296., &integration_knots(&plan)).unwrap();
+    let center = values.sigma[1].total;
+    for (value, limit) in values.sigma.iter().zip(&reference.sigma) {
+        assert!(value.total.is_finite());
+        assert!((value.total - limit.total).abs() <= 1e-6 * limit.total.abs() + 1e-9);
+        assert!((value.total - center).abs() <= 1e-10 * center.abs());
+    }
+    center
+}
+
 #[test]
 fn free_gas_moments() {
+    let step = "      74186        184          0          0          0          07443 1451
+      74186        184          0          0          0          07443 3  1
+          0          0          0          0          1          47443 3  1
+          4          2                                            7443 3  1
+          1          2      18.83          2      18.83          67443 3  1
+         40          6                                            7443 3  1";
+    let z = (18.83 * 184. / (BOLTZMANN_EV_PER_K * 296.)).sqrt();
+    let expected = 4. * (1. + 0.5 / z.powi(2) + 1. / (z * std::f64::consts::PI.sqrt()));
+    assert!((step_limits(step, 2., 6.) - expected).abs() < 1e-6 * expected);
     for material in [
         include_str!("../../../../tests/data/rml/W-182-lrf7.endf"),
         include_str!("../../../../tests/data/rml/Fe-56-lrf3.endf"),
@@ -238,6 +273,13 @@ fn isolated_capture_voigt() {
 #[test]
 #[ignore = "slow"]
 fn sammy_ex001_capture() {
+    if let Some(path) = std::env::var_os("NEREIDS_JENDL5_W186") {
+        step_limits(
+            &std::fs::read_to_string(path).unwrap(),
+            9.84197e-11,
+            2.961210e-9,
+        );
+    }
     let mut multichannel = nereids_testref::fixtures::u238_three_resonances();
     for level in &mut multichannel.ranges[0].l_groups[0].resonances {
         level.gfa = 0.008;

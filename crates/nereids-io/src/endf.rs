@@ -87,6 +87,9 @@ impl EndfLibrary {
                 format!("n_{mat:04}_{z}-{sym}-{a}.zip")
             }
             Self::EndfB8_1 | Self::Jendl5 | Self::Tendl2023 | Self::Cendl3_2 => {
+                if z == 0 && a == 1 && *self == Self::EndfB8_1 {
+                    return format!("n_NDS148,1_{mat:04}.zip");
+                }
                 let zip_sym = if z == 0 && a == 1 { "nn" } else { sym };
                 format!("n_{z:03}-{zip_sym}-{a}_{mat:04}.zip")
             }
@@ -157,6 +160,7 @@ impl EndfRetriever {
         mat: Option<u32>,
         read: impl FnOnce(&str) -> Result<T, EndfRetrievalError>,
     ) -> Result<T, EndfRetrievalError> {
+        let listed = mat_number(isotope, library).ok_or_else(|| unavailable(isotope, library))?;
         let path = self.cache_file_path(isotope, library);
         match fs::read_to_string(&path) {
             Ok(text) => read(&text).map_err(|source| EndfRetrievalError::InvalidCache {
@@ -164,9 +168,7 @@ impl EndfRetriever {
                 source: Box::new(source),
             }),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                let mat = mat
-                    .or_else(|| mat_number(isotope, library))
-                    .ok_or_else(|| EndfRetrievalError::UnknownIsotope(isotope_label(isotope)))?;
+                let mat = mat.unwrap_or(listed);
                 let text = self.download_endf(isotope, library, mat)?;
                 let result = read(&text)?;
                 self.write_cache(isotope, library, &text)?;
@@ -322,12 +324,50 @@ impl Default for EndfRetriever {
     }
 }
 
+fn lookup(table: &[(u32, u32, u32)], isotope: &Isotope) -> Option<u32> {
+    table
+        .binary_search_by_key(&(isotope.z(), isotope.a()), |&(z, a, _)| (z, a))
+        .ok()
+        .map(|i| table[i].2)
+}
+
+fn masses(table: &[(u32, u32, u32)], z: u32) -> Vec<u32> {
+    let start = table.partition_point(|&(tz, _, _)| tz < z);
+    table[start..]
+        .iter()
+        .take_while(|&&(tz, _, _)| tz == z)
+        .map(|&(_, a, _)| a)
+        .collect()
+}
+
+pub fn unavailable(isotope: &Isotope, library: EndfLibrary) -> EndfRetrievalError {
+    use EndfLibrary::*;
+    let others = [EndfB8_1, EndfB8_0, Jeff3_3, Jendl5, Tendl2023, Cendl3_2]
+        .into_iter()
+        .filter(|&lib| lib != library && mat_number(isotope, lib).is_some())
+        .map(EndfLibrary::name)
+        .collect::<Vec<_>>();
+    let suggestion = if others.is_empty() {
+        " Load a local evaluation or remove the isotope.".to_owned()
+    } else {
+        format!(" Choose a library that lists it ({}).", others.join(", "))
+    };
+    EndfRetrievalError::NotInLibrary {
+        isotope: isotope_label(isotope),
+        library: library.name().to_owned(),
+        suggestion,
+    }
+}
+
 /// Return the ground-state material number in the selected library.
 pub fn mat_number(isotope: &Isotope, library: EndfLibrary) -> Option<u32> {
     match library {
         EndfLibrary::Tendl2023 => endf_mat::mat_number_tendl(isotope.z(), isotope.a()),
         EndfLibrary::Cendl3_2 => endf_mat::mat_number_cendl(isotope.z(), isotope.a()),
-        _ => endf_mat::mat_number(isotope.z(), isotope.a()),
+        EndfLibrary::EndfB8_0 => endf_mat::mat_number(isotope.z(), isotope.a()),
+        EndfLibrary::EndfB8_1 => lookup(endf_mat::ENDFB81, isotope),
+        EndfLibrary::Jeff3_3 => lookup(endf_mat::JEFF33, isotope),
+        EndfLibrary::Jendl5 => lookup(endf_mat::JENDL5, isotope),
     }
 }
 
@@ -336,7 +376,10 @@ pub fn known_isotopes_for(z: u32, library: EndfLibrary) -> Vec<u32> {
     match library {
         EndfLibrary::Tendl2023 => endf_mat::known_isotopes_tendl(z),
         EndfLibrary::Cendl3_2 => endf_mat::known_isotopes_cendl(z),
-        _ => endf_mat::known_isotopes(z),
+        EndfLibrary::EndfB8_0 => endf_mat::known_isotopes(z),
+        EndfLibrary::EndfB8_1 => masses(endf_mat::ENDFB81, z),
+        EndfLibrary::Jeff3_3 => masses(endf_mat::JEFF33, z),
+        EndfLibrary::Jendl5 => masses(endf_mat::JENDL5, z),
     }
 }
 
@@ -345,7 +388,10 @@ pub fn has_endf_evaluation_for(z: u32, a: u32, library: EndfLibrary) -> bool {
     match library {
         EndfLibrary::Tendl2023 => endf_mat::has_endf_evaluation_tendl(z, a),
         EndfLibrary::Cendl3_2 => endf_mat::has_endf_evaluation_cendl(z, a),
-        _ => endf_mat::has_endf_evaluation(z, a),
+        EndfLibrary::EndfB8_0 => endf_mat::has_endf_evaluation(z, a),
+        EndfLibrary::EndfB8_1 | EndfLibrary::Jeff3_3 | EndfLibrary::Jendl5 => {
+            Isotope::new(z, a).is_ok_and(|iso| mat_number(&iso, library).is_some())
+        }
     }
 }
 
@@ -369,8 +415,12 @@ pub enum EndfRetrievalError {
         message: String,
     },
 
-    #[error("{isotope} is not available in the {library} library")]
-    NotInLibrary { isotope: String, library: String },
+    #[error("{isotope} is not available in {library}.{suggestion}")]
+    NotInLibrary {
+        isotope: String,
+        library: String,
+        suggestion: String,
+    },
 
     #[error("ENDF file is for {found}, but expected {expected}")]
     IsotopeMismatch { expected: String, found: String },
@@ -380,9 +430,6 @@ pub enum EndfRetrievalError {
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-
-    #[error("Isotope not found in MAT database: {0}")]
-    UnknownIsotope(String),
 }
 
 impl EndfRetrievalError {
@@ -417,10 +464,7 @@ impl DownloadError {
     fn into_retrieval_error(self, isotope: &Isotope, library: EndfLibrary) -> EndfRetrievalError {
         match self {
             Self::Http { status, .. } if status == reqwest::StatusCode::NOT_FOUND => {
-                EndfRetrievalError::NotInLibrary {
-                    isotope: isotope_label(isotope),
-                    library: library.cache_dir_name().to_string(),
-                }
+                unavailable(isotope, library)
             }
             other => other.into_retrieval_error_for_url(),
         }
@@ -627,6 +671,34 @@ mod tests {
     fn fe56_distribution_names() {
         let fe = Isotope::new(26, 56).unwrap();
         let lib = EndfLibrary::EndfB8_0;
+        use EndfLibrary::*;
+        let fe60 = Isotope::new(26, 60).unwrap();
+        for (library, listed) in [
+            (EndfB8_0, false),
+            (EndfB8_1, false),
+            (Jeff3_3, true),
+            (Jendl5, true),
+            (Tendl2023, true),
+            (Cendl3_2, false),
+        ] {
+            assert_eq!(mat_number(&fe60, library), listed.then_some(2643));
+            assert_eq!(known_isotopes_for(26, library).contains(&60), listed);
+            assert_eq!(has_endf_evaluation_for(26, 60, library), listed);
+        }
+        for (library, table, count) in [
+            (EndfB8_1, endf_mat::ENDFB81, 535),
+            (Jeff3_3, endf_mat::JEFF33, 545),
+            (Jendl5, endf_mat::JENDL5, 725),
+        ] {
+            assert_eq!(table.len(), count);
+            for &(z, a, mat) in table {
+                let isotope = Isotope::new(z, a).unwrap();
+                assert_eq!(mat_number(&isotope, library), Some(mat));
+            }
+        }
+        assert!(!has_endf_evaluation_for(73, 180, Jeff3_3));
+        assert!(has_endf_evaluation_for(4, 10, Jendl5));
+        assert!(!has_endf_evaluation_for(4, 10, EndfB8_1));
         let url = nndc_endf_url(&fe, lib).unwrap();
         assert_eq!(url.rsplit('/').next(), Some("n-026_Fe_056.endf"));
         assert_eq!(

@@ -522,3 +522,67 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
         .map(crate::counts::error),
     );
 }
+
+pub(super) fn parallel_maps(
+    d: &Dataset,
+    mask: &Array2<bool>,
+    isotopes: &Isotopes,
+    settings: &FitSettings,
+) {
+    let run = |threads, stop| {
+        let mut settings = settings.clone();
+        settings.threads = Some(threads);
+        let last = std::cell::Cell::new(0);
+        map(d, mask, isotopes, &settings, None, &|done, total, _| {
+            assert_eq!(total, 9);
+            assert!(last.replace(done) <= done);
+            done == stop
+        })
+        .unwrap()
+    };
+    let serial = run(1, usize::MAX);
+    let parallel = run(3, usize::MAX);
+    let bits = |plane: &Array2<f64>| plane.mapv(f64::to_bits);
+    assert_eq!(serial.complete, parallel.complete);
+    assert_eq!(serial.status, parallel.status);
+    assert_eq!(serial.failure_messages, parallel.failure_messages);
+    assert_eq!(serial.solver_failures, parallel.solver_failures);
+    assert_eq!(serial.status_counts, parallel.status_counts);
+    assert_eq!(serial.degrees_of_freedom, parallel.degrees_of_freedom);
+    assert_eq!(serial.iterations, parallel.iterations);
+    assert_eq!(serial.termination, parallel.termination);
+    assert_eq!(serial.refinement_level, parallel.refinement_level);
+    assert_eq!(serial.dropped_bins, parallel.dropped_bins);
+    assert_eq!(serial.domain_excluded, parallel.domain_excluded);
+    assert_eq!(bits(&serial.statistic), bits(&parallel.statistic));
+    assert_eq!(bits(&serial.max_shift), bits(&parallel.max_shift));
+    assert_eq!(bits(&serial.reference_ev), bits(&parallel.reference_ev));
+    assert_eq!(
+        serial.max_pre_origin_fraction.as_ref().map(bits),
+        parallel.max_pre_origin_fraction.as_ref().map(bits)
+    );
+    let values = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(
+        serial.shared_beam.as_deref().map(values),
+        parallel.shared_beam.as_deref().map(values)
+    );
+    assert_eq!(
+        values(&serial.beam_knots_us),
+        values(&parallel.beam_knots_us)
+    );
+    assert_eq!(serial.names, parallel.names);
+    assert_eq!(serial.parameter_names, parallel.parameter_names);
+    assert_eq!(serial.estimates.len(), parallel.estimates.len());
+    for (name, a) in &serial.estimates {
+        let b = &parallel.estimates[name];
+        assert_eq!(bits(&a.value), bits(&b.value));
+        assert_eq!(bits(&a.standard_error), bits(&b.standard_error));
+        assert_eq!(a.bound, b.bound);
+        assert_eq!(a.determined, b.determined);
+    }
+    let stopped = run(3, 2 + usize::from(settings.path == FitPath::Transmission));
+    assert!(!stopped.complete);
+    assert_eq!(stopped.status_counts["fitted"], 2);
+    assert_eq!(stopped.status[[0, 0]], serial.status[[0, 0]]);
+    assert_eq!(stopped.status[[0, 1]], serial.status[[0, 1]]);
+}

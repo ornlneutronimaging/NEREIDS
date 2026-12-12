@@ -70,6 +70,8 @@ def test_load_endf_file():
 def test_load_endf(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="Unknown library"):
         nr.load_endf(26, 56, library="invalid")
+    with pytest.raises(ValueError, match=r"Fe-60 .*ENDF/B-VIII.1.*JEFF-3.3, JENDL-5"):
+        nr.load_endf(26, 60)
     if sys.platform in ("linux", "darwin"):
         monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))

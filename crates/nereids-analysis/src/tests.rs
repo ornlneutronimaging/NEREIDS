@@ -678,6 +678,9 @@ fn embedded_project_matches_library_calls() {
         unreachable!()
     };
     Arc::make_mut(sample)[[0, 0, 4]] = -1.;
+    for x in 0..9 {
+        Arc::make_mut(sample)[[1, 0, x]] += x as f64;
+    }
     let corrupt_map = |settings| {
         map(
             &corrupt,
@@ -701,6 +704,7 @@ fn embedded_project_matches_library_calls() {
         .unwrap();
         assert!(!stopped.complete);
         assert_eq!(stopped.status_counts["fitted"], 2);
+        adapters::parallel_maps(&corrupt, &tile_mask, &isotopes, settings);
         let bad = corrupt_map(settings);
         assert!(bad.complete);
         assert!(bad.pixel(0, 4).unwrap().is_err());

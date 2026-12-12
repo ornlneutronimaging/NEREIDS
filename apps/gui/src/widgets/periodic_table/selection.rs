@@ -1,5 +1,5 @@
 use super::*;
-use crate::widgets::design;
+use nereids_core::types::Isotope;
 
 /// Clean up modal state on close.
 pub(super) fn close_modal(state: &mut AppState) {
@@ -12,13 +12,11 @@ pub(super) fn close_modal(state: &mut AppState) {
 pub(super) fn add_selected_isotopes(state: &mut AppState) {
     let density = state.periodic_table_density;
     let lib = state.endf_library;
-    let selected: Vec<(u32, u32)> = state
+    let (selected, unavailable): (Vec<_>, Vec<_>) = state
         .periodic_table_selected_isotopes
         .iter()
         .copied()
-        .filter(|&(z, a)| retrieval::has_endf_evaluation_for(z, a, lib))
-        .collect();
-    let skipped_unavailable = state.periodic_table_selected_isotopes.len() - selected.len();
+        .partition(|&(z, a)| retrieval::has_endf_evaluation_for(z, a, lib));
 
     let mut added = 0usize;
     let mut skipped_dup = 0usize;
@@ -133,11 +131,10 @@ pub(super) fn add_selected_isotopes(state: &mut AppState) {
     if skipped_group > 0 {
         skip_parts.push(format!("{skipped_group} skipped (element group exists)"));
     }
-    if skipped_unavailable > 0 {
-        let lib_label = design::library_name(lib);
-        skip_parts.push(format!(
-            "{skipped_unavailable} skipped (not in {lib_label})"
-        ));
+    for (z, a) in unavailable {
+        if let Ok(iso) = Isotope::new(z, a) {
+            skip_parts.push(retrieval::unavailable(&iso, lib).to_string());
+        }
     }
     if !skip_parts.is_empty() {
         let skip_msg = skip_parts.join(", ");
@@ -163,12 +160,10 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
     let natural = group.members();
     let known_a: std::collections::HashSet<u32> =
         retrieval::known_isotopes_for(z, lib).into_iter().collect();
-    if !natural.iter().all(|(iso, _)| known_a.contains(&iso.a())) {
-        let lib_label = design::library_name(lib);
-        state.notices.analysis(
-            crate::notice::Operation::Fetch,
-            crate::notice::operation::incomplete_group(lib_label),
-        );
+    if let Some((iso, _)) = natural.iter().find(|(iso, _)| !known_a.contains(&iso.a())) {
+        state
+            .notices
+            .unavailable(&retrieval::unavailable(iso, lib).to_string(), false, None);
         return;
     }
     if state.isotope_groups.iter().any(|g| g.z == z) {

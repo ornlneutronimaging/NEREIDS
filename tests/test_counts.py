@@ -209,7 +209,7 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert stopped.value.cancelled and seen == [(0, 9, stopped.value.statistic)]
     cal, statistics = nereids.calibrate_counts(sample, beam, *reference, **calibration, threads=4)
     assert statistics["threads_used"] == 1
-    with pytest.raises(nereids.AnalysisError, match="at least one calibration thread"):
+    with pytest.raises(nereids.AnalysisError, match="at least one worker thread"):
         nereids.calibrate_counts(sample, beam, *reference, **calibration, threads=0)
     single = nereids.fit_counts(sample, beam, *reference, **(options | {"t0_us": cal.t0_us}))
     assert cal.flight_path_m == 10.

@@ -241,9 +241,13 @@ pub(crate) fn execute(
     state: &mut AppState,
     selection: Selection,
 ) -> Result<(), nereids_analysis::AnalysisError> {
-    let panel = Panel::new(state)?;
+    let mut panel = Panel::new(state)?;
     let target = match selection {
         Selection::Map => {
+            panel.settings.threads.get_or_insert_with(|| {
+                let cores = std::thread::available_parallelism().map_or(1, usize::from);
+                cores.saturating_sub(1).clamp(1, 4)
+            });
             let (_, h, w) = panel.dataset.shape();
             let mask = nereids_analysis::region_mask(
                 (h, w),

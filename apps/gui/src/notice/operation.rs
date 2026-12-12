@@ -149,24 +149,11 @@ pub(crate) fn missing_trace() -> AnalysisError {
 pub(crate) fn trace_failure(detail: String) -> AnalysisError {
     AnalysisError::Input(Diagnostic::explained(q::TRACE_FAILURE, detail))
 }
-pub(crate) fn incomplete_group(library: &str) -> AnalysisError {
-    let message = format!(
-        "{library} lacks some naturally occurring isotopes. Choose another library or individual isotopes."
-    );
-    AnalysisError::Input(message.into())
-}
 pub(crate) fn unselected_isotope(label: &str) -> AnalysisError {
     AnalysisError::Input(
         format!("The file contains data for {label}. Add that isotope or choose a matching file.")
             .into(),
     )
-}
-
-pub(crate) fn unavailable_isotope(symbol: &str) -> AnalysisError {
-    let message = format!(
-        "The selected library has no data for {symbol}. Choose another library or remove the isotope."
-    );
-    AnalysisError::Input(message.into())
 }
 
 pub(crate) const PROJECT_WARNING: &str = "The project needs attention. Review its inputs.";
