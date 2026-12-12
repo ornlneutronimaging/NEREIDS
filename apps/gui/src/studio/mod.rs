@@ -18,10 +18,10 @@ pub(crate) fn studio_content(ui: &mut egui::Ui, state: &mut AppState) {
     let has_results = state.spatial_result.is_some();
 
     if let Some(ref r) = state.spatial_result {
-        let has_temp = r.temperature_map.is_some();
-        let needed = r.density_maps.len() + 1 + has_temp as usize;
+        let has_temp = r.temperature_plane().is_some();
+        let needed = r.density_count() + 1 + has_temp as usize;
         if state.tile_display.len() < needed {
-            state.init_tile_display(r.density_maps.len());
+            state.init_tile_display(r.density_count());
         }
     }
 
@@ -78,12 +78,11 @@ fn doc_tab_bar(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn analysis_tab(ui: &mut egui::Ui, state: &mut AppState) {
-    let (n_density, symbols, density_maps) = match state.spatial_result {
+    let (n_density, symbols) = match state.spatial_result {
         Some(ref r) => {
             let symbols = r.isotope_labels.clone();
-            let n_density = r.density_maps.len().min(symbols.len());
-            let density_maps = r.density_maps.clone();
-            (n_density, symbols, density_maps)
+            let n_density = r.density_count().min(symbols.len());
+            (n_density, symbols)
         }
         None => return,
     };
@@ -96,7 +95,7 @@ fn analysis_tab(ui: &mut egui::Ui, state: &mut AppState) {
     let has_temp_map_early = state
         .spatial_result
         .as_ref()
-        .is_some_and(|r| r.temperature_map.is_some());
+        .is_some_and(|r| r.temperature_plane().is_some());
     let n_options_early = n_density + has_temp_map_early as usize;
     if state.studio_analysis_isotope >= n_options_early {
         state.studio_analysis_isotope = 0;
@@ -116,7 +115,7 @@ fn analysis_tab(ui: &mut egui::Ui, state: &mut AppState) {
             egui::vec2(left_width, ui.available_height().max(400.0)),
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
-                analysis_map_column(ui, state, n_density, &symbols, &density_maps);
+                analysis_map_column(ui, state, n_density, &symbols);
             },
         );
 
@@ -138,12 +137,11 @@ fn analysis_map_column(
     state: &mut AppState,
     n_density: usize,
     symbols: &[String],
-    density_maps: &[ndarray::Array2<f64>],
 ) {
     let has_temp_map = state
         .spatial_result
         .as_ref()
-        .is_some_and(|r| r.temperature_map.is_some());
+        .is_some_and(|r| r.temperature_plane().is_some());
     // The temperature tile follows the last density map.
     let n_options = n_density + has_temp_map as usize;
 
@@ -191,12 +189,15 @@ fn analysis_map_column(
         .is_some_and(|t| t.show_colorbar);
 
     let map_data: Option<&ndarray::Array2<f64>> = if tile_idx < n_density {
-        density_maps.get(tile_idx)
+        state
+            .spatial_result
+            .as_ref()
+            .and_then(|r| r.density_plane(tile_idx, false))
     } else if has_temp_map && tile_idx == n_density {
         state
             .spatial_result
             .as_ref()
-            .and_then(|r| r.temperature_map.as_ref())
+            .and_then(|r| r.temperature_plane())
     } else {
         None
     };
@@ -289,11 +290,11 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
         axis: state.analyze_spectrum_axis,
         energies: state.energies.as_deref(),
-        spectrum_values: state.spectrum_values.as_ref().map(|v| v.as_slice()),
-        spectrum_unit: state.spectrum_unit,
-        spectrum_kind: state.spectrum_kind,
-        flight_path_m: state.beamline.flight_path_m,
-        delay_us: state.beamline.delay_us,
+        spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
+        spectrum_unit: state.axis.unit,
+        spectrum_kind: state.axis.kind,
+        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
+        delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
         n_tof,
     }) else {
         ui.label("No energy grid loaded.");
@@ -319,56 +320,26 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    let counts_fit = state.counts_pixel.as_ref().or_else(|| {
-        state
-            .counts_spatial
-            .as_ref()?
-            .get((y, x))?
-            .as_ref()?
-            .as_ref()
-            .ok()
-    });
+    let mapped = crate::guided::analyze::map_pixel(state, y, x);
+    let counts_fit = state
+        .counts_pixel
+        .as_ref()
+        .or_else(|| mapped.as_ref()?.counts.as_ref());
+
     let measured_points: PlotPoints = (0..n_plot)
         .filter(|&i| x_values[i].is_finite())
         .filter_map(|i| {
-            let ratio = if counts_fit.is_some() {
-                let (sample, open) = match state
-                    .counts_pixel
-                    .as_ref()
-                    .and(state.counts_observed.as_ref())
-                {
-                    Some(d) => (d.sample[i] as f64, d.open[i] as f64),
-                    None => (
-                        state.sample_data.as_ref()?[[i, y, x]],
-                        state.open_beam_data.as_ref()?[[i, y, x]],
-                    ),
-                };
-                if open == 0.0 {
-                    return None;
-                }
-                sample / (state.counts_charge_ratio() * open)
+            let ratio = if let Some(f) = counts_fit {
+                *f.observed_transmission.get(i)?
             } else {
                 norm.transmission[[i, y, x]]
             };
-            Some([x_values[i], ratio])
+            nereids_analysis::plot_point(x_values[i], ratio)
         })
         .collect();
     let measured_line = Line::new("Measured", measured_points);
-    let fit_line = if let Some(f) = counts_fit {
-        let c = state.counts_charge_ratio();
-        let pts: PlotPoints = x_values
-            .iter()
-            .zip(f.expected_sample.iter().zip(&f.expected_open))
-            .filter(|(_, (_, o))| **o > 0.0)
-            .map(|(&x, (&s, &o))| [x, s / (c * o)])
-            .collect();
-        Some(Line::new("Fitted transmission", pts))
-    } else {
-        state
-            .pixel_fit_result
-            .as_ref()
-            .and_then(|result| design::build_fit_line(state, result, &x_values, n_plot))
-    };
+    let fit_line = crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, y, x)
+        .and_then(|result| design::build_fit_line(&result, &x_values, n_plot));
     let plot_height = ui.available_height().clamp(200.0, 400.0);
     Plot::new("studio_spectrum")
         .height(plot_height)
@@ -384,12 +355,11 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
 
     if let Some(ref result) = state.pixel_fit_result {
         ui.separator();
+        if let Some(report) = &result.report {
+            crate::guided::result_widgets::parameter_list(ui, report);
+        }
         ui.horizontal(|ui| {
-            let (label, color) = if result.converged {
-                ("Converged", crate::theme::semantic::GREEN)
-            } else {
-                ("NOT converged", crate::theme::semantic::RED)
-            };
+            let (label, color) = crate::guided::result_widgets::fit_status(result);
             ui.label(egui::RichText::new(label).color(color).strong());
             let (gof_label, quality) = counts_fit
                 .map_or(("chi2_r", result.reduced_chi_squared), |f| {
@@ -429,9 +399,7 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 4.0, dot_color);
-                    if state.uncertainty_is_estimated {
-                        ui.label(format!("{}: {:.4e}", entry.symbol, result.densities[i]));
-                    } else {
+                    {
                         let unc_str = result
                             .uncertainties
                             .as_ref()
@@ -446,6 +414,13 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
 
+        if result
+            .report
+            .as_ref()
+            .is_some_and(|r| r.errors_scaled_by_residual_variance)
+        {
+            ui.label("Standard errors scaled by the residual variance");
+        }
         let enabled_individual_count = state
             .isotope_entries
             .iter()
@@ -466,12 +441,7 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
                             let (rect, _) = ui
                                 .allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                             ui.painter().circle_filled(rect.center(), 4.0, dot_color);
-                            if state.uncertainty_is_estimated {
-                                ui.label(format!(
-                                    "{}: {:.4e}",
-                                    group.name, result.densities[group_idx]
-                                ));
-                            } else {
+                            {
                                 let unc_str = result
                                     .uncertainties
                                     .as_ref()

@@ -4,6 +4,7 @@
 - [Installation](./installation.md)
 - [Quickstart: Python](./quickstart-python.md)
 - [Mapping isotopic areal densities](./isotopic-density-mapping.md)
+- [Analysis defaults](./defaults.md)
 - [Python API Reference](./python-api.md)
 - [Data I/O and NeXus/TOF](./data-io.md)
 - [Instrument Resolution & Calibration](./resolution-calibration.md)

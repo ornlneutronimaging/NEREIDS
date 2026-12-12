@@ -591,8 +591,8 @@ fn fit_cached<'a>(
 
 mod map;
 pub use map::{
-    Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
-    map_transmission_with_region,
+    PixelAxis, Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
+    map_transmission_with_region, visit_transmission_map, visit_transmission_pixels,
 };
 
 pub struct Reference<'a> {
@@ -630,6 +630,48 @@ pub fn predict_sampled_transmission(
         .map(|(_, x, _)| x)
         .collect::<Vec<_>>();
     model.predict(&start).map_err(TransmissionError::from)
+}
+
+pub fn predict_at_level(
+    data: &TransmissionData<'_>,
+    config: &TransmissionConfig<'_>,
+    level: usize,
+    domain_excluded: &[bool],
+    parameters: &[f64],
+) -> Result<Vec<f64>, TransmissionError> {
+    let n = data.times_us.len();
+    if level > 5 || data.sigma.len() != n || data.excluded.is_some_and(|m| m.len() != n) {
+        return Err(TransmissionError::InvalidInput);
+    }
+    let prepare = |level, previous| {
+        Prepared::at_level(
+            data.times_us,
+            config,
+            level,
+            data.bin_edges_us,
+            data.incident_flux,
+            Some(domain_excluded),
+            previous,
+        )
+    };
+    let first = prepare(0, None)?;
+    if parameters.len() != first.start.len() {
+        return Err(TransmissionError::InvalidInput);
+    }
+    let fine;
+    let model = if level == 0 {
+        &first
+    } else {
+        fine = prepare(level, Some(&first))?;
+        &fine
+    };
+    let mut prediction = model.evaluate(parameters, false)?;
+    for (i, value) in prediction.iter_mut().enumerate() {
+        if data.sigma[i] == f64::INFINITY || data.excluded.is_some_and(|mask| mask[i]) {
+            *value = f64::NAN;
+        }
+    }
+    Ok(prediction)
 }
 
 pub fn calibrate_transmission(

@@ -1,6 +1,7 @@
 use super::*;
 use ndarray::{Array2, Array3};
-use nereids_io::project::{load_project, save_project, save_project_with_data};
+use nereids_analysis::load_project;
+use nereids_io::project::{save_project, save_project_with_data};
 
 fn refit_active_mask(state: &AppState) -> Option<Array2<bool>> {
     assert!(state.rois.is_empty());
@@ -364,9 +365,9 @@ fn independent_panel_settings_and_session_calibration() {
     state.set_fit_input(FitInput::RawCounts);
     state.temperature_k = 357.;
     state.normalization_reference_ev = Some(12.);
-    state.spectrum_unit = SpectrumUnit::TofMicroseconds;
-    state.spectrum_kind = SpectrumValueKind::BinEdges;
-    state.spectrum_values = Some(Arc::new(vec![10., 14., 21.]));
+    state.axis.unit = SpectrumUnit::TofMicroseconds;
+    state.axis.kind = SpectrumValueKind::BinEdges;
+    state.axis.values = vec![10., 14., 21.];
     let mut cal = Calibration::new(
         EnergyScale {
             t0_us: 2.,
@@ -412,7 +413,10 @@ fn independent_panel_settings_and_session_calibration() {
         let mut loaded = AppState::default();
         state_from_snapshot(load_project(&external).unwrap(), &mut loaded, &external).unwrap();
         assert_eq!(
-            (loaded.beamline.delay_us, loaded.beamline.flight_path_m),
+            (
+                loaded.geometry.time_zero_us.unwrap_or(f64::NAN),
+                loaded.geometry.flight_path_m.unwrap_or_default()
+            ),
             (4., 20.)
         );
         assert_eq!(loaded.fit_energy_scale, fit);
@@ -423,13 +427,9 @@ fn independent_panel_settings_and_session_calibration() {
             fit
         );
         let energy = |t: f64| 0.5 * 1.67492749804e-27 * (20e6 / (t - 4.)).powi(2) / 1.602176634e-19;
-        assert!(
-            (loaded.energies.as_ref().unwrap()[0] / (energy(400.) * energy(410.)).sqrt() - 1.)
-                .abs()
-                < 1e-8
-        );
-        loaded.beamline.delay_us = 7.;
-        loaded.beamline.flight_path_m = 40.;
+        assert!((loaded.energies.as_ref().unwrap()[0] / energy(405.) - 1.).abs() < 1e-8);
+        loaded.geometry.time_zero_us = Some(7.);
+        loaded.geometry.flight_path_m = Some(40.);
         let panel = snapshot_from_state(&loaded).transmission;
         assert_eq!(panel.time_zero_us, Some(FitParameter::Fixed(7.)));
         assert_eq!(
@@ -449,10 +449,7 @@ fn independent_panel_settings_and_session_calibration() {
     state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
     assert_eq!(restored.temperature_k, 357.);
     assert_eq!(restored.normalization_reference_ev, Some(12.));
-    assert_eq!(
-        restored.spectrum_values.as_deref().unwrap(),
-        &[10., 14., 21.]
-    );
+    assert_eq!(restored.spectrum_values().unwrap(), &[10., 14., 21.]);
     restored.set_fit_input(FitInput::NormalizedTransmission);
     assert_eq!(restored.temperature_k, 318.);
     let panel = crate::panel_settings::transmission(&restored);

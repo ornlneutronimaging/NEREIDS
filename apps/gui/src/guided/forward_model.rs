@@ -64,7 +64,7 @@ pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         ui,
         &mut state.fm_resolution_enabled,
         &mut state.fm_resolution_mode,
-        state.beamline.flight_path_m,
+        state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::ForwardModel,
     );
@@ -213,7 +213,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
                 state.periodic_table_open = true;
                 state.periodic_table_target = PeriodicTableTarget::ForwardModel;
                 state.periodic_table_selected_z = None;
-                state.periodic_table_density = 0.001;
+                state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
             }
         });
 
@@ -284,12 +284,9 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let energies: Vec<f64> = if let Some(ref e) = state.energies {
         e.clone()
     } else {
-        let n = 2000;
-        let e_min = 1.0_f64;
-        let e_max = 100.0_f64;
-        (0..n)
-            .map(|i| e_min * (e_max / e_min).powf(i as f64 / (n - 1).max(1) as f64))
-            .collect()
+        let n = nereids_analysis::defaults::TOOL_GRID_POINTS;
+        let (e_min, e_max) = nereids_analysis::defaults::TOOL_ENERGY_RANGE;
+        nereids_analysis::energy_grid(e_min, e_max, n, nereids_analysis::Spacing::Log).unwrap()
     };
 
     let current_grid = state.energies.as_deref();
@@ -304,7 +301,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let instrument = match design::build_resolution_function(
             state.fm_resolution_enabled,
             &state.fm_resolution_mode,
-            state.beamline.flight_path_m,
+            state.geometry.flight_path_m.unwrap_or_default(),
         ) {
             Ok(instrument) => instrument,
             Err(message) => {
@@ -319,12 +316,14 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .collect();
 
         let predict = |materials: &[(nereids_endf::resonance::ResonanceData, f64)]| {
-            crate::transmission::preview(
+            nereids_analysis::predict(
                 &energies,
                 materials,
                 state.fm_temperature_k,
                 instrument.as_ref(),
             )
+            .map(|r| r.predicted)
+            .map_err(|e| e.to_string())
         };
         match predict(&isotopes) {
             Ok(combined) => state.fm_spectrum = Some(combined),
@@ -346,17 +345,28 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     let plot_energies = state.fm_energies.as_ref().unwrap_or(&energies);
 
-    let (x_values, x_label) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
+    if state.fm_spectrum_axis == SpectrumAxis::TofMicroseconds
+        && let Some(reason) =
+            nereids_analysis::FlightPathReason::MeasuredTime.missing(state.geometry)
+    {
+        ui.label(format!(
+            "{reason} Check Delay (μs) and Flight path in Configure."
+        ));
+        return;
+    }
+    let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
         axis: state.fm_spectrum_axis,
         energies: Some(plot_energies),
         spectrum_values: Some(plot_energies),
         spectrum_unit: SpectrumUnit::EnergyEv,
         spectrum_kind: SpectrumValueKind::BinCenters,
-        flight_path_m: state.beamline.flight_path_m,
-        delay_us: state.beamline.delay_us,
+        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
+        delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
         n_tof: plot_energies.len(),
-    })
-    .unwrap_or_else(|| (plot_energies.clone(), "Energy (eV)"));
+    }) else {
+        ui.label("Check the energy axis and detector geometry.");
+        return;
+    };
 
     let plot_height = ui.available_height().clamp(300.0, 350.0);
     Plot::new("fm_spectrum_plot")

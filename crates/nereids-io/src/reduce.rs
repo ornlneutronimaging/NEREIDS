@@ -1,4 +1,4 @@
-use ndarray::{Array1, Array2, Array3, Axis, Zip, s};
+use ndarray::{Array2, Array3, Axis, Zip, s};
 
 use crate::error::{IoError, format_shape};
 
@@ -143,44 +143,6 @@ fn validate_counts<D: ndarray::Dimension>(
             "{field} counts at flat index {i} must be finite and >= 0, got {v}"
         ))
     })
-}
-
-/// Average spectra over a rectangular region of interest.
-///
-/// # Arguments
-/// * `data` — 3D array with shape (n_tof, height, width).
-/// * `y_range` — Row range (start..end).
-/// * `x_range` — Column range (start..end).
-///
-/// # Errors
-/// Returns `IoError::InvalidParameter` if the ROI is empty or exceeds the
-/// spatial dimensions of `data`.
-///
-/// # Returns
-/// Averaged 1D spectrum of length n_tof.
-pub fn average_roi(
-    data: &Array3<f64>,
-    y_range: std::ops::Range<usize>,
-    x_range: std::ops::Range<usize>,
-) -> Result<Array1<f64>, IoError> {
-    if y_range.is_empty() || x_range.is_empty() {
-        return Err(IoError::InvalidParameter(
-            "ROI ranges must be non-empty for average_roi".into(),
-        ));
-    }
-    if y_range.end > data.shape()[1] || x_range.end > data.shape()[2] {
-        return Err(IoError::InvalidParameter(format!(
-            "ROI range ({}..{}, {}..{}) exceeds data spatial dims ({}, {})",
-            y_range.start,
-            y_range.end,
-            x_range.start,
-            x_range.end,
-            data.shape()[1],
-            data.shape()[2],
-        )));
-    }
-    let roi = data.slice(ndarray::s![.., y_range, x_range]);
-    Ok(roi.mean_axis(Axis(2)).unwrap().mean_axis(Axis(1)).unwrap())
 }
 
 /// Average selected pixels per bin and propagate independent standard uncertainties.
@@ -551,3 +513,9 @@ pub fn require_matching_edges(sample: &[f64], open_beam: &[f64]) -> Result<(), I
 
 #[cfg(test)]
 mod tests;
+
+mod region;
+pub use region::{
+    Exposure, check_signal, combine_masks, normalize_pooled, pool_counts, pool_signal,
+    resolve_exposure,
+};

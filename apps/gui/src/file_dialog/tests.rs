@@ -86,7 +86,7 @@ fn dispatch_spectrum_clears_derived_data() {
         .inject(DialogIntent::SpectrumFile, PathBuf::from("/data/spec.csv"));
     dispatch_results(&mut state);
     assert_eq!(state.spectrum_path, Some(PathBuf::from("/data/spec.csv")));
-    assert!(state.spectrum_values.is_none());
+    assert!(state.spectrum_values().is_none());
     assert!(state.energies.is_none());
     assert!(!state.load_error);
 }
@@ -118,7 +118,7 @@ fn dispatch_resolution_file_bad_file_sets_error() {
             ResolutionMode::Gaussian { .. }
         ));
     }
-    state.beamline.flight_path_m = 20.;
+    state.geometry.flight_path_m = Some(20.);
     state.file_dialogs.inject(
         DialogIntent::ResolutionFile(ResolutionTarget::Configure),
         tmp.path().to_path_buf(),
@@ -139,6 +139,7 @@ fn dispatch_resolution_file_bad_file_sets_error() {
 fn spatial_result_with(labels: &[&str], with_temperature: bool) -> crate::fit_display::MapDisplay {
     let map = || ndarray::Array2::from_shape_fn((2, 2), |(y, x)| (y * 2 + x) as f64);
     crate::fit_display::MapDisplay {
+        report: None,
         density_maps: labels.iter().map(|_| map()).collect(),
         uncertainty_maps: labels.iter().map(|_| map()).collect(),
         chi_squared_map: map(),
@@ -151,10 +152,7 @@ fn spatial_result_with(labels: &[&str], with_temperature: bool) -> crate::fit_di
         isotope_labels: labels.iter().map(|s| s.to_string()).collect(),
         anorm_map: None,
         background_maps: None,
-        back_d_map: None,
-        back_f_map: None,
-        t0_us_map: None,
-        l_scale_map: None,
+
         energy_scale_flight_path_m: None,
         baseline_global: None,
         baseline_e_ref_ev: None,

@@ -1,0 +1,256 @@
+use crate::*;
+use ndarray::Array2;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Quality {
+    Good,
+    Caution,
+    Poor,
+    Unknown,
+    Unweighted,
+}
+
+impl Quality {
+    pub fn from_reduced(value: Option<f64>, unweighted: bool) -> Self {
+        if unweighted {
+            return Self::Unweighted;
+        }
+        match value {
+            Some(v) if v.is_finite() && v >= 0. => {
+                if v < 2. {
+                    Self::Good
+                } else if v < 5. {
+                    Self::Caution
+                } else {
+                    Self::Poor
+                }
+            }
+            _ => Self::Unknown,
+        }
+    }
+}
+
+pub fn fit_caution(report: &FitReport) -> Option<&'static str> {
+    if !report.undetermined.is_empty() {
+        Some("Fit has undetermined parameters")
+    } else if report
+        .estimates
+        .iter()
+        .any(|e| matches!(e.bound, Bound::Lower | Bound::Upper))
+    {
+        Some("Fit reached a parameter bound")
+    } else if report.dropped_bins > 0 {
+        Some("Fit excluded bins with missing uncertainty")
+    } else {
+        None
+    }
+}
+
+pub fn plot_point(x: f64, y: f64) -> Option<[f64; 2]> {
+    (x.is_finite() && y.is_finite()).then_some([x, y])
+}
+
+pub(crate) fn residuals(values: impl Iterator<Item = Option<f64>>) -> Residuals {
+    let values: Vec<_> = values.map(|v| v.filter(|x| x.is_finite())).collect();
+    let n = values.iter().flatten().count();
+    let mean = (n > 0).then(|| values.iter().flatten().sum::<f64>() / n as f64);
+    let rms =
+        (n > 0).then(|| (values.iter().flatten().map(|v| v * v).sum::<f64>() / n as f64).sqrt());
+    let max_abs = values.iter().flatten().map(|v| v.abs()).reduce(f64::max);
+    Residuals {
+        values,
+        mean,
+        rms,
+        max_abs,
+    }
+}
+#[derive(Default)]
+pub struct RegionalFit {
+    pub fit: Option<FitReport>,
+    pub held: Vec<(String, String, bool)>,
+}
+
+pub const FITTED: u8 = 1;
+pub const UNVISITED: u8 = 8;
+pub const STATISTICAL: &str = "Statistical convergence";
+pub const STEP_SIZE: &str = "Step-size convergence";
+
+pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)]) -> MapReport {
+    let (_, h, w) = input.dataset.shape();
+    let shape = (h, w);
+    let mut status = Array2::zeros(shape);
+    for &p in coords {
+        status[p] = UNVISITED;
+    }
+    MapReport {
+        complete: false,
+        provenance: input.provenance.clone(),
+        names: vec![],
+        estimates: BTreeMap::new(),
+        status,
+        statistic: Array2::from_elem(shape, f64::NAN),
+        degrees_of_freedom: Array2::zeros(shape),
+        iterations: Array2::zeros(shape),
+        refinement_level: Array2::zeros(shape),
+        termination: Array2::zeros(shape),
+        max_shift: Array2::from_elem(shape, f64::NAN),
+        max_pre_origin_fraction: None,
+        reference_ev: Array2::from_elem(shape, f64::NAN),
+        dropped_bins: Array2::zeros(shape),
+        failure_messages: BTreeMap::new(),
+        status_counts: BTreeMap::from([("masked".into(), h * w - coords.len())]),
+        shared_beam: None,
+        domain_excluded: vec![],
+        unweighted: matches!(
+            input.dataset.measurement,
+            Measurement::Transmission {
+                uncertainty: Uncertainty::Unweighted,
+                ..
+            }
+        ),
+    }
+}
+
+pub(crate) fn store_pixel(
+    out: &mut MapReport,
+    p: (usize, usize),
+    result: Result<FitReport, AnalysisError>,
+) {
+    if let Err(e) = &result {
+        out.failure_messages
+            .insert(p.0 * out.status.ncols() + p.1, e.to_string());
+    }
+    let (code, label) = match result {
+        Ok(f) => {
+            if out.names.is_empty() {
+                out.names = f.estimates.iter().map(|e| e.name.clone()).collect();
+            }
+            let shape = out.status.dim();
+            for e in f.estimates {
+                let m = out
+                    .estimates
+                    .entry(e.name.clone())
+                    .or_insert_with(|| EstimateMap {
+                        value: Array2::from_elem(shape, f64::NAN),
+                        standard_error: Array2::from_elem(shape, f64::NAN),
+                        bound: Array2::zeros(shape),
+                        determined: Array2::zeros(shape),
+                    });
+                m.value[p] = e.value;
+                m.standard_error[p] = e.standard_error.unwrap_or(f64::NAN);
+                m.bound[p] = match e.bound {
+                    Bound::Free => 0,
+                    Bound::Lower => 1,
+                    Bound::Upper => 2,
+                    Bound::Fixed => 3,
+                };
+                m.determined[p] = u8::from(!f.undetermined.contains(&e.name));
+            }
+            let (Statistic::ChiSquare(v) | Statistic::Deviance(v)) = f.statistic;
+            out.statistic[p] = v;
+            out.degrees_of_freedom[p] = f.degrees_of_freedom;
+            out.iterations[p] = f.iterations;
+            out.refinement_level[p] = f.grid.level as u8;
+            out.termination[p] = match f.termination.as_str() {
+                STATISTICAL => 1,
+                STEP_SIZE => 2,
+                _ => 3,
+            };
+            out.dropped_bins[p] = f.dropped_bins;
+            if let Some(omitted) = f.grid.max_pre_origin_fraction {
+                out.max_pre_origin_fraction
+                    .get_or_insert_with(|| Array2::from_elem(shape, f64::NAN))[p] = omitted;
+            }
+            out.max_shift[p] = f.grid.max_shift.unwrap_or(f64::NAN);
+            out.reference_ev[p] = f.reference_energy_ev;
+            (FITTED, "fitted")
+        }
+        Err(AnalysisError::Input(_)) => (2, "input"),
+        Err(AnalysisError::Geometry(_)) => (3, "geometry"),
+        Err(AnalysisError::Model { .. }) => (4, "model"),
+        Err(AnalysisError::Io(_)) => (5, "io"),
+        Err(AnalysisError::Convergence { .. }) => (6, "convergence"),
+        Err(AnalysisError::Cancelled) => (7, "cancelled"),
+    };
+    out.status[p] = code;
+    *out.status_counts.entry(label.into()).or_default() += 1;
+}
+
+pub(crate) fn calibration_report(
+    (c, s): (
+        nereids_physics::calibration::Calibration,
+        nereids_physics::calibration::CalibrationStatistics,
+    ),
+    bin_averaged: bool,
+    errors_scaled_by_residual_variance: bool,
+) -> CalibrationReport {
+    use nereids_physics::calibration::FitStatistic;
+    CalibrationReport {
+        errors_scaled_by_residual_variance,
+        standard_errors: crate::calibration::standard_errors(&c),
+        calibration: crate::calibration::save(&c),
+        statistic: match s.statistic {
+            FitStatistic::ChiSquare(v) => Statistic::ChiSquare(v),
+            FitStatistic::Deviance(v) => Statistic::Deviance(v),
+        },
+        degrees_of_freedom: s.degrees_of_freedom,
+        termination: s.termination.into(),
+        iterations: s.iterations,
+        grid: GridDiagnostics {
+            bin_averaged,
+            level: s.refinement_level,
+            max_shift: s.max_grid_shift,
+            max_pre_origin_fraction: None,
+        },
+        reference_energy_ev: s.reference_energy_ev,
+    }
+}
+
+pub fn map_mean(values: &Array2<f64>, converged: &Array2<bool>) -> Option<f64> {
+    if values.dim() != converged.dim() {
+        return None;
+    }
+    let (sum, n) = values
+        .iter()
+        .zip(converged)
+        .filter(|(v, c)| v.is_finite() && **c)
+        .fold((0., 0usize), |(sum, n), (&v, _)| (sum + v, n + 1));
+    (n > 0).then(|| sum / n as f64)
+}
+
+pub fn convergence_count(fitted: usize, total: usize) -> (f64, Quality) {
+    let pct = if total > 0 {
+        100. * fitted as f64 / total as f64
+    } else {
+        0.
+    };
+    (
+        pct,
+        if pct > 95. {
+            Quality::Good
+        } else if pct > 50. {
+            Quality::Caution
+        } else {
+            Quality::Poor
+        },
+    )
+}
+
+pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
+    (
+        Array2::from_shape_fn(report.status.dim(), |p| {
+            report
+                .pixel_statistic(p)
+                .half_deviance()
+                .unwrap_or(f64::NAN)
+        }),
+        Array2::from_shape_fn(report.status.dim(), |p| {
+            if report.status[p] == 1 {
+                report.degrees_of_freedom[p] as f64
+            } else {
+                f64::NAN
+            }
+        }),
+    )
+}

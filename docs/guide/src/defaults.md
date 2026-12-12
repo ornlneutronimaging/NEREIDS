@@ -1,0 +1,14 @@
+| Quantity | Default from 0.4.0 | Was |
+|---|---|---|
+| Temperature | 293.6 K fixed; when free, bounds [1 K, none] | GUI 296 K; Python lower bound 0 |
+| Density | free, start 1e-3 atoms/barn, lower 0, no upper | same |
+| Normalization | amplitude free in [0.5, 1.5]; slope terms fixed at 0 unless "baseline" is on, then ±0.05 | GUI and Python fixed at 1 |
+| Background | fixed at 0; each term freed individually | GUI froze D and F and tied the rest to the amplitude |
+| Time origin and flight path in a fit | fixed | same |
+| Calibration | time origin free within ±10 µs of the entered value; flight path within ±5 %; pulse family as chosen with its documented bounds; density and temperature held at the reference values | GUI only |
+| Resolution | none unless chosen; no family or width is preset | GUI preset 1 µs and 0.01 m |
+| Flight path, time origin | no default; supply both for measured times, broadening, calibration or an energy-scale fit | 25 m in places |
+| Uncertainty of pre-normalized transmission | must be supplied, or the user chooses "unweighted", in which case reported errors are scaled by the residual variance and labelled so | GUI 1.0, MCP 0.01 |
+| Dead and hot pixels | detected and declared masks combined and applied in every front end | MCP never applied them |
+| Fit window mask | a bin is in the window if the energy of its time on the scale in use is inside it | two rules |
+| Reported energy scale | absolute time origin and flight path | GUI reported offset and ratio |

@@ -141,7 +141,7 @@ pub(super) fn load_all_data(state: &mut AppState) {
         let n_frames = state.sample_data.as_ref().map(|d| d.shape()[0]);
         match nereids_io::spectrum::read(path, format, n_frames) {
             Ok(values) => {
-                state.spectrum_kind = if sidecar || n_frames == Some(values.len() - 1) {
+                state.axis.kind = if sidecar || n_frames == Some(values.len() - 1) {
                     SpectrumValueKind::BinEdges
                 } else if n_frames == Some(values.len()) {
                     SpectrumValueKind::BinCenters
@@ -152,7 +152,7 @@ pub(super) fn load_all_data(state: &mut AppState) {
                     return;
                 };
                 if sidecar || state.input_mode != InputMode::TransmissionTiff {
-                    state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+                    state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
                 }
                 state.log_provenance(
                     ProvenanceEventKind::DataLoaded,
@@ -164,13 +164,13 @@ pub(super) fn load_all_data(state: &mut AppState) {
                             "verbatim axis"
                         },
                         values.len(),
-                        match state.spectrum_kind {
+                        match state.axis.kind {
                             SpectrumValueKind::BinEdges => "bin edges",
                             SpectrumValueKind::BinCenters => "bin centers",
                         },
                     ),
                 );
-                state.spectrum_values = Some(Arc::new(values));
+                state.axis.values = values;
                 state.status_message = "All data loaded".into();
             }
             Err(e) => {
@@ -215,8 +215,8 @@ pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::Pa
 /// TOF spectrum file picked.
 pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf) {
     state.spectrum_path = Some(path);
-    state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
-    state.spectrum_values = None;
+    state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+    state.axis.values.clear();
     state.sample_data = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;

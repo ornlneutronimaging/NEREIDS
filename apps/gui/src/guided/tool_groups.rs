@@ -117,7 +117,7 @@ pub(super) fn materials(
                 Some((
                     m.symbol.as_str(),
                     m.resonance_data.as_ref()?,
-                    g.initial_density * m.ratio,
+                    nereids_analysis::member_density(g.initial_density, m.ratio),
                 ))
             })
         })

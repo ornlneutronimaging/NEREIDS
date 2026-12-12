@@ -11,7 +11,7 @@ fn open_beam_grid_in_either_load_order() {
             assert!(state.open_beam_data.is_some());
         }
         state.sample_data = Some(Arc::new(ndarray::Array3::zeros((2, 2, 2))));
-        state.spectrum_values = Some(Arc::new(vec![1., 3.0_f64.next_up(), 9.]));
+        state.axis.values = vec![1., 3.0_f64.next_up(), 9.];
         if beam_first {
             pair_open_beam(&mut state, None);
         } else {

@@ -11,7 +11,7 @@ pub(crate) struct SessionCache {
     /// Beamline flight path (m).
     pub(crate) flight_path_m: f64,
     /// Beamline delay (μs).
-    pub(crate) delay_us: f64,
+    pub(crate) delay_us: Option<f64>,
     /// Temperature (K).
     pub(crate) temperature_k: f64,
     /// Proton charge sample.
@@ -39,9 +39,10 @@ pub(crate) struct SessionCache {
     /// Whether the sidebar is collapsed (icon-only mode).
     #[serde(default)]
     pub(crate) sidebar_collapsed: bool,
-    /// Vary the transmission amplitude and additive background.
-    #[serde(default, alias = "background_enabled")]
+    #[serde(default, skip_serializing, alias = "background_enabled")]
     pub(crate) transmission_background: bool,
+    #[serde(default)]
+    background: Option<[nereids_analysis::Param; 5]>,
     #[serde(default, alias = "kl_background_enabled")]
     pub(crate) counts_fit_anorm: bool,
     /// Vary the multiplicative baseline.
@@ -108,8 +109,8 @@ impl SessionCache {
             data_type: state.data_type,
             input_mode: state.input_mode,
             fit_input: state.fit_input,
-            flight_path_m: state.beamline.flight_path_m,
-            delay_us: state.beamline.delay_us,
+            flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
+            delay_us: state.geometry.time_zero_us,
             temperature_k: state.temperature_k,
             proton_charge_sample: state.proton_charge_sample,
             proton_charge_ob: state.proton_charge_ob,
@@ -144,7 +145,8 @@ impl SessionCache {
             rebin_factor: state.rebin_factor,
             rebin_applied: state.rebin_applied,
             sidebar_collapsed: state.sidebar_collapsed,
-            transmission_background: state.transmission_background,
+            transmission_background: false,
+            background: Some(state.transmission_settings.background),
             counts_fit_anorm: state.counts_fit_anorm,
             baseline_enabled: state.baseline_enabled,
             counts_charge_ratio_override: state.counts_charge_ratio_override,
@@ -180,8 +182,8 @@ impl SessionCache {
         state.data_type = self.data_type;
         state.preparation_error = None;
         state.input_mode = self.input_mode;
-        state.beamline.flight_path_m = self.flight_path_m;
-        state.beamline.delay_us = self.delay_us;
+        state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
+        state.geometry.time_zero_us = self.delay_us;
         state.temperature_k = self.temperature_k;
         state.proton_charge_sample = self.proton_charge_sample;
         state.proton_charge_ob = self.proton_charge_ob;
@@ -260,7 +262,12 @@ impl SessionCache {
 
         state.sidebar_collapsed = self.sidebar_collapsed;
 
-        state.transmission_background = self.transmission_background;
+        if let Some(background) = self.background {
+            state.transmission_settings.background = background;
+        } else if self.transmission_background {
+            state.transmission_settings.background[..3]
+                .fill(nereids_analysis::defaults::background(0., true));
+        }
         state.counts_fit_anorm = self.counts_fit_anorm;
         state.baseline_enabled = self.baseline_enabled;
         state.counts_charge_ratio_override = self

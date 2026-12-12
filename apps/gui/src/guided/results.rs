@@ -15,10 +15,10 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
 
     match state.spatial_result {
         Some(ref r) => {
-            let has_temp = r.temperature_map.is_some();
-            let needed = r.density_maps.len() + 1 + has_temp as usize;
+            let has_temp = r.temperature_plane().is_some();
+            let needed = r.density_count() + 1 + has_temp as usize;
             if state.tile_display.len() < needed {
-                let n = r.density_maps.len();
+                let n = r.density_count();
                 state.init_tile_display(n);
             }
         }
@@ -49,32 +49,15 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.add_space(4.0);
 
     {
-        let conv_pct = if result.n_total > 0 {
-            100.0 * result.n_converged as f64 / result.n_total as f64
+        let (conv_pct, _) = nereids_analysis::convergence_count(result.n_converged, result.n_total);
+        let quality_label = if state.counts_spatial.is_some() {
+            "Mean deviance / dof"
         } else {
-            0.0
+            "Mean χ²ᵣ"
         };
-        let (quality_label, values): (_, Vec<f64>) = if let Some(fits) = &state.counts_spatial {
-            (
-                "Mean half deviance",
-                fits.iter()
-                    .flatten()
-                    .filter_map(|r| r.as_ref().ok().map(|f| f.half_deviance))
-                    .collect(),
-            )
-        } else {
-            (
-                "Mean χ²ᵣ",
-                result
-                    .chi_squared_map
-                    .iter()
-                    .copied()
-                    .filter(|x| x.is_finite())
-                    .collect(),
-            )
-        };
-        let mean_chi2 = values.iter().sum::<f64>() / values.len() as f64;
-        let n_iso = result.density_maps.len();
+        let mean_chi2 = nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
+            .unwrap_or(f64::NAN);
+        let n_iso = result.density_count();
         let pct = format!("{conv_pct:.1}%");
         let chi2 = format!("{mean_chi2:.2}");
         let n_iso_str = format!("{n_iso}");
@@ -89,7 +72,7 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     }
     ui.add_space(12.0);
 
-    if let Some(data) = result.density_maps.first() {
+    if let Some(data) = result.density_plane(0, false) {
         design::card_with_header(ui, "Density Map Preview", None, |ui| {
             if let Some(sym) = result.isotope_labels.first() {
                 ui.label(egui::RichText::new(sym).small());

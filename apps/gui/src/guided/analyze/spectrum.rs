@@ -53,47 +53,12 @@ fn active_spectrum_selection(state: &AppState) -> Option<SpectrumSelection> {
         .map(|(y, x)| SpectrumSelection::Pixel { y, x })
 }
 
-fn roi_mean_at(data: &ndarray::Array3<f64>, i: usize, roi: RoiSelection) -> f64 {
-    let shape = data.shape();
-    let y0 = roi.y_start.min(shape[1]);
-    let y1 = roi.y_end.min(shape[1]);
-    let x0 = roi.x_start.min(shape[2]);
-    let x1 = roi.x_end.min(shape[2]);
-    if y0 >= y1 || x0 >= x1 {
-        return f64::NAN;
-    }
-
-    let mut sum = 0.0;
-    let mut n = 0usize;
-    for yy in y0..y1 {
-        for xx in x0..x1 {
-            let v = data[[i, yy, xx]];
-            if v.is_finite() {
-                sum += v;
-                n += 1;
-            }
-        }
-    }
-    if n == 0 { f64::NAN } else { sum / n as f64 }
-}
-
+#[cfg(test)]
 pub(super) fn region_transmission(
     state: &AppState,
     norm: &nereids_io::reduce::NormalizedData,
 ) -> Result<Vec<f64>, String> {
-    let (_, h, w) = norm.transmission.dim();
-    let mask = super::run::region_mask(state, h, w);
-    let pixels = mask
-        .indexed_iter()
-        .filter_map(|(p, &masked)| (!masked).then_some(p))
-        .collect::<Vec<_>>();
-    let (mut values, _, missing) = super::run::region(state, norm, &pixels)?;
-    for (value, excluded) in values.iter_mut().zip(missing) {
-        if excluded {
-            *value = f64::NAN;
-        }
-    }
-    Ok(values)
+    Ok(super::run::region_data(state, norm)?.plot_values())
 }
 
 pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
@@ -188,14 +153,20 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
         axis: state.analyze_spectrum_axis,
         energies: state.energies.as_deref(),
-        spectrum_values: state.spectrum_values.as_ref().map(|v| v.as_slice()),
-        spectrum_unit: state.spectrum_unit,
-        spectrum_kind: state.spectrum_kind,
-        flight_path_m: state.beamline.flight_path_m,
-        delay_us: state.beamline.delay_us,
+        spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
+        spectrum_unit: state.axis.unit,
+        spectrum_kind: state.axis.kind,
+        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
+        delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
         n_tof,
     }) else {
-        ui.label("Load and normalize data to see spectrum.");
+        if let Some(reason) = state.fit_path_requirement() {
+            ui.label(format!(
+                "{reason} Check Delay (μs) and Flight path in Configure."
+            ));
+        } else {
+            ui.label("Load and normalize data to see spectrum.");
+        }
         return;
     };
 
@@ -222,59 +193,39 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     let show_counts = display_as_counts(state);
 
-    let observed = state
-        .counts_pixel
-        .as_ref()
-        .and(state.counts_observed.as_ref());
-    let counts_scale: Vec<f64> = if show_counts {
-        let ob = state.open_beam_data.as_ref().unwrap();
-        let c = state.counts_charge_ratio();
-        (0..n_plot)
-            .map(|i| match selection {
-                _ if let Some(data) = observed => c * data.open[i] as f64,
-                SpectrumSelection::Pixel { y, x } => c * ob[[i, y, x]],
-                SpectrumSelection::Roi { roi, .. } => c * roi_mean_at(ob, i, roi),
-            })
-            .collect()
-    } else {
-        Vec::new()
+    let observed = state.counts_pixel.as_ref();
+    let data = match selection {
+        SpectrumSelection::Pixel { y, x } => {
+            super::run::display_spectrum(state, norm, nereids_analysis::Selection::Pixel(y, x))
+        }
+        SpectrumSelection::Roi { .. } => super::run::region_data(state, norm),
     };
-
-    let measured_points: PlotPoints = if show_counts {
-        let sample = state.sample_data.as_ref().unwrap();
-        (0..n_plot)
-            .filter(|&i| x_values[i].is_finite())
-            .map(|i| {
-                let y_value = match selection {
-                    _ if let Some(data) = observed => data.sample[i] as f64,
-                    SpectrumSelection::Pixel { y, x } => sample[[i, y, x]],
-                    SpectrumSelection::Roi { roi, .. } => roi_mean_at(sample, i, roi),
-                };
-                [x_values[i], y_value]
-            })
-            .collect()
-    } else {
-        let region = match selection {
-            SpectrumSelection::Roi { .. } => match region_transmission(state, norm) {
-                Ok(values) => Some(values),
-                Err(error) => {
-                    ui.label(error);
-                    return;
-                }
-            },
-            _ => None,
-        };
-        (0..n_plot)
-            .filter(|&i| x_values[i].is_finite())
-            .map(|i| {
-                let y_value = match selection {
-                    SpectrumSelection::Pixel { y, x } => norm.transmission[[i, y, x]],
-                    SpectrumSelection::Roi { .. } => region.as_ref().unwrap()[i],
-                };
-                [x_values[i], y_value]
-            })
-            .collect()
+    let data = match data {
+        Ok(d) => d,
+        Err(e) => {
+            ui.label(e);
+            return;
+        }
     };
+    let (measured, counts_scale) = if show_counts && let Some(f) = observed {
+        (
+            f.sample.iter().map(|&v| v as f64).collect(),
+            f.scaled_open.clone(),
+        )
+    } else if show_counts && let Some([sample, open]) = &data.counts {
+        (
+            sample.clone(),
+            nereids_analysis::scaled_open(open, state.counts_charge_ratio()),
+        )
+    } else {
+        (data.plot_values(), vec![])
+    };
+    let measured_points: PlotPoints = x_values
+        .iter()
+        .zip(measured)
+        .filter(|(x, _)| x.is_finite())
+        .map(|(&x, y)| [x, y])
+        .collect();
     let measured_points = Points::new("Measured", measured_points)
         .radius(1.4_f32)
         .color(crate::theme::semantic::RED);
@@ -294,16 +245,10 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
     };
     let fit_line = if show_counts {
-        let fitted = state.counts_pixel.as_ref().or_else(|| match selection {
-            SpectrumSelection::Pixel { y, x } => state
-                .counts_spatial
-                .as_ref()?
-                .get((y, x))?
-                .as_ref()?
-                .as_ref()
-                .ok(),
-            SpectrumSelection::Roi { .. } => None,
-        });
+        let fitted = fit_result_for_overlay
+            .as_ref()
+            .and_then(|s| s.report.as_ref()?.counts.as_ref())
+            .or(state.counts_pixel.as_ref());
         fitted.map(|fit| {
             Line::new(
                 "Fitted sample",
@@ -317,7 +262,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     } else {
         fit_result_for_overlay
             .as_ref()
-            .and_then(|result| design::build_fit_line(state, result, &x_values, n_plot))
+            .and_then(|result| design::build_fit_line(result, &x_values, n_plot))
     };
 
     let tof_marker_x = x_values

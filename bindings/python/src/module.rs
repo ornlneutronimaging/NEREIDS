@@ -1,11 +1,11 @@
+mod analysis;
 mod core;
-mod counts;
 mod io;
 mod physics;
 mod transmission;
 
 use core::{PyIsotopeGroup, PyResonanceData};
-use physics::{PyResolution, PyTabulatedResolution};
+use physics::PyResolution;
 use pyo3::prelude::*;
 
 #[pymodule]
@@ -14,5 +14,5 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     physics::register(m)?;
     io::register(m)?;
     transmission::register(m)?;
-    counts::register(m)
+    analysis::register(m)
 }

@@ -9,9 +9,6 @@ use nereids_io::endf::EndfLibrary;
 use std::sync::Arc;
 use std::sync::mpsc;
 
-/// Fraction of opaque energy bins above which we show a warning.
-const OPAQUE_WARN_FRACTION: f64 = 0.5;
-
 /// Draw the Detectability tool content.
 pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
@@ -287,7 +284,7 @@ pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         ui,
         &mut state.detect_resolution_enabled,
         &mut state.detect_resolution_mode,
-        state.beamline.flight_path_m,
+        state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::Detectability,
     );
@@ -486,7 +483,7 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         .iter()
         .map(|(_, r)| r.opaque_fraction)
         .fold(0.0f64, f64::max);
-    if max_opaque > OPAQUE_WARN_FRACTION {
+    if state.detect_results.iter().any(|(_, r)| r.opaque) {
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(format!(
@@ -518,7 +515,7 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
                     ui.label(format!("{:.2e}", report.peak_delta_t_per_ppm));
                     if report.detectable {
                         design::badge(ui, "DETECTABLE", design::BadgeVariant::Green);
-                    } else if report.opaque_fraction > OPAQUE_WARN_FRACTION {
+                    } else if report.opaque {
                         design::badge(ui, "OPAQUE MATRIX", design::BadgeVariant::Red);
                     } else {
                         design::badge(ui, "NOT DETECTED", design::BadgeVariant::Red);
@@ -548,7 +545,7 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
                 .y_axis_label("|\u{0394}T|")
                 .legend(egui_plot::Legend::default())
                 .show(ui, |plot_ui| {
-                    let threshold = state.detect_snr_threshold / state.detect_i0.sqrt();
+                    let threshold = state.detect_results[0].1.threshold;
                     plot_ui.hline(
                         HLine::new("threshold", threshold)
                             .color(egui::Color32::from_rgb(200, 200, 200))
@@ -577,8 +574,6 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
 
 /// Run detectability analysis for all trace candidates against the matrix.
 fn run_detectability(state: &mut AppState) {
-    use nereids_transmission::detectability::{TraceConfig, TraceWindow, trace_detectability};
-
     let matrix_isotopes: Vec<_> = state
         .detect_matrix_entries
         .iter()
@@ -594,23 +589,20 @@ fn run_detectability(state: &mut AppState) {
 
     let e_min = state.detect_energy_min;
     let e_max = state.detect_energy_max;
-    if e_min >= e_max {
-        state.status_message = format!(
-            "E_min ({:.3} eV) must be less than E_max ({:.3} eV)",
-            e_min, e_max
-        );
-        return;
-    }
-
     let n = state.detect_n_energy_points;
-    let energies: Vec<f64> = (0..n)
-        .map(|i| e_min * (e_max / e_min).powf(i as f64 / (n - 1).max(1) as f64))
-        .collect();
+    let energies =
+        match nereids_analysis::energy_grid(e_min, e_max, n, nereids_analysis::Spacing::Log) {
+            Ok(grid) => grid,
+            Err(e) => {
+                state.status_message = e.to_string();
+                return;
+            }
+        };
 
     let res_fn = match design::build_resolution_function(
         state.detect_resolution_enabled,
         &state.detect_resolution_mode,
-        state.beamline.flight_path_m,
+        state.geometry.flight_path_m.unwrap_or_default(),
     ) {
         Ok(rf) => rf,
         Err(msg) => {
@@ -620,44 +612,22 @@ fn run_detectability(state: &mut AppState) {
         }
     };
 
-    let members: Vec<_> = matrix_isotopes.iter().map(|(d, n)| (d, *n)).collect();
-    let config = TraceWindow {
-        matrix: &members,
-        energies: &energies,
-        i0: state.detect_i0,
-        temperature_k: state.detect_temperature_k,
-        resolution: res_fn.as_ref(),
-        snr_threshold: state.detect_snr_threshold,
-    };
-
-    let mut results = Vec::new();
-    let mut errors = Vec::new();
-    for trace_entry in &state.detect_trace_entries {
-        let trace_rd = match &trace_entry.resonance_data {
-            Some(rd) => rd,
-            None => continue,
-        };
-        match trace_detectability(&TraceConfig {
-            window: &config,
-            trace: trace_rd,
-            trace_ppm: trace_entry.concentration_ppm,
-        }) {
-            Ok(report) => results.push((trace_entry.symbol.clone(), report)),
-            Err(e) => {
-                errors.push(format!(
-                    "{}: {}",
-                    trace_entry.symbol,
-                    crate::transmission::fit_error(e)
-                ));
-            }
-        }
-    }
-
-    results.sort_by(|(_, a), (_, b)| {
-        b.peak_snr
-            .partial_cmp(&a.peak_snr)
-            .unwrap_or(std::cmp::Ordering::Equal)
+    let traces = state.detect_trace_entries.iter().filter_map(|e| {
+        Some((
+            e.symbol.clone(),
+            e.resonance_data.clone()?,
+            e.concentration_ppm,
+        ))
     });
+    let (results, errors) = nereids_analysis::detectability(
+        &matrix_isotopes,
+        traces,
+        &energies,
+        state.detect_temperature_k,
+        res_fn.as_ref(),
+        state.detect_i0,
+        state.detect_snr_threshold,
+    );
 
     if results.is_empty() && errors.is_empty() {
         state.status_message = "No trace isotopes had data to analyze".into();
@@ -668,7 +638,14 @@ fn run_detectability(state: &mut AppState) {
     if errors.is_empty() {
         state.status_message = "Detectability analysis complete".into();
     } else {
-        state.status_message = format!("Detectability analysis failed for {}", errors.join("; "));
+        state.status_message = format!(
+            "Detectability analysis failed for {}",
+            errors
+                .iter()
+                .map(|(name, e)| format!("{name}: {e}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
     }
 }
 

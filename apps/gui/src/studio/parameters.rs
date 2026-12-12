@@ -111,22 +111,20 @@ fn rerun_card(ui: &mut egui::Ui, state: &mut AppState) {
 fn beamline_card(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Beamline", None, |ui| {
         ui.horizontal(|ui| {
-            let prev = state.beamline.flight_path_m;
-            crate::guided::configure::flight_path_field(ui, &mut state.beamline.flight_path_m);
-            if state.beamline.flight_path_m != prev {
+            let prev = state.geometry.flight_path_m.unwrap_or_default();
+            crate::guided::configure::flight_path_field(ui, &mut state.geometry.flight_path_m);
+            if state.geometry.flight_path_m.unwrap_or_default() != prev {
                 crate::guided::normalize::beamline_changed(state);
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Delay:");
-            let prev = state.beamline.delay_us;
-            ui.add(
-                egui::DragValue::new(&mut state.beamline.delay_us)
-                    .speed(0.1)
-                    .range(-1000.0..=1000.0)
-                    .suffix(" \u{03bc}s"),
+            let previous = state.geometry.time_zero_us;
+            crate::guided::configure::time_zero_field(
+                ui,
+                "Delay:",
+                &mut state.geometry.time_zero_us,
             );
-            if state.beamline.delay_us != prev {
+            if state.geometry.time_zero_us != previous {
                 crate::guided::normalize::beamline_changed(state);
             }
         });

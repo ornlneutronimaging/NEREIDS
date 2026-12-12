@@ -11,7 +11,7 @@ use egui_plot::{Line, PlotPoints, VLine};
 use nereids_core::types::Isotope;
 use nereids_io::endf::EndfLibrary;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-use nereids_physics::resolution::{GaussianParams, Resolution, TabulatedResolution};
+use nereids_physics::resolution::{Resolution, TabulatedResolution};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -590,20 +590,24 @@ pub(crate) fn resolution_card(
                 let prev_dt = *delta_t_us;
                 let prev_dl = *delta_l_m;
                 ui.horizontal(|ui| {
-                    ui.label("Timing W (µs)")
+                    let time_label = ui
+                        .label("Timing W (µs)")
                         .on_hover_text("Gaussian width W = √2 σ");
                     ui.add(
                         egui::DragValue::new(delta_t_us)
                             .speed(0.1)
                             .range(0.0..=100.0),
-                    );
-                    ui.label("Path W (m)")
+                    )
+                    .labelled_by(time_label.id);
+                    let path_label = ui
+                        .label("Path W (m)")
                         .on_hover_text("Gaussian width W = √2 σ");
                     ui.add(
                         egui::DragValue::new(delta_l_m)
                             .speed(0.001)
                             .range(0.0..=1.0),
-                    );
+                    )
+                    .labelled_by(path_label.id);
                 });
                 if *delta_t_us != prev_dt || *delta_l_m != prev_dl {
                     changed = true;

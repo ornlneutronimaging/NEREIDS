@@ -276,8 +276,8 @@ impl PartialEq for ResolutionMode {
 impl Default for ResolutionMode {
     fn default() -> Self {
         Self::Gaussian {
-            delta_t_us: 1.0,
-            delta_l_m: 0.01,
+            delta_t_us: 0.0,
+            delta_l_m: 0.0,
         }
     }
 }

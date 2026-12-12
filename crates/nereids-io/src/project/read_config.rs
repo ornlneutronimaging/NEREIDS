@@ -27,14 +27,22 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
         .group("config")
         .map_err(|e| hdf5_err("open /config", e))?;
 
-    let bl = config
-        .group("beamline")
-        .map_err(|e| hdf5_err("open /config/beamline", e))?;
-    snap.flight_path_m = read_f64_attr(&bl, "flight_path_m")?;
-    snap.delay_us = read_f64_attr(&bl, "delay_us")?;
-    snap.proton_charge_sample = read_f64_attr(&bl, "proton_charge_sample")?;
-    snap.proton_charge_ob = read_f64_attr(&bl, "proton_charge_ob")?;
-
+    let native_acquisition = config.link_exists("acquisition");
+    if native_acquisition {
+        controls::read_acquisition(&config, snap)?;
+    } else {
+        let bl = config
+            .group("beamline")
+            .map_err(|e| hdf5_err("open /config/beamline", e))?;
+        snap.flight_path_m = read_f64_attr(&bl, "flight_path_m")?;
+        snap.delay_us = if snap.schema_version == "2.1" {
+            optional_attr(&bl, "delay_us", read_f64_attr)?.unwrap_or(f64::NAN)
+        } else {
+            read_f64_attr(&bl, "delay_us")?
+        };
+        snap.proton_charge_sample = read_f64_attr(&bl, "proton_charge_sample")?;
+        snap.proton_charge_ob = read_f64_attr(&bl, "proton_charge_ob")?;
+    }
     let iso = config
         .group("isotopes")
         .map_err(|e| hdf5_err("open /config/isotopes", e))?;
@@ -90,36 +98,40 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
         .group(path)
         .map_err(|e| hdf5_err("open fit controls", e))?;
     snap.fit_input = optional_attr(&solver, "fit_input", read_str_attr)?.unwrap_or_default();
-    snap.max_iter = read_u32_attr(&solver, "max_iter")?;
-    snap.temperature_k = read_f64_attr(&solver, "temperature_k")?;
-    snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;
     snap.fit_energy_scale = optional_attr(&solver, "fit_energy_scale", read_bool_attr)?;
+    snap.unweighted = optional_attr(&solver, "unweighted", read_bool_attr)?.unwrap_or(false);
+    if snap.schema_version != "2.1" {
+        snap.max_iter = read_u32_attr(&solver, "max_iter")?;
+        snap.temperature_k = read_f64_attr(&solver, "temperature_k")?;
+        snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;
 
-    snap.fit_energy_range = match (
-        optional_attr(&solver, "fit_energy_range_min_ev", read_f64_attr)?,
-        optional_attr(&solver, "fit_energy_range_max_ev", read_f64_attr)?,
-    ) {
-        (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min < max => {
-            Some((min, max))
-        }
-        (None, None) => None,
-        _ => return Err(hdf5_err("energy range", "invalid or incomplete bounds")),
-    };
+        snap.fit_energy_range = match (
+            optional_attr(&solver, "fit_energy_range_min_ev", read_f64_attr)?,
+            optional_attr(&solver, "fit_energy_range_max_ev", read_f64_attr)?,
+        ) {
+            (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min < max => {
+                Some((min, max))
+            }
+            (None, None) => None,
+            _ => return Err(hdf5_err("energy range", "invalid or incomplete bounds")),
+        };
+    }
     snap.uncertainty_is_estimated =
         optional_attr(&solver, "uncertainty_is_estimated", read_bool_attr)?;
     snap.baseline_enabled = optional_attr(&solver, "baseline_enabled", read_bool_attr)?;
-    snap.counts_charge_ratio_override =
-        optional_attr(&solver, "counts_charge_ratio_override", read_f64_attr)?;
+    if !native_acquisition {
+        snap.counts_charge_ratio_override =
+            optional_attr(&solver, "counts_charge_ratio_override", read_f64_attr)?;
 
-    let res = config
-        .group("resolution")
-        .map_err(|e| hdf5_err("open /config/resolution", e))?;
-    snap.resolution_enabled = read_bool_attr(&res, "enabled")?;
-    snap.resolution_kind = read_str_attr(&res, "kind")?;
-    snap.delta_t_us = optional_attr(&res, "delta_t_us", read_f64_attr)?;
-    snap.delta_l_m = optional_attr(&res, "delta_l_m", read_f64_attr)?;
-    snap.tabulated_path = optional_attr(&res, "tabulated_path", read_str_attr)?;
-
+        let res = config
+            .group("resolution")
+            .map_err(|e| hdf5_err("open /config/resolution", e))?;
+        snap.resolution_enabled = read_bool_attr(&res, "enabled")?;
+        snap.resolution_kind = read_str_attr(&res, "kind")?;
+        snap.delta_t_us = optional_attr(&res, "delta_t_us", read_f64_attr)?;
+        snap.delta_l_m = optional_attr(&res, "delta_l_m", read_f64_attr)?;
+        snap.tabulated_path = optional_attr(&res, "tabulated_path", read_str_attr)?;
+    }
     if config.link_exists("rois") {
         let roi_ds = config.dataset("rois").map_err(|e| hdf5_err("rois", e))?;
         let shape = roi_ds.shape();

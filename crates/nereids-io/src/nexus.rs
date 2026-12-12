@@ -133,6 +133,8 @@ pub enum Hdf5EntryKind {
 
 #[derive(Debug, Clone)]
 pub struct NexusHistogramData {
+    /// Recorded offset subtracted from the detector axis, in microseconds.
+    pub applied_offset_us: Option<f64>,
     /// Counts in time, row and column order.
     pub counts: Array3<f64>,
     /// Time axis in microseconds.
@@ -294,7 +296,7 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
     let n_tof = counts_f64.shape()[0];
 
     let mut tof_edges_us = read_tof_axis(&hist_group)?;
-    correct_time_axis(&entry, &mut tof_edges_us)?;
+    let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us)?;
 
     if tof_edges_us.len() != n_tof + 1 && tof_edges_us.len() != n_tof {
         return Err(IoError::InvalidParameter(format!(
@@ -312,6 +314,7 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
     let dead_pixels = read_dead_pixel_mask(&entry, (counts_f64.shape()[1], counts_f64.shape()[2]))?;
 
     Ok(NexusHistogramData {
+        applied_offset_us,
         counts: counts_f64,
         tof_edges_us,
         flight_path_m,
@@ -447,7 +450,7 @@ pub fn load_nexus_events(
         kept += 1;
     }
 
-    correct_time_axis(&entry, &mut tof_edges_us)?;
+    let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us)?;
     let flight_path_m = read_f64_attr(&neutrons, "flight_path_m")
         .or_else(|| read_f64_attr(&entry, "flight_path_m"));
 
@@ -460,6 +463,7 @@ pub fn load_nexus_events(
     );
 
     Ok(NexusHistogramData {
+        applied_offset_us,
         counts,
         tof_edges_us,
         flight_path_m,
@@ -546,7 +550,7 @@ fn read_tof_axis(hist_group: &hdf5::Group) -> Result<Vec<f64>, IoError> {
     Ok(edges)
 }
 
-fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<(), IoError> {
+fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<Option<f64>, IoError> {
     let attrs = entry
         .attr_names()
         .map_err(|e| IoError::Hdf5Error(e.to_string()))?;
@@ -563,8 +567,9 @@ fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<(), IoErr
         for t in times {
             *t -= offset / 1000.;
         }
+        return Ok(Some(offset / 1000.));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn read_f64_attr(group: &hdf5::Group, name: &str) -> Option<f64> {

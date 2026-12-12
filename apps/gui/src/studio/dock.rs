@@ -162,35 +162,19 @@ fn dock_residuals(ui: &mut egui::Ui, state: &mut AppState) {
         }
     };
 
-    let counts = state.counts_pixel.as_ref().or_else(|| {
-        state
-            .counts_spatial
-            .as_ref()?
-            .get((py, px))?
-            .as_ref()?
-            .as_ref()
-            .ok()
-    });
+    let mapped = crate::guided::analyze::map_pixel(state, py, px);
+    let counts = state
+        .counts_pixel
+        .as_ref()
+        .or_else(|| mapped.as_ref()?.counts.as_ref());
+
     if let Some(fit) = counts {
-        let Some(sample) = state.sample_data.as_ref() else {
-            return;
-        };
-        let observed = state
-            .counts_pixel
-            .as_ref()
-            .and(state.counts_observed.as_ref());
         let points: egui_plot::PlotPoints = fit
-            .expected_sample
+            .sample_residuals
+            .values
             .iter()
             .enumerate()
-            .filter_map(|(k, mu)| {
-                let y = match observed {
-                    Some(d) if d.excluded.as_ref().is_some_and(|mask| mask[k]) => return None,
-                    Some(d) => d.sample[k] as f64,
-                    None => *sample.get((k, py, px))?,
-                };
-                Some([k as f64, y - mu])
-            })
+            .filter_map(|(k, v)| Some([k as f64, (*v)?]))
             .collect();
         ui.label(format!(
             "Half deviance {:.4}, {} degrees of freedom",
@@ -231,7 +215,7 @@ fn dock_residuals(ui: &mut egui::Ui, state: &mut AppState) {
             && c.pixel == (py, px)
             && c.resolution_enabled == state.resolution_enabled
             && c.resolution_mode == state.resolution_mode
-            && c.flight_path_m == state.beamline.flight_path_m
+            && c.flight_path_m == state.geometry.flight_path_m.unwrap_or_default()
             && c.temperature_k == effective_temp
     });
 
@@ -313,16 +297,15 @@ fn extract_pixel_fit_info(
     if py >= sr.converged_map.nrows() || px >= sr.converged_map.ncols() {
         return None;
     }
-    let n_isotopes = sr.density_maps.len();
+    let n_isotopes = sr.density_count();
     if n_isotopes == 0 {
         return None;
     }
     let densities: Vec<f64> = (0..n_isotopes)
-        .map(|i| sr.density_maps[i][[py, px]])
-        .collect();
+        .map(|i| sr.density_plane(i, false).map(|m| m[[py, px]]))
+        .collect::<Option<_>>()?;
     let temp = sr
-        .temperature_map
-        .as_ref()
+        .temperature_plane()
         .map_or(state.temperature_k, |m| m[[py, px]]);
     let chi2_r = sr.chi_squared_map[[py, px]];
     let converged = sr.converged_map[[py, px]];
@@ -340,47 +323,23 @@ fn build_residuals_cache(
     chi2_r: f64,
 ) -> Option<crate::state::CachedResiduals> {
     let energies = state.energies.as_ref()?;
-    let norm = state.normalized.as_ref()?;
-    let (py, px) = pixel;
-
-    let shape = norm.transmission.shape();
-    let n_tof = shape[0];
-    if py >= shape[1] || px >= shape[2] {
-        return None;
-    }
-
-    let fit = crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, py, px)?;
-    let fitted = crate::transmission::fitted_spectrum(state, &fit, energies)?;
-    let n_plot = n_tof.min(energies.len()).min(fitted.len());
-    if n_plot == 0 {
-        return None;
-    }
-
-    let mut residuals = Vec::with_capacity(n_plot);
-    let mut sum_sq = 0.0;
-    let mut max_abs = 0.0f64;
-    for i in 0..n_plot {
-        let meas = norm.transmission[[i, py, px]];
-        let res = meas - fitted[i];
-        if res.is_finite() {
-            residuals.push((energies[i], res));
-            sum_sq += res * res;
-            max_abs = max_abs.max(res.abs());
-        }
-    }
+    let fit =
+        crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, pixel.0, pixel.1)?;
+    let r = &fit.report.as_ref()?.residuals;
+    let residuals: Vec<_> = energies
+        .iter()
+        .zip(&r.values)
+        .filter_map(|(&e, v)| Some((e, (*v)?)))
+        .collect();
     let n_points = residuals.len();
-    let rms = if n_points > 0 {
-        (sum_sq / n_points as f64).sqrt()
-    } else {
-        0.0
-    };
-
+    let rms = r.rms?;
+    let max_abs = r.max_abs?;
     Some(crate::state::CachedResiduals {
         fit_gen: state.fit_result_gen,
         pixel,
         resolution_enabled: state.resolution_enabled,
         resolution_mode: state.resolution_mode.clone(),
-        flight_path_m: state.beamline.flight_path_m,
+        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
         temperature_k,
         chi2_r,
         residuals,

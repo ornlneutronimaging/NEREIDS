@@ -14,50 +14,40 @@ pub(crate) fn summary_card(
     uncertainty_is_estimated: bool,
     counts: Option<&crate::counts::PixelFits>,
 ) {
-    let pct = if result.n_total > 0 {
-        100.0 * result.n_converged as f64 / result.n_total as f64
-    } else {
-        0.0
+    let uncertainty_is_estimated = result
+        .report
+        .as_ref()
+        .map_or(uncertainty_is_estimated, |map| map.unweighted);
+    let (pct, convergence) =
+        nereids_analysis::convergence_count(result.n_converged, result.n_total);
+    let badge = |q| match q {
+        nereids_analysis::Quality::Good => BadgeVariant::Green,
+        nereids_analysis::Quality::Caution => BadgeVariant::Orange,
+        _ => BadgeVariant::Red,
     };
-    let conv_badge = if pct > 95.0 {
-        BadgeVariant::Green
-    } else if pct > 50.0 {
-        BadgeVariant::Orange
-    } else {
-        BadgeVariant::Red
-    };
+    let conv_badge = badge(convergence);
 
     design::card_with_header(
         ui,
         "Summary Statistics",
         Some((&format!("{:.0}%", pct), conv_badge)),
         |ui| {
+            if result.partial() {
+                ui.label(crate::state::MAP_CANCELLED);
+            }
             ui.label(format!(
                 "Converged: {} / {} ({:.1}%)",
                 result.n_converged, result.n_total, pct
             ));
 
-            let (gof_label, chi2_vals): (_, Vec<f64>) = if let Some(fits) = counts {
-                (
-                    "Half deviance",
-                    fits.iter()
-                        .flatten()
-                        .filter_map(|r| r.as_ref().ok().map(|f| f.half_deviance))
-                        .collect(),
-                )
+            let gof_label = if counts.is_some() {
+                "deviance / dof"
             } else {
-                (
-                    "chi2_r",
-                    result
-                        .chi_squared_map
-                        .iter()
-                        .copied()
-                        .filter(|c| c.is_finite())
-                        .collect(),
-                )
+                "chi2_r"
             };
-            if !chi2_vals.is_empty() {
-                let mean_chi2: f64 = chi2_vals.iter().sum::<f64>() / chi2_vals.len() as f64;
+            if let Some(mean_chi2) =
+                nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
+            {
                 ui.horizontal(|ui| {
                     if uncertainty_is_estimated {
                         ui.label(
@@ -70,58 +60,37 @@ pub(crate) fn summary_card(
                     } else {
                         ui.label(format!("Mean {}: {:.4}", gof_label, mean_chi2));
                     }
-                    let chi2_variant = if mean_chi2 < 2.0 {
-                        BadgeVariant::Green
-                    } else if mean_chi2 < 5.0 {
-                        BadgeVariant::Orange
+                    let quality = nereids_analysis::Quality::from_reduced(
+                        Some(mean_chi2),
+                        uncertainty_is_estimated && counts.is_none(),
+                    );
+                    if quality == nereids_analysis::Quality::Unweighted {
+                        ui.label("Not judged: unweighted fit");
                     } else {
-                        BadgeVariant::Red
-                    };
-                    let chi2_text = format!("{:.2}", mean_chi2);
-                    design::badge(ui, &chi2_text, chi2_variant);
+                        design::badge(ui, &format!("{mean_chi2:.2}"), badge(quality));
+                    }
                 });
                 if uncertainty_is_estimated {
                     ui.label(
-                        egui::RichText::new(
-                            "⚠ chi² approximate (uncertainty estimated, not measured)",
-                        )
-                        .small()
-                        .color(crate::theme::semantic::ORANGE),
+                        egui::RichText::new("Standard errors scaled by the residual variance")
+                            .small()
+                            .color(crate::theme::semantic::ORANGE),
                     );
                 }
             }
 
-            if let Some(ref t_map) = result.temperature_map {
-                let (sum_t, count_t) = t_map.iter().zip(result.converged_map.iter()).fold(
-                    (0.0_f64, 0_usize),
-                    |(sum, count), (&t, &conv)| {
-                        if conv && t.is_finite() {
-                            (sum + t, count + 1)
-                        } else {
-                            (sum, count)
-                        }
-                    },
-                );
-                if count_t > 0 {
-                    let mean_t = sum_t / count_t as f64;
-                    ui.label(format!("Mean temperature: {mean_t:.1} K"));
-                }
+            if let Some(mean_t) = result
+                .temperature_plane()
+                .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
+            {
+                ui.label(format!("Mean temperature: {mean_t:.1} K"));
             }
-
             for (i, label) in result.isotope_labels.iter().enumerate() {
-                if i < result.density_maps.len() {
-                    let map = &result.density_maps[i];
-                    let conv_vals: Vec<f64> = map
-                        .iter()
-                        .zip(result.converged_map.iter())
-                        .filter(|&(_, &conv)| conv)
-                        .map(|(&d, _)| d)
-                        .filter(|&d| d.is_finite())
-                        .collect();
-                    if !conv_vals.is_empty() {
-                        let mean: f64 = conv_vals.iter().sum::<f64>() / conv_vals.len() as f64;
-                        ui.label(format!("{label}: mean density = {:.4e} atoms/barn", mean));
-                    }
+                if let Some(mean) = result
+                    .density_plane(i, false)
+                    .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
+                {
+                    ui.label(format!("{label}: mean density = {mean:.4e} atoms/barn"));
                 }
             }
         },
@@ -184,16 +153,19 @@ pub(crate) fn save_tile_png(
             state.status_message = "PNG save error: no results available".into();
             return;
         };
-        let n_density = result.density_maps.len().min(result.isotope_labels.len());
+        let n_density = result.density_count().min(result.isotope_labels.len());
         let (data, current_label) = if tile_idx < n_density {
             (
-                result.density_maps.get(tile_idx),
+                result.density_plane(tile_idx, false),
                 result.isotope_labels.get(tile_idx).map(String::as_str),
             )
         } else if tile_idx == n_density {
             (
-                result.temperature_map.as_ref(),
-                result.temperature_map.is_some().then_some("temperature"),
+                result.temperature_plane(),
+                result
+                    .temperature_plane()
+                    .is_some()
+                    .then_some("temperature"),
             )
         } else {
             (None, None)
@@ -292,7 +264,11 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
     }
 
     let converged = result.converged_map[[y, x]];
-    let conv_badge = if converged {
+    let loaded = crate::guided::analyze::map_pixel(state, y, x);
+    let report = loaded.as_deref();
+    let conv_badge = if let Some(message) = report.and_then(|r| nereids_analysis::fit_caution(r)) {
+        Some((message, BadgeVariant::Orange))
+    } else if converged {
         Some(("Converged", BadgeVariant::Green))
     } else {
         Some(("NOT converged", BadgeVariant::Red))
@@ -303,19 +279,27 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
         &format!("Pixel Inspector ({}, {})", y, x),
         conv_badge,
         |ui| {
+            if let Some(report) = report {
+                parameter_list(ui, report);
+            }
             let (pixel_label, chi) = if let Some(fits) = &state.counts_spatial {
-                match &fits[[y, x]] {
-                    Some(Ok(f)) => ("Half deviance", f.half_deviance),
-                    Some(Err(e)) => {
-                        ui.label(e.to_string());
-                        ("Half deviance", f64::NAN)
-                    }
-                    None => ("Half deviance", f64::NAN),
+                if let Some(Err(e)) = fits.pixel(y, x) {
+                    ui.label(e.to_string());
                 }
+                (
+                    "Half deviance",
+                    fits.pixel_statistic((y, x))
+                        .half_deviance()
+                        .unwrap_or(f64::NAN),
+                )
             } else {
                 ("chi2_r", result.chi_squared_map[[y, x]])
             };
-            if state.uncertainty_is_estimated {
+            if result
+                .report
+                .as_ref()
+                .map_or(state.uncertainty_is_estimated, |m| m.unweighted)
+            {
                 let text = if chi.is_finite() {
                     format!("{pixel_label} = {chi:.4} (approx.)")
                 } else {
@@ -328,28 +312,20 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
                 ui.label(format!("{pixel_label} = \u{2014}"));
             }
 
-            if let Some(ref t_map) = result.temperature_map {
+            if let Some(t_map) = result.temperature_plane() {
                 let t = t_map[[y, x]];
                 if t.is_finite() {
                     ui.label(format!("  T = {t:.1} K"));
                 }
             }
 
-            let enabled: Vec<_> = state
-                .isotope_entries
-                .iter()
-                .filter(|e| e.enabled && e.resonance_data.is_some())
-                .collect();
-
-            for (i, entry) in enabled.iter().enumerate() {
-                if i < result.density_maps.len() {
-                    let density = result.density_maps[i][[y, x]];
+            for (i, label) in result.isotope_labels.iter().enumerate() {
+                if let Some(map) = result.density_plane(i, false) {
+                    let density = map[[y, x]];
                     if !density.is_finite() {
-                        ui.label(format!("  {}: \u{2014} atoms/barn", entry.symbol));
-                    } else if state.uncertainty_is_estimated {
-                        ui.label(format!("  {}: {:.6e} atoms/barn", entry.symbol, density));
+                        ui.label(format!("  {}: \u{2014} atoms/barn", label));
                     } else {
-                        let unc = result.uncertainty_maps.get(i).map(|u| u[[y, x]]).map_or(
+                        let unc = result.density_plane(i, true).map(|u| u[[y, x]]).map_or(
                             "N/A".to_string(),
                             |u| {
                                 if u.is_finite() {
@@ -361,7 +337,7 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
                         );
                         ui.label(format!(
                             "  {}: {:.6e} +/- {} atoms/barn",
-                            entry.symbol, density, unc
+                            label, density, unc
                         ));
                     }
                 }
@@ -407,7 +383,7 @@ fn write_export(
     maps: &crate::fit_display::MapDisplay,
 ) -> Result<String, String> {
     let labels = &maps.isotope_labels;
-    if labels.len() != maps.density_maps.len() {
+    if labels.len() != maps.density_count() {
         return Err("Every density map requires a fit-result label".into());
     }
     let mut seen = std::collections::HashSet::new();
@@ -423,20 +399,29 @@ fn write_export(
         }
     }
 
+    let planes = |errors| {
+        (0..maps.density_count())
+            .map(|i| maps.density_plane(i, errors).cloned())
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| "The map has no estimate for a fitted group.".to_owned())
+    };
+    let density = planes(false)?;
     let staging = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
     let stage = staging.path();
     match state.export_format {
-        ExportFormat::Tiff => export_tiff(
+        ExportFormat::Tiff => export_tiff(stage, &density, labels, maps.temperature_plane())?,
+        ExportFormat::Hdf5 => export_hdf5(
             stage,
-            &maps.density_maps,
+            maps,
+            state.counts_spatial.as_ref(),
             labels,
-            maps.temperature_map.as_ref(),
+            &density,
+            &planes(true)?,
         )?,
-        ExportFormat::Hdf5 => export_hdf5(stage, maps, state.counts_spatial.as_ref(), labels)?,
         ExportFormat::Markdown => export_markdown(
             stage,
             labels,
-            &maps.density_maps,
+            &density,
             &maps.converged_map,
             maps.n_converged,
             maps.n_total,
@@ -513,21 +498,14 @@ fn export_hdf5(
     maps: &crate::fit_display::MapDisplay,
     counts: Option<&crate::counts::PixelFits>,
     labels: &[String],
+    density: &[ndarray::Array2<f64>],
+    uncertainty: &[ndarray::Array2<f64>],
 ) -> Result<(), String> {
     let path = dir.join("nereids_results.hdf5");
     let half_deviance;
     let degrees_of_freedom;
     let stats = if let Some(fits) = counts {
-        half_deviance = fits.map(|r| {
-            r.as_ref()
-                .and_then(|r| r.as_ref().ok())
-                .map_or(f64::NAN, |f| f.half_deviance)
-        });
-        degrees_of_freedom = fits.map(|r| {
-            r.as_ref()
-                .and_then(|r| r.as_ref().ok())
-                .map_or(f64::NAN, |f| f.degrees_of_freedom as f64)
-        });
+        (half_deviance, degrees_of_freedom) = nereids_analysis::counts_statistic_maps(fits);
         vec![
             ("half_deviance", &half_deviance),
             ("degrees_of_freedom", &degrees_of_freedom),
@@ -537,12 +515,12 @@ fn export_hdf5(
     };
     nereids_io::export::export_fit_maps_hdf5(
         &path,
-        &maps.density_maps,
-        &maps.uncertainty_maps,
+        density,
+        uncertainty,
         &stats,
         &maps.converged_map,
         labels,
-        maps.temperature_map.as_ref(),
+        maps.temperature_plane(),
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -573,4 +551,46 @@ fn export_markdown(
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub(crate) fn fit_status(
+    result: &crate::fit_display::SpectrumDisplay,
+) -> (&'static str, egui::Color32) {
+    if let Some(message) = result
+        .report
+        .as_deref()
+        .and_then(nereids_analysis::fit_caution)
+    {
+        (message, crate::theme::semantic::ORANGE)
+    } else if result.converged {
+        ("Converged", crate::theme::semantic::GREEN)
+    } else {
+        ("NOT converged", crate::theme::semantic::RED)
+    }
+}
+
+pub(crate) fn parameter_list(ui: &mut egui::Ui, report: &nereids_analysis::FitReport) {
+    use nereids_analysis::Bound;
+    for e in report.estimates.iter().filter(|e| e.bound != Bound::Fixed) {
+        let state = if report.undetermined.contains(&e.name) {
+            "undetermined"
+        } else {
+            match e.bound {
+                Bound::Free => "free",
+                Bound::Lower => "at lower bound",
+                Bound::Upper => "at upper bound",
+                Bound::Fixed => unreachable!(),
+            }
+        };
+        let error = e
+            .standard_error
+            .map_or_else(|| "unavailable".into(), |s| format!("{s:.4e}"));
+        ui.label(format!(
+            "{} = {:.4e}, standard error {error} ({state})",
+            e.name, e.value
+        ));
+    }
+    if report.dropped_bins > 0 {
+        ui.label(format!("Dropped bins: {}", report.dropped_bins));
+    }
 }

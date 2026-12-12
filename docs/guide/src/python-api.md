@@ -44,7 +44,7 @@ Important properties:
 
 ### `TransmissionFit`
 
-`fit_transmission` returns densities in atoms/barn, temperature in kelvin, the three normalization coefficients and reference energy in eV. `undetermined` lists free parameter roles with vanishing derivatives. `dropped_infinite_sigma` counts bins excluded for infinite uncertainty. It also returns predicted transmission, chi-square, degrees of freedom, parameter roles, active bounds and unscaled covariance.
+`fit_transmission` returns densities in atoms/barn, temperature in kelvin, the three normalization coefficients and reference energy in eV. `undetermined` lists free parameter roles with vanishing derivatives. `dropped_infinite_sigma` counts bins excluded for infinite uncertainty. It also returns predicted transmission, chi-square, degrees of freedom, parameter roles, active bounds and covariance.
 
 Supply measured `bin_edges_us` for transmission obtained by dividing sample counts by open-beam counts. Use N+1 edges in the same order as the N observations. Passing `times_us=None` takes the bin midpoints. With edges, `fit.bin_averaged` is true. Without edges the model evaluates each supplied time as a point.
 
@@ -119,16 +119,51 @@ input energy grid. Pass either `isotopes=[(ResonanceData, density), ...]` or
 enabled by the `flight_path_m`, `delta_t_us`, and `delta_l_m` parameters.
 Tabulated resolution can be supplied with `resolution=load_resolution(...)`.
 
+## Shared analysis
+
+Use `nereids.analysis` to keep selection, settings and the report together. Consult the [defaults](defaults.md) before migrating scripts. Supply measured geometry explicitly. The example uses a time origin of zero and a 25 m path.
+
+```python
+from nereids import analysis as a
+
+data = a.Dataset.transmission(transmission, sigma, times_us=times_us,
+                              t0_us=0., flight_path_m=25.)
+materials = [(isotope, 0.001)]
+settings = a.defaults.fit(data, materials)
+settings.spectrum.temperature = a.Param.fixed(300.)
+pixel = a.Selection.pixel(0, 0)
+observed = a.spectrum(data, pixel)
+report = a.fit(data, pixel, materials, settings)
+prediction = report.predicted
+record = report.as_dict()
+```
+
+For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length)`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance. Compatibility maps materialize pixel fits on access. Their `errors` entries contain strings for failed pixels.
+
+Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. The resulting calibration dictionary uses the project record keys.
+
+During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. To fit Gaussian timing, supply a positive starting width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. A held time width may be zero when another Gaussian width is positive. For `family="tabulated"`, supply a table. The default `shape=(1, 0)` starts from the measured table. Scale varies from 0.1 to 10 and exponent from −1 to 1.
+
+A bare `resolution=` object or `family="fixed"` holds the kernel. In `a.calibrate`, an existing calibration supplies the held kernel and the energy selection scale. Time origin and flight path start from the dataset. Any explicit geometry or pulse triple `(start, lower, upper)` holds all companion scalars. Three equal values pin that parameter. At least one geometry or pulse parameter must vary. Counts calibration does not support the parametric moderator family.
+
+`map_counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset or map call to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source` (explicit, charges or equal). An explicit exposure ratio overrides proton charges. When used, invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
+
+The module also exposes `predict`, `detectability` and `energy_grid`.
+
+A truthy return from `progress(done, total, statistic)` requests cancellation. Inspect `AnalysisError.kind` and the exception's fields for details. Pass `sigma=None, unweighted=True` only to opt into residual-variance scaling. Check `errors_scaled_by_residual_variance` on the fit.
+
+Regenerate the defaults page from an installed build with `python -c 'from nereids.analysis import defaults; print(defaults.markdown(), end="")' > docs/guide/src/defaults.md`.
+
 ## Single-Spectrum Fitting
 
 ### Transmission Data
 
 ```python
 fit = nereids.fit_transmission(times_us, transmission, sigma, [(isotope, 0.001)],
-                              flight_path_m=25., temperature_k=300.)
+                              t0_us=0., flight_path_m=25., temperature_k=300.)
 ```
 
-`times_us` contains measured detector times. Supply a positive finite standard deviation for every included observation. Pass `excluded` to mask observations. Scalar parameters are fixed. A triple gives the initial value, lower bound and upper bound for a varied coefficient.
+`times_us` contains measured detector times. Supply a positive finite standard deviation for every included observation. Pass `excluded` to mask observations. For ordinary fits scalar parameters are fixed. A triple gives the initial value, lower bound and upper bound for a varied coefficient.
 
 ### Raw Counts
 
@@ -151,7 +186,7 @@ Provide nonnegative integer counts in increasing detector time and one more meas
 | `fixed_log_beam` | Supply spline coefficients for a fixed shape with a free gain. |
 | `open_beam_background_shape`, `sample_background_shape` | Additive background counts per measured bin for each arm. |
 | `open_beam_background_scale`, `sample_background_scale` | A fixed multiplier or (initial, lower, upper) for the corresponding template. Both default to one. |
-| `fit_anorm`, `baseline` | Fit sample normalization and configure the quadratic baseline in log energy. |
+| `fit_b0`, `baseline` | Fit sample normalization and configure the quadratic baseline in log energy. |
 | `excluded` | One boolean per detector bin. True excludes both arms. |
 | `flight_path_m`, `t0_us`, `resolution` | Fixed instrument calibration. A resolution object supplies its own flight path. |
 
@@ -171,7 +206,7 @@ Mean density pull (sample SD) across 256 pixels, with 240 bins, seed 1947 and bo
 
 ```python
 result = nereids.map_transmission(times_us, transmission_cube, sigma_cube, [(isotope, 0.001)],
-                                 flight_path_m=25., dead_pixels=dead)
+                                 t0_us=0., flight_path_m=25., dead_pixels=dead)
 ```
 
 ### Raw Count Cubes
@@ -179,13 +214,13 @@ result = nereids.map_transmission(times_us, transmission_cube, sigma_cube, [(iso
 ```python
 result = nereids.map_counts(
     sample_counts_3d, open_beam_counts_3d, bin_edges_us,
-    [(u238, 0.0005)], flight_path_m=flight_path_m, c=charge_ratio,
+    [(u238, 0.0005)], flight_path_m=flight_path_m, t0_us=t0_us, c=charge_ratio,
 )
 ```
 
 `CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. `beam_shape_held` records whether a fit held the spectral shape fixed.
 `max_grid_shift` is `None` when the refinement check had no interior parameter.
-`fit_open_beam_shape(open_beam_counts, bin_edges_us, flight_path_m=...)` returns log-spline coefficients for `fixed_log_beam`.
+`fit_open_beam_shape(open_beam_counts, bin_edges_us, flight_path_m=..., t0_us=...)` returns log-spline coefficients for `fixed_log_beam`.
 Map fits have empty predicted spectra by default. Pass `keep_map_spectra=True` to retain `expected_open` and `expected_sample` per pixel.
 A truthy return from `progress(done, total)` cancels before the next fit. A pooled shape counts as one fit. Partial maps have `complete=False` and retain completed pixels. With `shared_beam_shape=True`, a pooled fit estimates the spectral shape and each region fits its own gain. Spectral shape variation across the detector can bias those fits.
 
@@ -281,7 +316,7 @@ open_beam = nereids.load_nexus_histogram("open_beam.nxs")
 nereids.require_matching_edges(sample.tof_edges_us, open_beam.tof_edges_us)
 energies = nereids.tof_to_energy_centers(
     sample.tof_edges_us,
-    sample.flight_path_m or 25.0,
+    sample.flight_path_m, delay_us=0.,
 )
 health = nereids.run_health("sample.nxs")   # RunHealth: pause/beam-dip fractions
 ```

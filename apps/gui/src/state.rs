@@ -8,13 +8,13 @@ use std::sync::mpsc;
 
 use crate::fit_display::MapDisplay;
 use crate::fit_display::SpectrumDisplay;
+use nereids_analysis::DetectabilityReport as TraceMetrics;
+use nereids_analysis::Geometry;
 use nereids_endf::resonance::ResonanceData;
 use nereids_io::endf::EndfLibrary;
 use nereids_io::nexus::{Hdf5TreeEntry, NexusMetadata};
 use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-use nereids_io::tof::BeamlineParams;
-use nereids_transmission::detectability::TraceMetrics;
 
 mod session;
 pub(crate) use session::*;
@@ -22,15 +22,18 @@ pub(crate) use session::*;
 mod workflow;
 pub(crate) use workflow::*;
 
-pub(crate) const MEASURED_TIME_PATH_REQUIRED: &str =
-    "A flight path is required to convert measured times to energy. Enter it in Configure.";
+pub(crate) const MAP_CANCELLED: &str = "Spatial mapping cancelled.";
 
-type MapResult = Result<(MapDisplay, Option<crate::counts::PixelFits>), String>;
+pub(crate) const MEASURED_TIME_PATH_REQUIRED: &str =
+    nereids_analysis::FlightPathReason::MeasuredTime.message();
+
+type MapResult =
+    Result<(MapDisplay, Option<crate::counts::PixelFits>), nereids_analysis::AnalysisError>;
 
 /// Main application state.
 pub(crate) struct AppState {
-    pub(crate) transmission_settings: nereids_io::project::settings::TransmissionSettings,
-    pub(crate) counts_settings: nereids_io::project::settings::CountsSettings,
+    pub(crate) transmission_settings: nereids_analysis::FitSettings,
+    pub(crate) counts_settings: nereids_analysis::FitSettings,
     pub(crate) panels_initialized: bool,
     pub(crate) input_mode: InputMode,
     pub(crate) sample_path: Option<PathBuf>,
@@ -41,19 +44,19 @@ pub(crate) struct AppState {
     pub(crate) open_beam_tof_axis: Option<Arc<Vec<f64>>>,
     pub(crate) preparation_error: Option<String>,
     pub(crate) normalized: Option<Arc<NormalizedData>>,
+    pub(crate) preview_spectrum: Option<crate::guided::normalize::PreviewSpectrum>,
     /// Effective union of the declared and most recently detected pixel masks.
     pub(crate) dead_pixels: Option<Array2<bool>>,
     /// Dead-pixel mask declared by the input file.
     pub(crate) file_dead_pixels: Option<Array2<bool>>,
+    pub(crate) detect_pixels: bool,
     /// Dead and hot pixels from the latest detection.
     pub(crate) detected_dead_pixels: Option<Array2<bool>>,
 
     pub(crate) spectrum_path: Option<PathBuf>,
-    pub(crate) spectrum_values: Option<Arc<Vec<f64>>>,
-    pub(crate) spectrum_unit: SpectrumUnit,
-    pub(crate) spectrum_kind: SpectrumValueKind,
+    pub(crate) axis: nereids_analysis::Axis,
 
-    pub(crate) beamline: BeamlineParams,
+    pub(crate) geometry: Geometry,
     pub(crate) proton_charge_sample: f64,
     pub(crate) proton_charge_ob: f64,
 
@@ -68,6 +71,7 @@ pub(crate) struct AppState {
 
     pub(crate) temperature_k: f64,
     pub(crate) counts_max_iterations: usize,
+    pub(crate) calibration_report: Option<nereids_analysis::CalibrationReport>,
     pub(crate) calibration: Option<nereids_physics::calibration::Calibration>,
     pub(crate) normalization_reference_ev: Option<f64>,
     pub(crate) fit_temperature: bool,
@@ -77,11 +81,10 @@ pub(crate) struct AppState {
     pub(crate) fit_energy_range: Option<(f64, f64)>,
     pub(crate) show_advanced_solver: Option<bool>,
 
+    pub(crate) unweighted: bool,
     /// Whether uncertainties were estimated without an open-beam measurement.
     pub(crate) uncertainty_is_estimated: bool,
 
-    /// Enable the additive transmission background and normalization.
-    pub(crate) transmission_background: bool,
     /// Fit the counts-model transmission normalization.
     pub(crate) counts_fit_anorm: bool,
     /// Explicit sample-to-open-beam charge ratio for counts fits.
@@ -105,13 +108,19 @@ pub(crate) struct AppState {
     pub(crate) hidden_isotope_tracks: std::collections::HashSet<(u32, u32)>,
 
     pub(crate) pixel_fit_result: Option<SpectrumDisplay>,
-    pub(crate) counts_pixel: Option<nereids_counts::CountsFit>,
-    pub(crate) counts_observed: Option<nereids_counts::CountsData>,
+    pub(crate) counts_pixel: Option<Arc<nereids_analysis::CountSpectra>>,
     /// Generation counter; incremented each time `pixel_fit_result` is replaced.
     pub(crate) fit_result_gen: u64,
     /// Cached residuals for the Studio dock (keyed by `fit_result_gen` + resolution config).
     pub(crate) residuals_cache: Option<CachedResiduals>,
     pub(crate) spatial_result: Option<MapDisplay>,
+    pub(crate) map_pixel_cache: std::cell::RefCell<
+        Option<(
+            std::sync::Weak<nereids_analysis::MapReport>,
+            (usize, usize),
+            Arc<nereids_analysis::FitReport>,
+        )>,
+    >,
     pub(crate) counts_spatial: Option<crate::counts::PixelFits>,
     /// Prominent feedback from last fit attempt (pixel or ROI).
     pub(crate) last_fit_feedback: Option<FitFeedback>,
@@ -260,11 +269,15 @@ mod selection;
 pub(crate) use selection::*;
 
 pub(crate) const BROADENING_PATH_REQUIRED: &str =
-    "A flight path is required for instrument broadening. Enter it in Configure.";
+    nereids_analysis::FlightPathReason::Broadening.message();
 
 impl AppState {
+    pub(crate) fn spectrum_values(&self) -> Option<&Vec<f64>> {
+        (!self.axis.values.is_empty()).then_some(&self.axis.values)
+    }
+
     pub(crate) fn require_flight_path(&self) -> Result<f64, &'static str> {
-        let path = self.beamline.flight_path_m;
+        let path = self.geometry.flight_path_m.unwrap_or_default();
         if path.is_finite() && path > 0. {
             Ok(path)
         } else {
@@ -273,51 +286,28 @@ impl AppState {
     }
 
     pub(crate) fn fit_path_requirement(&self) -> Option<&'static str> {
-        if self.require_flight_path().is_ok() {
-            None
-        } else if self.spectrum_unit == SpectrumUnit::TofMicroseconds {
-            Some(MEASURED_TIME_PATH_REQUIRED)
-        } else if self.calibration.is_some() {
-            Some(
-                "A flight path is required to apply the reference calibration. Enter it in Configure.",
-            )
-        } else if self.resolution_enabled
-            || self
-                .transmission_settings
-                .instrument
-                .as_ref()
-                .is_some_and(|instrument| {
-                    use nereids_io::project::settings::{
-                        FitParameter::Fixed, TransmissionInstrument,
-                    };
-                    !matches!(
-                        instrument,
-                        TransmissionInstrument::Gaussian([Fixed(0.), Fixed(0.), Fixed(0.)])
-                    )
-                })
-        {
-            Some(BROADENING_PATH_REQUIRED)
-        } else if self.fit_energy_scale {
-            Some("A flight path is required to fit the energy scale. Enter it in Configure.")
-        } else {
-            None
-        }
+        nereids_analysis::flight_path_reason(
+            self.axis.unit,
+            self.calibration.is_some(),
+            self.resolution_enabled
+                || nereids_analysis::has_broadening(&self.transmission_settings),
+            self.fit_energy_scale,
+        )
+        .and_then(|reason| reason.missing(self.geometry))
     }
 
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
-        self.counts_charge_ratio_override.unwrap_or_else(|| {
-            let ratio = self.proton_charge_sample / self.proton_charge_ob;
-            if self.input_mode != InputMode::TransmissionTiff
-                && self.proton_charge_sample > 0.0
-                && self.proton_charge_ob > 0.0
-                && ratio.is_finite()
-                && ratio > 0.0
-            {
-                ratio
-            } else {
-                1.0
-            }
-        })
+        self.exposure().map_or(f64::NAN, |e| e.ratio())
+    }
+
+    pub(crate) fn exposure(
+        &self,
+    ) -> Result<nereids_analysis::Exposure, nereids_analysis::AnalysisError> {
+        nereids_analysis::resolve_exposure(
+            (self.input_mode != InputMode::TransmissionTiff)
+                .then_some((self.proton_charge_sample, self.proton_charge_ob)),
+            self.counts_charge_ratio_override,
+        )
     }
 
     pub(crate) fn set_fit_input(&mut self, input: FitInput) {
@@ -334,8 +324,15 @@ impl AppState {
     pub(crate) fn set_counts_charge_ratio_override(&mut self, ratio: Option<f64>) {
         let previous = self.counts_charge_ratio();
         self.counts_charge_ratio_override = ratio;
-        if self.fit_input == FitInput::RawCounts && self.counts_charge_ratio() != previous {
+        if self.counts_charge_ratio() != previous {
             self.clear_analyze_downstream();
+            if self.normalized.is_some()
+                && self.sample_data.is_some()
+                && self.open_beam_data.is_some()
+                && self.input_mode != InputMode::TransmissionTiff
+            {
+                crate::guided::normalize::normalize_data(self);
+            }
         }
     }
 
@@ -343,18 +340,21 @@ impl AppState {
         if let Some(progress) = self.fitting_progress.take() {
             progress.cancel.store(true, Ordering::Relaxed);
         }
-        self.pending_spatial = None;
         self.is_fitting = false;
+    }
+
+    pub(crate) fn discard_spatial_map(&mut self) {
+        self.cancel_spatial_map();
+        self.pending_spatial = None;
     }
 
     pub(crate) fn clear_analyze_downstream(&mut self) {
         if self.pending_spatial.is_some() {
-            self.cancel_spatial_map();
-            self.status_message = "Spatial mapping cancelled.".into();
+            self.discard_spatial_map();
+            self.status_message = MAP_CANCELLED.into();
         }
         self.pixel_fit_result = None;
         self.counts_pixel = None;
-        self.counts_observed = None;
         self.spatial_result = None;
         self.counts_spatial = None;
         self.residuals_cache = None;
@@ -366,7 +366,6 @@ impl AppState {
     pub(crate) fn clear_spectrum_fit(&mut self) {
         self.pixel_fit_result = None;
         self.counts_pixel = None;
-        self.counts_observed = None;
         self.residuals_cache = None;
         self.last_fit_feedback = None;
         self.show_analyze_fit_info = false;
@@ -376,7 +375,7 @@ impl AppState {
     pub(crate) fn cancel_pending_tasks(&mut self) {
         self.cancel_token.store(true, Ordering::Relaxed);
         self.cancel_token = Arc::new(AtomicBool::new(false));
-        self.cancel_spatial_map();
+        self.discard_spatial_map();
         self.pending_endf = None;
         self.pending_fm_endf = None;
         self.pending_detect_endf = None;
@@ -388,7 +387,12 @@ impl AppState {
                 e.endf_status = EndfStatus::Pending;
             }
         }
-        for g in self.isotope_groups.iter_mut().chain(&mut self.fm_groups).chain(&mut self.detect_groups) {
+        for g in self
+            .isotope_groups
+            .iter_mut()
+            .chain(&mut self.fm_groups)
+            .chain(&mut self.detect_groups)
+        {
             for m in &mut g.members {
                 if m.endf_status == EndfStatus::Fetching {
                     m.endf_status = EndfStatus::Pending;
@@ -422,7 +426,6 @@ impl AppState {
         self.normalized = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
-        self.counts_observed = None;
         self.residuals_cache = None;
         self.spatial_result = None;
         self.counts_spatial = None;
@@ -437,28 +440,13 @@ impl AppState {
         &mut self,
         detected: Option<Array2<bool>>,
     ) -> Option<String> {
-        self.detected_dead_pixels = detected.clone();
-        let mut notice = None;
-        self.dead_pixels = match (self.file_dead_pixels.clone(), detected) {
-            (Some(mut declared), Some(det)) if declared.dim() == det.dim() => {
-                ndarray::Zip::from(&mut declared)
-                    .and(&det)
-                    .for_each(|m, &d| *m = *m || d);
-                Some(declared)
-            }
-            (Some(declared), Some(det)) => {
-                notice = Some(format!(
-                    "Declared pixel mask {} does not match the data \
-                     geometry {}; declared mask ignored for this \
-                     recomputation — detected-only mask applied",
-                    crate::fit_display::dimensions(declared.shape()),
-                    crate::fit_display::dimensions(det.shape())
-                ));
-                Some(det)
-            }
-            (Some(declared), None) => Some(declared),
-            (None, det) => det,
-        };
+        self.preview_spectrum = None;
+        self.detected_dead_pixels = detected;
+        let (mask, notice) = nereids_analysis::effective_pixel_mask(
+            self.file_dead_pixels.as_ref(),
+            self.detected_dead_pixels.as_ref(),
+        );
+        self.dead_pixels = mask;
         notice
     }
 
@@ -470,7 +458,6 @@ impl AppState {
         self.selected_roi = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
-        self.counts_observed = None;
         self.residuals_cache = None;
         self.spatial_result = None;
         self.counts_spatial = None;
@@ -483,36 +470,13 @@ impl AppState {
         self.dead_pixels = None;
         self.file_dead_pixels = None;
         self.detected_dead_pixels = None;
-        self.spectrum_values = None;
+        self.axis.values.clear();
         self.tile_display.clear();
         self.export_status = None;
         self.rebin_applied = false;
         self.rebin_factor = 1;
         self.analyze_tof_slice_index = 0;
         self.dirty_from = None;
-    }
-
-    /// Compute the bounding box of all ROIs, or `None` if no ROIs exist.
-    pub(crate) fn bounding_roi(&self) -> Option<RoiSelection> {
-        if self.rois.is_empty() {
-            return None;
-        }
-        let mut y_start = usize::MAX;
-        let mut y_end = 0;
-        let mut x_start = usize::MAX;
-        let mut x_end = 0;
-        for r in &self.rois {
-            y_start = y_start.min(r.y_start);
-            y_end = y_end.max(r.y_end);
-            x_start = x_start.min(r.x_start);
-            x_end = x_end.max(r.x_end);
-        }
-        Some(RoiSelection {
-            y_start,
-            y_end,
-            x_start,
-            x_end,
-        })
     }
 
     /// Mark the pipeline as dirty from the given step.
@@ -597,7 +561,7 @@ impl AppState {
         let has_temp = self
             .spatial_result
             .as_ref()
-            .is_some_and(|r| r.temperature_map.is_some());
+            .is_some_and(|r| r.temperature_plane().is_some());
         let needed = n_density_maps + 1 + has_temp as usize;
         self.tile_display
             .resize_with(needed, TileDisplayState::default);
@@ -607,8 +571,14 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            transmission_settings: Default::default(),
-            counts_settings: Default::default(),
+            transmission_settings: nereids_analysis::defaults::fit(
+                vec![],
+                nereids_analysis::FitPath::Transmission,
+            ),
+            counts_settings: nereids_analysis::defaults::fit(
+                vec![],
+                nereids_analysis::FitPath::Counts,
+            ),
             panels_initialized: false,
             input_mode: InputMode::TiffPair,
             sample_path: None,
@@ -618,19 +588,23 @@ impl Default for AppState {
             open_beam_tof_axis: None,
             preparation_error: None,
             normalized: None,
+            preview_spectrum: None,
             dead_pixels: None,
             file_dead_pixels: None,
+            detect_pixels: nereids_analysis::defaults::DETECT_PIXELS,
             detected_dead_pixels: None,
             load_error: false,
             rebin_factor: 1,
             rebin_applied: false,
 
             spectrum_path: None,
-            spectrum_values: None,
-            spectrum_unit: SpectrumUnit::TofMicroseconds,
-            spectrum_kind: SpectrumValueKind::BinEdges,
+            axis: nereids_analysis::Axis {
+                values: Vec::new(),
+                unit: SpectrumUnit::TofMicroseconds,
+                kind: SpectrumValueKind::BinEdges,
+            },
 
-            beamline: BeamlineParams::default(),
+            geometry: Geometry::default(),
             proton_charge_sample: 1.0,
             proton_charge_ob: 1.0,
 
@@ -643,17 +617,18 @@ impl Default for AppState {
             resolution_enabled: false,
             resolution_mode: ResolutionMode::default(),
 
-            temperature_k: 296.0,
-            counts_max_iterations: 200,
+            temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
+            counts_max_iterations: nereids_analysis::defaults::COUNTS_ITERATIONS,
+            calibration_report: None,
             calibration: None,
             normalization_reference_ev: None,
             fit_temperature: false,
             fit_energy_scale: false,
             fit_energy_range: None,
             show_advanced_solver: None,
+            unweighted: false,
             uncertainty_is_estimated: false,
-            transmission_background: false,
-            counts_fit_anorm: false,
+            counts_fit_anorm: true,
             baseline_enabled: false,
             counts_charge_ratio_override: None,
 
@@ -668,11 +643,11 @@ impl Default for AppState {
 
             pixel_fit_result: None,
             counts_pixel: None,
-            counts_observed: None,
             fit_result_gen: 0,
             residuals_cache: None,
             spatial_result: None,
             counts_spatial: None,
+            map_pixel_cache: Default::default(),
             last_fit_feedback: None,
 
             fitting_type: None,
@@ -723,7 +698,7 @@ impl Default for AppState {
             fm_endf_library: EndfLibrary::default(),
             pending_fm_endf: None,
             is_fetching_fm_endf: false,
-            fm_temperature_k: 296.0,
+            fm_temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
             fm_spectrum_axis: SpectrumAxis::EnergyEv,
             fm_spectrum: None,
             fm_per_isotope_spectra: Vec::new(),
@@ -734,16 +709,16 @@ impl Default for AppState {
             detect_matrix_entries: Vec::new(),
             detect_groups: Vec::new(),
             detect_trace_entries: Vec::new(),
-            detect_snr_threshold: 3.0,
-            detect_i0: 100_000.0,
-            detect_energy_min: 1.0,
-            detect_energy_max: 100.0,
-            detect_n_energy_points: 2000,
+            detect_snr_threshold: nereids_analysis::defaults::TRACE_THRESHOLD,
+            detect_i0: nereids_analysis::defaults::INCIDENT_COUNTS,
+            detect_energy_min: nereids_analysis::defaults::TOOL_ENERGY_RANGE.0,
+            detect_energy_max: nereids_analysis::defaults::TOOL_ENERGY_RANGE.1,
+            detect_n_energy_points: nereids_analysis::defaults::TOOL_GRID_POINTS,
             detect_results: Vec::new(),
             pending_detect_endf: None,
             is_fetching_detect_endf: false,
             detect_endf_library: EndfLibrary::default(),
-            detect_temperature_k: 296.0,
+            detect_temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
             detect_resolution_enabled: false,
             detect_resolution_mode: ResolutionMode::default(),
 
@@ -753,7 +728,7 @@ impl Default for AppState {
             periodic_table_target: PeriodicTableTarget::Configure,
             periodic_table_selected_z: None,
             periodic_table_selected_isotopes: Vec::new(),
-            periodic_table_density: 0.001,
+            periodic_table_density: nereids_analysis::defaults::INITIAL_DENSITY,
             periodic_table_library: None,
             periodic_table_custom_z: 94,
             periodic_table_custom_a: 239,

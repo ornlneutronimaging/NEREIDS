@@ -170,13 +170,40 @@ fn map(gui: &mut Gui, cancel: bool) {
     press(gui, "▦");
     if cancel {
         assert!(gui.state().state.is_fitting);
+        let started = Instant::now();
+        while gui.state().state.fitting_progress.as_ref().unwrap().done() == 0 {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(1));
+        }
         press(gui, "Cancel map");
         assert!(!gui.state().state.is_fitting);
         assert_eq!(
             gui.state().state.status_message,
             "Spatial mapping cancelled."
         );
+        while gui.state().state.pending_spatial.is_some() {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            gui.step();
+        }
+        let state = &gui.state().state;
+        let partial = state.spatial_result.as_ref().unwrap();
+        assert!(partial.partial());
+        assert!((1..partial.n_total).contains(&partial.n_converged));
+        assert!(
+            partial
+                .report
+                .as_ref()
+                .unwrap()
+                .pixel(0, 0)
+                .unwrap()
+                .is_ok()
+        );
+        assert_eq!(state.status_message, "Spatial mapping cancelled.");
         press(gui, "▦");
+        press(gui, "Cancel map");
+        assert!(!gui.state().state.is_fitting);
+        press(gui, "▦");
+        assert!(gui.state().state.is_fitting);
     }
     let since = Instant::now();
     while gui.state().state.is_fitting {
@@ -194,11 +221,8 @@ fn map(gui: &mut Gui, cancel: bool) {
         .unwrap_or_else(|| panic!("{}", state.status_message));
     assert_eq!(results.n_total, fixture::SIDE * fixture::SIDE);
     assert_eq!(results.n_converged, results.n_total);
-    assert!(
-        state.pixel_fit_result.is_none()
-            && state.counts_observed.is_none()
-            && state.counts_pixel.is_none()
-    );
+    assert!(!results.partial());
+    assert!(state.pixel_fit_result.is_none() && state.counts_pixel.is_none());
     let selected = state.selected_pixel.unwrap();
     eprintln!(
         "Map elapsed {:?}, levels {:?}..{:?}, largest shift {:?}",
@@ -232,8 +256,8 @@ fn map(gui: &mut Gui, cancel: bool) {
             fixture::THICK
         };
         for (i, expected) in truth.into_iter().enumerate() {
-            let v = results.density_maps[i][[y, x]];
-            let e = results.uncertainty_maps[i][[y, x]];
+            let v = results.density_plane(i, false).unwrap()[[y, x]];
+            let e = results.density_plane(i, true).unwrap()[[y, x]];
             assert!(e.is_finite() && e > 0. && v.is_finite());
             let pull = (v - expected) / e;
             pulls[i].push(pull);
@@ -265,8 +289,12 @@ fn map(gui: &mut Gui, cancel: bool) {
         FitInput::RawCounts => [0.; 2],
     };
     eprintln!("Predicted mean pulls: {expected_means:?}");
-    let densities = results.density_maps.clone();
-    let errors = results.uncertainty_maps.clone();
+    let densities = (0..results.density_count())
+        .map(|i| results.density_plane(i, false).unwrap().clone())
+        .collect::<Vec<_>>();
+    let errors = (0..results.density_count())
+        .map(|i| results.density_plane(i, true).unwrap().clone())
+        .collect::<Vec<_>>();
     press(gui, "i");
     gui.get_by_label(selected_reason);
     check_grid(gui, grid);
@@ -277,8 +305,11 @@ fn map(gui: &mut Gui, cancel: bool) {
     let mut fresh = start();
     pick(&mut fresh, "📂 Open", &saved);
     let restored = fresh.state().state.spatial_result.as_ref().unwrap();
-    assert_eq!(restored.density_maps, densities);
-    assert_eq!(restored.uncertainty_maps, errors);
+    assert_eq!(restored.density_count(), densities.len());
+    for (i, (density, error)) in densities.iter().zip(&errors).enumerate() {
+        assert_eq!(restored.density_plane(i, false), Some(density));
+        assert_eq!(restored.density_plane(i, true), Some(error));
+    }
     let n = (fixture::SIDE * fixture::SIDE) as f64;
     for (((mean, sd), tails), expected) in moments.into_iter().zip(outliers).zip(expected_means) {
         assert!(
@@ -459,7 +490,7 @@ fn reference_calibration_in_both_panels() {
 }
 
 fn check_calibration_status(gui: &mut Gui, label: &str) {
-    use nereids_physics::calibration::FitStatistic;
+    use nereids_analysis::Statistic as FitStatistic;
     let (_, quality) = crate::guided::analyze::calibrate_pixel(&gui.state().state).unwrap();
     let value = match quality.statistic {
         FitStatistic::ChiSquare(x) | FitStatistic::Deviance(x) => x,
@@ -509,10 +540,48 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     }
     let maps = gui.state().state.spatial_result.as_ref().unwrap();
     assert_eq!(maps.n_converged, 2, "{:?}", maps.warnings);
-    for &density in &maps.density_maps[0] {
+    for &density in maps.density_plane(0, false).unwrap() {
         assert!((density - std::f64::consts::LN_2).abs() < 1e-5);
     }
-    assert!(maps.uncertainty_maps[0][[0, 1]] > maps.uncertainty_maps[0][[0, 0]]);
+    assert!(
+        maps.density_plane(0, true).unwrap()[[0, 1]] > maps.density_plane(0, true).unwrap()[[0, 0]]
+    );
+    let mut empty = maps.report.as_deref().unwrap().clone();
+    empty.complete = false;
+    empty.estimates.clear();
+    empty.names.clear();
+    empty.status.fill(nereids_analysis::UNVISITED);
+    empty.status_counts = [("unvisited".into(), 2)].into();
+    let empty = crate::fit_display::MapDisplay::from_report(empty.into());
+    for reply in [
+        Err(nereids_analysis::AnalysisError::Cancelled),
+        Ok(empty.clone()),
+    ] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let state = &mut gui.state_mut().state;
+        state.pending_spatial = Some(rx);
+        state.is_fitting = true;
+        state.fitting_progress = Some(crate::state::FittingProgress::new(2).0);
+        gui.step();
+        press(gui, "Cancel map");
+        assert!(!gui.state().state.is_fitting);
+        tx.send(reply).unwrap();
+        gui.step();
+        let state = &gui.state().state;
+        assert_eq!(state.status_message, "Spatial mapping cancelled.");
+        assert!(state.pending_spatial.is_none());
+        assert!(state.fitting_progress.is_none());
+        gui.get(By::new().role(Role::Button).label("▦"));
+        assert_eq!(state.spatial_result.as_ref().unwrap().n_converged, 2);
+    }
+    gui.state_mut().state.spatial_result = Some(empty.0);
+    gui.step();
+    gui.get(
+        By::new()
+            .role(Role::Button)
+            .label("Transmission (TOF slice):"),
+    );
+    gui.get(By::new().role(Role::Button).label("▦"));
 }
 
 pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
@@ -550,9 +619,18 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     activate(gui, Role::Link, "Load");
     activate(gui, Role::RadioButton, "Energy (eV)");
     activate(gui, Role::Link, "Normalize");
+    checkbox(
+        gui,
+        "Fit unweighted (scale errors by residual variance)",
+        true,
+    );
     let s = &gui.state().state;
     assert!(s.preparation_error.is_none());
-    assert_eq!(s.energies.as_ref().unwrap()[0], 2_f64.sqrt());
+    let scale = nereids_core::units::EnergyScale::nominal(1.);
+    assert_eq!(
+        s.energies.as_ref().unwrap()[0],
+        scale.energy_ev(scale.tof_us(1.).midpoint(scale.tof_us(2.)))
+    );
     activate(gui, Role::Link, "Analyze");
     press(gui, "●");
     let state = &gui.state().state;
@@ -560,7 +638,9 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     assert!(fit.converged && (fit.densities[0] - std::f64::consts::LN_2).abs() < 1e-5);
     assert!(fit.energy_scale_flight_path_m.is_none());
     assert!(
-        crate::transmission::fitted_spectrum(state, fit, state.energies.as_ref().unwrap())
+        fit.report
+            .as_ref()
+            .map(|r| r.predicted.as_slice())
             .unwrap()
             .iter()
             .all(|v| (v - 0.5).abs() < 1e-5)

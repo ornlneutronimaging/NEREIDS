@@ -13,6 +13,8 @@ pub(super) fn state_from_snapshot(
         .transpose()
         .map_err(|e| nereids_io::error::IoError::Hdf5Error(format!("calibration: {e}")))?;
     state.calibration = calibration;
+    state.calibration_report = snap.reports.calibration;
+    state.unweighted = snap.unweighted;
 
     state.cancel_pending_tasks();
 
@@ -21,7 +23,6 @@ pub(super) fn state_from_snapshot(
 
     state.counts_spatial = None;
     state.counts_pixel = None;
-    state.counts_observed = None;
     state.spatial_result = None;
     state.pixel_fit_result = None;
     state.last_fit_feedback = None;
@@ -34,7 +35,7 @@ pub(super) fn state_from_snapshot(
     state.sample_data = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
-    state.spectrum_values = None;
+    state.axis.values.clear();
     state.dead_pixels = None;
     state.file_dead_pixels = None;
     state.detected_dead_pixels = None;
@@ -92,10 +93,14 @@ pub(super) fn state_from_snapshot(
 
     let saved_time = snap.transmission.time_zero_us;
     let saved_path = snap.transmission.flight_path_m;
-    state.beamline.flight_path_m = saved_path.map_or(snap.flight_path_m, FitParameter::start);
-    state.beamline.delay_us = saved_time.map_or(snap.delay_us, FitParameter::start);
-    let geometry_changed = state.beamline.flight_path_m != snap.flight_path_m
-        || state.beamline.delay_us != snap.delay_us;
+    let length = saved_path.map_or(snap.flight_path_m, FitParameter::start);
+    let time = saved_time.map_or(snap.delay_us, FitParameter::start);
+    state.geometry = nereids_analysis::Geometry {
+        flight_path_m: (length.is_finite() && length > 0.).then_some(length),
+        time_zero_us: time.is_finite().then_some(time),
+    };
+    let geometry_changed =
+        length != snap.flight_path_m || time.to_bits() != snap.delay_us.to_bits();
     state.proton_charge_sample = snap.proton_charge_sample;
     state.proton_charge_ob = snap.proton_charge_ob;
 
@@ -210,7 +215,7 @@ pub(super) fn state_from_snapshot(
     crate::panel_settings::sync_geometry(
         &mut state.transmission_settings,
         state.fit_energy_scale,
-        state.beamline,
+        state.geometry,
     );
     let mut geometry_notices = Vec::new();
     for (name, unit, saved, current) in [
@@ -279,17 +284,17 @@ pub(super) fn state_from_snapshot(
     state.selected_roi = None;
     state.fitting_rois = state.rois.clone();
 
-    state.spectrum_unit = match snap.spectrum_unit.as_str() {
+    state.axis.unit = match snap.spectrum_unit.as_str() {
         "energy_ev" => SpectrumUnit::EnergyEv,
         _ => SpectrumUnit::TofMicroseconds,
     };
-    state.spectrum_kind = match snap.spectrum_kind.as_str() {
+    state.axis.kind = match snap.spectrum_kind.as_str() {
         "bin_centers" => SpectrumValueKind::BinCenters,
         _ => SpectrumValueKind::BinEdges,
     };
 
     if let Some(edges) = snap.measured_edges_us {
-        state.spectrum_values = Some(Arc::new(edges));
+        state.axis.values = edges;
     }
 
     state.rebin_factor = snap.rebin_factor as usize;
@@ -340,11 +345,9 @@ pub(super) fn state_from_snapshot(
             state.open_beam_data = Some(Arc::new(data));
         }
         if let Some(data) = snap.spectrum_values {
-            state.spectrum_values = Some(Arc::new(data));
-            if state.open_beam_data.is_some()
-                && state.spectrum_unit == SpectrumUnit::TofMicroseconds
-            {
-                state.open_beam_tof_axis = state.spectrum_values.clone();
+            state.axis.values = data;
+            if state.open_beam_data.is_some() && state.axis.unit == SpectrumUnit::TofMicroseconds {
+                state.open_beam_tof_axis = state.spectrum_values().cloned().map(Arc::new);
             }
         }
         state.last_save_mode = SaveDataMode::Embedded;
@@ -364,7 +367,7 @@ pub(super) fn state_from_snapshot(
         }));
     }
     state.energies = snap.energies;
-    if state.spectrum_unit == SpectrumUnit::TofMicroseconds
+    if state.axis.unit == SpectrumUnit::TofMicroseconds
         && let Some(energies) = &mut state.energies
         && energies.first() < energies.last()
     {
@@ -372,8 +375,8 @@ pub(super) fn state_from_snapshot(
     }
 
     if geometry_changed
-        && state.spectrum_unit == SpectrumUnit::TofMicroseconds
-        && state.spectrum_values.is_some()
+        && state.axis.unit == SpectrumUnit::TofMicroseconds
+        && state.spectrum_values().is_some()
         && let Some(norm) = &state.normalized
     {
         match crate::guided::normalize::compute_energies(state, norm.transmission.dim().0) {
@@ -433,11 +436,7 @@ pub(super) fn state_from_snapshot(
                 InputMode::Hdf5Histogram | InputMode::Hdf5Event => Some((sample.as_ref(), ob)),
             };
             stacks.and_then(|(s, o)| {
-                match nereids_io::reduce::detect_bad_pixels(
-                    s,
-                    o,
-                    Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
-                ) {
+                match nereids_analysis::detected_mask(s, o, state.detect_pixels) {
                     Ok(fresh) if fresh.dim() == persisted.dim() => {
                         let n_diff = fresh
                             .iter()
@@ -484,6 +483,7 @@ pub(super) fn state_from_snapshot(
             .converged_map
             .unwrap_or_else(|| ndarray::Array2::from_elem((1, 1), false));
         let result = MapDisplay {
+            report: None,
             density_maps,
             uncertainty_maps,
             chi_squared_map,
@@ -504,12 +504,6 @@ pub(super) fn state_from_snapshot(
             anorm_map: snap.anorm_map,
             background_maps: snap.background_maps,
 
-            back_d_map: None,
-            back_f_map: None,
-
-            t0_us_map: None,
-            l_scale_map: None,
-
             energy_scale_flight_path_m: None,
 
             baseline_global: snap.baseline_global,
@@ -527,6 +521,7 @@ pub(super) fn state_from_snapshot(
     if let Some(densities) = snap.single_fit_densities {
         let uncertainties = snap.single_fit_uncertainties;
         let result = crate::fit_display::SpectrumDisplay {
+            report: None,
             densities,
             uncertainties,
             reduced_chi_squared: snap.single_fit_chi_squared.unwrap_or(f64::NAN),
@@ -539,10 +534,6 @@ pub(super) fn state_from_snapshot(
             anorm: snap.single_fit_anorm.unwrap_or(1.0),
             background: snap.single_fit_background.unwrap_or([0.0, 0.0, 0.0]),
 
-            back_d: None,
-            back_f: None,
-            t0_us: None,
-            l_scale: None,
             energy_scale_flight_path_m: None,
 
             baseline: snap.single_fit_baseline,
@@ -583,6 +574,38 @@ pub(super) fn state_from_snapshot(
         state.selected_pixel = snap.single_fit_pixel;
         state.pixel_fit_result = Some(result);
         state.fit_result_gen += 1;
+    }
+
+    if let Some(map) = snap.reports.map {
+        let (view, counts) = MapDisplay::from_report(map);
+        state.init_tile_display(view.density_count());
+        state.spatial_result = Some(view);
+        state.counts_spatial = counts;
+    }
+    if let Some(fit) = snap.reports.fit {
+        match &fit.selection {
+            nereids_analysis::Selection::Pixel(y, x) => {
+                state.selected_pixel = Some((*y, *x));
+                state.selected_roi = None;
+            }
+            nereids_analysis::Selection::Region(rects) => {
+                state.rois = rects
+                    .iter()
+                    .map(|r| crate::state::RoiSelection {
+                        y_start: r.y_start,
+                        y_end: r.y_end,
+                        x_start: r.x_start,
+                        x_end: r.x_end,
+                    })
+                    .collect();
+                state.selected_roi = Some(0);
+            }
+            nereids_analysis::Selection::Map(_) => {}
+        }
+        state.counts_pixel = fit.counts.clone();
+        state.pixel_fit_result = Some(crate::fit_display::SpectrumDisplay::from_report(fit));
+
+        state.fit_result_gen = state.fit_result_gen.wrapping_add(1);
     }
 
     state.provenance_log = snap

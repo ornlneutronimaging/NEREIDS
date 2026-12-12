@@ -1,4 +1,5 @@
 use ndarray::Array2;
+use nereids_analysis::EstimateRole as E;
 
 pub(crate) fn dimensions(shape: &[usize]) -> String {
     if shape.is_empty() {
@@ -21,6 +22,7 @@ pub(crate) struct GridDiagnostics {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SpectrumDisplay {
+    pub(crate) report: Option<std::sync::Arc<nereids_analysis::FitReport>>,
     pub(crate) grid: Option<GridDiagnostics>,
     pub(crate) densities: Vec<f64>,
     pub(crate) uncertainties: Option<Vec<f64>>,
@@ -32,10 +34,7 @@ pub(crate) struct SpectrumDisplay {
     pub(crate) temperature_k_unc: Option<f64>,
     pub(crate) anorm: f64,
     pub(crate) background: [f64; 3],
-    pub(crate) back_d: Option<f64>,
-    pub(crate) back_f: Option<f64>,
-    pub(crate) t0_us: Option<f64>,
-    pub(crate) l_scale: Option<f64>,
+
     pub(crate) energy_scale_flight_path_m: Option<f64>,
     pub(crate) baseline: Option<[f64; 3]>,
     pub(crate) baseline_e_ref_ev: Option<f64>,
@@ -44,6 +43,7 @@ pub(crate) struct SpectrumDisplay {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MapDisplay {
+    pub(crate) report: Option<std::sync::Arc<nereids_analysis::MapReport>>,
     pub(crate) grid: Array2<Option<GridDiagnostics>>,
     pub(crate) density_maps: Vec<Array2<f64>>,
     pub(crate) uncertainty_maps: Vec<Array2<f64>>,
@@ -55,10 +55,7 @@ pub(crate) struct MapDisplay {
     pub(crate) isotope_labels: Vec<String>,
     pub(crate) anorm_map: Option<Array2<f64>>,
     pub(crate) background_maps: Option<[Array2<f64>; 3]>,
-    pub(crate) back_d_map: Option<Array2<f64>>,
-    pub(crate) back_f_map: Option<Array2<f64>>,
-    pub(crate) t0_us_map: Option<Array2<f64>>,
-    pub(crate) l_scale_map: Option<Array2<f64>>,
+
     pub(crate) energy_scale_flight_path_m: Option<f64>,
     pub(crate) baseline_global: Option<[f64; 3]>,
     pub(crate) baseline_e_ref_ev: Option<f64>,
@@ -67,4 +64,136 @@ pub(crate) struct MapDisplay {
     pub(crate) n_converged: usize,
     pub(crate) n_total: usize,
     pub(crate) n_failed: usize,
+}
+
+impl SpectrumDisplay {
+    pub(crate) fn from_report(f: std::sync::Arc<nereids_analysis::FitReport>) -> Self {
+        let estimate = |role| f.estimate(role);
+        let value = |role| estimate(role).map(|e| e.value);
+        let groups = &f.provenance.settings.spectrum.groups;
+        let baseline = std::array::from_fn(|i| value(E::Normalization(i)).unwrap_or(f64::NAN));
+        let physical = f.provenance.geometry.flight_path_m.is_some();
+        Self {
+            densities: groups
+                .iter()
+                .map(|g| value(E::Density(g)).unwrap_or(f64::NAN))
+                .collect(),
+            uncertainties: Some(
+                groups
+                    .iter()
+                    .map(|g| {
+                        estimate(E::Density(g))
+                            .and_then(|e| e.standard_error)
+                            .unwrap_or(f64::NAN)
+                    })
+                    .collect(),
+            ),
+            reduced_chi_squared: f
+                .statistic
+                .reduced(f.degrees_of_freedom)
+                .unwrap_or(f64::NAN),
+            converged: !f.termination.is_empty(),
+            iterations: f.iterations,
+            termination: match f.termination.as_str() {
+                "Statistical convergence" => Some("Statistical convergence"),
+                "Step-size convergence" => Some("Step-size convergence"),
+                "Stationary Poisson score" => Some("Stationary Poisson score"),
+                _ => None,
+            },
+            grid: Some(GridDiagnostics {
+                bin_averaged: f.grid.bin_averaged,
+                level: f.grid.level,
+                max_shift: f.grid.max_shift,
+            }),
+            temperature_k: value(E::Temperature),
+            temperature_k_unc: estimate(E::Temperature).and_then(|e| e.standard_error),
+            anorm: baseline[0],
+            background: std::array::from_fn(|i| value(E::Background(i)).unwrap_or(f64::NAN)),
+
+            energy_scale_flight_path_m: value(E::FlightPath).filter(|_| physical),
+            baseline: Some(baseline),
+            baseline_e_ref_ev: Some(f.reference_energy_ev),
+            warnings: vec![],
+            report: Some(f),
+        }
+    }
+}
+
+impl MapDisplay {
+    pub(crate) fn partial(&self) -> bool {
+        self.report.as_ref().is_some_and(|r| !r.complete)
+    }
+
+    pub(crate) fn density_count(&self) -> usize {
+        self.report.as_ref().map_or_else(
+            || self.density_maps.len(),
+            |m| m.provenance.settings.spectrum.groups.len(),
+        )
+    }
+
+    pub(crate) fn density_plane(&self, index: usize, error: bool) -> Option<&Array2<f64>> {
+        if let Some(map) = &self.report {
+            let group = map.provenance.settings.spectrum.groups.get(index)?;
+            let estimate = map.estimate(E::Density(group))?;
+            return Some(if error {
+                &estimate.standard_error
+            } else {
+                &estimate.value
+            });
+        }
+        (if error {
+            &self.uncertainty_maps
+        } else {
+            &self.density_maps
+        })
+        .get(index)
+    }
+
+    pub(crate) fn temperature_plane(&self) -> Option<&Array2<f64>> {
+        match &self.report {
+            Some(map) => map.estimate(E::Temperature).map(|e| &e.value),
+            None => self.temperature_map.as_ref(),
+        }
+    }
+
+    pub(crate) fn from_report(
+        map: std::sync::Arc<nereids_analysis::MapReport>,
+    ) -> (Self, Option<crate::counts::PixelFits>) {
+        let shape = map.status.dim();
+        let labels = map
+            .provenance
+            .settings
+            .spectrum
+            .groups
+            .iter()
+            .map(|g| g.name.clone())
+            .collect::<Vec<_>>();
+        let n_converged = map.status_counts.get("fitted").copied().unwrap_or(0);
+        let n_total = map.status.len() - map.status_counts.get("masked").copied().unwrap_or(0);
+        let counts = (map.provenance.settings.path == nereids_analysis::FitPath::Counts)
+            .then(|| map.clone());
+        let view = Self {
+            chi_squared_map: map.reduced_statistics(),
+            converged_map: map.status.mapv(|s| s == 1),
+            grid: Array2::from_shape_fn(shape, |p| {
+                (map.status[p] == 1).then(|| GridDiagnostics {
+                    bin_averaged: map.provenance.axis.kind
+                        == nereids_io::spectrum::SpectrumValueKind::BinEdges,
+                    level: usize::from(map.refinement_level[p]),
+                    max_shift: map.max_shift[p].is_finite().then_some(map.max_shift[p]),
+                })
+            }),
+            n_total,
+            n_converged,
+            n_failed: map
+                .status
+                .iter()
+                .filter(|&&code| (2..=7).contains(&code))
+                .count(),
+            isotope_labels: labels,
+            report: Some(map.clone()),
+            ..Default::default()
+        };
+        (view, counts)
+    }
 }

@@ -1,0 +1,543 @@
+use crate::run::Inputs;
+use crate::*;
+use nereids_counts::{
+    ActiveBound, Beam, Calibration, CalibrationKernel, CountsConfig, CountsCube, CountsData,
+    CountsError, CountsFit, CountsGroup, Parameter, Reference, calibrate_counts, fit_counts,
+    fit_open_beam_shape, map_counts,
+};
+use nereids_physics::calibration::CalibrationStatistics;
+use std::sync::Arc;
+
+pub(super) fn error(e: CountsError) -> AnalysisError {
+    match e {
+        CountsError::IterationLimit {
+            parameters,
+            half_deviance,
+            iterations,
+        } => AnalysisError::Convergence {
+            message: "Increase the iteration limit or adjust the starting parameters.".into(),
+            parameters,
+            statistic: Some(Statistic::Deviance(2. * half_deviance)),
+            iterations,
+        },
+        CountsError::EdgesRequired | CountsError::NoCounts | CountsError::InvalidInput(_) => {
+            AnalysisError::Input(format!(
+                "Check the counts, measured edges and fit settings. {e}"
+            ))
+        }
+        e => AnalysisError::Model {
+            message: format!("Check the counts and fit settings. {e}"),
+            bin: None,
+            time_us: None,
+            energy_ev: None,
+            parameter: None,
+        },
+    }
+}
+
+fn parameter(p: Param) -> Parameter {
+    match p {
+        Param::Fixed(v) => Parameter::fixed(v),
+        Param::Free {
+            start,
+            lower,
+            upper,
+        } => Parameter {
+            initial: start,
+            lower: lower.unwrap_or(f64::NEG_INFINITY),
+            upper: upper.unwrap_or(f64::INFINITY),
+        },
+    }
+}
+
+pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> {
+    let s = input.settings;
+    let groups = s
+        .spectrum
+        .groups
+        .iter()
+        .map(|g| {
+            let members = g
+                .members
+                .iter()
+                .map(|&(z, a, f)| Ok((input.member(z, a)?.clone(), f)))
+                .collect::<Result<_, AnalysisError>>()?;
+            Ok(CountsGroup {
+                members,
+                density: parameter(g.density),
+            })
+        })
+        .collect::<Result<_, AnalysisError>>()?;
+    Ok(CountsConfig {
+        groups,
+        reference_energy_ev: s.spectrum.reference_ev,
+        max_iterations: s.max_iterations,
+        temperature: parameter(s.spectrum.temperature),
+        normalization: s.spectrum.normalization.map(parameter),
+        background_scales: s.background_scales.map(parameter),
+        beam: s.beam_shape.clone().map_or(Beam::Free, Beam::FixedShape),
+        shared_beam_shape: s.shared_beam_shape,
+        interior_knots: s.interior_knots,
+        nodes_per_bin: s.nodes_per_bin,
+        keep_map_spectra: false,
+    })
+}
+
+fn region(input: &Inputs<'_>, selection: &Selection) -> Result<CountsData, AnalysisError> {
+    let Measurement::Counts {
+        exposure,
+        sample,
+        open_beam,
+    } = &input.dataset.measurement
+    else {
+        return Err(AnalysisError::Input(
+            "Supply sample and open-beam counts.".into(),
+        ));
+    };
+    let edges = input.edges.as_ref().ok_or_else(|| {
+        AnalysisError::Input("Supply measured detector time-bin edges in microseconds.".into())
+    })?;
+    if sample.dim() != open_beam.dim() {
+        return Err(AnalysisError::Input(
+            "Supply paired sample and open-beam cubes with the same dimensions.".into(),
+        ));
+    }
+    let pixels = dataset::selected_pixels(input.dataset, selection)?;
+    Ok(CountsData {
+        sample: nereids_io::reduce::pool_counts(sample.view(), &pixels)?,
+        open: nereids_io::reduce::pool_counts(open_beam.view(), &pixels)?,
+        bin_edges_us: edges.clone().into(),
+        exposure_ratio: exposure.ratio(),
+        excluded: Some(input.excluded.clone().into()),
+        background: input.settings.background_shapes.each_ref().map(|shape| {
+            shape.as_ref().map(|v| {
+                v.iter()
+                    .map(|b| b * pixels.len() as f64)
+                    .collect::<Arc<_>>()
+            })
+        }),
+    })
+}
+
+fn ratio(sample: f64, open: f64, exposure: f64) -> f64 {
+    if open > 0. {
+        sample / (exposure * open)
+    } else {
+        f64::NAN
+    }
+}
+
+fn report(
+    selection: Selection,
+    input: &Inputs<'_>,
+    data: &CountsData,
+    config: &CountsConfig,
+    f: CountsFit,
+) -> FitReport {
+    let mut values = input
+        .settings
+        .spectrum
+        .groups
+        .iter()
+        .zip(f.densities.iter().copied())
+        .map(|(g, v)| (g.density_name(), v))
+        .collect::<Vec<_>>();
+    values.push((EstimateRole::Temperature.name(), f.temperature_k));
+    match &config.beam {
+        Beam::FixedShape(_) => values.push(("beam gain".into(), f.beam_gain.unwrap())),
+        Beam::Free => values.extend(
+            f.beam_coefficients
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| (format!("beam coefficient {}", i + 1), v)),
+        ),
+    }
+    values.extend(
+        f.normalization
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| (EstimateRole::Normalization(i).name(), v)),
+    );
+    values.extend(
+        ["open background", "sample background"]
+            .into_iter()
+            .zip(f.fitted_background)
+            .filter_map(|(name, v)| v.map(|v| (name.into(), v))),
+    );
+    let estimates: Vec<_> = values
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, value))| Estimate {
+            name,
+            value,
+            standard_error: match i.cmp(&f.densities.len()) {
+                std::cmp::Ordering::Less => f.density_errors[i],
+                std::cmp::Ordering::Equal => f.temperature_error,
+                std::cmp::Ordering::Greater => f.covariance[i][i].map(f64::sqrt),
+            },
+            bound: match f.active_bounds[i] {
+                Some(ActiveBound::Lower) => Bound::Lower,
+                Some(ActiveBound::Upper) => Bound::Upper,
+                Some(ActiveBound::Both) => Bound::Fixed,
+                None => Bound::Free,
+            },
+        })
+        .collect();
+    let mut report = FitReport {
+        selection,
+        provenance: input.provenance.clone(),
+        covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
+        estimates,
+        statistic: Statistic::Deviance(2. * f.half_deviance),
+        degrees_of_freedom: f.degrees_of_freedom,
+        termination: "Stationary Poisson score".into(),
+        iterations: f.iterations,
+        grid: GridDiagnostics {
+            bin_averaged: true,
+            level: f.refinement_level,
+            max_shift: f.max_grid_shift,
+            max_pre_origin_fraction: None,
+        },
+        undetermined: vec![],
+        dropped_bins: 0,
+        predicted: vec![],
+        residuals: crate::report::residuals(std::iter::empty()),
+        covariance: f.covariance,
+        reference_energy_ev: f.reference_energy_ev,
+        errors_scaled_by_residual_variance: false,
+        counts: None,
+    };
+    if !f.expected_open.is_empty() {
+        attach_spectra(
+            input,
+            data,
+            &mut report,
+            f.expected_open,
+            f.expected_sample,
+            f.beam_coefficients,
+            f.beam_shape_held,
+        );
+    }
+    report
+}
+
+fn attach_spectra(
+    input: &Inputs<'_>,
+    data: &CountsData,
+    report: &mut FitReport,
+    open: Vec<f64>,
+    sample: Vec<f64>,
+    beam_coefficients: Vec<f64>,
+    beam_shape_held: bool,
+) {
+    let residual = |values: &[u64], expected: &[f64]| {
+        crate::report::residuals(
+            values
+                .iter()
+                .zip(expected)
+                .enumerate()
+                .map(|(i, (&v, &e))| (!input.excluded[i]).then_some(v as f64 - e)),
+        )
+    };
+    let predicted = sample
+        .iter()
+        .zip(&open)
+        .map(|(&s, &o)| ratio(s, o, data.exposure_ratio))
+        .collect::<Vec<_>>();
+    let residuals = crate::report::residuals(
+        data.sample
+            .iter()
+            .zip(&data.open)
+            .zip(&predicted)
+            .enumerate()
+            .map(|(i, ((&s, &o), &p))| {
+                (!input.excluded[i] && o > 0)
+                    .then(|| ratio(s as f64, o as f64, data.exposure_ratio) - p)
+            }),
+    );
+    report.predicted = predicted;
+    report.residuals = residuals;
+    report.counts = Some(Arc::new(CountSpectra {
+        densities: report.estimates[..input.settings.spectrum.groups.len()]
+            .iter()
+            .map(|e| e.value)
+            .collect(),
+        half_deviance: match report.statistic {
+            Statistic::Deviance(d) => 0.5 * d,
+            _ => unreachable!(),
+        },
+        degrees_of_freedom: report.degrees_of_freedom,
+        iterations: report.iterations,
+        observed_transmission: data
+            .sample
+            .iter()
+            .zip(&data.open)
+            .map(|(&s, &o)| ratio(s as f64, o as f64, data.exposure_ratio))
+            .collect(),
+        scaled_open: data
+            .open
+            .iter()
+            .map(|&v| data.exposure_ratio * v as f64)
+            .collect(),
+        open_residuals: residual(&data.open, &open),
+        sample_residuals: residual(&data.sample, &sample),
+        expected_open: open,
+        expected_sample: sample,
+        open: data.open.clone(),
+        sample: data.sample.clone(),
+        beam_coefficients,
+        beam_shape_held,
+    }));
+}
+
+pub(super) fn replay(
+    input: &Inputs<'_>,
+    map: &MapReport,
+    report: &mut FitReport,
+    observed: bool,
+) -> Result<(), AnalysisError> {
+    let mut data = if observed {
+        region(input, &report.selection)?
+    } else {
+        let edges = input
+            .edges
+            .as_ref()
+            .ok_or_else(|| AnalysisError::Input("Supply measured time edges.".into()))?;
+        CountsData {
+            sample: vec![0; input.times.len()],
+            open: vec![0; input.times.len()],
+            bin_edges_us: edges.clone().into(),
+            exposure_ratio: input
+                .provenance
+                .exposure
+                .ok_or_else(|| AnalysisError::Input("Supply the count exposure.".into()))?
+                .ratio(),
+            excluded: Some(input.excluded.clone().into()),
+            background: input
+                .settings
+                .background_shapes
+                .each_ref()
+                .map(|v| v.clone().map(Into::into)),
+        }
+    };
+    let mut config = config(input)?;
+    if let Some(shape) = &map.shared_beam {
+        config.beam = Beam::FixedShape(shape.clone());
+    }
+    let parameters: Vec<_> = report.estimates.iter().map(|v| v.value).collect();
+    let (open, sample) = nereids_counts::predict_counts_at_level(
+        &data,
+        &input.counts_calibration()?,
+        &config,
+        report.grid.level,
+        &parameters,
+    )
+    .map_err(error)?;
+    let beam_start = config.groups.len() + 1;
+    let (coefficients, held) = match &config.beam {
+        Beam::FixedShape(shape) => (
+            shape.iter().map(|s| s + parameters[beam_start]).collect(),
+            true,
+        ),
+        Beam::Free => (
+            parameters[beam_start..]
+                .iter()
+                .zip(&report.estimates[beam_start..])
+                .take_while(|(_, e)| e.name.starts_with("beam coefficient "))
+                .map(|(&v, _)| v)
+                .collect(),
+            false,
+        ),
+    };
+    if !observed {
+        data.open = Vec::new();
+        data.sample = Vec::new();
+    }
+    attach_spectra(input, &data, report, open, sample, coefficients, held);
+    Ok(())
+}
+pub(super) fn fit(input: &Inputs<'_>, selection: &Selection) -> Result<FitReport, AnalysisError> {
+    let data = region(input, selection)?;
+    let config = config(input)?;
+    let f = fit_counts(&data, &input.counts_calibration()?, &config).map_err(error)?;
+    Ok(report(selection.clone(), input, &data, &config, f))
+}
+
+pub(super) fn calibrate(
+    input: &Inputs<'_>,
+    selection: &Selection,
+) -> Result<(Calibration, CalibrationStatistics), AnalysisError> {
+    let c = input.counts_calibration()?;
+    let config = config(input)?;
+    let explicit = input
+        .settings
+        .instrument
+        .as_ref()
+        .filter(|_| input.calibration.is_none());
+    let kernel = match (explicit, &c.resolution) {
+        (Some(TransmissionInstrument::Gaussian(p)), _) => {
+            CalibrationKernel::Gaussian(p.map(parameter))
+        }
+        (
+            Some(TransmissionInstrument::Tabulated {
+                energies,
+                kernels,
+                reference_ev,
+                width,
+            }),
+            _,
+        ) => CalibrationKernel::Tabulated {
+            table: Arc::new(
+                nereids_physics::resolution::TabulatedResolution::from_kernels(
+                    energies.clone(),
+                    kernels.clone(),
+                    c.energy_scale.flight_path_m,
+                )?,
+            ),
+            reference_ev: *reference_ev,
+            widths: width.map(parameter),
+        },
+        _ => CalibrationKernel::Fixed(c.resolution.clone()),
+    };
+    let mut composition = config.groups.clone();
+    for g in &mut composition {
+        g.density = Parameter::fixed(g.density.initial);
+    }
+    let reference = Reference {
+        composition,
+        temperature_k: config.temperature.initial,
+        t0_us: parameter(input.settings.time_zero_us.unwrap()),
+        flight_path_m: parameter(input.settings.flight_path_m.unwrap()),
+        kernel,
+    };
+    calibrate_counts(&region(input, selection)?, &reference, &config).map_err(error)
+}
+
+pub(super) fn map(
+    input: &Inputs<'_>,
+    coords: &[(usize, usize)],
+    progress: &Progress<'_>,
+    out: &mut MapReport,
+) -> Result<(), AnalysisError> {
+    let calibration = input.counts_calibration()?;
+    let mut config = config(input)?;
+    let total = coords.len();
+    if config.shared_beam_shape && matches!(config.beam, Beam::Free) {
+        if progress(0, total, None) {
+            return Ok(());
+        }
+        let Measurement::Counts { open_beam, .. } = &input.dataset.measurement else {
+            return Err(AnalysisError::Input(
+                "Supply sample and open-beam counts.".into(),
+            ));
+        };
+        let edges = input.edges.as_ref().ok_or_else(|| {
+            AnalysisError::Input("Supply measured detector time-bin edges in microseconds.".into())
+        })?;
+        let pool =
+            |pixels: &[(usize, usize)]| nereids_io::reduce::pool_counts(open_beam.view(), pixels);
+        let (open, contributors) = match pool(coords) {
+            Ok(open) => (open, total),
+            Err(_) => {
+                let valid: Vec<_> = coords
+                    .iter()
+                    .copied()
+                    .filter(|p| pool(std::slice::from_ref(p)).is_ok())
+                    .collect();
+                if valid.is_empty() {
+                    for &p in coords {
+                        crate::report::store_pixel(
+                            out,
+                            p,
+                            Err(AnalysisError::Input(
+                                "Supply usable integer open-beam counts.".into(),
+                            )),
+                        );
+                    }
+                    return Ok(());
+                }
+                (pool(&valid)?, valid.len())
+            }
+        };
+        let pooled = CountsData {
+            open,
+            sample: vec![],
+            bin_edges_us: edges.clone().into(),
+            exposure_ratio: 1.,
+            excluded: Some(input.excluded.clone().into()),
+            background: [
+                input.settings.background_shapes[0]
+                    .as_ref()
+                    .map(|b| b.iter().map(|v| v * contributors as f64).collect()),
+                None,
+            ],
+        };
+        config.beam =
+            Beam::FixedShape(fit_open_beam_shape(pooled, &calibration, &config).map_err(error)?);
+    }
+    if let Beam::FixedShape(shape) = &config.beam {
+        out.shared_beam = Some(shape.clone());
+    }
+    let mut done = 0;
+    for chunk in coords.chunks(8) {
+        let regions = chunk
+            .iter()
+            .map(|&(y, x)| region(input, &Selection::Pixel(y, x)))
+            .collect::<Vec<_>>();
+        if regions.iter().any(Result::is_err) {
+            for (&(y, x), region) in chunk.iter().zip(regions) {
+                if progress(done, total, None) {
+                    return Ok(());
+                }
+                crate::report::store_pixel(
+                    out,
+                    (y, x),
+                    region.and_then(|d| {
+                        fit_counts(&d, &calibration, &config)
+                            .map(|f| report(Selection::Pixel(y, x), input, &d, &config, f))
+                            .map_err(error)
+                    }),
+                );
+                done += 1;
+            }
+            if done == total {
+                progress(total, total, None);
+            }
+            continue;
+        }
+        let cube = CountsCube {
+            regions: regions.into_iter().collect::<Result<_, _>>()?,
+        };
+        let base = done;
+        let part = map_counts(&cube, &calibration, &config, &|i, n| {
+            (i < n || base + i == total) && progress(base + i, total, None)
+        })
+        .map_err(error)?;
+        for ((f, d), &p) in part.fits.into_iter().zip(&cube.regions).zip(chunk) {
+            crate::report::store_pixel(
+                out,
+                p,
+                f.map(|f| report(Selection::Pixel(p.0, p.1), input, d, &config, f))
+                    .map_err(error),
+            );
+            done += 1;
+        }
+        if !part.complete {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub fn open_beam_shape(
+    dataset: &Dataset,
+    selection: &Selection,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+) -> Result<Vec<f64>, AnalysisError> {
+    let isotopes = Isotopes::new();
+    let input = Inputs::new(dataset, &isotopes, settings, calibration)?;
+    let mut data = region(&input, selection)?;
+    data.sample.clear();
+    fit_open_beam_shape(data, &input.counts_calibration()?, &config(&input)?).map_err(error)
+}

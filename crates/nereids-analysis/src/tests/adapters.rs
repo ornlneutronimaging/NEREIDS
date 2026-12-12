@@ -1,0 +1,326 @@
+use super::*;
+use crate::run::Inputs;
+use nereids_transmission::{Instrument, Parameter as T};
+
+pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
+    for path in [FitPath::Transmission, FitPath::Counts] {
+        let mut base = defaults::fit(vec![], path);
+        calibration::select_instrument(&mut base, None, || {
+            calibration::gaussian(d.geometry.flight_path_m.unwrap(), 1., 0.01).map(Some)
+        })
+        .unwrap();
+        let params = defaults::reference(base.clone(), d.geometry).unwrap();
+        assert_eq!(
+            params.instrument,
+            Some(TransmissionInstrument::Gaussian([
+                defaults::free(1., Some(0.), Some(20.)),
+                Param::Fixed(0.01),
+                Param::Fixed(0.)
+            ]))
+        );
+        base.instrument = Some(TransmissionInstrument::Tabulated {
+            energies: vec![],
+            kernels: vec![],
+            reference_ev: 1.,
+            width: [Param::Fixed(1.2), Param::Fixed(-0.4)],
+        });
+        let params = defaults::reference(base.clone(), d.geometry).unwrap();
+        let Some(TransmissionInstrument::Tabulated { width, .. }) = params.instrument else {
+            panic!()
+        };
+        assert_eq!(
+            width,
+            [
+                defaults::free(1.2, Some(0.1), Some(10.)),
+                defaults::free(-0.4, Some(-1.), Some(1.))
+            ]
+        );
+        let mut shape = [Param::Fixed(1.); 6];
+        shape[0] = defaults::free(1., Some(0.), Some(2.));
+        base.instrument = Some(TransmissionInstrument::Moderator {
+            energy_bounds: [1., 100.],
+            grid_shape: [2, 400],
+            shape,
+        });
+        let result = defaults::reference(base, d.geometry);
+        if path == FitPath::Counts {
+            assert!(matches!(result, Err(AnalysisError::Input(s)) if s.contains("moderator")));
+        } else {
+            let result = result.unwrap();
+            assert_eq!(
+                result.time_zero_us,
+                d.geometry.time_zero_us.map(Param::Fixed)
+            );
+            assert_eq!(
+                result.flight_path_m,
+                d.geometry.flight_path_m.map(Param::Fixed)
+            );
+        }
+    }
+    let mut data = d.clone();
+    let mut settings = t.clone();
+    settings.spectrum.groups[0].density = Param::Free {
+        start: 0.015,
+        lower: Some(0.),
+        upper: None,
+    };
+    settings.spectrum.temperature = Param::Free {
+        start: 310.,
+        lower: Some(1.),
+        upper: None,
+    };
+    settings.spectrum.reference_ev = Some(4.);
+    settings.background[3] = Param::Free {
+        start: 0.2,
+        lower: None,
+        upper: None,
+    };
+    settings.spectrum.energy_range_ev = Some((3., 17.));
+    settings.instrument = Some(TransmissionInstrument::Gaussian([
+        Param::Fixed(1.5),
+        Param::Fixed(0.03),
+        Param::Fixed(0.),
+    ]));
+    data.axis = Axis {
+        values: vec![1., 4., 9., 16., 25.],
+        unit: EnergyEv,
+        kind: BinCenters,
+    };
+    data.measurement = Measurement::Transmission {
+        values: Arc::new(ndarray::Array3::ones((5, 1, 1))),
+        uncertainty: Uncertainty::Unweighted,
+    };
+    for (path, time, path_bounds, time_bounds) in [
+        (20., 2., [19., 21.], [-8., 12.]),
+        (30., 3., [28.5, 31.5], [-7., 13.]),
+    ] {
+        data.geometry = Geometry {
+            time_zero_us: Some(time),
+            flight_path_m: Some(path),
+        };
+        defaults::sync_geometry(&mut settings, true, time, path);
+        let input = Inputs::new(&data, isotopes, &settings, None).unwrap();
+        assert_eq!(input.excluded, [true, false, false, false, true]);
+        let layout = crate::transmission::layout(&input, &[]).unwrap();
+        assert!(matches!(
+            layout.densities[0],
+            T::Free {
+                start: 0.015,
+                lower: 0.,
+                upper: f64::INFINITY
+            }
+        ));
+        assert!(matches!(
+            layout.temperature_k,
+            T::Free {
+                start: 310.,
+                lower: 1.,
+                upper: f64::INFINITY
+            }
+        ));
+        assert!(matches!(
+            layout.background[3],
+            T::Free {
+                start: 0.2,
+                lower: f64::NEG_INFINITY,
+                upper: f64::INFINITY
+            }
+        ));
+        assert_eq!(layout.normalization.reference_ev, 4.);
+        assert!(matches!(
+            layout.instrument,
+            Instrument::Gaussian([T::Fixed(1.5), T::Fixed(0.03), T::Fixed(0.)])
+        ));
+        for (param, expected, bounds) in [
+            (layout.path_m, path, path_bounds),
+            (layout.time_zero_us, time, time_bounds),
+        ] {
+            let T::Free {
+                start,
+                lower,
+                upper,
+            } = param
+            else {
+                panic!("free geometry")
+            };
+            assert_eq!(start, expected);
+            assert_eq!([lower, upper], bounds);
+        }
+    }
+    let mut data = d.clone();
+    data.geometry = Geometry {
+        time_zero_us: Some(4.),
+        flight_path_m: Some(17.),
+    };
+    let mut settings = c.clone();
+    settings.spectrum.groups[0].density = Param::Fixed(0.125);
+    settings.spectrum.temperature = Param::Free {
+        start: 350.,
+        lower: Some(200.),
+        upper: Some(500.),
+    };
+    settings.spectrum.reference_ev = Some(5.);
+    settings.spectrum.excluded = vec![false; data.shape().0];
+    settings.spectrum.excluded[0] = true;
+    settings.background_scales = [Param::Fixed(1.5), Param::Fixed(2.)];
+    settings.background_shapes = [
+        Some(vec![1.; data.shape().0]),
+        Some(vec![2.; data.shape().0]),
+    ];
+    settings.nodes_per_bin = 8;
+    settings.beam_shape = Some(vec![1., 2.]);
+    let input = Inputs::new(&data, isotopes, &settings, None).unwrap();
+    assert!(input.excluded[0] && input.excluded[1..].iter().all(|v| !*v));
+    let cal = input.counts_calibration().unwrap();
+    assert_eq!(
+        (cal.energy_scale.flight_path_m, cal.energy_scale.t0_us),
+        (17., 4.)
+    );
+    let config = crate::counts::config(&input).unwrap();
+    let t = config.temperature;
+    assert_eq!((t.initial, t.lower, t.upper), (350., 200., 500.));
+    let density = config.groups[0].density;
+    assert_eq!(
+        (density.initial, density.lower, density.upper),
+        (0.125, 0.125, 0.125)
+    );
+    assert_eq!(config.nodes_per_bin, 8);
+    assert_eq!(config.reference_energy_ev, Some(5.));
+    assert_eq!(config.background_scales.map(|p| p.initial), [1.5, 2.]);
+    assert!(matches!(config.beam,nereids_counts::Beam::FixedShape(ref b) if b==&[1.,2.]));
+}
+
+pub(super) fn descending_spectra(
+    d: &Dataset,
+    isotopes: &Isotopes,
+    base: &FitSettings,
+    clock_times: &[f64],
+) {
+    use nereids_physics::{
+        calibration::Calibration,
+        resolution::{GaussianParams, Resolution},
+    };
+    use nereids_transmission::{
+        Layout, Normalization,
+        fit::{TransmissionConfig, TransmissionData, fit_transmission},
+    };
+    let raw_scale = EnergyScale {
+        flight_path_m: d.geometry.flight_path_m.unwrap(),
+        t0_us: d.geometry.time_zero_us.unwrap(),
+    };
+    let cal_scale = EnergyScale {
+        flight_path_m: raw_scale.flight_path_m + 1.,
+        t0_us: raw_scale.t0_us + 0.5,
+    };
+    let cal = Calibration::new(
+        cal_scale,
+        Resolution::Gaussian(GaussianParams::new(cal_scale.flight_path_m, 0., 0., 0.).unwrap()),
+    );
+    let rd = &isotopes[&(26, 56)];
+    let materials = vec![vec![(rd.as_ref(), 0.25), (rd.as_ref(), 0.75)]];
+    for unit in [TofMicroseconds, EnergyEv] {
+        let values: Vec<_> = clock_times
+            .iter()
+            .rev()
+            .map(|&t| match unit {
+                TofMicroseconds => t,
+                EnergyEv => raw_scale.energy_ev(t),
+            })
+            .collect();
+        let times: Vec<_> = values
+            .iter()
+            .map(|&v| match unit {
+                TofMicroseconds => v,
+                EnergyEv => raw_scale.tof_us(v),
+            })
+            .collect();
+        let y: Vec<_> = (0..times.len()).map(|i| 0.45 + 0.002 * i as f64).collect();
+        let sigma = vec![0.02; times.len()];
+        let mut data = d.clone();
+        data.axis = Axis {
+            unit,
+            kind: BinCenters,
+            values,
+        };
+        let cube =
+            |v: Vec<_>| Arc::new(ndarray::Array3::from_shape_vec((times.len(), 1, 1), v).unwrap());
+        data.measurement = Measurement::Transmission {
+            values: cube(y.clone()),
+            uncertainty: Uncertainty::Supplied(cube(sigma.clone())),
+        };
+        let mut s = base.clone();
+        let last = times.len() - 1;
+        let (lo, hi) = (
+            cal_scale.energy_ev(times[1]),
+            cal_scale.energy_ev(times[last - 1]),
+        );
+        s.spectrum.energy_range_ev = Some((lo, hi));
+        s.spectrum.excluded = vec![false; times.len()];
+        s.spectrum.excluded[4] = true;
+        s.spectrum.reference_ev = Some(4.);
+        s.background[0] = Param::Fixed(0.01);
+        s.spectrum.groups[0].members = vec![(26, 56, 0.25), (26, 56, 0.75)];
+        let excluded: Vec<_> = (0..times.len())
+            .map(|i| i == 0 || i == 4 || i == last)
+            .collect();
+        let mut layout = Layout {
+            densities: vec![T::Free {
+                start: 0.4,
+                lower: 0.,
+                upper: 2.,
+            }],
+            temperature_k: T::Fixed(0.),
+            normalization: Normalization {
+                reference_ev: 4.,
+                coefficients: [T::Fixed(1.), T::Fixed(0.), T::Fixed(0.)],
+            },
+            background: [
+                T::Fixed(0.01),
+                T::Fixed(0.),
+                T::Fixed(0.),
+                T::Fixed(0.),
+                T::Fixed(0.),
+            ],
+            time_zero_us: T::Fixed(raw_scale.t0_us),
+            path_m: T::Fixed(raw_scale.flight_path_m),
+            instrument: Instrument::Gaussian([T::Fixed(0.); 3]),
+        };
+        layout.apply_calibration(&cal);
+        let expected = fit_transmission(
+            &TransmissionData {
+                times_us: &times,
+                bin_edges_us: None,
+                incident_flux: None,
+                transmission: &y,
+                sigma: &sigma,
+                excluded: Some(&excluded),
+            },
+            &TransmissionConfig {
+                groups: &materials,
+                layout,
+            },
+        )
+        .unwrap();
+        let actual = fit(
+            &data,
+            &Selection::Pixel(0, 0),
+            isotopes,
+            &s,
+            Some(&cal),
+            &|_, _, _| false,
+        )
+        .unwrap();
+        assert!(
+            actual
+                .predicted
+                .iter()
+                .map(|v| v.to_bits())
+                .eq(expected.predicted.iter().map(|v| v.to_bits()))
+        );
+        assert!(matches!(actual.statistic,Statistic::ChiSquare(v) if v==expected.chi_square));
+        for (a, e) in actual.estimates.iter().zip(expected.parameters) {
+            assert_eq!(a.value, e.value);
+            assert_eq!(a.standard_error, e.standard_error);
+        }
+    }
+}
