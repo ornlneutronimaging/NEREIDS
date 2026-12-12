@@ -89,6 +89,8 @@ pub struct FitReport {
     pub predicted: Vec<f64>,
     pub residuals: Residuals,
     #[serde(default)]
+    pub standardized_residuals: Option<Residuals>,
+    #[serde(default)]
     pub covariance_names: Vec<String>,
     pub covariance: Vec<Vec<Option<f64>>>,
     pub reference_energy_ev: f64,

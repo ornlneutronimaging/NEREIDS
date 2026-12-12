@@ -322,7 +322,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         gui.state().state.guided_step,
         GuidedStep::Results,
         "{}",
-        gui.state().state.status_message
+        gui.state().state.notices.latest.detail
     );
     layout(gui);
     if set_temperature {
@@ -351,7 +351,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         number(gui, "Temperature", 311.);
         save(gui, &saved);
         pick(gui, "Open project", &saved);
-        gui.get_by_label("Settings changed since this result was computed");
+        gui.get_by_label("Temperature changed since this fit.");
         assert_eq!(gui.state().state.temperature_k, 311.);
         let roi = crate::state::RoiSelection {
             y_start: 0,
@@ -362,9 +362,9 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         let state = &mut gui.state_mut().state;
         state.rois = vec![roi];
         crate::guided::analyze::run(state, crate::guided::analyze::Selection::Map);
-        assert!(state.is_fitting, "{}", state.status_message);
+        assert!(state.is_fitting, "{}", state.notices.latest.detail);
         state.rois.clear();
-        state.clear_analyze_downstream();
+        state.settings_changed();
         let start = Instant::now();
         while gui.state().state.is_fitting {
             assert!(start.elapsed() < Duration::from_secs(2));
@@ -379,7 +379,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         press(gui, "Apply to Set up");
         press(gui, "Back to Set up");
         assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
-        assert!(!gui.state().state.has_results());
+        assert!(gui.state().state.has_results());
         let closing = root.join("exit.nrd.h5");
         crate::project::on_save_project_picked(
             &mut gui.state_mut().state,
@@ -426,26 +426,28 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
         assert_eq!(gui.state().state.guided_step, GuidedStep::Load);
         gui.get_by_label("Reload files");
-        press(gui, "Reload files");
+        dispatch(gui, Role::Button, "Reload files");
         let state = &gui.state().state;
-        assert!(state.status_message.contains("File missing"));
+        assert!(state.notices.latest.detail.contains("File missing"));
         let norm = state.normalized.clone().unwrap();
         let mut writer = TiffEncoder::new(std::fs::File::create(&sample).unwrap()).unwrap();
         for _ in 0..16 {
             writer.write_image::<Gray32Float>(2, 2, &[0.5; 4]).unwrap();
         }
         drop(writer);
-        press(gui, "Reload files");
+        dispatch(gui, Role::Button, "Reload files");
         assert!(
             gui.state()
                 .state
-                .status_message
+                .notices
+                .latest
+                .detail
                 .contains("dimensions changed")
         );
         std::fs::write(&sample, b"invalid TIFF").unwrap();
         dispatch(gui, Role::Button, "Reload files");
         let state = &gui.state().state;
-        assert!(state.status_message.contains("Failed to load sample"));
+        assert!(state.notices.latest.operation == Some(nereids_analysis::Operation::Tiff));
         assert!(std::sync::Arc::ptr_eq(
             &norm,
             state.normalized.as_ref().unwrap()
@@ -568,7 +570,7 @@ fn extras(gui: &mut Gui) {
     }
     prev(gui);
     number(gui, "Temperature", 315.);
-    let label = "Settings changed since this result was computed";
+    let label = "Temperature changed since this fit.";
     gui.get_by_label(label);
     assert!(gui.state().state.spatial_result.is_some());
     shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowRight);

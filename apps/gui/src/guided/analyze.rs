@@ -1,6 +1,6 @@
 mod image;
 pub(super) mod results;
-pub(super) mod run;
+pub(crate) mod run;
 mod spectrum;
 mod ticks;
 
@@ -18,8 +18,6 @@ use spectrum::{isotope_track_label, spectrum_panel};
 use ticks::{draw_aligned_tick_row, draw_dragged_resonance_ruler};
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
-use std::sync::mpsc;
 
 pub(crate) use run::{Selection, run};
 pub(crate) use run::{calibrate_pixel, map_pixel};
@@ -58,7 +56,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         Selection::Region => "Fit region",
         Selection::Map => "Fit map",
     };
-    let reason = if state.pending_spatial.is_some() || state.is_fitting {
+    let reason = if state.job.is_some() {
         Some("Wait for the map to finish.")
     } else if state.target == Selection::Region && state.rois.is_empty() {
         Some("Shift-drag on the image to draw a region.")
@@ -69,7 +67,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         run_selected(state);
         return;
     }
-    super::changed_notice(ui, state);
+
     ui.add_space(8.);
     if ui.available_width() < 1100. {
         ui.horizontal_top(|ui| {
@@ -177,14 +175,16 @@ fn target_name(target: Selection) -> &'static str {
     }
 }
 
-pub(super) fn run_selected(state: &mut AppState) {
-    if state.pending_spatial.is_some() {
+pub(crate) fn run_selected(state: &mut AppState) {
+    if state.job.is_some() {
         return;
     }
     if let Some(message) = super::blocked(state, crate::state::GuidedStep::Analyze) {
-        state.status_message = message.into();
+        state.notices.info(message.into());
     } else if state.target == Selection::Region && state.rois.is_empty() {
-        state.status_message = "Shift-drag on the image to draw a region.".into();
+        state
+            .notices
+            .info("Shift-drag on the image to draw a region.".into());
     } else {
         run(state, state.target);
     }
@@ -395,29 +395,40 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
         ui.label(reason);
     }
-    if ui.button("Calibrate reference pixel").clicked() {
-        if state.input_mode == InputMode::TransmissionTiff {
-            super::normalize::prepare_transmission(state);
-        }
-        match calibrate_pixel(state) {
-            Ok((c, quality)) => {
-                state.before_calibration.get_or_insert(state.geometry);
-                state.geometry.time_zero_us = Some(c.energy_scale.t0_us);
-                state.geometry.flight_path_m = Some(c.energy_scale.flight_path_m);
-                state.calibration = Some(c);
-                super::normalize::beamline_changed(state);
-                let (label, value) = match quality.statistic {
-                    nereids_analysis::Statistic::ChiSquare(v) => ("chi-square", v),
-                    nereids_analysis::Statistic::Deviance(v) => ("deviance", v),
-                };
-                state.status_message = format!(
+    if ui
+        .add_enabled(
+            state.job.is_none(),
+            egui::Button::new("Calibrate reference pixel"),
+        )
+        .on_disabled_hover_text("Wait for the current job or cancel it.")
+        .clicked()
+    {
+        crate::jobs::start(state, nereids_analysis::Operation::Calibrate, |state| {
+            if state.input_mode == InputMode::TransmissionTiff {
+                super::normalize::prepare_transmission(state);
+            }
+            match calibrate_pixel(state) {
+                Ok((c, quality)) => {
+                    state.before_calibration.get_or_insert(state.geometry);
+                    state.geometry.time_zero_us = Some(c.energy_scale.t0_us);
+                    state.geometry.flight_path_m = Some(c.energy_scale.flight_path_m);
+                    state.calibration = Some(c);
+                    super::normalize::beamline_changed(state);
+                    let (label, value) = match quality.statistic {
+                        nereids_analysis::Statistic::ChiSquare(v) => ("chi-square", v),
+                        nereids_analysis::Statistic::Deviance(v) => ("deviance", v),
+                    };
+                    state.notices.info(format!(
                     "Reference calibration applied with {label} {value:.1} for {} degrees of freedom.",
                     quality.degrees_of_freedom
-                );
-                state.calibration_report = Some(quality);
+                ));
+                    state.calibration_report = Some(quality);
+                }
+                Err(e) => state
+                    .notices
+                    .fail(nereids_analysis::Operation::Calibrate, e),
             }
-            Err(e) => state.status_message = e,
-        }
+        });
     }
     if let Some(c) = &state.calibration {
         results::calibration_summary(ui, c);
@@ -591,32 +602,15 @@ mod fit_input_tests {
             |state| state.set_counts_charge_ratio_override(Some(2.0)),
         ];
         for edit in edits {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let mut state = AppState {
-                pending_spatial: Some(rx),
-                is_fitting: true,
-                fitting_progress: Some(crate::state::FittingProgress::new(2).0),
-                ..AppState::default()
-            };
-            let cancel = Arc::clone(&state.fitting_progress.as_ref().unwrap().cancel);
+            let mut state = AppState::default();
             state.set_fit_input(FitInput::RawCounts);
             state.set_counts_charge_ratio_override(Some(1.0));
-            assert!(state.pending_spatial.is_some());
+            crate::jobs::start(&mut state, nereids_analysis::Operation::Map, |_| {});
             edit(&mut state);
-            assert!(!cancel.load(std::sync::atomic::Ordering::Relaxed));
-            assert!(
-                !state
-                    .cancel_token
-                    .load(std::sync::atomic::Ordering::Relaxed)
-            );
             assert!(state.pending_changed && state.is_fitting);
-            assert!(state.pending_spatial.is_some());
+            assert!(!state.progress.stopped());
             state.invalidate_results();
-            assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
-            assert!(
-                tx.send(Err(nereids_analysis::AnalysisError::Cancelled))
-                    .is_err()
-            );
+            assert!(state.progress.stopped());
         }
     }
 }

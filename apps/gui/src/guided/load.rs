@@ -89,8 +89,10 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         .kind_override
         .is_some_and(|k| matches!(k, InputMode::TiffPair | InputMode::TransmissionTiff) != tiff)
     {
-        state.status_message =
-            "Choose a file matching the selected input kind or change Input kind.".into();
+        state.notices.fail(
+            nereids_analysis::Operation::Tiff,
+            "Choose a file matching the selected input kind or change Input kind.",
+        );
         return;
     }
     if tiff {
@@ -105,6 +107,7 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         );
         state.spectrum_path = None;
         on_tiff_sample_picked(state, path);
+        load_all_data(state);
     } else {
         on_hdf5_sample_picked(state, path);
         let events = state
@@ -119,6 +122,14 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
                 InputMode::Hdf5Histogram
             }),
         );
+        if state.input_mode == InputMode::Hdf5Histogram
+            && state
+                .nexus_metadata
+                .as_ref()
+                .is_some_and(|m| m.has_histogram)
+        {
+            load_hdf5_histogram(state);
+        }
     }
     state.guided_step = GuidedStep::Load;
 }
@@ -128,26 +139,33 @@ pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
         pixel_policy: nereids_io::tiff::PixelValuePolicy::Allow,
         sum_chunks: false,
     };
-    match nereids_io::tiff::load(&path, None, &options) {
+    match nereids_io::tiff::load_with_progress(&path, None, &options, &|n, total| {
+        state.progress.update(n, total)
+    }) {
         Ok((cube, _)) => {
             if state
                 .sample_data
                 .as_ref()
                 .is_some_and(|s| s.dim() != cube.dim())
             {
-                state.status_message = "Supply one uncertainty per observation.".into();
+                state.notices.fail(
+                    nereids_analysis::Operation::Uncertainty,
+                    "Supply one uncertainty per observation.",
+                );
                 return;
             }
             state.invalidate_fit_results();
             state.uncertainty_is_estimated = false;
             state.uncertainties = Some(Arc::new(cube));
             state.unweighted = false;
-            state.status_message = format!(
+            state.notices.info(format!(
                 "Uncertainties loaded from {}",
                 path.file_name().unwrap_or_default().to_string_lossy()
-            );
+            ));
         }
-        Err(e) => state.status_message = format!("Could not load uncertainties: {e}"),
+        Err(e) => state
+            .notices
+            .io(nereids_analysis::Operation::Uncertainty, e),
     }
 }
 
@@ -167,8 +185,14 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                 .response
         });
         if kind != state.input_mode {
-            state.kind_override = Some(kind);
-            select_kind(state, kind);
+            let name = KINDS.iter().find(|(k, _)| *k == kind).unwrap().1;
+            crate::edits::replace(state, format!("switch to {name}"), move |state| {
+                state.kind_override = Some(kind);
+                select_kind(state, kind);
+                state.history = Default::default();
+                state.unsaved = false;
+            });
+            return;
         }
         let tiff = matches!(kind, InputMode::TiffPair | InputMode::TransmissionTiff);
         let filename = |path: &Option<PathBuf>| {
@@ -202,7 +226,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                     if design::field(ui, "Open beam", "", "", |ui| ui.button("Clear open beam"))
                         .clicked()
                     {
-                        clear_beam(state);
+                        crate::edits::replace(state, "clear the open beam".into(), clear_beam);
                     }
                 } else if design::field(ui, "Open beam", "", "", |ui| ui.button("Choose open beam"))
                     .clicked()
@@ -225,7 +249,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .pick_folder(DialogIntent::TiffOpenBeam, Default::default());
                 }
                 if tiff && selected && ui.button("Clear open beam").clicked() {
-                    clear_beam(state);
+                    crate::edits::replace(state, "clear the open beam".into(), clear_beam);
                 }
                 ui.label(filename(if tiff {
                     &state.open_beam_path
@@ -240,7 +264,9 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             && (state.sample_path.is_some() || state.hdf5_path.is_some())
             && ui.button("Reload files").clicked()
         {
-            tiff::reload(state);
+            crate::edits::replace(state, "reload the selected files".into(), |s| {
+                crate::jobs::start(s, nereids_analysis::Operation::Tiff, tiff::reload)
+            });
         }
         if tiff {
             spectrum_section(ui, state);
@@ -253,7 +279,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                     || kind == InputMode::TiffPair && state.open_beam_data.is_none())
                 && !state.load_error
             {
-                load_all_data(state);
+                auto(state, nereids_analysis::Operation::Tiff, load_all_data);
             }
             if kind == InputMode::TransmissionTiff {
                 ui.horizontal(|ui| {
@@ -287,6 +313,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                         )
                         .changed()
                     {
+                        state.unsaved = true;
                         state.uncertainties = None;
                         state.uncertainty_is_estimated = false;
                         state.invalidate_fit_results();
@@ -308,7 +335,11 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                 && state.sample_data.is_none()
                 && !state.load_error
             {
-                load_hdf5_histogram(state);
+                auto(
+                    state,
+                    nereids_analysis::Operation::Nexus,
+                    load_hdf5_histogram,
+                );
             }
 
             if state.expert {
@@ -331,8 +362,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 pub(crate) fn has_required_data(state: &AppState) -> bool {
-    !state.load_error
-        && state.sample_data.is_some()
+    state.sample_data.is_some()
         && state.spectrum_values().is_some()
         && if state.input_mode == InputMode::TransmissionTiff {
             state.unweighted
@@ -381,6 +411,7 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
             ui.radio_value(&mut state.axis.unit, SpectrumUnit::EnergyEv, "Energy (eV)");
         });
         if previous != state.axis.unit {
+            state.unsaved = true;
             super::normalize::beamline_changed(state);
         }
     }
@@ -428,18 +459,23 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
         && state.normalized.is_none()
         && ui.button("Reload files").clicked()
     {
-        tiff::reload(state);
+        crate::edits::replace(state, "reload the selected files".into(), |s| {
+            crate::jobs::start(s, nereids_analysis::Operation::Tiff, tiff::reload)
+        });
     }
 }
 
 fn clear_beam(state: &mut AppState) {
+    state.clear_analyze_downstream();
+    state.history = Default::default();
+    state.unsaved = true;
     state.invalidate_fit_results();
     state.hdf5_ob_path = None;
     state.open_beam_path = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
     state.load_error = false;
-    state.status_message = "Open beam cleared.".into();
+    state.notices.info("Open beam cleared.".into());
 }
 
 /// Select an open beam for normalization and counts fitting.
@@ -456,18 +492,8 @@ fn hdf5_ob_picker(state: &mut AppState) {
     );
 }
 
-/// Display probed NeXus metadata (or inline probe error).
+/// Display probed NeXus metadata.
 fn show_nexus_metadata(ui: &mut egui::Ui, state: &AppState) {
-    if let Some(ref err) = state.nexus_probe_error {
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(err)
-                .size(11.0)
-                .color(crate::theme::semantic::RED),
-        );
-        return;
-    }
-
     if state.expert
         && let Some(ref meta) = state.nexus_metadata
     {
@@ -557,24 +583,10 @@ fn show_hdf5_tree(ui: &mut egui::Ui, state: &AppState) {
         });
 }
 
-/// Show load error with retry button.
-fn load_status_ui(ui: &mut egui::Ui, state: &mut AppState) {
-    if state.load_error {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(&state.status_message).color(crate::theme::semantic::RED));
-            if ui.button("Retry").clicked() {
-                state.load_error = false;
-                state.open_beam_data = None;
-                state.open_beam_tof_axis = None;
-                state.axis.values.clear();
-            }
-        });
-    }
-}
+use tiff::{auto, load_status_ui};
 
 /// Load histogram data from HDF5 file.
-fn load_hdf5_histogram(state: &mut AppState) {
+pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
     let path = match state.hdf5_path {
         Some(ref p) => p.clone(),
         None => return,
@@ -591,10 +603,10 @@ fn load_hdf5_histogram(state: &mut AppState) {
             } else {
                 String::new()
             };
-            state.status_message = format!(
+            state.notices.info(format!(
                 "HDF5 histogram loaded: {} frames, {}×{} px{angle_note}",
                 shape[0], shape[1], shape[2]
-            );
+            ));
 
             state.axis.values = data.tof_edges_us.clone();
             state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
@@ -636,14 +648,14 @@ fn load_hdf5_histogram(state: &mut AppState) {
             pair_open_beam(state, None);
         }
         Err(e) => {
-            state.status_message = format!("HDF5 load failed: {e}");
+            state.notices.io(nereids_analysis::Operation::Nexus, e);
             state.load_error = true;
         }
     }
 }
 
 mod tiff;
-use tiff::load_all_data;
+pub(crate) use tiff::load_all_data;
 use tiff::on_tiff_sample_picked;
 pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked};
 
@@ -680,12 +692,12 @@ pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathB
                 state.event_width = shape[2];
             }
             state.nexus_metadata = Some(meta);
-            state.status_message = "NeXus file probed".into();
+            state.notices.info("NeXus file probed".into());
         }
         Err(e) => {
             state.nexus_metadata = None;
             state.nexus_probe_error = Some(format!("Probe failed: {e}"));
-            state.status_message = format!("Probe failed: {e}");
+            state.notices.io(nereids_analysis::Operation::Nexus, e);
         }
     }
 
@@ -720,11 +732,11 @@ pub(crate) fn on_hdf5_ob_picked(
             } else {
                 String::new()
             };
-            state.status_message = format!("Open beam loaded{angle_note}");
+            state.notices.info(format!("Open beam loaded{angle_note}"));
             validate_open_beam(state);
         }
         Err(e) => {
-            state.status_message = format!("Open beam load failed: {e}");
+            state.notices.io(nereids_analysis::Operation::Beam, e);
             state.open_beam_data = None;
             state.open_beam_tof_axis = None;
             state.hdf5_ob_path = None;
@@ -774,7 +786,7 @@ fn validate_open_beam(state: &mut AppState) {
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
         state.invalidate_fit_results();
-        state.status_message = format!("Open beam rejected: {error}");
+        state.notices.io(nereids_analysis::Operation::Beam, error);
     }
 }
 

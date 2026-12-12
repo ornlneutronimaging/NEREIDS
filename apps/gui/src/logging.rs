@@ -168,6 +168,12 @@ fn init_inner() {
     let _ = Registry::default()
         .with(file_layer)
         .with(stderr_layer)
+        .with(
+            fmt::layer()
+                .with_writer(|| Recent)
+                .with_ansi(false)
+                .with_filter(env_filter()),
+        )
         .try_init();
 
     install_panic_hook();
@@ -231,6 +237,10 @@ fn install_panic_hook() {
             location = %location,
             backtrace = %backtrace,
             "panic: {payload}"
+        );
+        let _ = std::fs::write(
+            log_dir().join("interrupted.log"),
+            format!("{location} {payload}\n{}", tail()),
         );
         previous(info);
     }));
@@ -397,4 +407,38 @@ mod tests {
         );
         assert_eq!(take_dialog_backend_failure(), None);
     }
+}
+
+static RECENT: std::sync::Mutex<std::collections::VecDeque<String>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+pub(crate) struct Recent;
+
+impl std::io::Write for Recent {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if let Ok(mut lines) = RECENT.lock() {
+            if lines.len() == 16 {
+                lines.pop_front();
+            }
+            lines.push_back(String::from_utf8_lossy(bytes).chars().take(2000).collect());
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn tail() -> String {
+    RECENT
+        .lock()
+        .map(|q| q.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
+pub(crate) fn take_crash(dir: &std::path::Path) -> Option<String> {
+    let path = dir.join("interrupted.log");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(path);
+    Some(text)
 }

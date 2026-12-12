@@ -1,6 +1,6 @@
-use super::{AppState, Arc, Ordering, display_as_counts, mpsc};
+use super::{AppState, Arc, display_as_counts};
 use crate::state::FitFeedback;
-use ndarray::Array2;
+
 use nereids_analysis::{Dataset, FitPath, FitSettings, Isotopes, Measurement, Selection as Target};
 use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
@@ -76,11 +76,31 @@ pub(crate) fn map_pixel(
     {
         return Some(report.clone());
     }
-    let data = dataset(state, state.normalized.as_deref()).ok()?;
-    let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings).ok()?;
-    let report = Arc::new(nereids_analysis::predict_pixel(&data, &isotopes, map, y, x).ok()?);
-    *state.map_pixel_cache.borrow_mut() = Some((identity, (y, x), report.clone()));
-    Some(report)
+    None
+}
+
+pub(crate) fn inspect(
+    state: &mut AppState,
+    y: usize,
+    x: usize,
+) -> Result<(), nereids_analysis::AnalysisError> {
+    use nereids_analysis::AnalysisError;
+    let map = state
+        .spatial_result
+        .as_ref()
+        .and_then(|m| m.report.as_ref())
+        .ok_or_else(AnalysisError::missing_spectrum)?;
+    let inputs = if let Some(inputs) = state.map_inputs.as_ref() {
+        inputs.clone()
+    } else {
+        let data = dataset(state, state.normalized.as_deref()).map_err(AnalysisError::Input)?;
+        let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings)
+            .map_err(AnalysisError::Input)?;
+        Arc::new((data, isotopes))
+    };
+    let report = nereids_analysis::predict_pixel(&inputs.0, &inputs.1, map, y, x)?;
+    *state.map_pixel_cache.get_mut() = Some((Arc::downgrade(map), (y, x), Arc::new(report)));
+    Ok(())
 }
 
 fn measured_axis(state: &AppState) -> Result<nereids_analysis::Axis, String> {
@@ -138,7 +158,7 @@ pub(crate) fn calibrate_pixel(
         &p.isotopes,
         &p.settings,
         p.calibration.as_ref(),
-        &|_, _, _| false,
+        &|_, _, _| state.progress.stopped(),
     )
     .map_err(|e| e.to_string())?;
     Ok((
@@ -196,22 +216,25 @@ pub(crate) fn display_spectrum(
 }
 
 pub(crate) fn run(state: &mut AppState, selection: Selection) {
-    state.discard_spatial_map();
+    use nereids_analysis::Operation;
+    let op = match selection {
+        Selection::Map => Operation::Map,
+        Selection::Region => Operation::Region,
+        Selection::Pixel => Operation::Pixel,
+    };
     crate::panel_settings::initialize(state);
-    if let Err(e) = execute(state, selection) {
-        state.status_message = e.clone();
-        state.last_fit_feedback = Some(FitFeedback {
-            success: false,
-            summary: e,
-            densities: vec![],
-            temperature_k: None,
-            warnings: vec![],
-        });
-    }
+    crate::jobs::start(state, op, move |s| {
+        if let Err(e) = execute(s, selection) {
+            s.notices.analysis(op, e);
+        }
+    });
 }
 
-fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
-    let panel = Panel::new(state)?;
+pub(crate) fn execute(
+    state: &mut AppState,
+    selection: Selection,
+) -> Result<(), nereids_analysis::AnalysisError> {
+    let panel = Panel::new(state).map_err(nereids_analysis::AnalysisError::Input)?;
     let target = match selection {
         Selection::Map => {
             let (_, h, w) = panel.dataset.shape();
@@ -219,14 +242,54 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
                 (h, w),
                 &selected_region(state),
                 state.dead_pixels.as_ref(),
-            )
-            .map_err(|e| e.to_string())?;
-            launch(state, panel, mask);
+            )?;
+            let progress = state.progress.clone();
+            let report = nereids_analysis::map(
+                &panel.dataset,
+                &mask,
+                &panel.isotopes,
+                &panel.settings,
+                panel.calibration.as_ref(),
+                &|done, total, _| progress.update(done, total),
+            )?;
+            let message = nereids_analysis::map_failure(&report);
+            let (mut map, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(report));
+            let detail = format!("{} of {} pixels fitted", map.n_converged, map.n_total);
+            state.log_provenance(
+                crate::state::ProvenanceEventKind::AnalysisRun,
+                detail.clone(),
+            );
+            if let Some(summary) = message {
+                state
+                    .notices
+                    .error(nereids_analysis::Operation::Map, summary, detail);
+            } else {
+                state.notices.info(detail);
+            }
+            state.counts_spatial = counts;
+            state.init_tile_display(map.density_count());
+            map.rois = state.rois.clone();
+            state.spatial_result = Some(Arc::new(map));
+            state.selected_roi = None;
+            state.map_inputs = Some(Arc::new((panel.dataset, panel.isotopes)));
+            state.map_cursor = state.selected_pixel.or(Some((0, 0)));
+            if let Some((y, x)) = state.map_cursor
+                && state
+                    .spatial_result
+                    .as_ref()
+                    .is_some_and(|m| m.converged_map.get((y, x)) == Some(&true))
+            {
+                inspect(state, y, x)?;
+            }
+            state.results_tab = 0;
+            state.guided_step = crate::state::GuidedStep::Results;
             return Ok(());
         }
         Selection::Pixel => {
             state.selected_roi = None;
-            let (y, x) = state.selected_pixel.ok_or("Select a pixel")?;
+            let (y, x) = state
+                .selected_pixel
+                .ok_or_else(nereids_analysis::AnalysisError::missing_reference_pixel)?;
             Target::Pixel(y, x)
         }
         Selection::Region => {
@@ -240,9 +303,8 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
         &panel.isotopes,
         &panel.settings,
         panel.calibration.as_ref(),
-        &|_, _, _| false,
-    )
-    .map_err(|e| e.to_string())?;
+        &|_, _, _| state.progress.stopped(),
+    )?;
     state.counts_pixel = f.counts.clone();
     let summary = crate::guided::result_widgets::quality(&f);
     let result = crate::fit_display::SpectrumDisplay::from_report(Arc::new(f));
@@ -260,7 +322,7 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
         temperature_k: result.temperature_k,
         warnings: result.warnings.clone(),
     });
-    state.status_message = summary;
+    state.notices.info(summary);
     state.map_cursor = None;
     state.pixel_changed = false;
     state.pixel_fit_result = Some(result);
@@ -268,59 +330,18 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     state.results_tab = 0;
     Ok(())
 }
-fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
-    let live = mask.iter().filter(|&&m| m).count();
-    let (fitting, progress) = crate::state::FittingProgress::new(live);
-    let cancel = Arc::clone(&fitting.cancel);
-    let (tx, rx) = mpsc::channel();
-    state.pending_changed = false;
-    state.pending_spatial = Some(rx);
-    state.is_fitting = true;
-    let rois = state.rois.clone();
-    state.fitting_progress = Some(fitting);
-    state.last_fit_feedback = None;
-    state.status_message = "Running spatial mapping…".into();
-    let ctx = state.egui_ctx.clone();
-    std::thread::spawn(move || {
-        let update = |done, _, _| {
-            progress.store(done, Ordering::Relaxed);
-            if let Some(ctx) = &ctx {
-                ctx.request_repaint();
-            }
-            cancel.load(Ordering::Relaxed)
-        };
-        let result = nereids_analysis::map(
-            &panel.dataset,
-            &mask,
-            &panel.isotopes,
-            &panel.settings,
-            panel.calibration.as_ref(),
-            &update,
-        )
-        .map(|report| {
-            let (mut map, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(report));
-            map.rois = rois;
-            (map, counts)
-        });
-        let _ = tx.send(result);
-        if let Some(ctx) = ctx {
-            ctx.request_repaint();
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{AppState, FittingProgress};
+    use crate::state::AppState;
     use nereids_io::endf::EndfLibrary;
 
     #[test]
     fn map_tokens_and_library_defaults() {
-        let (first, _) = FittingProgress::new(1);
-        let (second, _) = FittingProgress::new(1);
-        first.cancel.store(true, Ordering::Relaxed);
-        assert!(!second.cancel.load(Ordering::Relaxed));
+        let first = crate::jobs::Progress::default();
+        let second = crate::jobs::Progress::default();
+        first.update(1, 2);
+        assert_eq!(second.done(), 0);
         let state = AppState::default();
         assert_eq!(
             [EndfLibrary::default(), state.endf_library,],

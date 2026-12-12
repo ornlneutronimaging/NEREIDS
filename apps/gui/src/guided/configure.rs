@@ -1,8 +1,6 @@
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
 use crate::widgets::design::{self, ChipAction};
 use nereids_io::endf::EndfLibrary;
-use std::sync::Arc;
-use std::sync::mpsc;
 
 fn geometry_field(
     ui: &mut egui::Ui,
@@ -134,9 +132,8 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             ] {
                 super::tool_groups::clear(groups);
             }
-            state.fm_spectrum = None;
-            state.fm_per_isotope_spectra.clear();
-            state.detect_results.clear();
+            state.fm_stale = true;
+            state.detect_stale = true;
             state.settings_changed();
         }
         ui.add_space(8.0);
@@ -221,16 +218,16 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .iter()
                         .any(|m| m.endf_status == EndfStatus::Pending)
             });
+        if has_pending
+            && state.paused == Some(nereids_analysis::Operation::Fetch)
+            && ui.button("Retry nuclear data").clicked()
+        {
+            state.paused = None;
+        }
         if has_pending && !state.is_fetching_endf {
             fetch_endf_data(state);
         }
-        if state.is_fetching_endf {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Fetching ENDF data…");
-            });
-        }
+
         let has_failed = state
             .isotope_entries
             .iter()
@@ -244,6 +241,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         if has_failed && !state.is_fetching_endf {
             ui.add_space(4.0);
             if ui.button("Retry failed").clicked() {
+                state.paused = None;
                 for e in &mut state.isotope_entries {
                     if e.endf_status == EndfStatus::Failed {
                         e.endf_status = EndfStatus::Pending;
@@ -381,6 +379,12 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
 }
 
 fn fetch_endf_data(state: &mut AppState) {
+    if state.job.is_some() {
+        return;
+    }
+    if state.paused == Some(nereids_analysis::Operation::Fetch) {
+        return;
+    }
     use nereids_core::types::Isotope;
     use nereids_io::endf as retrieval;
 
@@ -391,15 +395,21 @@ fn fetch_endf_data(state: &mut AppState) {
             let isotope = match Isotope::new(entry.z, entry.a) {
                 Ok(iso) => iso,
                 Err(e) => {
-                    state.status_message = format!("Invalid isotope {}: {}", entry.symbol, e);
+                    state.notices.fail(
+                        nereids_analysis::Operation::Fetch,
+                        format!("Invalid isotope {}: {}", entry.symbol, e),
+                    );
                     failed_indices.push(i);
                     continue;
                 }
             };
             if retrieval::mat_number(&isotope, state.endf_library).is_none() {
-                state.status_message = format!(
-                    "No MAT number for {} — isotope not in database",
-                    entry.symbol
+                state.notices.fail(
+                    nereids_analysis::Operation::Fetch,
+                    format!(
+                        "Unavailable isotope {} — isotope not in database",
+                        entry.symbol
+                    ),
                 );
                 failed_indices.push(i);
                 continue;
@@ -430,15 +440,21 @@ fn fetch_endf_data(state: &mut AppState) {
             let isotope = match Isotope::new(member.z, member.a) {
                 Ok(iso) => iso,
                 Err(e) => {
-                    state.status_message = format!("Invalid isotope {}: {}", member.symbol, e);
+                    state.notices.fail(
+                        nereids_analysis::Operation::Fetch,
+                        format!("Invalid isotope {}: {}", member.symbol, e),
+                    );
                     failed_group_members.push((gi, mi));
                     continue;
                 }
             };
             if retrieval::mat_number(&isotope, state.endf_library).is_none() {
-                state.status_message = format!(
-                    "No MAT number for {} \u{2014} isotope not in database",
-                    member.symbol
+                state.notices.fail(
+                    nereids_analysis::Operation::Fetch,
+                    format!(
+                        "Unavailable isotope {} \u{2014} isotope not in database",
+                        member.symbol
+                    ),
                 );
                 failed_group_members.push((gi, mi));
                 continue;
@@ -457,33 +473,9 @@ fn fetch_endf_data(state: &mut AppState) {
         state.isotope_groups[gi].members[mi].endf_status = EndfStatus::Failed;
     }
 
-    if work.is_empty() {
-        return;
+    if !work.is_empty() {
+        crate::jobs::fetch(state, work);
     }
-
-    for item in &work {
-        for entry in state.isotope_entries.iter_mut() {
-            if entry.z == item.z && entry.a == item.a {
-                entry.endf_status = EndfStatus::Fetching;
-            }
-        }
-        for group in state.isotope_groups.iter_mut() {
-            for member in &mut group.members {
-                if (member.z, member.a) == (item.z, item.a) {
-                    member.endf_status = EndfStatus::Fetching;
-                }
-            }
-        }
-    }
-
-    let (tx, rx) = mpsc::channel();
-    state.pending_endf = Some(rx);
-    state.is_fetching_endf = true;
-    state.status_message = "Fetching ENDF data...".into();
-    let cancel = Arc::clone(&state.cancel_token);
-
-    tracing::info!(isotopes = work.len(), "spawning ENDF fetch (configure)");
-    std::thread::spawn(move || design::endf_fetch_worker(work, cancel, tx));
 }
 
 /// Return distinct enabled isotopes whose fetch failed, including group members.
@@ -559,8 +551,15 @@ fn render_failed_cache_hint(ui: &mut egui::Ui, state: &AppState) {
             continue;
         };
         let path = default_cache_file_path(&iso, library);
+        let location = dirs::home_dir()
+            .and_then(|home| {
+                path.strip_prefix(home)
+                    .ok()
+                    .map(|rest| std::path::Path::new("~").join(rest))
+            })
+            .unwrap_or(path);
         ui.label(
-            egui::RichText::new(format!("    {}", path.display()))
+            egui::RichText::new(format!("    {}", location.display()))
                 .small()
                 .weak()
                 .monospace(),
@@ -602,7 +601,10 @@ pub(crate) fn install_local_endf(
     let (data, endf_text) = match EndfRetriever::read_local(path) {
         Ok(v) => v,
         Err(e) => {
-            state.status_message = format!("Could not read local ENDF: {e}");
+            state.notices.fail(
+                nereids_analysis::Operation::Fetch,
+                format!("Could not read local ENDF: {e}"),
+            );
             return;
         }
     };
@@ -611,20 +613,26 @@ pub(crate) fn install_local_endf(
     let label = format!("{}-{a}", isotope.element_symbol().unwrap_or("?"));
 
     if !isotope_in_selection(state, z, a) {
-        state.status_message = format!(
+        state.notices.fail(nereids_analysis::Operation::Fetch,format!(
             "ENDF file is for {label}, but no matching isotope in your selection. Add it first.",
+        ));
+        return;
+    }
+
+    if state.progress.publish().is_err() {
+        return;
+    }
+    let retriever = EndfRetriever::new();
+    if let Err(e) = retriever.install_endf_text(&isotope, library, &endf_text) {
+        state.notices.fail(
+            nereids_analysis::Operation::Fetch,
+            format!("Could not install local ENDF for {label}: {e}"),
         );
         return;
     }
 
-    let retriever = EndfRetriever::new();
-    if let Err(e) = retriever.install_endf_text(&isotope, library, &endf_text) {
-        state.status_message = format!("Could not install local ENDF for {label}: {e}");
-        return;
-    }
-
     mark_isotope_pending(state, z, a);
-    state.status_message = format!("Loaded local ENDF for {label}");
+    state.notices.info(format!("Loaded local ENDF for {label}"));
 }
 
 #[cfg(test)]

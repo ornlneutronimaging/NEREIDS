@@ -91,3 +91,31 @@ pub enum IoError {
         value: f64,
     },
 }
+
+impl IoError {
+    pub fn summary(&self) -> &'static str {
+        match self {
+            Self::FileNotFound(..) | Self::NotADirectory(_) | Self::NoMatchingFiles { .. } => {
+                "The input could not be found. Check the location and read permissions."
+            }
+            Self::TiffDecode(_) | Self::DimensionMismatch { .. } | Self::ChunkMismatch { .. } => {
+                "The image stack is incomplete or inconsistent. Choose matching TIFF frames."
+            }
+            Self::BadPixelValue { .. } => {
+                "The images contain invalid counts. Check the input kind or supply corrected data."
+            }
+            Self::ShapeMismatch(_) | Self::EdgeMismatch { .. } => {
+                "The data do not line up. Check the dimensions and bin edges."
+            }
+            Self::InvalidParameter(_) => {
+                "An input value is invalid. Check the selected data and units."
+            }
+            Self::TiffEncode(_) | Self::WriteError(_) => {
+                "The file could not be written. Check free space and write access."
+            }
+            Self::Hdf5Error(_) => {
+                "The archive could not be read. Check the selected file and its contents."
+            }
+        }
+    }
+}

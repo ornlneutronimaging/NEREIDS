@@ -11,6 +11,7 @@ pub(crate) enum EndfStatus {
 }
 
 /// An isotope the user wants to include in the fit.
+#[derive(Clone)]
 pub(crate) struct IsotopeEntry {
     pub(crate) z: u32,
     pub(crate) a: u32,

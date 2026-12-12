@@ -152,7 +152,10 @@ pub(crate) fn save_tile_png(
 ) {
     let msg = {
         let Some(result) = state.spatial_result.as_ref() else {
-            state.status_message = "PNG save error: no results available".into();
+            state.notices.fail(
+                nereids_analysis::Operation::Export,
+                "PNG save error: no results available",
+            );
             return;
         };
         let n_density = result.density_count().min(result.isotope_labels.len());
@@ -175,13 +178,19 @@ pub(crate) fn save_tile_png(
             (None, None)
         };
         let Some(data) = data else {
-            state.status_message = format!("PNG save error: tile {tile_idx} no longer exists");
+            state.notices.fail(
+                nereids_analysis::Operation::Export,
+                format!("PNG save error: tile {tile_idx} no longer exists"),
+            );
             return;
         };
         if current_label != Some(label) {
-            state.status_message = format!(
-                "PNG not saved: results changed since the dialog was opened \
+            state.notices.fail(
+                nereids_analysis::Operation::Export,
+                format!(
+                    "PNG not saved: results changed since the dialog was opened \
                  ('{label}' is no longer tile {tile_idx})"
+                ),
             );
             return;
         }
@@ -191,12 +200,22 @@ pub(crate) fn save_tile_png(
             .map_or(Colormap::Viridis, |t| t.colormap);
         let rgba = render_to_rgba(data, colormap, Some(result), false);
         let (h, w) = (data.shape()[0] as u32, data.shape()[1] as u32);
-        match image::save_buffer(path, &rgba, w, h, image::ColorType::Rgba8) {
+        let save = || -> Result<(), String> {
+            let stage =
+                tempfile::tempdir_in(path.parent().unwrap_or_else(|| std::path::Path::new(".")))
+                    .map_err(|e| e.to_string())?;
+            let file = stage.path().join("tile.png");
+            image::save_buffer(&file, &rgba, w, h, image::ColorType::Rgba8)
+                .map_err(|e| e.to_string())?;
+            state.progress.publish()?;
+            std::fs::rename(file, path).map_err(|e| e.to_string())
+        };
+        match save() {
             Ok(()) => format!("Saved PNG: {}", path.display()),
-            Err(e) => format!("PNG save error: {e}"),
+            Err(e) => return state.notices.fail(nereids_analysis::Operation::Export, e),
         }
     };
-    state.status_message = msg;
+    state.notices.info(msg);
 }
 
 /// Draw a vertical colorbar gradient strip next to an image.
@@ -303,7 +322,7 @@ pub(crate) fn run_export(state: &mut AppState) {
         .filter(|_| !state.inspecting_map())
         .and_then(|r| r.report.as_ref())
     {
-        export_fit(&dir, report)
+        export_fit(&dir, report, &state.progress)
     } else if let Some(maps) = &state.spatial_result {
         write_export(&dir, state, maps)
     } else {
@@ -312,7 +331,7 @@ pub(crate) fn run_export(state: &mut AppState) {
 
     match result {
         Ok(msg) => {
-            state.export_status = Some(msg.clone());
+            state.notices.info(msg);
             state.log_provenance(
                 ProvenanceEventKind::Exported,
                 format!(
@@ -327,7 +346,7 @@ pub(crate) fn run_export(state: &mut AppState) {
             );
         }
         Err(e) => {
-            state.export_status = Some(format!("Error: {e}"));
+            state.notices.fail(nereids_analysis::Operation::Export, e);
         }
     }
 }
@@ -335,11 +354,13 @@ pub(crate) fn run_export(state: &mut AppState) {
 fn export_fit(
     dir: &std::path::Path,
     report: &nereids_analysis::FitReport,
+    progress: &crate::jobs::Progress,
 ) -> Result<String, String> {
     let stage = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
     let file = stage.path().join("fit.json");
     let data = serde_json::to_vec_pretty(report).map_err(|e| e.to_string())?;
     std::fs::write(&file, data).map_err(|e| e.to_string())?;
+    progress.publish()?;
     publish_files(dir, &[file], |src, dst| std::fs::rename(src, dst))?;
     Ok(format!("Exported fit.json to {}", dir.display()))
 }
@@ -395,6 +416,10 @@ fn write_export(
             &state.provenance_log,
         )?,
     }
+    if let Some(report) = &maps.report {
+        let data = serde_json::to_vec_pretty(&report.provenance).map_err(|e| e.to_string())?;
+        std::fs::write(stage.join("fit-settings.json"), data).map_err(|e| e.to_string())?;
+    }
     let entries = std::fs::read_dir(stage)
         .and_then(|files| {
             files
@@ -402,6 +427,7 @@ fn write_export(
                 .collect::<Result<Vec<_>, _>>()
         })
         .map_err(|e| e.to_string())?;
+    state.progress.publish()?;
     publish_files(dir, &entries, |src, dst| std::fs::rename(src, dst))?;
     Ok(format!(
         "Exported {} file(s) to {}",

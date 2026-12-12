@@ -2,10 +2,13 @@
 
 mod app;
 mod counts;
+mod edits;
 mod file_dialog;
 mod fit_display;
 mod guided;
+mod jobs;
 mod logging;
+mod notice;
 mod panel_settings;
 mod project;
 mod project_calibration;
@@ -36,16 +39,13 @@ fn main() -> eframe::Result {
             egui_extras::install_image_loaders(&cc.egui_ctx);
             theme::configure_fonts(&cc.egui_ctx);
             let mut app = app::NereidsApp::new(&cc.egui_ctx, cc.storage);
+            if let Some(report) = logging::take_crash(&logging::log_dir()) {
+                app.state
+                    .notices
+                    .fail(nereids_analysis::Operation::Crash, report);
+            }
             if let Some(ref path) = project_arg {
-                if path.exists() {
-                    tracing::info!(path = %path.display(), "loading project from CLI arg");
-                    project::load_project_from_path(&mut app.state, path);
-                } else {
-                    tracing::warn!(
-                        path = %path.display(),
-                        "CLI project arg does not exist; ignoring"
-                    );
-                }
+                project::load_project_from_path(&mut app.state, path);
             }
             Ok(Box::new(app))
         }),

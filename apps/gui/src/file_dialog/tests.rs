@@ -30,6 +30,7 @@ fn dispatch_export_directory_sets_state() {
         .file_dialogs
         .inject(DialogIntent::ExportDirectory, PathBuf::from("/tmp/exports"));
     dispatch_results(&mut state);
+    crate::jobs::wait(&mut state);
     assert_eq!(state.export_directory, Some(PathBuf::from("/tmp/exports")));
     use crate::guided::result_widgets::publish_files;
     let out = tempfile::tempdir().unwrap();
@@ -55,6 +56,7 @@ fn dispatch_export_directory_sets_state() {
 fn dispatch_without_pending_is_noop() {
     let mut state = AppState::default();
     dispatch_results(&mut state);
+    crate::jobs::wait(&mut state);
     assert!(state.export_directory.is_none());
 }
 
@@ -64,13 +66,20 @@ fn dispatch_tiff_sample_sets_path_and_invalidates() {
         load_error: true,
         ..Default::default()
     };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.tif");
+    tiff::encoder::TiffEncoder::new(std::fs::File::create(&path).unwrap())
+        .unwrap()
+        .write_image::<tiff::encoder::colortype::Gray32>(2, 2, &[1, 2, 3, 4])
+        .unwrap();
     state
         .file_dialogs
-        .inject(DialogIntent::OpenData, PathBuf::from("/data/sample.tif"));
+        .inject(DialogIntent::OpenData, path.clone());
     dispatch_results(&mut state);
-    assert_eq!(state.sample_path, Some(PathBuf::from("/data/sample.tif")));
+    crate::jobs::wait(&mut state);
+    assert_eq!(state.sample_path, Some(path));
     assert!(!state.load_error);
-    assert!(state.sample_data.is_none());
+    assert_eq!(state.sample_data.unwrap().dim(), (1, 2, 2));
     assert!(state.normalized.is_none());
     assert!(state.spatial_result.is_none());
 }
@@ -85,6 +94,7 @@ fn dispatch_spectrum_clears_derived_data() {
         .file_dialogs
         .inject(DialogIntent::SpectrumFile, PathBuf::from("/data/spec.csv"));
     dispatch_results(&mut state);
+    crate::jobs::wait(&mut state);
     assert_eq!(state.spectrum_path, Some(PathBuf::from("/data/spec.csv")));
     assert!(state.spectrum_values().is_none());
     assert!(state.energies.is_none());
@@ -104,7 +114,11 @@ fn dispatch_resolution_file_bad_file_sets_error() {
             .file_dialogs
             .inject(DialogIntent::ResolutionFile(target), tmp.path().to_owned());
         dispatch_results(&mut state);
-        assert_eq!(state.status_message, crate::state::BROADENING_PATH_REQUIRED);
+        crate::jobs::wait(&mut state);
+        assert_eq!(
+            state.notices.latest.detail,
+            crate::state::BROADENING_PATH_REQUIRED
+        );
         assert!(matches!(
             state.resolution_mode,
             ResolutionMode::Gaussian { .. }
@@ -124,14 +138,12 @@ fn dispatch_resolution_file_bad_file_sets_error() {
         tmp.path().to_path_buf(),
     );
     dispatch_results(&mut state);
-    match &state.resolution_mode {
-        ResolutionMode::Tabulated { data, error, path } => {
-            assert!(data.is_none());
-            assert!(error.is_some(), "empty file must produce a parse error");
-            assert_eq!(path, tmp.path());
-        }
-        other => panic!("expected Tabulated, got {other:?}"),
-    }
+    crate::jobs::wait(&mut state);
+    assert!(matches!(
+        state.resolution_mode,
+        ResolutionMode::Gaussian { .. }
+    ));
+    assert!(state.notices.latest.severity == crate::notice::Severity::Error);
 }
 
 /// Minimal fitted result for SaveTilePng dispatch tests: one 2x2
@@ -174,6 +186,7 @@ fn dispatch_save_tile_png(state: &mut AppState, tile_idx: usize, label: &str, pa
         path,
     );
     dispatch_results(state);
+    crate::jobs::wait(state);
 }
 
 #[test]
@@ -185,22 +198,25 @@ fn dispatch_save_tile_png_without_result_errors() {
         "Fe56",
         PathBuf::from("/tmp/never-written.png"),
     );
-    assert_eq!(state.status_message, "PNG save error: no results available");
+    assert_eq!(
+        state.notices.latest.detail,
+        "PNG save error: no results available"
+    );
 }
 
 #[test]
 fn dispatch_save_tile_png_refuses_stale_label() {
     let mut state = AppState {
-        spatial_result: Some(spatial_result_with(&["Fe56"], false)),
+        spatial_result: Some(std::sync::Arc::new(spatial_result_with(&["Fe56"], false))),
         ..Default::default()
     };
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("stale.png");
     dispatch_save_tile_png(&mut state, 0, "Gd157", path.clone());
     assert!(
-        state.status_message.starts_with("PNG not saved:"),
+        state.notices.latest.detail.starts_with("PNG not saved:"),
         "expected refusal, got {:?}",
-        state.status_message
+        state.notices.latest.detail
     );
     assert!(!path.exists(), "stale-label save must not write a file");
 }
@@ -208,16 +224,16 @@ fn dispatch_save_tile_png_refuses_stale_label() {
 #[test]
 fn dispatch_save_tile_png_saves_matching_density_tile() {
     let mut state = AppState {
-        spatial_result: Some(spatial_result_with(&["Fe56"], false)),
+        spatial_result: Some(std::sync::Arc::new(spatial_result_with(&["Fe56"], false))),
         ..Default::default()
     };
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("Fe56.png");
     dispatch_save_tile_png(&mut state, 0, "Fe56", path.clone());
     assert!(
-        state.status_message.starts_with("Saved PNG:"),
+        state.notices.latest.detail.starts_with("Saved PNG:"),
         "expected success, got {:?}",
-        state.status_message
+        state.notices.latest.detail
     );
     assert!(path.exists());
 }
@@ -225,7 +241,7 @@ fn dispatch_save_tile_png_saves_matching_density_tile() {
 #[test]
 fn dispatch_save_tile_png_temperature_and_invalid_index() {
     let mut state = AppState {
-        spatial_result: Some(spatial_result_with(&["Fe56"], true)),
+        spatial_result: Some(std::sync::Arc::new(spatial_result_with(&["Fe56"], true))),
         ..Default::default()
     };
     let dir = tempfile::tempdir().expect("tempdir");
@@ -233,16 +249,16 @@ fn dispatch_save_tile_png_temperature_and_invalid_index() {
     let temp_path = dir.path().join("temperature.png");
     dispatch_save_tile_png(&mut state, 1, "temperature", temp_path.clone());
     assert!(
-        state.status_message.starts_with("Saved PNG:"),
+        state.notices.latest.detail.starts_with("Saved PNG:"),
         "expected temperature tile at n_density to save, got {:?}",
-        state.status_message
+        state.notices.latest.detail
     );
     assert!(temp_path.exists());
 
     let ghost_path = dir.path().join("ghost.png");
     dispatch_save_tile_png(&mut state, 2, "temperature", ghost_path.clone());
     assert_eq!(
-        state.status_message,
+        state.notices.latest.detail,
         "PNG save error: tile 2 no longer exists"
     );
     assert!(!ghost_path.exists());

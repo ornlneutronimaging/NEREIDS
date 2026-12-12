@@ -32,19 +32,21 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                     design::BadgeVariant::Green,
                 );
                 if ui.button("Undo").clicked() {
-                    state.sample_data = None;
-                    state.open_beam_data = None;
-                    state.open_beam_tof_axis = None;
-                    state.axis.values.clear();
-                    state.rebin_applied = false;
-                    state.rebin_factor = 1;
-                    state.load_error = false;
-                    state.invalidate_results();
-                    state.log_provenance(
-                        crate::state::ProvenanceEventKind::ConfigChanged,
-                        "Rebin undone — reloading original data",
-                    );
-                    state.guided_step = crate::state::GuidedStep::Load;
+                    crate::edits::replace(state, "reload the original bins".into(), |state| {
+                        state.sample_data = None;
+                        state.open_beam_data = None;
+                        state.open_beam_tof_axis = None;
+                        state.axis.values.clear();
+                        state.rebin_applied = false;
+                        state.rebin_factor = 1;
+                        state.load_error = false;
+                        state.invalidate_results();
+                        state.log_provenance(
+                            crate::state::ProvenanceEventKind::ConfigChanged,
+                            "Rebin undone — reloading original data",
+                        );
+                        state.guided_step = crate::state::GuidedStep::Load;
+                    });
                 }
             });
         } else if let Err(message) = rebin_inputs(state) {
@@ -82,10 +84,12 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
 
             let can_apply = state.rebin_factor > 1 && state.sample_data.is_some();
             ui.add_enabled_ui(can_apply, |ui| {
-                if ui.button("Apply Rebinning").clicked()
-                    && let Err(message) = apply_rebin(state)
-                {
-                    state.status_message = message;
+                if ui.button("Apply Rebinning").clicked() {
+                    crate::jobs::start(state, nereids_analysis::Operation::Rebin, |s| {
+                        if let Err(message) = apply_rebin(s) {
+                            s.notices.fail(nereids_analysis::Operation::Rebin, message);
+                        }
+                    });
                 }
             });
         }
@@ -153,7 +157,7 @@ pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), String> {
 
     state.rebin_applied = true;
     state.energies = None;
-    state.status_message = format!("Rebinned by factor {factor}");
+    state.notices.info(format!("Rebinned by factor {factor}"));
     state.log_provenance(
         crate::state::ProvenanceEventKind::ConfigChanged,
         format!("Rebinned by factor {factor}"),

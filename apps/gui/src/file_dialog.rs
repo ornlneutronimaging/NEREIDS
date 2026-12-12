@@ -597,41 +597,101 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
     let Some((intent, path)) = state.file_dialogs.take_any() else {
         return;
     };
-    match intent {
-        DialogIntent::OpenData => crate::guided::load::recognize(state, path),
-        DialogIntent::Uncertainties => crate::guided::load::uncertainties(state, path),
-        DialogIntent::OpenProject => crate::project::load_project_from_path(state, &path),
-        DialogIntent::SaveProjectAs { mode } => {
-            crate::project::on_save_project_picked(state, path, mode);
+    use DialogIntent::*;
+    use nereids_analysis::Operation as Op;
+    let op = match intent {
+        OpenProject => return crate::project::load_project_from_path(state, &path),
+        SaveProjectAs { mode } => return crate::project::on_save_project_picked(state, path, mode),
+        ExportDirectory => {
+            state.export_directory = Some(path);
+            return;
         }
-        DialogIntent::ExportDirectory => state.export_directory = Some(path),
-        DialogIntent::SaveTilePng { tile_idx, label } => {
-            crate::guided::result_widgets::save_tile_png(state, tile_idx, &label, &path);
+        SaveTilePng { .. } => Op::Export,
+        InstallLocalEndf { .. } => Op::Fetch,
+        ResolutionFile(_) => Op::Pulse,
+        OpenData => {
+            if path.extension().is_some_and(|e| {
+                ["h5", "hdf5", "nx5", "nxs"].contains(&e.to_string_lossy().to_lowercase().as_str())
+            }) {
+                Op::Nexus
+            } else {
+                Op::Tiff
+            }
         }
-        DialogIntent::InstallLocalEndf { library } => {
-            crate::guided::configure::install_local_endf(state, &path, library);
-        }
-
-        DialogIntent::TiffOpenBeam => crate::guided::load::on_tiff_open_beam_picked(state, path),
-        DialogIntent::SpectrumFile => crate::guided::load::on_spectrum_picked(state, path),
-
-        DialogIntent::Hdf5OpenBeam { mode, event_params } => {
-            crate::guided::load::on_hdf5_ob_picked(
-                state,
-                path,
-                (mode == InputMode::Hdf5Event).then_some(&event_params),
-            );
-        }
-        DialogIntent::ResolutionFile(target) => on_resolution_file_picked(state, target, path),
+        Uncertainties => Op::Uncertainty,
+        SpectrumFile => Op::Axis,
+        TiffOpenBeam | Hdf5OpenBeam { .. } => Op::Beam,
+    };
+    let fitted = state.normalized.is_some() || state.has_results();
+    let replace = match intent {
+        OpenData => true,
+        Uncertainties => fitted || state.uncertainties.is_some(),
+        SpectrumFile => fitted || state.spectrum_values().is_some(),
+        TiffOpenBeam | Hdf5OpenBeam { .. } => fitted || state.open_beam_data.is_some(),
+        _ => false,
+    };
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let run = move |s: &mut AppState| {
+        crate::jobs::start(s, op, move |state| {
+            use crate::guided::load;
+            match intent {
+                OpenData => load::recognize(state, path),
+                Uncertainties => load::uncertainties(state, path),
+                SaveTilePng { tile_idx, label } => {
+                    crate::guided::result_widgets::save_tile_png(state, tile_idx, &label, &path)
+                }
+                InstallLocalEndf { library } => {
+                    crate::guided::configure::install_local_endf(state, &path, library)
+                }
+                TiffOpenBeam => load::on_tiff_open_beam_picked(state, path),
+                SpectrumFile => load::on_spectrum_picked(state, path),
+                Hdf5OpenBeam { mode, event_params } => {
+                    load::on_hdf5_ob_picked(
+                        state,
+                        path,
+                        (mode == InputMode::Hdf5Event).then_some(&event_params),
+                    );
+                    if state.notices.latest.severity != crate::notice::Severity::Error {
+                        state.clear_analyze_downstream();
+                    }
+                }
+                ResolutionFile(target) => on_resolution_file_picked(state, target, path),
+                _ => unreachable!(),
+            }
+            if matches!(op, Op::Axis | Op::Beam)
+                && state.sample_path.is_some()
+                && state.spectrum_path.is_some()
+                && (state.input_mode == InputMode::TransmissionTiff
+                    || state.open_beam_path.is_some())
+            {
+                load::load_all_data(state);
+            }
+        })
+    };
+    if replace {
+        crate::edits::replace(state, format!("load {name}"), run);
+    } else {
+        run(state);
     }
 }
 
 /// Install the resolution file for the card captured when the request opened.
-fn on_resolution_file_picked(state: &mut AppState, target: ResolutionTarget, path: PathBuf) {
+pub(crate) fn on_resolution_file_picked(
+    state: &mut AppState,
+    target: ResolutionTarget,
+    path: PathBuf,
+) {
     use crate::state::ResolutionMode;
 
     let Ok(flight_path_m) = state.require_flight_path() else {
-        state.status_message = crate::state::BROADENING_PATH_REQUIRED.into();
+        state.notices.fail(
+            nereids_analysis::Operation::Pulse,
+            crate::state::BROADENING_PATH_REQUIRED,
+        );
         return;
     };
     let (mode, invalidate): (&mut ResolutionMode, fn(&mut AppState)) = match target {
@@ -640,21 +700,31 @@ fn on_resolution_file_picked(state: &mut AppState, target: ResolutionTarget, pat
             s.settings_changed();
         }),
         ResolutionTarget::ForwardModel => (&mut state.fm_resolution_mode, |s| {
-            s.fm_spectrum = None;
-            s.fm_per_isotope_spectra.clear();
+            s.fm_stale = true;
         }),
         ResolutionTarget::Detectability => (&mut state.detect_resolution_mode, |s| {
-            s.detect_results.clear();
+            s.detect_stale = true;
         }),
     };
     let replaced_gaussian = matches!(mode, ResolutionMode::Gaussian { .. });
     if crate::widgets::design::apply_resolution_file(mode, path, flight_path_m) {
+        if let ResolutionMode::Tabulated {
+            error: Some(message),
+            ..
+        } = mode
+        {
+            state
+                .notices
+                .fail(nereids_analysis::Operation::Pulse, message);
+            return;
+        }
         invalidate(state);
         if replaced_gaussian {
-            state.status_message =
+            state.notices.info(
                 "Tabulated resolution selected — replaced the Gaussian settings edited \
                  while the dialog was open"
-                    .into();
+                    .into(),
+            );
         }
     }
 }

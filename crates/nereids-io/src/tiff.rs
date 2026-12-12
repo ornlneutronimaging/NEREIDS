@@ -98,6 +98,7 @@ fn enforce_pixel_policy(
 fn read_pages(
     path: &Path,
     pixel_policy: PixelValuePolicy,
+    progress: &dyn Fn(usize, usize) -> bool,
 ) -> Result<(Array3<f64>, TiffLoadInfo), IoError> {
     let file = std::fs::File::open(path)
         .map_err(|e| IoError::FileNotFound(path.to_string_lossy().into_owned(), e))?;
@@ -109,6 +110,7 @@ fn read_pages(
     let mut n_clipped_pixels = 0usize;
 
     loop {
+        check_cancel(progress, frames.len(), 0)?;
         let (w, h) = decoder
             .dimensions()
             .map_err(|e| IoError::TiffDecode(format!("{}", e)))?;
@@ -191,12 +193,24 @@ pub fn load(
     pattern: Option<&str>,
     options: &TiffOptions,
 ) -> Result<(Array3<f64>, TiffLoadInfo), IoError> {
+    load_with_progress(path, pattern, options, &|_, _| false)
+}
+
+/// Read the stack until the callback requests cancellation.
+///
+/// The callback receives completed frames and the total, or zero for an unknown page count.
+pub fn load_with_progress(
+    path: &Path,
+    pattern: Option<&str>,
+    options: &TiffOptions,
+    progress: &dyn Fn(usize, usize) -> bool,
+) -> Result<(Array3<f64>, TiffLoadInfo), IoError> {
     match std::fs::metadata(path) {
         Ok(meta) => {
             if meta.is_file() {
-                read_pages(path, options.pixel_policy)
+                read_pages(path, options.pixel_policy, progress)
             } else if meta.is_dir() {
-                read_folder(path, pattern, options)
+                read_folder(path, pattern, options, progress)
             } else {
                 Err(IoError::FileNotFound(
                     path.to_string_lossy().into_owned(),
@@ -214,10 +228,23 @@ pub fn load(
     }
 }
 
+fn check_cancel(
+    progress: &dyn Fn(usize, usize) -> bool,
+    done: usize,
+    total: usize,
+) -> Result<(), IoError> {
+    if progress(done, total) {
+        Err(IoError::InvalidParameter("Image loading cancelled.".into()))
+    } else {
+        Ok(())
+    }
+}
+
 fn read_folder(
     dir: &Path,
     pattern: Option<&str>,
     options: &TiffOptions,
+    progress: &dyn Fn(usize, usize) -> bool,
 ) -> Result<(Array3<f64>, TiffLoadInfo), IoError> {
     let entries: Vec<_> = std::fs::read_dir(dir)
         .map_err(|e| IoError::FileNotFound(dir.to_string_lossy().into_owned(), e))?
@@ -265,7 +292,7 @@ fn read_folder(
 
     let n_files = paths.len();
     if let [path] = paths.as_slice() {
-        let (pages, mut info) = read_pages(path, options.pixel_policy)?;
+        let (pages, mut info) = read_pages(path, options.pixel_policy, progress)?;
         if let Some((_, chunk, _)) = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -338,9 +365,20 @@ fn read_folder(
     }
     let chunks_summed = chunks.len() > 1 && options.sum_chunks;
     let arr = if chunks_summed {
-        load_chunked_sum(dir, &chunks, options.pixel_policy, &mut n_clipped_pixels)?
+        load_chunked_sum(
+            dir,
+            &chunks,
+            options.pixel_policy,
+            &mut n_clipped_pixels,
+            progress,
+        )?
     } else {
-        load_frames_from_paths(&paths, options.pixel_policy, &mut n_clipped_pixels)?
+        load_frames_from_paths(
+            &paths,
+            options.pixel_policy,
+            &mut n_clipped_pixels,
+            progress,
+        )?
     };
     Ok((
         arr,
@@ -420,11 +458,16 @@ fn load_chunked_sum(
     chunks: &BTreeMap<u64, Vec<(u64, PathBuf)>>,
     pixel_policy: PixelValuePolicy,
     n_clipped_pixels: &mut usize,
+    progress: &dyn Fn(usize, usize) -> bool,
 ) -> Result<Array3<f64>, IoError> {
     let mut iter = chunks.iter();
     let (&first_id, first) = iter.next().expect("detect_chunk_layout yields >= 1 chunk");
     let first_paths: Vec<PathBuf> = first.iter().map(|(_, path)| path.clone()).collect();
-    let mut acc = load_frames_from_paths(&first_paths, pixel_policy, n_clipped_pixels)?;
+    let total = first.len() * chunks.len();
+    let mut done = first.len();
+    let mut acc = load_frames_from_paths(&first_paths, pixel_policy, n_clipped_pixels, &|n, _| {
+        progress(n, total)
+    })?;
     let (_, height, width) = acc.dim();
 
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -443,6 +486,8 @@ fn load_chunked_sum(
     for (&chunk_id, frames) in iter {
         let mut chunk_hash = FNV_OFFSET;
         for (i, (_, path)) in frames.iter().enumerate() {
+            check_cancel(progress, done, total)?;
+            done += 1;
             let (pixels, w, h) = read_single_frame(path, i, pixel_policy, n_clipped_pixels)?;
             if w as usize != width || h as usize != height {
                 return Err(IoError::DimensionMismatch {
@@ -482,6 +527,7 @@ fn load_frames_from_paths(
     paths: &[std::path::PathBuf],
     pixel_policy: PixelValuePolicy,
     n_clipped_pixels: &mut usize,
+    progress: &dyn Fn(usize, usize) -> bool,
 ) -> Result<Array3<f64>, IoError> {
     debug_assert!(
         !paths.is_empty(),
@@ -492,6 +538,7 @@ fn load_frames_from_paths(
     let mut arr = Array3::<f64>::zeros((0, 0, 0));
 
     for (i, path) in paths.iter().enumerate() {
+        check_cancel(progress, i, paths.len())?;
         let (pixels, w, h) = read_single_frame(path, i, pixel_policy, n_clipped_pixels)?;
 
         if i == 0 {

@@ -125,3 +125,149 @@ impl AnalysisError {
         Self::Input(format!("Load resonance data for Z={z}, A={a}."))
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Tiff,
+    Nexus,
+    Events,
+    Beam,
+    Axis,
+    Uncertainty,
+    Rebin,
+    Normalize,
+    Pixel,
+    Region,
+    Map,
+    Calibrate,
+    Forward,
+    Detect,
+    Fetch,
+    Pulse,
+    Export,
+    Open,
+    Save,
+    Crash,
+    Inspect,
+}
+
+impl Operation {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tiff => "Load TIFF",
+            Self::Nexus => "Load NeXus",
+            Self::Events => "Bin events",
+            Self::Beam => "Load open beam",
+            Self::Axis => "Load spectrum",
+            Self::Uncertainty => "Load uncertainties",
+            Self::Rebin => "Rebin",
+            Self::Normalize => "Normalize",
+            Self::Pixel => "Fit pixel",
+            Self::Region => "Fit region",
+            Self::Map => "Fit map",
+            Self::Calibrate => "Calibrate reference",
+            Self::Forward => "Forward model",
+            Self::Detect => "Detectability",
+            Self::Fetch => "Load nuclear data",
+            Self::Pulse => "Load pulse",
+            Self::Export => "Export",
+            Self::Open => "Open project",
+            Self::Save => "Save project",
+            Self::Crash => "Unexpected shutdown",
+            Self::Inspect => "Inspect pixel",
+        }
+    }
+
+    pub fn failure(self) -> &'static str {
+        match self {
+            Self::Tiff => {
+                "The image stack could not be read. Choose a complete set of matching TIFF frames."
+            }
+            Self::Nexus => {
+                "The histogram could not be read. Choose a NeXus file with histogram data."
+            }
+            Self::Events => {
+                "The events could not be binned. Check the time range and detector dimensions."
+            }
+            Self::Beam => {
+                "The open beam could not be paired. Choose a beam with matching dimensions and time bins."
+            }
+            Self::Axis => {
+                "The spectrum does not match the images. Supply one center per frame or the bin edges."
+            }
+            Self::Uncertainty => {
+                "The uncertainties could not be used. Supply one positive uncertainty per observation."
+            }
+            Self::Rebin => "The frames could not be combined. Check the bin edges and factor.",
+            Self::Normalize => {
+                "Normalization failed. Check the sample, open beam and exposure values."
+            }
+            Self::Pixel => {
+                "The pixel could not be fitted. Check the fit range and starting values."
+            }
+            Self::Region => {
+                "The region could not be fitted. Select a region with valid measurements."
+            }
+            Self::Map => "The map could not be fitted. Check the selected area and fit settings.",
+            Self::Calibrate => {
+                "Calibration failed. Check the reference pixel, flight path and time origin."
+            }
+            Self::Forward => {
+                "The spectrum could not be predicted. Check the isotopes and pulse settings."
+            }
+            Self::Detect => {
+                "Detectability could not be calculated. Check the trace data and energy range."
+            }
+            Self::Fetch => {
+                "Nuclear data are unavailable. Retry the download or choose another library."
+            }
+            Self::Pulse => "The pulse could not be loaded. Check the pulse file and flight path.",
+            Self::Export => "The result could not be exported. Choose an empty writable folder.",
+            Self::Open => {
+                "The project could not be opened. Check the project file and its linked data."
+            }
+            Self::Save => "The project could not be saved. Check free space and write access.",
+            Self::Crash => "The application stopped unexpectedly. Reopen your last saved project.",
+            Self::Inspect => {
+                "The fitted curve is unavailable. Check the source data and isotope selection."
+            }
+        }
+    }
+}
+
+impl AnalysisError {
+    pub fn summary(&self, action: Operation) -> &'static str {
+        match self {
+            Self::Cancelled => "Analysis cancelled. Run again to finish.",
+            Self::Geometry(_) => {
+                "The geometry is invalid. Check the flight path and time origin in Set up."
+            }
+            Self::Convergence { .. } => {
+                "The fit did not converge. Adjust the starting values or increase the iteration limit."
+            }
+            Self::Model { .. } => {
+                "The model could not predict the measurements. Check the fit range and pulse settings."
+            }
+            _ => action.failure(),
+        }
+    }
+}
+
+pub fn map_failure(report: &crate::MapReport) -> Option<String> {
+    let causes = [
+        ("input", "invalid measurements"),
+        ("geometry", "invalid geometry"),
+        ("model", "invalid predictions"),
+        ("io", "unreadable data"),
+        ("convergence", "lack of convergence"),
+    ];
+    let counts = causes.map(|(key, cause)| {
+        (
+            report.status_counts.get(key).copied().unwrap_or_default(),
+            cause,
+        )
+    });
+    let total: usize = counts.iter().map(|c| c.0).sum();
+    let (_, cause) = counts.into_iter().max_by_key(|c| c.0)?;
+    (total > 0).then(||format!("Failed pixels total {total}, most often due to {cause}. Check the failed pixels and adjust the fit range."))
+}

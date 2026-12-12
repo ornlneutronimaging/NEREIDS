@@ -25,12 +25,14 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
             label,
             super::blocked(state, crate::state::GuidedStep::Normalize),
         ) {
-            state.preparation_error = None;
-            if state.input_mode == InputMode::TiffPair {
-                normalize_data(state);
-            } else {
-                prepare_transmission(state);
-            }
+            crate::jobs::start(state, nereids_analysis::Operation::Normalize, |state| {
+                state.preparation_error = None;
+                if state.input_mode == InputMode::TiffPair {
+                    normalize_data(state);
+                } else {
+                    prepare_transmission(state);
+                }
+            });
         }
         ui.add_space(12.);
     }
@@ -84,11 +86,7 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
                 charges_changed(state);
             }
         }
-        if state.normalized.is_none() || state.energies.is_none() {
-            if let Some(error) = &state.preparation_error {
-                ui.label(error);
-            }
-        } else {
+        if state.normalized.is_some() && state.energies.is_some() {
             ui.label(format!(
                 "Transmission ready   ·   {} masked pixels",
                 state
@@ -384,13 +382,13 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 pub(crate) fn normalize_data(state: &mut AppState) {
     state.settings_changed();
 
-    let sample = match state.sample_data {
-        Some(ref d) => Arc::clone(d),
-        None => return,
-    };
-    let open_beam = match state.open_beam_data {
-        Some(ref d) => Arc::clone(d),
-        None => return,
+    let (Some(sample), Some(open_beam)) = (state.sample_data.clone(), state.open_beam_data.clone())
+    else {
+        state.notices.fail(
+            nereids_analysis::Operation::Normalize,
+            "Sample and open beam data are required.",
+        );
+        return;
     };
 
     match state.exposure().and_then(|exposure| {
@@ -414,28 +412,32 @@ pub(crate) fn normalize_data(state: &mut AppState) {
                 Err(e) => {
                     state.normalized = None;
                     state.energies = None;
-                    state.status_message = format!("Energy conversion: {}", e);
+                    state.notices.fail(
+                        nereids_analysis::Operation::Normalize,
+                        format!("Energy conversion: {}", e),
+                    );
                     return;
                 }
             }
 
             state.normalized = Some(Arc::new(norm));
             state.uncertainty_is_estimated = false;
-            state.log_provenance(
-                ProvenanceEventKind::Normalized,
-                "Normalization complete (Method 2)",
-            );
-            state.status_message = match mask_err {
-                None => "Normalization complete".into(),
-                Some(e) => format!(
-                    "Normalization complete — pixel-mask detection failed \
-                     ({}), no pixel mask applied",
-                    e
-                ),
-            };
+            state.log_provenance(ProvenanceEventKind::Normalized, "Normalization complete");
+            if let Some(e) = mask_err {
+                state.notices.warn(
+                    "Pixel detection failed. Check the mask before fitting.",
+                    e.to_string(),
+                    crate::notice::Action::Log,
+                );
+            } else {
+                state.notices.info("Normalization complete".into());
+            }
         }
         Err(e) => {
-            state.status_message = format!("Normalization error: {}", e);
+            state.notices.fail(
+                nereids_analysis::Operation::Normalize,
+                format!("Normalization error: {}", e),
+            );
         }
     }
 }
@@ -446,7 +448,9 @@ pub(crate) fn prepare_transmission(state: &mut AppState) {
         return;
     }
     if let Err(message) = prepare(state) {
-        state.status_message.clone_from(&message);
+        state
+            .notices
+            .fail(nereids_analysis::Operation::Normalize, &message);
         state.preparation_error = Some(message);
     }
 }
@@ -475,15 +479,17 @@ fn prepare(state: &mut AppState) -> Result<(), String> {
         state.log_provenance(ProvenanceEventKind::ConfigChanged, message);
     }
     state.uncertainty_is_estimated = state.unweighted;
-    state.status_message = if state.unweighted {
-        "Unweighted transmission ready. Reported errors use the residual variance."
-    } else {
-        "Transmission ready with supplied uncertainties."
-    }
-    .into();
+    state.notices.info(
+        if state.unweighted {
+            "Unweighted transmission ready. Reported errors use the residual variance."
+        } else {
+            "Transmission ready with supplied uncertainties."
+        }
+        .into(),
+    );
     state.log_provenance(
         ProvenanceEventKind::Normalized,
-        state.status_message.clone(),
+        state.notices.latest.detail.clone(),
     );
     Ok(())
 }
@@ -538,18 +544,20 @@ fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<()
         ProvenanceEventKind::Normalized,
         "HDF5 normalized with open beam (T = sample/OB)",
     );
-    state.status_message = match mask_err {
-        None => "Normalized with open beam — counts-domain fitting available".into(),
-        Some(e) => format!(
-            "Normalized with open beam — pixel-mask detection failed ({}), \
-             detected mask not applied",
-            e
-        ),
-    };
+    if let Some(e) = mask_err {
+        state.notices.warn(
+            "Pixel detection failed. Check the mask before fitting.",
+            e.to_string(),
+            crate::notice::Action::Log,
+        );
+    } else {
+        state.notices.info("Normalization complete".into());
+    }
     Ok(())
 }
 
 pub(crate) fn charges_changed(state: &mut AppState) {
+    state.unsaved = true;
     state.preparation_error = None;
     if state.input_mode != InputMode::TransmissionTiff {
         state.normalized = None;
@@ -559,9 +567,8 @@ pub(crate) fn charges_changed(state: &mut AppState) {
 }
 
 pub(crate) fn beamline_changed(state: &mut AppState) {
-    state.fm_spectrum = None;
-    state.fm_per_isotope_spectra.clear();
-    state.detect_results.clear();
+    state.fm_stale = true;
+    state.detect_stale = true;
     state.settings_changed();
     state.mark_dirty(crate::state::GuidedStep::Normalize);
     state.preparation_error = None;
@@ -570,7 +577,9 @@ pub(crate) fn beamline_changed(state: &mut AppState) {
             Ok(energies) => state.energies = Some(energies),
             Err(message) => {
                 state.energies = None;
-                state.status_message = message;
+                state
+                    .notices
+                    .fail(nereids_analysis::Operation::Normalize, message);
             }
         }
     } else {

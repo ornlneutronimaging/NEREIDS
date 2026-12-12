@@ -28,21 +28,25 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         disabled,
     ) {
         if exporting {
-            result_widgets::run_export(state);
+            crate::jobs::start(
+                state,
+                nereids_analysis::Operation::Export,
+                result_widgets::run_export,
+            );
         } else {
             state.results_tab = 3;
         }
     }
     ui.add_space(8.);
-    super::changed_notice(ui, state);
+
     ui.horizontal_wrapped(|ui| {
         if state.pixel_fit_result.is_some() && state.spatial_result.is_some() {
             let map = state.map_cursor.is_some();
-            if ui.selectable_label(!map, "Single fit").clicked() {
+            if map && ui.button("Single fit").clicked() {
                 state.map_cursor = None;
                 state.results_tab = 0;
             }
-            if ui.selectable_label(map, "Inspect map").clicked() {
+            if !map && ui.button("Inspect map").clicked() {
                 state.map_cursor = state.selected_pixel;
                 state.results_tab = 0;
             }
@@ -109,6 +113,25 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
+    use nereids_analysis::Operation::Inspect;
+    if state.inspecting_map()
+        && state.job.is_none()
+        && state.paused != Some(Inspect)
+        && let Some((y, x)) = state.display_pixel()
+        && state
+            .spatial_result
+            .as_ref()
+            .is_some_and(|m| m.report.is_some() && m.converged_map.get((y, x)) == Some(&true))
+        && analyze::map_pixel(state, y, x).is_none()
+    {
+        crate::jobs::start(state, Inspect, move |s| {
+            if let Err(e) = analyze::run::inspect(s, y, x) {
+                s.notices.analysis(Inspect, e);
+            } else {
+                s.notices.info("Pixel ready".into());
+            }
+        });
+    }
     if state.results_tab == 1 {
         let report = state
             .pixel_fit_result
@@ -120,10 +143,27 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 analyze::map_pixel(state, y, x)
             });
         if let Some(report) = report {
-            let residuals = report
+            let raw = report
                 .counts
                 .as_ref()
                 .map_or(&report.residuals, |c| &c.sample_residuals);
+            let mut show_raw = ui.data(|d| {
+                d.get_temp::<bool>(egui::Id::new("raw residuals"))
+                    .unwrap_or_default()
+            });
+            if state.expert && ui.checkbox(&mut show_raw, "Raw residuals").changed() {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("raw residuals"), show_raw));
+            }
+            let standardized = !(state.expert && show_raw);
+            let residuals = if standardized {
+                let Some(r) = &report.standardized_residuals else {
+                    ui.label("Residual uncertainty is unavailable. Fit again or view raw residuals in Expert.");
+                    return;
+                };
+                r
+            } else {
+                raw
+            };
             if let Some(rms) = residuals.rms {
                 ui.label(format!("Root mean square residual   {rms:.4e}"));
             }
@@ -135,7 +175,6 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 ui.label("Energy axis unavailable.");
                 return;
             };
-            debug_assert_eq!(energies.len(), residuals.values.len());
             if energies.len() != residuals.values.len() {
                 ui.label("Residuals and energy bins have different lengths.");
                 return;
@@ -157,8 +196,24 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
             design::plot(ui, "residuals")
                 .height(height)
                 .x_axis_label("Energy (eV)")
-                .y_axis_label("Residual")
+                .y_axis_label(if standardized {
+                    "Standardized residual"
+                } else {
+                    "Residual"
+                })
                 .show(ui, |plot| {
+                    if standardized && !points.is_empty() {
+                        let a = points[0][0];
+                        let b = points[points.len() - 1][0];
+                        plot.polygon(
+                            egui_plot::Polygon::new(
+                                "Within two standard deviations",
+                                vec![[a, -2.], [b, -2.], [b, 2.], [a, 2.]],
+                            )
+                            .fill_color(zero.gamma_multiply(0.14))
+                            .stroke(egui::Stroke::NONE),
+                        );
+                    }
                     plot.hline(egui_plot::HLine::new("Zero", 0.).color(zero));
                     plot.line(Line::new("Residual", points));
                 });
@@ -314,6 +369,9 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
                         ui, data, label, cmap, map, selected, &map.rois,
                     );
                     if let Some(pixel) = pixel {
+                        if state.paused == Some(nereids_analysis::Operation::Inspect) {
+                            state.paused = None;
+                        }
                         if state.pixel_fit_result.is_some() {
                             state.map_cursor = Some(pixel);
                         } else {
@@ -359,6 +417,11 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn export(ui: &mut egui::Ui, state: &mut AppState) {
+    if let Some(reason) = crate::edits::stale(state) {
+        ui.strong(format!(
+            "{reason} changed. Export uses the settings saved with this fit."
+        ));
+    }
     if !state.inspecting_map() {
         ui.label("Export the fit report, including uncertainties and settings, as fit.json.");
     } else {
@@ -382,8 +445,5 @@ fn export(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if let Some(dir) = &state.export_directory {
         ui.label(dir.display().to_string());
-    }
-    if let Some(status) = &state.export_status {
-        ui.label(status);
     }
 }

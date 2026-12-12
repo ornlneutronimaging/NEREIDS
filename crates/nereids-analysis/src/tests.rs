@@ -486,6 +486,18 @@ fn embedded_project_matches_library_calls() {
     }
     assert!(matches!(direct.parameters[0].role, Role::Density(0)));
     assert_eq!(tf.predicted, direct.predicted);
+    let points = &tf.standardized_residuals.as_ref().unwrap().values;
+    for (i, v) in points.iter().enumerate() {
+        assert_eq!(*v, tf.residuals.values[i].map(|r| r / sigma[i]));
+    }
+    let spectra = cf.counts.as_ref().unwrap();
+    let points = &cf.standardized_residuals.as_ref().unwrap().values;
+    for (i, v) in points.iter().enumerate() {
+        assert_eq!(
+            *v,
+            spectra.sample_residuals.values[i].map(|r| r / spectra.expected_sample[i].sqrt())
+        );
+    }
     assert!(
         matches!(tf.statistic,Statistic::ChiSquare(v) if v.to_bits()==direct.chi_square.to_bits())
     );
@@ -510,6 +522,13 @@ fn embedded_project_matches_library_calls() {
         .statistic
         .reduced(weighted.degrees_of_freedom)
         .unwrap();
+    let points = &unweighted.standardized_residuals.as_ref().unwrap().values;
+    for (i, v) in points.iter().enumerate() {
+        assert_eq!(
+            *v,
+            weighted.residuals.values[i].map(|r| r / variance.sqrt())
+        );
+    }
     for (a, b) in weighted.estimates.iter().zip(&unweighted.estimates) {
         assert_eq!(a.value, b.value);
         assert_eq!(
@@ -676,6 +695,7 @@ fn embedded_project_matches_library_calls() {
     )
     .unwrap();
     assert_eq!(partial.status_counts["fitted"], 8);
+    assert!(map_failure(&partial).unwrap().contains("total 1,"));
     assert!(partial.pixel(0, 4).unwrap().is_err());
     for settings in [t, c] {
         let stopped = map(

@@ -241,6 +241,17 @@ fn observations<'a>(input: &'a Inputs<'_>, data: &'a SpectrumData) -> Transmissi
     }
 }
 
+fn standardized(raw: &Residuals, sigma: &[f64], variance: Option<f64>) -> Option<Residuals> {
+    let scale = variance.filter(|v| v.is_finite() && *v > 0.)?.sqrt();
+    Some(crate::report::residuals(raw.values.iter().zip(sigma).map(
+        |(r, s)| {
+            (s.is_finite() && *s > 0.)
+                .then(|| r.map(|v| v / (s * scale)))
+                .flatten()
+        },
+    )))
+}
+
 fn report(
     input: &Inputs<'_>,
     selection: Selection,
@@ -318,6 +329,7 @@ fn report(
         undetermined: f.undetermined.into_iter().map(name).collect(),
         dropped_bins: f.dropped_infinite_sigma,
         predicted: f.predicted,
+        standardized_residuals: standardized(&residuals, sigma, variance),
         residuals,
         covariance,
         reference_energy_ev: f.reference_energy_ev,
@@ -416,6 +428,12 @@ pub(super) fn replay(
             .enumerate()
             .map(|(i, (v, p))| (!input.excluded[i] && !data.missing[i]).then_some(v - p)),
     );
+    let variance = if map.unweighted {
+        report.statistic.reduced(report.degrees_of_freedom)
+    } else {
+        Some(1.)
+    };
+    report.standardized_residuals = standardized(&report.residuals, &data.uncertainty, variance);
     Ok(())
 }
 

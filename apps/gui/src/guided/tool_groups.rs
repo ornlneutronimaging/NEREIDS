@@ -52,6 +52,7 @@ pub(super) fn pending(groups: &[IsotopeGroupEntry]) -> bool {
 }
 
 pub(super) fn enqueue(
+    notices: &mut crate::notice::Notices,
     groups: &mut [IsotopeGroupEntry],
     library: EndfLibrary,
     target: FetchTarget,
@@ -65,13 +66,21 @@ pub(super) fn enqueue(
     {
         let Ok(isotope) = Isotope::new(member.z, member.a) else {
             member.endf_status = EndfStatus::Failed;
+            notices.fail(
+                nereids_analysis::Operation::Fetch,
+                format!("Data unavailable for {}", member.symbol),
+            );
             continue;
         };
         if endf::mat_number(&isotope, library).is_none() {
             member.endf_status = EndfStatus::Failed;
+            notices.fail(
+                nereids_analysis::Operation::Fetch,
+                format!("Data unavailable for {}", member.symbol),
+            );
             continue;
         }
-        member.endf_status = EndfStatus::Fetching;
+
         if !work
             .iter()
             .any(|e| (e.target, e.z, e.a) == (target, member.z, member.a))
@@ -127,7 +136,7 @@ pub(crate) fn copy_config_to_detect_matrix(state: &mut AppState) {
         .map(|e| e.clone_with_normalized_status())
         .collect();
     state.detect_groups = copy(&state.isotope_groups);
-    state.detect_results.clear();
+    state.detect_stale = true;
 }
 
 pub(super) fn detect_ready(state: &AppState) -> bool {

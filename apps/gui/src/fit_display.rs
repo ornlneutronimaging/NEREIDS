@@ -98,7 +98,7 @@ impl SpectrumDisplay {
             termination: match f.termination.as_str() {
                 "Statistical convergence" => Some("Statistical convergence"),
                 "Step-size convergence" => Some("Step-size convergence"),
-                "Stationary Poisson score" => Some("Stationary Poisson score"),
+                "Stationary Poisson score" => Some("Counts fit converged"),
                 _ => None,
             },
             grid: Some(GridDiagnostics {

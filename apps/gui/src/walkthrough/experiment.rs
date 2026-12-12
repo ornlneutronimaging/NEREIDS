@@ -14,11 +14,14 @@ fn pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     assert!(
         s.sample_data.is_some() && s.open_beam_data.is_some() && !s.load_error,
         "{}",
-        s.status_message
+        s.notices.latest.detail
     );
     step(gui, GuidedStep::Normalize);
     press(gui, "Normalize");
-    assert_eq!(gui.state().state.status_message, "Normalization complete");
+    assert_eq!(
+        gui.state().state.notices.latest.detail,
+        "Normalization complete"
+    );
     step(gui, GuidedStep::Analyze);
     for panel in ["Normalized transmission", "Raw counts"] {
         choose_panel(gui, panel);
@@ -26,7 +29,7 @@ fn pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     }
 }
 
-fn ready() -> (Gui, tempfile::TempDir) {
+pub(super) fn ready() -> (Gui, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     fixture::generate(dir.path());
     let mut gui = start();
@@ -40,21 +43,22 @@ fn fit(gui: &mut Gui, button: &str, truth: [f64; 2], limit: Duration) {
     gui.get(By::new().role(Role::Button).label(button))
         .click_accesskit();
     gui.run_steps(2);
+    super::feedback::settle(gui);
     assert!(start.elapsed() < limit, "fit {button} exceeded {limit:?}");
     let state = &gui.state().state;
     let fit = state
         .pixel_fit_result
         .as_ref()
-        .unwrap_or_else(|| panic!("{}", state.status_message));
+        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     assert!(
         state.last_fit_feedback.as_ref().unwrap().success,
         "{}",
-        state.status_message
+        state.notices.latest.detail
     );
     assert_eq!(fit.densities.len(), 2);
     eprintln!(
         "densities {:?}, uncertainties {:?}, {}",
-        fit.densities, fit.uncertainties, state.status_message
+        fit.densities, fit.uncertainties, state.notices.latest.detail
     );
     let reason = fit.termination.unwrap();
     let grid = fit.grid.unwrap();
@@ -156,7 +160,7 @@ fn advanced(gui: &mut Gui) {
 
 fn launch_map(gui: &mut Gui) {
     let start = Instant::now();
-    while gui.state().state.pending_spatial.is_some() {
+    while gui.state().state.job.is_some() {
         assert!(start.elapsed() < Duration::from_secs(20));
         gui.step();
     }
@@ -184,41 +188,27 @@ fn map(gui: &mut Gui, cancel: bool) {
     if cancel {
         assert!(gui.state().state.is_fitting);
         let started = Instant::now();
-        while gui.state().state.fitting_progress.as_ref().unwrap().done() == 0 {
+        while gui.state().state.progress.done() == 0 {
             assert!(started.elapsed() < Duration::from_secs(20));
             std::thread::sleep(Duration::from_millis(1));
         }
-        press(gui, "Cancel map");
+        press(gui, "Cancel");
         assert!(!gui.state().state.is_fitting);
         assert_eq!(
-            gui.state().state.status_message,
+            gui.state().state.notices.latest.detail,
             "Spatial mapping cancelled."
         );
-        while gui.state().state.pending_spatial.is_some() {
+        while gui.state().state.job.is_some() {
             assert!(started.elapsed() < Duration::from_secs(20));
             gui.step();
         }
         let state = &gui.state().state;
-        let partial = state.spatial_result.as_ref().unwrap();
-        assert!(partial.partial());
-        assert!((1..partial.n_total).contains(&partial.n_converged));
-        assert!(
-            partial
-                .report
-                .as_ref()
-                .unwrap()
-                .pixel(0, 0)
-                .unwrap()
-                .is_ok()
-        );
-        assert_eq!(state.status_message, "Spatial mapping cancelled.");
-        for _ in 0..2 {
-            launch_map(gui);
-            press(gui, "Cancel map");
-            assert!(!gui.state().state.is_fitting);
-        }
+        assert!(state.spatial_result.is_none());
+        assert_eq!(state.notices.latest.detail, "Spatial mapping cancelled.");
         launch_map(gui);
-        assert!(gui.state().state.is_fitting);
+        press(gui, "Cancel");
+        assert!(!gui.state().state.is_fitting);
+        launch_map(gui);
     }
     let since = Instant::now();
     while gui.state().state.is_fitting {
@@ -233,7 +223,7 @@ fn map(gui: &mut Gui, cancel: bool) {
     let results = state
         .spatial_result
         .as_ref()
-        .unwrap_or_else(|| panic!("{}", state.status_message));
+        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     assert_eq!(state.guided_step, GuidedStep::Results);
     assert_eq!(results.n_total, fixture::SIDE * fixture::SIDE);
     assert_eq!(results.n_converged, results.n_total);
@@ -549,7 +539,9 @@ fn check_calibration_status(gui: &mut Gui, label: &str) {
     let message = gui
         .state()
         .state
-        .status_message
+        .notices
+        .latest
+        .detail
         .strip_prefix("Reference calibration applied with ")
         .unwrap();
     assert_eq!(
@@ -601,28 +593,25 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     empty.status_counts = [("unvisited".into(), 2)].into();
     let empty = crate::fit_display::MapDisplay::from_report(empty.into());
     step(gui, GuidedStep::Analyze);
-    for (escape, reply) in [
-        (true, Err(nereids_analysis::AnalysisError::Cancelled)),
-        (false, Ok(empty.clone())),
-    ] {
-        let (tx, rx) = std::sync::mpsc::channel();
+    for escape in [true, false] {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
         let state = &mut gui.state_mut().state;
-        state.pending_spatial = Some(rx);
-        state.is_fitting = true;
-        state.fitting_progress = Some(crate::state::FittingProgress::new(2).0);
+        crate::jobs::start(state, nereids_analysis::Operation::Map, move |_| {
+            let _ = rx.recv_timeout(Duration::from_secs(1));
+        });
         gui.step();
         if escape {
             shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);
         } else {
-            press(gui, "Cancel map");
+            press(gui, "Cancel");
         }
         assert!(!gui.state().state.is_fitting);
-        tx.send(reply).unwrap();
+        drop(tx);
         gui.step();
         let state = &gui.state().state;
-        assert_eq!(state.status_message, "Spatial mapping cancelled.");
-        assert!(state.pending_spatial.is_none());
-        assert!(state.fitting_progress.is_none());
+        assert_eq!(state.notices.latest.detail, "Spatial mapping cancelled.");
+        assert!(state.job.is_none());
+        assert!(state.progress.stopped());
         assert!(
             !gui.get(By::new().role(Role::Button).label("Fit map"))
                 .accesskit_node()
@@ -635,7 +624,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
             kept.report.as_ref().unwrap()
         ));
     }
-    gui.state_mut().state.spatial_result = Some(empty.0);
+    gui.state_mut().state.spatial_result = Some(empty.0.into());
     step(gui, GuidedStep::Results);
     gui.get_by_label("Unfitted");
     press(gui, "Previous step");
@@ -646,7 +635,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     );
     press(gui, "Fit map");
     let start = Instant::now();
-    while gui.state().state.pending_spatial.is_some() {
+    while gui.state().state.job.is_some() {
         assert!(start.elapsed() < Duration::from_secs(2));
         gui.step();
     }

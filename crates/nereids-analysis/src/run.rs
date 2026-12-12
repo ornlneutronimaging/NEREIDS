@@ -625,6 +625,7 @@ pub fn predict_pixel_with_exclusions(
         dropped_bins: map.dropped_bins[p],
         predicted: vec![],
         residuals: crate::report::residuals(std::iter::empty()),
+        standardized_residuals: None,
         reference_energy_ev: map.reference_ev[p],
         errors_scaled_by_residual_variance: map.unweighted,
         counts: None,

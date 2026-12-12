@@ -20,10 +20,7 @@ pub(super) fn state_from_snapshot(
     state.calibration_report = snap.reports.calibration;
     state.unweighted = snap.unweighted;
 
-    state.cancel_pending_tasks();
-
     state.is_saving = false;
-    state.pending_save = None;
 
     state.counts_spatial = None;
     state.counts_pixel = None;
@@ -529,7 +526,7 @@ pub(super) fn state_from_snapshot(
             n_failed: snap.n_failed.unwrap_or(0),
         };
         state.init_tile_display(n_maps);
-        state.spatial_result = Some(result);
+        state.spatial_result = Some(Arc::new(result));
     }
 
     if let Some(densities) = snap.single_fit_densities {
@@ -606,7 +603,7 @@ pub(super) fn state_from_snapshot(
         let (mut view, counts) = MapDisplay::from_report(map);
         view.rois = state.rois.clone();
         state.init_tile_display(view.density_count());
-        state.spatial_result = Some(view);
+        state.spatial_result = Some(Arc::new(view));
         state.counts_spatial = counts;
     }
     if let Some(fit) = snap.reports.fit {
@@ -712,7 +709,16 @@ pub(super) fn state_from_snapshot(
     if let Some(ref msg) = detected_drift {
         status.push_str(&format!(" — WARNING: {msg}"));
     }
-    state.status_message = status;
+    if status.contains("WARNING") || status.contains("missing files") || status.contains("required")
+    {
+        state.notices.warn(
+            "The project needs attention. Review its inputs.",
+            status,
+            crate::notice::Action::Review,
+        );
+    } else {
+        state.notices.info(status);
+    }
 
     state.cached_session = None;
     state.clear_dirty();

@@ -26,9 +26,9 @@ fn raw_counts_and_bin_edges() {
             .unwrap()
             .contains("flight path is required")
     );
-    state.status_message = "Unchanged inputs".into();
+    state.notices.info("Unchanged inputs".into());
     super::super::normalize::prepare_transmission(&mut state);
-    assert_eq!(state.status_message, "Unchanged inputs");
+    assert_eq!(state.notices.latest.detail, "Unchanged inputs");
     state.geometry.flight_path_m = Some(12.);
     state.geometry.time_zero_us = Some(0.);
     super::super::normalize::beamline_changed(&mut state);

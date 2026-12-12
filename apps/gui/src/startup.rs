@@ -9,13 +9,15 @@ fn fits_embedded_project_in_both_panels() {
     let temp = tempfile::tempdir().unwrap();
     let fixture = crate::walkthrough::copy_fixture(temp.path(), "single-pixel.h5");
     crate::project::load_project_from_path(state, &fixture);
+    crate::jobs::wait(state);
     assert_eq!(state.fit_input, FitInput::NormalizedTransmission);
     state.selected_pixel = Some((0, 0));
     run(state, Selection::Pixel);
+    crate::jobs::wait(state);
     let result = state
         .pixel_fit_result
         .as_ref()
-        .unwrap_or_else(|| panic!("{}", state.status_message));
+        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     let transmission = result.report.clone().unwrap();
     assert!(result.converged, "{result:?}");
     assert!(
@@ -31,17 +33,19 @@ fn fits_embedded_project_in_both_panels() {
     );
     state.normalization_reference_ev = Some(-1.);
     run(state, Selection::Pixel);
+    crate::jobs::wait(state);
     assert_eq!(
-        state.status_message,
+        state.notices.latest.detail,
         "Supply a positive normalization reference energy or include an energy bin."
     );
     state.normalization_reference_ev = None;
     state.set_fit_input(FitInput::RawCounts);
     run(state, Selection::Pixel);
+    crate::jobs::wait(state);
     let result = state
         .counts_pixel
         .as_ref()
-        .unwrap_or_else(|| panic!("{}", state.status_message));
+        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     assert!(
         (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
         "{result:?}"

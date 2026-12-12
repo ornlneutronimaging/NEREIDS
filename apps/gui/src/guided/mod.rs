@@ -131,7 +131,7 @@ pub(crate) fn step_bar(ui: &mut egui::Ui, state: &mut AppState) {
 fn advance(state: &mut AppState) {
     if let Some(&step) = GuidedStep::STEPS.get(state.guided_step as usize + 1) {
         if let Some(reason) = blocked(state, step) {
-            state.status_message = reason.into();
+            state.notices.info(reason.into());
         } else {
             state.guided_step = step;
         }
@@ -139,37 +139,72 @@ fn advance(state: &mut AppState) {
 }
 
 fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&str>) -> bool {
-    ui.horizontal(|ui| {
-        let title = if state.guided_step == GuidedStep::Landing {
-            "Neutron resonance imaging"
-        } else {
-            state.guided_step.label()
-        };
-        let heading = ui.label(RichText::new(title).size(23.).strong());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let response = ui
-                .add_enabled_ui(reason.is_none(), |ui| {
-                    crate::widgets::design::btn_primary(ui, action)
-                })
-                .inner;
-            if state.guided_step != GuidedStep::Landing
-                && ui
-                    .add(egui::Button::new("Previous step").frame(false))
-                    .clicked()
-            {
-                state.nav_prev();
-            }
-            if let Some(r) = reason {
-                ui.add(egui::Label::new(r).wrap());
-            }
-            #[cfg(test)]
-            crate::walkthrough::surface::record_title(ui.ctx(), heading.rect, response.rect);
-            let _ = heading;
-            response.clicked()
+    let busy = state.job.is_some();
+    let action = if busy { "Cancel" } else { action };
+    let reason = if busy {
+        state
+            .job
+            .as_ref()
+            .filter(|j| !j.can_cancel())
+            .map(|_| "Finishing the write.")
+    } else {
+        reason
+    };
+    let clicked = ui
+        .horizontal(|ui| {
+            let title = if state.guided_step == GuidedStep::Landing {
+                "Neutron resonance imaging"
+            } else {
+                state.guided_step.label()
+            };
+            let heading = ui.label(RichText::new(title).size(23.).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let response = ui
+                    .add_enabled_ui(reason.is_none(), |ui| {
+                        crate::widgets::design::btn_primary(ui, action)
+                    })
+                    .inner;
+                if state.guided_step != GuidedStep::Landing
+                    && ui
+                        .add(egui::Button::new("Previous step").frame(false))
+                        .clicked()
+                {
+                    state.nav_prev();
+                }
+                if let Some(job) = &state.job {
+                    ui.label(job.text());
+                }
+                if let Some(r) = reason {
+                    ui.add(egui::Label::new(r).wrap());
+                }
+                #[cfg(test)]
+                crate::walkthrough::surface::record_title(ui.ctx(), heading.rect, response.rect);
+                let _ = heading;
+                response.clicked()
+            })
+            .inner
         })
-        .inner
-    })
-    .inner
+        .inner;
+    if busy && clicked {
+        crate::jobs::cancel(state);
+    }
+    crate::edits::banner(state);
+    crate::notice::present(ui, state);
+    if state.job.as_ref().is_some_and(|j| {
+        !matches!(
+            j.op,
+            nereids_analysis::Operation::Map
+                | nereids_analysis::Operation::Pixel
+                | nereids_analysis::Operation::Region
+        ) || matches!(
+            state.guided_step,
+            GuidedStep::Load | GuidedStep::Landing | GuidedStep::Normalize
+        )
+    }) {
+        ui.label("Wait for the job or cancel it to change these settings.");
+        ui.disable();
+    }
+    clicked && !busy
 }
 
 fn continue_to(ui: &mut egui::Ui, state: &mut AppState, next: GuidedStep) {
@@ -186,7 +221,9 @@ fn continue_to(ui: &mut egui::Ui, state: &mut AppState, next: GuidedStep) {
 
 pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
     use egui::{Key, Modifiers};
-    if state.file_dialogs.dialog_in_flight()
+    if state.confirm.is_some()
+        || state.notices.log.is_some()
+        || state.file_dialogs.dialog_in_flight()
         || state.periodic_table_open
         || state.show_save_modal
         || egui::Popup::is_any_open(ctx)
@@ -194,42 +231,32 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
         return;
     }
     let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
-    if key(Modifiers::COMMAND, Key::S) {
+    if state.job.is_some() && key(Modifiers::NONE, Key::Escape) {
+        crate::jobs::cancel(state);
+    } else if state.job.is_none() && key(Modifiers::COMMAND, Key::S) {
         if !can_save(state) {
-            state.status_message = "Finish Load before saving a project.".into();
+            state
+                .notices
+                .info("Finish Load before saving a project.".into());
         } else if state.is_saving {
-            state.status_message = "Save already in progress.".into();
+            state.notices.info("Save already in progress.".into());
         } else {
             crate::project::save_project_quick(state);
         }
-    } else if key(Modifiers::COMMAND, Key::O) {
+    } else if state.job.is_none() && key(Modifiers::COMMAND, Key::O) {
         crate::project::load_project_dialog(state);
     } else if ctx.text_edit_focused() {
         return;
+    } else if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::CTRL, Key::Y) {
+        crate::edits::undo(state, true);
+    } else if key(Modifiers::COMMAND, Key::Z) {
+        crate::edits::undo(state, false);
     } else if key(Modifiers::ALT, Key::ArrowLeft) {
         state.nav_prev();
     } else if key(Modifiers::ALT, Key::ArrowRight) {
         advance(state);
-    } else if state.is_fitting && key(Modifiers::NONE, Key::Escape) {
-        state.cancel_spatial_map();
-        state.status_message = crate::state::MAP_CANCELLED.into();
     } else if state.guided_step == GuidedStep::Analyze && key(Modifiers::COMMAND, Key::Enter) {
         analyze::run_selected(state);
-    }
-}
-
-fn changed_notice(ui: &mut egui::Ui, state: &AppState) {
-    let pixel = state.pixel_changed && state.pixel_fit_result.is_some();
-    let map = state.map_changed && state.spatial_result.is_some();
-    let changed = if state.guided_step == GuidedStep::Analyze {
-        pixel || map
-    } else if state.inspecting_map() {
-        map
-    } else {
-        pixel
-    };
-    if changed {
-        ui.strong("Settings changed since this result was computed");
     }
 }
 
@@ -266,6 +293,20 @@ pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
             {
                 state.nav_prev();
                 return;
+            }
+            crate::edits::banner(state);
+            if state.job.is_some() {
+                title(ui, state, "Cancel", None);
+            } else {
+                crate::notice::present(ui, state);
+            }
+            if state.paused == Some(nereids_analysis::Operation::Fetch)
+                && ui.button("Retry nuclear data").clicked()
+            {
+                state.paused = None;
+            }
+            if state.job.is_some() {
+                ui.disable();
             }
             if tool == ForwardModel {
                 forward_model::forward_model_step(ui, state);

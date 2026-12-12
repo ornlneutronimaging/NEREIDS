@@ -6,9 +6,6 @@ use crate::state::{AppState, EndfStatus, FetchTarget, PeriodicTableTarget};
 use crate::widgets::design;
 use egui_plot::{HLine, Line, PlotPoints};
 
-use std::sync::Arc;
-use std::sync::mpsc;
-
 /// Draw the Detectability tool content.
 pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
@@ -88,7 +85,7 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                         );
                         matrix.resonance_data = None;
                         matrix.endf_status = EndfStatus::Pending;
-                        state.detect_results.clear();
+                        state.detect_stale = true;
                     }
                 });
                 ui.label(&matrix.symbol);
@@ -98,14 +95,14 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                     })
                     .changed()
                     {
-                        state.detect_results.clear();
+                        state.detect_stale = true;
                     }
                 });
 
                 match matrix.endf_status {
                     EndfStatus::Loaded => design::badge(ui, "OK", design::BadgeVariant::Green),
                     EndfStatus::Fetching => {
-                        ui.spinner();
+                        ui.label("Loading");
                     }
                     EndfStatus::Failed => design::badge(ui, "ERR", design::BadgeVariant::Red),
                     EndfStatus::Pending => design::badge(ui, "...", design::BadgeVariant::Orange),
@@ -124,11 +121,11 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
             })
             .inner
         {
-            state.detect_results.clear();
+            state.detect_stale = true;
         }
         if let Some(idx) = matrix_remove {
             state.detect_matrix_entries.remove(idx);
-            state.detect_results.clear();
+            state.detect_stale = true;
         }
 
         ui.add_space(4.0);
@@ -178,7 +175,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                         );
                         entry.resonance_data = None;
                         entry.endf_status = EndfStatus::Pending;
-                        state.detect_results.clear();
+                        state.detect_stale = true;
                     }
                 });
                 ui.label(&entry.symbol);
@@ -192,7 +189,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                     })
                     .changed()
                     {
-                        state.detect_results.clear();
+                        state.detect_stale = true;
                     }
                 });
 
@@ -212,7 +209,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
         }
         if let Some(idx) = to_remove {
             state.detect_trace_entries.remove(idx);
-            state.detect_results.clear();
+            state.detect_stale = true;
         }
 
         ui.add_space(4.0);
@@ -238,7 +235,7 @@ pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         crate::file_dialog::ResolutionTarget::Detectability,
     );
     if res.changed {
-        state.detect_results.clear();
+        state.detect_stale = true;
     }
 }
 
@@ -306,7 +303,7 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
         || state.detect_n_energy_points != prev_npts
         || state.detect_temperature_k != prev_temp
     {
-        state.detect_results.clear();
+        state.detect_stale = true;
     }
 }
 
@@ -329,15 +326,14 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
         let can_run = tool_groups::detect_ready(state);
 
         ui.add_enabled_ui(can_run, |ui| {
-            if design::btn_primary(ui, "Run Analysis").clicked() {
-                run_detectability(state);
+            if state.job.is_none() && design::btn_primary(ui, "Run Analysis").clicked() {
+                crate::jobs::start(
+                    state,
+                    nereids_analysis::Operation::Detect,
+                    run_detectability,
+                );
             }
         });
-
-        if state.is_fetching_detect_endf {
-            ui.spinner();
-            ui.label("Fetching ENDF data…");
-        }
     });
 
     let has_failed = state
@@ -349,6 +345,7 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             .iter()
             .any(|t| t.endf_status == EndfStatus::Failed);
     if has_failed && !state.is_fetching_detect_endf && ui.button("Retry failed").clicked() {
+        state.paused = None;
         for e in &mut state.detect_matrix_entries {
             if e.endf_status == EndfStatus::Failed {
                 e.endf_status = EndfStatus::Pending;
@@ -383,7 +380,7 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         .iter()
         .filter(|(_, r)| r.detectable)
         .count();
-    let summary = if n_detect == n_total {
+    let summary = if n_detect == n_total && !state.detect_stale {
         format!(
             "ALL DETECTABLE (>{:.0}\u{03c3})",
             state.detect_snr_threshold
@@ -520,7 +517,7 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
 }
 
 /// Run detectability analysis for all trace candidates against the matrix.
-fn run_detectability(state: &mut AppState) {
+pub(crate) fn run_detectability(state: &mut AppState) {
     let matrix_isotopes: Vec<_> = state
         .detect_matrix_entries
         .iter()
@@ -530,7 +527,10 @@ fn run_detectability(state: &mut AppState) {
         .collect();
 
     if matrix_isotopes.is_empty() {
-        state.status_message = "Matrix isotope(s) need ENDF data".into();
+        state.notices.fail(
+            nereids_analysis::Operation::Detect,
+            "Matrix isotope(s) need ENDF data",
+        );
         return;
     }
 
@@ -541,7 +541,9 @@ fn run_detectability(state: &mut AppState) {
         match nereids_analysis::energy_grid(e_min, e_max, n, nereids_analysis::Spacing::Log) {
             Ok(grid) => grid,
             Err(e) => {
-                state.status_message = e.to_string();
+                state
+                    .notices
+                    .fail(nereids_analysis::Operation::Detect, e.to_string());
                 return;
             }
         };
@@ -553,8 +555,8 @@ fn run_detectability(state: &mut AppState) {
     ) {
         Ok(rf) => rf,
         Err(msg) => {
-            state.status_message = msg;
-            state.detect_results.clear();
+            state.notices.fail(nereids_analysis::Operation::Detect, msg);
+            state.detect_stale = true;
             return;
         }
     };
@@ -566,6 +568,12 @@ fn run_detectability(state: &mut AppState) {
             e.concentration_ppm,
         ))
     });
+    let traces = traces.collect::<Vec<_>>();
+    let total = traces.len();
+    let traces = traces
+        .into_iter()
+        .enumerate()
+        .map_while(|(i, t)| (!state.progress.update(i, total)).then_some(t));
     let (results, errors) = nereids_analysis::detectability(
         &matrix_isotopes,
         traces,
@@ -577,21 +585,27 @@ fn run_detectability(state: &mut AppState) {
     );
 
     if results.is_empty() && errors.is_empty() {
-        state.status_message = "No trace isotopes had data to analyze".into();
+        state.notices.fail(
+            nereids_analysis::Operation::Detect,
+            "No trace isotopes had data to analyze",
+        );
         return;
     }
 
     state.detect_results = results;
     if errors.is_empty() {
-        state.status_message = "Detectability analysis complete".into();
+        state.notices.info("Detectability analysis complete".into());
     } else {
-        state.status_message = format!(
-            "Detectability analysis failed for {}",
-            errors
-                .iter()
-                .map(|(name, e)| format!("{name}: {e}"))
-                .collect::<Vec<_>>()
-                .join("; ")
+        state.notices.fail(
+            nereids_analysis::Operation::Detect,
+            format!(
+                "Detectability analysis failed for {}",
+                errors
+                    .iter()
+                    .map(|(name, e)| format!("{name}: {e}"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
         );
     }
 }
@@ -604,6 +618,12 @@ pub(crate) use tool_groups::copy_config_to_detect_matrix;
 /// so the receiver routes each result to the correct list regardless of
 /// list mutations during the background fetch.
 pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
+    if state.job.is_some() {
+        return;
+    }
+    if state.paused == Some(nereids_analysis::Operation::Fetch) {
+        return;
+    }
     use nereids_core::types::Isotope;
     use nereids_io::endf as retrieval;
 
@@ -625,17 +645,23 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
                             library: state.endf_library,
                         });
                     } else {
-                        state.status_message = format!(
-                            "No MAT number for matrix {} \u{2014} isotope not in database",
-                            entry.symbol
+                        state.notices.fail(
+                            nereids_analysis::Operation::Fetch,
+                            format!(
+                                "Unavailable isotope matrix {} \u{2014} isotope not in database",
+                                entry.symbol
+                            ),
                         );
                         failed_matrix.push(i);
                     }
                 }
                 Err(e) => {
-                    state.status_message = format!(
-                        "Matrix isotope Z={} A={} is not supported: {}",
-                        entry.z, entry.a, e
+                    state.notices.fail(
+                        nereids_analysis::Operation::Fetch,
+                        format!(
+                            "Matrix isotope Z={} A={} is not supported: {}",
+                            entry.z, entry.a, e
+                        ),
                     );
                     failed_matrix.push(i);
                 }
@@ -657,15 +683,21 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
                             library: state.endf_library,
                         });
                     } else {
-                        state.status_message = format!(
-                            "No MAT number for {} \u{2014} isotope not in database",
-                            entry.symbol
+                        state.notices.fail(
+                            nereids_analysis::Operation::Fetch,
+                            format!(
+                                "Unavailable isotope {} \u{2014} isotope not in database",
+                                entry.symbol
+                            ),
                         );
                         failed_trace.push(i);
                     }
                 }
                 Err(e) => {
-                    state.status_message = format!("Invalid isotope {}: {}", entry.symbol, e);
+                    state.notices.fail(
+                        nereids_analysis::Operation::Fetch,
+                        format!("Invalid isotope {}: {}", entry.symbol, e),
+                    );
                     failed_trace.push(i);
                 }
             }
@@ -679,44 +711,13 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
     }
 
     tool_groups::enqueue(
+        &mut state.notices,
         &mut state.detect_groups,
         state.endf_library,
         FetchTarget::DetectMatrix,
         &mut work,
     );
-    if work.is_empty() {
-        state.status_message =
-            "No supported isotopes found \u{2014} none have MAT numbers in the ENDF database"
-                .into();
-        return;
+    if !work.is_empty() {
+        crate::jobs::fetch(state, work);
     }
-
-    for item in &work {
-        match item.target {
-            FetchTarget::DetectMatrix => {
-                for entry in state.detect_matrix_entries.iter_mut() {
-                    if entry.z == item.z && entry.a == item.a {
-                        entry.endf_status = EndfStatus::Fetching;
-                    }
-                }
-            }
-            FetchTarget::DetectTrace => {
-                for entry in state.detect_trace_entries.iter_mut() {
-                    if entry.z == item.z && entry.a == item.a {
-                        entry.endf_status = EndfStatus::Fetching;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let (tx, rx) = mpsc::channel();
-    state.pending_detect_endf = Some(rx);
-    state.is_fetching_detect_endf = true;
-    state.status_message = "Fetching ENDF data (Detect)...".into();
-    let cancel = Arc::clone(&state.cancel_token);
-
-    tracing::info!(isotopes = work.len(), "spawning ENDF fetch (detectability)");
-    std::thread::spawn(move || design::endf_fetch_worker(work, cancel, tx));
 }

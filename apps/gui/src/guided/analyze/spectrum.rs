@@ -112,7 +112,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 if y_changed || x_changed {
                     state.selected_pixel = Some((y_val, x_val));
                     state.selected_roi = None;
-                    state.clear_spectrum_fit();
+                    state.settings_changed();
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

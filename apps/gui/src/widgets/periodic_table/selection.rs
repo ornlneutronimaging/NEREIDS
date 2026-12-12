@@ -66,8 +66,7 @@ pub(super) fn add_selected_isotopes(state: &mut AppState) {
                     enabled: true,
                     endf_status: EndfStatus::Pending,
                 });
-                state.fm_spectrum = None;
-                state.fm_per_isotope_spectra.clear();
+                state.fm_stale = true;
             }
             PeriodicTableTarget::DetectMatrix => {
                 if state
@@ -87,7 +86,7 @@ pub(super) fn add_selected_isotopes(state: &mut AppState) {
                     enabled: true,
                     endf_status: EndfStatus::Pending,
                 });
-                state.detect_results.clear();
+                state.detect_stale = true;
             }
             PeriodicTableTarget::DetectTrace => {
                 if state
@@ -106,7 +105,7 @@ pub(super) fn add_selected_isotopes(state: &mut AppState) {
                     resonance_data: None,
                     endf_status: EndfStatus::Pending,
                 });
-                state.detect_results.clear();
+                state.detect_stale = true;
             }
         }
         added += 1;
@@ -149,7 +148,7 @@ pub(super) fn add_selected_isotopes(state: &mut AppState) {
         }
     }
     if !msg.is_empty() {
-        state.status_message = msg;
+        state.notices.info(msg);
     }
 
     close_modal(state);
@@ -166,13 +165,16 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
         retrieval::known_isotopes_for(z, lib).into_iter().collect();
     if !natural.iter().all(|(iso, _)| known_a.contains(&iso.a())) {
         let lib_label = design::library_name(lib);
-        state.status_message = format!(
-            "Cannot build natural group — {lib_label} is missing one or more natural isotopes"
+        state.notices.fail(
+            nereids_analysis::Operation::Fetch,
+            format!(
+                "Cannot build natural group — {lib_label} is missing one or more natural isotopes"
+            ),
         );
         return;
     }
     if state.isotope_groups.iter().any(|g| g.z == z) {
-        state.status_message = "Element group already added".into();
+        state.notices.info("Element group already added".into());
         close_modal(state);
         return;
     }
@@ -193,10 +195,10 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
         state
             .isotope_entries
             .retain(|e| !(e.z == z && natural.iter().any(|(iso, _)| iso.a() == e.a)));
-        state.status_message = format!(
+        state.notices.info(format!(
             "Removed individual {} (now in group)",
             overlapping.join(", ")
-        );
+        ));
     }
 
     let sym = endf_mat::element_symbol(z).unwrap_or("??");
@@ -221,6 +223,8 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
         enabled: true,
     });
     state.settings_changed();
-    state.status_message = format!("Added {sym} group ({n} isotopes)");
+    state
+        .notices
+        .info(format!("Added {sym} group ({n} isotopes)"));
     close_modal(state);
 }

@@ -98,6 +98,7 @@ pub(super) fn capture() {
         gui.get(By::new().role(Role::Button).label("Fit pixel"))
             .click_accesskit();
         gui.run_steps(4);
+        feedback::settle(&mut gui);
         check_status(&gui);
         assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
         let values = gui
@@ -160,6 +161,8 @@ pub(super) fn capture() {
             visit(&mut gui, "reference");
             step(&mut gui, GuidedStep::Load);
             visit(&mut gui, "load-expert");
+            activate(&mut gui, Role::CheckBox, "Expert");
+            feedback::failures(&mut gui, root, &mut visit);
         }
     }
 }

@@ -18,7 +18,7 @@ fn forward_and_trace_tools() {
     let state = &gui.state().state;
     assert_eq!(state.fm_isotope_entries[0].initial_density, 0.4);
     let curve = state.fm_spectrum.as_ref().unwrap();
-    assert_eq!(curve.len(), 16, "{}", state.status_message);
+    assert_eq!(curve.len(), 16, "{}", state.notices.latest.detail);
     let sigma = |mass: f64, temperature: f64, energy: f64| {
         1. + 8.617333262e-5 * temperature / (2. * mass * energy)
     };
@@ -86,7 +86,7 @@ fn forward_and_trace_tools() {
     number(&mut gui, "Energy points", 100.);
     press(&mut gui, "Run Analysis");
     let s = &gui.state().state;
-    assert_eq!(s.status_message, "Detectability analysis complete");
+    assert_eq!(s.notices.latest.detail, "Detectability analysis complete");
     let (symbol, report) = &s.detect_results[0];
     assert_eq!(symbol, "F-19");
     assert_eq!(report.energies.len(), 100);
@@ -102,9 +102,9 @@ fn forward_and_trace_tools() {
     step(&mut gui, GuidedStep::Landing);
     activate(&mut gui, Role::Button, "Forward model");
     combo(&mut gui, "Family", "From file");
-    assert!(gui.state().state.fm_spectrum.is_none());
+    assert!(gui.state().state.fm_spectrum.is_some() && gui.state().state.fm_stale);
     assert_eq!(
-        gui.state().state.status_message,
+        gui.state().state.notices.latest.detail,
         "Resolution file not loaded"
     );
     step(&mut gui, GuidedStep::Configure);
@@ -114,15 +114,15 @@ fn forward_and_trace_tools() {
     combo(&mut gui, "Family", "Gaussian");
     press(&mut gui, "Run Analysis");
     assert_eq!(
-        gui.state().state.status_message,
+        gui.state().state.notices.latest.detail,
         crate::state::BROADENING_PATH_REQUIRED
     );
-    assert!(gui.state().state.detect_results.is_empty());
+    assert!(!gui.state().state.detect_results.is_empty() && gui.state().state.detect_stale);
     step(&mut gui, GuidedStep::Landing);
     activate(&mut gui, Role::Button, "Forward model");
-    assert!(gui.state().state.fm_spectrum.is_none());
+    assert!(gui.state().state.fm_spectrum.is_some() && gui.state().state.fm_stale);
     assert_eq!(
-        gui.state().state.status_message,
+        gui.state().state.notices.latest.detail,
         crate::state::BROADENING_PATH_REQUIRED
     );
 }

@@ -20,13 +20,17 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
             statistic: Some(Statistic::Deviance(2. * half_deviance)),
             iterations,
         },
-        CountsError::EdgesRequired | CountsError::NoCounts | CountsError::InvalidInput(_) => {
-            AnalysisError::Input(format!(
-                "Check the counts, measured edges and fit settings. {e}"
-            ))
-        }
+        CountsError::EdgesRequired => AnalysisError::Input("Supply measured time-bin edges in microseconds.".into()),
+        CountsError::NoCounts => AnalysisError::Input("There are no counts in the selected bins. Widen the fit range.".into()),
+        CountsError::InvalidInput(reason) => AnalysisError::Input(format!("Check the counts and fit settings. {reason}")),
         e => AnalysisError::Model {
-            message: format!("Check the counts and fit settings. {e}"),
+            message: match e {
+                CountsError::Unidentifiable(_) | CountsError::UnidentifiableParameters(_) =>
+                    "The data cannot distinguish all free parameters. Fix a parameter or widen the fit range.",
+                CountsError::GridNotConverged { .. } => "The prediction is sensitive to bin spacing. Reduce the energy grid spacing.",
+                CountsError::NoDescent => "The fit stopped improving. Adjust the starting values.",
+                _ => "The count prediction is invalid. Check the fit range and pulse settings.",
+            }.into(),
             bin: None,
             time_us: None,
             energy_ev: None,
@@ -202,6 +206,7 @@ fn report(
         dropped_bins: 0,
         predicted: vec![],
         residuals: crate::report::residuals(std::iter::empty()),
+        standardized_residuals: None,
         covariance: f.covariance,
         reference_energy_ev: f.reference_energy_ev,
         errors_scaled_by_residual_variance: false,
@@ -257,6 +262,13 @@ fn attach_spectra(
     );
     report.predicted = predicted;
     report.residuals = residuals;
+    report.standardized_residuals = Some(crate::report::residuals(
+        data.sample
+            .iter()
+            .zip(&sample)
+            .enumerate()
+            .map(|(i, (&v, &e))| (!input.excluded[i] && e > 0.).then(|| (v as f64 - e) / e.sqrt())),
+    ));
     report.counts = Some(Arc::new(CountSpectra {
         densities: report.estimates[..input.settings.spectrum.groups.len()]
             .iter()
