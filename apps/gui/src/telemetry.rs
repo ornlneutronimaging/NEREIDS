@@ -63,7 +63,7 @@ pub(crate) fn memory_breakdown(state: &AppState) -> Vec<(&'static str, u64)> {
         items.push(("Normalized", (s[0] * s[1] * s[2] * 8 * 2) as u64));
     }
     if let Some(ref result) = state.spatial_result {
-        for map in &result.density_maps {
+        for map in (0..result.density_count()).filter_map(|i| result.density_plane(i, false)) {
             let s = map.shape();
             items.push(("Density map", (s[0] * s[1] * 8) as u64));
         }
@@ -75,7 +75,7 @@ pub(crate) fn memory_breakdown(state: &AppState) -> Vec<(&'static str, u64)> {
     if let Some(ref e) = state.energies {
         items.push(("Energy grid", (e.len() * 8) as u64));
     }
-    if let Some(ref v) = state.spectrum_values {
+    if let Some(v) = state.spectrum_values() {
         items.push(("Spectrum values", (v.len() * 8) as u64));
     }
 

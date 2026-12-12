@@ -8,6 +8,7 @@ members = [
     "crates/nereids-physics",
     "crates/nereids-transmission",
     "crates/nereids-counts",
+    "crates/nereids-analysis",
     "crates/nereids-io",
     "bindings/python",
     "apps/gui",
@@ -29,6 +30,7 @@ nereids-endf = { version = "0.3.0", path = "crates/nereids-endf" }
 nereids-physics = { version = "0.3.0", path = "crates/nereids-physics" }
 nereids-transmission = { version = "0.3.0", path = "crates/nereids-transmission" }
 nereids-counts = { version = "0.3.0", path = "crates/nereids-counts" }
+nereids-analysis = { version = "0.3.0", path = "crates/nereids-analysis" }
 nereids-io = { version = "0.3.0", path = "crates/nereids-io" }
 
 # Common external dependencies

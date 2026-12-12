@@ -60,7 +60,7 @@ times_us = [nereids.energy_to_tof(e, 25.) for e in energies]
 result = nereids.map_transmission(
     times_us, transmission_3d, uncertainty_3d, [(u238, 0.0005)],
     temperature_k=300.0,
-    flight_path_m=25.0,
+    t0_us=0., flight_path_m=25.0,
     delta_t_us=5.0,
     delta_l_m=0.005,
 )
@@ -75,11 +75,13 @@ For raw count data (Poisson-optimal fitting):
 ```python
 result = nereids.map_counts(
     sample_counts_3d, open_beam_counts_3d, bin_edges_us, [(u238, 0.0005)],
-    flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
+    t0_us=0., flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
 )
 ```
 
 ## Single-Spectrum Fitting
+
+The [shared defaults](defaults.md) vary normalization amplitude. Supply a measured time origin and path. These examples assume zero delay.
 
 Use `fit_transmission(...)` for pre-normalized transmission spectra:
 
@@ -88,7 +90,7 @@ uncertainty = np.full_like(transmission, 0.01)
 fit = nereids.fit_transmission(
     times_us, transmission, uncertainty,
     [(u238, 0.0005)],
-    temperature_k=300.0, flight_path_m=25.,
+    temperature_k=300.0, t0_us=0., flight_path_m=25.,
 )
 print(fit.densities, fit.chi_square)
 ```
@@ -101,7 +103,7 @@ fit = nereids.fit_counts(
     open_beam_counts_1d,
     bin_edges_us,
     [(u238, 0.0005)],
-    flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
+    t0_us=0., flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
 )
 print(fit.densities, fit.half_deviance, fit.degrees_of_freedom)
 ```
@@ -120,7 +122,7 @@ sample = nereids.load_nexus_histogram("sample.nxs")
 open_beam = nereids.load_nexus_histogram("open_beam.nxs")
 energies = nereids.tof_to_energy_centers(
     sample.tof_edges_us,
-    sample.flight_path_m or 25.0,
+    sample.flight_path_m, delay_us=0.,
 )
 ```
 

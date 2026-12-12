@@ -137,7 +137,7 @@ width (1.12 µs = 7 × 0.16 µs). Bin *centers* would sit at
 half-multiples, so `shutter_time` is definitively the frame start (left
 bin edge). Note that PLEIADES's sidecar helper uses these values
 directly as frame TOFs, which differs from the true bin centers by half
-a bin width; NEREIDS uses edges plus geometric-mean centers. A constant
+a bin width; NEREIDS uses energies evaluated at time-bin midpoints. A constant
 offset of this kind is absorbed by the fitted t₀ in the energy-scale
 fit.
 
@@ -155,7 +155,7 @@ edges_us = nereids.read_tof_sidecar(
     "scan/scan_Spectra.txt",
     n_frames=counts.shape[0],                               # validated
 )
-energies = nereids.tof_to_energy_centers(edges_us, flight_path_m=25.0)
+energies = nereids.tof_to_energy_centers(edges_us, flight_path_m=25.0, delay_us=0.)
 ```
 
 ## Normalization
@@ -287,7 +287,7 @@ as TOF increases, so direct TOF-bin conversion would be descending in energy.
 NEREIDS fitting:
 
 ```python
-flight_path_m = sample.flight_path_m or 25.0
+flight_path_m = sample.flight_path_m
 energies = nereids.tof_to_energy_centers(
     sample.tof_edges_us,
     flight_path_m,
@@ -300,7 +300,7 @@ Pass raw NeXus counts in increasing time order with their measured edges.
 ```python
 result = nereids.map_counts(
     sample.counts, open_beam.counts, sample.tof_edges_us,
-    [(u238, 0.0005)], flight_path_m=flight_path_m, c=charge_ratio,
+    [(u238, 0.0005)], t0_us=0., flight_path_m=flight_path_m, c=charge_ratio,
 )
 ```
 
@@ -318,7 +318,7 @@ fit = nereids.fit_counts(
     open_beam_counts_1d,
     bin_edges_us,
     [(u238, 0.0005)],
-    flight_path_m=flight_path_m, c=charge_ratio,
+    t0_us=0., flight_path_m=flight_path_m, c=charge_ratio,
 )
 ```
 
@@ -327,12 +327,12 @@ Use transmission APIs when your data is already normalized:
 ```python
 fit = nereids.fit_transmission(
     times_us, transmission_1d, uncertainty_1d,
-    [(u238, 0.0005)], flight_path_m=flight_path_m,
+    [(u238, 0.0005)], t0_us=0., flight_path_m=flight_path_m,
 )
 ```
 
 Fit raw count cubes with `map_counts`. Pass transmission cubes to `map_transmission`.
 
 ```python
-mapped = nereids.map_transmission(times_us, transmission_3d, uncertainty_3d, [(u238, 0.0005)], flight_path_m=flight_path_m)
+mapped = nereids.map_transmission(times_us, transmission_3d, uncertainty_3d, [(u238, 0.0005)], t0_us=0., flight_path_m=flight_path_m)
 ```

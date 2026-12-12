@@ -230,6 +230,11 @@ fn test_roundtrip_baseline_fields() {
     snap.single_fit_baseline_e_ref_ev = Some(3.3166247903554);
 
     snap.baseline_enabled = Some(true);
+    snap.counts.spectrum.normalization[1] = settings::FitParameter::Free {
+        start: 0.,
+        lower: Some(-0.05),
+        upper: Some(0.05),
+    };
     save_project(&path, &snap).unwrap();
 
     let loaded = load_project(&path).unwrap();
@@ -252,10 +257,7 @@ fn test_roundtrip_baseline_fields() {
     assert!(loaded2.baseline_maps.is_none());
     assert!(loaded2.single_fit_baseline.is_none());
     assert!(loaded2.single_fit_baseline_e_ref_ev.is_none());
-    assert!(
-        loaded2.baseline_enabled.is_none(),
-        "pre-#635 files read as None"
-    );
+    assert_eq!(loaded2.baseline_enabled, Some(false));
 }
 
 #[test]
@@ -401,7 +403,12 @@ fn test_roundtrip_workflow_mode_and_event_params() {
         let config = file.group("config").unwrap();
         for name in ["analysis_mode", "spatial_binning_factor"] {
             assert!(!config.attr_names().unwrap().iter().any(|attr| attr == name));
-            config.new_attr::<u32>().create(name).unwrap().write_scalar(&999).unwrap();
+            config
+                .new_attr::<u32>()
+                .create(name)
+                .unwrap()
+                .write_scalar(&999)
+                .unwrap();
         }
     }
     let loaded = load_project(&path).unwrap();

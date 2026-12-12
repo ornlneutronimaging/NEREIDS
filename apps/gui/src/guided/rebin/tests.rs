@@ -7,14 +7,16 @@ fn raw_counts_and_bin_edges() {
     let mut state = AppState {
         input_mode: InputMode::TransmissionTiff,
         rebin_factor: 2,
-        spectrum_kind: SpectrumValueKind::BinEdges,
-        spectrum_unit: SpectrumUnit::EnergyEv,
-        spectrum_values: Some(Arc::new(vec![1., 2., 8.])),
+        axis: nereids_analysis::Axis {
+            kind: SpectrumValueKind::BinEdges,
+            unit: SpectrumUnit::EnergyEv,
+            values: vec![1., 2., 8.],
+        },
         sample_data: Some(Arc::new(array![[[1.]], [[81.]]])),
         open_beam_data: Some(Arc::new(array![[[10.]], [[90.]]])),
         ..Default::default()
     };
-    state.spectrum_unit = SpectrumUnit::TofMicroseconds;
+    state.axis.unit = SpectrumUnit::TofMicroseconds;
     super::super::normalize::prepare_transmission(&mut state);
     assert!(state.normalized.is_none());
     assert!(
@@ -27,19 +29,30 @@ fn raw_counts_and_bin_edges() {
     state.status_message = "Unchanged inputs".into();
     super::super::normalize::prepare_transmission(&mut state);
     assert_eq!(state.status_message, "Unchanged inputs");
-    state.beamline.flight_path_m = 12.;
+    state.geometry.flight_path_m = Some(12.);
+    state.geometry.time_zero_us = Some(0.);
     super::super::normalize::beamline_changed(&mut state);
     super::super::normalize::prepare_transmission(&mut state);
+    assert!(
+        state
+            .preparation_error
+            .as_deref()
+            .unwrap()
+            .contains("unweighted")
+    );
+    state.unweighted = true;
+    state.preparation_error = None;
+    super::super::normalize::prepare_transmission(&mut state);
     assert!(state.normalized.is_some());
-    state.spectrum_unit = SpectrumUnit::EnergyEv;
+    state.axis.unit = SpectrumUnit::EnergyEv;
     assert!(apply_rebin(&mut state).is_err());
     state.input_mode = InputMode::Hdf5Histogram;
-    state.spectrum_kind = SpectrumValueKind::BinCenters;
+    state.axis.kind = SpectrumValueKind::BinCenters;
     assert!(apply_rebin(&mut state).is_err());
     assert!(!state.rebin_applied);
-    state.spectrum_kind = SpectrumValueKind::BinEdges;
+    state.axis.kind = SpectrumValueKind::BinEdges;
     apply_rebin(&mut state).unwrap();
-    assert_eq!(state.spectrum_values.as_deref().unwrap(), &[1., 8.]);
+    assert_eq!(state.spectrum_values().unwrap(), &[1., 8.]);
     super::super::normalize::prepare_transmission(&mut state);
     let norm = state.normalized.as_ref().unwrap();
     assert_eq!(norm.transmission[[0, 0, 0]], 0.82);

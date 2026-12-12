@@ -1,7 +1,10 @@
-use super::{AppState, Arc, Ordering, Settings, display_as_counts, mpsc};
+use super::{AppState, Arc, Ordering, display_as_counts, mpsc};
 use crate::state::FitFeedback;
 use ndarray::Array2;
+use nereids_analysis::{Dataset, FitPath, FitSettings, Isotopes, Measurement, Selection as Target};
 use nereids_io::reduce::NormalizedData;
+use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
+use nereids_physics::calibration::Calibration;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Selection {
@@ -10,9 +13,89 @@ pub(crate) enum Selection {
     Map,
 }
 
-enum Panel {
-    Transmission(Settings, Arc<NormalizedData>),
-    Counts(crate::counts::Acquisition),
+struct Panel {
+    dataset: Dataset,
+    settings: FitSettings,
+    isotopes: Isotopes,
+    calibration: Option<Calibration>,
+}
+
+fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, String> {
+    let measurement = if state.input_mode != crate::state::InputMode::TransmissionTiff
+        && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
+    {
+        Measurement::Counts {
+            sample: sample.clone(),
+            open_beam: open_beam.clone(),
+            exposure: state.exposure().map_err(|e| e.to_string())?,
+        }
+    } else {
+        let norm =
+            norm.ok_or_else(|| nereids_analysis::AnalysisError::missing_spectrum().to_string())?;
+        let uncertainty = nereids_analysis::transmission_uncertainty(
+            (!state.uncertainty_is_estimated).then(|| Arc::new(norm.uncertainty.clone())),
+            state.unweighted,
+        )
+        .map_err(|e| e.to_string())?;
+        Measurement::Transmission {
+            values: state
+                .sample_data
+                .clone()
+                .filter(|v| {
+                    state.input_mode == crate::state::InputMode::TransmissionTiff
+                        && v.dim() == norm.transmission.dim()
+                })
+                .unwrap_or_else(|| Arc::new(norm.transmission.clone())),
+            uncertainty,
+        }
+    };
+    let axis = measured_axis(state)?;
+    Ok(Dataset {
+        axis,
+        geometry: state.geometry,
+        incident_flux: None,
+        measurement,
+        detected_count: state
+            .detected_dead_pixels
+            .as_ref()
+            .map_or(0, |m| m.iter().filter(|&&v| v).count()),
+        pixel_mask: state.dead_pixels.clone(),
+    })
+}
+
+pub(crate) fn map_pixel(
+    state: &AppState,
+    y: usize,
+    x: usize,
+) -> Option<Arc<nereids_analysis::FitReport>> {
+    let map = state.spatial_result.as_ref()?.report.as_ref()?;
+    let identity = Arc::downgrade(map);
+    if let Some((cached, p, report)) = &*state.map_pixel_cache.borrow()
+        && *p == (y, x)
+        && cached.ptr_eq(&identity)
+    {
+        return Some(report.clone());
+    }
+    let data = dataset(state, state.normalized.as_deref()).ok()?;
+    let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings).ok()?;
+    let report = Arc::new(nereids_analysis::predict_pixel(&data, &isotopes, map, y, x).ok()?);
+    *state.map_pixel_cache.borrow_mut() = Some((identity, (y, x), report.clone()));
+    Some(report)
+}
+
+fn measured_axis(state: &AppState) -> Result<nereids_analysis::Axis, String> {
+    Ok(if state.spectrum_values().is_some() {
+        state.axis.clone()
+    } else {
+        nereids_analysis::Axis {
+            values: state
+                .energies
+                .clone()
+                .ok_or_else(|| nereids_analysis::AnalysisError::missing_axis().to_string())?,
+            unit: SpectrumUnit::EnergyEv,
+            kind: SpectrumValueKind::BinCenters,
+        }
+    })
 }
 
 impl Panel {
@@ -20,73 +103,100 @@ impl Panel {
         if let Some(reason) = state.fit_path_requirement() {
             return Err(reason.into());
         }
-        if display_as_counts(state) {
-            return crate::counts::Acquisition::new(state).map(Self::Counts);
-        }
-        let norm = state.normalized.as_ref().ok_or("Load normalized data")?;
-        let energies = state.energies.as_deref().ok_or("Load an energy axis")?;
-        if norm.transmission.dim() != norm.uncertainty.dim()
-            || norm.transmission.dim().0 != energies.len()
-        {
-            return Err("Transmission, uncertainty and energy axis dimensions differ".into());
-        }
-        let resolution =
-            if state.calibration.is_some() || state.transmission_settings.instrument.is_some() {
-                None
-            } else {
-                crate::widgets::design::build_resolution_function(
-                    state.resolution_enabled,
-                    &state.resolution_mode,
-                    state.beamline.flight_path_m,
-                )?
-            };
-        let edges = crate::transmission::measured_edges(state, energies.len())?;
-        Ok(Self::Transmission(
-            Settings::new(state, energies, edges, resolution)?,
-            Arc::clone(norm),
-        ))
-    }
-
-    fn shape(&self) -> (usize, usize) {
-        match self {
-            Self::Transmission(_, norm) => {
-                let (_, h, w) = norm.transmission.dim();
-                (h, w)
-            }
-            Self::Counts(acq) => acq.shape(),
-        }
+        let path = if display_as_counts(state) {
+            FitPath::Counts
+        } else {
+            FitPath::Transmission
+        };
+        let settings = crate::panel_settings::settings(state, path)?;
+        let isotopes = crate::panel_settings::isotopes(state, &settings)?;
+        let dataset = dataset(state, state.normalized.as_deref())?;
+        Ok(Self {
+            dataset,
+            settings,
+            isotopes,
+            calibration: state.calibration.clone(),
+        })
     }
 }
 
 pub(crate) fn calibrate_pixel(
     state: &AppState,
-) -> Result<
-    (
-        nereids_physics::calibration::Calibration,
-        nereids_physics::calibration::CalibrationStatistics,
-    ),
-    String,
-> {
-    state
-        .require_flight_path()
-        .map_err(|_| "A flight path is required for reference calibration.")?;
-    let (y, x) = state.selected_pixel.ok_or("Select a reference pixel")?;
-    let panel = Panel::new(state)?;
-    let (h, w) = panel.shape();
-    if y >= h || x >= w {
-        return Err("Reference pixel outside detector".into());
+) -> Result<(Calibration, nereids_analysis::CalibrationReport), String> {
+    if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
+        return Err(format!(
+            "{reason} Check Delay (μs) and Flight Path in Configure."
+        ));
     }
-    match panel {
-        Panel::Counts(a) => a.calibrate(y, x),
-        Panel::Transmission(settings, norm) => {
-            let t = norm.transmission.slice(ndarray::s![.., y, x]).to_vec();
-            let sigma = norm.uncertainty.slice(ndarray::s![.., y, x]).to_vec();
-            settings.calibrate(&t, &sigma, state)
+    let (y, x) = state
+        .selected_pixel
+        .ok_or_else(|| nereids_analysis::AnalysisError::missing_reference_pixel().to_string())?;
+    let p = Panel::new(state)?;
+    let r = nereids_analysis::calibrate(
+        &p.dataset,
+        &Target::Pixel(y, x),
+        &p.isotopes,
+        &p.settings,
+        p.calibration.as_ref(),
+        &|_, _, _| false,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok((
+        nereids_analysis::calibration::load(r.calibration.clone()).map_err(|e| e.to_string())?,
+        r,
+    ))
+}
+
+fn selected_region(state: &AppState) -> Target {
+    Target::Region(
+        state
+            .rois
+            .iter()
+            .map(|r| nereids_analysis::Rect {
+                y_start: r.y_start,
+                y_end: r.y_end,
+                x_start: r.x_start,
+                x_end: r.x_end,
+            })
+            .collect(),
+    )
+}
+
+pub(crate) fn region_data(
+    state: &AppState,
+    norm: &NormalizedData,
+) -> Result<nereids_analysis::SpectrumData, String> {
+    display_spectrum(state, norm, selected_region(state))
+}
+
+pub(crate) fn display_spectrum(
+    state: &AppState,
+    norm: &NormalizedData,
+    selection: Target,
+) -> Result<nereids_analysis::SpectrumData, String> {
+    if state.input_mode == crate::state::InputMode::TransmissionTiff
+        || state.sample_data.is_none()
+        || state.open_beam_data.is_none()
+    {
+        if state.uncertainty_is_estimated {
+            nereids_analysis::transmission_uncertainty(None, state.unweighted)
+                .map_err(|e| e.to_string())?;
         }
+        return nereids_analysis::normalized_spectrum(
+            &measured_axis(state)?,
+            state.dead_pixels.as_ref(),
+            &selection,
+            norm,
+            state.uncertainty_is_estimated,
+        )
+        .map_err(|e| e.to_string());
     }
+    let data = dataset(state, Some(norm))?;
+    nereids_analysis::spectrum(&data, &selection).map_err(|e| e.to_string())
 }
 
 pub(crate) fn run(state: &mut AppState, selection: Selection) {
+    state.discard_spatial_map();
     crate::panel_settings::initialize(state);
     if let Err(e) = execute(state, selection) {
         state.status_message = e.clone();
@@ -102,154 +212,78 @@ pub(crate) fn run(state: &mut AppState, selection: Selection) {
 
 fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     let panel = Panel::new(state)?;
-    let (h, w) = panel.shape();
-    if state
-        .dead_pixels
-        .as_ref()
-        .is_some_and(|m| m.dim() != (h, w))
-    {
-        return Err("Dead-pixel mask dimensions differ from the detector".into());
-    }
-    let valid = |y, x| state.dead_pixels.as_ref().is_none_or(|m| !m[[y, x]]);
-    let pixels = match selection {
-        Selection::Pixel => {
-            let (y, x) = state.selected_pixel.ok_or("Select a pixel")?;
-            if y >= h || x >= w || !valid(y, x) {
-                return Err("Select a usable detector pixel".into());
-            }
-            vec![(y, x)]
-        }
-        Selection::Region => {
-            if state.rois.is_empty() {
-                return Err("Select a region".into());
-            }
-            let pixels: Vec<_> = region_mask(state, h, w)
-                .indexed_iter()
-                .filter_map(|(p, &masked)| (!masked).then_some(p))
-                .collect();
-            if pixels.is_empty() {
-                return Err("No usable pixels in the selected region".into());
-            }
-            pixels
-        }
+    let target = match selection {
         Selection::Map => {
-            let excluded = region_mask(state, h, w);
-            launch(state, panel, excluded);
+            let (_, h, w) = panel.dataset.shape();
+            let mask = nereids_analysis::region_mask(
+                (h, w),
+                &selected_region(state),
+                state.dead_pixels.as_ref(),
+            )
+            .map_err(|e| e.to_string())?;
+            launch(state, panel, mask);
             return Ok(());
         }
-    };
-    match selection {
+        Selection::Pixel => {
+            state.selected_roi = None;
+            let (y, x) = state.selected_pixel.ok_or("Select a pixel")?;
+            Target::Pixel(y, x)
+        }
         Selection::Region => {
             state.selected_roi.get_or_insert(0);
+            selected_region(state)
         }
-        Selection::Pixel => state.selected_roi = None,
-        Selection::Map => unreachable!(),
-    }
-    match panel {
-        Panel::Counts(a) => a.single(state, &pixels),
-        Panel::Transmission(settings, norm) => {
-            let (y, sigma) = match selection {
-                Selection::Region => {
-                    let (y, mut sigma, missing) = region(state, &norm, &pixels)?;
-                    for (s, absent) in sigma.iter_mut().zip(missing) {
-                        if absent {
-                            *s = f64::INFINITY;
-                        }
-                    }
-                    (y, sigma)
-                }
-                Selection::Pixel => {
-                    let (y, x) = pixels[0];
-                    let t = norm.transmission.slice(ndarray::s![.., y, x]).to_vec();
-                    let s = norm.uncertainty.slice(ndarray::s![.., y, x]).to_vec();
-                    (t, s)
-                }
-                Selection::Map => unreachable!(),
-            };
-            let result = settings.single(&y, &sigma)?;
-            let suffix = if state.uncertainty_is_estimated {
-                " (approx.)"
+    };
+    let f = nereids_analysis::fit(
+        &panel.dataset,
+        &target,
+        &panel.isotopes,
+        &panel.settings,
+        panel.calibration.as_ref(),
+        &|_, _, _| false,
+    )
+    .map_err(|e| e.to_string())?;
+    state.counts_pixel = f.counts.clone();
+    let summary = if let Some(c) = &f.counts {
+        format!(
+            "Half deviance {:.4}, {} degrees of freedom",
+            c.half_deviance, c.degrees_of_freedom
+        )
+    } else {
+        format!(
+            "Reduced χ² = {:.4}{}",
+            f.statistic
+                .reduced(f.degrees_of_freedom)
+                .unwrap_or(f64::NAN),
+            if f.errors_scaled_by_residual_variance {
+                " (errors scaled by residual variance)"
             } else {
                 ""
-            };
-            let summary = format!(
-                "{} pixels, reduced χ² = {:.4}{suffix}",
-                pixels.len(),
-                result.reduced_chi_squared
-            );
-            state.last_fit_feedback = Some(FitFeedback {
-                success: result.converged,
-                summary: summary.clone(),
-                densities: settings
-                    .names()
-                    .iter()
-                    .cloned()
-                    .zip(result.densities.iter().copied())
-                    .collect(),
-                temperature_k: result.temperature_k,
-                warnings: result.warnings.clone(),
-            });
-            state.status_message = summary;
-            state.counts_pixel = None;
-            state.counts_observed = None;
-            state.pixel_fit_result = Some(result);
-            state.fit_result_gen = state.fit_result_gen.wrapping_add(1);
-        }
-    }
+            }
+        )
+    };
+    let result = crate::fit_display::SpectrumDisplay::from_report(Arc::new(f));
+    state.last_fit_feedback = Some(FitFeedback {
+        success: true,
+        summary: summary.clone(),
+        densities: panel
+            .settings
+            .spectrum
+            .groups
+            .iter()
+            .map(|g| g.name.clone())
+            .zip(result.densities.iter().copied())
+            .collect(),
+        temperature_k: result.temperature_k,
+        warnings: result.warnings.clone(),
+    });
+    state.status_message = summary;
+    state.pixel_fit_result = Some(result);
+    state.fit_result_gen = state.fit_result_gen.wrapping_add(1);
     Ok(())
 }
-
-pub(super) fn region_mask(state: &AppState, height: usize, width: usize) -> Array2<bool> {
-    Array2::from_shape_fn((height, width), |(y, x)| {
-        state
-            .dead_pixels
-            .as_ref()
-            .is_some_and(|m| m.get((y, x)) == Some(&true))
-            || !state.rois.is_empty() && !state.rois.iter().any(|r| r.contains(y, x))
-    })
-}
-
-pub(super) fn region(
-    state: &AppState,
-    norm: &NormalizedData,
-    pixels: &[(usize, usize)],
-) -> Result<(Vec<f64>, Vec<f64>, Vec<bool>), String> {
-    if state.input_mode != crate::state::InputMode::TransmissionTiff
-        && let (Some(sample), Some(open)) = (&state.sample_data, &state.open_beam_data)
-    {
-        if sample.dim() != open.dim() || sample.dim() != norm.transmission.dim() {
-            return Err("Counts and transmission dimensions differ".into());
-        }
-        let (bins, _, _) = sample.dim();
-        let mut sums = ndarray::Array3::zeros((bins, 1, 1));
-        let mut beam = ndarray::Array3::zeros((bins, 1, 1));
-        for &(y, x) in pixels {
-            sums.slice_mut(ndarray::s![.., 0, 0])
-                .scaled_add(1., &sample.slice(ndarray::s![.., y, x]));
-            beam.slice_mut(ndarray::s![.., 0, 0])
-                .scaled_add(1., &open.slice(ndarray::s![.., y, x]));
-        }
-        let params = nereids_io::reduce::NormalizationParams {
-            proton_charge_sample: state.proton_charge_sample,
-            proton_charge_ob: state.proton_charge_ob,
-        };
-        let data = nereids_io::reduce::normalize(&sums, &beam, &params, None)
-            .map_err(|e| e.to_string())?;
-        let sigma: Vec<_> = data.uncertainty.into_iter().collect();
-        let missing = sigma.iter().map(|v| *v == f64::INFINITY).collect();
-        return Ok((data.transmission.into_iter().collect(), sigma, missing));
-    }
-    nereids_io::reduce::region_spectrum(
-        norm.transmission.view(),
-        norm.uncertainty.view(),
-        pixels.iter().copied(),
-    )
-    .map_err(|e| e.to_string())
-}
-
 fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
-    state.cancel_spatial_map();
-    let live = mask.iter().filter(|&&m| !m).count();
+    let live = mask.iter().filter(|&&m| m).count();
     let (fitting, progress) = crate::state::FittingProgress::new(live);
     let cancel = Arc::clone(&fitting.cancel);
     let (tx, rx) = mpsc::channel();
@@ -261,27 +295,23 @@ fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
     state.status_message = "Running spatial mapping…".into();
     let ctx = state.egui_ctx.clone();
     std::thread::spawn(move || {
-        let update = |done, _| {
+        let update = |done, _, _| {
             progress.store(done, Ordering::Relaxed);
             if let Some(ctx) = &ctx {
                 ctx.request_repaint();
             }
             cancel.load(Ordering::Relaxed)
         };
-        let result = match panel {
-            Panel::Transmission(s, norm) => s
-                .map(
-                    norm.transmission.view(),
-                    norm.uncertainty.view(),
-                    Some(&mask),
-                    &update,
-                )
-                .map(|r| (r, None)),
-            Panel::Counts(a) => a.map(Some(&mask), &update).map(|(r, f)| (r, Some(f))),
-        };
-        if !cancel.load(Ordering::Relaxed) {
-            let _ = tx.send(result);
-        }
+        let result = nereids_analysis::map(
+            &panel.dataset,
+            &mask,
+            &panel.isotopes,
+            &panel.settings,
+            panel.calibration.as_ref(),
+            &update,
+        )
+        .map(|report| crate::fit_display::MapDisplay::from_report(Arc::new(report)));
+        let _ = tx.send(result);
         if let Some(ctx) = ctx {
             ctx.request_repaint();
         }
@@ -318,9 +348,10 @@ mod tests {
             transmission: ndarray::arr3(&[[[0., 1.]], [[1., 1.]]]),
             uncertainty: ndarray::arr3(&[[[1., 2.]], [[f64::INFINITY, 0.]]]),
         };
-        let mut state = AppState::default();
-        let pixels = [(0, 0), (0, 1)];
-        let (t, s, missing) = region(&state, &norm, &pixels).unwrap();
+        let mut state = AppState {
+            energies: Some(vec![1., 2.]),
+            ..Default::default()
+        };
         state.rois = [0..1, 0..2]
             .map(|x| crate::state::RoiSelection {
                 x_start: x.start,
@@ -329,6 +360,12 @@ mod tests {
                 y_end: 1,
             })
             .to_vec();
+        let nereids_analysis::SpectrumData {
+            values: t,
+            uncertainty: s,
+            missing,
+            ..
+        } = region_data(&state, &norm).unwrap();
         let plotted = super::super::spectrum::region_transmission(&state, &norm).unwrap();
         assert_eq!(plotted[0], 0.5);
         assert!(plotted[1].is_nan());
@@ -343,7 +380,13 @@ mod tests {
         state.sample_data = Some(Arc::new(ndarray::arr3(&[[[1., 9.]], [[1., 2.]]])));
         state.open_beam_data = Some(Arc::new(ndarray::arr3(&[[[2., 10.]], [[0., 0.]]])));
         state.proton_charge_sample = 2.;
-        let (t, s, missing) = region(&state, &norm, &pixels).unwrap();
+        state.dead_pixels = None;
+        let nereids_analysis::SpectrumData {
+            values: t,
+            uncertainty: s,
+            missing,
+            ..
+        } = region_data(&state, &norm).unwrap();
         assert_eq!(missing, [false, true]);
         assert!((t[0] - 5. / 12.).abs() < 1e-14);
         assert!((s[0] - t[0] * (1_f64 / 10. + 1. / 12.).sqrt()).abs() < 1e-14);

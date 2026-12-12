@@ -54,7 +54,7 @@ def test_energy_to_tof():
 
 def test_tof_to_energy_centers():
     centers = nr.tof_to_energy_centers(np.array([100., 120., 150.]), 10., 2.)
-    np.testing.assert_allclose(centers, ENERGY_TIME * 100 / np.array([118 * 148, 98 * 118]))
+    np.testing.assert_allclose(centers, ENERGY_TIME * 100 / np.array([133**2, 108**2]))
 
 
 def test_create_resonance_data(iron):
@@ -80,6 +80,8 @@ def test_doppler_broaden(iron):
 
 
 def test_forward_model(iron):
+    direct = nr.analysis.predict(E, [(iron, .00015)], temperature_k=0.)
+    np.testing.assert_array_equal(direct.predicted, nr.forward_model(E, [(iron, .00015)], temperature_k=0.))
     np.testing.assert_allclose(nr.forward_model(E, [(iron, .00015)], temperature_k=0.),
                                np.exp(-.00015 * slbw(E)), rtol=1e-6)
 
@@ -115,6 +117,10 @@ def _trace_contrast():
 
 def test_trace_detectability(iron):
     report = nr.trace_detectability(iron, .00015, iron, 10000., E, 1e6, temperature_k=0.)
+    (_, direct), = nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, 10000.)],
+                                             E, i0=1e6, temperature_k=0.)
+    np.testing.assert_array_equal(direct.delta_t_spectrum, report.delta_t_spectrum)
+    assert direct.peak_snr == report.peak_snr
     np.testing.assert_allclose(report.delta_t_spectrum, _trace_contrast(), rtol=1e-6)
 
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from check_comments import masked_rust
 from check_graph import metadata
 from check_sources import legacy, sources
+from rust_paths import external_paths, module_path
 
 TEST_ITEM = re.compile(r"#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]")
 PUBLIC = re.compile(r"\bpub\s+(?:(?:async|unsafe|const(?=\s+fn)|extern)\s+)*"
@@ -97,11 +98,46 @@ def check():
     if not libraries:
         return
     clients = {}
+    files = {}
+    definitions = {}
     for p in packages:
         if p["name"] == "nereids-testref":
             continue
         root = Path(p["manifest_path"]).parent.relative_to(Path.cwd())
-        clients[root] = "\n".join(production(f.read_text()) for f in (root / "src").rglob("*.rs"))
+        lib = next((t for t in p["targets"] if "lib" in t["kind"] or "rlib" in t["kind"]), None)
+        crate = (lib["name"] if lib else p["name"]).replace("-", "_")
+        sources_by_file = []
+        entries = {Path(t["src_path"]).relative_to(Path.cwd()) for t in p["targets"]
+                   if set(t["kind"]) & {"bin", "lib", "rlib", "cdylib"}}
+        pending = list(entries)
+        visited = set()
+        while pending:
+            file = pending.pop()
+            if file in visited:
+                continue
+            visited.add(file)
+            source = production(file.read_text())
+            folder = file.parent if file in entries or file.stem == "mod" else file.with_suffix("")
+            for mod in re.findall(r"\bmod\s+(\w+)\s*;", source):
+                pending.extend(f for f in [folder / (mod + ".rs"), folder / mod / "mod.rs"] if f.is_file())
+            path = (crate,) if file in entries else module_path(crate, root, file)
+            files[path] = files.get(path, "") + "\n" + source
+            sources_by_file.append(source)
+            for match in PUBLIC.finditer(source):
+                if match[1] and "fn " in match[0]:
+                    prefix = source[:match.start()]
+                    if prefix.count("{") == prefix.count("}"):
+                        definitions[path + (match[1],)] = (file, match[1])
+        api_path = root / "PUBLIC_API"
+        if api_path.exists():
+            for section in re.split(r"^## ", api_path.read_text(), flags=re.M)[1:]:
+                name, _, doc = section.partition("\n")
+                example = re.search(r"^```(?:rust)?\n(.+?)^```$", doc, re.M | re.S)
+                if example:
+                    files[("doctest_" + crate, name.strip())] = production(example[1])
+        clients[root] = "\n".join(sources_by_file)
+    callers_by_path = external_paths(files, definitions)
+    used_functions = {item: path in callers_by_path for path, item in definitions.items()}
     for root, p in libraries.items():
         lib = next((t for t in p["targets"] if "lib" in t["kind"] or "rlib" in t["kind"]), None)
         if lib:
@@ -117,7 +153,11 @@ def check():
                     raise SystemExit(f"{file}: test-only public module")
                 for match in PUBLIC.finditer(production(text)):
                     name = match[1] or match[2]
-                    if name not in api and not re.search(rf"\b{re.escape(name)}\b", callers):
+                    if (file, name) in used_functions:
+                        used = used_functions[file, name]
+                    else:
+                        used = name in api or re.search(rf"\b{re.escape(name)}\b", callers)
+                    if not used:
                         raise SystemExit(f"{file}: {name} needs an external caller or PUBLIC_API doctest")
         compiler_checks(p, {f for f in legacy() if f.is_relative_to(root)})
 

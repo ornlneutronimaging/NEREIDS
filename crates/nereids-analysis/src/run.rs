@@ -1,0 +1,643 @@
+use crate::*;
+use nereids_endf::resonance::ResonanceData;
+use nereids_io::spectrum::SpectrumUnit;
+use nereids_physics::calibration::Calibration;
+use nereids_physics::resolution::{GaussianParams, Resolution};
+use std::{collections::BTreeMap, sync::Arc};
+pub type Isotopes = BTreeMap<(u32, u32), Arc<ResonanceData>>;
+pub type Progress<'a> = dyn Fn(usize, usize, Option<f64>) -> bool + 'a;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FlightPathReason {
+    MeasuredTime,
+    Calibration,
+    Broadening,
+    EnergyScale,
+}
+
+impl FlightPathReason {
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::MeasuredTime => {
+                "A flight path is required to convert measured times to energy. Supply its value in metres."
+            }
+            Self::Calibration => {
+                "A flight path is required to apply the reference calibration. Supply its value in metres."
+            }
+            Self::Broadening => {
+                "A flight path is required for instrument broadening. Supply its value in metres."
+            }
+            Self::EnergyScale => {
+                "A flight path is required to fit the energy scale. Supply its value in metres."
+            }
+        }
+    }
+    pub fn missing(self, geometry: Geometry) -> Option<&'static str> {
+        if !geometry
+            .flight_path_m
+            .is_some_and(|v| v.is_finite() && v > 0.)
+        {
+            Some(self.message())
+        } else if !geometry.time_zero_us.is_some_and(f64::is_finite) {
+            Some("Enter the detector time origin in microseconds.")
+        } else {
+            None
+        }
+    }
+}
+
+pub fn flight_path_reason(
+    unit: SpectrumUnit,
+    calibrated: bool,
+    resolution: bool,
+    energy_scale: bool,
+) -> Option<FlightPathReason> {
+    if unit == SpectrumUnit::TofMicroseconds {
+        Some(FlightPathReason::MeasuredTime)
+    } else if calibrated {
+        Some(FlightPathReason::Calibration)
+    } else if resolution {
+        Some(FlightPathReason::Broadening)
+    } else if energy_scale {
+        Some(FlightPathReason::EnergyScale)
+    } else {
+        None
+    }
+}
+
+pub fn has_broadening(settings: &FitSettings) -> bool {
+    use nereids_io::settings::TransmissionInstrument;
+    !matches!(
+        &settings.instrument,
+        None | Some(TransmissionInstrument::Gaussian([
+            Param::Fixed(0.),
+            Param::Fixed(0.),
+            Param::Fixed(0.)
+        ]))
+    )
+}
+
+pub fn requires_flight_path(dataset: &Dataset, settings: &FitSettings) -> Option<FlightPathReason> {
+    flight_path_reason(
+        dataset.axis.unit,
+        false,
+        has_broadening(settings),
+        matches!(settings.flight_path_m, Some(Param::Free { .. }))
+            || matches!(settings.time_zero_us, Some(Param::Free { .. })),
+    )
+}
+
+pub(crate) struct Inputs<'a> {
+    pub(crate) dataset: &'a Dataset,
+    pub(crate) isotopes: &'a Isotopes,
+    pub(crate) settings: &'a FitSettings,
+    pub(crate) calibration: Option<&'a Calibration>,
+    pub(crate) provenance: Arc<Provenance>,
+    pub(crate) scale: nereids_core::units::EnergyScale,
+    pub(crate) times: Vec<f64>,
+    pub(crate) edges: Option<Vec<f64>>,
+    pub(crate) excluded: Vec<bool>,
+}
+
+impl<'a> Inputs<'a> {
+    pub(super) fn new(
+        dataset: &'a Dataset,
+        isotopes: &'a Isotopes,
+        settings: &'a FitSettings,
+        calibration: Option<&'a Calibration>,
+    ) -> Result<Self, AnalysisError> {
+        Self::for_operation(dataset, isotopes, settings, calibration, false)
+    }
+
+    fn for_operation(
+        dataset: &'a Dataset,
+        isotopes: &'a Isotopes,
+        settings: &'a FitSettings,
+        calibration: Option<&'a Calibration>,
+        calibrating: bool,
+    ) -> Result<Self, AnalysisError> {
+        if settings.pre_origin_limit != defaults::PRE_ORIGIN_LIMIT {
+            return Err(AnalysisError::Input(format!(
+                "Use the supported pulse omission limit of {:e}.",
+                defaults::PRE_ORIGIN_LIMIT
+            )));
+        }
+        if settings.path == FitPath::Transmission
+            && settings.max_iterations != defaults::TRANSMISSION_ITERATIONS
+        {
+            return Err(AnalysisError::Input(format!(
+                "Use the supported transmission iteration limit of {}.",
+                defaults::TRANSMISSION_ITERATIONS
+            )));
+        }
+        for (param, measured, name) in [
+            (
+                settings.time_zero_us,
+                dataset.geometry.time_zero_us,
+                "time origin",
+            ),
+            (
+                settings.flight_path_m,
+                dataset.geometry.flight_path_m,
+                "flight path",
+            ),
+        ] {
+            if let Some(param) = param
+                && measured != Some(param.start())
+            {
+                return Err(AnalysisError::Geometry(format!(
+                    "Use the dataset {name} as the fixed value or starting point."
+                )));
+            }
+        }
+        if settings.path == FitPath::Counts {
+            if dataset.incident_flux.is_some() {
+                return Err(AnalysisError::Input(
+                    "Use the counts beam model or fit the incident flux on the transmission path."
+                        .into(),
+                ));
+            }
+            if settings.region_nuisance.is_some() {
+                return Err(AnalysisError::Input(
+                    "Use the transmission path for a regional nuisance fit.".into(),
+                ));
+            }
+            if settings.background != [Param::Fixed(0.); 5] {
+                return Err(AnalysisError::Input(
+                    "Supply detector background shapes and scales for a counts fit.".into(),
+                ));
+            }
+            if !calibrating
+                && [settings.time_zero_us, settings.flight_path_m]
+                    .iter()
+                    .any(|p| matches!(p, Some(Param::Free { .. })))
+            {
+                return Err(AnalysisError::Input(
+                    "Use a reference calibration to vary the counts geometry.".into(),
+                ));
+            }
+            use nereids_core::records::TransmissionInstrument::*;
+            let instrument: &[Param] = match &settings.instrument {
+                Some(Gaussian(p)) => p,
+                Some(Tabulated { width, .. }) => width,
+                Some(Moderator { shape, .. }) => shape,
+                _ => &[],
+            };
+            if !calibrating && instrument.iter().any(|p| matches!(p, Param::Free { .. })) {
+                return Err(AnalysisError::Input(
+                    "Fix the counts instrument parameters or use a reference calibration.".into(),
+                ));
+            }
+        }
+        if settings.path == FitPath::Transmission {
+            if dataset.incident_flux.is_some() && dataset.axis.kind != SpectrumValueKind::BinEdges {
+                return Err(AnalysisError::Input(
+                    "Supply measured detector bin edges to use an incident flux.".into(),
+                ));
+            }
+            let counts = defaults::fit(vec![], FitPath::Counts);
+            if settings.background_shapes.iter().any(Option::is_some)
+                || settings.background_scales != counts.background_scales
+            {
+                return Err(AnalysisError::Input(
+                    "Use the counts path for detector background shapes and scales.".into(),
+                ));
+            }
+            if settings.beam_shape.is_some()
+                || settings.shared_beam_shape
+                || settings.interior_knots != counts.interior_knots
+                || settings.nodes_per_bin != counts.nodes_per_bin
+            {
+                return Err(AnalysisError::Input(
+                    "Use the counts path for beam spline and count quadrature settings.".into(),
+                ));
+            }
+        }
+        let reason = requires_flight_path(dataset, settings)
+            .or(calibration.map(|_| FlightPathReason::Calibration));
+        if let Some(message) = reason.and_then(|r| r.missing(dataset.geometry)) {
+            return Err(AnalysisError::Geometry(message.into()));
+        }
+        let scale = energy_scale(dataset.geometry, reason.is_some())?;
+        let measured = calibration.map_or(scale, |c| c.energy_scale);
+        let windowed_times = settings.path == FitPath::Transmission
+            && settings.spectrum.energy_range_ev.is_some()
+            && dataset.axis.unit == SpectrumUnit::TofMicroseconds
+            && dataset.axis.kind == SpectrumValueKind::BinCenters;
+        let times = if windowed_times {
+            dataset.axis.values.clone()
+        } else {
+            dataset.axis.detector_times(scale)?
+        };
+        let energies = if windowed_times {
+            times
+                .iter()
+                .map(|&t| {
+                    if t <= measured.t0_us {
+                        f64::NAN
+                    } else {
+                        measured.energy_ev(t)
+                    }
+                })
+                .collect()
+        } else if measured == scale {
+            dataset.axis.energies(scale)?
+        } else {
+            times.iter().map(|&t| measured.energy_ev(t)).collect()
+        };
+        let excluded = axis::exclusion_mask(
+            &energies,
+            &settings.spectrum.excluded,
+            settings.spectrum.energy_range_ev,
+        )?;
+        let edges = dataset.axis.bin_edges_us(scale)?;
+        let spec = &settings.spectrum;
+        if settings.path == FitPath::Transmission && spec.groups.is_empty() {
+            return Err(AnalysisError::Input(
+                "Select a loaded isotope or group".into(),
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for group in &spec.groups {
+            if !seen.insert(&group.name) {
+                return Err(AnalysisError::Input(format!(
+                    "Duplicate group name '{}'.",
+                    group.name
+                )));
+            }
+        }
+        settings.validate()?;
+        let provenance = Arc::new(Provenance {
+            detected_count: dataset.detected_count,
+            axis: dataset.axis.clone(),
+            incident_flux: dataset.incident_flux.clone(),
+            exposure: match dataset.measurement {
+                Measurement::Counts { exposure, .. } => Some(exposure),
+                _ => None,
+            },
+            settings: settings.clone(),
+            geometry: dataset.geometry,
+            calibration: calibration.map(crate::calibration::save),
+        });
+        Ok(Self {
+            dataset,
+            isotopes,
+            settings,
+            calibration,
+            provenance,
+            scale,
+            times,
+            edges,
+            excluded,
+        })
+    }
+
+    pub(crate) fn member(&self, z: u32, a: u32) -> Result<&Arc<ResonanceData>, AnalysisError> {
+        self.isotopes
+            .get(&(z, a))
+            .ok_or_else(|| AnalysisError::missing_isotope(z, a))
+    }
+
+    pub(crate) fn counts_calibration(&self) -> Result<Calibration, AnalysisError> {
+        if let Some(c) = self.calibration {
+            return Ok(c.clone());
+        }
+        let path = self.scale.flight_path_m;
+        let resolution = match &self.settings.instrument {
+            None => Resolution::Gaussian(GaussianParams::new(path, 0., 0., 0.)?),
+            Some(nereids_io::settings::TransmissionInstrument::Measured(saved)) => {
+                calibration::resolution(saved.clone(), path)?
+            }
+            Some(nereids_io::settings::TransmissionInstrument::Gaussian(p)) => {
+                Resolution::Gaussian(GaussianParams::new(
+                    path,
+                    p[0].start(),
+                    p[1].start(),
+                    p[2].start(),
+                )?)
+            }
+            Some(nereids_io::settings::TransmissionInstrument::Tabulated {
+                energies,
+                kernels,
+                reference_ev,
+                width,
+            }) => {
+                let table = nereids_physics::resolution::TabulatedResolution::from_kernels(
+                    energies.clone(),
+                    kernels.clone(),
+                    path,
+                )
+                .and_then(|t| {
+                    t.width_corrected(width[0].start(), width[1].start(), *reference_ev)
+                })?;
+                Resolution::Tabulated(Arc::new(table))
+            }
+            Some(nereids_io::settings::TransmissionInstrument::Moderator {
+                energy_bounds,
+                grid_shape,
+                shape,
+            }) => {
+                use nereids_io::settings::{SavedLaw, SavedResolution};
+                let [a, b, beta, storage, burst, channel] = shape.map(Param::start);
+                if burst < 0. || channel < 0. {
+                    return Err(AnalysisError::Input(
+                        "Choose nonnegative moderator widths.".into(),
+                    ));
+                }
+                calibration::resolution(
+                    SavedResolution::Moderator {
+                        alpha: SavedLaw::SqrtE(a, b),
+                        beta,
+                        storage: SavedLaw::Constant(storage),
+                        burst_sigma_us: (burst > 0.).then_some(burst),
+                        channel_fwhm_us: (channel > 0.).then_some(channel),
+                        energy_bounds: *energy_bounds,
+                        grid_shape: *grid_shape,
+                    },
+                    path,
+                )?
+            }
+        };
+        Ok(Calibration::new(self.scale, resolution))
+    }
+}
+
+pub fn fit(
+    dataset: &Dataset,
+    selection: &Selection,
+    isotopes: &Isotopes,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+    progress: &Progress<'_>,
+) -> Result<FitReport, AnalysisError> {
+    if settings.region_nuisance.is_some() {
+        return Err(AnalysisError::Input(
+            "Run a transmission map to hold regional nuisance estimates.".into(),
+        ));
+    }
+    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    if progress(0, settings.max_iterations, None) {
+        return Err(cancelled());
+    }
+    match settings.path {
+        FitPath::Transmission => transmission::fit(&inputs, &spectrum(dataset, selection)?),
+        FitPath::Counts => counts::fit(&inputs, selection),
+    }
+}
+
+/// Start from the dataset's time origin and flight path, holding any supplied calibration's
+/// pulse kernel constant and using its energy scale for bin selection.
+pub fn calibrate(
+    dataset: &Dataset,
+    selection: &Selection,
+    reference: &Isotopes,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+    progress: &Progress<'_>,
+) -> Result<CalibrationReport, AnalysisError> {
+    if settings.region_nuisance.is_some() {
+        return Err(AnalysisError::Input(
+            "Run a transmission map to hold regional nuisance estimates.".into(),
+        ));
+    }
+    let mut settings = settings.clone();
+    if calibration.is_some() {
+        settings.instrument = None;
+    }
+    let settings = defaults::reference(settings, dataset.geometry)?;
+    let inputs = Inputs::for_operation(dataset, reference, &settings, calibration, true)?;
+    if progress(0, settings.max_iterations, None) {
+        return Err(cancelled());
+    }
+    let (mut cal, stats) = match settings.path {
+        FitPath::Transmission => transmission::calibrate(&inputs, &spectrum(dataset, selection)?)?,
+        FitPath::Counts => counts::calibrate(&inputs, selection)?,
+    };
+    let unweighted = matches!(
+        dataset.measurement,
+        Measurement::Transmission {
+            uncertainty: Uncertainty::Unweighted,
+            ..
+        }
+    );
+    if unweighted
+        && let nereids_physics::calibration::FitStatistic::ChiSquare(value) = stats.statistic
+    {
+        let variance = Statistic::ChiSquare(value).reduced(stats.degrees_of_freedom);
+        for v in cal.covariance.iter_mut().flatten() {
+            *v = v.zip(variance).map(|(c, f)| c * f);
+        }
+    }
+    Ok(crate::report::calibration_report(
+        (cal, stats),
+        inputs.edges.is_some(),
+        unweighted,
+    ))
+}
+
+pub fn map(
+    dataset: &Dataset,
+    mask: &ndarray::Array2<bool>,
+    isotopes: &Isotopes,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+    progress: &Progress<'_>,
+) -> Result<MapReport, AnalysisError> {
+    map_with_region(
+        dataset,
+        mask,
+        isotopes,
+        settings,
+        calibration,
+        progress,
+        None,
+    )
+    .map(|(map, _)| map)
+}
+
+pub fn map_with_region(
+    dataset: &Dataset,
+    mask: &ndarray::Array2<bool>,
+    isotopes: &Isotopes,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+    progress: &Progress<'_>,
+    excluded: Option<&ndarray::Array3<bool>>,
+) -> Result<(MapReport, RegionalFit), AnalysisError> {
+    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    if excluded
+        .is_some_and(|m| settings.path != FitPath::Transmission || m.dim() != dataset.shape())
+    {
+        return Err(AnalysisError::Input(
+            "Match the exclusion mask to the transmission cube.".into(),
+        ));
+    }
+    let coords = dataset::selected_pixels(dataset, &Selection::Map(mask.clone()))?;
+    let mut out = crate::report::empty_map(&inputs, &coords);
+    let mut region = RegionalFit::default();
+    if !coords.is_empty() {
+        match settings.path {
+            FitPath::Transmission => {
+                region = transmission::map(&inputs, &coords, progress, &mut out, excluded)?
+            }
+            FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
+        }
+    }
+    let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
+    out.complete = unvisited == 0;
+    out.status_counts.insert("unvisited".into(), unvisited);
+    Ok((out, region))
+}
+pub fn predict_pixel(
+    dataset: &Dataset,
+    isotopes: &Isotopes,
+    map: &MapReport,
+    row: usize,
+    column: usize,
+) -> Result<FitReport, AnalysisError> {
+    predict_pixel_with_exclusions(Some(dataset), isotopes, map, row, column, None, None)
+}
+
+pub fn predict_pixel_with_exclusions(
+    dataset: Option<&Dataset>,
+    isotopes: &Isotopes,
+    map: &MapReport,
+    row: usize,
+    column: usize,
+    excluded: Option<&[bool]>,
+    missing: Option<&[bool]>,
+) -> Result<FitReport, AnalysisError> {
+    let p = (row, column);
+    let estimates = map
+        .pixel(row, column)
+        .ok_or_else(|| AnalysisError::Input("Select a fitted map pixel.".into()))?
+        .map_err(|e| {
+            let message = map
+                .failure_messages
+                .get(&(row * map.status.ncols() + column))
+                .cloned()
+                .unwrap_or_else(|| e.to_string());
+            match e {
+                PixelFailure::Input => AnalysisError::Input(message),
+                PixelFailure::Geometry => AnalysisError::Geometry(message),
+                PixelFailure::Model => AnalysisError::Model {
+                    message,
+                    bin: None,
+                    time_us: None,
+                    energy_ev: None,
+                    parameter: None,
+                },
+                PixelFailure::Convergence => AnalysisError::Convergence {
+                    message,
+                    parameters: vec![],
+                    statistic: None,
+                    iterations: map.iterations[p],
+                },
+                PixelFailure::Io => AnalysisError::Io(message),
+                PixelFailure::Cancelled => AnalysisError::Cancelled,
+            }
+        })?;
+    let provenance = &map.provenance;
+    let bins = provenance.axis.values.len().saturating_sub(usize::from(
+        provenance.axis.kind == SpectrumValueKind::BinEdges,
+    ));
+    let observed = dataset.is_some();
+    let mut measurement = if let Some(data) = dataset {
+        data.measurement.clone()
+    } else {
+        let empty = Arc::new(ndarray::Array3::zeros((0, 0, 0)));
+        match provenance.exposure {
+            Some(exposure) => Measurement::Counts {
+                sample: empty.clone(),
+                open_beam: empty,
+                exposure,
+            },
+            None => Measurement::Transmission {
+                values: empty,
+                uncertainty: Uncertainty::Unweighted,
+            },
+        }
+    };
+    match (&mut measurement, provenance.exposure) {
+        (Measurement::Counts { exposure, .. }, Some(stored)) => *exposure = stored,
+        (Measurement::Transmission { .. }, None) => {}
+        _ => {
+            return Err(AnalysisError::Input(
+                "Supply the measurement used for this map.".into(),
+            ));
+        }
+    }
+    let dataset = Dataset {
+        detected_count: provenance.detected_count,
+        axis: provenance.axis.clone(),
+        geometry: provenance.geometry,
+        measurement,
+        pixel_mask: None,
+        incident_flux: provenance.incident_flux.clone(),
+    };
+    let cal = provenance
+        .calibration
+        .clone()
+        .map(calibration::load)
+        .transpose()?;
+    let mut inputs = Inputs::new(&dataset, isotopes, &provenance.settings, cal.as_ref())?;
+    if let Some(mask) = excluded {
+        if mask.len() != bins {
+            return Err(AnalysisError::Input(
+                "Match the exclusion mask to the transmission spectrum.".into(),
+            ));
+        }
+        for (flag, &extra) in inputs.excluded.iter_mut().zip(mask) {
+            *flag |= extra;
+        }
+    }
+    let mut report = FitReport {
+        selection: Selection::Pixel(row, column),
+        provenance: provenance.clone(),
+        undetermined: map
+            .names
+            .iter()
+            .filter(|n| map.estimates[*n].determined[p] == 0)
+            .cloned()
+            .collect(),
+        covariance_names: vec![],
+        covariance: vec![],
+        estimates,
+        statistic: map.pixel_statistic(p),
+        degrees_of_freedom: map.degrees_of_freedom[p],
+        termination: match map.termination[p] {
+            1 => STATISTICAL,
+            2 => STEP_SIZE,
+            _ => "Stationary Poisson score",
+        }
+        .into(),
+        iterations: map.iterations[p],
+        grid: GridDiagnostics {
+            bin_averaged: inputs.edges.is_some(),
+            level: usize::from(map.refinement_level[p]),
+            max_shift: map.max_shift[p].is_finite().then_some(map.max_shift[p]),
+            max_pre_origin_fraction: map
+                .max_pre_origin_fraction
+                .as_ref()
+                .map(|a| a[p])
+                .filter(|n| n.is_finite()),
+        },
+        dropped_bins: map.dropped_bins[p],
+        predicted: vec![],
+        residuals: crate::report::residuals(std::iter::empty()),
+        reference_energy_ev: map.reference_ev[p],
+        errors_scaled_by_residual_variance: map.unweighted,
+        counts: None,
+    };
+    match provenance.settings.path {
+        FitPath::Transmission => {
+            transmission::replay(&inputs, map, &mut report, observed, missing)?
+        }
+        FitPath::Counts => counts::replay(&inputs, map, &mut report, observed)?,
+    }
+    Ok(report)
+}
+
+pub(crate) fn cancelled() -> AnalysisError {
+    AnalysisError::Cancelled
+}

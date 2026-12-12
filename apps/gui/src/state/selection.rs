@@ -95,19 +95,12 @@ impl IsotopeGroupEntry {
 }
 
 /// ROI rectangle in pixel coordinates.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RoiSelection {
     pub(crate) y_start: usize,
     pub(crate) y_end: usize,
     pub(crate) x_start: usize,
     pub(crate) x_end: usize,
-}
-
-impl RoiSelection {
-    /// Check whether pixel (y, x) falls inside this ROI rectangle.
-    pub(crate) fn contains(&self, y: usize, x: usize) -> bool {
-        y >= self.y_start && y < self.y_end && x >= self.x_start && x < self.x_end
-    }
 }
 
 /// Application UI mode.

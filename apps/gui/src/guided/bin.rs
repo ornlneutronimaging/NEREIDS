@@ -139,18 +139,19 @@ fn histogram_events(state: &mut AppState) {
                 );
             }
 
-            state.spectrum_values = Some(Arc::new(data.tof_edges_us.clone()));
-            state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
-            state.spectrum_kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
+            state.axis.values = data.tof_edges_us.clone();
+            state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+            state.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
 
             if let Some(fp) = data.flight_path_m
                 && fp.is_finite()
                 && fp > 0.0
             {
-                state.beamline.flight_path_m = fp;
+                state.geometry.flight_path_m = Some(fp);
             }
 
-            state.beamline.delay_us = 0.;
+            state.geometry.time_zero_us =
+                nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
 
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;

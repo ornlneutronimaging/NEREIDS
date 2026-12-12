@@ -51,8 +51,9 @@ def owner(entry, name):
 
 def package_args(names):
     args = [arg for name in names for arg in ("-p", name)]
-    if "nereids-io" in names:
-        args.extend(["--features", "nereids-io/hdf5"])
+    for name in ("nereids-io", "nereids-analysis"):
+        if name in names:
+            args.extend(["--features", f"{name}/hdf5"])
     return args
 
 
@@ -120,8 +121,8 @@ def references(names, reasons):
 def run(rust, python):
     selected = [(b, n) for b, n, lean in rust.values() if lean]
     count = len(selected) + len(python)
-    if count > 450:
-        raise SystemExit(f"{count} lean cases exceed the 450-case budget")
+    if count > 475:
+        raise SystemExit(f"{count} lean cases exceed the 475-case budget")
     print(f"{count} lean cases", flush=True)
     if selected:
         filters = []

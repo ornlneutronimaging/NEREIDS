@@ -1,21 +1,10 @@
-use super::core::{Group, Limits, members};
-use super::physics::{
-    GridSpec, PyCalibration, build_resolution, grid, require_non_empty_energy_grid,
-    validate_energy_grid,
-};
-use super::{PyIsotopeGroup, PyResolution, PyResonanceData, PyTabulatedResolution};
-use nereids_core::units::EnergyScale;
-use nereids_endf::resonance::ResonanceData;
-use nereids_physics::resolution::Resolution;
-use nereids_transmission::detectability;
-use nereids_transmission::fit::*;
-use nereids_transmission::{Instrument, Layout, Normalization, Parameter, Role};
+use super::core::{Group, members};
+use super::physics::{build_resolution, require_non_empty_energy_grid, validate_energy_grid};
+use super::{PyIsotopeGroup, PyResolution, PyResonanceData};
+use nereids_analysis::{defaults, detectability, member_density, predict};
 use numpy::{PyArray1, PyReadonlyArray1};
-use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
-use std::sync::Arc;
 
 /// Compute transmission for a sample of isotopes or isotope groups.
 ///
@@ -37,7 +26,7 @@ use std::sync::Arc;
 /// # Returns
 ///     1D numpy array of transmission values.
 #[pyfunction]
-#[pyo3(signature = (energies, isotopes=None, temperature_k=293.6, flight_path_m=None, delta_t_us=None, delta_l_m=None, resolution=None, delta_e_us=None, groups=None))]
+#[pyo3(signature = (energies, isotopes=None, temperature_k=defaults::TEMPERATURE_K, flight_path_m=None, delta_t_us=None, delta_l_m=None, resolution=None, delta_e_us=None, groups=None))]
 #[allow(clippy::too_many_arguments)]
 fn forward_model<'py>(
     py: Python<'py>,
@@ -67,9 +56,21 @@ fn forward_model<'py>(
     let resolution =
         build_resolution(flight_path_m, delta_t_us, delta_l_m, resolution, delta_e_us)?;
     let energies = energies.to_vec();
-    let t =
-        py.detach(move || preview(&energies, &materials, &densities, temperature_k, resolution))?;
-    Ok(PyArray1::from_vec(py, t))
+    let t = py
+        .detach(move || {
+            let mut inputs = Vec::new();
+            for (group, density) in materials.into_iter().zip(densities) {
+                for (member, fraction) in group {
+                    inputs.push((
+                        std::sync::Arc::unwrap_or_clone(member),
+                        member_density(density, fraction),
+                    ));
+                }
+            }
+            predict(&energies, &inputs, temperature_k, resolution.as_ref())
+        })
+        .map_err(super::analysis::error)?;
+    Ok(PyArray1::from_vec(py, t.predicted))
 }
 
 /// Result of a trace-detectability analysis.
@@ -79,7 +80,7 @@ fn forward_model<'py>(
 /// full |ΔT| spectrum for plotting.
 #[pyclass(name = "TraceDetectabilityReport")]
 struct PyTraceDetectabilityReport {
-    inner: detectability::TraceMetrics,
+    inner: nereids_analysis::DetectabilityReport,
 }
 
 #[pymethods]
@@ -156,7 +157,7 @@ impl PyTraceDetectabilityReport {
 /// # Returns
 ///     TraceDetectabilityReport with peak SNR, peak energy, and |ΔT| spectrum.
 #[pyfunction]
-#[pyo3(name = "trace_detectability", signature = (matrix, matrix_density, trace, trace_ppm, energies, i0, temperature_k=293.6, flight_path_m=None, delta_t_us=None, delta_l_m=None, resolution=None, delta_e_us=None, snr_threshold=3.0))]
+#[pyo3(name = "trace_detectability", signature = (matrix, matrix_density, trace, trace_ppm, energies, i0, temperature_k=defaults::TEMPERATURE_K, flight_path_m=None, delta_t_us=None, delta_l_m=None, resolution=None, delta_e_us=None, snr_threshold=defaults::TRACE_THRESHOLD))]
 #[allow(clippy::too_many_arguments)]
 fn py_trace_detectability(
     py: Python<'_>,
@@ -183,26 +184,23 @@ fn py_trace_detectability(
     let matrix_data = matrix.inner.clone();
     let trace_data = trace.inner.clone();
 
-    let report = py.detach(move || {
-        let matrix_isotopes = vec![(matrix_data.as_ref(), matrix_density)];
-        let config = detectability::TraceWindow {
-            matrix: &matrix_isotopes,
-            energies: &e_owned,
-            i0,
+    let (mut results, mut errors) = py.detach(move || {
+        detectability(
+            &[((*matrix_data).clone(), matrix_density)],
+            [(String::new(), (*trace_data).clone(), trace_ppm)],
+            &e_owned,
             temperature_k,
-            resolution: res_fn.as_ref(),
+            res_fn.as_ref(),
+            i0,
             snr_threshold,
-        };
-        detectability::trace_detectability(&detectability::TraceConfig {
-            window: &config,
-            trace: &trace_data,
-            trace_ppm,
-        })
-        .map_err(|e| format!("trace_detectability failed: {e:?}"))
+        )
     });
-    let report = report.map_err(pyo3::exceptions::PyValueError::new_err)?;
-
-    Ok(PyTraceDetectabilityReport { inner: report })
+    if let Some((_, error)) = errors.pop() {
+        return Err(super::analysis::error(error));
+    }
+    Ok(PyTraceDetectabilityReport {
+        inner: results.remove(0).1,
+    })
 }
 
 /// Estimate detectability for each trace isotope in a common matrix.
@@ -224,7 +222,7 @@ fn py_trace_detectability(
 /// # Returns
 ///     List of (isotope_name, TraceDetectabilityReport) sorted by peak_snr descending.
 #[pyfunction]
-#[pyo3(name = "trace_detectability_survey", signature = (matrix, matrix_density, trace_candidates, trace_ppm, energies, i0, temperature_k=293.6, flight_path_m=None, delta_t_us=None, delta_l_m=None, resolution=None, delta_e_us=None, snr_threshold=3.0))]
+#[pyo3(name = "trace_detectability_survey", signature = (matrix, matrix_density, trace_candidates, trace_ppm, energies, i0, temperature_k=defaults::TEMPERATURE_K, flight_path_m=None, delta_t_us=None, delta_l_m=None, resolution=None, delta_e_us=None, snr_threshold=defaults::TRACE_THRESHOLD))]
 #[allow(clippy::too_many_arguments)]
 fn py_trace_detectability_survey(
     py: Python<'_>,
@@ -247,454 +245,78 @@ fn py_trace_detectability_survey(
 
     let res_fn = build_resolution(flight_path_m, delta_t_us, delta_l_m, resolution, delta_e_us)?;
 
-    let candidates: Vec<ResonanceData> = trace_candidates
-        .into_iter()
-        .map(|d| Arc::unwrap_or_clone(d.inner))
-        .collect();
-
-    let e_owned = e.to_vec();
-    let matrix_data = matrix.inner.clone();
-
-    let results = py.detach(move || {
-        let matrix_isotopes = vec![(matrix_data.as_ref(), matrix_density)];
-        let config = detectability::TraceWindow {
-            matrix: &matrix_isotopes,
-            energies: &e_owned,
-            i0,
-            temperature_k,
-            resolution: res_fn.as_ref(),
-            snr_threshold,
-        };
-        detectability::trace_detectability_survey(
-            &config,
-            &candidates.iter().collect::<Vec<_>>(),
+    let energies = e.to_vec();
+    let traces = trace_candidates.into_iter().map(|d| {
+        let iso = &d.inner.isotope;
+        (
+            format!("{}-{}", iso.element_symbol().unwrap_or("?"), iso.a()),
+            std::sync::Arc::unwrap_or_clone(d.inner),
             trace_ppm,
         )
-        .map_err(|e| format!("trace_detectability_survey failed: {e:?}"))
     });
-    let results = results.map_err(pyo3::exceptions::PyValueError::new_err)?;
-
+    let (results, errors) = py.detach(move || {
+        detectability(
+            &[((*matrix.inner).clone(), matrix_density)],
+            traces,
+            &energies,
+            temperature_k,
+            res_fn.as_ref(),
+            i0,
+            snr_threshold,
+        )
+    });
+    if let Some((_, error)) = errors.into_iter().next() {
+        return Err(super::analysis::error(error));
+    }
     Ok(results
         .into_iter()
-        .map(|(name, report)| (name, PyTraceDetectabilityReport { inner: report }))
+        .map(|(name, inner)| (name, PyTraceDetectabilityReport { inner }))
         .collect())
 }
 
-fn parameter((start, lower, upper): Limits) -> PyResult<Parameter> {
-    if !start.is_finite() || !(lower <= start && start <= upper) {
-        return Err(PyValueError::new_err(
-            "parameter must have a finite initial value within bounds",
-        ));
-    }
-    Ok(if lower == upper {
-        Parameter::Fixed(start)
-    } else {
-        Parameter::Free {
-            start,
-            lower,
-            upper,
-        }
-    })
-}
-
-fn parameters<const N: usize>(values: Vec<Limits>) -> PyResult<[Parameter; N]> {
-    values
-        .into_iter()
-        .map(parameter)
-        .collect::<PyResult<Vec<_>>>()?
-        .try_into()
-        .map_err(|_| PyValueError::new_err(format!("expected {N} parameters")))
-}
-
-pub(super) fn calibration_result(
-    py: Python<'_>,
-    (inner, quality): (
-        Calibration,
-        nereids_physics::calibration::CalibrationStatistics,
-    ),
-) -> PyResult<Py<PyAny>> {
-    use nereids_physics::calibration::FitStatistic;
-    let stats = PyDict::new(py);
-    match quality.statistic {
-        FitStatistic::ChiSquare(x) => stats.set_item("chi_square", x)?,
-        FitStatistic::Deviance(x) => stats.set_item("deviance", x)?,
-    }
-    stats.set_item("degrees_of_freedom", quality.degrees_of_freedom)?;
-    stats.set_item("termination", quality.termination)?;
-    stats.set_item("iterations", quality.iterations)?;
-    stats.set_item("refinement_level", quality.refinement_level)?;
-    stats.set_item("max_grid_shift", quality.max_grid_shift)?;
-    stats.set_item("reference_energy_ev", quality.reference_energy_ev)?;
-    (PyCalibration { inner }, stats).into_py_any(py)
-}
-
-/// Weighted transmission fit with parameter estimates and covariance.
-#[pyclass(name = "TransmissionFit", get_all, frozen)]
-struct PyFit {
-    undetermined: Vec<String>,
-    dropped_infinite_sigma: usize,
-    bin_averaged: bool,
-    refinement_level: usize,
-    max_grid_shift: Option<f64>,
-    termination: &'static str,
-    predicted: Vec<f64>,
-    densities: Vec<f64>,
-    uncertainties: Vec<Option<f64>>,
-    temperature_k: f64,
-    temperature_uncertainty: Option<f64>,
-    normalization: [f64; 3],
-    background: [f64; 5],
-    reference_energy_ev: f64,
-    t0_us: f64,
-    flight_path_m: f64,
-    chi_square: f64,
-    statistic: f64,
-    degrees_of_freedom: usize,
-    iterations: usize,
-    covariance: Vec<Vec<f64>>,
-    roles: Vec<String>,
-    values: Vec<f64>,
-    active_bounds: Vec<String>,
-}
-impl From<TransmissionFit> for PyFit {
-    fn from(f: TransmissionFit) -> Self {
-        let n = f.parameters.len();
-        let mut covariance = vec![vec![f64::NAN; n]; n];
-        let estimated: Vec<_> = f
-            .parameters
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| p.standard_error.map(|_| i))
-            .collect();
-        for (&i, row) in estimated.iter().zip(&f.covariance) {
-            for (&j, &value) in estimated.iter().zip(row) {
-                covariance[i][j] = value;
-            }
-        }
-        let mut out = Self {
-            undetermined: f.undetermined.iter().map(|r| format!("{r:?}")).collect(),
-            dropped_infinite_sigma: f.dropped_infinite_sigma,
-            bin_averaged: f.bin_averaged,
-            termination: match f.termination {
-                Termination::Statistical => "statistical",
-                Termination::StepSize => "step_size",
-            },
-            predicted: f.predicted,
-            densities: vec![],
-            uncertainties: vec![],
-            temperature_k: 0.,
-            temperature_uncertainty: None,
-            normalization: [0.; 3],
-            background: [0.; 5],
-            reference_energy_ev: f.reference_energy_ev,
-            t0_us: 0.,
-            flight_path_m: 0.,
-            chi_square: f.chi_square,
-            statistic: f.chi_square,
-            degrees_of_freedom: f.degrees_of_freedom,
-            iterations: f.iterations,
-            refinement_level: f.refinement_level,
-            max_grid_shift: f.max_grid_shift,
-            covariance,
-            roles: vec![],
-            values: vec![],
-            active_bounds: vec![],
-        };
-        for p in f.parameters {
-            out.roles.push(format!("{:?}", p.role));
-            out.values.push(p.value);
-            out.active_bounds.push(format!("{:?}", p.bound));
-            match p.role {
-                Role::Density(_) => {
-                    out.densities.push(p.value);
-                    out.uncertainties.push(p.standard_error);
-                }
-                Role::Temperature => {
-                    out.temperature_k = p.value;
-                    out.temperature_uncertainty = p.standard_error;
-                }
-                Role::Normalization(i) => out.normalization[i] = p.value,
-                Role::Background(i) => out.background[i] = p.value,
-                Role::TimeZero => out.t0_us = p.value,
-                Role::FlightPath => out.flight_path_m = p.value,
-                Role::Resolution(_) => {}
-            }
-        }
-        out
-    }
-}
-
-#[derive(FromPyObject)]
-#[pyo3(from_item_all)]
-struct Options {
-    region: Option<(Vec<bool>, bool, bool, bool)>,
-    bin_edges_us: Option<Vec<f64>>,
-    incident_flux: Option<Vec<(f64, f64)>>,
-    densities: Vec<Limits>,
-    temperature: Limits,
-    normalization: Vec<Limits>,
-    reference_energy_ev: Option<f64>,
-    background: Vec<Limits>,
-    t0_us: Limits,
-    flight_path_m: Limits,
-    family: String,
-    shape: Vec<Limits>,
-    grid: Option<GridSpec>,
-    width_reference_ev: f64,
-}
-fn error(e: TransmissionError) -> PyErr {
-    PyValueError::new_err(format!("{e:?}"))
-}
-
-fn owned_spectra<T: numpy::Element + Copy>(
-    input: numpy::PyReadonlyArrayDyn<T>,
-    live: Option<&[bool]>,
-) -> PyResult<Vec<T>> {
-    let array = input.as_array();
-    let Some((&bins, detector)) = array.shape().split_first() else {
-        return Err(PyValueError::new_err("expected a time axis"));
-    };
-    let size = if let Some(mask) = live {
-        if mask.len() != detector.iter().product::<usize>() {
-            return Err(PyValueError::new_err("mask must match detector dimensions"));
-        }
-        bins * mask.iter().filter(|p| **p).count()
-    } else {
-        array.len()
-    };
-    let mut spectra = Vec::with_capacity(size);
-    for (pixel, spectrum) in array.lanes(ndarray::Axis(0)).into_iter().enumerate() {
-        if live.is_none_or(|mask| mask[pixel]) {
-            spectra.extend(spectrum.iter().copied());
-        }
-    }
-    Ok(spectra)
-}
-
-#[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature=(mode, times, values, sigma, excluded, rows, columns, isotopes, groups, options, resolution, calibration, progress, live=None))]
-fn _transmission(
+#[allow(clippy::too_many_arguments)]
+fn _detectability(
     py: Python<'_>,
-    mode: &str,
-    times: numpy::PyReadonlyArray1<f64>,
-    values: numpy::PyReadonlyArrayDyn<f64>,
-    sigma: numpy::PyReadonlyArrayDyn<f64>,
-    excluded: numpy::PyReadonlyArrayDyn<bool>,
-    rows: usize,
-    columns: usize,
-    isotopes: Option<Vec<PyResonanceData>>,
-    groups: Option<Vec<PyIsotopeGroup>>,
-    options: Options,
+    matrix: Vec<(PyResonanceData, f64)>,
+    traces: Vec<(String, PyResonanceData, f64)>,
+    energies: Vec<f64>,
+    temperature_k: f64,
+    i0: f64,
+    snr_threshold: f64,
     resolution: Option<PyResolution>,
-    calibration: Option<PyCalibration>,
-    progress: Option<Py<PyAny>>,
-    live: Option<numpy::PyReadonlyArray1<bool>>,
-) -> PyResult<Py<PyAny>> {
-    let times = times.as_slice()?.to_vec();
-    let live = live.as_ref().map(|a| a.as_slice()).transpose()?;
-    let values = owned_spectra(values, live)?;
-    let sigma = owned_spectra(sigma, live)?;
-    let excluded = owned_spectra(excluded, live)?;
-    let members = members(isotopes, groups)?;
-    let groups: Vec<Vec<_>> = members
-        .iter()
-        .map(|g| g.iter().map(|(d, f)| (d.as_ref(), *f)).collect())
-        .collect();
-    let scale = calibration.as_ref().map_or(
-        EnergyScale {
-            t0_us: options.t0_us.0,
-            flight_path_m: options.flight_path_m.0,
-        },
-        |c| c.inner.energy_scale,
-    );
-    let instrument = match options.family.as_str() {
-        "fixed" => Instrument::Fixed(
-            resolution
-                .ok_or_else(|| PyValueError::new_err("fixed resolution requires an instrument"))?
-                .into(),
-        ),
-        "gaussian" => Instrument::Gaussian(parameters(options.shape)?),
-        "moderator" => Instrument::Moderator {
-            grid: grid(
-                options
-                    .grid
-                    .ok_or_else(|| PyValueError::new_err("moderator requires synthesis grid"))?,
-            ),
-            shape: parameters(options.shape)?,
-        },
-        "tabulated" => {
-            let Some(PyResolution::Tabulated(PyTabulatedResolution { inner })) = resolution else {
-                return Err(PyValueError::new_err("tabulated widths require a table"));
-            };
-            Instrument::Tabulated {
-                base: inner,
-                width: parameters(options.shape)?,
-                reference_ev: options.width_reference_ev,
-            }
-        }
-        _ => return Err(PyValueError::new_err("unknown resolution family")),
-    };
-    let mut window_mask = vec![true; times.len()];
-    if times.is_empty()
-        || sigma.len() != values.len()
-        || excluded.len() != sigma.len()
-        || !sigma.len().is_multiple_of(times.len())
-    {
-        return Err(PyValueError::new_err(
-            "mask and uncertainty lengths must match spectra",
-        ));
-    }
-    for (i, &s) in sigma.iter().enumerate() {
-        window_mask[i % times.len()] &= s == f64::INFINITY || excluded[i];
-    }
-    let mut layout = Layout {
-        densities: options
-            .densities
-            .iter()
-            .copied()
-            .map(parameter)
-            .collect::<PyResult<_>>()?,
-        temperature_k: parameter(options.temperature)?,
-        normalization: Normalization::new(
-            parameters(options.normalization)?,
-            options.reference_energy_ev,
-            &times,
-            scale,
-            Some(&window_mask),
+) -> PyResult<Vec<(String, Py<PyAny>)>> {
+    let resolution = resolution.map(Into::into);
+    let (results, errors) = py.detach(move || {
+        let matrix: Vec<_> = matrix
+            .into_iter()
+            .map(|(r, d)| (std::sync::Arc::unwrap_or_clone(r.inner), d))
+            .collect();
+        let traces = traces
+            .into_iter()
+            .map(|(n, r, d)| (n, std::sync::Arc::unwrap_or_clone(r.inner), d));
+        detectability(
+            &matrix,
+            traces,
+            &energies,
+            temperature_k,
+            resolution.as_ref(),
+            i0,
+            snr_threshold,
         )
-        .map_err(|e| PyValueError::new_err(format!("{e:?}")))?,
-        background: parameters(options.background)?,
-        time_zero_us: parameter(options.t0_us)?,
-        path_m: parameter(options.flight_path_m)?,
-        instrument,
-    };
-    if let Some(c) = calibration {
-        layout.apply_calibration(&c.inner);
+    });
+    if let Some((_, error)) = errors.into_iter().next() {
+        return Err(super::analysis::error(error));
     }
-    let config = TransmissionConfig {
-        groups: &groups,
-        layout,
-    };
-    let data = TransmissionData {
-        bin_edges_us: options.bin_edges_us.as_deref(),
-        incident_flux: options.incident_flux.as_deref(),
-        times_us: &times,
-        transmission: &values,
-        sigma: &sigma,
-        excluded: Some(&excluded),
-    };
-    match mode {
-        "fit" => PyFit::from(
-            py.detach(|| fit_transmission(&data, &config))
-                .map_err(error)?,
-        )
-        .into_py_any(py),
-        "calibrate" => {
-            let densities: Vec<_> = options.densities.iter().map(|p| p.0).collect();
-            let reference = Reference {
-                densities: &densities,
-                temperature_k: options.temperature.0,
-            };
-            calibration_result(
-                py,
-                py.detach(|| calibrate_transmission(&data, &reference, &config))
-                    .map_err(error)?,
-            )
-        }
-        "map" => {
-            let cube = TransmissionCube {
-                bin_edges_us: data.bin_edges_us,
-                incident_flux: data.incident_flux,
-                rows,
-                columns,
-                times_us: &times,
-                transmission: &values,
-                sigma: &sigma,
-                excluded: Some(&excluded),
-            };
-            let region = options
-                .region
-                .as_ref()
-                .map(|(pixels, n, b, t)| RegionNuisance {
-                    pixels,
-                    normalization: *n,
-                    background: *b,
-                    temperature: *t,
-                });
-            let map = py
-                .detach(|| {
-                    super::core::with_progress(progress.as_ref(), |cancel| {
-                        map_transmission_with_region(
-                            &cube,
-                            &config,
-                            &Progress { cancel },
-                            region.as_ref(),
-                        )
-                    })
-                })?
-                .map_err(error)?;
-            let pixels: Vec<_> = map
-                .pixels
-                .into_iter()
-                .map(|r| match r {
-                    Ok(f) => (Some(PyFit::from(f)), None),
-                    Err(e) => (None, Some(format!("{e:?}"))),
-                })
-                .collect();
-            let held: Vec<_> = map
-                .held_nuisance
-                .into_iter()
-                .map(|(role, bound, determined)| {
-                    (format!("{role:?}"), format!("{bound:?}"), determined)
-                })
-                .collect();
-            (pixels, map.complete, map.region_fit.map(PyFit::from), held).into_py_any(py)
-        }
-        _ => Err(PyValueError::new_err("unknown transmission operation")),
-    }
-}
-
-fn preview(
-    energies: &[f64],
-    materials: &[Group],
-    densities: &[f64],
-    temperature: f64,
-    resolution: Option<Resolution>,
-) -> PyResult<Vec<f64>> {
-    if energies.is_empty() {
-        return Ok(vec![]);
-    }
-    use Parameter::Fixed;
-    let scale = EnergyScale::nominal(resolution.as_ref().map_or(1., Resolution::flight_path_m));
-    let times = energies
-        .iter()
-        .map(|&e| scale.tof_us(e))
-        .collect::<Vec<_>>();
-    let groups = materials
-        .iter()
-        .map(|group| group.iter().map(|(d, f)| (d.as_ref(), *f)).collect())
-        .collect::<Vec<_>>();
-    let layout = Layout {
-        densities: densities.iter().copied().map(Fixed).collect(),
-        temperature_k: Fixed(temperature),
-        normalization: Normalization {
-            reference_ev: 1.,
-            coefficients: [Fixed(1.), Fixed(0.), Fixed(0.)],
-        },
-        background: [Fixed(0.); 5],
-        time_zero_us: Fixed(0.),
-        path_m: Fixed(scale.flight_path_m),
-        instrument: resolution.map_or(Instrument::Gaussian([Fixed(0.); 3]), Instrument::Fixed),
-    };
-    predict_transmission(
-        &times,
-        &TransmissionConfig {
-            groups: &groups,
-            layout,
-        },
-    )
-    .map_err(error)
+    results
+        .into_iter()
+        .map(|(name, report)| {
+            Ok((
+                name,
+                super::analysis::record(py, &report)?.into_any().unbind(),
+            ))
+        })
+        .collect()
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -702,7 +324,5 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(forward_model, m)?)?;
     m.add_function(wrap_pyfunction!(py_trace_detectability, m)?)?;
     m.add_function(wrap_pyfunction!(py_trace_detectability_survey, m)?)?;
-
-    m.add_class::<PyFit>()?;
-    m.add_function(wrap_pyfunction!(_transmission, m)?)
+    m.add_function(wrap_pyfunction!(_detectability, m)?)
 }

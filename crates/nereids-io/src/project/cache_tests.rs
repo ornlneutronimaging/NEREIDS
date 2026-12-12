@@ -1,4 +1,5 @@
-use super::{PROJECT_SCHEMA_VERSION, ProjectSnapshot, load_project, save_project};
+use super::tests::load_project;
+use super::{PROJECT_SCHEMA_VERSION, ProjectSnapshot, save_project};
 use hdf5::types::VarLenUnicode;
 use nereids_endf::parser::parse_endf;
 

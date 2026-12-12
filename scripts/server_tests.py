@@ -121,8 +121,10 @@ def main():
     if args.filter and not args.package:
         parser.error("--filter requires --package")
     report = []
-    gate, groups = rust_tests(args.package, args.filter)
     with tempfile.TemporaryDirectory() as tmp:
+        if not args.package:
+            os.environ["NEREIDS_GUI_REPORTS"] = str(Path(tmp) / "gui-reports.json")
+        gate, groups = rust_tests(args.package, args.filter)
         json_file = Path(tmp) / "pytest.json"
         if not args.package:
             setup = run(["pixi", "run", "build"]).returncode

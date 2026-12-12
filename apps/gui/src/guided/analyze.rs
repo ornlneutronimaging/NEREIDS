@@ -1,12 +1,11 @@
 mod image;
 mod results;
-mod run;
+pub(super) mod run;
 mod spectrum;
 mod ticks;
 
 use crate::fit_display::SpectrumDisplay;
 use crate::state::{AppState, EndfStatus, FitInput, InputMode, RoiSelection, SpectrumAxis};
-use crate::transmission::Settings;
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::{
     RoiEditorResult, apply_colormap, data_range, show_colormapped_image_with_roi,
@@ -23,8 +22,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
-pub(crate) use run::calibrate_pixel;
 pub(crate) use run::{Selection, run};
+pub(crate) use run::{calibrate_pixel, map_pixel};
 
 struct TickRow<'a> {
     z: u32,
@@ -61,7 +60,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         InputMode::TransmissionTiff | InputMode::Hdf5Histogram | InputMode::Hdf5Event
     ) && state.normalized.is_none()
         && state.sample_data.is_some()
-        && state.spectrum_values.is_some()
+        && state.spectrum_values().is_some()
     {
         crate::guided::normalize::prepare_transmission(state);
     }
@@ -227,10 +226,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 if cb.changed() {
                     state.fit_energy_range = if restrict_enabled {
 
-                        state
-                            .energies
-                            .as_ref()
-                            .and_then(|e| Some((e.first()?.min(*e.last()?), e.first()?.max(*e.last()?))))
+                        state.energies.as_deref().and_then(nereids_analysis::defaults::full_window)
                     } else {
                         None
                     };
@@ -260,7 +256,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 .on_hover_text("Fit constant, slope and curvature in log energy independently for each spectrum.");
                 let mut automatic=state.normalization_reference_ev.is_none();
                 if ui.checkbox(&mut automatic,"Use fit-window midpoint for normalization").changed(){
-                    state.normalization_reference_ev=if automatic {None} else {Some(1.)};
+                    state.normalization_reference_ev=if automatic {None} else {Some(nereids_analysis::defaults::REFERENCE_ENERGY_EV)};
                     state.clear_analyze_downstream();
                 }
                 if let Some(e)=state.normalization_reference_ev.as_mut()
@@ -272,12 +268,13 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                     let result=calibrate_pixel(state);
                     match result{
                         Ok((c, quality)) => {
-                            use nereids_physics::calibration::FitStatistic;
+                            use nereids_analysis::Statistic as FitStatistic;
                             let (label, value) = match quality.statistic {
                                 FitStatistic::ChiSquare(x) => ("chi-square", x),
                                 FitStatistic::Deviance(x) => ("deviance", x),
                             };
                             state.calibration = Some(c);
+                            state.calibration_report=Some(quality.clone());
                             state.clear_analyze_downstream();
                             state.status_message = format!("Reference calibration applied with {label} {value:.1} for {} degrees of freedom.", quality.degrees_of_freedom);
                         }
@@ -288,6 +285,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                     results::calibration_summary(ui, c);
                     if ui.button("Clear reference calibration").clicked() {
                         state.calibration = None;
+                        state.calibration_report=None;
                         state.clear_analyze_downstream();
                     }
                 }
@@ -389,6 +387,9 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
     }
 
     let result = state.spatial_result.as_ref()?;
+    if result.report.is_some() {
+        return run::map_pixel(state, y, x).map(SpectrumDisplay::from_report);
+    }
     let shape = result.converged_map.shape();
     if y >= shape[0] || x >= shape[1] || !result.converged_map[[y, x]] {
         return None;
@@ -415,22 +416,9 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
         [maps[0][[y, x]], maps[1][[y, x]], maps[2][[y, x]]]
     });
 
-    let termination = result
-        .termination_map
-        .get((y, x))
-        .copied()
-        .flatten()
-        .or_else(|| {
-            let fit = state
-                .counts_spatial
-                .as_ref()?
-                .get((y, x))?
-                .as_ref()?
-                .as_ref()
-                .ok()?;
-            Some(("Stationary Poisson score", fit.iterations))
-        });
+    let termination = result.termination_map.get((y, x)).copied().flatten();
     Some(SpectrumDisplay {
+        report: None,
         densities,
         uncertainties,
         reduced_chi_squared: result.chi_squared_map[[y, x]],
@@ -445,11 +433,6 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
             .map(|map| map[[y, x]]),
         anorm: result.anorm_map.as_ref().map_or(1.0, |map| map[[y, x]]),
         background,
-
-        back_d: result.back_d_map.as_ref().map(|map| map[[y, x]]),
-        back_f: result.back_f_map.as_ref().map(|map| map[[y, x]]),
-        t0_us: result.t0_us_map.as_ref().map(|map| map[[y, x]]),
-        l_scale: result.l_scale_map.as_ref().map(|map| map[[y, x]]),
 
         energy_scale_flight_path_m: result.energy_scale_flight_path_m,
 
@@ -496,9 +479,11 @@ mod fit_input_tests {
     #[test]
     fn counts_fit_uses_sample_to_open_beam_charge() {
         let mut state = AppState {
-            spectrum_values: Some(Arc::new(vec![100.0, 101.0, 102.0])),
-            spectrum_unit: nereids_io::spectrum::SpectrumUnit::TofMicroseconds,
-            spectrum_kind: nereids_io::spectrum::SpectrumValueKind::BinEdges,
+            axis: nereids_analysis::Axis {
+                values: vec![100.0, 101.0, 102.0],
+                unit: nereids_io::spectrum::SpectrumUnit::TofMicroseconds,
+                kind: nereids_io::spectrum::SpectrumValueKind::BinEdges,
+            },
             proton_charge_sample: 12.0,
             proton_charge_ob: 2.0,
             sample_data: Some(Arc::new(ndarray::Array3::ones((2, 1, 1)))),
@@ -521,13 +506,11 @@ mod fit_input_tests {
             }],
             ..AppState::default()
         };
-        state.beamline.flight_path_m = 15.;
-        let config = crate::counts::Acquisition::new(&state).unwrap();
-        assert_eq!(config.template.exposure_ratio, 6.0);
+        state.geometry.flight_path_m = Some(15.);
+        assert_eq!(state.counts_charge_ratio(), 6.0);
         state.counts_charge_ratio_override = Some(1.0);
         state.proton_charge_sample = 20.0;
-        let config = crate::counts::Acquisition::new(&state).unwrap();
-        assert_eq!(config.template.exposure_ratio, 1.0);
+        assert_eq!(state.counts_charge_ratio(), 1.0);
         state.counts_charge_ratio_override = None;
         assert_eq!(state.counts_charge_ratio(), 10.0);
         state.input_mode = InputMode::Hdf5Histogram;
@@ -562,7 +545,10 @@ mod fit_input_tests {
             assert!(state.pending_spatial.is_none());
             assert!(!state.is_fitting);
             assert!(state.fitting_progress.is_none());
-            assert!(tx.send(Err("discarded".into())).is_err());
+            assert!(
+                tx.send(Err(nereids_analysis::AnalysisError::Cancelled))
+                    .is_err()
+            );
         }
     }
 }
