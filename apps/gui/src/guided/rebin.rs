@@ -126,25 +126,25 @@ fn rebin_inputs(state: &AppState) -> Result<(), nereids_analysis::AnalysisError>
     if state.input_mode == InputMode::TransmissionTiff
         || (state.input_mode == InputMode::TiffPair && state.open_beam_data.is_none())
     {
-        return Err(nereids_analysis::AnalysisError::rebin_counts());
+        return Err(crate::notice::operation::rebin_counts());
     }
     if state.axis.kind != SpectrumValueKind::BinEdges {
-        return Err(nereids_analysis::AnalysisError::missing_edges());
+        return Err(crate::notice::operation::missing_edges());
     }
     let sample = state
         .sample_data
         .as_ref()
-        .ok_or_else(nereids_analysis::AnalysisError::missing_sample)?;
+        .ok_or_else(crate::notice::operation::missing_sample)?;
     let edges = state
         .spectrum_values()
-        .ok_or_else(nereids_analysis::AnalysisError::missing_edges)?;
+        .ok_or_else(crate::notice::operation::missing_edges)?;
     if edges.len().checked_sub(1) != Some(sample.shape()[0])
         || state
             .open_beam_data
             .as_ref()
             .is_some_and(|ob| ob.shape() != sample.shape())
     {
-        return Err(nereids_analysis::AnalysisError::rebin_shape());
+        return Err(crate::notice::operation::rebin_shape());
     }
     Ok(())
 }

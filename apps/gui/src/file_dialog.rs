@@ -610,10 +610,6 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
             state.export_directory = Some(path);
             return;
         }
-        SaveTilePng { .. } if state.job.is_some() => {
-            state.notices.refuse(state.guided_step, "PNG was not saved. Wait for the job to finish or cancel it, then choose Save PNG again.".into());
-            return;
-        }
         SaveTilePng { .. } => Op::Export,
         InstallLocalEndf { .. } => Op::Fetch,
         ResolutionFile(_) => Op::Pulse,
@@ -630,8 +626,18 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
         SpectrumFile => Op::Axis,
         TiffOpenBeam | Hdf5OpenBeam { .. } => Op::Beam,
     };
-    if state.job.is_some() {
-        state.notices.refuse(state.guided_step, format!("{} did not start. Wait for the job to finish or cancel it, then choose the file again.",crate::notice::operation_name(op)));
+    if let Some(job) = &state.job {
+        let message = if matches!(intent, SaveTilePng { .. }) {
+            "PNG was not saved. Wait for the job to finish or cancel it, then choose Save PNG again.".into()
+        } else {
+            format!(
+                "{} did not start. Wait for the job to finish or cancel it, then choose the file again.",
+                crate::notice::operation_name(op)
+            )
+        };
+        state
+            .notices
+            .refuse(state.guided_step, Some(job.op), message);
         return;
     }
     let fitted = state.normalized.is_some() || state.has_results();

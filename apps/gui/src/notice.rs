@@ -1,7 +1,6 @@
 use crate::state::{AppState, GuidedStep};
 use nereids_analysis::AnalysisError;
-mod operation;
-use nereids_io::error::IoError;
+pub(crate) mod operation;
 pub(crate) use operation::Operation;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -25,6 +24,18 @@ impl Severity {
 pub(crate) enum Action {
     Fit,
     Repeat,
+    Folder,
+    Project,
+    SaveAs,
+    Pulse,
+    Sample,
+    Spectrum,
+    Beam,
+    FullRange,
+    Settings,
+    Inputs,
+    InspectMap,
+    Refit,
     Review,
     Log,
     LocalData,
@@ -187,7 +198,12 @@ impl Default for Notices {
 impl Notices {
     pub(crate) fn previous_crash(&mut self, dir: &std::path::Path) {
         if let Some(report) = crate::logging::take_crash(dir) {
-            self.error(Operation::Crash, Operation::Crash.failure().into(), report);
+            self.error(
+                Operation::Crash,
+                Operation::Crash.failure().into(),
+                report,
+                Some(Action::Project),
+            );
         }
     }
 
@@ -206,8 +222,12 @@ impl Notices {
             }
         }
         if n.severity != Severity::Info {
-            self.active
-                .retain(|v| v.step != n.step || v.operation != n.operation || v.action != n.action);
+            self.active.retain(|v| {
+                v.step != n.step
+                    || v.operation != n.operation
+                    || v.severity != n.severity
+                    || (n.severity != Severity::Error && v.action != n.action)
+            });
             self.active.push(n.clone());
         }
         self.latest = n;
@@ -225,14 +245,32 @@ impl Notices {
         });
     }
 
-    pub(crate) fn refuse(&mut self, step: GuidedStep, message: String) {
+    pub(crate) fn clear_refusals(&mut self, op: Operation) {
+        let expired = |n: &Notice| n.action == Some(Action::Repeat) && n.operation == Some(op);
+        self.active.retain(|n| !expired(n));
+        if expired(&self.latest) {
+            self.latest = Self::default().latest;
+        }
+        if self.details.as_ref().is_some_and(expired) {
+            self.details = None;
+        }
+    }
+
+    pub(crate) fn refuse(
+        &mut self,
+        step: GuidedStep,
+        operation: Option<Operation>,
+        message: String,
+    ) {
+        self.active
+            .retain(|n| n.step != step || n.action != Some(Action::Repeat));
         self.route(Notice {
             severity: Severity::Warning,
             summary: message.clone(),
             detail: message,
             step,
             action: Some(Action::Repeat),
-            operation: None,
+            operation,
             lines: String::new(),
         });
     }
@@ -256,9 +294,9 @@ impl Notices {
 
     pub(crate) fn unavailable(&mut self, symbols: &str, partial: bool, detail: Option<String>) {
         let error = if detail.is_some() {
-            AnalysisError::fetch_failed(symbols)
+            crate::notice::operation::fetch_failed(symbols)
         } else {
-            AnalysisError::unavailable_isotope(symbols)
+            crate::notice::operation::unavailable_isotope(symbols)
         };
         let summary = error.summary();
         let detail = format!("{symbols}\n{}", detail.unwrap_or_else(|| error.to_string()));
@@ -270,15 +308,20 @@ impl Notices {
             };
             self.warn(&summary, detail, action);
         } else {
-            self.error(Operation::Fetch, summary, detail);
+            self.error(Operation::Fetch, summary, detail, Some(Action::LocalData));
         }
     }
 
     pub(crate) fn analysis(&mut self, op: Operation, error: AnalysisError) {
         if let AnalysisError::Io(nereids_analysis::IoFailure { source, .. }) = &error {
             return match source {
-                Some(source) => self.error(op, op.io_summary(source).into(), source.to_string()),
-                None => self.error(op, op.failure().into(), error.to_string()),
+                Some(source) => self.error(
+                    op,
+                    op.io_summary(source).into(),
+                    source.to_string(),
+                    op.file_action(),
+                ),
+                None => self.error(op, op.failure().into(), error.to_string(), None),
             };
         }
         let fields = serde_json::to_value(&error)
@@ -294,44 +337,60 @@ impl Notices {
                 )
             })
             .unwrap_or_default();
+        let action = match error.remedy() {
+            Some(nereids_analysis::Remedy::WidenFitRange) => Some(Action::FullRange),
+            Some(nereids_analysis::Remedy::AdjustParameters) => Some(Action::Settings),
+            Some(nereids_analysis::Remedy::SupplySpectrum) => Some(Action::Spectrum),
+            Some(nereids_analysis::Remedy::SupplyPulse) => Some(Action::Pulse),
+            Some(nereids_analysis::Remedy::ReviewInputs) => Some(Action::Inputs),
+            None => None,
+        };
         self.error(
             op,
             error.summary(),
-            format!("{error}\n{fields}").trim_end().into(),
+            format!("{}\n{fields}", error.detail()).trim_end().into(),
+            action,
         );
     }
 
-    pub(crate) fn io(&mut self, op: Operation, error: IoError) {
-        self.error(op, op.io_summary(&error).into(), error.to_string());
+    pub(crate) fn io(&mut self, op: Operation, error: impl Into<operation::FileError>) {
+        let (summary, detail, action) = error.into().report(op);
+        self.error(op, summary.into(), detail, action);
     }
 
-    pub(crate) fn error(&mut self, op: Operation, summary: String, detail: String) {
+    pub(crate) fn error(
+        &mut self,
+        op: Operation,
+        summary: String,
+        detail: String,
+        action: Option<Action>,
+    ) {
         self.route(Notice {
             step: self.source,
             summary,
             detail,
             severity: Severity::Error,
             operation: Some(op),
-            action: None,
+            action,
             lines: String::new(),
         });
     }
 }
 
-fn recovery(ui: &mut egui::Ui, state: &mut AppState, op: Operation) {
+fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
     use crate::file_dialog::DialogIntent;
-    use Operation::*;
-    match op {
-        Fetch
+    use Action::*;
+    match action {
+        LocalData
             if state.guided_step == GuidedStep::Configure
                 && ui.button("Load local data").clicked() =>
         {
             crate::guided::configure::install_local_endf_dialog(state)
         }
-        Export if state.results_tab == 3 && ui.button("Choose another folder").clicked() => state
+        Folder if state.results_tab == 3 && ui.button("Choose another folder").clicked() => state
             .file_dialogs
             .pick_folder(DialogIntent::ExportDirectory, Default::default()),
-        Open | Crash if ui.button("Choose project").clicked() => {
+        Project if ui.button("Choose project").clicked() => {
             crate::project::load_project_dialog(state)
         }
         Pulse if ui.button("Choose another pulse file").clicked() => {
@@ -344,31 +403,40 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, op: Operation) {
                 .file_dialogs
                 .pick_file(DialogIntent::ResolutionFile(target), Default::default());
         }
-        Save if ui.button("Save as").clicked() => crate::project::save_project_dialog(state),
-        Tiff | Nexus | Events if ui.button("Choose another sample").clicked() => {
+        SaveAs if ui.button("Save as").clicked() => crate::project::save_project_dialog(state),
+        Sample if ui.button("Choose another sample").clicked() => {
             crate::guided::load::choose_sample(state)
         }
-        Axis | Rebin if ui.button("Choose another spectrum").clicked() => state
+        Spectrum if ui.button("Choose another spectrum").clicked() => state
             .file_dialogs
             .pick_file(DialogIntent::SpectrumFile, Default::default()),
         Beam if ui.button("Choose another beam").clicked() => {
             crate::guided::load::choose_beam(state)
         }
-        Uncertainty if ui.button("Choose uncertainties").clicked() => state
+        Uncertainties if ui.button("Choose uncertainties").clicked() => state
             .file_dialogs
             .pick_file(DialogIntent::Uncertainties, Default::default()),
-        Pixel | Region
-            if state.fit_energy_range.is_some() && ui.button("Use full range").clicked() =>
-        {
+        FullRange if state.fit_energy_range.is_some() && ui.button("Use full range").clicked() => {
             state.fit_energy_range = None
         }
-        Pixel | Region | Map | Calibrate
-            if !state.expert && ui.button("Show fit settings").clicked() =>
-        {
+        Settings if !state.expert && ui.button("Show fit settings").clicked() => {
             state.expert = true
         }
-        Normalize if ui.button("Review input files").clicked() => {
-            state.guided_step = GuidedStep::Load
+        Inputs if ui.button("Review input files").clicked() => state.guided_step = GuidedStep::Load,
+        InspectMap if ui.button("View fitted map").clicked() => {
+            state.map_cursor = state.selected_pixel.or(Some((0, 0)));
+            state.results_tab = 0;
+            state
+                .notices
+                .active
+                .retain(|n| n.action != Some(InspectMap));
+            if state.notices.latest.action == Some(InspectMap) {
+                state.notices.latest = Notices::default().latest;
+            }
+        }
+        Refit if ui.button("Fit again").clicked() => {
+            state.notices.active.retain(|n| n.action != Some(Refit));
+            crate::edits::refit(state);
         }
         _ => {}
     }
@@ -422,8 +490,8 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.label(&n.summary);
                 ui.horizontal_wrapped(|ui| {
                     ui.add_enabled_ui(state.job.is_none(), |ui| {
-                        if let Some(op) = n.operation {
-                            recovery(ui, state, op);
+                        if let Some(action) = n.action {
+                            recovery(ui, state, action);
                         }
                     });
                     if ui.button("Show log").clicked() {

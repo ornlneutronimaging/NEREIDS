@@ -373,6 +373,7 @@ fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     s.detect_matrix_entries[0].endf_status = EndfStatus::Failed;
     crate::edits::refit(s);
     assert!(s.job.is_none() && s.detect_stale);
+    assert!(s.notices.latest.action == Some(crate::notice::Action::Repeat));
     s.detect_matrix_entries[0].endf_status = EndfStatus::Loaded;
     s.detect_energy_min = 20.;
     s.detect_energy_max = 10.;
@@ -698,4 +699,79 @@ pub(super) fn late_spectrum(gui: &mut Gui, root: &std::path::Path) {
     gui.get_by_label_contains("then choose the file again.");
     gui.get_by_label("Check the file picker.");
     assert!(gui.state().state.spectrum_path.is_none());
+}
+
+pub(super) fn check_expiry(gui: &mut Gui) {
+    gui.run_steps(2);
+    assert!(gui.query_by_label("Dismiss message").is_none());
+    let notices = &gui.state().state.notices;
+    assert!(notices.latest.action != Some(crate::notice::Action::Repeat));
+    assert!(
+        notices
+            .active
+            .iter()
+            .all(|n| n.action != Some(crate::notice::Action::Repeat))
+    );
+}
+
+pub(super) fn missing_report(gui: &mut Gui) {
+    let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
+    let report = fit.report.take().unwrap();
+    dispatch(gui, Role::Button, "Export results");
+    gui.get_by_label("This fit has no report. Inspect the map or fit again.");
+    assert!(gui.query_by_label("Choose another folder").is_none());
+    dispatch(gui, Role::Button, "View fitted map");
+    assert!(gui.state().state.inspecting_map());
+    gui.state_mut()
+        .state
+        .pixel_fit_result
+        .as_mut()
+        .unwrap()
+        .report = Some(report);
+}
+
+pub(super) fn check_reopened_marks(gui: &Gui) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reports.nrd.h5");
+    let state = &gui.state().state;
+    assert_eq!(state.map_changed, Ok(true));
+    assert_eq!(state.pixel_changed, Ok(false));
+    let mut snap = crate::project::snapshot_from_state(state);
+    snap.rois = vec![[1, 3, 1, 3]];
+    let mut restored = crate::state::AppState::default();
+    let embedded = nereids_io::project::EmbeddedData {
+        sample: state.sample_data.as_deref(),
+        open_beam: state.open_beam_data.as_deref(),
+        spectrum: Some(&state.axis.values),
+    };
+    let report = snap.reports.fit.as_ref().unwrap();
+    assert!(report.provenance.detected_count > 0);
+    assert!(!state.sample_path.as_ref().unwrap().exists());
+    let zero = ndarray::Array2::from_elem((8, 8), false);
+    for (mask, data, changed) in [
+        (snap.detected_dead_pixels.clone(), Some(&embedded), false),
+        (Some(zero.clone()), Some(&embedded), true),
+        (Some(zero), None, false),
+        (None, None, false),
+    ] {
+        snap.detected_dead_pixels = mask;
+        nereids_io::project::save_project_with_data(&path, &snap, data).unwrap();
+        crate::project::load_project_from_path(&mut restored, &path);
+        crate::jobs::wait(&mut restored);
+        assert_eq!(restored.sample_data.is_some(), data.is_some());
+        assert_eq!(restored.rois.len(), 1);
+        assert!(restored.spatial_result.as_ref().unwrap().rois.is_empty());
+        assert_eq!(restored.map_changed, Ok(true));
+        assert_eq!(restored.pixel_changed, Ok(changed));
+        if data.is_none() {
+            assert_eq!(crate::edits::stale(&restored), Some("Detected pixels"));
+            let _ = restored.set_detected_dead_pixels(state.detected_dead_pixels.clone());
+            assert_eq!(crate::edits::stale(&restored), None);
+        }
+        if changed {
+            assert_eq!(crate::edits::stale(&restored), Some("Detected pixels"));
+            guided::normalize::normalize_data(&mut restored);
+            assert_eq!(crate::edits::stale(&restored), None);
+        }
+    }
 }

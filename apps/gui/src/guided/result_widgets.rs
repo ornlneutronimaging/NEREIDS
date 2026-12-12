@@ -1,3 +1,4 @@
+use crate::notice::operation::FileError;
 use crate::state::{AppState, Colormap, ExportFormat, ProvenanceEventKind, TileDisplayState};
 use crate::widgets::design::{self, BadgeVariant};
 use crate::widgets::image_view::{apply_colormap, data_range, render_to_rgba};
@@ -157,10 +158,9 @@ pub(crate) fn save_tile_png(
     path: &std::path::Path,
 ) {
     let mut changed = |detail| {
-        state.notices.error(
+        state.notices.io(
             crate::notice::Operation::Export,
-            "The map changed before the image was saved. Select the tile again and save it.".into(),
-            detail,
+            FileError::ChangedTile(detail),
         )
     };
     let msg = {
@@ -204,10 +204,10 @@ pub(crate) fn save_tile_png(
             .map_or(Colormap::Viridis, |t| t.colormap);
         let rgba = render_to_rgba(data, colormap, Some(result), false);
         let (h, w) = (data.shape()[0] as u32, data.shape()[1] as u32);
-        let save = || -> Result<(), IoError> {
+        let save = || -> Result<(), FileError> {
             let stage =
                 tempfile::tempdir_in(path.parent().unwrap_or_else(|| std::path::Path::new(".")))
-                    .map_err(IoError::Destination)?;
+                    .map_err(FileError::Destination)?;
             let file = stage.path().join(
                 path.file_name()
                     .ok_or_else(|| IoError::WriteError("Invalid filename".into()))?,
@@ -220,7 +220,7 @@ pub(crate) fn save_tile_png(
                 &[file],
                 |a, b| std::fs::rename(a, b),
             )
-            .map_err(IoError::Destination)
+            .map_err(FileError::Destination)
         };
         match save() {
             Ok(()) => format!("Saved PNG: {}", path.display()),
@@ -328,7 +328,7 @@ pub(crate) fn run_export(state: &mut AppState) {
 
 pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
     use crate::notice::Operation::Export;
-    use nereids_io::error::IoError::Destination;
+    use FileError::Destination;
     let dir = match state.export_directory {
         Some(ref d) => d.clone(),
         None => return,
@@ -342,10 +342,9 @@ pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
     let staging = match tempfile::tempdir_in(&dir) {
         Ok(stage) => stage,
         Err(error) => {
-            return state.notices.io(
-                crate::notice::Operation::Export,
-                nereids_io::error::IoError::Destination(error),
-            );
+            return state
+                .notices
+                .io(crate::notice::Operation::Export, Destination(error));
         }
     };
     let format = state.export_kind();
@@ -364,9 +363,12 @@ pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
         };
         export_fit(&dir, staging.path(), &name, report, &state.progress).map_err(Destination)
     } else {
-        return state
-            .notices
-            .analysis(Export, nereids_analysis::AnalysisError::missing_report());
+        return state.notices.io(
+            Export,
+            FileError::MissingReport {
+                map: state.spatial_result.is_some(),
+            },
+        );
     };
 
     match result {
@@ -428,10 +430,10 @@ fn write_export(
     folder: Option<&str>,
     state: &AppState,
     maps: &crate::fit_display::MapDisplay,
-) -> Result<String, IoError> {
+) -> Result<String, FileError> {
     let labels = &maps.isotope_labels;
     if labels.len() != maps.density_count() {
-        return Err(IoError::ExportData(
+        return Err(FileError::ExportData(
             "Every density map requires a fit-result label".into(),
         ));
     }
@@ -444,7 +446,7 @@ fn write_export(
             || label.contains(['/', '\\'])
             || !seen.insert(label.to_lowercase())
         {
-            return Err(IoError::ExportData(format!(
+            return Err(FileError::ExportData(format!(
                 "Invalid or duplicate fit-result label: {label}"
             )));
         }
@@ -455,7 +457,7 @@ fn write_export(
             .map(|i| maps.density_plane(i, errors).cloned())
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| {
-                IoError::ExportData("The map has no estimate for a fitted group.".into())
+                FileError::ExportData("The map has no estimate for a fitted group.".into())
             })
     };
     let density = planes(false)?;
@@ -483,7 +485,7 @@ fn write_export(
     if let Some(report) = &maps.report {
         let data = serde_json::to_vec_pretty(&report.provenance)
             .map_err(|e| IoError::WriteError(e.to_string()))?;
-        std::fs::write(stage.join("fit-settings.json"), data).map_err(IoError::Destination)?;
+        std::fs::write(stage.join("fit-settings.json"), data).map_err(FileError::Destination)?;
     }
     let entries = std::fs::read_dir(stage)
         .and_then(|files| {
@@ -491,12 +493,12 @@ fn write_export(
                 .map(|file| file.map(|f| f.path()))
                 .collect::<Result<Vec<_>, _>>()
         })
-        .map_err(IoError::Destination)?;
+        .map_err(FileError::Destination)?;
     state.progress.publish().map_err(IoError::WriteError)?;
     let destination = if let Some(name) = folder {
         let path = dir.join(name);
         std::fs::create_dir(&path)
-            .map_err(|e| IoError::Destination(destination_error(&path, e)))?;
+            .map_err(|e| FileError::Destination(destination_error(&path, e)))?;
         path
     } else {
         dir.to_owned()
@@ -507,7 +509,7 @@ fn write_export(
         {
             tracing::error!(path=%destination.display(), %cleanup,"Could not remove export folder");
         }
-        return Err(IoError::Destination(e));
+        return Err(FileError::Destination(e));
     }
     Ok(format!(
         "Exported {} file(s) to {}",
@@ -534,12 +536,21 @@ pub(crate) fn publish_files(
     staged: &[std::path::PathBuf],
     rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    publish_with(dir, staged, |path| std::fs::File::create_new(path), rename)
+}
+
+pub(crate) fn publish_with(
+    dir: &std::path::Path,
+    staged: &[std::path::PathBuf],
+    reserve: impl Fn(&std::path::Path) -> std::io::Result<std::fs::File>,
+    rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     use std::fs::File;
     let mut published = Vec::new();
     for source in staged {
         let dest = dir.join(source.file_name().expect("staged directory entry"));
         let mut publish = || -> std::io::Result<()> {
-            let mut reserved = File::create_new(&dest)?;
+            let mut reserved = reserve(&dest)?;
             published.push(dest.clone());
             if rename(source, &dest).is_err() {
                 std::io::copy(&mut File::open(source)?, &mut reserved)?;
@@ -565,10 +576,10 @@ fn export_tiff(
     density_maps: &[ndarray::Array2<f64>],
     labels: &[String],
     temperature_map: Option<&ndarray::Array2<f64>>,
-) -> Result<(), IoError> {
+) -> Result<(), FileError> {
     for (map, label) in density_maps.iter().zip(labels) {
         if dir.join(format!("{label}_density.tiff")).exists() {
-            return Err(IoError::ExportData(format!(
+            return Err(FileError::ExportData(format!(
                 "Duplicate density filename for {label}"
             )));
         }

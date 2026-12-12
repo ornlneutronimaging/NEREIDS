@@ -20,22 +20,36 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
             statistic: Some(Statistic::Deviance(2. * half_deviance)),
             iterations,
         },
-        CountsError::EdgesRequired => AnalysisError::Input("Supply measured time-bin edges in microseconds.".into()),
-        CountsError::NoCounts => AnalysisError::Input("There are no counts in the selected bins. Widen the fit range.".into()),
-        CountsError::InvalidInput(reason) => AnalysisError::Input(format!("Check the counts and fit settings. {reason}")),
-        e => AnalysisError::Model {
-            message: match e {
-                CountsError::Unidentifiable(_) | CountsError::UnidentifiableParameters(_) =>
-                    "The data cannot distinguish all free parameters. Fix a parameter or widen the fit range.",
-                CountsError::GridNotConverged { .. } => "The prediction is sensitive to bin spacing. Reduce the energy grid spacing.",
+        CountsError::EdgesRequired => {
+            AnalysisError::Input("Supply measured time-bin edges in microseconds.".into())
+        }
+        CountsError::NoCounts => AnalysisError::Input(
+            Diagnostic::from("There are no counts in the selected bins. Widen the fit range.")
+                .with_remedy(Remedy::WidenFitRange),
+        ),
+        CountsError::InvalidInput(reason) => AnalysisError::Input(Diagnostic::explained(
+            "Check the counts and fit settings.",
+            reason,
+        )),
+        e => {
+            let summary = match e {
+                CountsError::Unidentifiable(_) | CountsError::UnidentifiableParameters(_) => {
+                    "The data cannot distinguish all free parameters. Fix a parameter or widen the fit range."
+                }
+                CountsError::GridNotConverged { .. } => {
+                    "The prediction is sensitive to bin spacing. Reduce the energy grid spacing."
+                }
                 CountsError::NoDescent => "The fit stopped improving. Adjust the starting values.",
                 _ => "The count prediction is invalid. Check the fit range and pulse settings.",
-            }.into(),
-            bin: None,
-            time_us: None,
-            energy_ev: None,
-            parameter: None,
-        },
+            };
+            AnalysisError::Model {
+                message: Diagnostic::explained(summary, e).with_remedy(Remedy::AdjustParameters),
+                bin: None,
+                time_us: None,
+                energy_ev: None,
+                parameter: None,
+            }
+        }
     }
 }
 

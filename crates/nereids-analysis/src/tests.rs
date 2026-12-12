@@ -171,6 +171,7 @@ fn defaults_and_quality() {
 
 #[test]
 fn actionable_messages() {
+    adapters::error_details();
     let mut cases = vec![
         AnalysisError::Input("Supply an uncertainty for every observation.".into()),
         energy_scale(Geometry::default(), true).unwrap_err(),

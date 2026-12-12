@@ -530,7 +530,7 @@ pub(crate) fn run_detectability(state: &mut AppState) {
     if matrix_isotopes.is_empty() {
         state.notices.analysis(
             crate::notice::Operation::Detect,
-            nereids_analysis::AnalysisError::missing_matrix(),
+            crate::notice::operation::missing_matrix(),
         );
         return;
     }
@@ -588,7 +588,7 @@ pub(crate) fn run_detectability(state: &mut AppState) {
     if results.is_empty() && errors.is_empty() {
         state.notices.analysis(
             crate::notice::Operation::Detect,
-            nereids_analysis::AnalysisError::missing_trace(),
+            crate::notice::operation::missing_trace(),
         );
         return;
     }
@@ -599,7 +599,7 @@ pub(crate) fn run_detectability(state: &mut AppState) {
     } else {
         state.notices.analysis(
             crate::notice::Operation::Detect,
-            nereids_analysis::AnalysisError::trace_failure(
+            crate::notice::operation::trace_failure(
                 errors
                     .iter()
                     .map(|(name, e)| format!("{name}: {e}"))

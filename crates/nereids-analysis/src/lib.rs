@@ -7,7 +7,7 @@ mod project;
 #[cfg(any(feature = "hdf5", test))]
 pub use project::load_project;
 mod error;
-pub use error::{AnalysisError, IoFailure, map_failure};
+pub use error::{AnalysisError, Diagnostic, IoFailure, Remedy, map_failure};
 pub use nereids_core::records::*;
 
 pub use axis::{Spacing, detector_time, energy_grid, energy_scale};

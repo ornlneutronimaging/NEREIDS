@@ -471,6 +471,7 @@ pub(crate) fn busy(s: &mut AppState) -> bool {
     if let Some(job) = &s.job {
         s.notices.refuse(
             s.guided_step,
+            Some(job.op),
             format!(
                 "{} is running. Wait for it to finish or cancel it, then try again.",
                 crate::notice::operation_name(job.op)
@@ -482,8 +483,13 @@ pub(crate) fn busy(s: &mut AppState) -> bool {
 }
 
 fn reap(s: &mut AppState) {
-    s.retiring
-        .retain(|j| matches!(j.rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    s.retiring.retain(|j| {
+        let stopping = matches!(j.rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+        if !stopping {
+            s.notices.clear_refusals(j.op);
+        }
+        stopping
+    });
 }
 
 pub(crate) fn start(
@@ -498,6 +504,7 @@ pub(crate) fn start(
     if s.retiring.iter().any(|j| j.op == op) {
         s.notices.refuse(
             s.guided_step,
+            Some(op),
             format!(
                 "{} is still stopping. Wait a moment and try again.",
                 crate::notice::operation_name(op)
@@ -508,9 +515,11 @@ pub(crate) fn start(
     let log_len = s.provenance_log.len();
     let initial_view = (s.results_tab, s.map_cursor);
     let source = s.guided_step;
-    s.notices
-        .active
-        .retain(|v| v.operation != Some(op) || v.step != source);
+    s.notices.active.retain(|v| {
+        v.step != source
+            || (v.operation != Some(op)
+                && !(v.operation.is_none() && v.action == Some(crate::notice::Action::Repeat)))
+    });
     if s.paused == Some(op) {
         s.paused = None;
     }
@@ -569,6 +578,9 @@ pub(crate) fn start(
 }
 
 fn reset(s: &mut AppState) {
+    if let Some(job) = &s.job {
+        s.notices.clear_refusals(job.op);
+    }
     if s.job.as_ref().is_some_and(|j| j.op == Save) {
         s.save_join_handle = None;
     }
@@ -600,9 +612,9 @@ pub(crate) fn poll(s: &mut AppState) {
             s.notices.source = source;
             s.notices.error(
                 op,
-                "The worker stopped unexpectedly. Retry the operation or reopen the project."
-                    .into(),
+                crate::notice::operation::WORKER_STOPPED.into(),
                 op.failure().into(),
+                None,
             );
         }
     }
@@ -620,6 +632,7 @@ pub(crate) fn cancel(s: &mut AppState) -> bool {
     {
         return false;
     }
+    s.notices.clear_refusals(job.op);
     s.paused = Some(job.op);
     s.close_after_save = false;
     s.notices.info(if job.op == Map {

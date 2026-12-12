@@ -17,20 +17,6 @@ fn format_edge(value: &Option<f64>) -> String {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum IoError {
-    #[error("{0}")]
-    LocalEvaluation(String),
-    #[error("{0}")]
-    InstallEvaluation(String),
-    #[error("The selected input format does not match the data.")]
-    WrongInputKind,
-    #[error("The sample file is missing.")]
-    MissingSample,
-    #[error("The spectrum file is missing.")]
-    MissingSpectrum,
-    #[error("Reload cancelled. Sample dimensions changed.")]
-    ChangedDimensions,
-    #[error("{0}")]
-    ExportData(String),
     /// File not found or could not be opened.
     #[error("File not found: {0}: {1}")]
     FileNotFound(String, #[source] std::io::Error),
@@ -78,9 +64,6 @@ pub enum IoError {
     #[error("TIFF encode error: {0}")]
     TiffEncode(String),
 
-    #[error("Cannot create output: {0}")]
-    Destination(#[source] std::io::Error),
-
     /// Generic file write error (not TIFF-specific).
     #[error("Write error: {0}")]
     WriteError(String),
@@ -112,37 +95,6 @@ pub enum IoError {
 impl IoError {
     pub fn summary(&self) -> &'static str {
         match self {
-            Self::LocalEvaluation(_) => {
-                "The nuclear data file could not be read. Choose a readable evaluation for the isotope."
-            }
-            Self::InstallEvaluation(_) => {
-                "The nuclear data could not be saved. Check the isotope and cache permissions."
-            }
-            Self::WrongInputKind => {
-                "The file format does not match the input kind. Choose a matching file or change the input kind."
-            }
-            Self::MissingSample => "The sample file is missing. Choose a sample before reloading.",
-            Self::MissingSpectrum => {
-                "The spectrum file is missing. Choose a spectrum before reloading."
-            }
-            Self::ChangedDimensions => {
-                "The reloaded sample has different dimensions. Choose a sample with the original dimensions."
-            }
-            Self::ExportData(_) => {
-                "The map has missing or duplicate labels or estimates. Check the groups and fit again."
-            }
-            Self::Destination(e) => match e.kind() {
-                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => {
-                    "You cannot write to this folder. Choose a writable folder."
-                }
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
-                    "The destination folder is missing. Choose an existing folder."
-                }
-                std::io::ErrorKind::AlreadyExists => {
-                    "A file with this name already exists. Choose another name or folder."
-                }
-                _ => "The output could not be created. Check free space and write access.",
-            },
             Self::FileNotFound(_, e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 "You cannot read this file. Check its permissions or choose another file."
             }
@@ -160,7 +112,7 @@ impl IoError {
                 "The image stack is incomplete or inconsistent. Choose matching TIFF frames."
             }
             Self::BadPixelValue { .. } => {
-                "The images contain invalid counts. Check the input kind or supply corrected data."
+                "The images contain invalid counts. Check the data format or supply corrected counts."
             }
             Self::EdgeMismatch { .. } => {
                 "The sample and open beam use different bin edges. Choose matching time bins."

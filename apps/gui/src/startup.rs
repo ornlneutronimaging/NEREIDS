@@ -35,7 +35,7 @@ fn fits_embedded_project_in_both_panels() {
     let error = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
     assert_eq!(
         error.summary(),
-        nereids_analysis::FlightPathReason::Calibration.message()
+        "A flight path is required to apply the reference calibration. Supply its value in metres."
     );
     state.geometry.flight_path_m = saved_path;
     state.normalization_reference_ev = Some(-1.);
@@ -203,8 +203,9 @@ fn fits_embedded_project_in_both_panels() {
     crate::jobs::wait(state);
     assert_eq!(
         state.notices.latest.summary,
-        "This project has no fit report. Run the fit again."
+        "This fit has no report. Inspect the map or fit again."
     );
+    assert!(state.notices.latest.action == Some(crate::notice::Action::InspectMap));
     assert_eq!(out.path().read_dir().unwrap().count(), 0);
     state.map_cursor = Some((0, 0));
     assert!(state.export_kind().is_some());

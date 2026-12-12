@@ -641,12 +641,7 @@ pub(super) fn state_from_snapshot(
         state.selected_pixel = saved.selected_pixel;
         state.uncertainty_revision = saved.uncertainty_revision;
     }
-    crate::edits::restored(
-        state,
-        snap.reports.inputs.as_ref(),
-        detected_count,
-        settings.as_ref().ok(),
-    );
+    crate::edits::restored(state, snap.reports.inputs.as_ref(), settings.as_ref().ok());
     state.provenance_log = snap
         .provenance
         .iter()
@@ -733,7 +728,7 @@ pub(super) fn state_from_snapshot(
         || detected_drift.is_some();
     if warning {
         state.notices.warn(
-            &nereids_analysis::AnalysisError::project_warning().summary(),
+            crate::notice::operation::PROJECT_WARNING,
             status,
             crate::notice::Action::Review,
         );

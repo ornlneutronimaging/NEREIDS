@@ -91,7 +91,7 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
     {
         state.notices.io(
             crate::notice::Operation::Tiff,
-            nereids_io::error::IoError::WrongInputKind,
+            crate::notice::operation::FileError::WrongInputKind,
         );
         return;
     }
