@@ -51,6 +51,13 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
         )
         .create("domain_excluded")
         .map_err(error)?;
+    if !m.failure_messages.is_empty() {
+        let messages = serde_json::to_vec(&m.failure_messages).map_err(error)?;
+        g.new_dataset_builder()
+            .with_data(&messages)
+            .create("failure_messages")
+            .map_err(error)?;
+    }
     let counts = g.create_group("status_counts").map_err(error)?;
     for (key, &n) in &m.status_counts {
         super::write_u64_attr(&counts, key, n as u64)?;
@@ -120,6 +127,15 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
         estimates,
         status,
         status_counts,
+        failure_messages: if g.link_exists("failure_messages") {
+            let data = g
+                .dataset("failure_messages")
+                .and_then(|d| d.read_raw::<u8>())
+                .map_err(error)?;
+            serde_json::from_slice(&data).map_err(error)?
+        } else {
+            BTreeMap::new()
+        },
         statistic: load(&g, "statistic", dim)?,
         degrees_of_freedom: load(&g, "degrees_of_freedom", dim)?,
         iterations: load(&g, "iterations", dim)?,

@@ -138,9 +138,15 @@ prediction = report.predicted
 record = report.as_dict()
 ```
 
-For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length)`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one fit. The compatibility maps materialize pixel fits on access.
+For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length)`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance. Compatibility maps materialize pixel fits on access. Their `errors` entries contain strings for failed pixels.
 
-Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. The resulting calibration dictionary uses the project record keys. The module also exposes `predict`, `detectability` and `energy_grid`.
+Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. The resulting calibration dictionary uses the project record keys.
+
+Scalar-only reference geometry frees time origin within ±10 µs and flight path within ±5%. A bare `resolution=` object or `family="fixed"` holds the kernel. To vary widths, select `family="tabulated"` with a table or `family="gaussian"` with a positive `delta_t_us`. An explicit instrument triple (start, lower, upper) holds every other scalar instrument setting constant. A triple with three equal values pins the parameter.
+
+`map_counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset or map call to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source` (explicit, charges or equal). Invalid proton charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
+
+The module also exposes `predict`, `detectability` and `energy_grid`.
 
 A truthy return from `progress(done, total, statistic)` requests cancellation. Inspect `AnalysisError.kind` and the exception's fields for details. Pass `sigma=None, unweighted=True` only to opt into residual-variance scaling. Check `errors_scaled_by_residual_variance` on the fit.
 
@@ -155,7 +161,7 @@ fit = nereids.fit_transmission(times_us, transmission, sigma, [(isotope, 0.001)]
                               t0_us=0., flight_path_m=25., temperature_k=300.)
 ```
 
-`times_us` contains measured detector times. Supply a positive finite standard deviation for every included observation. Pass `excluded` to mask observations. Scalar parameters are fixed. A triple gives the initial value, lower bound and upper bound for a varied coefficient.
+`times_us` contains measured detector times. Supply a positive finite standard deviation for every included observation. Pass `excluded` to mask observations. For ordinary fits scalar parameters are fixed. A triple gives the initial value, lower bound and upper bound for a varied coefficient.
 
 ### Raw Counts
 

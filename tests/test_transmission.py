@@ -95,6 +95,7 @@ def test_weighted_normalization_and_fit_window():
     summary = _fit_result_summary(diagnostic, ["Fe"])
     assert summary["undetermined"] == ["Background(4)"]
     assert summary["dropped_infinite_sigma"] == 1
+    assert diagnostic.reference_energy_ev == fit.reference_energy_ev
     assert fit.reference_energy_ev == pytest.approx(0.5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * times[0] * times[2]))
 
     isotope, times, values, sigma = _reference()
@@ -122,8 +123,26 @@ def test_density_map_and_cancellation():
                                   temperature_k=0., t0_us=0., flight_path_m=10., progress=stop)
     np.testing.assert_equal(fit._report.as_dict(), direct.as_dict())
     np.testing.assert_equal(fit.fits[0, 0]._report.as_dict(), direct.pixel(0, 0).as_dict())
+    assert "status_counts" in repr(fit) and fit == fit
+    for plane in (fit.degrees_of_freedom_map, fit.refinement_level_map, fit.dropped_infinite_sigma_map):
+        assert plane.dtype == float and np.isnan(plane[1]).all()
+    assert fit.fits[0, 0].covariance is None
     assert not fit.complete and fit.n_converged == 2 and fit.n_failed == 0
     np.testing.assert_allclose(fit.density_maps[0, 0], .00015, rtol=1e-5)
+
+    pair = np.tile(values[:, None, None], (1, 1, 2))
+    errors = np.broadcast_to(sigma[:, None, None], pair.shape).copy()
+    errors[-1, 0, 0] = np.inf
+    errors[0, 0, 1] = 0.
+    excluded = np.zeros(pair.shape, bool)
+    excluded[2, 0, 0] = True
+    partial = nereids.map_transmission(times, pair, errors, isotope, temperature_k=0.,
+                                       t0_us=0., flight_path_m=10., excluded=excluded)
+    assert np.isnan(np.asarray(partial.fits[0, 0].predicted)[[2, -1]]).all()
+    with pytest.raises(a.AnalysisError) as failed:
+        partial._report.pixel(0, 1)
+    assert failed.value.kind == "Model"
+    assert str(failed.value) == partial.errors[0, 1] == "Check the uncertainty at bin 1."
 
     flat = np.broadcast_to([[[.5, 1., 9.]]], (len(times), 1, 3))
     errors = np.broadcast_to([[[1., 2., 1.]]], flat.shape)
@@ -153,6 +172,14 @@ def test_calibration_exchange():
     settings.time_zero_us = a.Param.free(.02, -.3, .3)
     settings.flight_path_m = a.Param.free(10.001, 9.9, 10.1)
     direct = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
+    default = a.defaults.calibration(data, isotope)
+    assert (default.time_zero_us.lower, default.time_zero_us.upper) == (.02 - 10., .02 + 10.)
+    assert (default.flight_path_m.lower, default.flight_path_m.upper) == (10.001 * .95, 10.001 * 1.05)
+    scalar, _ = nereids.calibrate_transmission(times, values, sigma, isotope, temperature_k=0.,
+                                               t0_us=.02, flight_path_m=10.001)
+    assert scalar.covariance_roles == ["TimeZero", "FlightPath"]
+    assert default.time_zero_us.lower <= scalar.t0_us <= default.time_zero_us.upper
+    assert default.flight_path_m.lower <= scalar.flight_path_m <= default.flight_path_m.upper
     assert direct.calibration.as_dict() == c.as_dict()
     assert direct.statistic == stats["chi_square"]
     assert c.t0_us == pytest.approx(0., abs=.002)
@@ -246,7 +273,12 @@ def test_reference_geometry_counts(free_time, free_path):
     )
     assert result.t0_us == pytest.approx(0., abs=.002)
     assert result.flight_path_m == pytest.approx(10., abs=.0002)
-
+    if not free_time and not free_path:
+        scalar, _ = nereids.calibrate_counts(
+            sample, beam, np.arange(97, 108.), isotope, temperature_k=0., shape=(.6, 0., .7),
+            fixed_log_beam=coeff, nodes_per_bin=12, c=1.3, t0_us=.00001, flight_path_m=10.000001,
+        )
+        assert scalar.covariance_roles == ["TimeZero", "FlightPath"]
 
 
 def test_bin_flux_and_orientation():

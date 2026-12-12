@@ -435,32 +435,34 @@ pub(super) fn state_from_snapshot(
                 InputMode::TiffPair => ob.map(|o| (sample.as_ref(), Some(o))),
                 InputMode::Hdf5Histogram | InputMode::Hdf5Event => Some((sample.as_ref(), ob)),
             };
-            stacks.and_then(|(s, o)| match nereids_analysis::detected_mask(s, o) {
-                Ok(fresh) if fresh.dim() == persisted.dim() => {
-                    let n_diff = fresh
-                        .iter()
-                        .zip(persisted.iter())
-                        .filter(|(f, p)| f != p)
-                        .count();
-                    (n_diff > 0).then(|| {
-                        format!(
-                            "recomputed dead/hot detection on the restored raw stacks \
+            stacks.and_then(|(s, o)| {
+                match nereids_analysis::detected_mask(s, o, state.detect_pixels) {
+                    Ok(fresh) if fresh.dim() == persisted.dim() => {
+                        let n_diff = fresh
+                            .iter()
+                            .zip(persisted.iter())
+                            .filter(|(f, p)| f != p)
+                            .count();
+                        (n_diff > 0).then(|| {
+                            format!(
+                                "recomputed dead/hot detection on the restored raw stacks \
                                  differs from the saved detected mask at {n_diff} pixel(s); \
                                  saved mask kept active — re-run normalization to adopt \
                                  the fresh detection"
-                        )
-                    })
-                }
-                Ok(fresh) => Some(format!(
-                    "recomputed dead/hot detection is {} but the saved detected \
+                            )
+                        })
+                    }
+                    Ok(fresh) => Some(format!(
+                        "recomputed dead/hot detection is {} but the saved detected \
                          mask is {}; saved mask kept active",
-                    crate::fit_display::dimensions(fresh.shape()),
-                    crate::fit_display::dimensions(persisted.shape())
-                )),
-                Err(e) => Some(format!(
-                    "dead/hot detection drift check failed ({e}); saved detected \
+                        crate::fit_display::dimensions(fresh.shape()),
+                        crate::fit_display::dimensions(persisted.shape())
+                    )),
+                    Err(e) => Some(format!(
+                        "dead/hot detection drift check failed ({e}); saved detected \
                          mask kept active"
-                )),
+                    )),
+                }
             })
         }
         _ => None,

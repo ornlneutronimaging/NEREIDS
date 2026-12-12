@@ -614,4 +614,10 @@ fn reference(map: &TransmissionMap) -> Option<&TransmissionFit> { map.region_fit
 ```rust
 use nereids_transmission::fit::*;
 fn held(map: &TransmissionMap) -> usize { map.held_nuisance.len() }
+fn held_count(cube: &TransmissionCube, config: &TransmissionConfig, region: &RegionNuisance)
+    -> Result<usize, TransmissionError> {
+    let progress = Progress { cancel: &|_, _| false };
+    let (_, held) = visit_transmission_map(cube, config, &progress, Some(region), |_, _| {})?;
+    Ok(held.len())
+}
 ```

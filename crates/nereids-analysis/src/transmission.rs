@@ -176,7 +176,7 @@ fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
     error
 }
 
-pub(super) fn layout(input: &Inputs<'_>) -> Result<Layout, AnalysisError> {
+pub(super) fn layout(input: &Inputs<'_>, missing: &[bool]) -> Result<Layout, AnalysisError> {
     let s = input.settings;
     let mut l = blank_layout(input.scale, s.spectrum.temperature.start(), None);
     l.densities = s
@@ -197,12 +197,16 @@ pub(super) fn layout(input: &Inputs<'_>) -> Result<Layout, AnalysisError> {
         l.instrument = instrument(i.clone(), input.scale.flight_path_m)?;
     }
     let scale = input.calibration.map_or(input.scale, |c| c.energy_scale);
+    let mut excluded = input.excluded.clone();
+    for (flag, &absent) in excluded.iter_mut().zip(missing) {
+        *flag |= absent;
+    }
     l.normalization = Normalization::new(
         s.spectrum.normalization.map(parameter),
         s.spectrum.reference_ev,
         &input.times,
         scale,
-        Some(&input.excluded),
+        Some(&excluded),
     )
     .map_err(|e| analysis_error(TransmissionError::Model(e), &s.spectrum.groups))?;
     if let Some(c) = input.calibration {
@@ -300,8 +304,8 @@ fn report(
         statistic,
         degrees_of_freedom: f.degrees_of_freedom,
         termination: match f.termination {
-            Termination::Statistical => "Statistical convergence",
-            Termination::StepSize => "Step-size convergence",
+            Termination::Statistical => STATISTICAL,
+            Termination::StepSize => STEP_SIZE,
         }
         .into(),
         iterations: f.iterations,
@@ -326,10 +330,15 @@ pub(super) fn replay(
     input: &Inputs<'_>,
     map: &MapReport,
     report: &mut FitReport,
+    observed: bool,
+    missing: Option<&[bool]>,
 ) -> Result<(), AnalysisError> {
-    let data = spectrum(input.dataset, &report.selection)?;
+    let measured = observed
+        .then(|| spectrum(input.dataset, &report.selection))
+        .transpose()?;
     let groups = groups(input)?;
-    let mut layout = layout(input)?;
+    let mut layout = layout(input, &map.domain_excluded)?;
+    layout.normalization.reference_ev = report.reference_energy_ev;
     if let Some(r) = &input.settings.region_nuisance {
         let value = |role| -> Result<Parameter, AnalysisError> {
             let name = errors::parameter(role, &input.settings.spectrum.groups);
@@ -373,14 +382,33 @@ pub(super) fn replay(
         .zip(&map.domain_excluded)
         .map(|(&a, &b)| a || b)
         .collect::<Vec<_>>();
-    report.predicted = predict_at_level(
-        &observations(input, &data),
-        &config,
-        report.grid.level,
-        &domain,
-        &parameters,
-    )
-    .map_err(|e| fit_failure(input, e))?;
+    let sigma;
+    let data = if let Some(data) = &measured {
+        observations(input, data)
+    } else {
+        sigma = (0..input.times.len())
+            .map(|j| {
+                if missing.is_some_and(|m| m.get(j) == Some(&true)) {
+                    f64::INFINITY
+                } else {
+                    1.
+                }
+            })
+            .collect::<Vec<_>>();
+        TransmissionData {
+            times_us: &input.times,
+            bin_edges_us: input.edges.as_deref(),
+            incident_flux: input.dataset.incident_flux.as_deref(),
+            transmission: &[],
+            sigma: &sigma,
+            excluded: Some(&input.excluded),
+        }
+    };
+    report.predicted = predict_at_level(&data, &config, report.grid.level, &domain, &parameters)
+        .map_err(|e| fit_failure(input, e))?;
+    let Some(data) = measured else {
+        return Ok(());
+    };
     report.residuals = crate::report::residuals(
         data.values
             .iter()
@@ -395,7 +423,7 @@ pub(super) fn fit(input: &Inputs<'_>, data: &SpectrumData) -> Result<FitReport, 
     let groups = groups(input)?;
     let config = TransmissionConfig {
         groups: &groups,
-        layout: layout(input)?,
+        layout: layout(input, &data.missing)?,
     };
     fit_transmission(&observations(input, data), &config)
         .map(|f| {
@@ -414,38 +442,15 @@ pub(super) fn calibrate(
     input: &Inputs<'_>,
     data: &SpectrumData,
 ) -> Result<(Calibration, CalibrationStatistics), AnalysisError> {
-    let mut l = layout(input)?;
+    let mut l = layout(input, &data.missing)?;
     let groups = groups(input)?;
     let densities = l.densities.iter().copied().map(value).collect::<Vec<_>>();
     let reference = Reference {
         densities: &densities,
         temperature_k: value(l.temperature_k),
     };
-    let scale = input.calibration.map_or(input.scale, |c| c.energy_scale);
-    let (time, path) = defaults::calibration(scale.t0_us, scale.flight_path_m);
-    let s = &input.settings.spectrum;
-    l.time_zero_us = if s.calibrate_time_zero {
-        parameter(input.settings.time_zero_us.unwrap_or(time))
-    } else {
-        Fixed(scale.t0_us)
-    };
-    l.path_m = if s.calibrate_flight_path {
-        parameter(input.settings.flight_path_m.unwrap_or(path))
-    } else {
-        Fixed(scale.flight_path_m)
-    };
-    l.instrument = match l.instrument {
-        Instrument::Fixed(Resolution::Gaussian(g)) => Instrument::Gaussian(
-            defaults::gaussian_calibration(g.delta_t_us(), g.delta_l_m(), g.delta_e_us())
-                .map(parameter),
-        ),
-        Instrument::Fixed(Resolution::Tabulated(base)) => Instrument::Tabulated {
-            base,
-            reference_ev: l.normalization.reference_ev,
-            width: defaults::table_calibration().map(parameter),
-        },
-        i => i,
-    };
+    l.time_zero_us = parameter(input.settings.time_zero_us.unwrap());
+    l.path_m = parameter(input.settings.flight_path_m.unwrap());
     calibrate_transmission(
         &observations(input, data),
         &reference,
@@ -463,10 +468,8 @@ pub(super) fn map(
     progress: &crate::Progress<'_>,
     out: &mut MapReport,
     excluded: Option<&ndarray::Array3<bool>>,
-) -> Result<Option<FitReport>, AnalysisError> {
+) -> Result<RegionalFit, AnalysisError> {
     let bins = input.times.len();
-    let mut values = Vec::with_capacity(coords.len() * bins);
-    let mut sigma = Vec::with_capacity(values.capacity());
     let mut valid = Vec::with_capacity(coords.len());
     let mut all_missing = vec![true; bins];
     for &p in coords {
@@ -476,14 +479,12 @@ pub(super) fn map(
                     *missing &= s == f64::INFINITY;
                 }
                 valid.push(p);
-                values.extend(data.values);
-                sigma.extend(data.uncertainty);
             }
             Err(e) => crate::report::store_pixel(out, p, Err(e)),
         }
     }
     if valid.is_empty() {
-        return Ok(None);
+        return Ok(RegionalFit::default());
     }
     out.domain_excluded = input
         .excluded
@@ -491,28 +492,10 @@ pub(super) fn map(
         .zip(all_missing)
         .map(|(&user, missing)| user || missing)
         .collect();
-    let mut mask = input.excluded.repeat(valid.len());
-    if let Some(cube) = excluded {
-        for (&(y, x), flags) in valid.iter().zip(mask.chunks_mut(bins)) {
-            for (i, flag) in flags.iter_mut().enumerate() {
-                *flag |= cube[[i, y, x]];
-            }
-        }
-    }
-    let cube = TransmissionCube {
-        rows: 1,
-        columns: valid.len(),
-        times_us: &input.times,
-        bin_edges_us: input.edges.as_deref(),
-        incident_flux: input.dataset.incident_flux.as_deref(),
-        transmission: &values,
-        sigma: &sigma,
-        excluded: Some(&mask),
-    };
     let groups = groups(input)?;
     let config = TransmissionConfig {
         groups: &groups,
-        layout: layout(input)?,
+        layout: layout(input, &out.domain_excluded)?,
     };
     let region = input.settings.region_nuisance.as_ref();
     if region
@@ -532,23 +515,41 @@ pub(super) fn map(
         }
     });
     let invalid = coords.len() - valid.len();
-    let (regional, _) = visit_transmission_map(
-        &cube,
+    let domain = out.domain_excluded.clone();
+    let (regional, held) = visit_transmission_pixels(
+        PixelAxis {
+            count: valid.len(),
+            times: &input.times,
+            edges: input.edges.as_deref(),
+            flux: input.dataset.incident_flux.as_deref(),
+            global: &domain,
+        },
         &config,
         &nereids_transmission::fit::Progress {
             cancel: &|d, _| progress(invalid + d, coords.len(), None),
         },
         nuisance.as_ref(),
-        |i, f| {
+        |i| {
+            let (y, x) = valid[i];
+            let data = spectrum(input.dataset, &Selection::Pixel(y, x))
+                .map_err(|_| TransmissionError::InvalidInput)?;
+            let mut flags = input.excluded.clone();
+            if let Some(cube) = excluded {
+                for (j, flag) in flags.iter_mut().enumerate() {
+                    *flag |= cube[[j, y, x]];
+                }
+            }
+            Ok((data.values, data.uncertainty, Some(flags)))
+        },
+        |i, data, f| {
             let p = valid[i];
-            let range = i * bins..(i + 1) * bins;
             let result = f
                 .map(|f| {
                     report(
                         input,
                         Selection::Pixel(p.0, p.1),
-                        &values[range.clone()],
-                        &sigma[range],
+                        data.transmission,
+                        data.sigma,
                         f,
                     )
                 })
@@ -557,8 +558,8 @@ pub(super) fn map(
         },
     )
     .map_err(|e| fit_failure(input, e))?;
-    regional
-        .map(|fit| {
+    let fit = regional
+        .map(|fit| -> Result<_, AnalysisError> {
             let selected = region.expect("regional fit requires a selection");
             let mut included = ndarray::Array2::from_elem(selected.included.dim(), false);
             for &p in &valid {
@@ -573,7 +574,24 @@ pub(super) fn map(
                 fit,
             ))
         })
-        .transpose()
+        .transpose()?;
+    let held = held
+        .into_iter()
+        .map(|(role, bound, determined)| {
+            let bound = match bound {
+                ActiveBound::Free => "Free",
+                ActiveBound::Lower => "Lower",
+                ActiveBound::Upper => "Upper",
+                ActiveBound::Fixed => "Fixed",
+            };
+            (
+                errors::parameter(role, &input.settings.spectrum.groups),
+                bound.into(),
+                determined,
+            )
+        })
+        .collect();
+    Ok(RegionalFit { fit, held })
 }
 
 pub fn detectability(

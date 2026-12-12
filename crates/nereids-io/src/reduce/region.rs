@@ -3,17 +3,31 @@ use ndarray::{Array2, ArrayView3, Zip};
 
 pub use nereids_core::records::Exposure;
 
-pub fn resolve_exposure(charges: Option<(f64, f64)>, override_ratio: Option<f64>) -> Exposure {
-    if let Some(ratio) = override_ratio {
-        return Exposure::Override(ratio);
-    }
-    if let Some((sample, open)) = charges {
-        let ratio = sample / open;
-        if sample > 0. && open > 0. && ratio.is_finite() && ratio > 0. {
-            return Exposure::ProtonCharges { sample, open };
+pub fn resolve_exposure(
+    charges: Option<(f64, f64)>,
+    override_ratio: Option<f64>,
+) -> Result<Exposure, IoError> {
+    let positive = |name, value: f64| {
+        if value.is_finite() && value > 0. {
+            Ok(())
+        } else {
+            Err(IoError::InvalidParameter(format!(
+                "Supply a positive finite {name}, got {value}."
+            )))
         }
+    };
+    let mut exposure = Exposure::Equal;
+    if let Some((sample, open)) = charges {
+        positive("sample proton charge", sample)?;
+        positive("open-beam proton charge", open)?;
+        positive("proton charge ratio", sample / open)?;
+        exposure = Exposure::ProtonCharges { sample, open };
     }
-    Exposure::Equal
+    if let Some(ratio) = override_ratio {
+        positive("exposure ratio", ratio)?;
+        exposure = Exposure::Override(ratio);
+    }
+    Ok(exposure)
 }
 
 pub fn combine_masks(

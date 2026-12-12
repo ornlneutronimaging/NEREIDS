@@ -49,6 +49,7 @@ pub(crate) struct AppState {
     pub(crate) dead_pixels: Option<Array2<bool>>,
     /// Dead-pixel mask declared by the input file.
     pub(crate) file_dead_pixels: Option<Array2<bool>>,
+    pub(crate) detect_pixels: bool,
     /// Dead and hot pixels from the latest detection.
     pub(crate) detected_dead_pixels: Option<Array2<bool>>,
 
@@ -296,10 +297,12 @@ impl AppState {
     }
 
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
-        self.exposure().ratio()
+        self.exposure().map_or(f64::NAN, |e| e.ratio())
     }
 
-    pub(crate) fn exposure(&self) -> nereids_analysis::Exposure {
+    pub(crate) fn exposure(
+        &self,
+    ) -> Result<nereids_analysis::Exposure, nereids_analysis::AnalysisError> {
         nereids_analysis::resolve_exposure(
             (self.input_mode != InputMode::TransmissionTiff)
                 .then_some((self.proton_charge_sample, self.proton_charge_ob)),
@@ -588,6 +591,7 @@ impl Default for AppState {
             preview_spectrum: None,
             dead_pixels: None,
             file_dead_pixels: None,
+            detect_pixels: nereids_analysis::defaults::DETECT_PIXELS,
             detected_dead_pixels: None,
             load_error: false,
             rebin_factor: 1,

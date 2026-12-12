@@ -25,6 +25,8 @@ pub struct Dataset {
     pub geometry: Geometry,
     #[serde(default)]
     pub incident_flux: Option<Vec<(f64, f64)>>,
+    #[serde(default)]
+    pub detected_count: usize,
     pub measurement: Measurement,
     /// True excludes this detector pixel from every selection.
     pub pixel_mask: Option<Array2<bool>>,

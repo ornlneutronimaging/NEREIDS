@@ -65,12 +65,23 @@ pub(crate) fn residuals(values: impl Iterator<Item = Option<f64>>) -> Residuals 
         max_abs,
     }
 }
+#[derive(Default)]
+pub struct RegionalFit {
+    pub fit: Option<FitReport>,
+    pub held: Vec<(String, String, bool)>,
+}
+
+pub const FITTED: u8 = 1;
+pub const UNVISITED: u8 = 8;
+pub const STATISTICAL: &str = "Statistical convergence";
+pub const STEP_SIZE: &str = "Step-size convergence";
+
 pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)]) -> MapReport {
     let (_, h, w) = input.dataset.shape();
     let shape = (h, w);
     let mut status = Array2::zeros(shape);
     for &p in coords {
-        status[p] = 8;
+        status[p] = UNVISITED;
     }
     MapReport {
         complete: false,
@@ -87,6 +98,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         max_pre_origin_fraction: None,
         reference_ev: Array2::from_elem(shape, f64::NAN),
         dropped_bins: Array2::zeros(shape),
+        failure_messages: BTreeMap::new(),
         status_counts: BTreeMap::from([("masked".into(), h * w - coords.len())]),
         shared_beam: None,
         domain_excluded: vec![],
@@ -105,6 +117,10 @@ pub(crate) fn store_pixel(
     p: (usize, usize),
     result: Result<FitReport, AnalysisError>,
 ) {
+    if let Err(e) = &result {
+        out.failure_messages
+            .insert(p.0 * out.status.ncols() + p.1, e.to_string());
+    }
     let (code, label) = match result {
         Ok(f) => {
             if out.names.is_empty() {
@@ -137,8 +153,8 @@ pub(crate) fn store_pixel(
             out.iterations[p] = f.iterations;
             out.refinement_level[p] = f.grid.level as u8;
             out.termination[p] = match f.termination.as_str() {
-                "Statistical convergence" => 1,
-                "Step-size convergence" => 2,
+                STATISTICAL => 1,
+                STEP_SIZE => 2,
                 _ => 3,
             };
             out.dropped_bins[p] = f.dropped_bins;
@@ -148,7 +164,7 @@ pub(crate) fn store_pixel(
             }
             out.max_shift[p] = f.grid.max_shift.unwrap_or(f64::NAN);
             out.reference_ev[p] = f.reference_energy_ev;
-            (1, "fitted")
+            (FITTED, "fitted")
         }
         Err(AnalysisError::Input(_)) => (2, "input"),
         Err(AnalysisError::Geometry(_)) => (3, "geometry"),

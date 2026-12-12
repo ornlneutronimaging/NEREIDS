@@ -4,7 +4,7 @@ use analysis::{
     SpectrumValueKind, defaults,
 };
 use nereids_analysis as analysis;
-use numpy::{PyReadonlyArray2, PyReadonlyArray3, ToPyArray};
+use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, ToPyArray};
 use pyo3::{IntoPyObjectExt, exceptions::PyValueError, prelude::*, types::PyDict};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -82,6 +82,13 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
             .collect::<PyResult<Vec<_>>>()?,
     )?;
     d.set_item("gaussian", defaults::GAUSSIAN_WIDTHS)?;
+    d.set_item("detect_pixels", defaults::DETECT_PIXELS)?;
+    d.set_item("fitted", analysis::FITTED)?;
+    d.set_item("unvisited", analysis::UNVISITED)?;
+    let termination = PyDict::new(py);
+    termination.set_item(analysis::STATISTICAL, "statistical")?;
+    termination.set_item(analysis::STEP_SIZE, "step_size")?;
+    d.set_item("termination", termination)?;
     d.set_item("regional", defaults::REGION_PARAMETERS)?;
     d.set_item("reference_ev", defaults::REFERENCE_ENERGY_EV)?;
     d.set_item("markdown", defaults::markdown())?;
@@ -93,20 +100,15 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 }
 
 #[pyfunction]
-fn _calibration_defaults(
-    py: Python<'_>,
-    time: f64,
-    path: f64,
-    widths: [f64; 3],
-) -> PyResult<Vec<Bound<'_, PyDict>>> {
-    let (time, path) = defaults::calibration(time, path);
-    [time, path]
-        .into_iter()
-        .chain(defaults::gaussian_calibration(
-            widths[0], widths[1], widths[2],
-        ))
-        .map(|p| record(py, &p))
-        .collect()
+fn _calibration_defaults<'py>(
+    py: Python<'py>,
+    settings: &str,
+    geometry: &str,
+    choose_widths: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let mut settings = parse(settings)?;
+    defaults::reference(&mut settings, parse(geometry)?, choose_widths);
+    record(py, &settings)
 }
 
 #[pyfunction]
@@ -127,6 +129,23 @@ fn _energy_grid(low: f64, high: f64, n: usize, spacing: &str) -> PyResult<Vec<f6
     analysis::energy_grid(low, high, n, spacing).map_err(error)
 }
 
+fn cube(data: &Bound<'_, PyAny>, chunks: &Bound<'_, PyAny>) -> PyResult<ndarray::Array3<f64>> {
+    if data.getattr("dtype")?.getattr("isnative")?.is_truthy()?
+        && let Ok(a) = data.extract::<PyReadonlyArray3<f64>>()
+    {
+        return Ok(a.as_array().to_owned());
+    }
+    let shape: (usize, usize, usize) = data.getattr("shape")?.extract()?;
+    let size: usize = data.getattr("size")?.extract()?;
+    let mut values = Vec::with_capacity(size);
+    for chunk in chunks.call1((data,))?.try_iter()? {
+        let array = chunk?.extract::<PyReadonlyArray1<f64>>()?;
+        values.extend_from_slice(array.as_slice()?);
+    }
+    ndarray::Array3::from_shape_vec(shape, values)
+        .map_err(|_| input("Supply matching detector dimensions."))
+}
+
 #[pyclass(frozen)]
 struct _Dataset(Dataset);
 
@@ -137,9 +156,9 @@ impl _Dataset {
     fn new(
         axis: &str,
         geometry: &str,
-        values: PyReadonlyArray3<f64>,
-        open: Option<PyReadonlyArray3<f64>>,
-        sigma: Option<PyReadonlyArray3<f64>>,
+        values: &Bound<'_, PyAny>,
+        open: Option<&Bound<'_, PyAny>>,
+        sigma: Option<&Bound<'_, PyAny>>,
         unweighted: bool,
         declared: Option<PyReadonlyArray2<bool>>,
         saved: Option<PyReadonlyArray2<bool>>,
@@ -149,19 +168,19 @@ impl _Dataset {
         centres: Option<Vec<f64>>,
         energies: Option<Vec<f64>>,
         detect: bool,
+        chunks: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let axis: Axis = parse(axis)?;
         let geometry: Geometry = parse(geometry)?;
-        let values = values.as_array().to_owned();
-        let open = open.map(|v| v.as_array().to_owned());
+        let values = cube(values, chunks)?;
+        let open = open.map(|v| cube(v, chunks)).transpose()?;
+        let sigma = sigma.map(|v| cube(v, chunks)).transpose()?;
         let (bins, h, w) = values.dim();
         if bins == 0
             || h == 0
             || w == 0
             || open.as_ref().is_some_and(|o| o.dim() != values.dim())
-            || sigma
-                .as_ref()
-                .is_some_and(|s| s.as_array().dim() != values.dim())
+            || sigma.as_ref().is_some_and(|s| s.dim() != values.dim())
         {
             return Err(input("Supply matching nonempty detector arrays."));
         }
@@ -202,7 +221,7 @@ impl _Dataset {
             return Err(input("Check the detector mask dimensions."));
         }
         let detected = if detect {
-            Some(analysis::detected_mask(&values, open.as_ref()).map_err(error)?)
+            Some(analysis::detected_mask(&values, open.as_ref(), detect).map_err(error)?)
         } else {
             None
         };
@@ -216,15 +235,12 @@ impl _Dataset {
             Some(open) => Measurement::Counts {
                 sample: values.into(),
                 open_beam: open.into(),
-                exposure: analysis::resolve_exposure(charges, exposure),
+                exposure: analysis::resolve_exposure(charges, exposure).map_err(error)?,
             },
             None => Measurement::Transmission {
                 values: values.into(),
-                uncertainty: analysis::transmission_uncertainty(
-                    sigma.map(|s| s.as_array().to_owned().into()),
-                    unweighted,
-                )
-                .map_err(error)?,
+                uncertainty: analysis::transmission_uncertainty(sigma.map(Into::into), unweighted)
+                    .map_err(error)?,
             },
         };
         Ok(Self(Dataset {
@@ -232,8 +248,28 @@ impl _Dataset {
             geometry,
             measurement,
             pixel_mask,
+            detected_count: detected
+                .as_ref()
+                .map_or(0, |m| m.iter().filter(|&&v| v).count()),
             incident_flux: flux,
         }))
+    }
+
+    #[getter]
+    fn detected_count(&self) -> usize {
+        self.0.detected_count
+    }
+
+    #[getter]
+    fn exposure_source(&self) -> Option<&str> {
+        match self.0.measurement {
+            Measurement::Counts { exposure, .. } => Some(match exposure {
+                analysis::Exposure::Override(_) => "explicit",
+                analysis::Exposure::ProtonCharges { .. } => "charges",
+                analysis::Exposure::Equal => "equal",
+            }),
+            _ => None,
+        }
     }
 
     fn energies(&self) -> PyResult<Vec<f64>> {
@@ -269,10 +305,22 @@ impl _Dataset {
         excluded: Option<PyReadonlyArray3<bool>>,
     ) -> PyResult<Py<PyAny>> {
         let dataset = &self.0;
-        let isotopes = data
-            .into_iter()
-            .map(|d| ((d.inner.isotope.z(), d.inner.isotope.a()), d.inner))
-            .collect::<Isotopes>();
+        let mut isotopes = Isotopes::new();
+        for d in data {
+            let key = (d.inner.isotope.z(), d.inner.isotope.a());
+            if let Some(previous) = isotopes.insert(key, d.inner.clone())
+                && !std::sync::Arc::ptr_eq(&previous, &d.inner)
+                && serde_json::to_vec(previous.as_ref())
+                    .map_err(|_| input("Check the resonance data."))?
+                    != serde_json::to_vec(d.inner.as_ref())
+                        .map_err(|_| input("Check the resonance data."))?
+            {
+                return Err(input(&format!(
+                    "Duplicate resonance data for Z={}, A={}.",
+                    key.0, key.1
+                )));
+            }
+        }
         let selection: Selection = parse(selection)?;
         let settings: FitSettings = parse(settings)?;
         let cal = calibration.as_ref().map(|c| &c.inner);
@@ -310,7 +358,7 @@ impl _Dataset {
                 let (_, h, w) = dataset.shape();
                 let mask = analysis::region_mask((h, w), &selection, None).map_err(error)?;
                 let excluded = excluded.map(|m| m.as_array().to_owned());
-                let (map, region) = py
+                let (map, analysis::RegionalFit { fit, held }) = py
                     .detach(|| {
                         super::core::with_progress(progress.as_ref(), |cb| {
                             analysis::map_with_region(
@@ -328,16 +376,28 @@ impl _Dataset {
                 let d = planes(py, &map)?;
                 d.set_item(
                     "region_fit",
-                    region.as_ref().map(|f| record(py, f)).transpose()?,
+                    fit.as_ref().map(|f| record(py, f)).transpose()?,
                 )?;
+                d.set_item("held_nuisance", held)?;
                 d.set_item(
                     "_replay",
-                    Replay {
-                        dataset: dataset.clone(),
-                        excluded,
+                    py.detach(|| Replay {
+                        missing: match &dataset.measurement {
+                            Measurement::Transmission {
+                                uncertainty: analysis::Uncertainty::Supplied(sigma),
+                                ..
+                            } if map.dropped_bins.iter().any(|&n| n > 0) => {
+                                pack(sigma, |v| *v == f64::INFINITY)
+                            }
+                            _ => Vec::new(),
+                        },
+                        excluded: excluded
+                            .as_ref()
+                            .map(|m| pack(m, |v| *v))
+                            .unwrap_or_default(),
                         isotopes,
                         map,
-                    },
+                    }),
                 )?;
                 d.into_py_any(py)
             }
@@ -396,12 +456,25 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     Ok(d)
 }
 
+fn pack<T>(cube: &ndarray::Array3<T>, flag: impl Fn(&T) -> bool) -> Vec<u8> {
+    let mut bits = Vec::new();
+    for (i, v) in cube.iter().enumerate() {
+        if flag(v) {
+            if bits.is_empty() {
+                bits.resize(cube.len().div_ceil(8), 0);
+            }
+            bits[i / 8] |= 1 << (i % 8);
+        }
+    }
+    bits
+}
+
 #[pyclass(frozen)]
 struct Replay {
-    dataset: Dataset,
+    missing: Vec<u8>,
     isotopes: Isotopes,
     map: analysis::MapReport,
-    excluded: Option<ndarray::Array3<bool>>,
+    excluded: Vec<u8>,
 }
 
 #[pymethods]
@@ -411,16 +484,31 @@ impl Replay {
         py: Python<'py>,
         row: usize,
         column: usize,
+        dataset: Option<&_Dataset>,
     ) -> PyResult<Bound<'py, PyDict>> {
+        let unpack = |bits: &[u8]| {
+            let shape = self.map.status.dim();
+            if bits.is_empty() || row >= shape.0 || column >= shape.1 {
+                return None;
+            }
+            let data = (0..self.map.domain_excluded.len())
+                .map(|j| {
+                    let i = (j * shape.0 + row) * shape.1 + column;
+                    bits[i / 8] & (1 << (i % 8)) != 0
+                })
+                .collect::<Vec<_>>();
+            Some(data)
+        };
         let report = py
             .detach(|| {
                 analysis::predict_pixel_with_exclusions(
-                    &self.dataset,
+                    dataset.map(|d| &d.0),
                     &self.isotopes,
                     &self.map,
                     row,
                     column,
-                    self.excluded.as_ref(),
+                    unpack(&self.excluded).as_deref(),
+                    unpack(&self.missing).as_deref(),
                 )
             })
             .map_err(error)?;

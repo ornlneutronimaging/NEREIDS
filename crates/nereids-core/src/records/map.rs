@@ -26,6 +26,8 @@ pub struct MapReport {
     pub max_pre_origin_fraction: Option<Array2<f64>>,
     pub reference_ev: Array2<f64>,
     pub dropped_bins: Array2<usize>,
+    #[serde(default)]
+    pub failure_messages: BTreeMap<usize, String>,
     pub status_counts: BTreeMap<String, usize>,
     pub shared_beam: Option<Vec<f64>>,
     pub domain_excluded: Vec<bool>,

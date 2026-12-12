@@ -257,8 +257,18 @@ impl<'a> Inputs<'a> {
                 "Select a loaded isotope or group".into(),
             ));
         }
+        let mut seen = std::collections::BTreeSet::new();
+        for group in &spec.groups {
+            if !seen.insert(&group.name) {
+                return Err(AnalysisError::Input(format!(
+                    "Duplicate group name '{}'.",
+                    group.name
+                )));
+            }
+        }
         settings.validate()?;
         let provenance = Arc::new(Provenance {
+            detected_count: dataset.detected_count,
             axis: dataset.axis.clone(),
             incident_flux: dataset.incident_flux.clone(),
             exposure: match dataset.measurement {
@@ -389,7 +399,9 @@ pub fn calibrate(
             "Run a transmission map to hold regional nuisance estimates.".into(),
         ));
     }
-    let inputs = Inputs::for_operation(dataset, reference, settings, calibration, true)?;
+    let mut settings = settings.clone();
+    defaults::reference(&mut settings, dataset.geometry, false);
+    let inputs = Inputs::for_operation(dataset, reference, &settings, calibration, true)?;
     if progress(0, settings.max_iterations, None) {
         return Err(cancelled());
     }
@@ -447,7 +459,7 @@ pub fn map_with_region(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
     excluded: Option<&ndarray::Array3<bool>>,
-) -> Result<(MapReport, Option<FitReport>), AnalysisError> {
+) -> Result<(MapReport, RegionalFit), AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     if excluded
         .is_some_and(|m| settings.path != FitPath::Transmission || m.dim() != dataset.shape())
@@ -458,7 +470,7 @@ pub fn map_with_region(
     }
     let coords = dataset::selected_pixels(dataset, &Selection::Map(mask.clone()))?;
     let mut out = crate::report::empty_map(&inputs, &coords);
-    let mut region = None;
+    let mut region = RegionalFit::default();
     if !coords.is_empty() {
         match settings.path {
             FitPath::Transmission => {
@@ -467,7 +479,7 @@ pub fn map_with_region(
             FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
         }
     }
-    let unvisited = out.status.iter().filter(|&&s| s == 8).count();
+    let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);
     Ok((out, region))
@@ -479,24 +491,69 @@ pub fn predict_pixel(
     row: usize,
     column: usize,
 ) -> Result<FitReport, AnalysisError> {
-    predict_pixel_with_exclusions(dataset, isotopes, map, row, column, None)
+    predict_pixel_with_exclusions(Some(dataset), isotopes, map, row, column, None, None)
 }
 
 pub fn predict_pixel_with_exclusions(
-    dataset: &Dataset,
+    dataset: Option<&Dataset>,
     isotopes: &Isotopes,
     map: &MapReport,
     row: usize,
     column: usize,
-    excluded: Option<&ndarray::Array3<bool>>,
+    excluded: Option<&[bool]>,
+    missing: Option<&[bool]>,
 ) -> Result<FitReport, AnalysisError> {
     let p = (row, column);
     let estimates = map
         .pixel(row, column)
         .ok_or_else(|| AnalysisError::Input("Select a fitted map pixel.".into()))?
-        .map_err(|e| AnalysisError::Input(e.to_string()))?;
+        .map_err(|e| {
+            let message = map
+                .failure_messages
+                .get(&(row * map.status.ncols() + column))
+                .cloned()
+                .unwrap_or_else(|| e.to_string());
+            match e {
+                PixelFailure::Input => AnalysisError::Input(message),
+                PixelFailure::Geometry => AnalysisError::Geometry(message),
+                PixelFailure::Model => AnalysisError::Model {
+                    message,
+                    bin: None,
+                    time_us: None,
+                    energy_ev: None,
+                    parameter: None,
+                },
+                PixelFailure::Convergence => AnalysisError::Convergence {
+                    message,
+                    parameters: vec![],
+                    statistic: None,
+                    iterations: map.iterations[p],
+                },
+                PixelFailure::Io => AnalysisError::Io(message),
+                PixelFailure::Cancelled => AnalysisError::Cancelled,
+            }
+        })?;
     let provenance = &map.provenance;
-    let mut measurement = dataset.measurement.clone();
+    let bins = provenance.axis.values.len().saturating_sub(usize::from(
+        provenance.axis.kind == SpectrumValueKind::BinEdges,
+    ));
+    let observed = dataset.is_some();
+    let mut measurement = if let Some(data) = dataset {
+        data.measurement.clone()
+    } else {
+        let empty = Arc::new(ndarray::Array3::zeros((0, 0, 0)));
+        match provenance.exposure {
+            Some(exposure) => Measurement::Counts {
+                sample: empty.clone(),
+                open_beam: empty,
+                exposure,
+            },
+            None => Measurement::Transmission {
+                values: empty,
+                uncertainty: Uncertainty::Unweighted,
+            },
+        }
+    };
     match (&mut measurement, provenance.exposure) {
         (Measurement::Counts { exposure, .. }, Some(stored)) => *exposure = stored,
         (Measurement::Transmission { .. }, None) => {}
@@ -507,6 +564,7 @@ pub fn predict_pixel_with_exclusions(
         }
     }
     let dataset = Dataset {
+        detected_count: provenance.detected_count,
         axis: provenance.axis.clone(),
         geometry: provenance.geometry,
         measurement,
@@ -520,17 +578,13 @@ pub fn predict_pixel_with_exclusions(
         .transpose()?;
     let mut inputs = Inputs::new(&dataset, isotopes, &provenance.settings, cal.as_ref())?;
     if let Some(mask) = excluded {
-        if mask.dim() != dataset.shape()
-            || row >= mask.dim().1
-            || column >= mask.dim().2
-            || mask.dim().0 != inputs.excluded.len()
-        {
+        if mask.len() != bins {
             return Err(AnalysisError::Input(
-                "Match the exclusion mask to the transmission cube.".into(),
+                "Match the exclusion mask to the transmission spectrum.".into(),
             ));
         }
-        for (i, flag) in inputs.excluded.iter_mut().enumerate() {
-            *flag |= mask[[i, row, column]];
+        for (flag, &extra) in inputs.excluded.iter_mut().zip(mask) {
+            *flag |= extra;
         }
     }
     let mut report = FitReport {
@@ -548,8 +602,8 @@ pub fn predict_pixel_with_exclusions(
         statistic: map.pixel_statistic(p),
         degrees_of_freedom: map.degrees_of_freedom[p],
         termination: match map.termination[p] {
-            1 => "Statistical convergence",
-            2 => "Step-size convergence",
+            1 => STATISTICAL,
+            2 => STEP_SIZE,
             _ => "Stationary Poisson score",
         }
         .into(),
@@ -572,8 +626,10 @@ pub fn predict_pixel_with_exclusions(
         counts: None,
     };
     match provenance.settings.path {
-        FitPath::Transmission => transmission::replay(&inputs, map, &mut report)?,
-        FitPath::Counts => counts::replay(&inputs, map, &mut report)?,
+        FitPath::Transmission => {
+            transmission::replay(&inputs, map, &mut report, observed, missing)?
+        }
+        FitPath::Counts => counts::replay(&inputs, map, &mut report, observed)?,
     }
     Ok(report)
 }

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub enum CalibrationKernel {
+    Fixed(Resolution),
     /// Timing width in microseconds, path width in metres, and exponential decay in microseconds.
     Gaussian([Parameter; 3]),
     /// Global width scale and log-energy exponent around the reference energy in eV.
@@ -41,6 +42,7 @@ impl Reference {
     fn geometry(&self) -> Vec<Parameter> {
         let mut p = vec![self.t0_us, self.flight_path_m];
         p.extend_from_slice(match &self.kernel {
+            CalibrationKernel::Fixed(_) => &[][..],
             CalibrationKernel::Gaussian(v) => &v[..],
             CalibrationKernel::Tabulated { widths, .. } => &widths[..],
             CalibrationKernel::Moderator { pulse, .. } => &pulse[..],
@@ -50,6 +52,7 @@ impl Reference {
     fn calibration(&self, p: &[f64]) -> Result<Calibration, CountsError> {
         let path = p[1];
         let resolution = match &self.kernel {
+            CalibrationKernel::Fixed(r) => r.clone(),
             CalibrationKernel::Gaussian(_) => {
                 Resolution::Gaussian(GaussianParams::new(path, p[2], p[3], p[4])?)
             }
@@ -229,6 +232,7 @@ pub fn calibrate_counts(
     }
     use CalibrationRole::*;
     let widths: &[CalibrationRole] = match reference.kernel {
+        CalibrationKernel::Fixed(_) => &[],
         CalibrationKernel::Gaussian(_) => &[TimingWidth, PathWidth, DecayTime],
         CalibrationKernel::Tabulated { .. } => &[WidthScale, WidthExponent],
         CalibrationKernel::Moderator { .. } => &[AlphaConstant, Beta, StorageFraction],

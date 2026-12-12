@@ -18,6 +18,7 @@ fn transmission() -> Dataset {
             values: Arc::new(arr3(&[[[1., 3.]], [[2., 4.]]])),
             uncertainty: Uncertainty::Supplied(Arc::new(arr3(&[[[3., 4.]], [[4., 3.]]]))),
         },
+        detected_count: 0,
         pixel_mask: None,
     }
 }
@@ -96,13 +97,15 @@ fn detector_clock_and_selection() {
             .unwrap(),
         ndarray::arr2(&[[true, true]])
     );
+    for invalid in [0., -1., f64::NAN] {
+        assert!(resolve_exposure(Some((12., invalid)), None).is_err());
+    }
     for (charges, over, expected) in [
         (Some((12., 2.)), None, 6.),
-        (Some((12., 0.)), None, 1.),
         (None, None, 1.),
         (Some((12., 2.)), Some(0.5), 0.5),
     ] {
-        assert_eq!(resolve_exposure(charges, over).ratio(), expected);
+        assert_eq!(resolve_exposure(charges, over).unwrap().ratio(), expected);
     }
 }
 
@@ -360,6 +363,7 @@ fn embedded_project_matches_library_calls() {
             open_beam: open,
             exposure: Exposure::Override(1.),
         },
+        detected_count: 0,
         pixel_mask: None,
     };
     let rd = Arc::new(project.endf_cache[0].1.clone());

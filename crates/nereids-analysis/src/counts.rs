@@ -2,8 +2,8 @@ use crate::run::Inputs;
 use crate::*;
 use nereids_counts::{
     ActiveBound, Beam, Calibration, CalibrationKernel, CountsConfig, CountsCube, CountsData,
-    CountsError, CountsFit, CountsGroup, Parameter, Reference, Resolution, calibrate_counts,
-    fit_counts, fit_open_beam_shape, map_counts,
+    CountsError, CountsFit, CountsGroup, Parameter, Reference, calibrate_counts, fit_counts,
+    fit_open_beam_shape, map_counts,
 };
 use nereids_physics::calibration::CalibrationStatistics;
 use std::sync::Arc;
@@ -294,8 +294,32 @@ pub(super) fn replay(
     input: &Inputs<'_>,
     map: &MapReport,
     report: &mut FitReport,
+    observed: bool,
 ) -> Result<(), AnalysisError> {
-    let data = region(input, &report.selection)?;
+    let mut data = if observed {
+        region(input, &report.selection)?
+    } else {
+        let edges = input
+            .edges
+            .as_ref()
+            .ok_or_else(|| AnalysisError::Input("Supply measured time edges.".into()))?;
+        CountsData {
+            sample: vec![0; input.times.len()],
+            open: vec![0; input.times.len()],
+            bin_edges_us: edges.clone().into(),
+            exposure_ratio: input
+                .provenance
+                .exposure
+                .ok_or_else(|| AnalysisError::Input("Supply the count exposure.".into()))?
+                .ratio(),
+            excluded: Some(input.excluded.clone().into()),
+            background: input
+                .settings
+                .background_shapes
+                .each_ref()
+                .map(|v| v.clone().map(Into::into)),
+        }
+    };
     let mut config = config(input)?;
     if let Some(shape) = &map.shared_beam {
         config.beam = Beam::FixedShape(shape.clone());
@@ -325,6 +349,10 @@ pub(super) fn replay(
             false,
         ),
     };
+    if !observed {
+        data.open = Vec::new();
+        data.sample = Vec::new();
+    }
     attach_spectra(input, &data, report, open, sample, coefficients, held);
     Ok(())
 }
@@ -369,43 +397,17 @@ pub(super) fn calibrate(
             reference_ev: *reference_ev,
             widths: width.map(parameter),
         },
-        (_, Resolution::Gaussian(g)) => CalibrationKernel::Gaussian(
-            defaults::gaussian_calibration(g.delta_t_us(), g.delta_l_m(), g.delta_e_us())
-                .map(parameter),
-        ),
-        (_, Resolution::Tabulated(table)) => CalibrationKernel::Tabulated {
-            table: table.clone(),
-            reference_ev: config
-                .reference_energy_ev
-                .unwrap_or_else(|| table.ref_energies()[0]),
-            widths: defaults::table_calibration().map(parameter),
-        },
-        (_, Resolution::IkedaCarpenter(_)) => {
-            return Err(AnalysisError::Input(
-                "Select a Gaussian or tabulated reference kernel.".into(),
-            ));
-        }
+        _ => CalibrationKernel::Fixed(c.resolution.clone()),
     };
     let mut composition = config.groups.clone();
     for g in &mut composition {
         g.density = Parameter::fixed(g.density.initial);
     }
-    let scale = c.energy_scale;
-    let (t, p) = defaults::calibration(scale.t0_us, scale.flight_path_m);
-    let spec = &input.settings.spectrum;
     let reference = Reference {
         composition,
         temperature_k: config.temperature.initial,
-        t0_us: if spec.calibrate_time_zero {
-            parameter(input.settings.time_zero_us.unwrap_or(t))
-        } else {
-            Parameter::fixed(scale.t0_us)
-        },
-        flight_path_m: if spec.calibrate_flight_path {
-            parameter(input.settings.flight_path_m.unwrap_or(p))
-        } else {
-            Parameter::fixed(scale.flight_path_m)
-        },
+        t0_us: parameter(input.settings.time_zero_us.unwrap()),
+        flight_path_m: parameter(input.settings.flight_path_m.unwrap()),
         kernel,
     };
     calibrate_counts(&region(input, selection)?, &reference, &config).map_err(error)

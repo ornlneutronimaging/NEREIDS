@@ -230,7 +230,9 @@ fn preview_spectrum(state: &mut AppState) -> Result<&[f64], &str> {
     } else {
         &[]
     };
-    let exposure = state.exposure();
+    let exposure = state
+        .exposure()
+        .map_err(|_| "Check the proton charges and exposure ratio.")?;
     let fresh = state.preview_spectrum.as_ref().is_some_and(|c| {
         c.normalized.ptr_eq(&normalized)
             && c.sample.ptr_eq(&sample)
@@ -416,7 +418,9 @@ pub(crate) fn normalize_data(state: &mut AppState) {
         None => return,
     };
 
-    match nereids_analysis::normalize(&sample, &open_beam, state.exposure()) {
+    match state.exposure().and_then(|exposure| {
+        nereids_analysis::normalize(&sample, &open_beam, exposure, state.detect_pixels)
+    }) {
         Ok(nereids_analysis::NormalizationResult {
             data: norm,
             detected,
@@ -533,8 +537,13 @@ fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<()
         return Err(message);
     }
 
-    let result = nereids_analysis::normalize(&sample_arc, &ob_arc, state.exposure())
-        .map_err(|e| format!("Normalization failed: {e}"))?;
+    let result = nereids_analysis::normalize(
+        &sample_arc,
+        &ob_arc,
+        state.exposure().map_err(|e| e.to_string())?,
+        state.detect_pixels,
+    )
+    .map_err(|e| format!("Normalization failed: {e}"))?;
     let normalized = result.data;
     let (mask_notice, mask_err) = match result.detected {
         Ok(detected) => (state.set_detected_dead_pixels(Some(detected)), None),

@@ -7,7 +7,7 @@ import numpy as np
 
 from . import analysis as a
 from .analysis import AnalysisError, Calibration, Param, Selection, defaults, _input
-from .nereids import _resolution, _calibration_defaults
+from .nereids import _resolution
 
 _policy = a._policy
 
@@ -31,7 +31,7 @@ def _edit(param, start, vary, bounds):
     return _parameter((start, *(bounds if bounds is not None else (param.lower, param.upper))))
 
 
-def _instrument(settings, calibrating, time, path, resolution, family, shape, grid, reference, widths):
+def _instrument(settings, time, path, resolution, family, shape, grid, reference, widths):
     specified = any(w is not None for w in widths)
     if specified and (shape is not None or resolution is not None or family not in (None, "gaussian")):
         raise _input("Specify Gaussian widths or a resolution shape.")
@@ -44,14 +44,14 @@ def _instrument(settings, calibrating, time, path, resolution, family, shape, gr
             settings.flight_path_m = _parameter(path)
     if resolution is not None:
         saved = _resolution(resolution)
-        if family == "tabulated" or (family is None and "Tabulated" in saved and (shape is not None or calibrating)):
+        if family == "tabulated" or (family is None and "Tabulated" in saved and shape is not None):
             if "Tabulated" not in saved:
                 raise _input("Supply a tabulated resolution.")
             table = saved["Tabulated"]
             width = [a._wrap(v) for v in _policy["table"]]
             if shape is not None:
                 width = [_parameter(v) for v in shape]
-            elif not calibrating:
+            else:
                 width = [Param.fixed(p.start) for p in width]
             settings.instrument = {"Tabulated": dict(table, reference_ev=reference, width=width)}
         elif family in (None, "fixed") and (shape is None or len(shape) == 0):
@@ -66,9 +66,11 @@ def _instrument(settings, calibrating, time, path, resolution, family, shape, gr
     elif specified or shape is not None or family is not None:
         if shape is None:
             shape = [d if w is None else w for d, w in zip(_policy["gaussian"], widths)]
-            if calibrating and not explicit and time is not None and path is not None:
-                shape = [a._wrap(v) for v in _calibration_defaults(time, path, shape)[2:]]
         settings.instrument = {"Gaussian": [_parameter(v) for v in shape]}
+    return grid is None and (
+        (family == "tabulated" and shape is None) or
+        (resolution is None and family == "gaussian" and specified)
+    )
 
 
 def detector_selection(shape, roi, max_pixels):
@@ -107,7 +109,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             fixed_log_beam=None, interior_knots=None, max_iter=None, nodes_per_bin=None, shared_beam_shape=None,
             open_beam_background_shape=None, open_beam_background_scale=None, sample_background_shape=None,
             sample_background_scale=None, unweighted=False, energies_ev=None, proton_charges=None,
-            selection=None, nominal_time=None, nominal_path=None):
+            detect_pixels=_policy["detect_pixels"], selection=None, nominal_time=None, nominal_path=None):
     counts = path == "counts"
     calibrating = mode == "calibrate"
     if counts and other is None:
@@ -148,10 +150,9 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
                      bin_edges_us=axis if counts else bin_edges_us, t0_us=nominal_time,
                      flight_path_m=nominal_path, sigma=None if counts else other, unweighted=unweighted,
                      open_beam=other if counts else None, pixel_mask=dead_pixels, detected_pixels=detected_pixels, proton_charges=proton_charges,
-                     exposure_ratio=c, incident_flux=incident_flux)
+                     exposure_ratio=c, incident_flux=incident_flux, detect_pixels=detect_pixels)
     items = groups if isotopes is None else isotopes
-    create = defaults.calibration if calibrating else defaults.fit
-    settings = create(data, items, path)
+    settings = defaults.fit(data, items, path)
     spec = settings.spectrum
     n = len(spec.groups)
     for options in (density_bounds, density_free, initial_densities):
@@ -188,8 +189,10 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
                              nodes_per_bin=nodes_per_bin, shared_beam_shape=shared_beam_shape).items():
         if value is not None:
             setattr(settings, field, value)
-    _instrument(settings, calibrating, t0_us, flight_path_m, resolution, family, shape, grid,
+    choose_widths = _instrument(settings, t0_us, flight_path_m, resolution, family, shape, grid,
                 width_reference_ev, widths)
+    if calibrating:
+        settings = a._reference(settings, data, choose_widths)
     if region_mask is not None:
         if region_parameters is None:
             region_parameters = _policy["regional"]
@@ -221,7 +224,8 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
             "termination": report.termination, "iterations": report.iterations,
             "refinement_level": report.grid.level, "max_grid_shift": report.grid.max_shift,
             "reference_energy_ev": report.reference_energy_ev,
-            "errors_scaled_by_residual_variance": report.errors_scaled_by_residual_variance}
+            "errors_scaled_by_residual_variance": report.errors_scaled_by_residual_variance,
+            "exposure_source": report.exposure_source, "detected_count": report.detected_count}
     if mode == "map":
         report = a.map(data, selection, items, settings, calibration, callback)
         return legacy_map(report, keep_map_spectra)
@@ -255,7 +259,9 @@ def legacy_fit(report, keep=True):
     result.temperature_k = named["Temperature"].value
     result.temperature_uncertainty = named["Temperature"].standard_error
     result.normalization = [named[f"Normalization({i})"].value for i in range(3)]
-    result.covariance = report.covariance.tolist()
+    result.covariance = None if report.covariance is None else report.covariance.tolist()
+    result.exposure_source = report.exposure_source
+    result.detected_count = report.detected_count
     result.refinement_level = report.grid.level
     result.max_grid_shift = report.grid.max_shift
     result.statistic = report.statistic
@@ -280,7 +286,7 @@ def legacy_fit(report, keep=True):
         result.bin_averaged = report.grid.bin_averaged
         result.t0_us = named["TimeZero"].value
         result.flight_path_m = named["FlightPath"].value
-        result.termination = "statistical" if report.termination == "Statistical convergence" else "step_size"
+        result.termination = _policy["termination"][report.termination]
         result.undetermined = [_role(k, groups) for k in report.undetermined]
         result.dropped_infinite_sigma = report.dropped_bins
     return result
@@ -295,11 +301,22 @@ def legacy_map(report, keep):
 
 
 class _Map:
+    def __repr__(self):
+        if "_report" not in vars(self):
+            return f"{type(self).__name__}(shape={self.fits.shape}, complete={self.complete})"
+        return (f"{type(self).__name__}(shape={self._report.status.shape}, "
+                f"status_counts={self._report.status_counts.as_dict()})")
+
+    def _masked(self, plane):
+        return np.where(self.converged_map, plane, np.nan)
+
     @classmethod
     def _from_report(cls, report, keep):
         obj = cls.__new__(cls)
         obj._report, obj._keep = report, keep
         obj.complete = report.complete
+        obj.exposure_source = report.exposure_source
+        obj.detected_count = report.detected_count
         obj._groups = report.provenance.settings.spectrum.groups
         obj._planes = {_role(k, obj._groups): v for k, v in report.estimates.items()}
         return obj
@@ -320,13 +337,13 @@ class _Map:
         status = self._report.status
         values = np.full(status.shape, None, dtype=object)
         if name == "fits":
-            for p in zip(*np.nonzero(status == 1)):
+            for p in zip(*np.nonzero(self._report.fitted)):
                 values[p] = legacy_fit(self._report.pixel(*p), self._keep)
         else:
-            for p in zip(*np.nonzero((status > 1) & (status < 8))):
+            for p in zip(*np.nonzero(self._report.failed)):
                 try:
                     self._report.pixel(*p)
                 except AnalysisError as exc:
-                    values[p] = exc
+                    values[p] = str(exc)
         setattr(self, name, values)
         return values

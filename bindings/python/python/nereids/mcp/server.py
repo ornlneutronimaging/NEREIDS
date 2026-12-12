@@ -70,7 +70,9 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
                      isotopes: list[dict], config: dict) -> dict:
     """Calibrate paired counts on measured bin edges in microseconds.
 
-    Each isotope or group requires initial_density or density in atoms/barn."""
+    Supply initial_density or density in atoms/barn.
+    Resolution objects stay constant. Select a family for free widths.
+    Explicit triples hold companion scalars."""
     calibration, statistics = nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
                                    **_reference_options(isotopes, config))
     return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
@@ -81,7 +83,9 @@ def calibrate_transmission(times_us: list[float], transmission: list[float], sig
                            isotopes: list[dict], config: dict) -> dict:
     """Calibrate transmission on detector times in microseconds.
 
-    Supply sigma or set config.unweighted=true with null sigma. Each isotope or group requires initial_density or density in atoms/barn."""
+    Supply sigma or choose config.unweighted=true with null sigma. Supply initial_density or density in atoms/barn.
+    Resolution objects stay constant. Select a family for free widths.
+    Explicit triples hold companion scalars."""
     calibration, statistics = nereids.calibrate_transmission(times_us, transmission, sigma,
                                          **_reference_options(isotopes, config))
     return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
@@ -252,7 +256,7 @@ def forward_model(
     ----------
     isotopes: List of dicts, each with keys "isotope" (str) and "thickness"
               (float in atoms/barn).
-              Example: [{"isotope": "Fe-56", "thickness": 0.02}]
+              Example: [{"isotope": "Fe-56", "thickness": 0.01}]
     energy_min: Minimum energy in eV.
     energy_max: Maximum energy in eV.
     n_points: Number of energy points.

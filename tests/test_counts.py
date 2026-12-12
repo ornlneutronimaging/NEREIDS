@@ -51,7 +51,14 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
         assert set(gaussian) == set(project["results/calibration_report/calibration"])
     table = tmp_path / "delay.txt"
     table.write_text("triangular\n-----\n50.0 0\n-1 0\n0 1\n1 0\n\n100.0 0\n-1 0\n0 1\n1 0\n")
-    record = calibrate(shape=(1., 0.), resolution=nereids.load_resolution(str(table), 10.))
+    resolution = nereids.load_resolution(str(table), 10.)
+    record = calibrate(resolution=resolution)
+    assert record == calibrate(resolution=resolution, family="fixed")
+    assert record["covariance_roles"] == []
+    moderator = nereids.IkedaCarpenter(
+        10., 1., 200., nereids.EnergyLaw.const(1.), .25, nereids.EnergyLaw.const(.25), 2, 400)
+    held = calibrate(resolution=moderator, family="fixed")
+    assert held["covariance_roles"] == [] and held["moderator"][1] == .25
     assert record["flight_path_m"] == 10.
     assert record["ref_energies"] == [50., 100.]
 
@@ -67,6 +74,18 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert result.statistic_map[0, 0] == pytest.approx(fit.statistic)
     assert result.n_converged == 1
     assert result.n_failed == 0
+    assert result.detected_count == 1 and result.exposure_source == "explicit"
+    assert "shape=(1, 2)" in repr(result) and result == result
+    assert not {"fits", "errors"}.intersection(vars(result))
+    assert np.isnan(result.degrees_of_freedom_map[0, 1])
+    assert np.isnan(result.refinement_level_map[0, 1])
+    failed = nereids.map_counts([[[80, 0]]], [[[100, 0]]], edges, [], detect_pixels=False, **kwargs)
+    assert failed.n_failed == 1 and failed.detected_count == 0
+    assert isinstance(failed.errors[0, 1], str)
+    assert "no included counts" in failed.errors[0, 1]
+    with pytest.raises(nereids.CountsFitError) as exc:
+        failed._report.pixel(0, 1)
+    assert exc.value.kind == "Input" and str(exc.value) == failed.errors[0, 1]
     assert result.errors[0, 1] is None and result.fits[0, 1] is None
     assert result._report.status_counts.masked == 1
     from nereids import analysis as a
@@ -77,8 +96,15 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     direct = a.map(data, [[True, True]], [], settings)
     np.testing.assert_equal(result._report.as_dict(), direct.as_dict())
     np.testing.assert_equal(result.fits[0, 0]._report.as_dict(), direct.pixel(0, 0).as_dict())
+    assert result.fits[0, 0].covariance is None
+    np.testing.assert_equal(direct.pixel(0, 0, data).counts.sample, [80])
     assert result.fits[0, 0].normalization[0] == pytest.approx(0.4)
 
+    for charge in (0., -1., np.nan):
+        with pytest.raises(nereids.AnalysisError, match="open-beam proton charge") as exc:
+            a.Dataset.counts([1], [2], edges, proton_charges=(1., charge))
+        assert exc.value.kind == "Input"
+        assert f"{charge:g}" in str(exc.value).lower()
     sample, beam = np.array([115, 103, 106]), np.array([102, 104, 108])
     options = dict(t0_us=0., flight_path_m=10., fixed_log_beam=[0.] * 4, fix_densities=True,
                    temperature_k=0., open_beam_background_shape=[1., 2., 4.],
@@ -170,6 +196,13 @@ def test_grouped_fixed_density_has_held_covariance():
     result = nereids.fit_counts([100], [100], [100, 101], groups=[group],
                                 initial_densities=[0.0], fix_densities=True,
                                 temperature_k=0, t0_us=0., flight_path_m=10, fixed_log_beam=[0.0] * 4)
+    different = nereids.create_resonance_data(26, 56, 55, 1e-5, [(51., .5, .15, .8)], formalism="slbw")
+    with pytest.raises(nereids.AnalysisError, match="Z=26, A=56"):
+        nereids.fit_counts([100], [100], [100, 101], [(_isotope(), .1), (different, .1)],
+                           flight_path_m=10., t0_us=0.)
+    with pytest.raises(nereids.AnalysisError, match="mixture"):
+        nereids.map_counts([[[100]]], [[[100]]], [100, 101], groups=[group, group],
+                           flight_path_m=10., t0_us=0.)
     assert result.densities == [0.0]
     assert result.roles[0] == "Density(0)"
     assert np.asarray(result.covariance).shape == (len(result.roles), len(result.roles))
@@ -212,7 +245,7 @@ def test_counts_bindings_receive_numpy(monkeypatch):
 
     def capture(axis, geometry, sample, beam, *options):
         assert isinstance(sample, np.ndarray) and isinstance(beam, np.ndarray)
-        assert sample.dtype == beam.dtype == np.float64
+        assert sample.dtype == beam.dtype == np.uint64
         calls.append(sample.copy())
         return create(axis, geometry, sample, beam, *options)
 
@@ -223,9 +256,14 @@ def test_counts_bindings_receive_numpy(monkeypatch):
     nereids.fit_counts(y, y, edges, [], **options)
     nereids.calibrate_counts(y, y, edges, [], **(options | {"t0_us": (0.,)*3}))
     nereids.map_counts(y[:, None, None], y[:, None, None], edges, [], **options)
+    monkeypatch.undo()
     with pytest.raises(nereids.AnalysisError, match="double precision"):
         nereids.fit_counts([2**53 + 1], [100], [100., 101.], [], **options)
-    monkeypatch.undo()
+    for dtype in (">u8", ">f8", "f2", "f4", "f8"):
+        source = y.astype(dtype)[::-1]
+        data = analysis.Dataset.counts(source, source, edges, t0_us=0., flight_path_m=10.)
+        assert np.shares_memory(data.values, source)
+        np.testing.assert_array_equal(analysis.spectrum(data, analysis.Selection.pixel(0, 0)).counts[0], source)
     assert len(calls) == 3
     for cube in calls:
         np.testing.assert_array_equal(cube[:, 0, 0], y)
@@ -242,7 +280,7 @@ def test_counts_bindings_receive_numpy(monkeypatch):
     for i, path in enumerate(("transmission", "counts")):
         settings = analysis.FitSettings.from_dict(project[path])
         result = analysis.fit(dataset, pixel, project["isotopes"], settings)
-        if gui:
+        if gui is not None:
             np.testing.assert_equal(result.as_dict(), analysis.FitReport(**gui[i]).as_dict())
         spec = settings.spectrum
         density = spec.groups[0].density

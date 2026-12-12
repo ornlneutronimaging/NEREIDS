@@ -39,6 +39,7 @@ const fn policy() -> Policy {
     }
 }
 
+pub const DETECT_PIXELS: bool = true;
 pub const TEMPERATURE_K: f64 = policy().temperature;
 pub const INITIAL_DENSITY: f64 = policy().density;
 pub(crate) const TRANSMISSION_ITERATIONS: usize = policy().transmission_iterations;
@@ -88,7 +89,7 @@ pub fn background(start: f64, vary: bool) -> Param {
     }
 }
 
-pub fn calibration(time: f64, path: f64) -> (Param, Param) {
+pub(crate) fn calibration(time: f64, path: f64) -> (Param, Param) {
     let p = policy();
     (
         free(
@@ -125,7 +126,60 @@ pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
     settings
 }
 
-pub fn gaussian_calibration(time: f64, path: f64, decay: f64) -> [Param; 3] {
+pub fn reference(settings: &mut FitSettings, geometry: crate::Geometry, choose_widths: bool) {
+    use crate::TransmissionInstrument::{Gaussian, Tabulated};
+    for group in &mut settings.spectrum.groups {
+        group.density = Param::Fixed(group.density.start());
+    }
+    settings.spectrum.temperature = Param::Fixed(settings.spectrum.temperature.start());
+    let (Some(t), Some(l)) = (geometry.time_zero_us, geometry.flight_path_m) else {
+        return;
+    };
+    let (time, path) = calibration(t, l);
+    let spec = &settings.spectrum;
+    let explicit = settings.time_zero_us.is_some()
+        || settings.flight_path_m.is_some()
+        || match &settings.instrument {
+            Some(Gaussian(p)) => p.iter().any(|p| matches!(p, Param::Free { .. })),
+            Some(Tabulated { width, .. }) => width.iter().any(|p| matches!(p, Param::Free { .. })),
+            _ => false,
+        };
+    for (slot, start, vary, default) in [
+        (
+            &mut settings.time_zero_us,
+            t,
+            spec.calibrate_time_zero,
+            time,
+        ),
+        (
+            &mut settings.flight_path_m,
+            l,
+            spec.calibrate_flight_path,
+            path,
+        ),
+    ] {
+        if vary {
+            slot.get_or_insert(if explicit {
+                Param::Fixed(start)
+            } else {
+                default
+            });
+        } else {
+            *slot = Some(Param::Fixed(start));
+        }
+    }
+    if !explicit && choose_widths {
+        match &mut settings.instrument {
+            Some(Gaussian(p)) => {
+                *p = gaussian_calibration(p[0].start(), p[1].start(), p[2].start())
+            }
+            Some(Tabulated { width, .. }) => *width = table_calibration(),
+            _ => {}
+        }
+    }
+}
+
+fn gaussian_calibration(time: f64, path: f64, decay: f64) -> [Param; 3] {
     [
         if time > 0. {
             free(time, Some(0.), Some(20.))

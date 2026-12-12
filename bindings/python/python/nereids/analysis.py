@@ -101,21 +101,27 @@ def _cube(values):
     a = np.asarray(values)
     if a.ndim not in (1, 3) or a.dtype.kind not in "iuf":
         raise _input("Supply a numeric spectrum or (bin, row, column) cube.")
-    data = a.astype(float, copy=False)
-    if a.dtype.kind in "iu" and a.dtype.itemsize > 4:
-        with np.errstate(invalid="ignore"):
-            if not np.array_equal(data.astype(a.dtype), a):
-                raise _input("Supply detector counts exactly representable in double precision.")
-    return data[:, None, None] if a.ndim == 1 else data
+    return a[:, None, None] if a.ndim == 1 else a
+
+
+def _float_chunks(a):
+    for chunk in np.nditer(a, order="C", flags=["external_loop", "buffered", "zerosize_ok"],
+                           buffersize=65536):
+        values = np.ascontiguousarray(chunk, dtype=np.float64)
+        if a.dtype.kind in "iu" and a.dtype.itemsize == 8:
+            with np.errstate(invalid="ignore"):
+                if not np.array_equal(chunk, values.astype(a.dtype)):
+                    raise _input("Supply detector counts exactly representable in double precision.")
+        yield values
 
 
 class Dataset(_Record):
-    """A transmission or paired count measurement on one detector axis."""
+    """A detector measurement with 1-D count background templates interpreted per pixel."""
 
     def __init__(self, values, *, times_us=None, bin_edges_us=None, energies_ev=None,
                  energy_edges_ev=None, t0_us=None, flight_path_m=None, sigma=None,
                  unweighted=False, open_beam=None, pixel_mask=None, detected_pixels=None, proton_charges=None,
-                 exposure_ratio=None, incident_flux=None):
+                 exposure_ratio=None, incident_flux=None, detect_pixels=_policy["detect_pixels"]):
         if open_beam is not None and (sigma is not None or unweighted):
             raise _input("Supply either paired counts or transmission with its uncertainty.")
         if sigma is not None and unweighted:
@@ -142,9 +148,11 @@ class Dataset(_Record):
             _json(axis), _json(geometry), cube, open_cube, errors, unweighted,
             None if pixel_mask is None else np.asarray(pixel_mask, dtype=bool),
             None if detected_pixels is None else np.asarray(detected_pixels, dtype=bool),
-            proton_charges, exposure_ratio, flux, times_us, energies_ev, open_beam is not None and np.ndim(values) == 3)
+            proton_charges, exposure_ratio, flux, times_us, energies_ev, detect_pixels and open_beam is not None and np.ndim(values) == 3,
+            _float_chunks)
         super().__init__(axis=axis, geometry=geometry, values=cube, open_beam=open_cube,
                          sigma=errors, unweighted=unweighted, pixel_mask=self._data.mask(),
+                         detected_count=self._data.detected_count, exposure_source=self._data.exposure_source,
                          proton_charges=proton_charges, exposure_ratio=exposure_ratio, incident_flux=flux)
 
     @classmethod
@@ -219,13 +227,12 @@ class _Defaults:
 
     def calibration(self, dataset, isotopes=(), path=None):
         settings = self.fit(dataset, isotopes, path)
-        for group in settings.spectrum.groups:
-            group.density = Param.fixed(group.density.start)
-        time, length = dataset.geometry.time_zero_us, dataset.geometry.flight_path_m
-        if time is not None and length is not None:
-            t, l, *_ = _native._calibration_defaults(time, length, _policy["gaussian"])
-            settings.time_zero_us, settings.flight_path_m = _wrap(t), _wrap(l)
-        return settings
+        return _reference(settings, dataset, False)
+
+
+def _reference(settings, dataset, choose_widths):
+    return FitSettings.from_dict(_native._calibration_defaults(
+        _json(settings), _json(dataset.geometry), choose_widths))
 
 
 defaults = _Defaults()
@@ -242,12 +249,27 @@ class SpectrumData(_Record):
             self.counts = np.asarray(self.counts)
 
 
-class FitReport(_Record):
+class _Result(_Record):
+    @property
+    def detected_count(self):
+        return self.provenance.detected_count
+
+    @property
+    def exposure_source(self):
+        exposure = self.provenance.exposure
+        if exposure is None:
+            return None
+        if exposure == "Equal":
+            return "equal"
+        return "explicit" if hasattr(exposure, "Override") else "charges"
+
+
+class FitReport(_Result):
     def __init__(self, **fields):
         self.statistic_kind, value = next(iter(fields.pop("statistic").items()))
         super().__init__(**fields, statistic=value)
         self.predicted = np.asarray(self.predicted, dtype=float)
-        self.covariance = np.asarray(self.covariance, dtype=float)
+        self.covariance = np.asarray(self.covariance, dtype=float) if self.covariance else None
         self.residuals.values = np.asarray(self.residuals.values, dtype=float)
         self.provenance.axis.values = np.asarray(self.provenance.axis.values)
         if self.counts is not None:
@@ -258,7 +280,7 @@ class FitReport(_Record):
                 r.values = np.asarray(r.values, dtype=float)
 
 
-class MapReport(_Record):
+class MapReport(_Result):
     """Parameter planes retain detector coordinates for pixel replay."""
 
     def __init__(self, **fields):
@@ -271,8 +293,17 @@ class MapReport(_Record):
         if self.shared_beam is not None:
             self.shared_beam = np.asarray(self.shared_beam)
 
-    def pixel(self, row, column):
-        return FitReport(**self._replay.pixel(row, column))
+    @property
+    def fitted(self):
+        return self.status == _policy["fitted"]
+
+    @property
+    def failed(self):
+        return (self.status > _policy["fitted"]) & (self.status < _policy["unvisited"])
+
+    def pixel(self, row, column, dataset=None):
+        """Replay a pixel without covariance and include observations only when given the dataset."""
+        return FitReport(**self._replay.pixel(row, column, dataset._data if dataset is not None else None))
 
 
 class CalibrationReport(_Record):
@@ -295,7 +326,8 @@ class DetectabilityReport(_Record):
 
 
 def spectrum(dataset, selection):
-    return SpectrumData(**dataset._data.spectrum(_json(selection)))
+    return SpectrumData(**dataset._data.spectrum(_json(selection)), detected_count=dataset.detected_count,
+                        exposure_source=dataset.exposure_source)
 
 
 def _run(mode, dataset, selection, isotopes, settings, calibration, progress):
@@ -320,7 +352,8 @@ def map(dataset, mask, isotopes, settings=None, calibration=None, progress=None)
 
 
 def calibrate(dataset, selection, reference, settings=None, progress=None, *, calibration=None):
-    return CalibrationReport(**_run("calibrate", dataset, selection, reference, settings, calibration, progress))
+    return CalibrationReport(**_run("calibrate", dataset, selection, reference, settings, calibration, progress),
+                             detected_count=dataset.detected_count, exposure_source=dataset.exposure_source)
 
 
 def predict(energies, isotopes=None, **kwargs):

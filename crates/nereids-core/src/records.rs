@@ -13,6 +13,8 @@ pub struct Provenance {
     #[serde(default)]
     pub incident_flux: Option<Vec<(f64, f64)>>,
     #[serde(default)]
+    pub detected_count: usize,
+    #[serde(default)]
     pub exposure: Option<Exposure>,
     pub axis: Axis,
     pub settings: FitSettings,

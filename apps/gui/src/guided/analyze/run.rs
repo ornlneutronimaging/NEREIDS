@@ -27,7 +27,7 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
         Measurement::Counts {
             sample: sample.clone(),
             open_beam: open_beam.clone(),
-            exposure: state.exposure(),
+            exposure: state.exposure().map_err(|e| e.to_string())?,
         }
     } else {
         let norm =
@@ -55,6 +55,10 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
         geometry: state.geometry,
         incident_flux: None,
         measurement,
+        detected_count: state
+            .detected_dead_pixels
+            .as_ref()
+            .map_or(0, |m| m.iter().filter(|&&v| v).count()),
         pixel_mask: state.dead_pixels.clone(),
     })
 }

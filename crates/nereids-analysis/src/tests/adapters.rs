@@ -47,7 +47,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         defaults::sync_geometry(&mut settings, true, time, path);
         let input = Inputs::new(&data, isotopes, &settings, None).unwrap();
         assert_eq!(input.excluded, [true, false, false, false, true]);
-        let layout = crate::transmission::layout(&input).unwrap();
+        let layout = crate::transmission::layout(&input, &[]).unwrap();
         assert!(matches!(
             layout.densities[0],
             T::Free {
