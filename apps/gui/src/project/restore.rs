@@ -445,6 +445,7 @@ pub(super) fn state_from_snapshot(
         mask_notices.push(notice);
     }
 
+    let mut detected_count = None;
     let detected_drift: Option<String> = match (&state.detected_dead_pixels, &state.sample_data) {
         (Some(persisted), Some(sample)) => {
             let ob = state.open_beam_data.as_deref();
@@ -456,6 +457,7 @@ pub(super) fn state_from_snapshot(
             stacks.and_then(|(s, o)| {
                 match nereids_analysis::detected_mask(s, o, state.detect_pixels) {
                     Ok(fresh) if fresh.dim() == persisted.dim() => {
+                        detected_count = Some(state.detected_count());
                         let n_diff = fresh
                             .iter()
                             .zip(persisted.iter())
@@ -602,7 +604,6 @@ pub(super) fn state_from_snapshot(
     let exposure = state.exposure();
     let geometry = state.geometry;
     let library = library_name(state.endf_library);
-    let detected_count = state.detected_count();
     let changed = |source: &nereids_analysis::Provenance| -> Result<bool, String> {
         let settings = settings.as_ref().map_err(Clone::clone)?;
         let exposure_changed = match source.exposure {
@@ -612,7 +613,7 @@ pub(super) fn state_from_snapshot(
         Ok(settings != &source.settings
             || geometry != source.geometry
             || source.endf_library.as_deref().is_some_and(|s| s != library)
-            || detected_count != source.detected_count
+            || detected_count.is_some_and(|count| count != source.detected_count)
             || exposure_changed)
     };
     if let Some(map) = snap.reports.map {

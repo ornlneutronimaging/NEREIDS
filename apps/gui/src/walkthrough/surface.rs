@@ -198,6 +198,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
                     *pixel = 30.;
                 }
             }
+            pixels[63] = 0.;
         }
         for bin in 0..16 {
             let frame = if bin == 7 && name == "transmission.tif" {
@@ -450,9 +451,6 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         assert!(nereids_analysis::load_project(&closing).is_ok());
     }
     if kind == InputMode::TransmissionTiff {
-        std::fs::remove_file(&pulse).unwrap();
-        pick(gui, "Open project", &root.join("fit.nrd.h5"));
-        gui.get_by_label_contains("Could not check this result against the current settings");
         let linked = root.join("linked.nrd.h5");
         crate::project::on_save_project_picked(
             &mut gui.state_mut().state,
@@ -466,6 +464,10 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         }
         std::fs::rename(&sample, root.join("moved.tif")).unwrap();
         pick(gui, "Open project", &linked);
+        assert_eq!(gui.state().state.pixel_changed, Ok(false));
+        std::fs::remove_file(&pulse).unwrap();
+        pick(gui, "Open project", &linked);
+        gui.get_by_label_contains("Could not check this result against the current settings");
         let state = &gui.state().state;
         assert!(state.has_results() && state.sample_data.is_none());
         let result = state

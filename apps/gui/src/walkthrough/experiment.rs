@@ -760,14 +760,25 @@ pub(super) fn check_reopened_marks(gui: &Gui) {
     let mut snap = crate::project::snapshot_from_state(state);
     snap.rois = vec![[1, 3, 1, 3]];
     let mut restored = crate::state::AppState::default();
-    for changed in [false, true] {
-        if changed {
-            let mut mask = ndarray::Array2::from_elem((8, 8), false);
-            mask[[0, 0]] = true;
-            snap.detected_dead_pixels = Some(mask);
-        }
-        nereids_io::project::save_project(&path, &snap).unwrap();
+    let embedded = nereids_io::project::EmbeddedData {
+        sample: state.sample_data.as_deref(),
+        open_beam: state.open_beam_data.as_deref(),
+        spectrum: Some(&state.axis.values),
+    };
+    let report = snap.reports.fit.as_ref().unwrap();
+    assert!(report.provenance.detected_count > 0);
+    assert!(!state.sample_path.as_ref().unwrap().exists());
+    let zero = ndarray::Array2::from_elem((8, 8), false);
+    for (mask, data, changed) in [
+        (snap.detected_dead_pixels.clone(), Some(&embedded), false),
+        (Some(zero.clone()), Some(&embedded), true),
+        (Some(zero), None, false),
+        (None, None, false),
+    ] {
+        snap.detected_dead_pixels = mask;
+        nereids_io::project::save_project_with_data(&path, &snap, data).unwrap();
         crate::project::load_project_from_path(&mut restored, &path);
+        assert_eq!(restored.sample_data.is_some(), data.is_some());
         assert_eq!(restored.rois.len(), 1);
         assert!(restored.spatial_result.as_ref().unwrap().rois.is_empty());
         assert_eq!(restored.map_changed, Ok(true));
