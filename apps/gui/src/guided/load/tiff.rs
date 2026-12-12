@@ -246,13 +246,69 @@ pub(super) fn reload(state: &mut AppState) {
         state.status_message = format!("File missing · {}", path.display());
         return;
     }
-    state.load_error = false;
-    state.sample_data = None;
-    state.open_beam_data = None;
-    state.open_beam_tof_axis = None;
+    let mut next = AppState {
+        input_mode: state.input_mode,
+        sample_path: state.sample_path.clone(),
+        open_beam_path: state.open_beam_path.clone(),
+        spectrum_path: state.spectrum_path.clone(),
+        hdf5_path: state.hdf5_path.clone(),
+        hdf5_ob_path: state.hdf5_ob_path.clone(),
+        ..Default::default()
+    };
+    next.axis.unit = state.axis.unit;
     if state.input_mode == InputMode::Hdf5Histogram {
-        super::load_hdf5_histogram(state);
+        super::load_hdf5_histogram(&mut next);
     } else {
-        load_all_data(state);
+        load_all_data(&mut next);
     }
+    let needs_beam = state.open_beam_data.is_some()
+        || state.hdf5_ob_path.is_some()
+        || state.open_beam_path.is_some();
+    if next.load_error || needs_beam && next.open_beam_data.is_none() {
+        state.status_message = next.status_message;
+        return;
+    }
+    let Some(sample) = &next.sample_data else {
+        state.status_message = "Choose a sample file before reloading.".into();
+        return;
+    };
+    if next.spectrum_values().is_none() {
+        state.status_message = "Choose a spectrum file before reloading.".into();
+        return;
+    }
+    let previous = state
+        .sample_data
+        .as_ref()
+        .map(|a| a.dim())
+        .or_else(|| state.normalized.as_ref().map(|n| n.transmission.dim()));
+    let (bins, h, w) = sample.dim();
+    let factor = if state.rebin_applied {
+        state.rebin_factor.max(1)
+    } else {
+        1
+    };
+    if previous.is_some_and(|dim| dim != (bins.div_ceil(factor), h, w))
+        || state
+            .uncertainties
+            .as_ref()
+            .is_some_and(|u| u.dim() != sample.dim())
+        || state
+            .spatial_result
+            .as_ref()
+            .is_some_and(|m| m.converged_map.dim() != (h, w))
+    {
+        state.status_message = "Reload cancelled. Sample dimensions changed.".into();
+        return;
+    }
+    state.invalidate_results();
+    state.load_error = false;
+    state.sample_data = next.sample_data;
+    state.open_beam_data = next.open_beam_data;
+    state.open_beam_tof_axis = next.open_beam_tof_axis;
+    state.axis = next.axis;
+    state.preview_image = next.preview_image;
+    state.file_dead_pixels = next.file_dead_pixels;
+    state.dead_pixels = next.dead_pixels;
+    state.provenance_log.extend(next.provenance_log);
+    state.status_message = next.status_message;
 }

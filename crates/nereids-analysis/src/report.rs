@@ -150,11 +150,11 @@ pub(crate) fn store_pixel(
             out.reference_ev[p] = f.reference_energy_ev;
             (pixel_status::FITTED, "fitted")
         }
-        Err(AnalysisError::Input(_)) => (2, "input"),
-        Err(AnalysisError::Geometry(_)) => (3, "geometry"),
-        Err(AnalysisError::Model { .. }) => (4, "model"),
-        Err(AnalysisError::Io(_)) => (5, "io"),
-        Err(AnalysisError::Convergence { .. }) => (6, "convergence"),
+        Err(AnalysisError::Input(_)) => (pixel_status::INPUT, "input"),
+        Err(AnalysisError::Geometry(_)) => (pixel_status::GEOMETRY, "geometry"),
+        Err(AnalysisError::Model { .. }) => (pixel_status::MODEL, "model"),
+        Err(AnalysisError::Io(_)) => (pixel_status::IO, "io"),
+        Err(AnalysisError::Convergence { .. }) => (pixel_status::CONVERGENCE, "convergence"),
         Err(AnalysisError::Cancelled) => (pixel_status::CANCELLED, "cancelled"),
     };
     out.status[p] = code;
@@ -237,11 +237,4 @@ pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
             }
         }),
     )
-}
-
-pub mod pixel_status {
-    pub const MASKED: u8 = 0;
-    pub const FITTED: u8 = 1;
-    pub const CANCELLED: u8 = 7;
-    pub const UNVISITED: u8 = 8;
 }

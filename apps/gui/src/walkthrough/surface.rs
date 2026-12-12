@@ -247,7 +247,12 @@ fn flow(gui: &mut Gui, kind: InputMode) {
                 gui.state().state.sample_data.as_ref().unwrap()
             ));
             assert!(gui.state().state.open_beam_data.is_some());
-            number(gui, "Bins", 16.);
+            number(gui, "Start", 410.);
+            press(gui, "Clear open beam");
+            pick(gui, "Choose open beam", &open);
+            assert!(gui.state().state.open_beam_data.is_some());
+            let snap = crate::project::snapshot_from_state(&gui.state().state);
+            assert_eq!((snap.event_n_bins, snap.event_tof_min_us), (16, 400.));
         }
     }
     assert_eq!(gui.state().state.input_mode, kind);
@@ -339,6 +344,54 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         );
     }
     round_trip(gui, root);
+    assert!(!gui.state().state.pixel_changed);
+    if kind == InputMode::Hdf5Event {
+        let saved = root.join("edited.nrd.h5");
+        shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
+        number(gui, "Temperature", 311.);
+        save(gui, &saved);
+        pick(gui, "Open project", &saved);
+        gui.get_by_label("Settings changed since this result was computed");
+        assert_eq!(gui.state().state.temperature_k, 311.);
+        let roi = crate::state::RoiSelection {
+            y_start: 0,
+            y_end: 1,
+            x_start: 0,
+            x_end: 1,
+        };
+        let state = &mut gui.state_mut().state;
+        state.rois = vec![roi];
+        crate::guided::analyze::run(state, crate::guided::analyze::Selection::Map);
+        assert!(state.is_fitting, "{}", state.status_message);
+        state.rois.clear();
+        state.clear_analyze_downstream();
+        let start = Instant::now();
+        while gui.state().state.is_fitting {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            gui.step();
+        }
+        gui.run_steps(3);
+        let state = &gui.state().state;
+        assert_eq!(state.spatial_result.as_ref().unwrap().rois, [roi]);
+        assert!(state.map_changed);
+        press(gui, "Forward model");
+        press(gui, "Copy from Set up");
+        press(gui, "Apply to Set up");
+        press(gui, "Back to Set up");
+        assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
+        assert!(!gui.state().state.has_results());
+        let closing = root.join("exit.nrd.h5");
+        crate::project::on_save_project_picked(
+            &mut gui.state_mut().state,
+            closing.clone(),
+            crate::state::SaveDataMode::Embedded,
+        );
+        let start = Instant::now();
+        eframe::App::on_exit(gui.state_mut(), None);
+        eprintln!("Headless exit with active save: {:?}", start.elapsed());
+        assert!(gui.state().state.save_join_handle.is_none());
+        assert!(nereids_analysis::load_project(&closing).is_ok());
+    }
     if kind == InputMode::TransmissionTiff {
         let linked = root.join("linked.nrd.h5");
         crate::project::on_save_project_picked(
@@ -362,15 +415,41 @@ fn flow(gui: &mut Gui, kind: InputMode) {
             .report
             .clone()
             .unwrap();
+        gui.set_size(egui::vec2(1440., 900.));
+        gui.run_steps(3);
+        step(gui, GuidedStep::Configure);
+        combo(gui, "Family", "Gaussian");
+        step(gui, GuidedStep::Results);
+        assert!(crate::guided::blocked(&gui.state().state, GuidedStep::Analyze).is_some());
         shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
-        for _ in 0..3 {
-            shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
-        }
+        assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
+        shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
         assert_eq!(gui.state().state.guided_step, GuidedStep::Load);
         gui.get_by_label("Reload files");
         press(gui, "Reload files");
         let state = &gui.state().state;
         assert!(state.status_message.contains("File missing"));
+        let norm = state.normalized.clone().unwrap();
+        let mut writer = TiffEncoder::new(std::fs::File::create(&sample).unwrap()).unwrap();
+        for _ in 0..16 {
+            writer.write_image::<Gray32Float>(2, 2, &[0.5; 4]).unwrap();
+        }
+        drop(writer);
+        press(gui, "Reload files");
+        assert!(
+            gui.state()
+                .state
+                .status_message
+                .contains("dimensions changed")
+        );
+        std::fs::write(&sample, b"invalid TIFF").unwrap();
+        dispatch(gui, Role::Button, "Reload files");
+        let state = &gui.state().state;
+        assert!(state.status_message.contains("Failed to load sample"));
+        assert!(std::sync::Arc::ptr_eq(
+            &norm,
+            state.normalized.as_ref().unwrap()
+        ));
         assert!(std::sync::Arc::ptr_eq(
             &result,
             state
@@ -407,9 +486,20 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
         .report
         .as_ref()
         .unwrap();
-    let expected: serde_json::Value =
-        serde_json::from_slice(&serde_json::to_vec(fit).unwrap()).unwrap();
-    assert_eq!(exported, expected);
+    let estimates = exported["estimates"].as_array().unwrap();
+    assert!(!fit.provenance.settings.spectrum.groups.is_empty());
+    for group in &fit.provenance.settings.spectrum.groups {
+        let density = fit
+            .estimate(nereids_analysis::EstimateRole::Density(group))
+            .unwrap();
+        let row = estimates
+            .iter()
+            .find(|e| e["name"] == density.name)
+            .unwrap();
+        assert_eq!(row["value"].as_f64(), Some(density.value));
+        assert!(row.get("standard_error").is_some());
+        assert_eq!(row["standard_error"].as_f64(), density.standard_error);
+    }
     let saved = root.join("fit.nrd.h5");
     save(gui, &saved);
     for _ in 0..5 {
@@ -538,6 +628,16 @@ pub(super) fn preferences() {
     let saved = NereidsApp::new(&egui::Context::default(), Some(&storage));
     assert!(saved.state.expert);
     assert_eq!(saved.state.theme_preference, ThemePreference::Dark);
+    let paths = vec![dir.path().join("legacy.h5")];
+    eframe::set_value(
+        &mut storage,
+        "preferences",
+        &(true, ThemePreference::Light, &paths),
+    );
+    let old = NereidsApp::new(&egui::Context::default(), Some(&storage));
+    assert!(old.state.expert);
+    assert_eq!(old.state.theme_preference, ThemePreference::Light);
+    assert_eq!(old.state.recent, paths);
 }
 
 #[derive(Clone, Default)]

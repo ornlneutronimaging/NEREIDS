@@ -276,6 +276,7 @@ fn poll_pending_tasks(state: &mut AppState) {
     }
 
     if let Some(ref rx) = state.pending_endf {
+        let mut updated = false;
         let mut disconnected = false;
         loop {
             match rx.try_recv() {
@@ -290,10 +291,7 @@ fn poll_pending_tasks(state: &mut AppState) {
                                 entry.resonance_data = Some(data.clone());
                                 entry.endf_status = EndfStatus::Loaded;
                                 state.status_message = format!("Loaded {}", fetch.symbol);
-                                state.spatial_result = None;
-                                state.pixel_fit_result = None;
-                                state.counts_pixel = None;
-                                state.counts_spatial = None;
+                                updated = true;
                             }
                             Err(msg) => {
                                 tracing::debug!(symbol = %fetch.symbol, error = %msg, "ENDF fetch failed");
@@ -313,10 +311,7 @@ fn poll_pending_tasks(state: &mut AppState) {
                                     member.resonance_data = Some(data.clone());
                                     member.endf_status = EndfStatus::Loaded;
                                     state.status_message = format!("Loaded {}", fetch.symbol);
-                                    state.spatial_result = None;
-                                    state.pixel_fit_result = None;
-                                    state.counts_pixel = None;
-                                    state.counts_spatial = None;
+                                    updated = true;
                                 }
                                 Err(msg) => {
                                     tracing::debug!(symbol = %fetch.symbol, error = %msg, "ENDF group-member fetch failed");
@@ -334,6 +329,9 @@ fn poll_pending_tasks(state: &mut AppState) {
                     break;
                 }
             }
+        }
+        if updated {
+            state.settings_changed();
         }
         if disconnected {
             let loaded_count = state

@@ -100,8 +100,6 @@ pub(crate) struct AppState {
     pub(crate) rois: Vec<RoiSelection>,
     pub(crate) selected_roi: Option<usize>,
 
-    /// Regions included when the spatial fit started.
-    pub(crate) fitting_rois: Vec<RoiSelection>,
     /// Toggle: show provenance history popup window.
     pub(crate) show_history_window: bool,
     /// Toggle: show the on-demand Analyze fit-details drawer.
@@ -163,6 +161,7 @@ pub(crate) struct AppState {
     pub(crate) nexus_metadata: Option<NexusMetadata>,
     /// Inline error message from NeXus probe (shown in red below metadata).
     pub(crate) nexus_probe_error: Option<String>,
+    pub(crate) applied_event_params: Option<nereids_io::nexus::EventBinningParams>,
     pub(crate) event_n_bins: usize,
     pub(crate) event_tof_min_us: f64,
     pub(crate) event_tof_max_us: f64,
@@ -335,6 +334,22 @@ impl AppState {
         self.pending_spatial = None;
     }
 
+    pub(crate) fn draft_binning(&self) -> nereids_io::nexus::EventBinningParams {
+        nereids_io::nexus::EventBinningParams {
+            n_bins: self.event_n_bins,
+            tof_min_us: self.event_tof_min_us,
+            tof_max_us: self.event_tof_max_us,
+            height: self.event_height,
+            width: self.event_width,
+        }
+    }
+
+    pub(crate) fn active_binning(&self) -> nereids_io::nexus::EventBinningParams {
+        self.applied_event_params
+            .clone()
+            .unwrap_or_else(|| self.draft_binning())
+    }
+
     pub(crate) fn settings_changed(&mut self) {
         self.pixel_changed = self.pixel_fit_result.is_some();
         self.map_changed = self.spatial_result.is_some();
@@ -349,7 +364,6 @@ impl AppState {
         self.spatial_result = None;
         self.counts_spatial = None;
         self.last_fit_feedback = None;
-        self.fitting_rois.clear();
         self.show_analyze_fit_info = false;
     }
 
@@ -420,7 +434,6 @@ impl AppState {
         self.spatial_result = None;
         self.counts_spatial = None;
         self.last_fit_feedback = None;
-        self.fitting_rois.clear();
         self.export_status = None;
     }
 
@@ -452,7 +465,6 @@ impl AppState {
         self.spatial_result = None;
         self.counts_spatial = None;
         self.last_fit_feedback = None;
-        self.fitting_rois.clear();
         self.preview_image = None;
         self.energies = None;
         self.preparation_error = None;
@@ -611,7 +623,6 @@ impl Default for AppState {
             selected_pixel: None,
             rois: Vec::new(),
             selected_roi: None,
-            fitting_rois: Vec::new(),
             show_history_window: false,
             show_analyze_fit_info: false,
             show_isotope_track_picker: false,
@@ -647,6 +658,7 @@ impl Default for AppState {
             hdf5_ob_path: None,
             nexus_metadata: None,
             nexus_probe_error: None,
+            applied_event_params: None,
             event_n_bins: 500,
             event_tof_min_us: 1000.0,
             event_tof_max_us: 20000.0,

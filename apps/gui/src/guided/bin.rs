@@ -60,14 +60,7 @@ fn histogram_events(state: &mut AppState) {
         None => return,
     };
 
-    let params = nereids_io::nexus::EventBinningParams {
-        n_bins: state.event_n_bins,
-        tof_min_us: state.event_tof_min_us,
-        tof_max_us: state.event_tof_max_us,
-        height: state.event_height,
-        width: state.event_width,
-    };
-
+    let params = state.draft_binning();
     match nereids_io::nexus::load_nexus_events(&path, &params) {
         Ok(data) => {
             state.invalidate_results();
@@ -131,6 +124,7 @@ fn histogram_events(state: &mut AppState) {
             );
             state.sample_data = Some(Arc::new(data.counts));
             super::load::pair_open_beam(state, Some(&params));
+            state.applied_event_params = Some(params);
         }
         Err(e) => {
             state.status_message = format!("Event histogramming failed: {e}");

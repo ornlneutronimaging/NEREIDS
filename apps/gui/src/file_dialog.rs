@@ -637,8 +637,7 @@ fn on_resolution_file_picked(state: &mut AppState, target: ResolutionTarget, pat
     let (mode, invalidate): (&mut ResolutionMode, fn(&mut AppState)) = match target {
         ResolutionTarget::Configure => (&mut state.resolution_mode, |s| {
             s.transmission_settings.instrument = None;
-            s.spatial_result = None;
-            s.pixel_fit_result = None;
+            s.settings_changed();
         }),
         ResolutionTarget::ForwardModel => (&mut state.fm_resolution_mode, |s| {
             s.fm_spectrum = None;

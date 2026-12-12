@@ -1,5 +1,16 @@
 use super::*;
 
+fn read_width_flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[bool; 2]>, D::Error> {
+    serde::Deserialize::deserialize(d).map(Some)
+}
+
+fn write_width_flags<S: serde::Serializer>(
+    flags: &Option<[bool; 2]>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&flags.unwrap_or_default(), s)
+}
+
 /// Preferences and pipeline selections retained across sessions.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SessionCache {
@@ -30,8 +41,13 @@ pub(crate) struct SessionCache {
     pub(crate) resolution_delta_t_us: f64,
     /// Gaussian ΔL (m), only used when resolution_kind == "gaussian".
     pub(crate) resolution_delta_l_m: f64,
-    #[serde(default)]
-    widths_unset: [bool; 2],
+    #[serde(
+        default,
+        deserialize_with = "read_width_flags",
+        serialize_with = "write_width_flags",
+        skip_serializing_if = "Option::is_none"
+    )]
+    widths_unset: Option<[bool; 2]>,
     /// Tabulated resolution file path (if applicable).
     pub(crate) resolution_path: Option<String>,
     /// Energy rebin factor (1 = no rebinning).
@@ -132,13 +148,13 @@ impl SessionCache {
                 ResolutionMode::Gaussian { .. } => "gaussian".to_string(),
                 ResolutionMode::Tabulated { .. } => "tabulated".to_string(),
             },
-            widths_unset: match &state.resolution_mode {
+            widths_unset: Some(match &state.resolution_mode {
                 ResolutionMode::Gaussian {
                     delta_t_us,
                     delta_l_m,
                 } => [delta_t_us.is_none(), delta_l_m.is_none()],
                 _ => [true, true],
-            },
+            }),
             resolution_delta_t_us: match &state.resolution_mode {
                 ResolutionMode::Gaussian { delta_t_us, .. } => delta_t_us.unwrap_or_default(),
                 _ => 0.0,
@@ -247,24 +263,19 @@ impl SessionCache {
         state.fit_input = self.fit_input;
 
         state.resolution_enabled = self.resolution_enabled;
-        state.resolution_mode = if self.resolution_kind == "tabulated" {
-            if let Some(ref p) = self.resolution_path {
-                ResolutionMode::Tabulated {
-                    path: PathBuf::from(p),
-                    data: None,
-                    error: None,
-                }
-            } else {
-                ResolutionMode::Gaussian {
-                    delta_t_us: (!self.widths_unset[0]).then_some(self.resolution_delta_t_us),
-                    delta_l_m: (!self.widths_unset[1]).then_some(self.resolution_delta_l_m),
-                }
-            }
-        } else {
-            ResolutionMode::Gaussian {
-                delta_t_us: (!self.widths_unset[0]).then_some(self.resolution_delta_t_us),
-                delta_l_m: (!self.widths_unset[1]).then_some(self.resolution_delta_l_m),
-            }
+        let dt = self.resolution_delta_t_us;
+        let dl = self.resolution_delta_l_m;
+        let unset = self.widths_unset.unwrap_or([dt == 0. && dl == 0.; 2]);
+        state.resolution_mode = match (self.resolution_kind.as_str(), &self.resolution_path) {
+            ("tabulated", Some(path)) => ResolutionMode::Tabulated {
+                path: PathBuf::from(path),
+                data: None,
+                error: None,
+            },
+            _ => ResolutionMode::Gaussian {
+                delta_t_us: (!unset[0]).then_some(dt),
+                delta_l_m: (!unset[1]).then_some(dl),
+            },
         };
 
         state.rebin_factor = self.rebin_factor;

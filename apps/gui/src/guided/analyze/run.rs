@@ -272,7 +272,7 @@ fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
     state.pending_changed = false;
     state.pending_spatial = Some(rx);
     state.is_fitting = true;
-    state.fitting_rois = state.rois.clone();
+    let rois = state.rois.clone();
     state.fitting_progress = Some(fitting);
     state.last_fit_feedback = None;
     state.status_message = "Running spatial mapping…".into();
@@ -293,7 +293,11 @@ fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
             panel.calibration.as_ref(),
             &update,
         )
-        .map(|report| crate::fit_display::MapDisplay::from_report(Arc::new(report)));
+        .map(|report| {
+            let (mut map, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(report));
+            map.rois = rois;
+            (map, counts)
+        });
         let _ = tx.send(result);
         if let Some(ctx) = ctx {
             ctx.request_repaint();

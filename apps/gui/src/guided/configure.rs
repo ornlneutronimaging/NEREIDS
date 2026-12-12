@@ -137,7 +137,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             state.fm_spectrum = None;
             state.fm_per_isotope_spectra.clear();
             state.detect_results.clear();
-            state.clear_analyze_downstream();
+            state.settings_changed();
         }
         ui.add_space(8.0);
 
@@ -177,7 +177,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             isotope_chips_flow(ui, state)
         };
         if chip_result.changed {
-            state.clear_analyze_downstream();
+            state.settings_changed();
         }
 
         ui.add_space(6.0);

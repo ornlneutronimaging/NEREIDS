@@ -384,6 +384,10 @@ fn independent_panel_settings_and_session_calibration() {
     let external = dir.path().join("external.h5");
     let fixture = crate::walkthrough::copy_fixture(dir.path(), "single-pixel.h5");
     let mut snapshot = load_project(&fixture).unwrap();
+    snapshot.resolution_kind = "gaussian".into();
+    snapshot.resolution_enabled = true;
+    snapshot.delta_t_us = Some(0.);
+    snapshot.delta_l_m = Some(0.);
     snapshot.flight_path_m = 0.;
     snapshot.delay_us = 0.;
     snapshot.transmission.time_zero_us = Some(FitParameter::Fixed(4.));
@@ -420,6 +424,15 @@ fn independent_panel_settings_and_session_calibration() {
             (4., 20.)
         );
         assert_eq!(loaded.fit_energy_scale, fit);
+        assert_eq!(loaded.resolution_mode, ResolutionMode::default());
+        let cache = crate::state::SessionCache::from_state(&loaded).unwrap();
+        let mut legacy = serde_json::to_value(&cache).unwrap();
+        legacy.as_object_mut().unwrap().remove("widths_unset");
+        let mut resumed = AppState::default();
+        serde_json::from_value::<crate::state::SessionCache>(legacy)
+            .unwrap()
+            .apply_to(&mut resumed);
+        assert_eq!(resumed.resolution_mode, ResolutionMode::default());
         assert_eq!(
             loaded
                 .status_message

@@ -43,6 +43,7 @@ pub(crate) struct SpectrumDisplay {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MapDisplay {
+    pub(crate) rois: Vec<crate::state::RoiSelection>,
     pub(crate) report: Option<std::sync::Arc<nereids_analysis::MapReport>>,
     pub(crate) grid: Array2<Option<GridDiagnostics>>,
     pub(crate) density_maps: Vec<Array2<f64>>,

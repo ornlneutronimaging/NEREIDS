@@ -135,6 +135,11 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 ui.label("Energy axis unavailable.");
                 return;
             };
+            debug_assert_eq!(energies.len(), residuals.values.len());
+            if energies.len() != residuals.values.len() {
+                ui.label("Residuals and energy bins have different lengths.");
+                return;
+            }
             let points: Vec<[f64; 2]> = energies
                 .into_iter()
                 .zip(&residuals.values)
@@ -300,13 +305,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     let (pixel, rect) = image_view::show_colormapped_image_with_roi(
-                        ui,
-                        data,
-                        label,
-                        cmap,
-                        map,
-                        selected,
-                        &state.fitting_rois,
+                        ui, data, label, cmap, map, selected, &map.rois,
                     );
                     if let Some(pixel) = pixel {
                         if state.pixel_fit_result.is_some() {

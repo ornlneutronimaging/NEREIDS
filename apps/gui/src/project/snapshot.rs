@@ -26,7 +26,9 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
     };
 
     let rois: Vec<[u64; 4]> = state
-        .rois
+        .spatial_result
+        .as_ref()
+        .map_or(&state.rois, |map| &map.rois)
         .iter()
         .map(|r| {
             [
@@ -224,6 +226,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         SpectrumValueKind::BinCenters => "bin_centers",
     };
 
+    let binning = state.active_binning();
     ProjectSnapshot {
         reports: nereids_io::project::ProjectReports {
             fit: state
@@ -274,11 +277,11 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             InputMode::Hdf5Event => "hdf5_event",
         }
         .into(),
-        event_n_bins: state.event_n_bins as u32,
-        event_tof_min_us: state.event_tof_min_us,
-        event_tof_max_us: state.event_tof_max_us,
-        event_height: state.event_height as u32,
-        event_width: state.event_width as u32,
+        event_n_bins: binning.n_bins as u32,
+        event_tof_min_us: binning.tof_min_us,
+        event_tof_max_us: binning.tof_max_us,
+        event_height: binning.height as u32,
+        event_width: binning.width as u32,
         fit_input: match state.fit_input {
             FitInput::NormalizedTransmission => "normalized_transmission",
             FitInput::RawCounts => "raw_counts",

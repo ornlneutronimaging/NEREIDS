@@ -45,8 +45,7 @@ pub(super) fn add_selected_isotopes(state: &mut AppState) {
                     enabled: true,
                     endf_status: EndfStatus::Pending,
                 });
-                state.spatial_result = None;
-                state.pixel_fit_result = None;
+                state.settings_changed();
             }
             PeriodicTableTarget::ConfigureGroup => continue,
             PeriodicTableTarget::ForwardModel => {
@@ -221,8 +220,7 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
         initial_density: state.periodic_table_density,
         enabled: true,
     });
-    state.spatial_result = None;
-    state.pixel_fit_result = None;
+    state.settings_changed();
     state.status_message = format!("Added {sym} group ({n} isotopes)");
     close_modal(state);
 }
