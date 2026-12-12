@@ -31,7 +31,7 @@ pub(crate) struct Prepared<'a> {
 pub(crate) struct CountsModel<'a> {
     data: &'a CountsData,
     config: &'a CountsConfig,
-    pub(crate) prepared: std::sync::Arc<Prepared<'a>>,
+    pub(crate) prepared: Arc<Prepared<'a>>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) beam_start: usize,
     pub(crate) norm_start: usize,
@@ -85,10 +85,9 @@ impl<'a> Prepared<'a> {
         shared: Option<&[GroupPlan<'a>]>,
         sources: Option<&Sources>,
     ) -> Result<Self, CountsError> {
-        Self::with_stencil(data, calibration, config, level, shared, sources, None, &[])
+        Self::with_stencil(data, calibration, config, level, shared, sources, None)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_stencil(
         data: &CountsData,
         calibration: &Calibration,
@@ -97,7 +96,6 @@ impl<'a> Prepared<'a> {
         shared: Option<&[GroupPlan<'a>]>,
         sources: Option<&Sources>,
         layout: Option<&Self>,
-        probes: &[Resolution],
     ) -> Result<Self, CountsError> {
         data.validate()?;
         let scale = calibration.energy_scale;
@@ -285,7 +283,6 @@ impl<'a> Prepared<'a> {
                     level,
                     config.nodes_per_bin,
                     config.pre_origin_limit,
-                    probes,
                 )?
             };
             nodes.extend_from_slice(quadrature.grid.nodes());
@@ -543,21 +540,29 @@ impl<'a> CountsModel<'a> {
         gain.is_finite().then_some(gain)
     }
 
+    fn runs(&self) -> impl Iterator<Item = (&DetectorQuadrature, &[f64])> {
+        let p = &self.prepared;
+        p.quadratures.iter().zip(&p.run_starts).map(|(q, &i)| {
+            let end = (i + 1..self.data.open.len())
+                .find(|&j| !self.data.included(j))
+                .unwrap_or(self.data.open.len());
+            (q, &p.edges[i..=end])
+        })
+    }
+    pub(crate) fn final_omission(&self, pulse: &Resolution) -> Result<f64, CountsError> {
+        self.runs().try_fold(0_f64, |worst, (q, edges)| {
+            Ok(worst.max(q.final_omission(pulse, edges)?))
+        })
+    }
     pub(crate) fn predict_shape(
         &self,
         p: &[f64],
         pulse: &Resolution,
     ) -> Result<Vec<f64>, CountsError> {
-        let prepared = &self.prepared;
-        let mut probes = Vec::new();
-        for (q, &i) in prepared.quadratures.iter().zip(&prepared.run_starts) {
-            let mut end = i + 1;
-            while end < self.data.open.len() && self.data.included(end) {
-                end += 1;
-            }
-            let edges = &prepared.edges[i..=end];
-            probes.push(q.translated_response(pulse, edges, 0.)?);
-        }
+        let probes = self
+            .runs()
+            .map(|(q, edges)| q.translated_response(pulse, edges, 0.))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(self.evaluate_on(p, false, &probes)?.0)
     }
     pub(crate) fn evaluate(

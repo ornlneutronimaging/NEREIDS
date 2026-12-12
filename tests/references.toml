@@ -1118,7 +1118,7 @@ source = "Convolution of two exp(-x^2/W^2) Gaussians gives the quadrature width 
 
 ["nereids-physics::resolution::tests::negligible_storage_weight_keeps_finite_energy_bounds"]
 kind = "other-implementation"
-source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and brentq for total survival equal to float epsilon with alpha=1 and R=1e-20, beta=0.001 for the prompt distribution and beta=0.025 with the 0.35-microsecond channel triangle."
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and brentq for total survival equal to float epsilon with alpha=1 and R=1e-20, beta=0.001 for the prompt distribution and beta=0.025 with the 0.35-microsecond channel triangle. Direct detector rows for signed input at equal and crossing prompt and storage rates."
 
 ["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
 kind = "other-implementation"

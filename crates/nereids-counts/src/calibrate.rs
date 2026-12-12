@@ -99,39 +99,11 @@ struct CalibrationModel<'a> {
 }
 
 impl CalibrationModel<'_> {
-    fn reserve(&self, p: &[f64]) -> Result<Option<Resolution>, CountsError> {
-        let CalibrationKernel::Moderator(_) = &self.reference.kernel else {
-            return Ok(None);
-        };
-        let mut values = p.to_vec();
-        for i in 4..8 {
-            let bound = self.geometry[i];
-            if !bound.free() {
-                continue;
-            }
-            values[i] = match i {
-                4 if bound.lower > 0. => bound.lower,
-                5 => bound.upper.min(1.),
-                6 | 7 if bound.upper.is_finite() => bound.upper,
-                _ => p[i],
-            };
-        }
-        if values == p {
-            return Ok(None);
-        }
-        Ok(Some(self.reference.calibration(&values)?.resolution))
-    }
-
     fn prepare(&self, p: &[f64]) -> Result<CountsModel<'_>, CountsError> {
         let key = &p[..self.geometry.len()];
         let mut cache = self.cache.borrow_mut();
         if cache.as_ref().is_none_or(|(g, _)| g != key) {
             let c = self.reference.calibration(key)?;
-            let guard = if self.layout.get().is_none() {
-                self.reserve(key)?
-            } else {
-                None
-            };
             let prepared = Prepared::with_stencil(
                 self.data,
                 &c,
@@ -140,7 +112,6 @@ impl CalibrationModel<'_> {
                 Some(&self.plans),
                 Some(&self.sources),
                 self.layout.get().map(Arc::as_ref),
-                guard.as_slice(),
             )?;
             let prepared = Arc::new(prepared);
             if matches!(c.resolution, Resolution::IkedaCarpenter(_)) {
@@ -467,7 +438,7 @@ fn fit_reference(
     model.log_intensities = log_intensities;
     let mut offset = 0;
     let mut repeats = 0;
-    let (mut fit, max_grid_shift) = loop {
+    let (mut fit, max_grid_shift, fraction) = loop {
         let named_error = |e| {
             let mut error =
                 crate::fit::named_error(e, data, model.level, || parameter_names.clone());
@@ -489,8 +460,10 @@ fn fit_reference(
         let fit = fit_poisson(&model, &observed, &start, &bounds, control, offset)
             .map_err(named_error)?;
         offset = fit.iterations;
-        if model.layout.get().is_some() {
-            let fraction = model.prepare(&fit.parameters)?.max_pre_origin_fraction();
+        let final_model = model.prepare(&fit.parameters)?;
+        let fraction = if model.layout.get().is_some() {
+            let pulse = reference.calibration(&fit.parameters)?.resolution;
+            let fraction = final_model.final_omission(&pulse)?;
             if fraction > config.pre_origin_limit {
                 if repeats == 3 {
                     let CountsError::NoProgress(state) = named_error(PoissonError::NoProgress(fit))
@@ -509,7 +482,10 @@ fn fit_reference(
                 model.layout.take();
                 continue;
             }
-        }
+            fraction
+        } else {
+            final_model.max_pre_origin_fraction()
+        };
         repeats = 0;
         let fine = CalibrationModel {
             level: model.level + 1,
@@ -519,10 +495,10 @@ fn fit_reference(
             ..model.clone()
         };
         let Some(shift) = crate::fit::grid_shift(&model, &fine, &observed, &fit)? else {
-            break (fit, None);
+            break (fit, None, fraction);
         };
         if shift <= 0.1 {
-            break (fit, Some(shift));
+            break (fit, Some(shift), fraction);
         }
         if model.level == 3 {
             return Err(CountsError::GridNotConverged {
@@ -583,7 +559,7 @@ fn fit_reference(
         refinement_level: model.level,
         max_grid_shift,
         reference_energy_ev: fitted.reference_energy,
-        max_pre_origin_fraction: fitted.max_pre_origin_fraction(),
+        max_pre_origin_fraction: fraction,
     };
     let counts = if let Some(keep) = keep_spectra {
         let mut fit = fit;
@@ -606,6 +582,7 @@ fn fit_reference(
             max_grid_shift,
             keep,
         )?;
+        counts.max_pre_origin_fraction = fraction;
         counts
             .parameter_names
             .extend(indices.iter().map(|&i| parameter_names[i].clone()));
@@ -671,7 +648,6 @@ pub(crate) fn moderator_columns(
                 Some(&model.plans),
                 Some(&model.sources),
                 Some(&base.prepared),
-                &[],
             )
             .unwrap();
             let rebuilt = CountsModel::for_region(data, config, Arc::new(prepared)).unwrap();

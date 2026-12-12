@@ -1,9 +1,55 @@
 use super::{
-    EnergyScale, FlightTimeGrid, IkedaCarpenter, ResolutionError, detector::MAX_ONSET_BYTES,
+    EnergyScale, FlightTimeGrid, IkedaCarpenter, ResolutionError,
+    detector::MAX_RESPONSE_BYTES,
+    ikeda_carpenter::{EnergyLaw, ic_pulse},
 };
 use std::{collections::HashMap, f64::consts::PI};
 
 const ORDER: usize = 8;
+
+// Storage populated over dt from one, two or three remaining prompt phases.
+fn transfer(a: f64, b: f64, dt: f64) -> [f64; 3] {
+    let x = a * dt;
+    let u = (a - b) * dt;
+    if u.abs() > 1. {
+        let k = a / (a - b);
+        let e = (-x).exp();
+        let one = k * ((-b * dt).exp() - e);
+        let xe = if x > 745. { 0. } else { x * e };
+        let two = k * (one - xe);
+        return [
+            one,
+            two,
+            k * (two - if x > 745. { 0. } else { 0.5 * x * xe }),
+        ];
+    }
+    if x > 745. {
+        return [0.; 3];
+    }
+    // Integrate exp(-u s) times each phase polynomial on [0, 1].
+    let factor = x * (-b * dt).exp();
+    let mut sums = [1., 0.5, 1. / 3.];
+    let mut term = 1.;
+    for n in 1..=18 {
+        term *= -u / f64::from(n);
+        for (j, value) in sums.iter_mut().enumerate() {
+            *value += term / (f64::from(n) + j as f64 + 1.);
+        }
+        if term.abs() < f64::EPSILON {
+            break;
+        }
+    }
+    [
+        factor * sums[0],
+        factor * x * sums[1],
+        0.5 * factor * x * x * sums[2],
+    ]
+}
+
+struct Storage {
+    fraction: f64,
+    transfer: HashMap<u64, Vec<[f64; 3]>>,
+}
 
 struct Event {
     group: usize,
@@ -15,6 +61,7 @@ struct Event {
 pub(super) struct PulseResponse {
     rates: Vec<f64>,
     attenuation: HashMap<u64, Vec<f64>>,
+    coupled: Option<Storage>,
     beta: f64,
     events: Vec<Event>,
     onset: Vec<f64>,
@@ -47,9 +94,18 @@ impl PulseResponse {
         let step = ((high / low).ln() / groups as f64).max(f64::EPSILON);
         let storage = energies.iter().any(|&e| params.r.eval(e) > 0.);
         let beta = params.beta;
-        if storage && beta >= 0.75 * low && beta <= 1.25 * high {
-            return Ok(None);
-        }
+        // The separated exponential coefficients are singular when a prompt rate meets beta.
+        let mut coupled = if storage && beta >= 0.75 * low && beta <= 1.25 * high {
+            match params.r {
+                EnergyLaw::Const(fraction) if pulse.analytic() => Some(Storage {
+                    fraction,
+                    transfer: HashMap::new(),
+                }),
+                _ => return Ok(None),
+            }
+        } else {
+            None
+        };
         let sigma = params.burst_sigma_us.unwrap_or(0.);
         let channel = params.channel_fwhm_us.unwrap_or(0.);
         let margin = 10. * sigma + channel;
@@ -104,10 +160,10 @@ impl PulseResponse {
             let needed = entries
                 .saturating_mul(size_of::<f64>())
                 .saturating_add(rates.len().saturating_mul(size_of::<(usize, usize)>()));
-            if needed > MAX_ONSET_BYTES {
+            if needed > MAX_RESPONSE_BYTES {
                 return Err(ResolutionError::ResponseSize {
                     needed,
-                    limit: MAX_ONSET_BYTES,
+                    limit: MAX_RESPONSE_BYTES,
                 });
             }
             onset_rows
@@ -175,7 +231,10 @@ impl PulseResponse {
                             .map(|k| x - nodes[k])
                             .product::<f64>()
                         / denominators[j];
-                    let (c0, c1, c2) = if r == 0. {
+                    let (c0, c1, c2) = if coupled.is_some() {
+                        storage_weight += w * r * ic_pulse(alpha, beta, 1., delay) / beta;
+                        (1., 1., 1.)
+                    } else if r == 0. {
                         (1., 1., 1.)
                     } else {
                         let k = alpha / (alpha - beta);
@@ -201,7 +260,9 @@ impl PulseResponse {
                     group,
                     weight,
                     prompt,
-                    storage: if r == 0. {
+                    storage: if coupled.is_some() {
+                        storage_weight
+                    } else if r == 0. {
                         0.
                     } else {
                         storage_weight * slow_moment * (-beta * delay).exp()
@@ -219,6 +280,14 @@ impl PulseResponse {
                     .map(|rate| (-width * rate).exp())
                     .collect()
             });
+            if let Some(c) = &mut coupled {
+                c.transfer.entry(width.to_bits()).or_insert_with(|| {
+                    basis_rates
+                        .iter()
+                        .map(|&a| transfer(a, beta, width))
+                        .collect()
+                });
+            }
             if attenuation.len() == 16 {
                 break;
             }
@@ -226,6 +295,7 @@ impl PulseResponse {
         Ok(Some(Self {
             rates: basis_rates,
             attenuation,
+            coupled,
             beta: if storage { beta } else { 0. },
             events,
             first_bins,
@@ -263,13 +333,26 @@ impl PulseResponse {
             if i > 0 {
                 let dt = self.edges[i] - self.edges[i - 1];
                 if self.beta > 0. {
-                    slow = if self.beta * (self.edges[i] - last_slow) > 700. {
+                    slow = if self.coupled.is_none()
+                        && self.beta * (self.edges[i] - last_slow) > 700.
+                    {
                         0.
                     } else {
                         slow * (-self.beta * dt).exp()
                     };
                 }
                 let cached = self.attenuation.get(&dt.to_bits());
+                if let Some(c) = &self.coupled {
+                    let cached = c.transfer.get(&dt.to_bits());
+                    for (j, &[s0, s1, s2]) in states.iter().enumerate() {
+                        if s0 == 0. && s1 == 0. && s2 == 0. {
+                            continue;
+                        }
+                        let [one, two, three] =
+                            cached.map_or_else(|| transfer(self.rates[j], self.beta, dt), |v| v[j]);
+                        slow += c.fraction * ((s0 - s1) * one + (s1 - s2) * two + s2 * three);
+                    }
+                }
                 for (j, (&rate, [s0, s1, s2])) in self.rates.iter().zip(&mut states).enumerate() {
                     let d = rate * dt;
                     if rate * (self.edges[i] - last[j / ORDER]) > 700. {
@@ -297,7 +380,7 @@ impl PulseResponse {
                     continue;
                 }
                 last[event.group] = self.edges[i];
-                if event.storage != 0. {
+                if event.storage != 0. || self.coupled.is_some() {
                     last_slow = self.edges[i];
                 }
                 incident += v * event.weight;

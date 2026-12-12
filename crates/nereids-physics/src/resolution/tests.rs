@@ -361,13 +361,38 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
         .unwrap();
     assert!(q.response.is_empty());
     let held = pulse
-        .stencil_response(&edges[799..811], &[], &[(50., 0.25)], 0, 4, 1e-6, &[])
+        .stencil_response(&edges[799..811], &[], &[(50., 0.25)], 0, 4, 1e-6)
         .unwrap();
     assert!(held.source_nodes()[0] > 90.);
     let times = held.interpolate(held.source_nodes().to_vec()).unwrap();
     for (i, (&actual, &expected)) in times.iter().zip(held.grid.nodes()).enumerate() {
         if held.first_receiving_bin(i).is_some() {
             assert!((actual - expected).abs() < 1e-10);
+        }
+    }
+    let g = SynthesisGrid {
+        e_max_ev: 300.,
+        ..g
+    };
+    for alpha in [EnergyLaw::Const(0.1), EnergyLaw::SqrtE { a0: 0.01, a1: 0. }] {
+        let params = IkedaCarpenterParams {
+            alpha,
+            ..IkedaCarpenterParams::constant(0.1, 0.1, 0.41)
+        };
+        let pulse =
+            Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, 25., &g).unwrap()));
+        let edges = [127.8, 127.96, 128.12, 130.6, 158., 345., 568.];
+        let project = |compact| {
+            let grid =
+                FlightTimeGrid::on_boundaries(vec![10., 121., 127.9, 185., 295., 480.], 8).unwrap();
+            let input: Vec<_> = grid.nodes().iter().map(|t| t.cos()).collect();
+            let q =
+                DetectorQuadrature::on_grid(&pulse, &edges, grid, None, 0., 1e-6, compact).unwrap();
+            assert_eq!(q.response.is_empty(), compact);
+            q.integrate(&input).unwrap()
+        };
+        for (fast, direct) in project(true).into_iter().zip(project(false)) {
+            assert!((fast - direct).abs() < 1e-9, "{fast} vs {direct}");
         }
     }
     let quantile = 42.91560742312621;

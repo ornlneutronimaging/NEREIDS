@@ -167,9 +167,7 @@ pub(super) fn moderator_zero_weight_nodes() {
     let pulse = Moderator::new(grid.clone(), prompt)
         .resolution(&prompt, 25.)
         .unwrap();
-    let q = pulse
-        .stencil_response(&edges, &[], &[], 0, 4, 0.5, &[])
-        .unwrap();
+    let q = pulse.stencil_response(&edges, &[], &[], 0, 4, 0.5).unwrap();
     let retained: Vec<_> = (0..q.grid.nodes().len())
         .map(|i| f64::from(q.first_receiving_bin(i).is_some()))
         .collect();
@@ -177,7 +175,7 @@ pub(super) fn moderator_zero_weight_nodes() {
         assert!(y >= 0.125);
     }
     let initial = pulse
-        .stencil_response(&edges, &[], &[], 0, 4, 1e-6, &[])
+        .stencil_response(&edges, &[], &[], 0, 4, 1e-6)
         .unwrap();
     let slow = [0., 0.25, 0.1, 0., 0., 0.];
     let slower = Moderator::new(grid.clone(), slow)
@@ -188,14 +186,11 @@ pub(super) fn moderator_zero_weight_nodes() {
         .map(|i| f64::from(held.first_receiving_bin(i).is_some()))
         .collect();
     let predicted = held.integrate(&kept).unwrap();
-    assert!(held.max_pre_origin_fraction > 1e-3);
-    close(
-        held.max_pre_origin_fraction,
-        1. - predicted[0] / 0.25,
-        1e-10,
-    );
+    let lost = held.final_omission(&slower, &edges).unwrap();
+    assert!(lost > 1e-3);
+    close(lost, 1. - predicted[0] / 0.25, 1e-10);
     let fresh = slower
-        .stencil_response(&edges, &[], &[], 0, 4, 1e-6, &[])
+        .stencil_response(&edges, &[], &[], 0, 4, 1e-6)
         .unwrap();
     assert!(fresh.max_pre_origin_fraction <= 0.5e-6);
     let mut shape = [0.48, 0.27, 0.1, 0., 0., 0.];
@@ -229,20 +224,10 @@ pub(super) fn moderator_zero_weight_nodes() {
         .iter()
         .sum::<f64>();
     assert!(receives(&probe) > 0. && mass < cfg.pre_origin_limit);
-    let layout = crate::model::Prepared::with_stencil(
-        &d,
-        &base,
-        &cfg,
-        0,
-        None,
-        None,
-        None,
-        std::slice::from_ref(&probe.resolution),
-    )
-    .unwrap();
+    let layout = crate::model::Prepared::new(&d, &base, &cfg, 0).unwrap();
     let inputs = |cal: &Calibration| {
         let prepared =
-            crate::model::Prepared::with_stencil(&d, cal, &cfg, 0, None, None, Some(&layout), &[])
+            crate::model::Prepared::with_stencil(&d, cal, &cfg, 0, None, None, Some(&layout))
                 .unwrap();
         assert_eq!(layout.first_bins, prepared.first_bins);
         let model = CountsModel::for_region(&d, &cfg, Arc::new(prepared)).unwrap();
@@ -295,7 +280,7 @@ pub(super) fn moderator_columns() {
         let edges: Vec<_> = (0..=bins).map(|i| 127.8 + 0.16 * f64::from(i)).collect();
         let build = |pulse: &Resolution, limit| {
             pulse
-                .stencil_response(&edges, &[], &[], 0, 4, limit, &[])
+                .stencil_response(&edges, &[], &[], 0, 4, limit)
                 .unwrap()
         };
         let nominal = build(&high, config().pre_origin_limit);
@@ -329,9 +314,9 @@ pub(super) fn moderator_columns() {
                 assert!(lost > 0. && origin + lost <= 0.5 * limit);
                 worst = worst.max(origin + lost);
             }
-            close(q.max_pre_origin_fraction, worst, 1e-14);
+            close(q.final_omission(res, &edges).unwrap(), worst, 1e-14);
         }
-        assert!(probe.max_pre_origin_fraction < base.max_pre_origin_fraction);
+        assert!(probe.final_omission(&low, &edges).unwrap() < base.max_pre_origin_fraction);
         let shift = -0.25;
         let shifted: Vec<_> = edges.iter().map(|e| e + shift).collect();
         let moved = base.translated_response(&high, &shifted, shift).unwrap();
@@ -350,7 +335,7 @@ pub(super) fn moderator_columns() {
             );
             assert_eq!(base.first_receiving_bin(i), moved.first_receiving_bin(i));
         }
-        assert!(moved.max_pre_origin_fraction > base.max_pre_origin_fraction);
+        assert!(moved.final_omission(&high, &shifted).unwrap() > base.max_pre_origin_fraction);
     }
     let mut cfg = config();
     cfg.beam = Beam::Free;
@@ -380,7 +365,7 @@ pub(super) fn moderator_columns() {
             kernel: kernel.clone(),
         };
         let observed = d.observed();
-        let level = 0;
+        let level = usize::from(bins == 40);
         let (columns, coarse) =
             crate::calibrate::moderator_columns(&d, &cfg, &reference, &beam, level, true);
         let (_, fine) =
