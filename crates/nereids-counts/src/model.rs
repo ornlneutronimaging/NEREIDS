@@ -24,7 +24,7 @@ pub(crate) struct Prepared<'a> {
     quadratures: Vec<DetectorQuadrature>,
     run_starts: Vec<usize>,
     first_bins: Vec<Option<usize>>,
-    moderator: bool,
+    resolution: Resolution,
     basis: Vec<Vec<f64>>,
     fixed_spectra: Option<Spectra>,
 }
@@ -93,6 +93,63 @@ fn spectra(
 }
 
 impl<'a> Prepared<'a> {
+    fn check_zero_flux(
+        &self,
+        nodes: &[usize],
+        limit: f64,
+        data: &CountsData,
+    ) -> Result<(), CountsError> {
+        let mut offset = 0;
+        for (&start, q) in self.run_starts.iter().zip(&self.quadratures) {
+            let n = q.grid.nodes().len();
+            let base = offset;
+            offset += n;
+            let lo = nodes.partition_point(|&j| j < base);
+            let hi = nodes.partition_point(|&j| j < offset);
+            let indices = &nodes[lo..hi];
+            if indices.is_empty() {
+                continue;
+            }
+            let mut mask = vec![0.; n];
+            for &j in indices {
+                mask[j - base] = 1.;
+            }
+            let combined = q.integrate(&mask)?;
+            for (w, bin) in mask.iter_mut().zip(&self.first_bins[base..offset]) {
+                *w = if bin.is_some() { 1. } else { 0. };
+            }
+            let flat = q.integrate(&mask)?;
+            let checked: Vec<_> = combined
+                .iter()
+                .zip(&flat)
+                .enumerate()
+                .filter_map(|(k, (&w, &m))| (w > limit * m).then_some(k))
+                .collect();
+            if checked.is_empty() {
+                continue;
+            }
+            let edges = &self.edges[start..=start + flat.len()];
+            for &j in indices {
+                let local = j - base;
+                let time = q.grid.nodes()[local];
+                let row = self.resolution.detector_bin_probabilities(&[time], edges)?;
+                let weight = q.grid.weights()[local];
+                if let Some(&k) = checked
+                    .iter()
+                    .find(|&&k| weight * row[0][k] > limit * flat[k])
+                {
+                    let bin = start + k;
+                    let centre = data.bin_edges_us[bin].midpoint(data.bin_edges_us[bin + 1]);
+                    let fraction = weight * row[0][k] / flat[k];
+                    return Err(CountsError::Physics(format!(
+                        "open bin {bin} at {centre:.6} µs has zero beam flux at incident flight time {time:.6} µs, carrying {fraction:.8e} of the bin response (limit {limit:.8e})"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn sources_at(
         plans: &[GroupPlan<'a>],
         t: f64,
@@ -303,8 +360,17 @@ impl<'a> Prepared<'a> {
                 quadrature.translated_response(&calibration.resolution, &edges[start..=end], 0.)?
             };
             let boundaries = quadrature.grid.cell_boundaries();
-            first = first.min(boundaries[0]);
-            last = last.max(boundaries[boundaries.len() - 1]);
+            // The nuisance beam's knot interval belongs to the trial prediction.
+            let (lo, hi) = if probes.is_empty() {
+                (boundaries[0], boundaries[boundaries.len() - 1])
+            } else {
+                calibration
+                    .resolution
+                    .detector_window(&edges[start..=end], config.pre_origin_limit)?
+                    .bounds
+            };
+            first = first.min(lo);
+            last = last.max(hi);
             nodes.extend_from_slice(quadrature.grid.nodes());
             source_energies.extend(
                 quadrature
@@ -312,16 +378,28 @@ impl<'a> Prepared<'a> {
                     .iter()
                     .map(|&t| nominal.energy_ev(t)),
             );
-            first_bins.extend(
-                (0..quadrature.grid.nodes().len())
-                    .map(|j| quadrature.first_receiving_bin(j).map(|i| start + i)),
-            );
+            first_bins.extend(quadrature.grid.nodes().iter().enumerate().map(|(j, t)| {
+                if (lo..=hi).contains(t) {
+                    quadrature.first_receiving_bin(j).map(|i| start + i)
+                } else {
+                    None
+                }
+            }));
             run_starts.push(start);
             quadratures.push(quadrature);
         }
         let energies: Vec<_> = nodes.iter().map(|&u| nominal.energy_ev(u)).collect();
         let spline = BeamSpline::on_interval(first, last, config.interior_knots)?;
-        let basis = spline.design(&nodes)?;
+        let beam_nodes: Vec<_> = nodes
+            .iter()
+            .zip(&first_bins)
+            .filter_map(|(&t, bin)| bin.map(|_| t))
+            .collect();
+        let mut rows = spline.design(&beam_nodes)?.into_iter();
+        let basis = first_bins
+            .iter()
+            .map(|bin| bin.map(|_| rows.next().unwrap()).unwrap_or_default())
+            .collect();
         let moderator_sources = if sources.is_none()
             && !config.temperature.free()
             && matches!(calibration.resolution, Resolution::IkedaCarpenter(_))
@@ -353,7 +431,7 @@ impl<'a> Prepared<'a> {
             quadratures,
             run_starts,
             first_bins,
-            moderator: matches!(calibration.resolution, Resolution::IkedaCarpenter(_)),
+            resolution: calibration.resolution.clone(),
             source_energies,
             basis,
             fixed_spectra,
@@ -551,6 +629,8 @@ impl<'a> CountsModel<'a> {
             Beam::Free => (beam, 0.),
             Beam::FixedShape(c) => (c.as_slice(), beam[0]),
         };
+        let moderator = matches!(self.prepared.resolution, Resolution::IkedaCarpenter(_));
+        let mut zero_flux = Vec::new();
         for (j, &energy) in self.prepared.energies.iter().enumerate() {
             let Some(bin) = self.prepared.first_bins[j] else {
                 flux.push(0.);
@@ -566,9 +646,16 @@ impl<'a> CountsModel<'a> {
             let baseline = norm[0] + z * (norm[1] + z * norm[2]);
             let attenuated = self.data.exposure_ratio * incident * (-tau).exp();
             let expected = attenuated * baseline;
-            if !incident.is_finite() || incident <= 0. || !expected.is_finite() || baseline <= 0. {
-                if self.prepared.moderator {
-                    let (arm, quantity, value) = if !incident.is_finite() || incident <= 0. {
+            if moderator && incident == 0. {
+                zero_flux.push(j);
+            }
+            if !incident.is_finite()
+                || (!moderator && incident == 0.)
+                || !expected.is_finite()
+                || baseline <= 0.
+            {
+                if moderator {
+                    let (arm, quantity, value) = if !incident.is_finite() {
                         ("open", "beam flux", incident)
                     } else if !baseline.is_finite() || baseline <= 0. {
                         ("sample", "normalization", baseline)
@@ -588,6 +675,10 @@ impl<'a> CountsModel<'a> {
             sample.push(expected);
             transmitted.push(attenuated);
             log_energy.push(z);
+        }
+        if !zero_flux.is_empty() {
+            self.prepared
+                .check_zero_flux(&zero_flux, self.config.pre_origin_limit, self.data)?;
         }
         let project = |values: &[f64]| -> Result<Vec<f64>, CountsError> {
             let mut out = vec![0.; bins];

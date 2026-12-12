@@ -491,12 +491,55 @@ fn moderator_window_calibration() {
                     Err(e) => failures.push(format!("{name}: {e}")),
                 }
             }
-            if size == 2773 && stage == 2 {
-                let cfg = counts::CountsConfig {
+            if stage == 2 {
+                let mut cfg = counts::CountsConfig {
                     interior_knots: 2,
                     beam: counts::Beam::Free,
                     ..cfg.clone()
                 };
+                let mut reference = reference.clone();
+                let mut data = data.clone();
+                if size == 1974 {
+                    let bound = |initial, lower, upper| counts::Parameter {
+                        initial,
+                        lower,
+                        upper,
+                    };
+                    let mut generator = cfg.clone();
+                    generator.temperature = counts::Parameter::fixed(296.);
+                    generator.beam = counts::Beam::FixedShape(
+                        [-0.9, -0.35, 0.15, 0.5, 0.25, -0.4]
+                            .map(|x| (1e6_f64 / 0.16).ln() + x)
+                            .to_vec(),
+                    );
+                    let calibration = counts::Calibration::new(scale, resolution.clone());
+                    let target = counts::fit_counts(&data, &calibration, &generator).unwrap();
+                    data.open = target
+                        .expected_open
+                        .iter()
+                        .map(|x| x.round() as u64)
+                        .collect();
+                    data.sample = target
+                        .expected_sample
+                        .iter()
+                        .map(|x| x.round() as u64)
+                        .collect();
+                    cfg.normalization[0] = bound(1., 0.5, 1.5);
+                    reference.t0_us = bound(0.872, -5., 5.);
+                    reference.flight_path_m = bound(25.052, 24., 26.);
+                    let fixed = counts::Parameter::fixed;
+                    reference.kernel = counts::CalibrationKernel::Moderator(Moderator::new(
+                        grid.clone(),
+                        [
+                            bound(0.3, 0.01, 3.),
+                            bound(0.1, 0., 3.),
+                            fixed(0.1),
+                            bound(0., 0., 1.),
+                            fixed(0.),
+                            fixed(0.),
+                        ],
+                    ));
+                }
                 let started = Instant::now();
                 match counts::calibrate_counts(&data, &reference, &cfg) {
                     Ok((cal, stats)) => {
@@ -506,13 +549,22 @@ fn moderator_window_calibration() {
                         let fraction = ic.params().r.eval(50.);
                         eprintln!(
                             "counts {size} bins, two free beam knots: {:.6} s, {} iterations, R={fraction:.8}, max omission {:.8e}",
-                            started.elapsed().as_secs_f64(), stats.iterations, stats.max_pre_origin_fraction
+                            started.elapsed().as_secs_f64(),
+                            stats.iterations,
+                            stats.max_pre_origin_fraction
                         );
-                        if (fraction - truth[3]).abs() >= 0.005 {
-                            failures.push(format!("counts two-knot recovery: R={fraction}"));
+                        if (fraction - truth[3]).abs() >= 0.005
+                            || (cal.energy_scale.flight_path_m - 25.).abs() >= 0.01
+                        {
+                            failures.push(format!(
+                                "counts {size} bins, two-knot recovery: R={fraction}, path {} m",
+                                cal.energy_scale.flight_path_m
+                            ));
                         }
                     }
-                    Err(e) => failures.push(format!("counts {size} bins, two free beam knots: {e}")),
+                    Err(e) => {
+                        failures.push(format!("counts {size} bins, two free beam knots: {e}"))
+                    }
                 }
             }
         }

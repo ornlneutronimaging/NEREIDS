@@ -205,4 +205,78 @@ fn moderator_zero_weight_nodes() {
     assert!(o.iter().chain(&s).all(|x| x.is_finite() && *x > 0.));
     let error = inputs(&probe).unwrap_err().to_string();
     assert!(error.contains("sample bin 0 at 127.880000") && error.contains("normalization"));
+    let mut short = data(12);
+    short.bin_edges_us = d.bin_edges_us[..13].into();
+    cfg.normalization = [
+        Parameter::fixed(1.),
+        Parameter::fixed(0.),
+        Parameter::fixed(0.),
+    ];
+    let model = CountsModel::new(&short, &probe, &cfg).unwrap();
+    let mut p: Vec<_> = model.parameters.iter().map(|x| x.initial).collect();
+    p[model.beam_start] = -1000.;
+    let (open, sample) = model.predict(&p).unwrap();
+    assert!(open.iter().chain(&sample).all(|&x| x.is_finite() && x > 0.));
+    let low_limit = CountsConfig {
+        pre_origin_limit: 5e-11,
+        ..cfg.clone()
+    };
+    let prepared = crate::model::Prepared::new(&short, &probe, &cfg, 0).unwrap();
+    let strict = CountsModel::for_region(&short, &low_limit, Arc::new(prepared)).unwrap();
+    let error = strict.predict(&p).unwrap_err().to_string();
+    assert!(error.contains("of the bin response"), "{error}");
+    let rounded = open;
+    p[model.beam_start] = -700.;
+    let positive = model.predict(&p).unwrap().0;
+    assert!(
+        rounded
+            .iter()
+            .zip(positive)
+            .all(|(a, b)| (a - b).abs() < 1e-6 * b)
+    );
+    p[model.beam_start..model.norm_start].fill(-1000.);
+    let error = model.predict(&p).unwrap_err().to_string();
+    assert!(error.contains("open bin") && error.contains("of the bin response"));
+    short.bin_edges_us = (0..=12).map(|i| 255.64 + 0.16 * f64::from(i)).collect();
+    cfg.beam = Beam::FixedShape(vec![2., 3., 3.7, 4., 3.4, 3.]);
+    shape[3] = 0.13;
+    let at = |r| {
+        let mut values = shape;
+        values[3] = r;
+        Calibration::new(scale, moderator.resolution(&values, 25.).unwrap())
+    };
+    let base = at(shape[3]);
+    let h = 1e-5;
+    let (lo, hi) = (at(shape[3] - h), at(shape[3] + h));
+    let probes = [lo.resolution.clone(), hi.resolution.clone()];
+    let predict = |c: &Calibration, shared: bool| {
+        let grid = if shared {
+            &base.resolution
+        } else {
+            &c.resolution
+        };
+        let shapes = if shared { &probes[..] } else { &[][..] };
+        let prepared =
+            crate::model::Prepared::with_stencil(&short, c, &cfg, 0, None, None, grid, shapes)
+                .unwrap();
+        let m = CountsModel::for_region(&short, &cfg, Arc::new(prepared)).unwrap();
+        m.predict(&m.parameters.iter().map(|p| p.initial).collect::<Vec<_>>())
+            .unwrap()
+            .0
+    };
+    let slopes = |shared| {
+        predict(&hi, shared)
+            .into_iter()
+            .zip(predict(&lo, shared))
+            .map(|(a, b)| (a - b) / (2. * h))
+            .collect::<Vec<_>>()
+    };
+    let common = slopes(true);
+    let direct = slopes(false);
+    let error = common
+        .iter()
+        .zip(&direct)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0., f64::max);
+    assert!(error < 1e-4, "nonflat beam R derivative error {error:e}");
 }

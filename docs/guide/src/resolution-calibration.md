@@ -99,6 +99,8 @@ A symmetric fold changes the response quadratically near zero width. A free widt
 
 For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from negative flight times. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. The fraction measures truncation of the incident-time domain and uses the moderator shape at the upper reference energy below the origin.
 
+For moderator counts, a beam intensity that rounds to zero contributes zero counts. The fit reports a domain error when such an incident node carries more than `pre_origin_limit` of an included bin’s flat-beam response. The message gives the detector bin, the incident flight time and the fraction.
+
 
 ## Choosing a calibrant (important)
 
