@@ -103,30 +103,12 @@ pub(crate) struct RoiSelection {
     pub(crate) x_end: usize,
 }
 
-/// Application UI mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UiMode {
-    Guided,
-    Studio,
-}
-
-/// Document tab in Studio mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum StudioDocTab {
-    #[default]
-    Analysis,
-    ForwardModel,
-    Detectability,
-}
-
-/// Fitting type chosen in the wizard (Q1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum FittingType {
     Spatial,
     Single,
 }
 
-/// Data type chosen in the wizard (Q2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum DataType {
     Events,
@@ -134,123 +116,49 @@ pub(crate) enum DataType {
     Transmission,
 }
 
-/// A single entry in the dynamic pipeline.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PipelineEntry {
-    pub(crate) step: GuidedStep,
-    pub(crate) optional: bool,
-}
-
-/// Step within the Guided workflow.
-///
-/// The discriminant values define pipeline ordering for dirty tracking:
-/// earlier stages have lower values, so `min()` on the discriminant
-/// gives "earliest dirty stage" semantics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
 pub(crate) enum GuidedStep {
-    Landing = 0,
-    Wizard = 1,
-    Configure = 2,
-    Load = 3,
-    Bin = 4,
-    Rebin = 5,
-    Normalize = 6,
-    Analyze = 7,
-    Results = 8,
-    ForwardModel = 9,
-    Detectability = 10,
+    Landing,
+    Load,
+    Configure,
+    Normalize,
+    Analyze,
+    Results,
+    ForwardModel,
+    Detectability,
 }
 
 impl GuidedStep {
-    /// Numeric stage index for ordering comparisons.
+    pub(crate) const STEPS: [Self; 6] = [
+        Self::Landing,
+        Self::Load,
+        Self::Configure,
+        Self::Normalize,
+        Self::Analyze,
+        Self::Results,
+    ];
+
     pub(super) fn stage_order(self) -> u8 {
         self as u8
     }
-}
 
-impl GuidedStep {
-    /// Human-readable label for display.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Landing => "Home",
-            Self::Wizard => "Setup",
-            Self::Configure => "Configure",
             Self::Load => "Load",
-            Self::Bin => "Bin",
-            Self::Rebin => "Rebin",
+            Self::Configure => "Set up",
             Self::Normalize => "Normalize",
             Self::Analyze => "Analyze",
             Self::Results => "Results",
-            Self::ForwardModel => "Forward Model",
+            Self::ForwardModel => "Forward model",
             Self::Detectability => "Detectability",
-        }
-    }
-
-    /// Compute the pipeline steps for the given fitting type and data type.
-    pub(crate) fn pipeline(fitting: FittingType, data: DataType) -> Vec<PipelineEntry> {
-        let req = |s| PipelineEntry {
-            step: s,
-            optional: false,
-        };
-        let opt = |s| PipelineEntry {
-            step: s,
-            optional: true,
-        };
-        match (fitting, data) {
-            (FittingType::Spatial, DataType::Events) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                req(Self::Bin),
-                req(Self::Normalize),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-            (FittingType::Single, DataType::Events) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                req(Self::Bin),
-                req(Self::Normalize),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-            (FittingType::Spatial, DataType::PreNormalized) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                opt(Self::Rebin),
-                req(Self::Normalize),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-            (FittingType::Single, DataType::PreNormalized) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                opt(Self::Rebin),
-                req(Self::Normalize),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-            (FittingType::Spatial, DataType::Transmission) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                opt(Self::Rebin),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-            (FittingType::Single, DataType::Transmission) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                opt(Self::Rebin),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
         }
     }
 }
 
-/// Theme preference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ThemePreference {
+    #[default]
     Auto,
     Light,
     Dark,

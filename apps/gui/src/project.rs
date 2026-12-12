@@ -18,7 +18,7 @@ use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use crate::state::{
     AppState, DataType, EndfStatus, FitFeedback, FitInput, FittingType, GroupMemberState,
     GuidedStep, InputMode, IsotopeEntry, IsotopeGroupEntry, ProvenanceEvent, ProvenanceEventKind,
-    ResolutionMode, RoiSelection, SaveDataMode, UiMode,
+    ResolutionMode, RoiSelection, SaveDataMode,
 };
 use crate::widgets::design::library_name;
 
@@ -272,17 +272,11 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
             nereids_io::project::save_project(&path, &snap)
         };
         let _ = tx.send(result.map(|()| (path, mode)).map_err(|e| e.to_string()));
+        if let Some(ctx) = ctx {
+            ctx.request_repaint();
+        }
     });
     state.save_join_handle = Some(handle);
-
-    if let Some(ctx) = ctx {
-        std::thread::spawn(move || {
-            for _ in 0..600 {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                ctx.request_repaint();
-            }
-        });
-    }
 }
 
 /// ISO 8601 UTC timestamp (no chrono dependency — use SystemTime).
@@ -337,6 +331,7 @@ pub(crate) fn load_project_from_path(state: &mut AppState, path: &Path) {
         .and_then(|snap| state_from_snapshot(snap, state, path).map_err(Into::into))
     {
         Ok(()) => {
+            state.remember(path.to_owned());
             tracing::info!(path = %path.display(), "project loaded");
         }
         Err(e) => {

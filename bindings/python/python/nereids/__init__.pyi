@@ -1,7 +1,6 @@
 """Neutron resonance imaging and isotope density fitting."""
 
 from __future__ import annotations
-
 from typing import Any, Callable, Literal
 
 import numpy as np
@@ -306,6 +305,8 @@ class NexusMetadata:
 
 class ResonanceData:
     """Evaluated resonance parameters for one isotope."""
+    @property
+    def endf_library(self) -> str | None: ...
     @property
     def a(self) -> int:
         """Mass number."""

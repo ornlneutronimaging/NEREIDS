@@ -112,7 +112,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             fixed_log_beam=None, interior_knots=None, max_iter=None, nodes_per_bin=None, shared_beam_shape=None,
             open_beam_background_shape=None, open_beam_background_scale=None, sample_background_shape=None,
             sample_background_scale=None, unweighted=False, energies_ev=None, proton_charges=None,
-            detect_pixels=_policy["detect_pixels"], selection=None, nominal_time=None, nominal_path=None):
+            detect_pixels=_policy["detect_pixels"], selection=None, nominal_time=None, nominal_path=None, endf_library=None):
     counts = path == "counts"
     calibrating = mode == "calibrate"
     if counts and other is None:
@@ -153,7 +153,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
                      bin_edges_us=axis if counts else bin_edges_us, t0_us=nominal_time,
                      flight_path_m=nominal_path, sigma=None if counts else other, unweighted=unweighted,
                      open_beam=other if counts else None, pixel_mask=dead_pixels, detected_pixels=detected_pixels, proton_charges=proton_charges,
-                     exposure_ratio=c, incident_flux=incident_flux, detect_pixels=detect_pixels)
+                     exposure_ratio=c, incident_flux=incident_flux, detect_pixels=detect_pixels, endf_library=endf_library)
     items = groups if isotopes is None else isotopes
     settings = defaults.fit(data, items, path)
     spec = settings.spectrum

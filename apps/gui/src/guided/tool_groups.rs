@@ -1,5 +1,5 @@
 use crate::state::{AppState, EndfFetchResult, EndfStatus, FetchTarget, IsotopeGroupEntry};
-use crate::widgets::design::EndfWorkItem;
+use crate::widgets::design::{self, EndfWorkItem};
 use nereids_core::types::Isotope;
 use nereids_io::endf::{self, EndfLibrary};
 
@@ -20,13 +20,10 @@ pub(super) fn controls(ui: &mut egui::Ui, groups: &mut [IsotopeGroupEntry]) -> b
     for group in groups {
         ui.horizontal(|ui| {
             changed |= ui.checkbox(&mut group.enabled, &group.name).changed();
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut group.initial_density)
-                        .range(0.0..=f64::INFINITY)
-                        .speed(0.0001),
-                )
-                .changed();
+            changed |= design::field(ui, "Density", "atoms/barn", "", |ui| {
+                ui.add(design::density_input(&mut group.initial_density))
+            })
+            .changed();
             if group.overall_status() == EndfStatus::Failed && ui.button("Retry").clicked() {
                 for m in &mut group.members {
                     if m.endf_status == EndfStatus::Failed {
@@ -124,23 +121,13 @@ pub(super) fn materials(
 }
 
 pub(crate) fn copy_config_to_detect_matrix(state: &mut AppState) {
-    let library_changed = state.endf_library != state.detect_endf_library;
-
     state.detect_matrix_entries = state
         .isotope_entries
         .iter()
         .map(|e| e.clone_with_normalized_status())
         .collect();
     state.detect_groups = copy(&state.isotope_groups);
-    state.detect_endf_library = state.endf_library;
     state.detect_results.clear();
-
-    if library_changed {
-        for t in &mut state.detect_trace_entries {
-            t.resonance_data = None;
-            t.endf_status = EndfStatus::Pending;
-        }
-    }
 }
 
 pub(super) fn detect_ready(state: &AppState) -> bool {

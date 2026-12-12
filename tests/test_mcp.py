@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -68,6 +69,8 @@ def _check_manifest(tmp_path, case):
         np.savez(tmp_path / "measurement.npz", **arrays)
     config = dict(mode=("typo" if case == "bad_mode" else mode), isotopes=[IRON], fit=fit,
                   data=dict(kind=kind, path="measurement.npz", flight_path_m=flight_path_m, delay_us=delay_us))
+    if is_transmission:
+        config["library"] = "jeff3.3"
     if case == "output_file":
         config["output_dir"] = "measurement.npz"
     path = tmp_path / "manifest_intermediate.md"
@@ -82,6 +85,8 @@ def _check_manifest(tmp_path, case):
     if accepted:
         result = run["results"]
         assert validation["mode"] == mode
+        assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
+        assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
         if case == "transmission":
             assert result["bin_averaged"]
         if mode == "density_map":

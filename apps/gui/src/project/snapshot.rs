@@ -16,7 +16,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         ResolutionMode::Gaussian {
             delta_t_us: dt,
             delta_l_m: dl,
-        } => ("gaussian", Some(*dt), Some(*dl), None),
+        } => ("gaussian", *dt, *dl, None),
         ResolutionMode::Tabulated { path, .. } => (
             "tabulated",
             None,
@@ -25,18 +25,18 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         ),
     };
 
-    let rois: Vec<[u64; 4]> = state
-        .rois
-        .iter()
-        .map(|r| {
-            [
-                r.y_start as u64,
-                r.y_end as u64,
-                r.x_start as u64,
-                r.x_end as u64,
-            ]
-        })
-        .collect();
+    let regions = |rois: &[RoiSelection]| {
+        rois.iter()
+            .map(|r| {
+                [
+                    r.y_start as u64,
+                    r.y_end as u64,
+                    r.x_start as u64,
+                    r.x_end as u64,
+                ]
+            })
+            .collect()
+    };
 
     let n_iso = state.isotope_entries.len();
     let mut isotope_z = Vec::with_capacity(n_iso);
@@ -97,7 +97,11 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
     }
 
     let normalized = state.normalized.as_ref().map(|nd| nd.transmission.clone());
-    let normalized_uncertainty = state.normalized.as_ref().map(|nd| nd.uncertainty.clone());
+    let normalized_uncertainty = state
+        .normalized
+        .as_ref()
+        .map(|nd| nd.uncertainty.clone())
+        .or_else(|| state.uncertainties.as_deref().cloned());
 
     let (
         density_maps,
@@ -220,6 +224,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         SpectrumValueKind::BinCenters => "bin_centers",
     };
 
+    let binning = state.active_binning();
     ProjectSnapshot {
         reports: nereids_io::project::ProjectReports {
             fit: state
@@ -227,6 +232,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
                 .as_ref()
                 .and_then(|f| f.report.clone()),
             map: state.spatial_result.as_ref().and_then(|m| m.report.clone()),
+            map_rois: state.spatial_result.as_ref().map(|m| regions(&m.rois)),
             calibration: state.calibration_report.clone(),
         },
         unweighted: state.unweighted,
@@ -270,11 +276,11 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             InputMode::Hdf5Event => "hdf5_event",
         }
         .into(),
-        event_n_bins: state.event_n_bins as u32,
-        event_tof_min_us: state.event_tof_min_us,
-        event_tof_max_us: state.event_tof_max_us,
-        event_height: state.event_height as u32,
-        event_width: state.event_width as u32,
+        event_n_bins: binning.n_bins as u32,
+        event_tof_min_us: binning.tof_min_us,
+        event_tof_max_us: binning.tof_max_us,
+        event_height: binning.height as u32,
+        event_width: binning.width as u32,
         fit_input: match state.fit_input {
             FitInput::NormalizedTransmission => "normalized_transmission",
             FitInput::RawCounts => "raw_counts",
@@ -295,7 +301,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         delta_t_us,
         delta_l_m,
         tabulated_path,
-        rois,
+        rois: regions(&state.rois),
         endf_library: endf_library_name,
         data_mode: "linked".into(),
         sample_path: state

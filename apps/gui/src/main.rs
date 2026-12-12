@@ -9,9 +9,7 @@ mod logging;
 mod panel_settings;
 mod project;
 mod project_calibration;
-mod rerun;
 mod state;
-mod studio;
 mod telemetry;
 mod theme;
 mod transmission;
@@ -22,6 +20,7 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_min_inner_size([1024.0, 700.0])
             .with_inner_size([1280.0, 800.0])
             .with_title("NEREIDS — Neutron Resonance Resolved Imaging"),
         renderer: eframe::Renderer::Glow,

@@ -62,7 +62,9 @@ pub(super) fn load_all_data(state: &mut AppState) {
         nereids_io::tiff::TiffOptions::default()
     };
 
-    if let Some(ref path) = state.sample_path {
+    if state.sample_data.is_none()
+        && let Some(ref path) = state.sample_path
+    {
         match nereids_io::tiff::load(path, None, &options) {
             Ok((data, info)) => {
                 state.preview_image = Some(data.sum_axis(Axis(0)));
@@ -108,7 +110,7 @@ pub(super) fn load_all_data(state: &mut AppState) {
             }
             Err(e) => {
                 state.status_message = format!("Failed to load open beam: {}", e);
-                state.sample_data = None;
+                state.open_beam_data = None;
                 state.load_error = true;
                 return;
             }
@@ -116,14 +118,13 @@ pub(super) fn load_all_data(state: &mut AppState) {
     }
 
     if let (Some(sample), Some(ob)) = (&state.sample_data, &state.open_beam_data)
-        && sample.shape()[0] != ob.shape()[0]
+        && sample.dim() != ob.dim()
     {
         state.status_message = format!(
-            "Frame count mismatch: sample has {} frames, open beam has {}",
-            sample.shape()[0],
-            ob.shape()[0]
+            "Sample dimensions {:?} differ from open beam {:?}",
+            sample.dim(),
+            ob.dim()
         );
-        state.sample_data = None;
         state.open_beam_data = None;
         state.open_beam_tof_axis = None;
         state.load_error = true;
@@ -183,6 +184,8 @@ pub(super) fn load_all_data(state: &mut AppState) {
 
 /// Select the sample TIFF path and invalidate results for the prior sample.
 pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathBuf) {
+    state.invalidate_results();
+    state.uncertainties = None;
     state.sample_path = Some(path);
     state.sample_data = None;
     state.preparation_error = None;
@@ -198,6 +201,7 @@ pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathB
 
 /// Open-beam TIFF stack picked.
 pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::PathBuf) {
+    state.invalidate_results();
     state.open_beam_path = Some(path);
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
@@ -214,6 +218,7 @@ pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::Pa
 
 /// TOF spectrum file picked.
 pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf) {
+    state.invalidate_results();
     state.spectrum_path = Some(path);
     state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
     state.axis.values.clear();
@@ -224,4 +229,92 @@ pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf)
     state.preparation_error = None;
     state.normalized = None;
     state.load_error = false;
+}
+
+pub(super) fn reload(state: &mut AppState) {
+    if let Some(path) = [
+        &state.sample_path,
+        &state.open_beam_path,
+        &state.spectrum_path,
+        &state.hdf5_path,
+        &state.hdf5_ob_path,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|p| !p.exists())
+    {
+        state.status_message = format!("File missing · {}", path.display());
+        return;
+    }
+    let mut next = AppState {
+        input_mode: state.input_mode,
+        sample_path: state.sample_path.clone(),
+        open_beam_path: state.open_beam_path.clone(),
+        spectrum_path: state.spectrum_path.clone(),
+        hdf5_path: state.hdf5_path.clone(),
+        hdf5_ob_path: state.hdf5_ob_path.clone(),
+        ..Default::default()
+    };
+    next.axis.unit = state.axis.unit;
+    if state.input_mode == InputMode::Hdf5Histogram {
+        super::load_hdf5_histogram(&mut next);
+    } else {
+        load_all_data(&mut next);
+    }
+    let needs_beam = state.open_beam_data.is_some()
+        || state.hdf5_ob_path.is_some()
+        || state.open_beam_path.is_some();
+    if next.load_error || needs_beam && next.open_beam_data.is_none() {
+        state.status_message = next.status_message;
+        return;
+    }
+    let Some(sample) = &next.sample_data else {
+        state.status_message = "Choose a sample file before reloading.".into();
+        return;
+    };
+    if next.spectrum_values().is_none() {
+        state.status_message = "Choose a spectrum file before reloading.".into();
+        return;
+    }
+    let previous = state
+        .sample_data
+        .as_ref()
+        .map(|a| a.dim())
+        .or_else(|| state.normalized.as_ref().map(|n| n.transmission.dim()));
+    let (bins, h, w) = sample.dim();
+    let factor = if state.rebin_applied {
+        state.rebin_factor.max(1)
+    } else {
+        1
+    };
+    let protected = state.has_results()
+        || state.normalized.is_some()
+        || !state.rois.is_empty()
+        || state.is_fitting;
+    if protected && previous.is_some_and(|dim| dim != (bins.div_ceil(factor), h, w))
+        || state
+            .spatial_result
+            .as_ref()
+            .is_some_and(|m| m.converged_map.dim() != (h, w))
+    {
+        state.status_message = "Reload cancelled. Sample dimensions changed.".into();
+        return;
+    }
+    state.invalidate_results();
+    state.uncertainties = None;
+    state.uncertainty_is_estimated = false;
+    if state.input_mode == InputMode::TransmissionTiff && !state.unweighted {
+        next.status_message
+            .push_str(" Supply uncertainties for the reloaded data or choose an unweighted fit.");
+    }
+    state.load_error = false;
+    state.sample_data = next.sample_data;
+    state.open_beam_data = next.open_beam_data;
+    state.open_beam_tof_axis = next.open_beam_tof_axis;
+    state.axis = next.axis;
+    state.preview_image = next.preview_image;
+    state.file_dead_pixels = next.file_dead_pixels;
+    state.dead_pixels = next.dead_pixels;
+    state.provenance_log.extend(next.provenance_log);
+    state.status_message = next.status_message;
 }

@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -66,9 +67,28 @@ def test_load_endf_file():
     assert (data.z, data.a, data.awr) == (26, 56, 55.45443)
 
 
-def test_load_endf():
+def test_load_endf(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="Unknown library"):
         nr.load_endf(26, 56, library="invalid")
+    if sys.platform in ("linux", "darwin"):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        cache = tmp_path / "Library/Caches" if sys.platform == "darwin" else tmp_path
+        folder = cache / "nereids/endf/JEFF-3.3"
+        folder.mkdir(parents=True)
+        (folder / "Fe-56.endf").write_bytes((DATA / "endf/parameters/Fe-56.endf").read_bytes())
+        iron = nr.load_endf(26, 56, library="jeff3.3")
+        assert iron.endf_library == "JEFF-3.3"
+        group = nr.IsotopeGroup.custom("Fe", [(26, 56, 1.)])
+        group.load_endf(library="JEFF-3.3")
+        data = nr.analysis.Dataset.transmission([.8] * 3, [.01] * 3, energies_ev=E, endf_library="endf8.0")
+        for item in (iron, group, nr.IsotopeGroup.from_data("Fe", [(iron, 1.)])):
+            settings = nr.analysis.defaults.fit(data, [item])
+            settings.spectrum.groups[0].density = nr.analysis.Param.fixed(0.)
+            settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
+            fit = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [item], settings)
+            assert fit.provenance.endf_library == "JEFF-3.3"
+        assert data.endf_library == "ENDF/B-VIII.0"
 
 
 def test_cross_sections(iron):

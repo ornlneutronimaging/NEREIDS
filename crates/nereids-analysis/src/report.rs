@@ -71,15 +71,14 @@ pub struct RegionalFit {
     pub held: Vec<(String, String, bool)>,
 }
 
-pub const FITTED: u8 = 1;
-pub const UNVISITED: u8 = 8;
+pub use nereids_core::records::pixel_status::{FITTED, UNVISITED};
 pub const STATISTICAL: &str = "Statistical convergence";
 pub const STEP_SIZE: &str = "Step-size convergence";
 
 pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)]) -> MapReport {
     let (_, h, w) = input.dataset.shape();
     let shape = (h, w);
-    let mut status = Array2::zeros(shape);
+    let mut status = Array2::from_elem(shape, pixel_status::MASKED);
     for &p in coords {
         status[p] = UNVISITED;
     }
@@ -166,12 +165,12 @@ pub(crate) fn store_pixel(
             out.reference_ev[p] = f.reference_energy_ev;
             (FITTED, "fitted")
         }
-        Err(AnalysisError::Input(_)) => (2, "input"),
-        Err(AnalysisError::Geometry(_)) => (3, "geometry"),
-        Err(AnalysisError::Model { .. }) => (4, "model"),
-        Err(AnalysisError::Io(_)) => (5, "io"),
-        Err(AnalysisError::Convergence { .. }) => (6, "convergence"),
-        Err(AnalysisError::Cancelled) => (7, "cancelled"),
+        Err(AnalysisError::Input(_)) => (pixel_status::INPUT, "input"),
+        Err(AnalysisError::Geometry(_)) => (pixel_status::GEOMETRY, "geometry"),
+        Err(AnalysisError::Model { .. }) => (pixel_status::MODEL, "model"),
+        Err(AnalysisError::Io(_)) => (pixel_status::IO, "io"),
+        Err(AnalysisError::Convergence { .. }) => (pixel_status::CONVERGENCE, "convergence"),
+        Err(AnalysisError::Cancelled) => (pixel_status::CANCELLED, "cancelled"),
     };
     out.status[p] = code;
     *out.status_counts.entry(label.into()).or_default() += 1;
@@ -246,7 +245,7 @@ pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
                 .unwrap_or(f64::NAN)
         }),
         Array2::from_shape_fn(report.status.dim(), |p| {
-            if report.status[p] == 1 {
+            if report.status[p] == FITTED {
                 report.degrees_of_freedom[p] as f64
             } else {
                 f64::NAN

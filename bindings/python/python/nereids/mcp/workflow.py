@@ -176,6 +176,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         )
     summary: dict[str, Any] = {
         "density_fits": entries,
+        "provenance": {"endf_library": result._report.provenance.endf_library},
         "converged": bool(getattr(result, "converged", True)),
         "iterations": int(result.iterations),
         "refinement_level": result.refinement_level,
@@ -215,6 +216,7 @@ def _inputs(base, manifest, spatial, max_pixels=None):
         kind = "transmission"
     fit_config = _get_fit_config(config, base)
     options = _resolution_kwargs(base, config) | fit_config
+    options.setdefault("endf_library", config.get("endf_library", config.get("library")))
     keep = options.pop("keep_map_spectra", False)
     if "fit_energy_range" in options:
         options["fit_energy_range"] = _fit_energy_range(options["fit_energy_range"])
@@ -401,6 +403,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
 
     summary: dict[str, Any] = {
         "mode": "density_map",
+        "provenance": {"endf_library": result._report.provenance.endf_library},
         "detected_count": result.detected_count,
         "exposure_source": result.exposure_source,
         "complete": result.complete,

@@ -6,7 +6,7 @@ use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_physics::calibration::Calibration;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Selection {
     Pixel,
     Region,
@@ -55,10 +55,8 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
         geometry: state.geometry,
         incident_flux: None,
         measurement,
-        detected_count: state
-            .detected_dead_pixels
-            .as_ref()
-            .map_or(0, |m| m.iter().filter(|&&v| v).count()),
+        endf_library: Some(crate::widgets::design::library_name(state.endf_library).into()),
+        detected_count: state.detected_count(),
         pixel_mask: state.dead_pixels.clone(),
     })
 }
@@ -125,7 +123,7 @@ pub(crate) fn calibrate_pixel(
 ) -> Result<(Calibration, nereids_analysis::CalibrationReport), String> {
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
         return Err(format!(
-            "{reason} Check Delay (μs) and Flight Path in Configure."
+            "{reason} Check time origin and flight path in Set up."
         ));
     }
     let (y, x) = state
@@ -244,24 +242,7 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     state.counts_pixel = f.counts.clone();
-    let summary = if let Some(c) = &f.counts {
-        format!(
-            "Half deviance {:.4}, {} degrees of freedom",
-            c.half_deviance, c.degrees_of_freedom
-        )
-    } else {
-        format!(
-            "Reduced χ² = {:.4}{}",
-            f.statistic
-                .reduced(f.degrees_of_freedom)
-                .unwrap_or(f64::NAN),
-            if f.errors_scaled_by_residual_variance {
-                " (errors scaled by residual variance)"
-            } else {
-                ""
-            }
-        )
-    };
+    let summary = crate::guided::result_widgets::quality(&f);
     let result = crate::fit_display::SpectrumDisplay::from_report(Arc::new(f));
     state.last_fit_feedback = Some(FitFeedback {
         success: true,
@@ -278,8 +259,11 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
         warnings: result.warnings.clone(),
     });
     state.status_message = summary;
+    state.map_cursor = None;
+    state.pixel_changed = Ok(false);
     state.pixel_fit_result = Some(result);
-    state.fit_result_gen = state.fit_result_gen.wrapping_add(1);
+    state.guided_step = crate::state::GuidedStep::Results;
+    state.results_tab = 0;
     Ok(())
 }
 fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
@@ -287,9 +271,10 @@ fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
     let (fitting, progress) = crate::state::FittingProgress::new(live);
     let cancel = Arc::clone(&fitting.cancel);
     let (tx, rx) = mpsc::channel();
+    state.pending_changed = false;
     state.pending_spatial = Some(rx);
     state.is_fitting = true;
-    state.fitting_rois = state.rois.clone();
+    let rois = state.rois.clone();
     state.fitting_progress = Some(fitting);
     state.last_fit_feedback = None;
     state.status_message = "Running spatial mapping…".into();
@@ -310,7 +295,11 @@ fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
             panel.calibration.as_ref(),
             &update,
         )
-        .map(|report| crate::fit_display::MapDisplay::from_report(Arc::new(report)));
+        .map(|report| {
+            let (mut map, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(report));
+            map.rois = rois;
+            (map, counts)
+        });
         let _ = tx.send(result);
         if let Some(ctx) = ctx {
             ctx.request_repaint();
@@ -332,13 +321,8 @@ mod tests {
         assert!(!second.cancel.load(Ordering::Relaxed));
         let state = AppState::default();
         assert_eq!(
-            [
-                EndfLibrary::default(),
-                state.endf_library,
-                state.fm_endf_library,
-                state.detect_endf_library
-            ],
-            [EndfLibrary::EndfB8_1; 4]
+            [EndfLibrary::default(), state.endf_library,],
+            [EndfLibrary::EndfB8_1; 2]
         );
     }
 

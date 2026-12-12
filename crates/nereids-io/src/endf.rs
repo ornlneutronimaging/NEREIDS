@@ -36,6 +36,26 @@ pub enum EndfLibrary {
 }
 
 impl EndfLibrary {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::EndfB8_0 => "ENDF/B-VIII.0",
+            Self::EndfB8_1 => "ENDF/B-VIII.1",
+            _ => self.cache_dir_name(),
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "endf8.0" | "endf/b-viii.0" => Some(Self::EndfB8_0),
+            "endf8.1" | "endf/b-viii.1" => Some(Self::EndfB8_1),
+            "jeff3.3" | "jeff-3.3" => Some(Self::Jeff3_3),
+            "jendl5" | "jendl-5" => Some(Self::Jendl5),
+            "tendl2023" | "tendl-2023" => Some(Self::Tendl2023),
+            "cendl3.2" | "cendl-3.2" => Some(Self::Cendl3_2),
+            _ => None,
+        }
+    }
+
     fn url_path(&self) -> &'static str {
         match self {
             Self::EndfB8_0 => "ENDF-B-VIII.0/n",

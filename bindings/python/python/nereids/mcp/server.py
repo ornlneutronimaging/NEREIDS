@@ -127,7 +127,7 @@ def load_endf(
     Returns
     -------
     Summary dict with keys: isotope, z, a, n_resonances, scattering_radius,
-    target_spin, l_values."""
+    target_spin, l_values, endf_library."""
     parsed = nereids.parse_isotope_str(isotope)
     if parsed is None:
         raise ValueError(f"Cannot parse isotope string: {isotope!r}")
@@ -137,6 +137,7 @@ def load_endf(
     _registry[key] = data
     return {
         "isotope": key,
+        "endf_library": data.endf_library,
         "z": data.z,
         "a": data.a,
         "n_resonances": data.n_resonances,

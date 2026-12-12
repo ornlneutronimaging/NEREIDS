@@ -4,6 +4,7 @@ use analysis::{
     SpectrumValueKind, defaults,
 };
 use nereids_analysis as analysis;
+use nereids_io::endf::EndfLibrary;
 use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, ToPyArray};
 use pyo3::{IntoPyObjectExt, exceptions::PyValueError, prelude::*, types::PyDict};
 use serde::{Serialize, de::DeserializeOwned};
@@ -161,6 +162,7 @@ impl _Dataset {
         energies: Option<Vec<f64>>,
         detect: bool,
         chunks: &Bound<'_, PyAny>,
+        endf_library: Option<&str>,
     ) -> PyResult<Self> {
         let axis: Axis = parse(axis)?;
         let geometry: Geometry = parse(geometry)?;
@@ -240,11 +242,23 @@ impl _Dataset {
             geometry,
             measurement,
             pixel_mask,
+            endf_library: endf_library
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| {
+                    EndfLibrary::from_name(s)
+                        .map_or_else(|| s.to_owned(), |lib| lib.name().to_owned())
+                }),
             detected_count: detected
                 .as_ref()
                 .map_or(0, |m| m.iter().filter(|&&v| v).count()),
             incident_flux: flux,
         }))
+    }
+
+    #[getter]
+    fn endf_library(&self) -> Option<&str> {
+        self.0.endf_library.as_deref()
     }
 
     #[getter]
@@ -296,10 +310,21 @@ impl _Dataset {
         progress: Option<Py<PyAny>>,
         excluded: Option<PyReadonlyArray3<bool>>,
     ) -> PyResult<Py<PyAny>> {
-        let dataset = &self.0;
+        let settings: FitSettings = parse(settings)?;
+        let mut libraries = std::collections::BTreeSet::new();
         let mut isotopes = Isotopes::new();
         for d in data {
             let key = (d.inner.isotope.z(), d.inner.isotope.a());
+            if let Some(name) = d.endf_library().or(self.0.endf_library.as_deref())
+                && settings
+                    .spectrum
+                    .groups
+                    .iter()
+                    .flat_map(|g| &g.members)
+                    .any(|&(z, a, _)| (z, a) == key)
+            {
+                libraries.insert(name);
+            }
             if let Some(previous) = isotopes.insert(key, d.inner.clone())
                 && !std::sync::Arc::ptr_eq(&previous, &d.inner)
                 && serde_json::to_vec(previous.as_ref())
@@ -314,7 +339,14 @@ impl _Dataset {
             }
         }
         let selection: Selection = parse(selection)?;
-        let settings: FitSettings = parse(settings)?;
+        let mut dataset = std::borrow::Cow::Borrowed(&self.0);
+        if !libraries.is_empty() {
+            let name = libraries.into_iter().collect::<Vec<_>>().join(", ");
+            if dataset.endf_library.as_ref() != Some(&name) {
+                dataset.to_mut().endf_library = Some(name);
+            }
+        }
+        let dataset = dataset.as_ref();
         let cal = calibration.as_ref().map(|c| &c.inner);
         match mode {
             "fit" => {
@@ -514,6 +546,8 @@ fn _project_inputs<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDi
         .detach(|| analysis::load_project(std::path::Path::new(path)))
         .map_err(error)?;
     let out = PyDict::new(py);
+    let library = EndfLibrary::from_name(&project.endf_library).unwrap_or_default();
+    out.set_item("endf_library", library.name())?;
     out.set_item("transmission", record(py, &project.transmission)?)?;
     out.set_item("counts", record(py, &project.counts)?)?;
     out.set_item(
@@ -521,7 +555,10 @@ fn _project_inputs<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDi
         project
             .endf_cache
             .into_iter()
-            .map(|(_, data)| PyResonanceData { inner: data.into() })
+            .map(|(_, data)| PyResonanceData {
+                inner: data.into(),
+                library: Some(library),
+            })
             .collect::<Vec<_>>(),
     )?;
     out.set_item(

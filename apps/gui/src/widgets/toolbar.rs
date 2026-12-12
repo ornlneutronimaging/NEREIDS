@@ -1,6 +1,4 @@
-//! Top toolbar: logo, mode toggle, studio tools, progress, home, theme.
-
-use crate::state::{AppState, GuidedStep, ThemePreference, UiMode};
+use crate::state::{AppState, ThemePreference};
 use crate::theme::ThemeColors;
 use crate::widgets::design;
 
@@ -27,48 +25,41 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                 .fit_to_exact_size(egui::vec2(22.0, 22.0));
                 ui.add(logo);
 
-                ui.label(egui::RichText::new("NEREIDS").strong().size(14.0));
+                #[cfg(test)]
+                let start = ui.next_widget_position().x;
+                if ui
+                    .add(egui::Button::new("Home").frame(false))
+                    .on_hover_text("NEREIDS Home")
+                    .clicked()
+                {
+                    state.guided_step = crate::state::GuidedStep::Landing;
+                }
 
-                ui.add_space(20.0);
-
-                ui.selectable_value(&mut state.ui_mode, UiMode::Guided, "Guided");
-                ui.selectable_value(&mut state.ui_mode, UiMode::Studio, "Studio");
-
-                help_menu(&ctx, ui);
-
+                crate::guided::step_bar(ui, state);
+                #[cfg(test)]
+                {
+                    let end = ui.next_widget_position().x;
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("navigation"), start..end));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let icon = match state.theme_preference {
-                        ThemePreference::Light => "\u{2600}",
-                        ThemePreference::Dark => "\u{263D}",
-                        ThemePreference::Auto => "A",
-                    };
-                    if design::btn_icon(ui, icon, false).clicked() {
-                        state.theme_preference = match state.theme_preference {
-                            ThemePreference::Light => ThemePreference::Dark,
-                            ThemePreference::Dark => ThemePreference::Auto,
-                            ThemePreference::Auto => ThemePreference::Light,
-                        };
-                    }
-
-                    if design::btn_primary(ui, "\u{2302} Home").clicked() {
-                        state.guided_step = GuidedStep::Landing;
-                        state.ui_mode = UiMode::Guided;
-                    }
-
-                    let has_results =
-                        state.spatial_result.is_some() || state.pixel_fit_result.is_some();
-                    if has_results {
-                        if state.is_saving {
-                            ui.add_enabled(false, egui::Button::new("\u{1F4BE} Saving..."));
-                        } else if design::btn_primary(ui, "\u{1F4BE} Save").clicked() {
-                            crate::project::save_project_dialog(state);
+                    help_menu(&ctx, ui, state);
+                    ui.checkbox(&mut state.expert, "Expert");
+                    if !state.expert {
+                        let n = advanced_count(state);
+                        if n > 0 {
+                            ui.label(format!(
+                                "{n} advanced {} changed",
+                                if n == 1 { "setting" } else { "settings" }
+                            ));
                         }
                     }
-
-                    if design::btn_primary(ui, "\u{1F4C2} Open").clicked() {
-                        crate::project::load_project_dialog(state);
+                    if crate::guided::can_save(state)
+                        && ui
+                            .add_enabled(!state.is_saving, egui::Button::new("Save"))
+                            .clicked()
+                    {
+                        crate::project::save_project_dialog(state);
                     }
-
                     if state.is_fitting && ui.button("Cancel map").clicked() {
                         state.cancel_spatial_map();
                         state.status_message = crate::state::MAP_CANCELLED.into();
@@ -97,8 +88,29 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 /// Show log location and copy-path actions.
-fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui) {
+fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) {
     ui.menu_button("Help", |ui| {
+        ui.strong("Keyboard shortcuts");
+        ui.label("Cmd / Ctrl + Enter    Run fit");
+        ui.label("Esc    Cancel map");
+        ui.label("Alt + ← / →    Previous / next step");
+        ui.label("Cmd / Ctrl + S    Save project");
+        ui.label("Cmd / Ctrl + O    Open project");
+        ui.separator();
+        ui.label("Minimum window size  1024 × 700");
+        ui.horizontal(|ui| {
+            for mode in [
+                ThemePreference::Auto,
+                ThemePreference::Light,
+                ThemePreference::Dark,
+            ] {
+                ui.selectable_value(&mut state.theme_preference, mode, format!("{mode:?}"));
+            }
+        });
+        if ui.button("Processing history").clicked() {
+            state.show_history_window = true;
+            ui.close();
+        }
         if ui.button("Open log folder").clicked() {
             let file = crate::logging::log_file_path();
             let dir = crate::logging::log_dir();
@@ -127,5 +139,73 @@ fn reveal_log_in_file_manager(file: &std::path::Path, dir: &std::path::Path) {
     }
     if let Err(open_err) = opener::open(dir) {
         tracing::error!(error = %open_err, "opener::open failed");
+    }
+}
+
+fn advanced_count(state: &AppState) -> usize {
+    use crate::state::{FitInput, GuidedStep, SpectrumAxis, SpectrumDataSource};
+    use nereids_analysis::{Param, defaults};
+    let count = |flags: &[bool]| flags.iter().filter(|b| **b).count();
+    match state.guided_step {
+        GuidedStep::Load => usize::from(state.rebin_applied),
+        GuidedStep::Normalize => count(&[
+            state.normalize_spectrum_source != SpectrumDataSource::FullImage,
+            state.normalize_spectrum_axis != SpectrumAxis::EnergyEv,
+            state.show_resonance_dips,
+        ]),
+        GuidedStep::Analyze => {
+            let common = count(&[
+                state.baseline_enabled,
+                state.normalization_reference_ev.is_some(),
+                state.analyze_spectrum_axis != SpectrumAxis::EnergyEv,
+                state.analyze_tof_slice_index != 0,
+            ]);
+            let counts = state.fit_input == FitInput::RawCounts;
+            let s = if counts {
+                &state.counts_settings
+            } else {
+                &state.transmission_settings
+            };
+            let default = defaults::fit(vec![], s.path);
+            common
+                + if counts {
+                    count(&[
+                        !state.counts_fit_anorm,
+                        s.interior_knots != default.interior_knots,
+                        s.shared_beam_shape != default.shared_beam_shape,
+                        state.counts_max_iterations != default.max_iterations,
+                        state.counts_charge_ratio_override.is_some(),
+                    ])
+                } else {
+                    count(&[
+                        state.fit_energy_scale,
+                        !matches!(s.spectrum.normalization[0], Param::Free { .. }),
+                        s.max_iterations != default.max_iterations,
+                    ]) + s
+                        .background
+                        .iter()
+                        .zip(default.background)
+                        .filter(|(a, b)| **a != *b)
+                        .count()
+                }
+        }
+        GuidedStep::Results => count(&[
+            state.analyze_spectrum_axis != SpectrumAxis::EnergyEv,
+            state
+                .tile_display
+                .iter()
+                .any(|t| t.colormap != crate::state::Colormap::Viridis),
+        ]),
+        GuidedStep::ForwardModel => usize::from(state.fm_resolution_enabled),
+        GuidedStep::Detectability => count(&[
+            state.detect_resolution_enabled,
+            state.detect_snr_threshold != defaults::TRACE_THRESHOLD,
+            state.detect_i0 != defaults::INCIDENT_COUNTS,
+            state.detect_energy_min != defaults::TOOL_ENERGY_RANGE.0,
+            state.detect_energy_max != defaults::TOOL_ENERGY_RANGE.1,
+            state.detect_n_energy_points != defaults::TOOL_GRID_POINTS,
+            state.detect_temperature_k != defaults::TEMPERATURE_K,
+        ]),
+        _ => 0,
     }
 }

@@ -1,5 +1,3 @@
-//! Shared result display widgets used by both Guided Results step and Studio mode.
-
 use crate::state::{AppState, Colormap, ExportFormat, ProvenanceEventKind, TileDisplayState};
 use crate::widgets::design::{self, BadgeVariant};
 use crate::widgets::image_view::{apply_colormap, data_range, render_to_rgba};
@@ -41,9 +39,9 @@ pub(crate) fn summary_card(
             ));
 
             let gof_label = if counts.is_some() {
-                "deviance / dof"
+                "Fit quality (deviance per degree of freedom)"
             } else {
-                "chi2_r"
+                "Fit quality (reduced chi-square)"
             };
             if let Some(mean_chi2) =
                 nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
@@ -90,7 +88,10 @@ pub(crate) fn summary_card(
                     .density_plane(i, false)
                     .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
                 {
-                    ui.label(format!("{label}: mean density = {mean:.4e} atoms/barn"));
+                    ui.label(format!(
+                        "{label}: mean density = {} atoms/barn",
+                        design::density(mean)
+                    ));
                 }
             }
         },
@@ -113,16 +114,17 @@ pub(crate) fn tile_toolbelt(
     ui.horizontal(|ui| {
         if let Some(tile) = tile_display.get_mut(tile_idx) {
             let current_label = tile.colormap.label();
-            egui::ComboBox::from_id_salt(format!("cmap_{tile_idx}"))
-                .selected_text(current_label)
-                .width(80.0)
-                .show_ui(ui, |ui| {
-                    for cmap in Colormap::ALL {
-                        ui.selectable_value(&mut tile.colormap, cmap, cmap.label());
-                    }
-                });
-
-            ui.checkbox(&mut tile.show_colorbar, "Bar");
+            design::field(ui, "Palette", "", "", |ui| {
+                egui::ComboBox::from_id_salt(format!("cmap_{tile_idx}"))
+                    .selected_text(current_label)
+                    .width(80.0)
+                    .show_ui(ui, |ui| {
+                        for cmap in Colormap::ALL {
+                            ui.selectable_value(&mut tile.colormap, cmap, cmap.label());
+                        }
+                    })
+                    .response
+            });
         }
 
         if ui.small_button("Save PNG").clicked() {
@@ -167,6 +169,8 @@ pub(crate) fn save_tile_png(
                     .is_some()
                     .then_some("temperature"),
             )
+        } else if tile_idx == n_density + 1 && result.report.is_some() {
+            (Some(&result.chi_squared_map), Some("fit-quality"))
         } else {
             (None, None)
         };
@@ -185,7 +189,7 @@ pub(crate) fn save_tile_png(
             .tile_display
             .get(tile_idx)
             .map_or(Colormap::Viridis, |t| t.colormap);
-        let rgba = render_to_rgba(data, colormap);
+        let rgba = render_to_rgba(data, colormap, Some(result), false);
         let (h, w) = (data.shape()[0] as u32, data.shape()[1] as u32);
         match image::save_buffer(path, &rgba, w, h, image::ColorType::Rgba8) {
             Ok(()) => format!("Saved PNG: {}", path.display()),
@@ -196,9 +200,13 @@ pub(crate) fn save_tile_png(
 }
 
 /// Draw a vertical colorbar gradient strip next to an image.
-pub(crate) fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colormap: Colormap) {
+pub(crate) fn draw_colorbar(
+    ui: &mut egui::Ui,
+    data: &ndarray::Array2<f64>,
+    colormap: Colormap,
+    bar_height: f32,
+) {
     let bar_width = 16.0;
-    let bar_height = 128.0;
     let n_steps = 64;
 
     let (vmin, vmax) = data_range(data);
@@ -233,14 +241,14 @@ pub(crate) fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colo
     painter.text(
         egui::pos2(label_x, bar_rect.top()),
         egui::Align2::LEFT_TOP,
-        format!("{vmax:.2e}"),
+        design::density(vmax),
         egui::FontId::proportional(10.0),
         ui.visuals().text_color(),
     );
     painter.text(
         egui::pos2(label_x, bar_rect.bottom()),
         egui::Align2::LEFT_BOTTOM,
-        format!("{vmin:.2e}"),
+        design::density(vmin),
         egui::FontId::proportional(10.0),
         ui.visuals().text_color(),
     );
@@ -248,7 +256,7 @@ pub(crate) fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colo
 
 /// Pixel inspector: shows per-isotope density at the selected pixel.
 pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
-    let (y, x) = match state.selected_pixel {
+    let (y, x) = match state.display_pixel() {
         Some(px) => px,
         None => return,
     };
@@ -263,125 +271,131 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
         return;
     }
 
-    let converged = result.converged_map[[y, x]];
-    let loaded = crate::guided::analyze::map_pixel(state, y, x);
-    let report = loaded.as_deref();
-    let conv_badge = if let Some(message) = report.and_then(|r| nereids_analysis::fit_caution(r)) {
-        Some((message, BadgeVariant::Orange))
-    } else if converged {
-        Some(("Converged", BadgeVariant::Green))
+    use crate::widgets::image_view::{MASKED, UNFITTED, status_color};
+    if let Some(color) = status_color(result, y, x) {
+        let status = match color {
+            MASKED => "Masked",
+            UNFITTED => "Unfitted",
+            _ => "Failed",
+        };
+        ui.label(format!("Pixel ({y}, {x}) · {status}"));
+        if let Some(Err(error)) = result.report.as_ref().and_then(|r| r.pixel(y, x)) {
+            ui.label(error.to_string());
+        }
+        return;
+    }
+    if let Some(fit) = super::analyze::selected_pixel_fit_result_for_overlay(state, y, x) {
+        super::analyze::results::fit_results_panel(ui, state, &fit);
     } else {
-        Some(("NOT converged", BadgeVariant::Red))
-    };
-
-    design::card_with_header(
-        ui,
-        &format!("Pixel Inspector ({}, {})", y, x),
-        conv_badge,
-        |ui| {
-            if let Some(report) = report {
-                parameter_list(ui, report);
-            }
-            let (pixel_label, chi) = if let Some(fits) = &state.counts_spatial {
-                if let Some(Err(e)) = fits.pixel(y, x) {
-                    ui.label(e.to_string());
-                }
-                (
-                    "Half deviance",
-                    fits.pixel_statistic((y, x))
-                        .half_deviance()
-                        .unwrap_or(f64::NAN),
-                )
-            } else {
-                ("chi2_r", result.chi_squared_map[[y, x]])
-            };
-            if result
-                .report
-                .as_ref()
-                .map_or(state.uncertainty_is_estimated, |m| m.unweighted)
-            {
-                let text = if chi.is_finite() {
-                    format!("{pixel_label} = {chi:.4} (approx.)")
-                } else {
-                    format!("{pixel_label} = \u{2014}")
-                };
-                ui.label(egui::RichText::new(text).color(crate::theme::semantic::ORANGE));
-            } else if chi.is_finite() {
-                ui.label(format!("{pixel_label} = {chi:.4}"));
-            } else {
-                ui.label(format!("{pixel_label} = \u{2014}"));
-            }
-
-            if let Some(t_map) = result.temperature_plane() {
-                let t = t_map[[y, x]];
-                if t.is_finite() {
-                    ui.label(format!("  T = {t:.1} K"));
-                }
-            }
-
-            for (i, label) in result.isotope_labels.iter().enumerate() {
-                if let Some(map) = result.density_plane(i, false) {
-                    let density = map[[y, x]];
-                    if !density.is_finite() {
-                        ui.label(format!("  {}: \u{2014} atoms/barn", label));
-                    } else {
-                        let unc = result.density_plane(i, true).map(|u| u[[y, x]]).map_or(
-                            "N/A".to_string(),
-                            |u| {
-                                if u.is_finite() {
-                                    format!("{:.2e}", u)
-                                } else {
-                                    "N/A".to_string()
-                                }
-                            },
-                        );
-                        ui.label(format!(
-                            "  {}: {:.6e} +/- {} atoms/barn",
-                            label, density, unc
-                        ));
-                    }
-                }
-            }
-        },
-    );
+        ui.label("No fit report for this pixel.");
+    }
 }
 
-/// Execute the export based on the selected format.
 pub(crate) fn run_export(state: &mut AppState) {
     let dir = match state.export_directory {
         Some(ref d) => d.clone(),
         None => return,
     };
 
-    let Some(maps) = state.spatial_result.as_ref() else {
-        return;
+    let format = state.export_kind();
+    let offer = state
+        .export_suggestion
+        .take()
+        .filter(|s| s.format == format);
+    let name = offer.as_ref().map(|s| s.name.as_str());
+    let result = if let Some(map) = state.spatial_result.as_ref().filter(|_| format.is_some()) {
+        write_export(&dir, name, state, map)
+    } else if let Some(report) = state
+        .pixel_fit_result
+        .as_ref()
+        .and_then(|r| r.report.as_ref())
+    {
+        let file = name.unwrap_or("fit.json");
+        export_fit(&dir, file, report).map(|_| format!("Exported {file} to {}", dir.display()))
+    } else {
+        Err(std::io::Error::other(
+            "This project has no fit report. Run the fit again.",
+        ))
     };
-
-    let result = write_export(&dir, state, maps);
 
     match result {
         Ok(msg) => {
+            state.status_message = "Export complete.".into();
             state.export_status = Some(msg.clone());
-            state.log_provenance(
-                ProvenanceEventKind::Exported,
-                format!(
-                    "Exported {} to {}",
-                    state.export_format.label(),
-                    dir.display()
-                ),
-            );
+            state.log_provenance(ProvenanceEventKind::Exported, msg);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let name = (2..)
+                .map(|i| match format {
+                    Some(_) => format!("maps-{i}"),
+                    None => format!("fit-{i}.json"),
+                })
+                .find(|candidate| dir.join(candidate).symlink_metadata().is_err())
+                .unwrap();
+            state.export_suggestion = Some(crate::state::ExportSuggestion { format, name });
+            state.status_message = "Export stopped. Choose another name or folder.".into();
+            state.export_status = Some(format!("Nothing was exported because {e} already exists."));
         }
         Err(e) => {
+            state.status_message = "Export stopped. See Results for details.".into();
             state.export_status = Some(format!("Error: {e}"));
         }
     }
 }
 
+fn export_fit(
+    dir: &std::path::Path,
+    name: &str,
+    report: &nereids_analysis::FitReport,
+) -> std::io::Result<()> {
+    let stage = tempfile::tempdir_in(dir)?;
+    let file = stage.path().join(name);
+    std::fs::write(&file, serde_json::to_vec_pretty(report)?)?;
+    publish_files(dir, &[file], |src, dst| std::fs::rename(src, dst))
+}
+
 fn write_export(
     dir: &std::path::Path,
+    folder: Option<&str>,
     state: &AppState,
     maps: &crate::fit_display::MapDisplay,
-) -> Result<String, String> {
+) -> std::io::Result<String> {
+    let staging = tempfile::tempdir_in(dir)?;
+    stage_maps(staging.path(), state, maps).map_err(std::io::Error::other)?;
+    let entries = std::fs::read_dir(staging.path())?
+        .map(|file| file.map(|f| f.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let destination = if let Some(name) = folder {
+        let path = dir.join(name);
+        std::fs::create_dir(&path).map_err(|e| destination_error(&path, e))?;
+        path
+    } else {
+        dir.to_owned()
+    };
+    if let Err(e) = publish_files(&destination, &entries, |src, dst| std::fs::rename(src, dst)) {
+        if folder.is_some()
+            && let Err(cleanup) = std::fs::remove_dir(&destination)
+        {
+            return Err(std::io::Error::other(format!(
+                "{e}. Could not remove {}. {cleanup}",
+                destination.display()
+            )));
+        }
+        return Err(e);
+    }
+    Ok(format!(
+        "Exported {} {} file(s) to {}",
+        entries.len(),
+        state.export_format.label(),
+        destination.display()
+    ))
+}
+
+fn stage_maps(
+    stage: &std::path::Path,
+    state: &AppState,
+    maps: &crate::fit_display::MapDisplay,
+) -> Result<(), String> {
     let labels = &maps.isotope_labels;
     if labels.len() != maps.density_count() {
         return Err("Every density map requires a fit-result label".into());
@@ -406,8 +420,6 @@ fn write_export(
             .ok_or_else(|| "The map has no estimate for a fitted group.".to_owned())
     };
     let density = planes(false)?;
-    let staging = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
-    let stage = staging.path();
     match state.export_format {
         ExportFormat::Tiff => export_tiff(stage, &density, labels, maps.temperature_plane())?,
         ExportFormat::Hdf5 => export_hdf5(
@@ -428,26 +440,27 @@ fn write_export(
             &state.provenance_log,
         )?,
     }
-    let entries = std::fs::read_dir(stage)
-        .and_then(|files| {
-            files
-                .map(|file| file.map(|f| f.path()))
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|e| e.to_string())?;
-    publish_files(dir, &entries, |src, dst| std::fs::rename(src, dst))?;
-    Ok(format!(
-        "Exported {} file(s) to {}",
-        entries.len(),
-        dir.display()
-    ))
+    Ok(())
+}
+
+fn destination_error(path: &std::path::Path, error: std::io::Error) -> std::io::Error {
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
+        return std::io::Error::new(
+            error.kind(),
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 pub(crate) fn publish_files(
     dir: &std::path::Path,
     staged: &[std::path::PathBuf],
     rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
-) -> Result<(), String> {
+) -> std::io::Result<()> {
     use std::fs::File;
     let mut published = Vec::new();
     for source in staged {
@@ -462,13 +475,16 @@ pub(crate) fn publish_files(
             Ok(())
         };
         if let Err(error) = publish() {
-            let mut message = format!("{}: {error}", dest.display());
+            let mut failure = destination_error(&dest, error);
             for path in published {
                 if let Err(error) = std::fs::remove_file(&path) {
-                    message.push_str(&format!("; removing {}: {error}", path.display()));
+                    failure = std::io::Error::other(format!(
+                        "{failure}. Could not remove {}. {error}",
+                        path.display()
+                    ));
                 }
             }
-            return Err(message);
+            return Err(failure);
         }
     }
     Ok(())
@@ -569,28 +585,21 @@ pub(crate) fn fit_status(
     }
 }
 
-pub(crate) fn parameter_list(ui: &mut egui::Ui, report: &nereids_analysis::FitReport) {
-    use nereids_analysis::Bound;
-    for e in report.estimates.iter().filter(|e| e.bound != Bound::Fixed) {
-        let state = if report.undetermined.contains(&e.name) {
-            "undetermined"
-        } else {
-            match e.bound {
-                Bound::Free => "free",
-                Bound::Lower => "at lower bound",
-                Bound::Upper => "at upper bound",
-                Bound::Fixed => unreachable!(),
-            }
-        };
-        let error = e
-            .standard_error
-            .map_or_else(|| "unavailable".into(), |s| format!("{s:.4e}"));
-        ui.label(format!(
-            "{} = {:.4e}, standard error {error} ({state})",
-            e.name, e.value
-        ));
-    }
-    if report.dropped_bins > 0 {
-        ui.label(format!("Dropped bins: {}", report.dropped_bins));
-    }
+pub(crate) fn quality(report: &nereids_analysis::FitReport) -> String {
+    use nereids_analysis::{Quality, Statistic};
+    let reduced = report.statistic.reduced(report.degrees_of_freedom);
+    let metric = match report.statistic {
+        Statistic::ChiSquare(_) => "χ²",
+        Statistic::Deviance(_) => "deviance",
+    };
+    let judgement = match Quality::from_reduced(reduced, report.errors_scaled_by_residual_variance)
+    {
+        Quality::Good => "Good",
+        Quality::Caution => "Caution",
+        Quality::Poor => "Poor",
+        Quality::Unknown => "Unknown",
+        Quality::Unweighted => "Unweighted · not judged",
+    };
+    let value = reduced.map_or_else(|| "—".into(), |x| format!("{x:.3}"));
+    format!("Fit quality   {judgement}   ·   {metric} per degree of freedom   {value}")
 }

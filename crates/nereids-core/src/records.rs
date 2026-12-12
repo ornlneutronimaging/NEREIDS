@@ -15,6 +15,8 @@ pub struct Provenance {
     #[serde(default)]
     pub detected_count: usize,
     #[serde(default)]
+    pub endf_library: Option<String>,
+    #[serde(default)]
     pub exposure: Option<Exposure>,
     pub axis: Axis,
     pub settings: FitSettings,
