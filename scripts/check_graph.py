@@ -27,7 +27,7 @@ def check(packages):
                 raise SystemExit(f"{name} cannot depend on {other}")
             if dep["kind"] == "dev" and name not in PATHS:
                 continue
-            if name == "nereids-gui" and other in PATHS:
+            if name in {"nereids-gui", "nereids-python"} and other in PATHS:
                 raise SystemExit(f"{name} must use nereids-analysis for {other}")
             if other == "nereids-testref" and dep["kind"] != "dev":
                 raise SystemExit(f"{name} may use {other} only for tests")

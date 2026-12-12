@@ -111,7 +111,9 @@ class CountsFit:
     @property
     def uncertainties(self) -> list[float | None]: ...
 
-class CountsFitError(ValueError): ...
+class AnalysisError(ValueError): ...
+
+class CountsFitError(AnalysisError): ...
 
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
@@ -435,6 +437,7 @@ class TraceDetectabilityReport:
 
 class TransmissionFit:
     """Weighted transmission fit with parameter estimates and covariance."""
+    errors_scaled_by_residual_variance: bool
     @property
     def undetermined(self) -> list[str]: ...
     @property
@@ -486,6 +489,8 @@ class TransmissionFit:
 
 class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
+    @property
+    def errors_scaled_by_residual_variance(self) -> bool: ...
     def __init__(self, fits: np.ndarray, errors: np.ndarray, complete: bool, n_groups: int, region_fit: TransmissionFit | None=None, held_nuisance: tuple[tuple[str, str, bool], ...]=()) -> None: ...
     fits: np.ndarray
     errors: np.ndarray
@@ -551,7 +556,7 @@ def calibrate_counts(
     ...
 
 def calibrate_transmission(
-    times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike,
+    times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
     """Fit energy scale and resolution to a reference of known density and temperature."""
@@ -623,7 +628,7 @@ def fit_counts(
     ...
 
 def fit_transmission(
-    times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike,
+    times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
 ) -> TransmissionFit:
     """Fit a transmission spectrum with its measured standard deviations."""
@@ -631,7 +636,7 @@ def fit_transmission(
 
 def forward_model(
     energies: NDArray[np.float64], isotopes: list[tuple[ResonanceData, float]] | None = None,
-    temperature_k: float = 293.6, flight_path_m: float | None = None, delta_t_us: float | None = None,
+    temperature_k: float = ..., flight_path_m: float | None = None, delta_t_us: float | None = None,
     delta_l_m: float | None = None, resolution: TabulatedResolution | IkedaCarpenter | None = None,
     delta_e_us: float | None = None, groups: list[tuple[IsotopeGroup, float]] | None = None,
 ) -> NDArray[np.float64]:
@@ -700,7 +705,7 @@ def map_counts(
     ...
 
 def map_transmission(
-    times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike,
+    times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
 ) -> TransmissionMap:
     """Fit a (time, row, column) cube with optional progress and cancellation."""
@@ -760,27 +765,27 @@ def tof_to_energy(tof_us: float, flight_path_m: float) -> float:
     ...
 
 def tof_to_energy_centers(
-    tof_edges: NDArray[np.float64], flight_path_m: float, delay_us: float = 0.0,
+    tof_edges: NDArray[np.float64], flight_path_m: float, delay_us: float,
 ) -> NDArray[np.float64]:
     """Convert TOF bin edges to energy bin centers."""
     ...
 
 def trace_detectability(
     matrix: ResonanceData, matrix_density: float, trace: ResonanceData, trace_ppm: float,
-    energies: NDArray[np.float64], i0: float, temperature_k: float = 293.6, flight_path_m: float | None = None,
+    energies: NDArray[np.float64], i0: float, temperature_k: float = ..., flight_path_m: float | None = None,
     delta_t_us: float | None = None, delta_l_m: float | None = None,
     resolution: TabulatedResolution | IkedaCarpenter | None = None, delta_e_us: float | None = None,
-    snr_threshold: float = 3.0,
+    snr_threshold: float = ...,
 ) -> TraceDetectabilityReport:
     """Estimate the detectability of a trace isotope in a matrix."""
     ...
 
 def trace_detectability_survey(
     matrix: ResonanceData, matrix_density: float, trace_candidates: list[ResonanceData], trace_ppm: float,
-    energies: NDArray[np.float64], i0: float, temperature_k: float = 293.6, flight_path_m: float | None = None,
+    energies: NDArray[np.float64], i0: float, temperature_k: float = ..., flight_path_m: float | None = None,
     delta_t_us: float | None = None, delta_l_m: float | None = None,
     resolution: TabulatedResolution | IkedaCarpenter | None = None, delta_e_us: float | None = None,
-    snr_threshold: float = 3.0,
+    snr_threshold: float = ...,
 ) -> list[tuple[str, TraceDetectabilityReport]]:
     """Estimate detectability for each trace isotope in a common matrix."""
     ...

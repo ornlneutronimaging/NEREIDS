@@ -43,17 +43,36 @@ def test_exact_two_group_densities():
     observed = nereids.forward_model(energies, groups=list(zip(groups, densities)), temperature_k=0.)
     fit = nereids.fit_transmission(
         times, observed, np.full(times.shape, .002), groups=groups,
-        initial_densities=[.0001, .0001], flight_path_m=10., temperature_k=0.
+        initial_densities=[.0001, .0001], t0_us=0., flight_path_m=10., temperature_k=0.
     )
     np.testing.assert_allclose(fit.densities, densities, rtol=1e-12, atol=0.)
     assert fit.chi_square < 1e-20
+    from nereids import analysis as a
+    data = a.Dataset.transmission(observed, np.full(times.shape, .002), times_us=times,
+                                  t0_us=0., flight_path_m=10.)
+    settings = a.defaults.fit(data, groups)
+    settings.spectrum.temperature = a.Param.fixed(0.)
+    for group in settings.spectrum.groups:
+        group.density.start = .0001
+    direct = a.fit(data, a.Selection.pixel(0, 0), groups, settings)
+    np.testing.assert_equal(direct.as_dict(), fit._report.as_dict())
+    with pytest.raises(a.AnalysisError) as cancelled:
+        a.fit(data, a.Selection.pixel(0, 0), groups, settings, progress=lambda done, total, stat: done == 0)
+    assert cancelled.value.kind == "Cancelled" and cancelled.value.message == str(cancelled.value)
+    with pytest.raises(a.AnalysisError) as bad:
+        a.fit(a.Dataset.transmission(observed, np.zeros_like(times), times_us=times, t0_us=0., flight_path_m=10.),
+              a.Selection.pixel(0, 0), groups, settings)
+    assert bad.value.bin == 0 and bad.value.time_us == times[0] and bad.value.kind == "Model"
+    assert "InvalidSigma" not in str(bad.value)
+    with pytest.raises(a.AnalysisError, match="time origin"):
+        nereids.fit_transmission(times, observed, np.ones_like(times), groups=groups, flight_path_m=10.)
 
 
 def test_weighted_normalization_and_fit_window():
     isotope, times, _, sigma = _reference()
     times, sigma = times[:4], sigma[:4] * [2, 4, 1, 0]
     fit = nereids.fit_transmission(times, [1, 2, 3, np.nan], sigma, [(isotope[0][0], 0.)],
-                                  flight_path_m=10., fix_densities=True, temperature_k=0.,
+                                  t0_us=0., flight_path_m=10., fix_densities=True, temperature_k=0.,
                                   excluded=[False, False, False, True], normalization=[(1., 0., 5.), 0., 0.])
     assert fit.normalization[0] == pytest.approx((.25 + 2/16 + 3) / (.25 + 1/16 + 1))
     i = fit.roles.index("Normalization(0)")
@@ -63,13 +82,14 @@ def test_weighted_normalization_and_fit_window():
     assert cov[i, i] == pytest.approx(1e-6 / (.25 + 1/16 + 1))
     cube = np.array([1., 2., 3., np.nan])[:, None, None]
     mapped = nereids.map_transmission(times, cube, sigma[:, None, None], [(isotope[0][0], 0.)],
-            flight_path_m=10., fix_densities=True, temperature_k=0., excluded=[False, False, False, True],
+            t0_us=0., flight_path_m=10., fix_densities=True, temperature_k=0., excluded=[False, False, False, True],
             normalization=[(1., 0., 5.), 0., 0.])
-    assert mapped.statistic_map[0, 0] == pytest.approx(fit.statistic)
+    np.testing.assert_equal(mapped._report.pixel(0, 0).predicted, fit.predicted)
+    assert mapped.statistic_map[0, 0] == fit.statistic
     assert mapped.chi_squared_map[0, 0] == pytest.approx(fit.chi_square)
     assert mapped.degrees_of_freedom_map[0, 0] == fit.degrees_of_freedom == 2
     diagnostic = nereids.fit_transmission(times, [1., 1., 1., 1.], [.01, .01, .01, np.inf],
-        [(isotope[0][0], 0.)], fix_densities=True, flight_path_m=10., temperature_k=0.,
+        [(isotope[0][0], 0.)], fix_densities=True, t0_us=0., flight_path_m=10., temperature_k=0.,
         normalization=[(1., .5, 2.), 0., 0.], background=[0., 0., 0., 0., (3., 0., 8.)])
     from nereids.mcp.workflow import _fit_result_summary
     summary = _fit_result_summary(diagnostic, ["Fe"])
@@ -79,13 +99,19 @@ def test_weighted_normalization_and_fit_window():
 
     isotope, times, values, sigma = _reference()
     fit = nereids.fit_transmission(np.r_[0., times], np.r_[0., values], np.r_[1., sigma], isotope,
-                                  temperature_k=0., flight_path_m=10., fit_energy_range=(1., 100.))
+                                  temperature_k=0., t0_us=0., flight_path_m=10., fit_energy_range=(1., 100.))
     assert fit.densities[0] == pytest.approx(.00015, rel=1e-5)
 
 
 def test_density_map_and_cancellation():
     isotope, times, values, sigma = _reference()
     cube = np.tile(values[:, None, None], (1, 2, 2))
+    from nereids import analysis as a
+    data = a.Dataset.transmission(cube, np.broadcast_to(sigma[:, None, None], cube.shape),
+                                  times_us=times, t0_us=0., flight_path_m=10.)
+    settings = a.defaults.fit(data, isotope)
+    settings.spectrum.temperature = a.Param.fixed(0.)
+    direct = a.map(data, np.ones((2, 2), bool), isotope, settings, progress=lambda done, total, stat: done == 2)
     caller_times = times.copy()
     def stop(done, total):
         if done == 0:
@@ -93,14 +119,16 @@ def test_density_map_and_cancellation():
             cube.fill(0.)
         return done == 2
     fit = nereids.map_transmission(caller_times, cube, np.broadcast_to(sigma[:, None, None], cube.shape), isotope,
-                                  temperature_k=0., flight_path_m=10., progress=stop)
+                                  temperature_k=0., t0_us=0., flight_path_m=10., progress=stop)
+    np.testing.assert_equal(fit._report.as_dict(), direct.as_dict())
+    np.testing.assert_equal(fit.fits[0, 0]._report.as_dict(), direct.pixel(0, 0).as_dict())
     assert not fit.complete and fit.n_converged == 2 and fit.n_failed == 0
     np.testing.assert_allclose(fit.density_maps[0, 0], .00015, rtol=1e-5)
 
     flat = np.broadcast_to([[[.5, 1., 9.]]], (len(times), 1, 3))
     errors = np.broadcast_to([[[1., 2., 1.]]], flat.shape)
     region = nereids.map_transmission(times, flat, errors, [(isotope[0][0], 0.)], temperature_k=0.,
-                                      fix_densities=True, flight_path_m=10., normalization=[(1., 0., 10.), 0., 0.],
+                                      fix_densities=True, t0_us=0., flight_path_m=10., normalization=[(1., 0., 10.), 0., 0.],
                                       region_mask=[[True, True, False]])
     assert region.held_nuisance == (("Normalization(0)", "Free", True),)
     assert region.region_fit.normalization[0] == pytest.approx(.75)
@@ -108,7 +136,7 @@ def test_density_map_and_cancellation():
     levels = np.array([[1., 2.], [3., 4.]])
     sparse = nereids.map_transmission(times, np.broadcast_to(levels, (len(times), 2, 2)),
                                       np.ones((len(times), 2, 2)), [(isotope[0][0], 0.)],
-                                      temperature_k=0., fix_densities=True, flight_path_m=10.,
+                                      temperature_k=0., fix_densities=True, t0_us=0., flight_path_m=10.,
                                       normalization=[(1., 0., 10.), 0., 0.], dead_pixels=[[True, False], [False, True]])
     np.testing.assert_allclose(sparse.normalization_maps[0], [[np.nan, 2.], [3., np.nan]])
 
@@ -117,7 +145,16 @@ def test_calibration_exchange():
     isotope, times, values, sigma = _reference()
     c, stats = nereids.calibrate_transmission(times, values, sigma, isotope, temperature_k=0.,
                                       t0_us=(.02, -.3, .3), flight_path_m=(10.001, 9.9, 10.1))
-    assert stats["chi_square"] >= 0 and stats["degrees_of_freedom"] == len(times)-2
+    assert stats["chi_square"] >= 0 and stats["degrees_of_freedom"] == len(times)-3
+    from nereids import analysis as a
+    data = a.Dataset.transmission(values, sigma, times_us=times, t0_us=.02, flight_path_m=10.001)
+    settings = a.defaults.calibration(data, isotope)
+    settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.time_zero_us = a.Param.free(.02, -.3, .3)
+    settings.flight_path_m = a.Param.free(10.001, 9.9, 10.1)
+    direct = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
+    assert direct.calibration.as_dict() == c.as_dict()
+    assert direct.statistic == stats["chi_square"]
     assert c.t0_us == pytest.approx(0., abs=.002)
     assert c.flight_path_m == pytest.approx(10., abs=.0002)
     args = dict(calibration=nereids.Calibration.from_dict(c.as_dict()), fixed_log_beam=[0.] * 4,
@@ -128,6 +165,17 @@ def test_calibration_exchange():
     c, stats = nereids.calibrate_counts(sample, beam, edges, isotope, temperature_k=0.,
                                 t0_us=(.04, -.3, .3), flight_path_m=10., shape=(.6, 0., .7),
                                 nodes_per_bin=12, fixed_log_beam=coeff, c=1.3)
+    data = a.Dataset.counts(sample, beam, edges, exposure_ratio=1.3, t0_us=.04, flight_path_m=10.)
+    settings = a.defaults.calibration(data, isotope)
+    settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.time_zero_us = a.Param.free(.04, -.3, .3)
+    settings.flight_path_m = a.Param.fixed(10.)
+    settings.beam_shape = coeff
+    settings.nodes_per_bin = 12
+    settings.instrument = {"Gaussian": [a.Param.fixed(v) for v in (.6, 0., .7)]}
+    direct = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
+    assert direct.calibration.as_dict() == c.as_dict()
+    assert direct.statistic == stats["deviance"]
     assert stats["deviance"] >= 0 and stats["termination"] == "stationary"
     assert c.t0_us == pytest.approx(0., abs=2e-6)
     result = nereids.fit_transmission(times, np.full_like(times, .8), sigma, [(isotope[0][0], 0.)],
@@ -206,7 +254,7 @@ def test_bin_flux_and_orientation():
     edges = np.array([98., 100., 103., 107.])
     centres = (edges[:-1] + edges[1:]) / 2
     scale = np.sqrt(0.5 * 1.67492749804e-27 / 1.602176634e-19) * 1e7
-    args = dict(flight_path_m=10., temperature_k=0., fix_densities=True,
+    args = dict(t0_us=0., flight_path_m=10., temperature_k=0., fix_densities=True,
                 normalization=[(.45, 0., 1.), 0., 0.], background=[0., 0., 1/scale, 0., 0.])
     isotopes = [(isotope[0][0], 0.)]
     flux = [(98., 98.), (107., 107.)]

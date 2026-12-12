@@ -591,3 +591,27 @@ fn observe(config: &TransmissionConfig<'_>) -> Vec<f64> {
     predict_sampled_transmission(&[12.], Some(&[11., 13.]), None, config).unwrap()
 }
 ```
+
+## map_transmission_with_region
+
+```rust
+use nereids_transmission::fit::*;
+fn regional(cube: &TransmissionCube, config: &TransmissionConfig, region: &RegionNuisance)
+    -> Result<TransmissionMap, TransmissionError> {
+    map_transmission_with_region(cube, config, &Progress { cancel: &|_, _| false }, Some(region))
+}
+```
+
+## region_fit
+
+```rust
+use nereids_transmission::fit::*;
+fn reference(map: &TransmissionMap) -> Option<&TransmissionFit> { map.region_fit.as_ref() }
+```
+
+## held_nuisance
+
+```rust
+use nereids_transmission::fit::*;
+fn held(map: &TransmissionMap) -> usize { map.held_nuisance.len() }
+```

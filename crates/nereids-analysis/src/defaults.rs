@@ -88,7 +88,7 @@ pub fn background(start: f64, vary: bool) -> Param {
     }
 }
 
-pub(crate) fn calibration(time: f64, path: f64) -> (Param, Param) {
+pub fn calibration(time: f64, path: f64) -> (Param, Param) {
     let p = policy();
     (
         free(
@@ -125,7 +125,7 @@ pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
     settings
 }
 
-pub(crate) fn gaussian_calibration(time: f64, path: f64, decay: f64) -> [Param; 3] {
+pub fn gaussian_calibration(time: f64, path: f64, decay: f64) -> [Param; 3] {
     [
         if time > 0. {
             free(time, Some(0.), Some(20.))
@@ -137,7 +137,7 @@ pub(crate) fn gaussian_calibration(time: f64, path: f64, decay: f64) -> [Param; 
     ]
 }
 
-pub(crate) fn table_calibration() -> [Param; 2] {
+pub fn table_calibration() -> [Param; 2] {
     [
         free(1., Some(0.1), Some(10.)),
         free(0., Some(-1.), Some(1.)),
@@ -289,7 +289,9 @@ pub fn markdown() -> String {
         ),
         (
             "Flight path, time origin",
-            format!("{input_geometry}; required as section 3.2 says"),
+            format!(
+                "{input_geometry}; supply both for measured times, broadening, calibration or an energy-scale fit"
+            ),
             "25 m in places",
         ),
         (
@@ -341,3 +343,6 @@ pub fn edited_normalization(old: [Param; 3], amplitude: bool, baseline: bool) ->
         old
     }
 }
+
+pub const GAUSSIAN_WIDTHS: [f64; 3] = [0.; 3];
+pub const REGION_PARAMETERS: [&str; 2] = ["normalization", "background"];

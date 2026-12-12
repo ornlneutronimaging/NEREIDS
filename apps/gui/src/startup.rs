@@ -16,6 +16,7 @@ fn fits_embedded_project_in_both_panels() {
         .pixel_fit_result
         .as_ref()
         .unwrap_or_else(|| panic!("{}", state.status_message));
+    let transmission = result.report.clone().unwrap();
     assert!(result.converged, "{result:?}");
     assert!(
         (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
@@ -45,6 +46,17 @@ fn fits_embedded_project_in_both_panels() {
         (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
         "{result:?}"
     );
+    if let Some(path) = std::env::var_os("NEREIDS_GUI_REPORTS") {
+        let counts = state
+            .pixel_fit_result
+            .as_ref()
+            .unwrap()
+            .report
+            .as_ref()
+            .unwrap();
+        let reports = serde_json::to_vec(&[transmission.as_ref(), counts.as_ref()]).unwrap();
+        std::fs::write(path, reports).unwrap();
+    }
     assert_eq!(result.expected_sample.len(), 16);
     assert_eq!(result.expected_open.len(), 16);
     for (&sample, &open) in result.expected_sample.iter().zip(&result.expected_open) {

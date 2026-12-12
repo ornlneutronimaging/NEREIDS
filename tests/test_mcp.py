@@ -25,7 +25,7 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
 
     if "transmission" in cases:
         _check_cube_mean(tmp_path, monkeypatch)
-        _check_tiff_frame_order()
+        _check_tiff_frame_order(tmp_path, monkeypatch)
         _check_nexus_flight_path(tmp_path, monkeypatch)
         _check_reference_density()
 
@@ -111,25 +111,53 @@ def _check_cube_mean(tmp_path, monkeypatch):
     np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.],
              transmission=[[[2., 4.]], [[5., 99.]], [[99., 99.]]],
              uncertainty=[[[3., 4.]], [[7., np.inf]], [[np.inf, np.inf]]])
-    seen = {}
-    def capture(times, transmission, sigma, **options):
-        seen.update(values=transmission, sigma=sigma, excluded=options.get("excluded"))
-    monkeypatch.setattr(workflow.nereids, "fit_transmission", capture)
     manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {
         "path": "roi.npz", "kind": "transmission", "flight_path_m": 10.}}}}
-    workflow._process_single_spectrum(tmp_path, manifest, None)
-    np.testing.assert_allclose(seen["values"][:2], [3., 5.])
-    np.testing.assert_allclose(seen["sigma"][:2], [2.5, 7.])
-    np.testing.assert_array_equal(seen["excluded"], [False, False, True])
+    args, *_ = workflow._inputs(tmp_path, manifest, False)
+    observed = workflow.spectrum(*args[:2])
+    np.testing.assert_allclose(observed.values[:2], [3., 5.])
+    np.testing.assert_allclose(observed.uncertainty[:2], [2.5, 7.])
+    np.testing.assert_array_equal(observed.missing, [False, False, True])
+    values = np.broadcast_to([[[.8, .1, .2]]], (3, 1, 3))
+    np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.], transmission=values,
+             dead_pixels=[[False, True, False]], detected_dead_pixels=[[False, False, True]])
+    config = manifest["frontmatter"]["analysis"]
+    config["fit"] = {"fix_densities": True, "temperature_k": 0.}
+    with pytest.raises(ValueError, match="unweighted"):
+        workflow._process_single_spectrum(tmp_path, manifest, None)
+    config["data"]["unweighted"] = True
+    fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
+    assert fit["normalization"][0] == pytest.approx(.8)
+    assert fit["errors_scaled_by_residual_variance"]
+    mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
+    assert mapped["status_counts"]["masked"] == 2
+    assert mapped["n_converged"] == 1 and mapped["errors_scaled_by_residual_variance"]
+    cropped = workflow._process_density_map(tmp_path, manifest, tmp_path, 1)
+    assert cropped["map_shape"] == [1, 1] and cropped["status_counts"]["masked"] == 0
+    with np.load(cropped["output_npz"]) as out:
+        np.testing.assert_array_equal(out["status"], [[1]])
+    samples = np.broadcast_to([[[80, 0, 50]]], (3, 1, 3))
+    np.savez(tmp_path / "counts.npz", sample_counts=samples, open_beam_counts=np.full_like(samples, 100),
+             tof_edges_us=[98., 99., 100., 101.], dead_pixels=[[False, False, True]])
+    config["data"] = dict(kind="counts", path="counts.npz", delay_us=0., flight_path_m=10.)
+    config["fit"]["fixed_log_beam"] = [0.] * 4
+    fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
+    assert fit["normalization"][0] == pytest.approx(.8)
+    mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
+    assert mapped["status_counts"]["masked"] == 2
 
 
-def _check_tiff_frame_order():
-    from nereids.mcp.workflow import _transmission_arguments
+def _check_tiff_frame_order(tmp_path, monkeypatch):
+    from nereids.mcp import workflow
 
+    monkeypatch.setattr(workflow.nereids, "load_tiff_stack", lambda *a, **kw: np.ones((2, 1, 1)))
+    data = dict(kind="tiff", path="data.tif", energy_grid=dict(start_ev=1., stop_ev=2.), unweighted=True)
+    manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": data}}}
     with pytest.raises(ValueError, match="energy_grid.*descending"):
-        _transmission_arguments([1., 2.], {}, {}, {"kind": "tiff", "flight_path_m": 10.})
-    times, _ = _transmission_arguments([2., 1.], {}, {}, {"kind": "tiff", "flight_path_m": 10.})
-    assert times[0] < times[1]
+        workflow._inputs(tmp_path, manifest, True)
+    data["energy_grid"] = dict(start_ev=2., stop_ev=1.)
+    args, *_ = workflow._inputs(tmp_path, manifest, True)
+    np.testing.assert_array_equal(args[0].energies_ev, [2., 1.])
 
 
 def _check_nexus_flight_path(tmp_path, monkeypatch):
@@ -144,7 +172,7 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
 
 
 def _check_reference_density():
-    coeff = server.fit_open_beam_shape([100] * 8, list(range(99, 108)), {"flight_path_m": 10.})
+    coeff = server.fit_open_beam_shape([100] * 8, list(range(99, 108)), {"flight_path_m": 10., "t0_us": 0.})
     np.testing.assert_allclose(np.exp(coeff), [100.] * 4)
     entry = dict(IRON)
     del entry["initial_density"]

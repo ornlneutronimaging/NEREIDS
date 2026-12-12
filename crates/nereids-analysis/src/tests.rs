@@ -108,7 +108,10 @@ fn detector_clock_and_selection() {
 
 #[test]
 fn defaults_and_quality() {
-    assert_eq!(defaults::markdown(), include_str!("../DEFAULTS.md"));
+    assert_eq!(
+        defaults::markdown(),
+        include_str!("../../../docs/guide/src/defaults.md")
+    );
     for path in [FitPath::Transmission, FitPath::Counts] {
         let s = defaults::fit(
             vec![FitGroup {

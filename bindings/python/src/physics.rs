@@ -1,5 +1,4 @@
 use super::core::PyResonanceData;
-use nereids_core::units::EnergyScale;
 use nereids_physics::calibration::Calibration;
 use nereids_physics::doppler;
 use nereids_physics::resolution::ikeda_carpenter::{
@@ -7,7 +6,6 @@ use nereids_physics::resolution::ikeda_carpenter::{
 };
 use nereids_physics::resolution::{self, GaussianParams, Resolution, TabulatedResolution};
 use numpy::{PyArray1, PyReadonlyArray1};
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::sync::Arc;
@@ -579,36 +577,6 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-pub(super) type GridSpec = (f64, f64, usize, usize);
-pub(super) fn grid((e_min_ev, e_max_ev, n_energies, n_tau): GridSpec) -> SynthesisGrid {
-    SynthesisGrid {
-        e_min_ev,
-        e_max_ev,
-        n_energies,
-        n_tau,
-    }
-}
-
-type LawSpec = (String, Vec<f64>);
-
-fn encode_law(law: &EnergyLaw) -> (&'static str, Vec<f64>) {
-    match *law {
-        EnergyLaw::Const(c) => ("constant", vec![c]),
-        EnergyLaw::SqrtE { a0, a1 } => ("sqrt_energy", vec![a0, a1]),
-        EnergyLaw::InverseLambda { a0, a1 } => ("inverse_lambda", vec![a0, a1]),
-        EnergyLaw::ExpMilliEv { kappa } => ("exp_mev", vec![kappa]),
-    }
-}
-fn decode_law((name, parameters): LawSpec) -> PyResult<EnergyLaw> {
-    match (name.as_str(), parameters.as_slice()) {
-        ("constant", [c]) => Ok(EnergyLaw::Const(*c)),
-        ("sqrt_energy", [a, b]) => Ok(EnergyLaw::SqrtE { a0: *a, a1: *b }),
-        ("inverse_lambda", [a, b]) => Ok(EnergyLaw::InverseLambda { a0: *a, a1: *b }),
-        ("exp_mev", [k]) => Ok(EnergyLaw::ExpMilliEv { kappa: *k }),
-        _ => Err(PyValueError::new_err("invalid moderator energy law")),
-    }
-}
-
 /// Reference geometry, instrument resolution and their fitted covariance.
 #[pyclass(name = "Calibration", from_py_object, frozen)]
 #[derive(Clone)]
@@ -628,11 +596,7 @@ impl PyCalibration {
     }
     #[getter]
     fn covariance_roles(&self) -> Vec<String> {
-        self.inner
-            .covariance_roles
-            .iter()
-            .map(|r| format!("{r:?}"))
-            .collect()
+        nereids_analysis::calibration::save(&self.inner).roles
     }
     #[getter]
     fn values(&self) -> Vec<f64> {
@@ -644,140 +608,22 @@ impl PyCalibration {
     }
     #[getter]
     fn active_bounds(&self) -> Vec<Option<String>> {
-        self.inner
-            .active_bounds
-            .iter()
-            .map(|b| b.map(|x| format!("{x:?}")))
-            .collect()
+        nereids_analysis::calibration::save(&self.inner).bounds
     }
     /// Return a calibration record suitable for JSON storage.
     fn as_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let d = PyDict::new(py);
-        d.set_item("t0_us", self.t0_us())?;
-        d.set_item("flight_path_m", self.flight_path_m())?;
-        d.set_item("covariance_roles", self.covariance_roles())?;
-        d.set_item("active_bounds", self.active_bounds())?;
-        d.set_item("values", self.values())?;
-        d.set_item("covariance", self.covariance())?;
-        let table = match &self.inner.resolution {
-            Resolution::Gaussian(g) => {
-                d.set_item("gaussian", [g.delta_t_us(), g.delta_l_m(), g.delta_e_us()])?;
-                return Ok(d);
-            }
-            Resolution::Tabulated(t) => t.as_ref(),
-            Resolution::IkedaCarpenter(ic) => {
-                let p = ic.params();
-                let g = ic.synthesis_grid();
-                d.set_item(
-                    "moderator",
-                    (
-                        encode_law(&p.alpha),
-                        p.beta,
-                        encode_law(&p.r),
-                        p.burst_sigma_us,
-                        p.channel_fwhm_us,
-                    ),
-                )?;
-                d.set_item("grid", (g.e_min_ev, g.e_max_ev, g.n_energies, g.n_tau))?;
-                return Ok(d);
-            }
-        };
-        d.set_item("ref_energies", table.ref_energies())?;
-        d.set_item("kernels", table.kernels())?;
-        Ok(d)
+        super::analysis::record(py, &nereids_analysis::calibration::save(&self.inner))
     }
     /// Read a geometry and resolution record with its covariance.
     #[staticmethod]
     fn from_dict(d: &Bound<'_, PyDict>) -> PyResult<Self> {
-        let item = |k: &str| {
-            d.get_item(k)?
-                .ok_or_else(|| PyValueError::new_err(format!("missing {k}")))
-        };
-        let t0_us = item("t0_us")?.extract()?;
-        let flight_path_m = item("flight_path_m")?.extract()?;
-        let r = if let Some(g) = d.get_item("gaussian")? {
-            let [a, b, c] = g.extract::<[f64; 3]>()?;
-            Resolution::Gaussian(
-                GaussianParams::new(flight_path_m, a, b, c)
-                    .map_err(|e| PyValueError::new_err(e.to_string()))?,
-            )
-        } else if let Some(p) = d.get_item("moderator")? {
-            let (alpha, beta, r, burst_sigma_us, channel_fwhm_us) =
-                p.extract::<(LawSpec, f64, LawSpec, Option<f64>, Option<f64>)>()?;
-            let params = IkedaCarpenterParams {
-                alpha: decode_law(alpha)?,
-                beta,
-                r: decode_law(r)?,
-                burst_sigma_us,
-                channel_fwhm_us,
-            };
-            let synthesis = grid(item("grid")?.extract()?);
-            Resolution::IkedaCarpenter(Arc::new(
-                IkedaCarpenter::new(params, flight_path_m, &synthesis)
-                    .map_err(|e| PyValueError::new_err(e.to_string()))?,
-            ))
-        } else {
-            Resolution::Tabulated(Arc::new(
-                TabulatedResolution::from_kernels(
-                    item("ref_energies")?.extract()?,
-                    item("kernels")?.extract()?,
-                    flight_path_m,
-                )
-                .map_err(|e| PyValueError::new_err(e.to_string()))?,
-            ))
-        };
-        use nereids_physics::calibration::{CalibrationBound, CalibrationRole::*};
-        let mut inner = Calibration::new(
-            EnergyScale {
-                t0_us,
-                flight_path_m,
-            },
-            r,
-        );
-        let roles = [
-            TimeZero,
-            FlightPath,
-            TimingWidth,
-            PathWidth,
-            DecayTime,
-            WidthScale,
-            WidthExponent,
-            AlphaSqrt,
-            AlphaConstant,
-            Beta,
-            StorageFraction,
-            BurstSigma,
-            ChannelFwhm,
-        ];
-        for name in item("covariance_roles")?.extract::<Vec<String>>()? {
-            inner.covariance_roles.push(
-                *roles
-                    .iter()
-                    .find(|r| format!("{r:?}") == name)
-                    .ok_or_else(|| PyValueError::new_err("unknown calibration role"))?,
-            );
-        }
-        inner.values = item("values")?.extract()?;
-        inner.covariance = item("covariance")?.extract()?;
-        inner.active_bounds = item("active_bounds")?
-            .extract::<Vec<Option<String>>>()?
-            .into_iter()
-            .map(|v| match v.as_deref() {
-                None => Ok(None),
-                Some("Lower") => Ok(Some(CalibrationBound::Lower)),
-                Some("Upper") => Ok(Some(CalibrationBound::Upper)),
-                _ => Err(PyValueError::new_err("invalid calibration bound")),
-            })
-            .collect::<PyResult<_>>()?;
-        let n = inner.covariance_roles.len();
-        if !t0_us.is_finite()
-            || inner.values.len() != n
-            || inner.active_bounds.len() != n
-            || inner.covariance.len() != n
-            || inner.covariance.iter().any(|r| r.len() != n)
-        {
-            return Err(PyValueError::new_err("invalid calibration metadata"));
-        }
+        let data = d
+            .py()
+            .import("json")?
+            .call_method1("dumps", (d,))?
+            .extract::<String>()?;
+        let saved = super::analysis::parse(&data)?;
+        let inner = nereids_analysis::calibration::load(saved).map_err(super::analysis::error)?;
         Ok(Self { inner })
     }
 }

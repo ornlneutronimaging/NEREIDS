@@ -1,5 +1,5 @@
 "tests/test_nereids.py::test_readers_release_gil" = { kind = "closed-form", source = "A runnable Python thread can execute during native file reads." }
-"tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native inputs retain uint64 spectra in detector time order." }
+"tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native arrays preserve integer detector values in acquisition order." }
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
 
@@ -47,7 +47,7 @@
 "nereids-io::tof::tests::test_invalid_time_grid" = { kind = "closed-form", source = "Positive bin width requires finite increasing nonnegative endpoints and a positive bin count." }
 "nereids-io::tof::tests::test_invalid_energy_conversion" = { kind = "closed-form", source = "A time interval requires two edges. E=m_n L^2/(2 e (t-t0)^2) requires finite times and offset, plus a finite positive path." }
 "nereids-io::tof::tests::test_tof_to_energy_with_delay" = { kind = "closed-form", source = "E in eV equals m_n (25e6/(t-10))^2/(2 e), with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
-"nereids-io::tof::tests::test_energy_centers_geometric_mean" = { kind = "closed-form", source = "Geometric centers are m_n (25e6)^2/(2 e t_i t_j) at adjacent times, with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
+"nereids-io::tof::tests::test_energy_at_time_midpoint" = { kind = "closed-form", source = "E = m_n (25e6)^2/(2 e t^2) at detector midpoints 150, 250 and 350 us, with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
 "nereids-io::tof::tests::test_linspace_tof_edges" = { kind = "closed-form", source = "Five equal bins from 100 to 200 have six edges and width 20." }
 
 "endf-mat::za::tests::test_za_known_values" = { kind = "closed-form", source = "ENDF-102 section 0.5: ZA=1000Z+A; integer division and remainder recover Z and A." }
@@ -63,7 +63,7 @@
 "tests/test_nereids.py::test_natural_isotopes" = { kind = "published", source = "IUPAC Isotopic Compositions of the Elements 2013, iron-54/56/57/58 fractions." }
 "tests/test_nereids.py::test_tof_to_energy" = { kind = "closed-form", source = "E = m_n (L/t)^2 / 2, with seconds and joules converted to microseconds and electronvolts." }
 "tests/test_nereids.py::test_energy_to_tof" = { kind = "closed-form", source = "t = L sqrt(m_n/(2E)); CODATA neutron mass and SI elementary charge." }
-"tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "Geometric mean of adjacent m_n L^2 / (2(t-t0)^2) energies, ascending in eV." }
+"tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "m_n L^2 / (2(t-t0)^2) at detector midpoints, ascending in eV." }
 "tests/test_nereids.py::test_create_resonance_data" = { kind = "closed-form", source = "One supplied Fe-56 s-wave level has L=0, isotope (26,56), and AWR=55." }
 "tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain." }
 "tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12." }
@@ -2073,7 +2073,7 @@ source = "E = m L²/(2(t-t0)²) evaluated at each measured time midpoint. Two in
 
 ["nereids-analysis::tests::defaults_and_quality"]
 kind = "consistency"
-source = "GUI design section 4, crates/nereids-analysis/DEFAULTS.md. Reduced chi-square and deviance use their degrees of freedom and thresholds at 2 and 5."
+source = "GUI design section 4, docs/guide/src/defaults.md. Reduced chi-square and deviance use their degrees of freedom and thresholds at 2 and 5."
 
 ["nereids-analysis::tests::actionable_messages"]
 kind = "consistency"

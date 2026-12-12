@@ -20,13 +20,14 @@ pub use dataset::{
 pub use nereids_io::settings::{FitGroup, FitParameter as Param};
 pub use nereids_io::settings::{FitPath, FitSettings};
 mod counts;
+pub use counts::open_beam_shape;
 mod report;
 mod run;
 mod transmission;
 pub use report::*;
 pub use run::{
     FlightPathReason, Isotopes, Progress, calibrate, fit, flight_path_reason, has_broadening, map,
-    predict_pixel, requires_flight_path,
+    map_with_region, predict_pixel, predict_pixel_with_exclusions, requires_flight_path,
 };
 pub use transmission::{detectability, predict};
 

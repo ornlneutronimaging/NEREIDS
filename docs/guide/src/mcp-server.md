@@ -115,7 +115,8 @@ Minimal single-spectrum manifest:
     "mode": "single_spectrum",
     "data": {
       "kind": "transmission_npz",
-      "path": "spectrum.npz"
+      "path": "spectrum.npz",
+      "delay_us": 0.0
     },
     "isotopes": [
       {
@@ -167,12 +168,12 @@ and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` 
   `open_beam_counts`, and measured `tof_edges_us` by default. Arrays may be 1D spectra
   or 3D cubes; 3D cubes are summed over pixels before fitting one spectrum.
 - `transmission_npz`, `transmission`, or `spectrum`: a `.npz` or text file
-  with `transmission`, optional `uncertainty`, and an energy grid.
+  with `transmission`, `uncertainty` or explicit unweighted fitting, and an energy grid.
 
 `density_map` and `spatial_map` fit every pixel in a 3D cube. They support:
 
 - `transmission_npz` or `transmission`: a `.npz` file with 3D
-  `transmission` and optional 3D `uncertainty` arrays.
+  `transmission` and 3D `uncertainty` arrays or explicit unweighted fitting.
 - `transmission_tiff` or `tiff`: a multi-frame TIFF transmission stack plus
   an `energy_grid` in frame order. Set `start_ev` to the first frame’s energy,
   `stop_ev` to the last frame’s lower energy, and `n_points` to the frame count.
@@ -181,6 +182,8 @@ and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` 
   `open_beam_counts` arrays and their measured `tof_edges_us`.
 - `nexus_histogram` or `nexus`: sample and open-beam NeXus histogram files,
   configured with `sample_path` and `open_beam_path`.
+
+Supply transmission uncertainties or choose `"unweighted": true` in `data` for errors scaled by residual variance. Supply `delay_us` and `flight_path_m` for measured times or resolution unless a calibration provides them. NPZ masks `dead_pixels` and `detected_dead_pixels` combine with detection on raw count cubes. True excludes the pixel.
 
 Paired arrays must have matching shapes. A transmission spectrum has one energy or time coordinate per plane. Raw counts require one more detector time-bin edge than planes. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
 

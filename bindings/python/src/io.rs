@@ -137,35 +137,19 @@ fn normalize<'py>(
     ))
 }
 
-#[pyfunction]
-fn _region_spectrum(
-    values: PyReadonlyArray3<f64>,
-    sigma: PyReadonlyArray3<f64>,
-) -> PyResult<(Vec<f64>, Vec<f64>, Vec<bool>)> {
-    let values = values.as_array();
-    let (_, rows, columns) = values.dim();
-    norm::region_spectrum(
-        values,
-        sigma.as_array(),
-        (0..rows).flat_map(|y| (0..columns).map(move |x| (y, x))),
-    )
-    .map_err(map_io_error)
-}
-
 /// Convert TOF bin edges to energy bin centers.
 ///
-/// Returns the geometric mean of adjacent energy bin edges (ascending order).
+/// Returns the energy at each detector time midpoint (ascending order).
 ///
 /// # Arguments
 /// - `tof_edges` — 1D numpy array of TOF bin edges in microseconds (ascending).
 /// - `flight_path_m` — Total flight path in meters.
-/// - `delay_us` — Electronic/moderator delay in microseconds (default 0.0).
+/// - `delay_us` — Electronic/moderator delay in microseconds.
 ///
 /// # Returns
 ///     1D numpy array of energy bin centers in eV (ascending).
 ///     Length = len(tof_edges) - 1.
 #[pyfunction]
-#[pyo3(signature = (tof_edges, flight_path_m, delay_us=0.0))]
 fn tof_to_energy_centers<'py>(
     py: Python<'py>,
     tof_edges: PyReadonlyArray1<f64>,
@@ -770,7 +754,6 @@ fn nexus_data_to_py(py: Python<'_>, data: nereids_io::nexus::NexusHistogramData)
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(_region_spectrum, m)?)?;
     m.add_class::<PyNexusMetadata>()?;
     m.add_class::<PyNexusData>()?;
     m.add_class::<PyRunHealth>()?;

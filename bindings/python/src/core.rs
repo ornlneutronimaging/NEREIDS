@@ -612,7 +612,6 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-pub(super) type Limits = (f64, f64, f64);
 pub(super) type Group = Vec<(Arc<ResonanceData>, f64)>;
 
 pub(super) fn members(
@@ -644,14 +643,14 @@ pub(super) fn members(
 
 pub(super) fn with_progress<T>(
     callback: Option<&Py<PyAny>>,
-    run: impl FnOnce(&dyn Fn(usize, usize) -> bool) -> T,
+    run: impl FnOnce(&nereids_analysis::Progress<'_>) -> T,
 ) -> PyResult<T> {
     let failure = std::cell::RefCell::new(None);
-    let cancel = |done, total| {
+    let cancel = |done, total, statistic| {
         let result = Python::attach(|py| {
             py.check_signals()?;
             match callback {
-                Some(cb) => cb.call1(py, (done, total))?.is_truthy(py),
+                Some(cb) => cb.call1(py, (done, total, statistic))?.is_truthy(py),
                 None => Ok(false),
             }
         });

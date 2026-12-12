@@ -75,8 +75,8 @@ pub fn visit_transmission_map(
     progress: &Progress<'_>,
     region: Option<&RegionNuisance<'_>>,
     sink: impl FnMut(usize, Result<TransmissionFit, TransmissionError>),
-) -> Result<(), TransmissionError> {
-    visit(cube, config, progress, region, sink).map(|_| ())
+) -> Result<RegionalFit, TransmissionError> {
+    visit(cube, config, progress, region, sink)
 }
 
 type RegionalFit = (Option<TransmissionFit>, Vec<(Role, ActiveBound, bool)>);

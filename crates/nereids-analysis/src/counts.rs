@@ -170,7 +170,11 @@ fn report(
         .map(|(i, (name, value))| Estimate {
             name,
             value,
-            standard_error: f.covariance[i][i].map(f64::sqrt),
+            standard_error: match i.cmp(&f.densities.len()) {
+                std::cmp::Ordering::Less => f.density_errors[i],
+                std::cmp::Ordering::Equal => f.temperature_error,
+                std::cmp::Ordering::Greater => f.covariance[i][i].map(f64::sqrt),
+            },
             bound: match f.active_bounds[i] {
                 Some(ActiveBound::Lower) => Bound::Lower,
                 Some(ActiveBound::Upper) => Bound::Upper,
@@ -521,4 +525,17 @@ pub(super) fn map(
         }
     }
     Ok(())
+}
+
+pub fn open_beam_shape(
+    dataset: &Dataset,
+    selection: &Selection,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+) -> Result<Vec<f64>, AnalysisError> {
+    let isotopes = Isotopes::new();
+    let input = Inputs::new(dataset, &isotopes, settings, calibration)?;
+    let mut data = region(&input, selection)?;
+    data.sample.clear();
+    fit_open_beam_shape(data, &input.counts_calibration()?, &config(&input)?).map_err(error)
 }

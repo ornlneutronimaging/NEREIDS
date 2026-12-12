@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 
-import numpy as np
 try:
     from fastmcp import FastMCP
 except ModuleNotFoundError as exc:
@@ -16,6 +14,7 @@ except ModuleNotFoundError as exc:
     ) from exc
 
 import nereids
+from nereids.analysis import defaults, energy_grid
 from .manifest import (
     _json_safe,
     _read_manifest,
@@ -36,20 +35,6 @@ def _isotope_key(z: int, a: int) -> str:
     """Build a registry key like 'Fe-56'."""
     symbol = nereids.element_symbol(z) or f"Z{z}"
     return f"{symbol}-{a}"
-
-
-def _validate_energy_grid(energy_min: float, energy_max: float, n_points: int) -> None:
-    """Validate energy grid parameters."""
-    if n_points < 1:
-        raise ValueError(f"n_points must be >= 1, got {n_points}")
-    if not math.isfinite(energy_min) or not math.isfinite(energy_max):
-        raise ValueError("energy_min and energy_max must be finite")
-    if energy_min <= 0 or energy_max <= 0:
-        raise ValueError("energy_min and energy_max must be positive (neutron energies)")
-    if energy_min >= energy_max:
-        raise ValueError(
-            f"energy_min ({energy_min}) must be less than energy_max ({energy_max})"
-        )
 
 
 def _reference_options(isotopes, config):
@@ -92,11 +77,11 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
 
 
 @mcp.tool()
-def calibrate_transmission(times_us: list[float], transmission: list[float], sigma: list[float],
+def calibrate_transmission(times_us: list[float], transmission: list[float], sigma: list[float] | None,
                            isotopes: list[dict], config: dict) -> dict:
     """Calibrate transmission on detector times in microseconds.
 
-    Each isotope or group requires initial_density or density in atoms/barn."""
+    Supply sigma or set config.unweighted=true with null sigma. Each isotope or group requires initial_density or density in atoms/barn."""
     calibration, statistics = nereids.calibrate_transmission(times_us, transmission, sigma,
                                          **_reference_options(isotopes, config))
     return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
@@ -187,9 +172,9 @@ def get_resonance_parameters(isotope: str) -> dict:
 @mcp.tool()
 def compute_cross_sections(
     isotope: str,
-    energy_min: float = 1.0,
-    energy_max: float = 100.0,
-    n_points: int = 1000,
+    energy_min: float = defaults.energy_min,
+    energy_max: float = defaults.energy_max,
+    n_points: int = defaults.points,
 ) -> dict:
     """Compute unbroadened cross-sections for a loaded isotope.
 
@@ -203,11 +188,10 @@ def compute_cross_sections(
     Returns
     -------
     Dict with keys: energies, total, elastic, capture, fission (all as lists)."""
-    _validate_energy_grid(energy_min, energy_max, n_points)
     data = _registry.get(isotope)
     if data is None:
         raise ValueError(f"Isotope {isotope!r} not loaded. Call load_endf first.")
-    energies = np.linspace(energy_min, energy_max, n_points)
+    energies = energy_grid(energy_min, energy_max, n_points)
     xs = nereids.cross_sections(energies, data)
     return {
         "energies": energies.tolist(),
@@ -222,10 +206,10 @@ def compute_cross_sections(
 def compute_transmission(
     isotope: str,
     thickness: float,
-    energy_min: float = 1.0,
-    energy_max: float = 100.0,
-    n_points: int = 1000,
-    temperature_k: float = 0.0,
+    energy_min: float = defaults.energy_min,
+    energy_max: float = defaults.energy_max,
+    n_points: int = defaults.points,
+    temperature_k: float = defaults.temperature_k,
 ) -> dict:
     """Compute transmission spectrum for a single isotope.
 
@@ -241,11 +225,10 @@ def compute_transmission(
     Returns
     -------
     Dict with keys: energies, transmission (as lists)."""
-    _validate_energy_grid(energy_min, energy_max, n_points)
     data = _registry.get(isotope)
     if data is None:
         raise ValueError(f"Isotope {isotope!r} not loaded. Call load_endf first.")
-    energies = np.linspace(energy_min, energy_max, n_points)
+    energies = energy_grid(energy_min, energy_max, n_points)
     t = nereids.forward_model(
         energies, [(data, thickness)], temperature_k=temperature_k
     )
@@ -258,10 +241,10 @@ def compute_transmission(
 @mcp.tool()
 def forward_model(
     isotopes: list[dict],
-    energy_min: float = 1.0,
-    energy_max: float = 100.0,
-    n_points: int = 1000,
-    temperature_k: float = 0.0,
+    energy_min: float = defaults.energy_min,
+    energy_max: float = defaults.energy_max,
+    n_points: int = defaults.points,
+    temperature_k: float = defaults.temperature_k,
 ) -> dict:
     """Compute multi-isotope transmission forward model.
 
@@ -269,7 +252,7 @@ def forward_model(
     ----------
     isotopes: List of dicts, each with keys "isotope" (str) and "thickness"
               (float in atoms/barn).
-              Example: [{"isotope": "Fe-56", "thickness": 0.01}]
+              Example: [{"isotope": "Fe-56", "thickness": 0.02}]
     energy_min: Minimum energy in eV.
     energy_max: Maximum energy in eV.
     n_points: Number of energy points.
@@ -278,7 +261,6 @@ def forward_model(
     Returns
     -------
     Dict with keys: energies, transmission (as lists)."""
-    _validate_energy_grid(energy_min, energy_max, n_points)
     iso_list = []
     for entry in isotopes:
         key = entry.get("isotope")
@@ -291,7 +273,7 @@ def forward_model(
         if data is None:
             raise ValueError(f"Isotope {key!r} not loaded. Call load_endf first.")
         iso_list.append((data, thickness))
-    energies = np.linspace(energy_min, energy_max, n_points)
+    energies = energy_grid(energy_min, energy_max, n_points)
     t = nereids.forward_model(energies, iso_list, temperature_k=temperature_k)
     return {
         "energies": energies.tolist(),
@@ -305,12 +287,12 @@ def detect_isotopes(
     matrix_density: float,
     trace_isotopes: list[str],
     trace_ppm: float = 100.0,
-    energy_min: float = 1.0,
-    energy_max: float = 100.0,
-    n_points: int = 1000,
-    i0: float = 1e6,
-    temperature_k: float = 293.6,
-    snr_threshold: float = 3.0,
+    energy_min: float = defaults.energy_min,
+    energy_max: float = defaults.energy_max,
+    n_points: int = defaults.points,
+    i0: float = defaults.incident,
+    temperature_k: float = defaults.temperature_k,
+    snr_threshold: float = defaults.threshold,
 ) -> list[dict]:
     """Analyze detectability of trace isotopes in a matrix.
 
@@ -331,7 +313,6 @@ def detect_isotopes(
     -------
     List of dicts with keys: isotope, detectable, peak_snr, peak_energy_ev,
     peak_delta_t_per_ppm, opaque_fraction."""
-    _validate_energy_grid(energy_min, energy_max, n_points)
     matrix = _registry.get(matrix_isotope)
     if matrix is None:
         raise ValueError(f"Matrix isotope {matrix_isotope!r} not loaded.")
@@ -343,7 +324,7 @@ def detect_isotopes(
             raise ValueError(f"Trace isotope {key!r} not loaded.")
         traces.append(data)
 
-    energies = np.linspace(energy_min, energy_max, n_points)
+    energies = energy_grid(energy_min, energy_max, n_points)
     results = nereids.trace_detectability_survey(
         matrix,
         matrix_density,
@@ -392,6 +373,8 @@ def extract_resonance_manifest(dataset_path: str) -> dict:
 def validate_resonance_dataset(dataset_path: str) -> dict:
     """Validate a NEREIDS sMCP dataset before processing.
 
+    Supply transmission uncertainties or explicitly select data.unweighted=true for residual-scaled errors.
+
     Parameters
     ----------
     dataset_path: Dataset directory or manifest path.
@@ -419,6 +402,8 @@ def process_resonance_dataset(
     dry_run: bool = False,
 ) -> dict:
     """Run a manifest-driven NEREIDS resonance analysis workflow.
+
+    Supply transmission uncertainties or explicitly select data.unweighted=true for residual-scaled errors.
 
     Parameters
     ----------

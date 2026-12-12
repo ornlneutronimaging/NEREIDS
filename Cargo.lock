@@ -2745,14 +2745,15 @@ version = "0.3.0"
 dependencies = [
  "endf-mat",
  "ndarray",
+ "nereids-analysis",
  "nereids-core",
- "nereids-counts",
  "nereids-endf",
  "nereids-io",
  "nereids-physics",
- "nereids-transmission",
  "numpy",
  "pyo3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

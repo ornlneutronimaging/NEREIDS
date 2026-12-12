@@ -1,0 +1,337 @@
+"""Analysis of detector spectra and maps in acquisition order."""
+
+import json
+from copy import deepcopy
+
+import numpy as np
+
+from . import nereids as _native
+from .nereids import AnalysisError, Calibration
+
+_policy = _native._defaults()
+
+
+def _input(message):
+    error = AnalysisError(message)
+    error.kind = "Input"
+    error.message = message
+    return error
+
+
+def _plain(v):
+    if isinstance(v, _Record):
+        return v.as_dict()
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    if isinstance(v, Calibration):
+        return v.as_dict()
+    return v
+
+
+def _json(value):
+    try:
+        return json.dumps(_plain(value), default=lambda x: x.tolist(), allow_nan=False)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise _input("Supply finite numbers and valid analysis fields.") from exc
+
+
+def _wrap(v):
+    if isinstance(v, dict):
+        if v.keys() == {"Fixed"}:
+            return Param.fixed(v["Fixed"])
+        if v.keys() == {"Free"}:
+            return Param.free(**v["Free"])
+        return _Record(**v)
+    if isinstance(v, list):
+        return [_wrap(x) for x in v]
+    return v
+
+
+class _Record:
+    def __init__(self, **fields):
+        self.__dict__.update({k: _wrap(v) for k, v in fields.items()})
+
+    def as_dict(self):
+        return {k: _plain(v) for k, v in vars(self).items() if not k.startswith("_")}
+
+
+class Param(_Record):
+    """A constant or a free parameter with optional lower and upper limits."""
+
+    @classmethod
+    def fixed(cls, value):
+        return cls(start=float(value), vary=False, lower=None, upper=None)
+
+    @classmethod
+    def free(cls, start, lower=None, upper=None):
+        return cls(start=float(start), vary=True, lower=lower, upper=upper)
+
+    def as_dict(self):
+        if not self.vary:
+            return {"Fixed": self.start}
+        return {"Free": dict(start=self.start, lower=self.lower, upper=self.upper)}
+
+
+def _mask(mask):
+    m = np.asarray(mask, dtype=bool)
+    if m.ndim != 2:
+        raise _input("Supply a two-dimensional detector mask.")
+    return dict(v=1, dim=m.shape, data=m.ravel())
+
+
+class Selection(_Record):
+    """Detector coordinates use zero-based rows and columns and exclusive region ends."""
+
+    @classmethod
+    def pixel(cls, row, column):
+        return cls(Pixel=[row, column])
+
+    @classmethod
+    def region(cls, rectangles):
+        return cls(Region=[dict(y_start=a, y_end=b, x_start=c, x_end=d) for a, b, c, d in rectangles])
+
+    @classmethod
+    def map(cls, mask):
+        return cls(Map=_mask(mask))
+
+
+def _cube(values):
+    a = np.asarray(values)
+    if a.ndim not in (1, 3) or a.dtype.kind not in "iuf":
+        raise _input("Supply a numeric spectrum or (bin, row, column) cube.")
+    data = a.astype(float, copy=False)
+    if a.dtype.kind in "iu" and a.dtype.itemsize > 4:
+        with np.errstate(invalid="ignore"):
+            if not np.array_equal(data.astype(a.dtype), a):
+                raise _input("Supply detector counts exactly representable in double precision.")
+    return data[:, None, None] if a.ndim == 1 else data
+
+
+class Dataset(_Record):
+    """A transmission or paired count measurement on one detector axis."""
+
+    def __init__(self, values, *, times_us=None, bin_edges_us=None, energies_ev=None,
+                 energy_edges_ev=None, t0_us=None, flight_path_m=None, sigma=None,
+                 unweighted=False, open_beam=None, pixel_mask=None, detected_pixels=None, proton_charges=None,
+                 exposure_ratio=None, incident_flux=None):
+        if open_beam is not None and (sigma is not None or unweighted):
+            raise _input("Supply either paired counts or transmission with its uncertainty.")
+        if sigma is not None and unweighted:
+            raise _input("Supply uncertainties or choose an unweighted fit.")
+        if energy_edges_ev is not None:
+            if any(x is not None for x in (times_us, bin_edges_us, energies_ev)):
+                raise _input("Supply a single measured axis.")
+            axis = dict(values=energy_edges_ev, unit="EnergyEv", kind="BinEdges")
+        elif bin_edges_us is not None:
+            axis = dict(values=bin_edges_us, unit="TofMicroseconds", kind="BinEdges")
+        elif times_us is not None and energies_ev is None:
+            axis = dict(values=times_us, unit="TofMicroseconds", kind="BinCenters")
+        elif energies_ev is not None and times_us is None:
+            axis = dict(values=energies_ev, unit="EnergyEv", kind="BinCenters")
+        else:
+            raise _input("Supply a measured detector axis.")
+        axis["values"] = np.asarray(axis["values"], dtype=float)
+        geometry = dict(time_zero_us=t0_us, flight_path_m=flight_path_m)
+        cube = _cube(values)
+        open_cube = None if open_beam is None else _cube(open_beam)
+        errors = None if sigma is None else _cube(sigma)
+        flux = None if incident_flux is None else [tuple(pair) for pair in incident_flux]
+        self._data = _native._Dataset(
+            _json(axis), _json(geometry), cube, open_cube, errors, unweighted,
+            None if pixel_mask is None else np.asarray(pixel_mask, dtype=bool),
+            None if detected_pixels is None else np.asarray(detected_pixels, dtype=bool),
+            proton_charges, exposure_ratio, flux, times_us, energies_ev, open_beam is not None and np.ndim(values) == 3)
+        super().__init__(axis=axis, geometry=geometry, values=cube, open_beam=open_cube,
+                         sigma=errors, unweighted=unweighted, pixel_mask=self._data.mask(),
+                         proton_charges=proton_charges, exposure_ratio=exposure_ratio, incident_flux=flux)
+
+    @classmethod
+    def counts(cls, sample, open_beam, bin_edges_us, **kwargs):
+        return cls(sample, open_beam=open_beam, bin_edges_us=bin_edges_us, **kwargs)
+
+    @classmethod
+    def transmission(cls, values, sigma=None, **kwargs):
+        return cls(values, sigma=sigma, **kwargs)
+
+    @property
+    def energies_ev(self):
+        return np.asarray(self._data.energies())
+
+
+def _isotopes(items):
+    for item in items:
+        data = item[0] if isinstance(item, tuple) else item
+        if isinstance(data, _native.IsotopeGroup):
+            yield from data.resonance_data
+        else:
+            yield data
+
+
+class FitSettings(_Record):
+    """Editable fit settings with the project record field names."""
+
+    def __init__(self, path, **fields):
+        if not isinstance(path, str) or path.lower() not in ("transmission", "counts"):
+            raise _input("Choose transmission or counts.")
+        raw = deepcopy(_policy[path.lower()])
+        unknown = fields.keys() - raw.keys()
+        if unknown:
+            raise _input(f"Unknown settings: {sorted(unknown)}")
+        super().__init__(**(raw | fields))
+
+    @classmethod
+    def from_dict(cls, record):
+        return cls(**record)
+
+
+class _Defaults:
+    temperature_k = _policy["transmission"]["spectrum"]["temperature"]["Fixed"]
+    density = _wrap(_policy["density"]).start
+    energy_min, energy_max = _policy["range"]
+    points = _policy["points"]
+    threshold = _policy["threshold"]
+    incident = _policy["incident"]
+    reference_ev = _policy["reference_ev"]
+
+    @staticmethod
+    def markdown():
+        return _policy["markdown"]
+
+    @staticmethod
+    def fit(dataset=None, isotopes=(), path=None):
+        if path is None:
+            path = "counts" if dataset is not None and dataset.open_beam is not None else "transmission"
+        settings = FitSettings(path)
+        for item in isotopes:
+            density = _wrap(_policy["density"])
+            if isinstance(item, tuple):
+                item, density.start = item
+            if isinstance(item, _native.IsotopeGroup):
+                name = item.name
+                members = [(z, a, weight) for (z, a), weight in item.members]
+            else:
+                name = f"{_native.element_symbol(item.z)}-{item.a}"
+                members = [(item.z, item.a, 1.)]
+            settings.spectrum.groups.append(_Record(name=name, members=members, density=density))
+        return settings
+
+    def calibration(self, dataset, isotopes=(), path=None):
+        settings = self.fit(dataset, isotopes, path)
+        for group in settings.spectrum.groups:
+            group.density = Param.fixed(group.density.start)
+        time, length = dataset.geometry.time_zero_us, dataset.geometry.flight_path_m
+        if time is not None and length is not None:
+            t, l, *_ = _native._calibration_defaults(time, length, _policy["gaussian"])
+            settings.time_zero_us, settings.flight_path_m = _wrap(t), _wrap(l)
+        return settings
+
+
+defaults = _Defaults()
+
+
+class SpectrumData(_Record):
+    def __init__(self, **fields):
+        super().__init__(**fields)
+        self.axis.values = np.asarray(self.axis.values)
+        self.values = np.asarray(self.values, dtype=float)
+        self.uncertainty = np.asarray(self.uncertainty, dtype=float)
+        self.missing = np.asarray(self.missing, dtype=bool)
+        if self.counts is not None:
+            self.counts = np.asarray(self.counts)
+
+
+class FitReport(_Record):
+    def __init__(self, **fields):
+        self.statistic_kind, value = next(iter(fields.pop("statistic").items()))
+        super().__init__(**fields, statistic=value)
+        self.predicted = np.asarray(self.predicted, dtype=float)
+        self.covariance = np.asarray(self.covariance, dtype=float)
+        self.residuals.values = np.asarray(self.residuals.values, dtype=float)
+        self.provenance.axis.values = np.asarray(self.provenance.axis.values)
+        if self.counts is not None:
+            for name, values in vars(self.counts).items():
+                if isinstance(values, list):
+                    setattr(self.counts, name, np.asarray(values, dtype=np.uint64 if name in ("open", "sample") else float))
+            for r in (self.counts.open_residuals, self.counts.sample_residuals):
+                r.values = np.asarray(r.values, dtype=float)
+
+
+class MapReport(_Record):
+    """Parameter planes retain detector coordinates for pixel replay."""
+
+    def __init__(self, **fields):
+        self.estimates = {k: _wrap(v) for k, v in fields.pop("estimates").items()}
+        regional = fields.pop("region_fit")
+        self.region_fit = FitReport(**regional) if regional else None
+        super().__init__(**fields)
+        self.provenance.axis.values = np.asarray(self.provenance.axis.values)
+        self.domain_excluded = np.asarray(self.domain_excluded, dtype=bool)
+        if self.shared_beam is not None:
+            self.shared_beam = np.asarray(self.shared_beam)
+
+    def pixel(self, row, column):
+        return FitReport(**self._replay.pixel(row, column))
+
+
+class CalibrationReport(_Record):
+    def __init__(self, **fields):
+        self.calibration = Calibration.from_dict(fields.pop("calibration"))
+        self.statistic_kind, self.statistic = next(iter(fields.pop("statistic").items()))
+        super().__init__(**fields)
+        self.standard_errors = np.asarray(self.standard_errors, dtype=float)
+
+
+class PredictionReport(_Record):
+    pass
+
+
+class DetectabilityReport(_Record):
+    def __init__(self, **fields):
+        super().__init__(**fields)
+        self.energies = np.asarray(self.energies)
+        self.delta_t_spectrum = np.asarray(self.delta_t_spectrum)
+
+
+def spectrum(dataset, selection):
+    return SpectrumData(**dataset._data.spectrum(_json(selection)))
+
+
+def _run(mode, dataset, selection, isotopes, settings, calibration, progress):
+    if isinstance(calibration, dict):
+        calibration = Calibration.from_dict(calibration)
+    isotopes = list(isotopes)
+    if settings is None:
+        create = defaults.calibration if mode == "calibrate" else defaults.fit
+        settings = create(dataset, isotopes)
+    return dataset._data.run(mode, _json(selection), list(_isotopes(isotopes)), _json(settings), calibration, progress,
+                             getattr(settings, "_pixel_exclusions", None))
+
+
+def fit(dataset, selection, isotopes, settings=None, calibration=None, progress=None):
+    return FitReport(**_run("fit", dataset, selection, isotopes, settings, calibration, progress))
+
+
+def map(dataset, mask, isotopes, settings=None, calibration=None, progress=None):
+    if not isinstance(mask, Selection):
+        mask = Selection.map(mask)
+    return MapReport(**_run("map", dataset, mask, isotopes, settings, calibration, progress))
+
+
+def calibrate(dataset, selection, reference, settings=None, progress=None, *, calibration=None):
+    return CalibrationReport(**_run("calibrate", dataset, selection, reference, settings, calibration, progress))
+
+
+def predict(energies, isotopes=None, **kwargs):
+    return PredictionReport(predicted=_native.forward_model(np.asarray(energies, dtype=float), isotopes, **kwargs))
+
+
+def detectability(matrix, traces, energies, *, temperature_k=defaults.temperature_k,
+                  i0=defaults.incident, snr_threshold=defaults.threshold, resolution=None):
+    return [(name, DetectabilityReport(**report)) for name, report in _native._detectability(
+        matrix, traces, energies, temperature_k, i0, snr_threshold, resolution)]
+
+
+def energy_grid(low, high, n, spacing="linear"):
+    return np.asarray(_native._energy_grid(low, high, n, spacing))

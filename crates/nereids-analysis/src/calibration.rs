@@ -28,7 +28,7 @@ fn load_law(law: SavedLaw) -> EnergyLaw {
     }
 }
 
-pub(crate) fn save_resolution(resolution: &Resolution) -> SavedResolution {
+pub fn save_resolution(resolution: &Resolution) -> SavedResolution {
     match resolution {
         Resolution::Gaussian(g) => SavedResolution::Gaussian {
             widths: [g.delta_t_us(), g.delta_l_m(), g.delta_e_us()],
@@ -115,6 +115,17 @@ pub(crate) fn resolution(stored: SavedResolution, path: f64) -> Result<Resolutio
 
 pub fn load(cal: SavedCalibration) -> Result<Calibration, AnalysisError> {
     use CalibrationRole::*;
+    let n = cal.roles.len();
+    if !cal.time_zero_us.is_finite()
+        || cal.values.len() != n
+        || cal.bounds.len() != n
+        || cal.covariance.len() != n
+        || cal.covariance.iter().any(|row| row.len() != n)
+    {
+        return Err(AnalysisError::Input(
+            "Check the calibration metadata and covariance dimensions.".into(),
+        ));
+    }
     let resolution = resolution(cal.resolution, cal.resolution_path_m)?;
     let roles = [
         TimeZero,

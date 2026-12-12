@@ -367,11 +367,17 @@ pub(super) fn replay(
         .filter(|e| e.bound != Bound::Fixed)
         .map(|e| e.value)
         .collect();
+    let domain = input
+        .excluded
+        .iter()
+        .zip(&map.domain_excluded)
+        .map(|(&a, &b)| a || b)
+        .collect::<Vec<_>>();
     report.predicted = predict_at_level(
         &observations(input, &data),
         &config,
         report.grid.level,
-        &map.domain_excluded,
+        &domain,
         &parameters,
     )
     .map_err(|e| fit_failure(input, e))?;
@@ -456,7 +462,8 @@ pub(super) fn map(
     coords: &[(usize, usize)],
     progress: &crate::Progress<'_>,
     out: &mut MapReport,
-) -> Result<(), AnalysisError> {
+    excluded: Option<&ndarray::Array3<bool>>,
+) -> Result<Option<FitReport>, AnalysisError> {
     let bins = input.times.len();
     let mut values = Vec::with_capacity(coords.len() * bins);
     let mut sigma = Vec::with_capacity(values.capacity());
@@ -476,7 +483,7 @@ pub(super) fn map(
         }
     }
     if valid.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     out.domain_excluded = input
         .excluded
@@ -484,7 +491,14 @@ pub(super) fn map(
         .zip(all_missing)
         .map(|(&user, missing)| user || missing)
         .collect();
-    let mask = input.excluded.repeat(valid.len());
+    let mut mask = input.excluded.repeat(valid.len());
+    if let Some(cube) = excluded {
+        for (&(y, x), flags) in valid.iter().zip(mask.chunks_mut(bins)) {
+            for (i, flag) in flags.iter_mut().enumerate() {
+                *flag |= cube[[i, y, x]];
+            }
+        }
+    }
     let cube = TransmissionCube {
         rows: 1,
         columns: valid.len(),
@@ -518,7 +532,7 @@ pub(super) fn map(
         }
     });
     let invalid = coords.len() - valid.len();
-    visit_transmission_map(
+    let (regional, _) = visit_transmission_map(
         &cube,
         &config,
         &nereids_transmission::fit::Progress {
@@ -543,7 +557,23 @@ pub(super) fn map(
         },
     )
     .map_err(|e| fit_failure(input, e))?;
-    Ok(())
+    regional
+        .map(|fit| {
+            let selected = region.expect("regional fit requires a selection");
+            let mut included = ndarray::Array2::from_elem(selected.included.dim(), false);
+            for &p in &valid {
+                included[p] = selected.included[p];
+            }
+            let data = spectrum(input.dataset, &Selection::Map(included))?;
+            Ok(report(
+                input,
+                data.selection,
+                &data.values,
+                &data.uncertainty,
+                fit,
+            ))
+        })
+        .transpose()
 }
 
 pub fn detectability(

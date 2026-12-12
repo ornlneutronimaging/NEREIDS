@@ -220,8 +220,27 @@ impl<'a> Inputs<'a> {
         }
         let scale = energy_scale(dataset.geometry, reason.is_some())?;
         let measured = calibration.map_or(scale, |c| c.energy_scale);
-        let times = dataset.axis.detector_times(scale)?;
-        let energies = if measured == scale {
+        let windowed_times = settings.path == FitPath::Transmission
+            && settings.spectrum.energy_range_ev.is_some()
+            && dataset.axis.unit == SpectrumUnit::TofMicroseconds
+            && dataset.axis.kind == SpectrumValueKind::BinCenters;
+        let times = if windowed_times {
+            dataset.axis.values.clone()
+        } else {
+            dataset.axis.detector_times(scale)?
+        };
+        let energies = if windowed_times {
+            times
+                .iter()
+                .map(|&t| {
+                    if t <= measured.t0_us {
+                        f64::NAN
+                    } else {
+                        measured.energy_ev(t)
+                    }
+                })
+                .collect()
+        } else if measured == scale {
             dataset.axis.energies(scale)?
         } else {
             times.iter().map(|&t| measured.energy_ev(t)).collect()
@@ -408,19 +427,50 @@ pub fn map(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<MapReport, AnalysisError> {
+    map_with_region(
+        dataset,
+        mask,
+        isotopes,
+        settings,
+        calibration,
+        progress,
+        None,
+    )
+    .map(|(map, _)| map)
+}
+
+pub fn map_with_region(
+    dataset: &Dataset,
+    mask: &ndarray::Array2<bool>,
+    isotopes: &Isotopes,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+    progress: &Progress<'_>,
+    excluded: Option<&ndarray::Array3<bool>>,
+) -> Result<(MapReport, Option<FitReport>), AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    if excluded
+        .is_some_and(|m| settings.path != FitPath::Transmission || m.dim() != dataset.shape())
+    {
+        return Err(AnalysisError::Input(
+            "Match the exclusion mask to the transmission cube.".into(),
+        ));
+    }
     let coords = dataset::selected_pixels(dataset, &Selection::Map(mask.clone()))?;
     let mut out = crate::report::empty_map(&inputs, &coords);
+    let mut region = None;
     if !coords.is_empty() {
         match settings.path {
-            FitPath::Transmission => transmission::map(&inputs, &coords, progress, &mut out)?,
+            FitPath::Transmission => {
+                region = transmission::map(&inputs, &coords, progress, &mut out, excluded)?
+            }
             FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
         }
     }
     let unvisited = out.status.iter().filter(|&&s| s == 8).count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);
-    Ok(out)
+    Ok((out, region))
 }
 pub fn predict_pixel(
     dataset: &Dataset,
@@ -428,6 +478,17 @@ pub fn predict_pixel(
     map: &MapReport,
     row: usize,
     column: usize,
+) -> Result<FitReport, AnalysisError> {
+    predict_pixel_with_exclusions(dataset, isotopes, map, row, column, None)
+}
+
+pub fn predict_pixel_with_exclusions(
+    dataset: &Dataset,
+    isotopes: &Isotopes,
+    map: &MapReport,
+    row: usize,
+    column: usize,
+    excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<FitReport, AnalysisError> {
     let p = (row, column);
     let estimates = map
@@ -457,7 +518,21 @@ pub fn predict_pixel(
         .clone()
         .map(calibration::load)
         .transpose()?;
-    let inputs = Inputs::new(&dataset, isotopes, &provenance.settings, cal.as_ref())?;
+    let mut inputs = Inputs::new(&dataset, isotopes, &provenance.settings, cal.as_ref())?;
+    if let Some(mask) = excluded {
+        if mask.dim() != dataset.shape()
+            || row >= mask.dim().1
+            || column >= mask.dim().2
+            || mask.dim().0 != inputs.excluded.len()
+        {
+            return Err(AnalysisError::Input(
+                "Match the exclusion mask to the transmission cube.".into(),
+            ));
+        }
+        for (i, flag) in inputs.excluded.iter_mut().enumerate() {
+            *flag |= mask[[i, row, column]];
+        }
+    }
     let mut report = FitReport {
         selection: Selection::Pixel(row, column),
         provenance: provenance.clone(),
