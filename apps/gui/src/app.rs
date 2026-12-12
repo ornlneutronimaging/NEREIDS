@@ -104,7 +104,7 @@ impl eframe::App for NereidsApp {
             std::process::exit(0);
         }
 
-        if self.state.is_fitting
+        if self.state.pending_spatial.is_some()
             || self.state.is_fetching_endf
             || self.state.is_fetching_fm_endf
             || self.state.is_fetching_detect_endf
@@ -188,13 +188,11 @@ fn poll_pending_tasks(state: &mut AppState) {
                     converged = result.n_converged,
                     total = result.n_total,
                     warnings = result.warnings.len(),
-                    "spatial map completed"
+                    complete = !result.partial(),
+                    "spatial map returned"
                 );
-                state.status_message = if result.report.as_ref().is_some_and(|r| !r.complete) {
-                    format!(
-                        "Spatial mapping cancelled. Kept {} fitted pixels.",
-                        result.n_converged
-                    )
+                state.status_message = if result.partial() {
+                    crate::state::MAP_CANCELLED.into()
                 } else if result.warnings.is_empty() {
                     format!(
                         "Spatial map: {}/{} converged",
@@ -210,10 +208,17 @@ fn poll_pending_tasks(state: &mut AppState) {
                 };
                 state.log_provenance(
                     ProvenanceEventKind::AnalysisRun,
-                    format!(
-                        "Spatial mapping: {}/{} converged",
-                        result.n_converged, result.n_total
-                    ),
+                    if result.partial() {
+                        format!(
+                            "Spatial mapping cancelled. Kept {} fitted pixels.",
+                            result.n_converged
+                        )
+                    } else {
+                        format!(
+                            "Spatial mapping: {}/{} converged",
+                            result.n_converged, result.n_total
+                        )
+                    },
                 );
                 state.init_tile_display(result.density_count());
                 state.clear_spectrum_fit();
@@ -224,16 +229,26 @@ fn poll_pending_tasks(state: &mut AppState) {
                 state.clear_dirty();
             }
             Ok(Err(err_msg)) => {
-                tracing::error!(error = %err_msg, "spatial map failed");
-                state.status_message = format!("Spatial map error: {err_msg}");
+                state.status_message = if !state.is_fitting
+                    || matches!(err_msg, nereids_analysis::AnalysisError::Cancelled)
+                {
+                    crate::state::MAP_CANCELLED.into()
+                } else {
+                    tracing::error!(error = %err_msg, "spatial map failed");
+                    format!("Spatial map error: {err_msg}")
+                };
                 state.is_fitting = false;
                 state.fitting_progress = None;
                 state.residuals_cache = None;
                 state.pending_spatial = None;
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                tracing::error!("spatial map task disconnected without result");
-                state.status_message = "Spatial map task failed".into();
+                state.status_message = if state.is_fitting {
+                    tracing::error!("spatial map task disconnected without result");
+                    "Spatial map task failed".into()
+                } else {
+                    crate::state::MAP_CANCELLED.into()
+                };
                 state.is_fitting = false;
                 state.fitting_progress = None;
                 state.residuals_cache = None;

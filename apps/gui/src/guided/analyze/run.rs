@@ -192,6 +192,7 @@ pub(crate) fn display_spectrum(
 }
 
 pub(crate) fn run(state: &mut AppState, selection: Selection) {
+    state.discard_spatial_map();
     crate::panel_settings::initialize(state);
     if let Err(e) = execute(state, selection) {
         state.status_message = e.clone();
@@ -278,7 +279,6 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     Ok(())
 }
 fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
-    state.cancel_spatial_map();
     let live = mask.iter().filter(|&&m| m).count();
     let (fitting, progress) = crate::state::FittingProgress::new(live);
     let cancel = Arc::clone(&fitting.cancel);

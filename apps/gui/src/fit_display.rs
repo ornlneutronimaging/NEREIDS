@@ -120,6 +120,10 @@ impl SpectrumDisplay {
 }
 
 impl MapDisplay {
+    pub(crate) fn partial(&self) -> bool {
+        self.report.as_ref().is_some_and(|r| !r.complete)
+    }
+
     pub(crate) fn density_count(&self) -> usize {
         self.report.as_ref().map_or_else(
             || self.density_maps.len(),

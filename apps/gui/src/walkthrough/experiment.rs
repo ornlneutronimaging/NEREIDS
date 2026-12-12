@@ -170,12 +170,38 @@ fn map(gui: &mut Gui, cancel: bool) {
     press(gui, "▦");
     if cancel {
         assert!(gui.state().state.is_fitting);
+        let started = Instant::now();
+        while gui.state().state.fitting_progress.as_ref().unwrap().done() == 0 {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(1));
+        }
         press(gui, "Cancel map");
         assert!(!gui.state().state.is_fitting);
         assert_eq!(
             gui.state().state.status_message,
             "Spatial mapping cancelled."
         );
+        while gui.state().state.pending_spatial.is_some() {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            gui.step();
+        }
+        let state = &gui.state().state;
+        let partial = state.spatial_result.as_ref().unwrap();
+        assert!(partial.partial());
+        assert!((1..partial.n_total).contains(&partial.n_converged));
+        assert!(
+            partial
+                .report
+                .as_ref()
+                .unwrap()
+                .pixel(0, 0)
+                .unwrap()
+                .is_ok()
+        );
+        assert_eq!(state.status_message, "Spatial mapping cancelled.");
+        press(gui, "▦");
+        press(gui, "Cancel map");
+        assert!(!gui.state().state.is_fitting);
         press(gui, "▦");
     }
     let since = Instant::now();
@@ -194,6 +220,7 @@ fn map(gui: &mut Gui, cancel: bool) {
         .unwrap_or_else(|| panic!("{}", state.status_message));
     assert_eq!(results.n_total, fixture::SIDE * fixture::SIDE);
     assert_eq!(results.n_converged, results.n_total);
+    assert!(!results.partial());
     assert!(state.pixel_fit_result.is_none() && state.counts_pixel.is_none());
     let selected = state.selected_pixel.unwrap();
     eprintln!(
@@ -518,6 +545,22 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     assert!(
         maps.density_plane(0, true).unwrap()[[0, 1]] > maps.density_plane(0, true).unwrap()[[0, 0]]
     );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let state = &mut gui.state_mut().state;
+    state.pending_spatial = Some(rx);
+    state.is_fitting = true;
+    state.fitting_progress = Some(crate::state::FittingProgress::new(2).0);
+    gui.step();
+    press(gui, "Cancel map");
+    assert!(!gui.state().state.is_fitting);
+    tx.send(Err(nereids_analysis::AnalysisError::Cancelled))
+        .unwrap();
+    gui.step();
+    let state = &gui.state().state;
+    assert_eq!(state.status_message, "Spatial mapping cancelled.");
+    assert!(state.pending_spatial.is_none());
+    assert!(state.fitting_progress.is_none());
+    assert_eq!(state.spatial_result.as_ref().unwrap().n_converged, 2);
 }
 
 pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {

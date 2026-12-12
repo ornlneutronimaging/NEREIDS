@@ -32,6 +32,9 @@ pub(crate) fn summary_card(
         "Summary Statistics",
         Some((&format!("{:.0}%", pct), conv_badge)),
         |ui| {
+            if result.partial() {
+                ui.label(crate::state::MAP_CANCELLED);
+            }
             ui.label(format!(
                 "Converged: {} / {} ({:.1}%)",
                 result.n_converged, result.n_total, pct

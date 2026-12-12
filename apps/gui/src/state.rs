@@ -22,6 +22,8 @@ pub(crate) use session::*;
 mod workflow;
 pub(crate) use workflow::*;
 
+pub(crate) const MAP_CANCELLED: &str = "Spatial mapping cancelled.";
+
 pub(crate) const MEASURED_TIME_PATH_REQUIRED: &str =
     nereids_analysis::FlightPathReason::MeasuredTime.message();
 
@@ -335,14 +337,18 @@ impl AppState {
         if let Some(progress) = self.fitting_progress.take() {
             progress.cancel.store(true, Ordering::Relaxed);
         }
-        self.pending_spatial = None;
         self.is_fitting = false;
+    }
+
+    pub(crate) fn discard_spatial_map(&mut self) {
+        self.cancel_spatial_map();
+        self.pending_spatial = None;
     }
 
     pub(crate) fn clear_analyze_downstream(&mut self) {
         if self.pending_spatial.is_some() {
-            self.cancel_spatial_map();
-            self.status_message = "Spatial mapping cancelled.".into();
+            self.discard_spatial_map();
+            self.status_message = MAP_CANCELLED.into();
         }
         self.pixel_fit_result = None;
         self.counts_pixel = None;
@@ -366,7 +372,7 @@ impl AppState {
     pub(crate) fn cancel_pending_tasks(&mut self) {
         self.cancel_token.store(true, Ordering::Relaxed);
         self.cancel_token = Arc::new(AtomicBool::new(false));
-        self.cancel_spatial_map();
+        self.discard_spatial_map();
         self.pending_endf = None;
         self.pending_fm_endf = None;
         self.pending_detect_endf = None;

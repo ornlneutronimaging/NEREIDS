@@ -212,6 +212,9 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
 
     ui.add_space(12.0);
     ui.label(egui::RichText::new("Convergence").strong());
+    if result.partial() {
+        ui.label(crate::state::MAP_CANCELLED);
+    }
     let conv_f64 = result.converged_map.mapv(|b| if b { 1.0 } else { 0.0 });
     show_preview(ui, &conv_f64, "Convergence map");
     ui.label(

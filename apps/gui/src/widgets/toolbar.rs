@@ -70,12 +70,8 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                     }
 
                     if state.is_fitting && ui.button("Cancel map").clicked() {
-                        if let Some(progress) = &state.fitting_progress {
-                            progress
-                                .cancel
-                                .store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
-                        state.status_message = "Stopping spatial mapping…".into();
+                        state.cancel_spatial_map();
+                        state.status_message = crate::state::MAP_CANCELLED.into();
                     }
                     if state.is_fitting {
                         if let Some(ref fp) = state.fitting_progress {
