@@ -363,7 +363,7 @@ class RunHealth:
         ...
 
 class RunLog:
-    """A slow-control PV read from `/entry/DASlogs/<pv>` as a transition log."""
+    """Transition log for a slow-control PV at `/entry/DASlogs/<pv>`."""
     @property
     def duration_s(self) -> float:
         """Total run duration in seconds (`/entry/duration`)."""

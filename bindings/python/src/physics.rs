@@ -429,8 +429,7 @@ fn doppler_broaden<'py>(
 
 /// Apply Gaussian resolution broadening to a cross-section or spectrum array.
 ///
-/// Convolves the input with an energy-dependent Gaussian kernel derived from
-/// the instrument's timing uncertainty and flight path length uncertainty.
+/// The energy-dependent Gaussian kernel combines timing and flight path uncertainties.
 ///
 /// # Arguments
 /// - `energies` — Energy grid in eV (1D numpy array, sorted ascending).

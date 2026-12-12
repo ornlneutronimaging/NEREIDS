@@ -539,7 +539,7 @@ fn load_nexus_events(
     Ok(nexus_data_to_py(py, data))
 }
 
-/// A slow-control PV read from `/entry/DASlogs/<pv>` as a transition log.
+/// Transition log for a slow-control PV at `/entry/DASlogs/<pv>`.
 #[pyclass(name = "RunLog", get_all)]
 struct PyRunLog {
     /// Transition times in seconds relative to run start (ascending).
