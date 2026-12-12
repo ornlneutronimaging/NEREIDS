@@ -16,7 +16,8 @@ impl Prepared<'_> {
         let mut errors = covariance.iter().enumerate().map(|(i, row)| row[i].sqrt());
         self.entries
             .iter()
-            .map(|&(role, parameter)| {
+            .zip(&self.names)
+            .map(|(&(role, parameter), name)| {
                 let (value, bound, identified) = match parameter {
                     Parameter::Fixed(x) => (x, ActiveBound::Fixed, false),
                     Parameter::Free { .. } => {
@@ -39,6 +40,7 @@ impl Prepared<'_> {
                 };
                 Estimate {
                     role,
+                    name: name.clone(),
                     value,
                     bound,
                     standard_error,

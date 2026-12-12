@@ -27,7 +27,10 @@ fn joint(dt: f64, noisy: bool) -> CountsFit {
         upper: 600.,
     };
     cfg.nodes_per_bin = 1;
-    cfg.beam = Beam::FixedShape(vec![if noisy { 2e6_f64 } else { 1e10_f64 }.ln(); 4]);
+    cfg.beam = Beam::FixedShape(nereids_core::types::BeamShape {
+        knots_us: vec![100., 110.],
+        coefficients: vec![if noisy { 2e6_f64 } else { 1e10_f64 }.ln(); 4],
+    });
     let mut d = CountsData {
         exposure_ratio: 1.,
         ..Default::default()
@@ -161,7 +164,7 @@ fn moderator_zero_weight_nodes() {
         n_tau: 129,
     };
     let mut shape = [0.48, 0.27, 0.1, 0., 0., 0.];
-    let moderator = Moderator::new(grid, shape);
+    let moderator = Moderator::new(grid.clone(), shape);
     let scale = EnergyScale::nominal(25.);
     let base = Calibration::new(scale, moderator.resolution(&shape, 25.).unwrap());
     shape[3] = f64::EPSILON.cbrt();
@@ -184,7 +187,13 @@ fn moderator_zero_weight_nodes() {
             .unwrap()[0][0]
     };
     assert_eq!(receives(&base), 0.);
-    assert!(receives(&probe) > 0.);
+    let mass = probe
+        .resolution
+        .detector_bin_probabilities(&[63.495354], &d.bin_edges_us)
+        .unwrap()[0]
+        .iter()
+        .sum::<f64>();
+    assert!(receives(&probe) > 0. && mass < cfg.pre_origin_limit);
     let inputs = |cal: &Calibration| {
         let prepared = crate::model::Prepared::with_stencil(
             &d,
@@ -203,8 +212,8 @@ fn moderator_zero_weight_nodes() {
     };
     let (o, s) = inputs(&base).unwrap();
     assert!(o.iter().chain(&s).all(|x| x.is_finite() && *x > 0.));
-    let error = inputs(&probe).unwrap_err().to_string();
-    assert!(error.contains("sample bin 0 at 127.880000") && error.contains("normalization"));
+    let (o, s) = inputs(&probe).unwrap();
+    assert!(o.iter().chain(&s).all(|x| x.is_finite() && *x > 0.));
     let mut short = data(12);
     short.bin_edges_us = d.bin_edges_us[..13].into();
     cfg.normalization = [
@@ -212,71 +221,76 @@ fn moderator_zero_weight_nodes() {
         Parameter::fixed(0.),
         Parameter::fixed(0.),
     ];
-    let model = CountsModel::new(&short, &probe, &cfg).unwrap();
-    let mut p: Vec<_> = model.parameters.iter().map(|x| x.initial).collect();
-    p[model.beam_start] = -1000.;
-    let (open, sample) = model.predict(&p).unwrap();
-    assert!(open.iter().chain(&sample).all(|&x| x.is_finite() && x > 0.));
-    let low_limit = CountsConfig {
+    cfg.beam = Beam::FixedShape(BeamShape {
+        knots_us: vec![127.8, 129.72],
+        coefficients: vec![0., 10., 10., 10.],
+    });
+    let fit = fit_counts(&short, &probe, &cfg).unwrap();
+    assert!(fit.expected_open.iter().all(|&x| x > 0.));
+    let strict = CountsConfig {
         pre_origin_limit: 5e-11,
         ..cfg.clone()
     };
-    let prepared = crate::model::Prepared::new(&short, &probe, &cfg, 0).unwrap();
-    let strict = CountsModel::for_region(&short, &low_limit, Arc::new(prepared)).unwrap();
-    let error = strict.predict(&p).unwrap_err().to_string();
-    assert!(error.contains("of the bin response"), "{error}");
-    let rounded = open;
-    p[model.beam_start] = -700.;
-    let positive = model.predict(&p).unwrap().0;
+    let error = fit_counts(&short, &probe, &strict).unwrap_err().to_string();
     assert!(
-        rounded
-            .iter()
-            .zip(positive)
-            .all(|(a, b)| (a - b).abs() < 1e-6 * b)
+        error.contains("open arm at bin") && error.contains("beam flux at incident flight time"),
+        "{error}"
     );
-    p[model.beam_start..model.norm_start].fill(-1000.);
-    let error = model.predict(&p).unwrap_err().to_string();
-    assert!(error.contains("open bin") && error.contains("of the bin response"));
-    short.bin_edges_us = (0..=12).map(|i| 255.64 + 0.16 * f64::from(i)).collect();
-    cfg.beam = Beam::FixedShape(vec![2., 3., 3.7, 4., 3.4, 3.]);
-    shape[3] = 0.13;
-    let at = |r| {
-        let mut values = shape;
-        values[3] = r;
-        Calibration::new(scale, moderator.resolution(&values, 25.).unwrap())
+    cfg.beam = Beam::Free;
+    cfg.groups.clear();
+    cfg.pre_origin_limit = 1e-10;
+    cfg.reference_energy_ev = None;
+    cfg.normalization[1] = Parameter::fixed(0.05);
+    cfg.normalization[2] = Parameter::fixed(0.01);
+    let beam = [2., 3., 3.7, 4., 3.4, 3.];
+    let shape = [0.48, 0.27, 0.8, 0.13, 0.3, 0.];
+    let mut params = shape.map(Parameter::fixed);
+    for p in &mut params[2..=4] {
+        p.lower = 0.;
+        p.upper = 1.;
+    }
+    let reference = Reference {
+        composition: vec![],
+        temperature_k: 0.,
+        t0_us: Parameter::fixed(0.),
+        flight_path_m: Parameter::fixed(25.),
+        kernel: CalibrationKernel::Moderator(Moderator::new(grid, params)),
     };
-    let base = at(shape[3]);
-    let h = 1e-5;
-    let (lo, hi) = (at(shape[3] - h), at(shape[3] + h));
-    let probes = [lo.resolution.clone(), hi.resolution.clone()];
-    let predict = |c: &Calibration, shared: bool| {
-        let grid = if shared {
-            &base.resolution
-        } else {
-            &c.resolution
+    for (start, width, bins) in [(255.64, 0.16, 12), (127.8, 0.5, 40)] {
+        let mut d = data(bins);
+        d.bin_edges_us = (0..=bins).map(|j| start + width * j as f64).collect();
+        let observed = d.observed();
+        let predict = |values: [f64; 6], level| {
+            let cal = Calibration::new(scale, moderator.resolution(&values, 25.).unwrap());
+            predict_counts_at_level(&d, &cal, &cfg, &beam, level).unwrap()
         };
-        let shapes = if shared { &probes[..] } else { &[][..] };
-        let prepared =
-            crate::model::Prepared::with_stencil(&short, c, &cfg, 0, None, None, grid, shapes)
-                .unwrap();
-        let m = CountsModel::for_region(&short, &cfg, Arc::new(prepared)).unwrap();
-        m.predict(&m.parameters.iter().map(|p| p.initial).collect::<Vec<_>>())
-            .unwrap()
-            .0
-    };
-    let slopes = |shared| {
-        predict(&hi, shared)
-            .into_iter()
-            .zip(predict(&lo, shared))
-            .map(|(a, b)| (a - b) / (2. * h))
-            .collect::<Vec<_>>()
-    };
-    let common = slopes(true);
-    let direct = slopes(false);
-    let error = common
-        .iter()
-        .zip(&direct)
-        .map(|(a, b)| (a - b).abs())
-        .fold(0., f64::max);
-    assert!(error < 1e-4, "nonflat beam R derivative error {error:e}");
+        let level = 1;
+        let base = predict(shape, level);
+        let columns = crate::calibrate::moderator_columns(&d, &cfg, &reference, &beam, level);
+        for j in [3, 2, 4] {
+            let slope: f64 = columns
+                .iter()
+                .zip(&observed)
+                .zip(&base)
+                .map(|((row, y), mu)| row[2 + j] * (1. - y.unwrap() as f64 / mu))
+                .sum();
+            let slope = if j == 4 { slope * 2. * shape[j] } else { slope };
+            let objective = |step, level| {
+                let mut values = shape;
+                values[j] += step;
+                crate::poisson::half_deviance(&observed, &predict(values, level)).unwrap()
+            };
+            let h = 1e-5;
+            let direct = |level| (objective(h, level) - objective(-h, level)) / (2. * h);
+            let (coarse, fine) = (direct(level), direct(level + 1));
+            assert!(
+                (coarse - fine).abs() < 1e-6 * fine.abs(),
+                "{bins} bins, shape {j}, grid {coarse} vs {fine}"
+            );
+            assert!(
+                (slope - fine).abs() < 1e-6 * fine.abs(),
+                "{bins} bins, shape {j}, column {slope} vs {fine}"
+            );
+        }
+    }
 }

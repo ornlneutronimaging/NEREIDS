@@ -98,11 +98,30 @@ pub struct CountsSettings {
     pub spectrum: SpectrumSettings,
     pub background_scales: [FitParameter; 2],
     pub background: [Option<Vec<f64>>; 2],
-    pub beam_shape: Option<Vec<f64>>,
+    #[serde(default, deserialize_with = "read_beam_shape")]
+    pub beam_shape: Option<nereids_core::types::BeamShape>,
     pub shared_beam_shape: bool,
     pub interior_knots: usize,
     pub nodes_per_bin: usize,
     pub max_iterations: usize,
+}
+
+fn read_beam_shape<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<nereids_core::types::BeamShape>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Spline(nereids_core::types::BeamShape),
+        Coefficients(Vec<f64>),
+    }
+    Ok(Option::<Stored>::deserialize(d)?.map(|s| match s {
+        Stored::Spline(shape) => shape,
+        Stored::Coefficients(coefficients) => nereids_core::types::BeamShape {
+            knots_us: vec![],
+            coefficients,
+        },
+    }))
 }
 
 impl Default for CountsSettings {

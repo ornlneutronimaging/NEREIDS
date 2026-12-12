@@ -1,8 +1,7 @@
-use nereids_core::{types::Isotope, units::EnergyScale};
+#[path = "support/seeded_material.rs"]
+mod material;
+use nereids_core::units::EnergyScale;
 use nereids_counts as counts;
-use nereids_endf::resonance::{
-    LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
-};
 use nereids_physics::{
     doppler,
     resolution::{GaussianParams, Resolution},
@@ -26,61 +25,10 @@ fn timed<T>(overruns: &mut Vec<String>, name: &str, seconds: f64, f: impl FnOnce
     value
 }
 
-fn seeded_material() -> ResonanceData {
-    let awr = 179.4;
-    let mut resonances = Vec::new();
-    let mut seed = 0x6d38_e7b5_14ac_e910_u64;
-    let mut random = || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-        (seed >> 11) as f64 / (1_u64 << 53) as f64
-    };
-    let mut centre = 4.;
-    for _ in 0..400 {
-        let gg = 0.045 + 0.01 * random();
-        let gn = 0.004 + 0.014 * random();
-        resonances.push(Resonance {
-            energy: centre,
-            j: 0.5,
-            gn,
-            gg,
-            gfa: 0.,
-            gfb: 0.,
-        });
-        centre += 2. + 4. * random();
-    }
-    ResonanceData {
-        isotope: Isotope::new(73, 181).unwrap(),
-        za: 73181,
-        awr,
-        smooth: Default::default(),
-        ranges: vec![ResonanceRange {
-            energy_low: 1e-5,
-            energy_high: 2500.,
-            resolved: true,
-            formalism: ResonanceFormalism::ReichMoore,
-            target_spin: 0.,
-            scattering_radius: 7.64,
-            naps: 1,
-            ap_table: None,
-            rml: None,
-            urr: None,
-            r_external: vec![],
-            l_groups: vec![LGroup {
-                l: 0,
-                awr,
-                apl: 7.64,
-                qx: 0.,
-                lrx: 0,
-                resonances,
-            }],
-        }],
-    }
-}
-
 #[test]
 #[ignore = "slow"]
 fn seeded_multilevel_detector_timing() {
-    let data = seeded_material();
+    let data = material::seeded_material();
     let edges: Vec<_> = (0..=2773).map(|i| 127.8 + f64::from(i) * 0.16).collect();
     let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
     let scale = EnergyScale::nominal(25.);
@@ -228,7 +176,10 @@ fn seeded_multilevel_detector_timing() {
     let calibration = counts::Calibration::new(scale, resolution);
     let mut cfg = counts::CountsConfig {
         groups: vec![group.clone()],
-        beam: counts::Beam::FixedShape(vec![(1e6_f64 / 0.16).ln(); 4]),
+        beam: counts::Beam::FixedShape(nereids_core::types::BeamShape {
+            knots_us: vec![100., 110.],
+            coefficients: vec![(1e6_f64 / 0.16).ln(); 4],
+        }),
         temperature: fixed(296.),
         normalization: [bound(1.01, 0.8, 1.2), fixed(0.), fixed(0.)],
         ..Default::default()
@@ -288,7 +239,7 @@ fn seeded_multilevel_detector_timing() {
 fn moderator_window_calibration() {
     use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
     use nereids_transmission::Parameter;
-    let material = Arc::new(seeded_material());
+    let material = Arc::new(material::seeded_material());
     let density = 0.00018;
     let groups = [vec![(material.as_ref(), 1.)]];
     let scale = EnergyScale::nominal(25.);
@@ -409,7 +360,10 @@ fn moderator_window_calibration() {
                 members: vec![(material.clone(), 1.)],
                 density: counts::Parameter::fixed(density),
             }],
-            beam: counts::Beam::FixedShape(vec![(1e6_f64 / 0.16).ln(); 4]),
+            beam: counts::Beam::FixedShape(counts::BeamShape {
+                knots_us: vec![edges[0], edges[size]],
+                coefficients: vec![(1e6_f64 / 0.16).ln(); 4],
+            }),
             ..Default::default()
         };
         let free = |start, lower, upper| Free {
@@ -524,11 +478,14 @@ fn moderator_window_calibration() {
                     };
                     let mut generator = cfg.clone();
                     generator.temperature = counts::Parameter::fixed(296.);
-                    generator.beam = counts::Beam::FixedShape(
-                        [-0.9, -0.35, 0.15, 0.5, 0.25, -0.4]
+                    generator.beam = counts::Beam::FixedShape(counts::BeamShape {
+                        knots_us: (0..=3)
+                            .map(|i| edges[0] * (edges[size] / edges[0]).powf(i as f64 / 3.))
+                            .collect(),
+                        coefficients: [-0.9, -0.35, 0.15, 0.5, 0.25, -0.4]
                             .map(|x| (1e6_f64 / 0.16).ln() + x)
                             .to_vec(),
-                    );
+                    });
                     let calibration = counts::Calibration::new(scale, resolution.clone());
                     let target = counts::fit_counts(&data, &calibration, &generator).unwrap();
                     data.open = target

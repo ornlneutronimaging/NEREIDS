@@ -25,7 +25,7 @@ impl TransmissionModel<'_> {
         let upper = c.upper - x;
         let central = lower >= nominal && upper >= nominal;
         let (left, right) = if central {
-            (x - nominal, x + nominal)
+            ((x - nominal).max(c.lower), (x + nominal).min(c.upper))
         } else {
             let far = if upper >= lower {
                 (x + 2. * nominal).min(c.upper)
@@ -35,7 +35,7 @@ impl TransmissionModel<'_> {
             (x.midpoint(far), far)
         };
         if left == x || right == x || left == right {
-            return Err(ModelError::DifferenceStep(c.role));
+            return Err(ModelError::DifferenceStep(c.name.clone()));
         }
         let moderator = matches!(self.layout.instrument, Instrument::Moderator(_));
         if moderator && matches!(c.role, Role::Resolution(4 | 5)) && !c.variance && x == 0. {

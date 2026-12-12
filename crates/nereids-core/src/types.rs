@@ -113,6 +113,13 @@ impl std::fmt::Display for Isotope {
     }
 }
 
+/// A cubic log-flux spline on distinct flight-time knots in microseconds.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BeamShape {
+    pub knots_us: Vec<f64>,
+    pub coefficients: Vec<f64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

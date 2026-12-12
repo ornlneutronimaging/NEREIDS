@@ -95,11 +95,13 @@ For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isot
 
 The prompt rate must stay positive on the synthesis grid. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
 
-A symmetric fold changes the response quadratically near zero width. A free width started at zero is undetermined. Positive starts are fitted in squared width and returned in microseconds. Counts maps take a fixed moderator calibration shared by all pixels. Calibrate a representative spectrum first when the shape is unknown.
+A symmetric fold changes the response quadratically near zero width. Counts reports a free width started at zero as undetermined. Transmission probes inside the bound and can recover a positive width from zero. Positive starts are fitted in squared width and returned in microseconds. Counts maps take a fixed moderator calibration shared by all pixels. Calibrate a representative spectrum first when the shape is unknown.
 
 For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from negative flight times. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. The fraction measures truncation of the incident-time domain and uses the moderator shape at the upper reference energy below the origin.
 
-For moderator counts, a beam intensity that rounds to zero contributes zero counts. The fit reports a domain error when such an incident node carries more than `pre_origin_limit` of an included bin’s flat-beam response. The message gives the detector bin, the incident flight time and the fraction.
+Moderator counts use the included detector bins to place the free beam knots and set the default normalization reference energy. A held beam retains its own knots. Beyond the end knots, log flux continues along the end tangents.
+
+For each contiguous run of included bins, counts omits a moderator node when its summed probability of reaching the run is below `pre_origin_limit`. The omitted nodes contribute neither counts nor derivatives. An invalid beam flux at a retained node reports the receiving bin and incident flight time.
 
 
 ## Choosing a calibrant (important)

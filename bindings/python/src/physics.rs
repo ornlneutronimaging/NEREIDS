@@ -1,6 +1,6 @@
 use super::core::PyResonanceData;
 use nereids_core::units::EnergyScale;
-use nereids_physics::calibration::Calibration;
+use nereids_physics::calibration::{Calibration, CalibrationBound};
 use nereids_physics::doppler;
 use nereids_physics::resolution::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
@@ -635,7 +635,7 @@ impl PyCalibration {
         self.inner
             .covariance_roles
             .iter()
-            .map(|r| format!("{r:?}"))
+            .map(ToString::to_string)
             .collect()
     }
     #[getter]
@@ -647,11 +647,16 @@ impl PyCalibration {
         self.inner.covariance.clone()
     }
     #[getter]
-    fn active_bounds(&self) -> Vec<Option<String>> {
+    fn active_bounds(&self) -> Vec<&'static str> {
         self.inner
             .active_bounds
             .iter()
-            .map(|b| b.map(|x| format!("{x:?}")))
+            .map(|b| match b {
+                Some(CalibrationBound::Lower) => "lower",
+                Some(CalibrationBound::Undetermined) => "undetermined",
+                Some(CalibrationBound::Upper) => "upper",
+                None => "free",
+            })
             .collect()
     }
     /// Return a calibration record suitable for JSON storage.
@@ -730,7 +735,7 @@ impl PyCalibration {
                 .map_err(|e| PyValueError::new_err(e.to_string()))?,
             ))
         };
-        use nereids_physics::calibration::{CalibrationBound, CalibrationRole::*};
+        use nereids_physics::calibration::CalibrationRole::*;
         let mut inner = Calibration::new(
             EnergyScale {
                 t0_us,
@@ -757,7 +762,7 @@ impl PyCalibration {
             inner.covariance_roles.push(
                 *roles
                     .iter()
-                    .find(|r| format!("{r:?}") == name)
+                    .find(|r| r.to_string() == name || format!("{r:?}") == name)
                     .ok_or_else(|| PyValueError::new_err("unknown calibration role"))?,
             );
         }
@@ -767,10 +772,10 @@ impl PyCalibration {
             .extract::<Vec<Option<String>>>()?
             .into_iter()
             .map(|v| match v.as_deref() {
-                None => Ok(None),
-                Some("Lower") => Ok(Some(CalibrationBound::Lower)),
-                Some("Undetermined") => Ok(Some(CalibrationBound::Undetermined)),
-                Some("Upper") => Ok(Some(CalibrationBound::Upper)),
+                None | Some("free") => Ok(None),
+                Some("Lower" | "lower") => Ok(Some(CalibrationBound::Lower)),
+                Some("Upper" | "upper") => Ok(Some(CalibrationBound::Upper)),
+                Some("Undetermined" | "undetermined") => Ok(Some(CalibrationBound::Undetermined)),
                 _ => Err(PyValueError::new_err("invalid calibration bound")),
             })
             .collect::<PyResult<_>>()?;

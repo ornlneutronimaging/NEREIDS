@@ -44,7 +44,7 @@ def _check_manifest(tmp_path, case):
                   open_beam_counts=np.full(shape, 100), tof_edges_us=edges_us)
     fit = dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.)
     if not is_transmission:
-        fit["fixed_log_beam"] = [0.] * 4
+        fit["fixed_log_beam"] = {"knots_us": [99., 108.], "coefficients": [0.] * 4}
     if case == "counts_map":
         fit["keep_map_spectra"] = True
     if case == "transmission_map":
@@ -145,7 +145,7 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
 
 def _check_reference_density():
     coeff = server.fit_open_beam_shape([100] * 8, list(range(99, 108)), {"flight_path_m": 10.})
-    np.testing.assert_allclose(np.exp(coeff), [100.] * 4)
+    np.testing.assert_allclose(np.exp(coeff["coefficients"]), [100.] * 4)
     entry = dict(IRON)
     del entry["initial_density"]
     for tool, args in [(server.calibrate_transmission, ([1.], [1.], [1.])),

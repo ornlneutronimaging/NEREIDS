@@ -1,9 +1,11 @@
+mod error;
 use super::core::{Group, Limits, members};
 use super::physics::{
     GridSpec, PyCalibration, build_resolution, grid, require_non_empty_energy_grid,
     validate_energy_grid,
 };
 use super::{PyIsotopeGroup, PyResolution, PyResonanceData, PyTabulatedResolution};
+use error::error;
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::resolution::Resolution;
@@ -198,7 +200,7 @@ fn py_trace_detectability(
             trace: &trace_data,
             trace_ppm,
         })
-        .map_err(|e| format!("trace_detectability failed: {e:?}"))
+        .map_err(|e| format!("trace_detectability failed: {e}"))
     });
     let report = report.map_err(pyo3::exceptions::PyValueError::new_err)?;
 
@@ -270,7 +272,7 @@ fn py_trace_detectability_survey(
             &candidates.iter().collect::<Vec<_>>(),
             trace_ppm,
         )
-        .map_err(|e| format!("trace_detectability_survey failed: {e:?}"))
+        .map_err(|e| format!("trace_detectability_survey failed: {e}"))
     });
     let results = results.map_err(pyo3::exceptions::PyValueError::new_err)?;
 
@@ -374,7 +376,12 @@ impl From<TransmissionFit> for PyFit {
             }
         }
         let mut out = Self {
-            undetermined: f.undetermined.iter().map(|r| format!("{r:?}")).collect(),
+            undetermined: f
+                .parameters
+                .iter()
+                .filter(|p| f.undetermined.contains(&p.role))
+                .map(|p| p.name.clone())
+                .collect(),
             dropped_infinite_sigma: f.dropped_infinite_sigma,
             bin_averaged: f.bin_averaged,
             termination: match f.termination {
@@ -404,9 +411,9 @@ impl From<TransmissionFit> for PyFit {
             active_bounds: vec![],
         };
         for p in f.parameters {
-            out.roles.push(format!("{:?}", p.role));
+            out.roles.push(p.name);
             out.values.push(p.value);
-            out.active_bounds.push(format!("{:?}", p.bound));
+            out.active_bounds.push(bound_name(p.bound).into());
             match p.role {
                 Role::Density(_) => {
                     out.densities.push(p.value);
@@ -431,6 +438,8 @@ impl From<TransmissionFit> for PyFit {
 #[pyo3(from_item_all)]
 struct Options {
     pre_origin_limit: f64,
+    refinement_level: usize,
+    max_iterations: usize,
     region: Option<(Vec<bool>, bool, bool, bool)>,
     bin_edges_us: Option<Vec<f64>>,
     incident_flux: Option<Vec<(f64, f64)>>,
@@ -446,13 +455,13 @@ struct Options {
     grid: Option<GridSpec>,
     width_reference_ev: f64,
 }
-fn error(e: TransmissionError) -> PyErr {
-    match e {
-        TransmissionError::PreOriginLimit(e) => TransmissionPreOriginLimitError::new_err(format!(
-            "The fit is pressing against the pre-origin limit. {e}"
-        )),
-        TransmissionError::Model(ModelError::Resolution(e)) => PyValueError::new_err(e.to_string()),
-        other => PyValueError::new_err(format!("{other:?}")),
+
+fn bound_name(bound: ActiveBound) -> &'static str {
+    match bound {
+        ActiveBound::Lower => "lower",
+        ActiveBound::Upper => "upper",
+        ActiveBound::Fixed => "fixed",
+        ActiveBound::Free => "free",
     }
 }
 
@@ -573,7 +582,7 @@ fn _transmission(
             scale,
             Some(&window_mask),
         )
-        .map_err(|e| PyValueError::new_err(format!("{e:?}")))?,
+        .map_err(|e| PyValueError::new_err(format!("{e}")))?,
         background: parameters(options.background)?,
         time_zero_us: parameter(options.t0_us)?,
         path_m: parameter(options.flight_path_m)?,
@@ -595,10 +604,31 @@ fn _transmission(
         sigma: &sigma,
         excluded: Some(&excluded),
     };
+    if mode == "predict" {
+        let level = options.refinement_level;
+        return py
+            .detach(|| {
+                predict_transmission_at_level(
+                    &times,
+                    data.bin_edges_us,
+                    data.incident_flux,
+                    &config,
+                    level,
+                )
+            })
+            .map_err(error)?
+            .into_py_any(py);
+    }
     match mode {
         "fit" => PyFit::from(
-            py.detach(|| fit_transmission(&data, &config))
-                .map_err(error)?,
+            py.detach(|| {
+                super::core::with_fit_progress(
+                    options.max_iterations,
+                    progress.as_ref(),
+                    |control| fit_transmission_with_control(&data, &config, control),
+                )
+            })?
+            .map_err(error)?,
         )
         .into_py_any(py),
         "calibrate" => {
@@ -609,8 +639,16 @@ fn _transmission(
             };
             calibration_result(
                 py,
-                py.detach(|| calibrate_transmission(&data, &reference, &config))
-                    .map_err(error)?,
+                py.detach(|| {
+                    super::core::with_fit_progress(
+                        options.max_iterations,
+                        progress.as_ref(),
+                        |control| {
+                            calibrate_transmission_with_control(&data, &reference, &config, control)
+                        },
+                    )
+                })?
+                .map_err(error)?,
             )
         }
         "map" => {
@@ -636,11 +674,12 @@ fn _transmission(
             let map = py
                 .detach(|| {
                     super::core::with_progress(progress.as_ref(), |cancel| {
-                        map_transmission_with_region(
+                        map_transmission_with_control(
                             &cube,
                             &config,
                             &Progress { cancel },
                             region.as_ref(),
+                            &FitControl::new(options.max_iterations),
                         )
                     })
                 })?
@@ -650,15 +689,13 @@ fn _transmission(
                 .into_iter()
                 .map(|r| match r {
                     Ok(f) => (Some(PyFit::from(f)), None),
-                    Err(e) => (None, Some(format!("{e:?}"))),
+                    Err(e) => (None, Some(error(e).into_value(py))),
                 })
                 .collect();
             let held: Vec<_> = map
                 .held_nuisance
                 .into_iter()
-                .map(|(role, bound, determined)| {
-                    (format!("{role:?}"), format!("{bound:?}"), determined)
-                })
+                .map(|(role, bound, determined)| (role.to_string(), bound_name(bound), determined))
                 .collect();
             (pixels, map.complete, map.region_fit.map(PyFit::from), held).into_py_any(py)
         }

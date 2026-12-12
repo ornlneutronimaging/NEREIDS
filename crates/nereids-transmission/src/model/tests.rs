@@ -242,7 +242,7 @@ fn check_flight_times_and_width(direct_log: bool) {
     let model = TransmissionModel::new(&t, &[vec![(&m, 1.)]], l).unwrap();
     assert!(matches!(
         model.predict(&[0.5, 26.1, 1.5]),
-        Err(ModelError::OutsideBounds(Role::FlightPath))
+        Err(ModelError::OutsideBounds(name)) if name == "flight path"
     ));
     let fit = crate::lm::least_squares(
         &model,
@@ -343,6 +343,12 @@ fn time_origin_stencil_at_bounds() {
 #[test]
 fn moderator_rates_and_physical_path() {
     use nereids_physics::resolution::ikeda_carpenter::SynthesisGrid;
+    let tungsten = nereids_endf::parser::parse_endf(include_str!(
+        "../../../../tests/data/rml/W-182-lrf3.endf"
+    ))
+    .unwrap();
+    let (limited, mid, early) = storage_fixture(tungsten);
+    moderator::storage_column(&limited, &mid, &early);
     let shape = [0.5, 1.0, 0.25, 0.4, 0., 0.];
     let instrument = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
         SynthesisGrid {
@@ -380,9 +386,19 @@ fn moderator_rates_and_physical_path() {
         l.instrument = Instrument::Gaussian([width, Fixed(0.), Fixed(0.)]);
         assert!(matches!(
             TransmissionModel::new(&times(&[4., 5.]), &[vec![(&m, 1.0)]], l.clone()),
-            Err(ModelError::OutsideBounds(Role::FlightPath))
+            Err(ModelError::OutsideBounds(name)) if name == "flight path"
         ));
     }
+}
+
+fn storage_fixture(mut limited: ResonanceData) -> (ResonanceData, Vec<f64>, Vec<f64>) {
+    limited.smooth.clear();
+    limited.ranges[0].energy_high = 2500.;
+    limited.ranges[0].l_groups[0].resonances.truncate(1);
+    limited.ranges[0].l_groups[0].resonances[0].energy = 195.;
+    let early: Vec<_> = (0..=12).map(|i| 127.8 + f64::from(i) * 0.16).collect();
+    let mid: Vec<_> = early.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+    (limited, mid, early)
 }
 
 #[test]
@@ -521,13 +537,7 @@ fn gaussian_geometry_columns() {
             binned.then_some(edges.as_slice()),
         );
     }
-    let mut limited = tungsten.clone();
-    limited.smooth.clear();
-    limited.ranges[0].energy_high = 2500.;
-    limited.ranges[0].l_groups[0].resonances.truncate(1);
-    limited.ranges[0].l_groups[0].resonances[0].energy = 195.;
-    let early: Vec<_> = (0..=12).map(|i| 127.8 + f64::from(i) * 0.16).collect();
-    let mid: Vec<_> = early.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+    let (limited, mid, early) = storage_fixture(tungsten.clone());
     let mut decaying = layout_w.clone();
     decaying.instrument = Instrument::Gaussian([
         Fixed(0.12),
@@ -556,7 +566,6 @@ fn gaussian_geometry_columns() {
     };
     assert!(bins.source_energies.iter().any(|&e| e > 2514.));
     compare_direct(&model, &[300., 0., 25., 2.4], &limited, &mid, Some(&early));
-    moderator::storage_column(&limited, &mid, &early);
     let built = SPECTRUM_BUILDS.get();
     let warm = TransmissionModel::at_level(
         &centres,

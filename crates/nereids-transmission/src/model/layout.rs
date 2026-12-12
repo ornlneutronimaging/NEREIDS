@@ -34,6 +34,40 @@ pub enum Role {
     Resolution(usize),
 }
 
+impl Role {
+    pub(crate) fn label(
+        self,
+        instrument: &Instrument,
+        groups: &[Vec<(&nereids_endf::resonance::ResonanceData, f64)>],
+    ) -> String {
+        match self {
+            Self::Density(i) => {
+                let members = groups[i]
+                    .iter()
+                    .map(|(r, _)| r.isotope.to_string())
+                    .collect::<Vec<_>>();
+                format!("{self} ({})", members.join(" + "))
+            }
+            Self::Resolution(i) => instrument.roles()[i].to_string(),
+            _ => self.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for Role {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Density(i) => write!(f, "density group {}", i + 1),
+            Self::Normalization(i) => write!(f, "normalization coefficient {}", i + 1),
+            Self::Background(i) => write!(f, "background coefficient {}", i + 1),
+            Self::Resolution(i) => write!(f, "resolution parameter {}", i + 1),
+            Self::Temperature => f.write_str("temperature"),
+            Self::TimeZero => f.write_str("time origin"),
+            Self::FlightPath => f.write_str("flight path"),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Normalization {
     pub reference_ev: f64,
@@ -103,6 +137,15 @@ pub enum Instrument {
 }
 
 impl Instrument {
+    pub(crate) fn roles(&self) -> &'static [nereids_physics::calibration::CalibrationRole] {
+        use nereids_physics::calibration::CalibrationRole::*;
+        match self {
+            Self::Fixed(_) => &[],
+            Self::Gaussian(_) => &[TimingWidth, PathWidth, DecayTime],
+            Self::Tabulated { .. } => &[WidthScale, WidthExponent],
+            Self::Moderator(_) => &Moderator::<Parameter>::ROLES,
+        }
+    }
     fn parameters(&self) -> &[Parameter] {
         match self {
             Self::Fixed(_) => &[],

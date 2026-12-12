@@ -8,6 +8,7 @@ pub struct DetectorQuadrature {
     pub max_pre_origin_fraction: f64,
     pre_origin_limit: f64,
     pulse: Option<super::pulse_response::PulseResponse>,
+    moderator: Option<(std::sync::Arc<super::IkedaCarpenter>, [f64; 2])>,
     bins: usize,
     source: Option<FlightTimeGrid>,
     interpolation: Vec<(usize, [f64; SOURCE_ORDER])>,
@@ -129,7 +130,7 @@ impl Resolution {
         )
     }
 
-    pub fn stencil_window(
+    fn stencil_window(
         &self,
         edges: &[f64],
         limit: f64,
@@ -358,6 +359,12 @@ impl DetectorQuadrature {
             max_pre_origin_fraction,
             pre_origin_limit,
             pulse,
+            moderator: match resolution {
+                Resolution::IkedaCarpenter(pulse) => {
+                    Some((pulse.clone(), [edges[0], edges[edges.len() - 1]]))
+                }
+                _ => None,
+            },
             bins: edges.len() - 1,
             response,
             source,
@@ -365,8 +372,18 @@ impl DetectorQuadrature {
         }
     }
 
-    /// First detector bin receiving a contribution from the incident quadrature node.
+    /// Returns the first receiving bin for a node with sufficient moderator mass in the run.
     pub fn first_receiving_bin(&self, node: usize) -> Option<usize> {
+        if let Some((pulse, span)) = &self.moderator {
+            let time = *self.grid.nodes().get(node)?;
+            let energy = EnergyScale::nominal(pulse.flight_path_m()).energy_ev(time);
+            let mass = pulse
+                .kernel(energy)
+                .probability(span[0] - time, span[1] - time);
+            if mass < self.pre_origin_limit {
+                return None;
+            }
+        }
         match &self.pulse {
             Some(pulse) => pulse.first_bin(node),
             None => self.response.get(node)?.first().map(|&(bin, _)| bin),

@@ -56,6 +56,16 @@ pub fn map_transmission_with_region(
     progress: &Progress<'_>,
     region: Option<&RegionNuisance<'_>>,
 ) -> Result<TransmissionMap, TransmissionError> {
+    map_transmission_with_control(cube, config, progress, region, &FitControl::new(500))
+}
+
+pub fn map_transmission_with_control(
+    cube: &TransmissionCube<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<&RegionNuisance<'_>>,
+    control: &FitControl,
+) -> Result<TransmissionMap, TransmissionError> {
     let count = cube
         .rows
         .checked_mul(cube.columns)
@@ -128,7 +138,7 @@ pub fn map_transmission_with_region(
                 *s = f64::INFINITY;
             }
         }
-        let fit = fit_transmission(
+        let fit = match fit_transmission_with_control(
             &TransmissionData {
                 transmission: &mean,
                 sigma: &sigma,
@@ -136,7 +146,20 @@ pub fn map_transmission_with_region(
                 ..pixel(0)
             },
             config,
-        )?;
+            control,
+        ) {
+            Err(TransmissionError::IterationLimit(s)) if s.cancelled => {
+                return Ok(TransmissionMap {
+                    rows: cube.rows,
+                    columns: cube.columns,
+                    pixels: vec![],
+                    complete: false,
+                    region_fit: None,
+                    held_nuisance,
+                });
+            }
+            other => other?,
+        };
         for p in &fit.parameters {
             let value = Parameter::Fixed(p.value);
             match p.role {
@@ -180,7 +203,11 @@ pub fn map_transmission_with_region(
             }
             (domain, Vec::new())
         });
-        pixels.push(fit_cached(&data, config, levels, Some(domain)));
+        let result = fit_cached(&data, config, levels, Some(domain), control);
+        if matches!(&result, Err(TransmissionError::IterationLimit(s)) if s.cancelled) {
+            break;
+        }
+        pixels.push(result);
     }
     Ok(TransmissionMap {
         rows: cube.rows,
