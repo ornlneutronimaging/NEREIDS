@@ -109,7 +109,7 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     failed = nereids.map_counts([[[80, 0]]], [[[100, 0]]], edges, [], detect_pixels=False, **kwargs)
     assert failed.n_failed == 1 and failed.detected_count == 0
     assert isinstance(failed.errors[0, 1], str)
-    assert "no included counts" in failed.errors[0, 1]
+    assert failed.errors[0, 1] == "There are no counts in the selected bins. Widen the fit range."
     with pytest.raises(nereids.CountsFitError) as exc:
         failed._report.pixel(0, 1)
     assert exc.value.kind == "Input" and str(exc.value) == failed.errors[0, 1]
@@ -146,9 +146,13 @@ def test_fixed_transmission_normalization_and_pixel_errors():
                    sample_background_scale=3.)
     args = ([100., 101., 102., 103.], [(_isotope(), 0.)])
     single = nereids.fit_counts(sample, beam, *args, **options)
+    assert single._report.provenance.endf_library is None
+    options["endf_library"] = "jeff3.3"
     lean = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, **options)
     assert lean.fits[0, 0].expected_open == lean.fits[0, 0].expected_sample == []
     mapped = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, keep_map_spectra=True, **options)
+    assert mapped._report.provenance.endf_library == "JEFF-3.3"
+    assert mapped.fits[0, 0]._report.provenance.endf_library == "JEFF-3.3"
     for fit in [single, mapped.fits[0, 0]]:
         np.testing.assert_allclose(fit.expected_open, beam, rtol=1e-7)
         np.testing.assert_allclose(fit.expected_sample, sample, rtol=1e-7)
@@ -274,7 +278,7 @@ def test_grouped_fixed_density_has_held_covariance():
         np.testing.assert_allclose(fit.expected_open, np.full(8, level), rtol=1e-6)
 
 
-def test_counts_bindings_receive_numpy(monkeypatch):
+def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
     from nereids import analysis
     calls = []
     create = analysis._native._Dataset
@@ -307,9 +311,13 @@ def test_counts_bindings_receive_numpy(monkeypatch):
 
     root = Path(__file__).resolve().parents[1]
     assert analysis.defaults.markdown() == (root / "docs/guide/src/defaults.md").read_text()
-    project = analysis._native._project_inputs(str(root / "apps/gui/tests/data/single-pixel.h5"))
+    fixture = tmp_path / "single-pixel.h5"
+    fixture.write_bytes((root / "apps/gui/tests/data/single-pixel.h5").read_bytes())
+    project = analysis._native._project_inputs(str(fixture))
+    assert project["endf_library"] == "ENDF/B-VIII.1"
     dataset = analysis.Dataset.counts(project["sample"], project["open"], project["edges"],
                                       t0_us=project["time"], flight_path_m=project["path"],
+                                      endf_library=project["endf_library"],
                                       exposure_ratio=project["ratio"], proton_charges=project["charges"])
     pixel = analysis.Selection.pixel(0, 0)
     reports = os.getenv("NEREIDS_GUI_REPORTS")
@@ -317,6 +325,7 @@ def test_counts_bindings_receive_numpy(monkeypatch):
     for i, path in enumerate(("transmission", "counts")):
         settings = analysis.FitSettings.from_dict(project[path])
         result = analysis.fit(dataset, pixel, project["isotopes"], settings)
+        assert result.provenance.endf_library == project["endf_library"]
         if gui is not None:
             np.testing.assert_equal(result.as_dict(), analysis.FitReport(**gui[i]).as_dict())
         spec = settings.spectrum
@@ -336,6 +345,7 @@ def test_counts_bindings_receive_numpy(monkeypatch):
             wrapped = nereids.fit_transmission(None, observed.values, observed.uncertainty,
                                                bin_edges_us=project["edges"], **options)
             np.testing.assert_equal(wrapped.predicted, result.predicted)
+        assert wrapped._report.provenance.endf_library == result.provenance.endf_library
         assert wrapped.statistic == result.statistic
         assert wrapped.densities == [result.estimates[0].value]
         assert wrapped.uncertainties == [result.estimates[0].standard_error]

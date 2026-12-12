@@ -251,15 +251,8 @@ impl SessionCache {
             })
             .collect();
 
-        state.endf_library = match self.endf_library_name.as_str() {
-            "ENDF/B-VIII.1" => nereids_io::endf::EndfLibrary::EndfB8_1,
-            "JEFF-3.3" => nereids_io::endf::EndfLibrary::Jeff3_3,
-            "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
-            "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
-            "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
-            "ENDF/B-VIII.0" => nereids_io::endf::EndfLibrary::EndfB8_0,
-            _ => nereids_io::endf::EndfLibrary::default(),
-        };
+        state.endf_library =
+            nereids_io::endf::EndfLibrary::from_name(&self.endf_library_name).unwrap_or_default();
 
         state.fit_input = self.fit_input;
 

@@ -217,13 +217,9 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .iter()
             .any(|e| e.enabled && e.endf_status == EndfStatus::Pending)
     {
-        let retry = state.paused == Some(nereids_analysis::Operation::Forward);
+        let retry = state.paused == Some(crate::notice::Operation::Forward);
         if state.job.is_none() && (!retry || ui.button("Run again").clicked()) {
-            crate::jobs::start(
-                state,
-                nereids_analysis::Operation::Forward,
-                predict_spectrum,
-            );
+            crate::jobs::start(state, crate::notice::Operation::Forward, predict_spectrum);
         }
         if state.fm_spectrum.is_none() {
             return;
@@ -236,7 +232,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         && let Some(reason) =
             nereids_analysis::FlightPathReason::MeasuredTime.missing(state.geometry)
     {
-        ui.label(format!("{reason} {}", q::CHECK_GEOMETRY));
+        ui.label(reason);
         return;
     }
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
@@ -354,7 +350,7 @@ pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
     if state.job.is_some() {
         return;
     }
-    if state.paused == Some(nereids_analysis::Operation::Fetch) {
+    if state.paused == Some(crate::notice::Operation::Fetch) {
         return;
     }
     use nereids_core::types::Isotope;
@@ -431,21 +427,8 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
         state.geometry.flight_path_m.unwrap_or_default(),
     ) {
         Ok(instrument) => instrument,
-        Err(message) => {
-            let e = match state.fm_resolution_mode {
-                crate::state::ResolutionMode::Gaussian {
-                    delta_t_us: None, ..
-                }
-                | crate::state::ResolutionMode::Gaussian {
-                    delta_l_m: None, ..
-                } if state.geometry.flight_path_m.is_some_and(|p| p > 0.) => {
-                    nereids_analysis::AnalysisError::missing_widths()
-                }
-                _ => nereids_analysis::AnalysisError::Input(message),
-            };
-            state
-                .notices
-                .analysis(nereids_analysis::Operation::Forward, e);
+        Err(e) => {
+            state.notices.analysis(crate::notice::Operation::Forward, e);
             return;
         }
     };
@@ -466,9 +449,7 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
     match predict(&isotopes) {
         Ok(combined) => state.fm_spectrum = Some(combined),
         Err(e) => {
-            state
-                .notices
-                .analysis(nereids_analysis::Operation::Forward, e);
+            state.notices.analysis(crate::notice::Operation::Forward, e);
             return;
         }
     }
@@ -480,9 +461,7 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
         match predict(std::slice::from_ref(material)) {
             Ok(t) => state.fm_per_isotope_spectra.push(((*symbol).into(), t)),
             Err(e) => {
-                return state
-                    .notices
-                    .analysis(nereids_analysis::Operation::Forward, e);
+                return state.notices.analysis(crate::notice::Operation::Forward, e);
             }
         }
     }

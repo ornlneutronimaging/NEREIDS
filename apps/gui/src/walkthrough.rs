@@ -99,14 +99,28 @@ fn step(gui: &mut Gui, step: GuidedStep) {
     );
 }
 
+fn replace_kind(gui: &mut Gui, name: &str) {
+    combo(gui, "Input kind", name);
+    gui.get_by_label_contains(&format!("switch to {name}?"));
+    press(gui, "Replace");
+    if gui
+        .query(By::new().role(Role::Button).label(name))
+        .is_some()
+    {
+        gui.key_press(egui::Key::Escape);
+        gui.run_steps(3);
+    }
+}
+
 fn combo(gui: &mut Gui, label: &str, value: &str) {
     gui.get(By::new().role(Role::ComboBox).label(label))
         .click_accesskit();
     gui.run_steps(2);
     press(gui, value);
-    if gui
-        .query(By::new().role(Role::Button).label(value))
-        .is_some()
+    if gui.state().state.confirm.is_none()
+        && gui
+            .query(By::new().role(Role::Button).label(value))
+            .is_some()
     {
         gui.key_press(egui::Key::Escape);
     }
@@ -185,90 +199,8 @@ fn accessible_workflow_steps() {
         assert!((actual / e((lo + hi) / 2.) - 1.).abs() < 1e-8);
     }
     assert_eq!(s.geometry.flight_path_m.unwrap_or_default(), 20.);
-    missing_flight_path(&mut gui);
-    surface::preferences();
-}
-
-fn missing_flight_path(gui: &mut Gui) {
-    use crate::guided::analyze::{Selection, run};
-    use crate::state::{FitInput, InputMode};
-    let dir = tempfile::tempdir().unwrap();
-    let file = copy_fixture(dir.path(), "missing-flight-path.h5");
-    pick(
-        gui,
-        "Open project",
-        &copy_fixture(dir.path(), "single-pixel.h5"),
-    );
-    for mode in [InputMode::Hdf5Histogram, InputMode::Hdf5Event] {
-        let s = &mut gui.state_mut().state;
-        s.event_tof_min_us = 400.;
-        s.event_tof_max_us = 560.;
-        s.event_n_bins = 16;
-        s.event_height = 1;
-        s.event_width = 1;
-        step(gui, GuidedStep::Load);
-        pick(gui, "Choose sample", &file);
-        if mode == InputMode::Hdf5Event {
-            combo(gui, "Input kind", "Event file");
-        }
-        pick(gui, "Choose open beam", &file);
-        if mode == InputMode::Hdf5Event {
-            press(gui, "Bin events");
-        }
-        press(gui, "Continue to Set up");
-        shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowRight);
-        let s = &gui.state().state;
-        assert!(s.sample_data.is_some() && s.open_beam_data.is_some());
-        assert!(s.energies.is_none() && s.normalized.is_none());
-        assert!(s.notices.latest.detail.contains("flight path is required"));
-        let s = &mut gui.state_mut().state;
-        for input in [FitInput::NormalizedTransmission, FitInput::RawCounts] {
-            s.set_fit_input(input);
-            for selection in [Selection::Pixel, Selection::Region, Selection::Map] {
-                run(s, selection);
-                crate::jobs::wait(s);
-                assert!(
-                    s.notices.latest.detail.contains("flight path is required"),
-                    "{}",
-                    s.notices.latest.detail
-                );
-                assert!(
-                    !s.is_fitting && s.pixel_fit_result.is_none() && s.spatial_result.is_none()
-                );
-            }
-        }
-        s.clear_analyze_downstream();
-        gui.run_steps(2);
-        step(gui, GuidedStep::Configure);
-        assert_eq!(
-            gui.get(By::new().role(Role::SpinButton).label("Flight path"))
-                .value()
-                .as_deref(),
-            Some("Enter value")
-        );
-        number(gui, "Flight path", 12.5);
-        assert!(gui.state().state.geometry.time_zero_us.is_none());
-        number(gui, "Time origin", 0.);
-        press(gui, "Continue to Normalize");
-        press(gui, "Normalize");
-        let s = &gui.state().state;
-        assert!(s.normalized.is_some());
-        let energies = s.energies.as_ref().unwrap();
-        assert_eq!(energies.len(), 16);
-        let e = |t: f64| 0.5 * 1.67492749804e-27 * (12.5e6 / t).powi(2) / 1.602176634e-19;
-        assert!((energies[0] / e(405.) - 1.).abs() < 1e-8);
-        step(gui, GuidedStep::Analyze);
-        choose_panel(gui, "Transmission");
-        press(gui, "Fit pixel");
-        assert!(
-            gui.state()
-                .state
-                .pixel_fit_result
-                .as_ref()
-                .unwrap()
-                .converged
-        );
-    }
+    failures::missing_flight_path(&mut gui);
+    access::preferences();
 }
 
 mod fixture;
@@ -315,7 +247,7 @@ fn measured_tiff_axis_and_normalization() {
         assert!(state.preparation_error.is_some());
         if mode == crate::state::InputMode::Hdf5Histogram {
             step(&mut gui, GuidedStep::Load);
-            combo(&mut gui, "Input kind", "Pre-normalized transmission");
+            replace_kind(&mut gui, "Pre-normalized transmission");
             let state = &mut gui.state_mut().state;
             assert!(state.sample_data.is_none() && state.preparation_error.is_none());
             state.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
@@ -352,14 +284,14 @@ fn measured_tiff_axis_and_normalization() {
     let wrong = dir.path().join("wrong.txt");
     std::fs::write(&wrong, "221\n222\n223\n").unwrap();
     step(&mut gui, GuidedStep::Load);
-    combo(&mut gui, "Input kind", "Image stack");
+    replace_kind(&mut gui, "Image stack");
     combo(&mut gui, "Input kind", "Pre-normalized transmission");
     pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
     assert_eq!(
         gui.state().state.input_mode,
         crate::state::InputMode::TransmissionTiff
     );
-    combo(&mut gui, "Input kind", "Image stack");
+    replace_kind(&mut gui, "Image stack");
     pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     pick_path(&mut gui, "Spectrum file", &wrong);
@@ -375,16 +307,18 @@ fn measured_tiff_axis_and_normalization() {
         "Choose open beam",
         &dir.path().join("missing.tif"),
     );
+    dispatch(&mut gui, Role::Button, "Replace");
     assert!(gui.state().state.load_error);
     assert!(std::sync::Arc::ptr_eq(
         &sample,
         gui.state().state.sample_data.as_ref().unwrap()
     ));
-    pick(
+    pick_path(
         &mut gui,
         "Choose open beam",
         &dir.path().join("reference-open.tif"),
     );
+    press(&mut gui, "Replace");
     assert_eq!(
         gui.state()
             .state
@@ -397,6 +331,7 @@ fn measured_tiff_axis_and_normalization() {
     );
     assert!(gui.state().state.open_beam_data.is_some());
     press(&mut gui, "Clear open beam");
+    press(&mut gui, "Replace");
     assert!(gui.state().state.open_beam_data.is_none() && gui.state().state.sample_data.is_some());
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     press(&mut gui, "Continue to Set up");
@@ -545,6 +480,7 @@ fn configure(gui: &mut Gui) {
             .detail
             .contains("both timing and path widths")
     );
+    press(gui, "Dismiss message");
     number(gui, "Timing width", 1.);
     number(gui, "Path width", 0.01);
     if !gui.state().state.expert {
@@ -794,3 +730,23 @@ mod gallery;
 
 pub(crate) mod surface;
 mod tools;
+
+fn check_unchanged_fit(state: &crate::state::AppState) {
+    let fit = state
+        .pixel_fit_result
+        .as_ref()
+        .unwrap()
+        .report
+        .as_ref()
+        .unwrap();
+    let current = crate::panel_settings::settings(state, fit.provenance.settings.path).unwrap();
+    assert_eq!(current, fit.provenance.settings);
+    assert_eq!(state.pixel_changed, Ok(false));
+    assert_eq!(crate::edits::stale(state), None);
+    if state.input_mode == crate::state::InputMode::TransmissionTiff {
+        assert!(matches!(
+            current.instrument,
+            Some(nereids_io::settings::TransmissionInstrument::Tabulated { .. })
+        ));
+    }
+}

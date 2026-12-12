@@ -165,11 +165,9 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
         retrieval::known_isotopes_for(z, lib).into_iter().collect();
     if !natural.iter().all(|(iso, _)| known_a.contains(&iso.a())) {
         let lib_label = design::library_name(lib);
-        state.notices.fail(
-            nereids_analysis::Operation::Fetch,
-            format!(
-                "Cannot build natural group — {lib_label} is missing one or more natural isotopes"
-            ),
+        state.notices.analysis(
+            crate::notice::Operation::Fetch,
+            nereids_analysis::AnalysisError::incomplete_group(lib_label),
         );
         return;
     }

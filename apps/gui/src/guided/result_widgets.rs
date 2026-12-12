@@ -149,12 +149,16 @@ pub(crate) fn save_tile_png(
     label: &str,
     path: &std::path::Path,
 ) {
+    let mut changed = |detail| {
+        state.notices.error(
+            crate::notice::Operation::Export,
+            "The map changed before the image was saved. Select the tile again and save it.".into(),
+            detail,
+        )
+    };
     let msg = {
         let Some(result) = state.spatial_result.as_ref() else {
-            state.notices.io(
-                nereids_analysis::Operation::Export,
-                IoError::ChangedTile("PNG save error: no results available".into()),
-            );
+            changed("PNG save error: no results available".into());
             return;
         };
         let n_density = result.density_count().min(result.isotope_labels.len());
@@ -177,20 +181,14 @@ pub(crate) fn save_tile_png(
             (None, None)
         };
         let Some(data) = data else {
-            state.notices.io(
-                nereids_analysis::Operation::Export,
-                IoError::ChangedTile(format!("PNG save error: tile {tile_idx} no longer exists")),
-            );
+            changed(format!("PNG save error: tile {tile_idx} no longer exists"));
             return;
         };
         if current_label != Some(label) {
-            state.notices.io(
-                nereids_analysis::Operation::Export,
-                IoError::ChangedTile(format!(
-                    "PNG not saved: results changed since the dialog was opened \
+            changed(format!(
+                "PNG not saved: results changed since the dialog was opened \
                  ('{label}' is no longer tile {tile_idx})"
-                )),
-            );
+            ));
             return;
         }
         let colormap = state
@@ -219,7 +217,7 @@ pub(crate) fn save_tile_png(
         };
         match save() {
             Ok(()) => format!("Saved PNG: {}", path.display()),
-            Err(e) => return state.notices.io(nereids_analysis::Operation::Export, e),
+            Err(e) => return state.notices.io(crate::notice::Operation::Export, e),
         }
     };
     state.notices.info(msg);
@@ -322,26 +320,34 @@ pub(crate) fn run_export(state: &mut AppState) {
 }
 
 pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
-    use nereids_analysis::Operation::Export;
+    use crate::notice::Operation::Export;
     use nereids_io::error::IoError::Destination;
     let dir = match state.export_directory {
         Some(ref d) => d.clone(),
         None => return,
     };
 
+    if dir.is_file() {
+        return state
+            .notices
+            .io(Export, IoError::NotADirectory(dir.display().to_string()));
+    }
     let staging = match tempfile::tempdir_in(&dir) {
         Ok(stage) => stage,
         Err(error) => {
             return state.notices.io(
-                nereids_analysis::Operation::Export,
+                crate::notice::Operation::Export,
                 nereids_io::error::IoError::Destination(error),
             );
         }
     };
-    let result = if let Some(report) = state
+    let format = state.export_kind();
+    let result = if let Some(maps) = state.spatial_result.as_ref().filter(|_| format.is_some()) {
+        let folder = (number > 1).then(|| format!("maps-{number}"));
+        write_export(&dir, staging.path(), folder.as_deref(), state, maps)
+    } else if let Some(report) = state
         .pixel_fit_result
         .as_ref()
-        .filter(|_| !state.inspecting_map())
         .and_then(|r| r.report.as_ref())
     {
         let name = if number == 1 {
@@ -350,13 +356,10 @@ pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
             format!("fit-{number}.json")
         };
         export_fit(&dir, staging.path(), &name, report, &state.progress).map_err(Destination)
-    } else if let Some(maps) = &state.spatial_result {
-        let folder = (number > 1).then(|| format!("maps-{number}"));
-        write_export(&dir, staging.path(), folder.as_deref(), state, maps)
     } else {
         return state
             .notices
-            .fail(Export, "This project has no fit report. Run the fit again.");
+            .analysis(Export, nereids_analysis::AnalysisError::missing_report());
     };
 
     match result {
@@ -366,7 +369,7 @@ pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
                 ProvenanceEventKind::Exported,
                 format!(
                     "Exported {} to {}",
-                    if state.pixel_fit_result.is_some() && !state.inspecting_map() {
+                    if format.is_none() {
                         "fit report"
                     } else {
                         state.export_format.label()
@@ -376,7 +379,6 @@ pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
             );
         }
         Err(Destination(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let format = state.export_kind();
             let next = (2..)
                 .find(|i| {
                     let candidate = match format {
@@ -491,8 +493,10 @@ fn write_export(
         dir.to_owned()
     };
     if let Err(e) = publish_files(&destination, &entries, |src, dst| std::fs::rename(src, dst)) {
-        if folder.is_some() {
-            std::fs::remove_dir(&destination).map_err(IoError::Destination)?;
+        if folder.is_some()
+            && let Err(cleanup) = std::fs::remove_dir(&destination)
+        {
+            tracing::error!(path=%destination.display(), %cleanup,"Could not remove export folder");
         }
         return Err(IoError::Destination(e));
     }
@@ -535,13 +539,10 @@ pub(crate) fn publish_files(
             Ok(())
         };
         if let Err(error) = publish() {
-            let mut failure = destination_error(&dest, error);
+            let failure = destination_error(&dest, error);
             for path in published {
                 if let Err(error) = std::fs::remove_file(&path) {
-                    failure = std::io::Error::other(format!(
-                        "{failure}. Could not remove {}. {error}",
-                        path.display()
-                    ));
+                    tracing::error!(path=%path.display(), %error,"Could not remove partial export");
                 }
             }
             return Err(failure);

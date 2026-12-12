@@ -1,6 +1,6 @@
+use crate::notice::Operation::{self, *};
 use crate::notice::Severity;
 use crate::state::{AppState, EndfFetchResult, EndfStatus, FetchTarget, GuidedStep};
-use nereids_analysis::Operation::{self, *};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering::Relaxed},
@@ -130,6 +130,7 @@ macro_rules! session {
             file_dead_pixels,
             detect_pixels,
             detected_dead_pixels,
+            detected_total,
             spectrum_path,
             axis,
             geometry,
@@ -341,6 +342,7 @@ fn commit(
                 normalized,
                 energies,
                 detected_dead_pixels,
+                detected_total,
                 dead_pixels,
                 uncertainty_is_estimated,
                 geometry,
@@ -475,10 +477,13 @@ fn commit(
 
 pub(crate) fn busy(s: &mut AppState) -> bool {
     if let Some(job) = &s.job {
-        s.notices.info(format!(
-            "{} is running. Wait for it to finish or cancel it, then try again.",
-            crate::notice::operation_name(job.op)
-        ));
+        s.notices.refuse(
+            s.guided_step,
+            format!(
+                "{} is running. Wait for it to finish or cancel it, then try again.",
+                crate::notice::operation_name(job.op)
+            ),
+        );
         return true;
     }
     false
@@ -499,10 +504,13 @@ pub(crate) fn start(
     }
     reap(s);
     if s.retiring.iter().any(|j| j.op == op) {
-        s.notices.info(format!(
-            "{} is still stopping. Wait a moment and try again.",
-            crate::notice::operation_name(op)
-        ));
+        s.notices.refuse(
+            s.guided_step,
+            format!(
+                "{} is still stopping. Wait a moment and try again.",
+                crate::notice::operation_name(op)
+            ),
+        );
         return;
     }
     let log_len = s.provenance_log.len();
@@ -598,8 +606,12 @@ pub(crate) fn poll(s: &mut AppState) {
             s.paused = Some(op);
             s.close_after_save = false;
             s.notices.source = source;
-            s.notices
-                .analysis(op, nereids_analysis::AnalysisError::worker_stopped());
+            s.notices.error(
+                op,
+                "The worker stopped unexpectedly. Retry the operation or reopen the project."
+                    .into(),
+                op.failure().into(),
+            );
         }
     }
 }

@@ -9,7 +9,7 @@ pub fn resolve_exposure(
 ) -> Result<Exposure, AnalysisError> {
     reduce::resolve_exposure(charges, override_ratio).map_err(|err| match err {
         nereids_io::error::IoError::InvalidParameter(message) => AnalysisError::Input(message),
-        _ => AnalysisError::Input(err.to_string()),
+        _ => err.into(),
     })
 }
 use std::sync::Arc;

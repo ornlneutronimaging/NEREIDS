@@ -18,7 +18,15 @@ fn format_edge(value: &Option<f64>) -> String {
 #[non_exhaustive]
 pub enum IoError {
     #[error("{0}")]
-    ChangedTile(String),
+    LocalEvaluation(String),
+    #[error("{0}")]
+    InstallEvaluation(String),
+    #[error("The selected input format does not match the data.")]
+    WrongInputKind,
+    #[error("The sample file is missing.")]
+    MissingSample,
+    #[error("The spectrum file is missing.")]
+    MissingSpectrum,
     #[error("Reload cancelled. Sample dimensions changed.")]
     ChangedDimensions,
     #[error("{0}")]
@@ -104,8 +112,18 @@ pub enum IoError {
 impl IoError {
     pub fn summary(&self) -> &'static str {
         match self {
-            Self::ChangedTile(_) => {
-                "The map changed before the image was saved. Select the tile again and save it."
+            Self::LocalEvaluation(_) => {
+                "The nuclear data file could not be read. Choose a readable evaluation for the isotope."
+            }
+            Self::InstallEvaluation(_) => {
+                "The nuclear data could not be saved. Check the isotope and cache permissions."
+            }
+            Self::WrongInputKind => {
+                "The file format does not match the input kind. Choose a matching file or change the input kind."
+            }
+            Self::MissingSample => "The sample file is missing. Choose a sample before reloading.",
+            Self::MissingSpectrum => {
+                "The spectrum file is missing. Choose a spectrum before reloading."
             }
             Self::ChangedDimensions => {
                 "The reloaded sample has different dimensions. Choose a sample with the original dimensions."
@@ -159,6 +177,48 @@ impl IoError {
             Self::Hdf5Error(_) => {
                 "The archive could not be read. Check the selected file and its contents."
             }
+        }
+    }
+}
+
+pub enum DataSource {
+    OpenBeam,
+    Spectrum,
+    Uncertainty,
+    Pulse,
+    Events,
+    Nexus,
+    Project,
+}
+
+impl IoError {
+    pub fn summary_for(&self, source: DataSource) -> &'static str {
+        use IoError::*;
+        match (source, self) {
+            (DataSource::OpenBeam, ShapeMismatch(_)) => {
+                "The open beam and sample have different dimensions. Choose an open beam with the same shape."
+            }
+            (DataSource::Spectrum, ShapeMismatch(_)) => {
+                "The spectrum length does not match the frame count. Supply one center per frame or all bin edges."
+            }
+            (DataSource::Uncertainty, ShapeMismatch(_)) => {
+                "The uncertainty stack has a different shape. Supply one uncertainty per observation."
+            }
+            (DataSource::Pulse, InvalidParameter(_)) => {
+                "The pulse file has invalid data. Choose a valid tabulated pulse file."
+            }
+            (DataSource::Events, FileNotFound(_, e))
+                if e.kind() == std::io::ErrorKind::NotFound =>
+            {
+                "The event file is missing. Choose the event file again before binning."
+            }
+            (DataSource::Nexus, Hdf5Error(_)) => {
+                "The NeXus archive could not be read. Choose an intact NeXus file."
+            }
+            (DataSource::Project, Hdf5Error(_)) => {
+                "The project archive could not be read. Choose an intact project file."
+            }
+            _ => self.summary(),
         }
     }
 }

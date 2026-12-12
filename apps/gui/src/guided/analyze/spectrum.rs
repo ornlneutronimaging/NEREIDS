@@ -164,7 +164,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         n_tof,
     }) else {
         if let Some(reason) = state.fit_path_requirement() {
-            ui.label(format!("{reason} {}", q::CHECK_GEOMETRY));
+            ui.label(reason);
         } else {
             ui.label("Load and normalize data to see spectrum.");
         }

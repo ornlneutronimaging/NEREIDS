@@ -69,6 +69,7 @@ fn forward_and_trace_tools() {
         assert!((v - (-0.8 * sigma(fe.awr, state.fm_temperature_k, e)).exp()).abs() < 1e-9);
     }
     press(&mut gui, "Apply to Set up");
+    press(&mut gui, "Replace");
     assert_eq!(gui.state().state.isotope_groups[0].members[1].ratio, 0.6);
     step(&mut gui, GuidedStep::Landing);
     activate(&mut gui, Role::Button, "Detectability");
@@ -106,7 +107,7 @@ fn forward_and_trace_tools() {
     assert!(gui.state().state.fm_spectrum.is_some() && gui.state().state.fm_stale);
     assert_eq!(
         gui.state().state.notices.latest.detail,
-        "Resolution file not loaded"
+        "The pulse data are missing. Load a tabulated pulse file."
     );
     step(&mut gui, GuidedStep::Configure);
     number(&mut gui, "Flight path", 0.);

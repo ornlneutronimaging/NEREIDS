@@ -72,7 +72,7 @@ pub(crate) struct FitFeedback {
 }
 
 /// A single provenance event in the session audit trail.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ProvenanceEvent {
     pub(crate) timestamp: std::time::SystemTime,
     pub(crate) kind: ProvenanceEventKind,

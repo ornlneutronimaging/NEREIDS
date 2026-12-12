@@ -26,7 +26,7 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
             label,
             super::blocked(state, crate::state::GuidedStep::Normalize),
         ) {
-            crate::jobs::start(state, nereids_analysis::Operation::Normalize, |state| {
+            crate::jobs::start(state, crate::notice::Operation::Normalize, |state| {
                 state.preparation_error = None;
                 if state.input_mode == InputMode::TiffPair {
                     normalize_data(state);
@@ -386,9 +386,9 @@ pub(crate) fn normalize_data(state: &mut AppState) {
 
     let (Some(sample), Some(open_beam)) = (state.sample_data.clone(), state.open_beam_data.clone())
     else {
-        state.notices.fail(
-            nereids_analysis::Operation::Normalize,
-            "Sample and open beam data are required.",
+        state.notices.analysis(
+            crate::notice::Operation::Normalize,
+            nereids_analysis::AnalysisError::rebin_counts(),
         );
         return;
     };
@@ -414,10 +414,9 @@ pub(crate) fn normalize_data(state: &mut AppState) {
                 Err(e) => {
                     state.normalized = None;
                     state.energies = None;
-                    state.notices.fail(
-                        nereids_analysis::Operation::Normalize,
-                        format!("{} conversion: {}", q::ENERGY.name, e),
-                    );
+                    state
+                        .notices
+                        .analysis(crate::notice::Operation::Normalize, e);
                     return;
                 }
             }
@@ -438,7 +437,7 @@ pub(crate) fn normalize_data(state: &mut AppState) {
         Err(e) => {
             state
                 .notices
-                .analysis(nereids_analysis::Operation::Normalize, e);
+                .analysis(crate::notice::Operation::Normalize, e);
         }
     }
 }
@@ -452,7 +451,7 @@ pub(crate) fn prepare_transmission(state: &mut AppState) {
         state.preparation_error = Some(error.to_string());
         state
             .notices
-            .analysis(nereids_analysis::Operation::Normalize, error);
+            .analysis(crate::notice::Operation::Normalize, error);
     }
 }
 
@@ -463,9 +462,8 @@ fn prepare(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> 
     let sample = state
         .sample_data
         .as_deref()
-        .ok_or_else(|| nereids_analysis::AnalysisError::Input("Load sample data first.".into()))?;
-    let energies = compute_energies(state, sample.dim().0)
-        .map_err(nereids_analysis::AnalysisError::Geometry)?;
+        .ok_or_else(nereids_analysis::AnalysisError::missing_sample)?;
+    let energies = compute_energies(state, sample.dim().0)?;
     if state.input_mode != InputMode::TransmissionTiff {
         return normalize_hdf5_with_ob(state, energies);
     }
@@ -505,24 +503,21 @@ fn normalize_hdf5_with_ob(
     let sample_arc = state
         .sample_data
         .as_ref()
-        .ok_or_else(|| nereids_analysis::AnalysisError::Input("Load sample data first.".into()))?
+        .ok_or_else(nereids_analysis::AnalysisError::missing_sample)?
         .clone();
     let ob_arc = state
         .open_beam_data
         .as_ref()
-        .ok_or_else(|| nereids_analysis::AnalysisError::Input("Load open beam data first.".into()))?
+        .ok_or_else(nereids_analysis::AnalysisError::missing_beam)?
         .clone();
 
     if sample_arc.shape() != ob_arc.shape() {
-        let message = format!(
-            "Sample dimensions {} differ from open-beam dimensions {}.",
-            crate::fit_display::dimensions(sample_arc.shape()),
-            crate::fit_display::dimensions(ob_arc.shape())
-        );
+        let message =
+            nereids_analysis::AnalysisError::unmatched_beam(sample_arc.shape(), ob_arc.shape());
         state.open_beam_data = None;
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
-        return Err(nereids_analysis::AnalysisError::Input(message));
+        return Err(message);
     }
 
     let result =
@@ -578,7 +573,7 @@ pub(crate) fn beamline_changed(state: &mut AppState) {
                 state.energies = None;
                 state
                     .notices
-                    .fail(nereids_analysis::Operation::Normalize, message);
+                    .analysis(crate::notice::Operation::Normalize, message);
             }
         }
     } else {
@@ -587,34 +582,26 @@ pub(crate) fn beamline_changed(state: &mut AppState) {
 }
 
 /// Compute energy bin centers using the loaded spectrum and its units.
-pub(crate) fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> {
-    state.spectrum_values().ok_or_else(|| {
-        "No spectrum file loaded — a spectrum file is required to define \
-         the energy axis. Load a spectrum file in the Load step before \
-         proceeding to normalization."
-            .to_string()
-    })?;
-
+pub(crate) fn compute_energies(
+    state: &AppState,
+    n_tof: usize,
+) -> Result<Vec<f64>, nereids_analysis::AnalysisError> {
+    use nereids_analysis::AnalysisError;
+    state
+        .spectrum_values()
+        .ok_or_else(AnalysisError::missing_axis)?;
     if state.axis.unit == SpectrumUnit::TofMicroseconds {
-        state
-            .require_flight_path()
-            .map_err(|_| crate::state::MEASURED_TIME_PATH_REQUIRED)?;
+        state.require_flight_path().map_err(|_| {
+            AnalysisError::Geometry(crate::state::MEASURED_TIME_PATH_REQUIRED.into())
+        })?;
     }
     let scale = nereids_analysis::energy_scale(
         state.geometry,
         state.axis.unit == SpectrumUnit::TofMicroseconds,
-    )
-    .map_err(|e| e.to_string())?;
-    let energies = state.axis.energies(scale).map_err(|e| e.to_string())?;
-
+    )?;
+    let energies = state.axis.energies(scale)?;
     if energies.len() != n_tof {
-        return Err(format!(
-            "{} has {} points but data has {} frames — check spectrum unit/kind settings",
-            q::GRID,
-            energies.len(),
-            n_tof
-        ));
+        return Err(AnalysisError::invalid_bin_count(energies.len(), n_tof));
     }
-
     Ok(energies)
 }

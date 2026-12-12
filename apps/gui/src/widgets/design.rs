@@ -500,14 +500,7 @@ pub(crate) fn apply_resolution_file(
 
 /// Map an `EndfLibrary` variant to its display name.
 pub(crate) fn library_name(lib: EndfLibrary) -> &'static str {
-    match lib {
-        EndfLibrary::EndfB8_0 => "ENDF/B-VIII.0",
-        EndfLibrary::EndfB8_1 => "ENDF/B-VIII.1",
-        EndfLibrary::Jeff3_3 => "JEFF-3.3",
-        EndfLibrary::Jendl5 => "JENDL-5",
-        EndfLibrary::Tendl2023 => "TENDL-2023",
-        EndfLibrary::Cendl3_2 => "CENDL-3.2",
-    }
+    lib.name()
 }
 
 /// Work item for the ENDF fetch worker.

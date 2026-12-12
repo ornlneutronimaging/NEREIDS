@@ -185,3 +185,46 @@ pub(super) fn walk(gui: &mut Gui) {
     gui.set_size(original);
     gui.run_steps(2);
 }
+
+pub(super) fn preferences() {
+    struct Storage(std::collections::HashMap<String, String>, bool);
+    impl eframe::Storage for Storage {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.into(), value);
+        }
+        fn flush(&mut self) {
+            self.1 = true;
+        }
+    }
+    let mut storage = Storage(Default::default(), false);
+    let mut gui = start();
+    let dir = tempfile::tempdir().unwrap();
+    gui.state_mut().state.remember(dir.path().join("gone.h5"));
+    gui.run_steps(2);
+    gui.get_by_label("gone.h5 · File missing");
+    press(&mut gui, "Remove");
+    assert!(gui.state().state.recent.is_empty());
+    activate(&mut gui, Role::CheckBox, "Expert");
+    press(&mut gui, "Help");
+    press(&mut gui, "Dark");
+    gui.state_mut().state.display.size = crate::theme::TextSize::Large;
+    eframe::App::save(gui.state_mut(), &mut storage);
+    assert!(storage.1);
+    let saved = NereidsApp::new(&egui::Context::default(), Some(&storage));
+    assert!(saved.state.expert);
+    assert_eq!(saved.state.display.size, crate::theme::TextSize::Large);
+    assert_eq!(saved.state.theme_preference, ThemePreference::Dark);
+    let paths = vec![dir.path().join("legacy.h5")];
+    eframe::set_value(
+        &mut storage,
+        "preferences",
+        &(true, ThemePreference::Light, &paths),
+    );
+    let old = NereidsApp::new(&egui::Context::default(), Some(&storage));
+    assert!(old.state.expert);
+    assert_eq!(old.state.theme_preference, ThemePreference::Light);
+    assert_eq!(old.state.recent, paths);
+}

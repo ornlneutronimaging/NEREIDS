@@ -31,6 +31,13 @@ fn fits_embedded_project_in_both_panels() {
         calibration.to_string(),
         "Free at least one geometry or pulse parameter for calibration."
     );
+    let saved_path = state.geometry.flight_path_m.take();
+    let error = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
+    assert_eq!(
+        error.summary(),
+        nereids_analysis::FlightPathReason::Calibration.message()
+    );
+    state.geometry.flight_path_m = saved_path;
     state.normalization_reference_ev = Some(-1.);
     run(state, Selection::Pixel);
     crate::jobs::wait(state);
@@ -138,4 +145,67 @@ fn fits_embedded_project_in_both_panels() {
     assert_eq!(crate::edits::stale(state), Some("Selected pixel"));
     state.selected_pixel = Some((0, 0));
     assert_eq!(crate::edits::stale(state), None);
+    let detected = ndarray::Array2::from_elem((1, 1), true);
+    let _ = state.set_detected_dead_pixels(Some(detected));
+    assert_eq!(crate::edits::stale(state), Some("Detected pixels"));
+    let _ = state.set_detected_dead_pixels(None);
+    assert_eq!(crate::edits::stale(state), None);
+
+    state.rois = vec![region];
+    state.selected_roi = Some(0);
+    run(state, Selection::Region);
+    crate::jobs::wait(state);
+    let report = state
+        .pixel_fit_result
+        .as_ref()
+        .unwrap()
+        .report
+        .as_ref()
+        .unwrap();
+    assert!(matches!(
+        report.selection,
+        nereids_analysis::Selection::Region(_)
+    ));
+    let regional = temp.path().join("regional.nrd.h5");
+    crate::project::on_save_project_picked(
+        state,
+        regional.clone(),
+        crate::state::SaveDataMode::Embedded,
+    );
+    crate::jobs::wait(state);
+    crate::project::load_project_from_path(state, &regional);
+    crate::jobs::wait(state);
+    assert_eq!(state.project_file_path.as_ref(), Some(&regional));
+    assert_eq!(state.pixel_changed, Ok(false));
+    assert_eq!(state.selected_roi, Some(0));
+    assert_eq!(crate::edits::stale(state), None);
+    let path = state
+        .pixel_fit_result
+        .as_ref()
+        .unwrap()
+        .report
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        crate::panel_settings::settings(state, path.provenance.settings.path).unwrap(),
+        path.provenance.settings
+    );
+
+    state.guided_step = crate::state::GuidedStep::Results;
+    state.map_cursor = None;
+    state.pixel_fit_result.as_mut().unwrap().report = None;
+    assert!(state.spatial_result.is_some() && state.export_kind().is_none());
+    let out = tempfile::tempdir().unwrap();
+    state.export_directory = Some(out.path().to_owned());
+    crate::jobs::start(state, crate::notice::Operation::Export, |w| {
+        crate::guided::result_widgets::run_export_as(w, 2)
+    });
+    crate::jobs::wait(state);
+    assert_eq!(
+        state.notices.latest.summary,
+        "This project has no fit report. Run the fit again."
+    );
+    assert_eq!(out.path().read_dir().unwrap().count(), 0);
+    state.map_cursor = Some((0, 0));
+    assert!(state.export_kind().is_some());
 }

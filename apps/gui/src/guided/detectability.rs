@@ -320,11 +320,7 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
 
         ui.add_enabled_ui(can_run, |ui| {
             if state.job.is_none() && design::btn_primary(ui, "Run Analysis").clicked() {
-                crate::jobs::start(
-                    state,
-                    nereids_analysis::Operation::Detect,
-                    run_detectability,
-                );
+                crate::jobs::start(state, crate::notice::Operation::Detect, run_detectability);
             }
         });
     });
@@ -541,9 +537,9 @@ pub(crate) fn run_detectability(state: &mut AppState) {
         .collect();
 
     if matrix_isotopes.is_empty() {
-        state.notices.fail(
-            nereids_analysis::Operation::Detect,
-            "Matrix isotope(s) need ENDF data",
+        state.notices.analysis(
+            crate::notice::Operation::Detect,
+            nereids_analysis::AnalysisError::missing_matrix(),
         );
         return;
     }
@@ -555,9 +551,7 @@ pub(crate) fn run_detectability(state: &mut AppState) {
         match nereids_analysis::energy_grid(e_min, e_max, n, nereids_analysis::Spacing::Log) {
             Ok(grid) => grid,
             Err(e) => {
-                state
-                    .notices
-                    .analysis(nereids_analysis::Operation::Detect, e);
+                state.notices.analysis(crate::notice::Operation::Detect, e);
                 return;
             }
         };
@@ -569,7 +563,9 @@ pub(crate) fn run_detectability(state: &mut AppState) {
     ) {
         Ok(rf) => rf,
         Err(msg) => {
-            state.notices.fail(nereids_analysis::Operation::Detect, msg);
+            state
+                .notices
+                .analysis(crate::notice::Operation::Detect, msg);
             state.detect_stale = true;
             return;
         }
@@ -599,9 +595,9 @@ pub(crate) fn run_detectability(state: &mut AppState) {
     );
 
     if results.is_empty() && errors.is_empty() {
-        state.notices.fail(
-            nereids_analysis::Operation::Detect,
-            "No trace isotopes had data to analyze",
+        state.notices.analysis(
+            crate::notice::Operation::Detect,
+            nereids_analysis::AnalysisError::missing_trace(),
         );
         return;
     }
@@ -610,15 +606,14 @@ pub(crate) fn run_detectability(state: &mut AppState) {
     if errors.is_empty() {
         state.notices.info("Detectability analysis complete".into());
     } else {
-        state.notices.fail(
-            nereids_analysis::Operation::Detect,
-            format!(
-                "Detectability analysis failed for {}",
+        state.notices.analysis(
+            crate::notice::Operation::Detect,
+            nereids_analysis::AnalysisError::trace_failure(
                 errors
                     .iter()
                     .map(|(name, e)| format!("{name}: {e}"))
                     .collect::<Vec<_>>()
-                    .join("; ")
+                    .join("; "),
             ),
         );
     }
@@ -635,7 +630,7 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
     if state.job.is_some() {
         return;
     }
-    if state.paused == Some(nereids_analysis::Operation::Fetch) {
+    if state.paused == Some(crate::notice::Operation::Fetch) {
         return;
     }
     use nereids_core::types::Isotope;

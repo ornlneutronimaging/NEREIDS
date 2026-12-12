@@ -30,7 +30,6 @@ pub(crate) const TRANSMISSION: &str = "Transmission";
 pub(crate) const MARKERS: &str = "Resonance markers";
 pub(crate) const ENERGY_AXIS: &str = "Energy (eV)";
 pub(crate) const TIME_AXIS: &str = "Time (µs)";
-pub(crate) const CHECK_GEOMETRY: &str = "Check time origin and flight path in Set up.";
 pub(crate) const MISSING_PATH: &str = "A flight path is required. Enter it in Set up.";
 pub(crate) const CALIBRATE_ORIGIN: &str = "Calibrate time origin";
 pub(crate) const CALIBRATE_PATH: &str = "Calibrate flight path";
@@ -41,8 +40,6 @@ pub(crate) const COUNTS_CONVERGED: &str = "Counts fit converged";
 pub(crate) const DENSITY_MAP: &str = "Density map";
 pub(crate) const OPEN_BEAM_REQUIRED: &str =
     " — An open beam is required to normalize and fit counts.";
-pub(crate) const REBIN_REQUIRES: &str = "Rebinning requires sample and open-beam counts.";
-pub(crate) const REBIN_SAMPLE: &str = "Load sample counts to rebin.";
 pub(crate) const PREPARE: &str = "Prepare transmission";
 pub(crate) const PREVIEW: &str = "Transmission preview";
 pub(crate) const PREVIEW_SPECTRUM: &str = "Transmission preview spectrum";
@@ -91,6 +88,15 @@ pub(crate) fn concentration_input(value: &mut f64) -> egui::DragValue<'_> {
         .max_decimals(1)
         .custom_formatter(|x, _| CONCENTRATION.value(x))
 }
+
+pub(crate) const CALIBRATION_FAILURE: &str =
+    "Calibration failed. Check the reference pixel, flight path and time origin.";
+
+pub(crate) const PULSE_FAILURE: &str =
+    "The pulse could not be loaded. Check the pulse file and flight path.";
+
+pub(crate) const DETECT_FAILURE: &str =
+    "Detectability could not be calculated. Check the trace data and energy range.";
 
 impl Quantity {
     pub(crate) fn range(self) -> RangeInclusive<f64> {

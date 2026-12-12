@@ -745,7 +745,7 @@ fn embedded_project_matches_library_calls() {
     let path = dir.path().join("fit.h5");
     let failed = predict_pixel(&tiled, &isotopes, &partial, 0, 4).unwrap_err();
     assert!(
-        matches!(&failed, AnalysisError::Io(message) if message.contains("nonnegative integer counts"))
+        matches!(&failed, AnalysisError::Io(message) if message.to_string().contains("nonnegative integer counts"))
     );
     let fitted = project.reports.map.replace(Arc::new(partial));
     save_project(&path, &project).unwrap();

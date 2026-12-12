@@ -1,8 +1,9 @@
 use crate::guided::analyze::Selection;
 use crate::notice::Action;
+use crate::notice::Operation;
 use crate::quantity as q;
 use crate::state::{AppState, FitInput, GuidedStep, ResolutionMode, RoiSelection};
-use nereids_analysis::{FitSettings, Geometry, Operation};
+use nereids_analysis::{FitSettings, Geometry};
 use nereids_io::project::{FitContext, PulseInput, ResultInputs};
 
 type Change = Box<dyn FnOnce(&mut AppState)>;
@@ -140,7 +141,7 @@ pub(crate) struct Inputs {
     geometry: Geometry,
     calibration: Option<nereids_core::records::SavedCalibration>,
     library: String,
-    detected_changed: bool,
+    detected_count: usize,
     pulse: Option<PulseInput>,
     path: FitInput,
     settings: FitSettings,
@@ -162,7 +163,7 @@ impl Inputs {
             geometry: s.geometry,
             calibration: s.calibration.as_ref().map(crate::project_calibration::save),
             library: crate::widgets::design::library_name(s.endf_library).into(),
-            detected_changed: false,
+            detected_count: s.detected_count(),
             pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
                 ResolutionMode::Gaussian {
                     delta_t_us,
@@ -193,7 +194,7 @@ impl Inputs {
             "Reference calibration"
         } else if self.library != b.library {
             "Nuclear data library"
-        } else if self.detected_changed {
+        } else if self.detected_count != b.detected_count {
             "Detected pixels"
         } else if self.path != b.path {
             "Fit path"
@@ -492,7 +493,7 @@ pub(crate) fn refit(s: &mut AppState) {
                 GuidedStep::Normalize => GuidedStep::Configure,
                 _ => GuidedStep::Normalize,
             };
-            s.notices.info(reason.into());
+            s.notices.refuse(s.guided_step, reason.into());
             return;
         }
     }
@@ -524,6 +525,7 @@ pub(crate) fn restored(
     s: &mut AppState,
     saved: Option<&ResultInputs>,
     detected_count: Option<usize>,
+    settings: Option<&FitSettings>,
 ) {
     let from_report =
         |p: &nereids_analysis::Provenance, changed: bool, context: Option<&FitContext>| {
@@ -536,12 +538,16 @@ pub(crate) fn restored(
             if let Some(library) = &p.endf_library {
                 inputs.library.clone_from(library);
             }
-            inputs.detected_changed = detected_count.is_some_and(|n| n != p.detected_count);
+            if detected_count.is_some() {
+                inputs.detected_count = p.detected_count;
+            }
             inputs.axis = p.axis.clone();
             inputs.calibration = p.calibration.clone();
             if changed {
                 inputs.geometry = p.geometry;
-                inputs.settings = p.settings.clone();
+                if settings != Some(&p.settings) {
+                    inputs.settings = p.settings.clone();
+                }
                 inputs.path = match p.settings.path {
                     nereids_analysis::FitPath::Counts => FitInput::RawCounts,
                     nereids_analysis::FitPath::Transmission => FitInput::NormalizedTransmission,

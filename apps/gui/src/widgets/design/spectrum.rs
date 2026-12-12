@@ -136,28 +136,26 @@ pub(crate) fn build_resolution_function(
     enabled: bool,
     mode: &ResolutionMode,
     flight_path_m: f64,
-) -> Result<Option<Resolution>, String> {
+) -> Result<Option<Resolution>, nereids_analysis::AnalysisError> {
     if !enabled {
         return Ok(None);
     }
     if !flight_path_m.is_finite() || flight_path_m <= 0. {
-        return Err(crate::state::BROADENING_PATH_REQUIRED.into());
+        return Err(nereids_analysis::AnalysisError::Geometry(
+            crate::state::BROADENING_PATH_REQUIRED.into(),
+        ));
     }
     match mode {
         ResolutionMode::Gaussian {
             delta_t_us: Some(t),
             delta_l_m: Some(l),
-        } => nereids_analysis::calibration::gaussian(flight_path_m, *t, *l)
-            .map(Some)
-            .map_err(|e| e.to_string()),
-        ResolutionMode::Gaussian { .. } => {
-            Err("Enter both timing and path widths in Set up.".into())
-        }
+        } => nereids_analysis::calibration::gaussian(flight_path_m, *t, *l).map(Some),
+        ResolutionMode::Gaussian { .. } => Err(nereids_analysis::AnalysisError::missing_widths()),
         ResolutionMode::Tabulated {
             data: Some(tab), ..
-        } => nereids_analysis::calibration::tabulated(Arc::clone(tab), flight_path_m)
-            .map(Some)
-            .map_err(|e| e.to_string()),
-        ResolutionMode::Tabulated { data: None, .. } => Err("Resolution file not loaded".into()),
+        } => nereids_analysis::calibration::tabulated(Arc::clone(tab), flight_path_m).map(Some),
+        ResolutionMode::Tabulated { data: None, .. } => {
+            Err(nereids_analysis::AnalysisError::missing_pulse())
+        }
     }
 }
