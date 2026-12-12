@@ -49,9 +49,14 @@ fn rate_and_included_bins() {
     assert_eq!(shift, Some(0.));
 }
 
-struct Arms;
+struct Arms {
+    trust: bool,
+}
 
 impl PoissonModel for Arms {
+    fn trust_region(&self) -> bool {
+        self.trust
+    }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
         Ok(vec![p[0], 2.0 * p[0] * p[1]])
     }
@@ -63,13 +68,10 @@ impl PoissonModel for Arms {
 #[test]
 fn open_and_sample() {
     faint_fixed_beam();
-    let fit = fit_poisson(
-        &Arms,
-        &[Some(20), Some(30)],
-        &[8.0, 0.4],
-        &[(1.0, 100.0), (0.01, 2.0)],
-    )
-    .unwrap();
+    let counts = [Some(20), Some(30)];
+    let start = [8., 0.4];
+    let limits = [(1., 100.), (0.01, 2.)];
+    let fit = fit_poisson(&Arms { trust: false }, &counts, &start, &limits).unwrap();
     close(fit.parameters[0], 20.0, 1e-7);
     close(fit.parameters[1], 0.75, 1e-8);
     close(
@@ -78,6 +80,26 @@ fn open_and_sample() {
         1e-9,
     );
     assert_eq!(fit.degrees_of_freedom, 0);
+
+    let joint = Arms { trust: true };
+    let trusted = fit_poisson(&joint, &counts, &start, &limits).unwrap();
+    assert!(trusted.iterations <= fit.iterations);
+    close(trusted.parameters[0], 20., 1e-7);
+    close(trusted.parameters[1], 0.75, 1e-8);
+    close(trusted.half_deviance, fit.half_deviance, 1e-14);
+
+    let start = [10., 0.74];
+    let limits = [(1., 100.), (0.74, 2.)];
+    let Err(PoissonError::IterationLimit(first)) =
+        super::fit_poisson(&joint, &counts, &start, &limits, &FitControl::new(1), 0)
+    else {
+        panic!("expected an intermediate point on the lower face")
+    };
+    close(first.parameters[0], 50. / (1. + 2. * 0.74), 1e-12);
+    assert_eq!(first.active_bounds, [None, Some(ActiveBound::Lower)]);
+    let released = fit_poisson(&joint, &counts, &start, &limits).unwrap();
+    assert_eq!(released.active_bounds, [None, None]);
+    close(released.parameters[1], 0.75, 1e-8);
 }
 
 fn faint_fixed_beam() {
@@ -155,7 +177,7 @@ fn faint_fixed_beam() {
 #[test]
 fn held_transmission() {
     let fit = fit_poisson(
-        &Arms,
+        &Arms { trust: false },
         &[Some(20), Some(30)],
         &[8.0, 0.4],
         &[(1.0, 100.0), (0.01, 0.5)],

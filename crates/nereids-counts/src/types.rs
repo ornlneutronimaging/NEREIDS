@@ -174,6 +174,11 @@ pub enum CountsError {
     Unidentifiable(&'static str),
     #[error("fit cannot identify {0}")]
     UnidentifiableParameters(String),
+    #[error("Calibration derivative worker for {parameter} {reason}.")]
+    DerivativeWorker {
+        parameter: String,
+        reason: &'static str,
+    },
     #[error("no included counts")]
     NoCounts,
     #[error("Invalid {quantity} ({value}) for the {arm} arm at bin {bin}, time {time_us} µs.")]

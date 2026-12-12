@@ -81,6 +81,7 @@ impl Reference {
 #[derive(Clone)]
 struct CalibrationModel<'a> {
     level: usize,
+    workers: usize,
     data: &'a CountsData,
     config: &'a CountsConfig,
     plans: Vec<GroupPlan<'a>>,
@@ -136,9 +137,7 @@ impl CalibrationModel<'_> {
             .filter_map(|(i, b)| b.free().then_some(i))
             .collect();
         let workers = if self.data.open.len() >= 1024 {
-            std::thread::available_parallelism()
-                .map_or(1, usize::from)
-                .min(4)
+            self.workers
         } else {
             1
         };
@@ -148,15 +147,25 @@ impl CalibrationModel<'_> {
                     .iter()
                     .map(|&i| {
                         let m = self.clone();
-                        scope.spawn(move || m.column(p, i))
+                        std::thread::Builder::new().spawn_scoped(scope, move || m.column(p, i))
                     })
                     .collect();
-                std::iter::once(self.clone().column(p, batch[0]))
-                    .chain(jobs.into_iter().map(|job| job.join().unwrap()))
-                    .collect::<Result<Vec<_>, _>>()
-            })?;
+                let mut columns = vec![self.column(p, batch[0])];
+                // Join every worker even if an earlier column failed.
+                for (&i, job) in batch[1..].iter().zip(jobs) {
+                    let failure = |reason| CountsError::DerivativeWorker {
+                        parameter: self.parameter_names[i].clone(),
+                        reason,
+                    };
+                    columns.push(match job {
+                        Ok(job) => job.join().unwrap_or_else(|_| Err(failure("panicked"))),
+                        Err(_) => Err(failure("could not start")),
+                    });
+                }
+                columns
+            });
             for (&i, column) in batch.iter().zip(columns) {
-                for (row, v) in rows.iter_mut().zip(column) {
+                for (row, v) in rows.iter_mut().zip(column?) {
                     row[i] = v;
                 }
             }
@@ -164,6 +173,12 @@ impl CalibrationModel<'_> {
         Ok(rows)
     }
     fn column(&self, p: &[f64], i: usize) -> Result<Vec<f64>, CountsError> {
+        let base = self.cache.take();
+        let result = self.difference(p, i);
+        self.cache.replace(base);
+        result
+    }
+    fn difference(&self, p: &[f64], i: usize) -> Result<Vec<f64>, CountsError> {
         let bound = &self.geometry[i];
         let h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
         let mut left = p.to_vec();
@@ -379,6 +394,11 @@ pub fn calibrate_counts_with_control(
     )?;
     let mut model = CalibrationModel {
         level: 0,
+        workers: std::env::var("RAYON_NUM_THREADS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(1)
+            .clamp(1, 4),
         data,
         config: &config,
         cache: std::cell::RefCell::new(Some((start[..geometry.len()].to_vec(), prepared))),

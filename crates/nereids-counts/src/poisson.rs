@@ -491,6 +491,11 @@ impl Scoring {
                                     }));
                                 }
                                 Err(
+                                    e @ PoissonError::Model(crate::CountsError::DerivativeWorker {
+                                        ..
+                                    }),
+                                ) => return Err(e),
+                                Err(
                                     e @ (PoissonError::Model(_)
                                     | PoissonError::Overflow { .. }
                                     | PoissonError::NumericalRange
@@ -660,7 +665,7 @@ pub(crate) fn fit_poisson(
                 && let Some(step) =
                     region.step(&scoring, model, counts, &parameters, bounds, deviance)
             {
-                Ok(step)
+                step
             } else {
                 region = trust::Region::new();
                 scoring.step(

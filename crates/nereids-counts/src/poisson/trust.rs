@@ -1,9 +1,10 @@
 use super::{
-    Bounds, MAX_LOG_INTENSITY_STEP, PoissonModel, Scoring, Step, active_bounds, half_deviance,
+    Bounds, MAX_LOG_INTENSITY_STEP, PoissonError, PoissonModel, Scoring, Step, active_bounds,
+    half_deviance,
 };
 
 pub(super) struct Region {
-    radius: f64,
+    radius: Option<f64>,
     hessian: Option<Vec<Vec<f64>>>,
 }
 
@@ -70,7 +71,7 @@ fn damped(
 impl Region {
     pub(super) fn new() -> Self {
         Self {
-            radius: f64::INFINITY,
+            radius: None,
             hessian: None,
         }
     }
@@ -83,7 +84,7 @@ impl Region {
         p: &[f64],
         bounds: &Bounds,
         deviance: f64,
-    ) -> Option<Step> {
+    ) -> Option<Result<Step, PoissonError>> {
         let local: Vec<_> = fisher.free.iter().map(|&j| p[j]).collect();
         let logs = model.log_intensities();
         let limits: Vec<_> = fisher
@@ -132,10 +133,10 @@ impl Region {
             set = &interior;
         }
         for attempt in 0..16 {
-            if norm(h, &d) > self.radius {
-                d = damped(&fisher.score, h, self.radius, |lambda| {
-                    direction(set, lambda)
-                })?;
+            if let Some(radius) = self.radius
+                && norm(h, &d) > radius
+            {
+                d = damped(&fisher.score, h, radius, |lambda| direction(set, lambda))?;
             }
             let length = norm(h, &d);
             let pred = predicted(&fisher.score, h, &d);
@@ -150,36 +151,50 @@ impl Region {
                 .expected(&trial)
                 .ok()
                 .and_then(|mu| Some((half_deviance(counts, &mu).ok()?, mu)));
-            let ratio = value
+            let reduction = value
                 .as_ref()
-                .map_or(f64::NEG_INFINITY, |(v, _)| (deviance - v) / pred);
-            if ratio < 0.25 {
+                .map_or(f64::NEG_INFINITY, |(v, _)| deviance - v);
+            let ratio = reduction / pred;
+            // Compare both curvature models on the same accepted displacement.
+            let restart = (corrected.is_some() && (0.1..0.25).contains(&ratio))
+                .then(|| predicted(&fisher.score, &fisher.information, &d))
+                .filter(|&gain| gain > 0. && (gain - reduction).abs() < (pred - reduction).abs());
+            let quality = reduction / restart.unwrap_or(pred);
+            if quality < 0.25 {
                 let slope = dot(&fisher.score, &d);
-                let factor = (0.5 * slope / (slope - ratio * pred)).clamp(0.1, 0.5);
-                self.radius = length * factor;
-            } else if ratio >= 0.75 {
-                self.radius = length * 2.;
+                let factor = (0.5 * slope / (slope - reduction)).clamp(0.1, 0.5);
+                self.radius = Some(length * factor);
+            } else if quality >= 0.75 {
+                self.radius = Some(self.radius.unwrap_or_default().max(length * 2.));
             }
             if ratio >= 0.1 {
+                // A negative predicted deviance cannot diagnose persistent excess curvature.
+                let start_correction = pred <= deviance && (attempt > 0 || ratio < 0.75);
                 let (deviance, mu) = value?;
-                let jac = model.jacobian(&trial).ok()?;
+                let jac = match model.jacobian(&trial) {
+                    Err(e @ PoissonError::Model(crate::CountsError::DerivativeWorker { .. })) => {
+                        return Some(Err(e));
+                    }
+                    other => other.ok()?,
+                };
                 let included = counts.iter().flatten().count();
                 let scoring =
                     Scoring::evaluate(counts, &mu, &jac, &active_bounds(&trial, bounds), included)
                         .ok()?;
-                if fisher.free == scoring.free
-                    && (corrected.is_some() || attempt > 0 || ratio < 0.75)
+                if restart.is_none()
+                    && fisher.free == scoring.free
+                    && (corrected.is_some() || start_correction)
                     && !fisher.free.iter().any(|&j| {
                         (trial[j] == bounds[j].0 || trial[j] == bounds[j].1) && trial[j] != p[j]
                     })
                 {
                     self.hessian = update(h.to_vec(), &fisher.score, &scoring.score, &d);
                 }
-                return Some(Step::Accepted {
+                return Some(Ok(Step::Accepted {
                     parameters: trial,
                     deviance,
                     scoring,
-                });
+                }));
             }
         }
         None
