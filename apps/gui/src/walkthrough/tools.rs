@@ -82,7 +82,7 @@ fn forward_and_trace_tools() {
     activate(&mut gui, Role::CheckBox, "Expert");
     gui.get_by_label("Advanced").click_accesskit();
     gui.run_steps(3);
-    number(&mut gui, "Energy points:", 100.);
+    number(&mut gui, "Energy points", 100.);
     press(&mut gui, "Run Analysis");
     let s = &gui.state().state;
     assert_eq!(s.status_message, "Detectability analysis complete");
@@ -107,7 +107,7 @@ fn forward_and_trace_tools() {
         "Resolution file not loaded"
     );
     step(&mut gui, GuidedStep::Configure);
-    number(&mut gui, "Flight path (m)", 0.);
+    number(&mut gui, "Flight path", 0.);
     step(&mut gui, GuidedStep::Landing);
     activate(&mut gui, Role::Button, "Detectability");
     combo(&mut gui, "Family", "Gaussian");

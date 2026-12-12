@@ -14,20 +14,65 @@ pub(super) fn defaults(index: usize) {
     let kind = KINDS[index];
     let mut gui = start();
     gui.set_size(egui::vec2(1024., 700.));
-    flow(&mut gui, kind, |gui, _| layout(gui), true);
+    flow(&mut gui, kind);
     if index == 0 || index == 2 {
-        extras(&mut gui, |gui, name| {
-            if name == "map" {
-                layout(gui)
-            }
-        });
+        extras(&mut gui);
     }
 }
 
-fn layout(gui: &Gui) {
+pub(super) fn layout(gui: &Gui) {
     let state = &gui.state().state;
     assert!(!state.expert);
     let step = state.guided_step;
+    let metrics = state
+        .egui_ctx
+        .as_ref()
+        .unwrap()
+        .data(|d| d.get_temp::<Layout>(egui::Id::new("layout")))
+        .unwrap();
+    let (title, action) = metrics.title.unwrap();
+    assert!(
+        (title.center().y - action.center().y).abs() <= 6. && title.right() < action.left(),
+        "{step:?} title {title:?} action {action:?}"
+    );
+    for (label, field) in &metrics.fields {
+        assert!(
+            label.right() <= field.left() && (label.center().y - field.center().y).abs() < 10.,
+            "{step:?} label {label:?} field {field:?}"
+        );
+    }
+    if matches!(
+        step,
+        GuidedStep::Configure | GuidedStep::Load | GuidedStep::Normalize
+    ) {
+        assert!(!metrics.cards.is_empty());
+        for card in &metrics.cards {
+            assert!(
+                (card.right() - action.right()).abs() < 2.
+                    && (card.left() - title.left()).abs() < 2.,
+                "{step:?} {card:?} vs {title:?} and {action:?}"
+            );
+        }
+    }
+    if step == GuidedStep::Analyze {
+        let rect = metrics.plot.unwrap();
+        eprintln!("Spectrum {rect:?}");
+        assert!(
+            rect.height() >= 240. && rect.bottom() <= 672.,
+            "plot {rect:?}"
+        );
+        let image = gui
+            .get(
+                By::new()
+                    .role(Role::Button)
+                    .label_contains("at the selected time bin"),
+            )
+            .rect();
+        assert!(
+            image.top() > action.bottom() && image.bottom() <= rect.top() && image.height() >= 120.,
+            "{image:?}"
+        );
+    }
     let ctx = state.egui_ctx.as_ref().unwrap();
     let screen = ctx.content_rect();
     let accent = crate::theme::ThemeColors::from_ctx(ctx).accent;
@@ -60,21 +105,6 @@ fn layout(gui: &Gui) {
         }
         let rect = node.rect();
         let name = n.label().unwrap_or_else(|| format!("{:?}", n.role()));
-        if [
-            "Transmission",
-            "Measured",
-            "Fit",
-            "c · OB",
-            "TOF position",
-            "Fitted",
-            "Expected sample",
-            "Expected open",
-        ]
-        .contains(&name.as_str())
-            && n.role() == Role::CheckBox
-        {
-            continue;
-        }
         assert!(
             screen.contains_rect(rect) && rect.is_positive(),
             "{step:?}: {name} clipped {rect:?}"
@@ -85,11 +115,36 @@ fn layout(gui: &Gui) {
                 "{step:?}: {name} {rect:?} overlaps {other} {b:?}"
             );
         }
+        if matches!(n.role(), Role::SpinButton | Role::ComboBox) {
+            assert!(
+                metrics
+                    .fields
+                    .iter()
+                    .any(|(_, f)| f.contains(rect.center())),
+                "{step:?} unlabelled field {name} {rect:?}"
+            );
+        }
         controls.push((name, rect));
+    }
+    if step == GuidedStep::Analyze {
+        let mut rows = vec![];
+        for (_, r) in &controls {
+            if metrics.cards.iter().any(|card| card.contains(r.center()))
+                && rows.iter().all(|y: &f32| (r.center().y - *y).abs() > 10.)
+            {
+                rows.push(r.center().y);
+            }
+        }
+        assert!(
+            (1..=2).contains(&rows.len()),
+            "Analyze rows {rows:?} {controls:?}"
+        );
     }
     let count = controls
         .iter()
-        .filter(|(name, r)| !(r.top() < 48. && name.chars().any(|c| c.is_ascii_digit())))
+        .filter(|(name, r)| {
+            !(r.top() < 48. && (name == "Home" || name.chars().any(|c| c.is_ascii_digit())))
+        })
         .count();
     assert!((1..=14).contains(&count), "{step:?}: {count} {controls:?}");
     eprintln!(
@@ -98,7 +153,7 @@ fn layout(gui: &Gui) {
     );
 }
 
-fn flow(gui: &mut Gui, kind: InputMode, mut visit: impl FnMut(&mut Gui, &str), extended: bool) {
+fn flow(gui: &mut Gui, kind: InputMode) {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -138,14 +193,13 @@ fn flow(gui: &mut Gui, kind: InputMode, mut visit: impl FnMut(&mut Gui, &str), e
     )
     .unwrap();
     gui.run_steps(3);
-    visit(gui, "home");
+    layout(gui);
     pick(gui, "Open data", &sample);
     if kind == InputMode::Hdf5Event {
         combo(gui, "Input kind", "Event file");
-        let s = &mut gui.state_mut().state;
-        s.event_n_bins = 16;
-        s.event_tof_min_us = 400.;
-        s.event_tof_max_us = 560.;
+        number(gui, "Bins", 16.);
+        number(gui, "Start", 400.);
+        number(gui, "End", 560.);
     }
     if matches!(kind, InputMode::TransmissionTiff | InputMode::TiffPair) {
         pick(gui, "Spectrum file", &axis);
@@ -158,26 +212,20 @@ fn flow(gui: &mut Gui, kind: InputMode, mut visit: impl FnMut(&mut Gui, &str), e
         } else {
             path
         };
-        pick(gui, "Open beam", &open);
+        pick(gui, "Choose open beam", &open);
         if kind == InputMode::Hdf5Event {
             press(gui, "Bin events");
         }
     }
     assert_eq!(gui.state().state.input_mode, kind);
-    visit(gui, "load");
+    layout(gui);
     press(gui, "Continue to Set up");
-    let mut source = crate::state::AppState::default();
-    crate::project::load_project_from_path(&mut source, &fixtures.join("single-pixel.h5"));
-    let s = &mut gui.state_mut().state;
-    s.isotope_entries = source.isotope_entries;
-    s.counts_settings = source.counts_settings;
-    s.transmission_settings = source.transmission_settings;
-    crate::panel_settings::apply(s);
-    gui.run_steps(2);
-    number(gui, "Flight path (m)", 12.5);
-    number(gui, "Time origin (µs)", 0.);
-    visit(gui, "setup");
-    if extended {
+    layout(gui);
+    add_iron(gui);
+    number(gui, "Flight path", 12.5);
+    number(gui, "Time origin", 0.);
+    layout(gui);
+    {
         shortcut(gui, egui::Modifiers::COMMAND, egui::Key::S);
         assert!(gui.state().state.show_save_modal);
         press(gui, "Cancel");
@@ -188,7 +236,7 @@ fn flow(gui: &mut Gui, kind: InputMode, mut visit: impl FnMut(&mut Gui, &str), e
         assert!(!gui.state().state.has_results());
     }
     press(gui, "Continue to Normalize");
-    visit(gui, "normalize");
+    layout(gui);
     press(
         gui,
         if is_transmission {
@@ -197,7 +245,7 @@ fn flow(gui: &mut Gui, kind: InputMode, mut visit: impl FnMut(&mut Gui, &str), e
             "Normalize"
         },
     );
-    visit(gui, "preview");
+    layout(gui);
     press(gui, "Continue to Analyze");
     let expected = if is_transmission {
         FitInput::NormalizedTransmission
@@ -205,7 +253,8 @@ fn flow(gui: &mut Gui, kind: InputMode, mut visit: impl FnMut(&mut Gui, &str), e
         FitInput::RawCounts
     };
     assert_eq!(gui.state().state.fit_input, expected);
-    visit(gui, "analyze");
+    check_defaults(gui);
+    layout(gui);
     press(gui, "Fit pixel");
     assert_eq!(
         gui.state().state.guided_step,
@@ -213,60 +262,70 @@ fn flow(gui: &mut Gui, kind: InputMode, mut visit: impl FnMut(&mut Gui, &str), e
         "{}",
         gui.state().state.status_message
     );
-    visit(gui, "results");
-    if extended {
-        let before = gui
-            .state()
-            .state
-            .pixel_fit_result
-            .as_ref()
-            .unwrap()
-            .densities
-            .clone();
-        press(gui, "Export");
-        pick(gui, "Choose export folder", root);
-        press(gui, "Export results");
-        assert!(root.join("fit.json").is_file());
-        let saved = root.join("fit.nrd.h5");
-        save(gui, &saved);
-        for _ in 0..5 {
-            shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
-        }
-        press(gui, "fit.nrd.h5");
-        let state = &gui.state().state;
-        assert_eq!(state.guided_step, GuidedStep::Results);
-        assert_eq!(state.pixel_fit_result.as_ref().unwrap().densities, before);
+    layout(gui);
+    round_trip(gui, root);
+}
+
+pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
+    let before = gui
+        .state()
+        .state
+        .pixel_fit_result
+        .as_ref()
+        .unwrap()
+        .densities
+        .clone();
+    press(gui, "Export");
+    pick(gui, "Choose export folder", root);
+    press(gui, "Export results");
+    assert!(root.join("fit.json").is_file());
+    let saved = root.join("fit.nrd.h5");
+    save(gui, &saved);
+    for _ in 0..5 {
+        shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
+    }
+    press(gui, "fit.nrd.h5");
+    let state = &gui.state().state;
+    assert_eq!(state.guided_step, GuidedStep::Results);
+    assert_eq!(state.pixel_fit_result.as_ref().unwrap().densities, before);
+}
+
+pub(super) fn check_defaults(gui: &Gui) {
+    use nereids_analysis::defaults;
+    let state = &gui.state().state;
+    assert_eq!(state.temperature_k, defaults::TEMPERATURE_K);
+    assert!(!state.fit_temperature);
+    let panel = match state.fit_input {
+        FitInput::RawCounts => crate::panel_settings::counts(state),
+        FitInput::NormalizedTransmission => crate::panel_settings::transmission(state),
+    };
+    assert_eq!(
+        panel.spectrum.normalization,
+        defaults::normalization(true, false)
+    );
+    assert!(!panel.spectrum.groups.is_empty());
+    for group in &panel.spectrum.groups {
+        assert_eq!(group.density, defaults::density(defaults::INITIAL_DENSITY));
     }
 }
 
 #[test]
-#[ignore = "slow: four input kinds through export and project reload with optional gallery rendering"]
+#[ignore = "slow: physical counts and transmission fits with optional gallery rendering"]
 fn input_round_trips() {
-    #[cfg(not(feature = "gallery"))]
-    for kind in KINDS {
-        let mut gui = start();
-        gui.set_size(egui::vec2(1440., 900.));
-        flow(&mut gui, kind, |gui, _| layout(gui), true);
-        extras(&mut gui, |_, _| {});
-    }
-    #[cfg(feature = "gallery")]
-    capture();
+    gallery::capture();
 }
 
-fn extras(gui: &mut Gui, mut visit: impl FnMut(&mut Gui, &str)) {
+fn extras(gui: &mut Gui) {
     for name in ["Residuals", "Provenance", "Export"] {
         press(gui, name);
-        visit(gui, name);
     }
     press(gui, "Fit");
-    tools::tool_round_trip(gui, &mut visit);
+    tools::tool_round_trip(gui, |_, _| {});
     press(gui, "Save");
-    visit(gui, "save");
     press(gui, "Cancel");
     let prev = |gui: &mut Gui| shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
     prev(gui);
     activate(gui, Role::CheckBox, "Expert");
-    visit(gui, "analyze-expert");
     activate(gui, Role::CheckBox, "Expert");
     combo(gui, "Fit target", "Map");
     press(gui, "Fit map");
@@ -277,11 +336,9 @@ fn extras(gui: &mut Gui, mut visit: impl FnMut(&mut Gui, &str)) {
     }
     gui.run_steps(3);
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
-    visit(gui, "map");
+    layout(gui);
     combo(gui, "Map", "Fit quality");
-    visit(gui, "fit-quality");
     press(gui, "Summary");
-    visit(gui, "summary");
     prev(gui);
     combo(gui, "Fit target", "Pixel");
     press(gui, "Fit pixel");
@@ -293,69 +350,16 @@ fn extras(gui: &mut Gui, mut visit: impl FnMut(&mut Gui, &str)) {
     prev(gui);
     prev(gui);
     activate(gui, Role::CheckBox, "Expert");
-    visit(gui, "normalize-expert");
     prev(gui);
-    visit(gui, "setup-expert");
     gui.get_by_label("Calibrate from a reference sample")
         .click_accesskit();
     gui.run_steps(16);
-    visit(gui, "reference");
     prev(gui);
-    visit(gui, "load-expert");
     activate(gui, Role::CheckBox, "Expert");
     prev(gui);
     press(gui, "Periodic table");
-    visit(gui, "periodic-table");
     press(gui, "Close");
-    tools::tool_round_trip(gui, |gui, s| visit(gui, &format!("home-{s}")));
-}
-
-#[cfg(feature = "gallery")]
-fn capture() {
-    use crate::state::ThemePreference;
-    use std::io::Write;
-    let output = std::path::PathBuf::from(
-        std::env::var_os("NEREIDS_GALLERY_DIR").expect("Set NEREIDS_GALLERY_DIR"),
-    );
-    std::fs::create_dir_all(&output).unwrap();
-    let mut index = std::fs::File::create(output.join("index.md")).unwrap();
-    writeln!(index, "# NEREIDS desktop screens").unwrap();
-    for (width, height) in [(1440, 900), (1024, 700)] {
-        for (theme, preference) in [
-            ("light", ThemePreference::Light),
-            ("dark", ThemePreference::Dark),
-        ] {
-            for kind in KINDS {
-                let mut gui = Harness::builder()
-                    .with_size([width as f32, height as f32])
-                    .with_pixels_per_point(1.)
-                    .wgpu()
-                    .build_eframe(|cc| {
-                        egui_extras::install_image_loaders(&cc.egui_ctx);
-                        crate::theme::configure_fonts(&cc.egui_ctx);
-                        let mut app = NereidsApp::new(&cc.egui_ctx, None);
-                        app.state.theme_preference = preference;
-                        app.state.file_dialogs.test_picks = Some(Default::default());
-                        app
-                    });
-                writeln!(index, "\n## {kind:?} · {theme} · {width} × {height}\n").unwrap();
-                let mut record = |gui: &mut Gui, screen: &str| {
-                    gui.remove_cursor();
-                    gui.run_steps(3);
-                    let image = gui.render().unwrap();
-                    assert_eq!(image.dimensions(), (width, height));
-                    let slug = screen.to_lowercase().replace(' ', "-");
-                    let name = format!("{kind:?}-{slug}-{theme}-{width}.png");
-                    image.save(output.join(&name)).unwrap();
-                    writeln!(index, "- [{screen}]({name})").unwrap();
-                };
-                flow(&mut gui, kind, &mut record, false);
-                if width == 1440 && matches!(kind, InputMode::TiffPair | InputMode::Hdf5Histogram) {
-                    extras(&mut gui, &mut record);
-                }
-            }
-        }
-    }
+    tools::tool_round_trip(gui, |_, _| {});
 }
 
 pub(super) fn preferences() {
@@ -379,4 +383,34 @@ pub(super) fn preferences() {
     let saved = NereidsApp::new(&egui::Context::default(), Some(&storage));
     assert!(saved.state.expert);
     assert_eq!(saved.state.theme_preference, ThemePreference::Dark);
+}
+
+#[derive(Clone, Default)]
+struct Layout {
+    title: Option<(egui::Rect, egui::Rect)>,
+    fields: Vec<(egui::Rect, egui::Rect)>,
+    cards: Vec<egui::Rect>,
+    plot: Option<egui::Rect>,
+}
+
+fn record(ctx: &egui::Context, apply: impl FnOnce(&mut Layout)) {
+    ctx.data_mut(|d| apply(d.get_temp_mut_or_default(egui::Id::new("layout"))));
+}
+
+pub(crate) fn record_title(ctx: &egui::Context, label: egui::Rect, control: egui::Rect) {
+    record(ctx, |m| {
+        *m = Layout {
+            title: Some((label, control)),
+            ..Default::default()
+        }
+    });
+}
+pub(crate) fn record_field(ctx: &egui::Context, label: egui::Rect, control: egui::Rect) {
+    record(ctx, |m| m.fields.push((label, control)));
+}
+pub(crate) fn record_card(ctx: &egui::Context, card: egui::Rect) {
+    record(ctx, |m| m.cards.push(card));
+}
+pub(crate) fn record_plot(ctx: &egui::Context, rect: egui::Rect) {
+    record(ctx, |m| m.plot = Some(rect));
 }

@@ -5,6 +5,7 @@
 //! chips that add the isotope to the appropriate target list (Configure,
 //! Forward Model, or Detectability).
 
+use super::design;
 use crate::state::{
     AppState, DetectTraceEntry, EndfStatus, GroupMemberState, IsotopeEntry, IsotopeGroupEntry,
     PeriodicTableTarget,
@@ -317,14 +318,12 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
 
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
-                            ui.label("Density (atoms/barn):");
-                            ui.add(
-                                egui::DragValue::new(&mut state.periodic_table_density)
-                                    .speed(0.0001)
-                                    .range(1e-6..=1.0)
-                                    .max_decimals(6),
-                            );
-
+                            design::field(ui, "Density", "atoms/barn", "", |ui| {
+                                ui.add(
+                                    design::density_input(&mut state.periodic_table_density)
+                                        .range(1e-6..=1.),
+                                )
+                            });
                             let fetching = state.is_fetching_endf;
                             ui.label(lib_label);
                             let already = state.isotope_groups.iter().any(|g| g.z == z);
@@ -423,16 +422,18 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                     .default_open(false)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Z:");
-                            ui.add(
-                                egui::DragValue::new(&mut state.periodic_table_custom_z)
-                                    .range(1..=118_u32),
-                            );
-                            ui.label("A:");
-                            ui.add(
-                                egui::DragValue::new(&mut state.periodic_table_custom_a)
-                                    .range(1..=999_u32),
-                            );
+                            design::field(ui, "Z", "", "", |ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut state.periodic_table_custom_z)
+                                        .range(1..=118_u32),
+                                )
+                            });
+                            design::field(ui, "A", "", "", |ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut state.periodic_table_custom_a)
+                                        .range(1..=999_u32),
+                                )
+                            });
                         });
                         if state.periodic_table_custom_z > state.periodic_table_custom_a {
                             state.periodic_table_custom_a = state.periodic_table_custom_z;
@@ -473,19 +474,23 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                     ui.horizontal(|ui| {
                         let is_ppm =
                             state.periodic_table_target == PeriodicTableTarget::DetectTrace;
-                        let label = if is_ppm {
-                            "Conc. (ppm):"
+                        if is_ppm {
+                            design::field(ui, "Concentration", "ppm", "", |ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut state.periodic_table_density)
+                                        .speed(10.)
+                                        .range(0.1..=1e6)
+                                        .max_decimals(1),
+                                )
+                            });
                         } else {
-                            "Density (atoms/barn):"
-                        };
-                        ui.label(label);
-                        ui.add(
-                            egui::DragValue::new(&mut state.periodic_table_density)
-                                .speed(if is_ppm { 10.0 } else { 0.0001 })
-                                .range(if is_ppm { 0.1..=1e6 } else { 1e-6..=1.0 })
-                                .max_decimals(if is_ppm { 1 } else { 6 }),
-                        );
-
+                            design::field(ui, "Density", "atoms/barn", "", |ui| {
+                                ui.add(
+                                    design::density_input(&mut state.periodic_table_density)
+                                        .range(1e-6..=1.),
+                                )
+                            });
+                        }
                         let fetching = match state.periodic_table_target {
                             PeriodicTableTarget::Configure
                             | PeriodicTableTarget::ConfigureGroup => state.is_fetching_endf,

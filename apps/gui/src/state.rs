@@ -56,6 +56,7 @@ pub(crate) struct AppState {
     pub(crate) axis: nereids_analysis::Axis,
 
     pub(crate) geometry: Geometry,
+    pub(crate) file_geometry: Geometry,
     pub(crate) proton_charge_sample: f64,
     pub(crate) proton_charge_ob: f64,
 
@@ -557,6 +558,7 @@ impl Default for AppState {
             },
 
             geometry: Geometry::default(),
+            file_geometry: Geometry::default(),
             proton_charge_sample: 1.0,
             proton_charge_ob: 1.0,
 

@@ -25,7 +25,13 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                 .fit_to_exact_size(egui::vec2(22.0, 22.0));
                 ui.add(logo);
 
-                ui.label(egui::RichText::new("NEREIDS").strong().size(14.0));
+                if ui
+                    .add(egui::Button::new("Home").frame(false))
+                    .on_hover_text("NEREIDS Home")
+                    .clicked()
+                {
+                    state.guided_step = crate::state::GuidedStep::Landing;
+                }
 
                 crate::guided::step_bar(ui, state);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

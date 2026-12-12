@@ -240,24 +240,7 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     state.counts_pixel = f.counts.clone();
-    let summary = if let Some(c) = &f.counts {
-        format!(
-            "Fit quality (half deviance) {:.4}, {} degrees of freedom",
-            c.half_deviance, c.degrees_of_freedom
-        )
-    } else {
-        format!(
-            "Fit quality (reduced chi-square) = {:.4}{}",
-            f.statistic
-                .reduced(f.degrees_of_freedom)
-                .unwrap_or(f64::NAN),
-            if f.errors_scaled_by_residual_variance {
-                " (errors scaled by residual variance)"
-            } else {
-                ""
-            }
-        )
-    };
+    let summary = crate::guided::result_widgets::quality(&f);
     let result = crate::fit_display::SpectrumDisplay::from_report(Arc::new(f));
     state.last_fit_feedback = Some(FitFeedback {
         success: true,

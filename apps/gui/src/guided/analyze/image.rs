@@ -52,8 +52,10 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
                     0..=n_bins.saturating_sub(1),
                 )
                 .show_value(true);
-                ui.add_sized([slider_width, 18.0], slider)
-                    .on_hover_text("TOF slice shown in the image");
+                design::field(ui, "Time bin", "", "", |ui| {
+                    ui.add_sized([slider_width, 18.0], slider)
+                })
+                .on_hover_text("TOF slice shown in the image");
             }
         }
     });
@@ -78,15 +80,21 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .unwrap()
                     .index_axis(Axis(0), state.analyze_tof_slice_index)
                     .to_owned();
-                ("Sample counts (TOF slice):", s)
+                ("Sample counts at the selected time bin", s)
             } else {
                 let s = norm
                     .transmission
                     .index_axis(Axis(0), state.analyze_tof_slice_index)
                     .to_owned();
-                ("Transmission (TOF slice):", s)
+                ("Transmission at the selected time bin", s)
             };
             ui.label(label);
+            let reserve = if state.expert || !state.rois.is_empty() {
+                80.
+            } else {
+                44.
+            };
+            let height = (ui.available_height() - reserve).max(120.);
 
             let sel_roi = state.selected_roi;
             let sel_px = if sel_roi.is_some() {
@@ -94,15 +102,19 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
             } else {
                 state.selected_pixel
             };
-            let (editor_result, image_rect) = show_image_with_roi_editor(
-                ui,
-                &slice,
-                label,
-                crate::state::Colormap::Viridis,
-                &state.rois,
-                sel_roi,
-                sel_px,
-            );
+            let (editor_result, image_rect) = ui
+                .allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
+                    show_image_with_roi_editor(
+                        ui,
+                        &slice,
+                        label,
+                        crate::state::Colormap::Viridis,
+                        &state.rois,
+                        sel_roi,
+                        sel_px,
+                    )
+                })
+                .inner;
             apply_roi_editor_result(state, editor_result);
             image_color_bar(
                 ui,
@@ -176,12 +188,16 @@ fn image_color_bar(
         egui::Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color),
         egui::StrokeKind::Inside,
     );
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(format_value(vmin)).small().weak());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(format_value(vmax)).small().weak());
-        });
-    });
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 16.),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.label(egui::RichText::new(format_value(vmin)).small().weak());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(format_value(vmax)).small().weak());
+            });
+        },
+    );
 }
 
 fn format_value(value: f64) -> String {
@@ -191,6 +207,9 @@ fn format_value(value: f64) -> String {
         format!("{value:.3e}")
     } else {
         format!("{value:.4}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
     }
 }
 

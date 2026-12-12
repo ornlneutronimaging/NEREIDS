@@ -12,6 +12,82 @@ use std::sync::{Arc, mpsc};
 /// Premultiplied color for resonance energy markers.
 pub(crate) const RESONANCE_DIP_COLOR: Color32 = Color32::from_rgba_premultiplied(35, 15, 15, 50);
 
+pub(crate) fn field(
+    ui: &mut Ui,
+    label: &str,
+    unit: &str,
+    hint: &str,
+    control: impl FnOnce(&mut Ui) -> Response,
+) -> Response {
+    ui.horizontal(|ui| {
+        let width = match label {
+            "Fit target" | "Fit path" => 68.,
+            "Z" | "A" => 16.,
+            "Row" | "Column" | "Palette" | "Time bin" | "Map" | "Min" | "Max" | "Start" | "End"
+            | "Bins" | "Height" | "Width" => 46.,
+            "Temperature" => 86.,
+            _ if unit == "atoms/barn" => 46.,
+            _ => 130.,
+        };
+        let l = ui
+            .allocate_ui_with_layout(
+                egui::vec2(width, ui.spacing().interact_size.y),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(width);
+                    ui.label(label)
+                },
+            )
+            .inner;
+        let r = control(ui).labelled_by(l.id);
+        if !unit.is_empty() {
+            ui.label(unit);
+        }
+        if !hint.is_empty() {
+            ui.weak(hint);
+        }
+        #[cfg(test)]
+        crate::walkthrough::surface::record_field(ui.ctx(), l.rect, r.rect);
+        r
+    })
+    .inner
+}
+
+pub(crate) fn density(value: f64) -> String {
+    format!("{value:.3e}")
+}
+
+pub(crate) fn density_input(value: &mut f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .speed(0.00001)
+        .range(0.0..=f64::INFINITY)
+        .max_decimals(10)
+        .custom_formatter(|v, _| density(v))
+}
+
+pub(crate) fn plot<'a>(ui: &Ui, name: &'static str) -> egui_plot::Plot<'a> {
+    let major = |input: egui_plot::GridInput| {
+        let step = input.base_step_size;
+        let base = 10f64.powf(step.log10().floor());
+        let nice = [1., 2., 5., 10.]
+            .into_iter()
+            .map(|x| x * base)
+            .find(|s| *s > step)
+            .unwrap_or(step);
+        [nice; 3]
+    };
+    egui_plot::Plot::new(name)
+        .x_grid_spacer(egui_plot::uniform_grid_spacer(major))
+        .y_grid_spacer(egui_plot::uniform_grid_spacer(major))
+        .grid_spacing(64.0..=100.)
+        .grid_color(ui.visuals().text_color().gamma_multiply(0.16))
+}
+
+pub(crate) fn key(ui: &mut Ui, color: Color32, label: &str) {
+    ui.colored_label(color, "━");
+    ui.label(label);
+}
+
 /// Page-level title (22px bold) + subtitle (13px fg2).
 pub(crate) fn content_header(ui: &mut Ui, title: &str, subtitle: &str) {
     let tc = ThemeColors::from_ctx(ui.ctx());
@@ -26,7 +102,7 @@ pub(crate) fn content_header(ui: &mut Ui, title: &str, subtitle: &str) {
 pub(crate) fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     let tc = ThemeColors::from_ctx(ui.ctx());
     let shadow_alpha = if ui.style().visuals.dark_mode { 76 } else { 20 };
-    egui::Frame::NONE
+    let card = egui::Frame::NONE
         .fill(tc.bg2)
         .stroke(Stroke::new(1.0_f32, tc.border))
         .corner_radius(CornerRadius::same(10))
@@ -37,7 +113,13 @@ pub(crate) fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
             spread: 0,
             color: Color32::from_black_alpha(shadow_alpha),
         })
-        .show(ui, add_contents);
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add_contents(ui);
+        });
+    #[cfg(test)]
+    crate::walkthrough::surface::record_card(ui.ctx(), card.response.rect);
+    let _ = card;
     ui.add_space(14.0);
 }
 
@@ -155,157 +237,50 @@ pub(crate) enum ChipAction {
     ToggleEnabled,
 }
 
-/// Compact isotope chip: colored dot + symbol + density + ENDF badge + remove button.
-///
-/// Pill shape with bg3 fill (enabled) or bg2 fill (disabled).
 pub(crate) fn isotope_chip(
     ui: &mut Ui,
     symbol: &str,
-    density: f64,
-    endf_status: EndfStatus,
+    value: f64,
+    status: EndfStatus,
     enabled: bool,
     id: egui::Id,
 ) -> ChipAction {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let mut action = ChipAction::None;
-
-    let fill = if enabled { tc.bg3 } else { tc.bg2 };
-    egui::Frame::NONE
-        .fill(fill)
-        .stroke(Stroke::new(1.0_f32, tc.border))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-
-                let dot_color = isotope_dot_color(symbol);
-                let (dot_rect, _) = ui.allocate_exact_size(egui::Vec2::splat(8.0), Sense::hover());
-                ui.painter()
-                    .circle_filled(dot_rect.center(), 4.0, dot_color);
-
-                let sym_resp = ui.add(
-                    egui::Label::new(RichText::new(symbol).size(11.0).strong())
-                        .sense(Sense::click()),
-                );
-                sym_resp.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::Checkbox,
-                        sym_resp.enabled(),
-                        enabled,
-                        symbol,
-                    )
-                });
-                if sym_resp.clicked() {
-                    action = ChipAction::ToggleEnabled;
-                }
-
-                ui.label(
-                    RichText::new(format!("{:.4}", density))
-                        .size(10.0)
-                        .color(tc.fg2),
-                );
-
-                match endf_status {
-                    EndfStatus::Pending => badge(ui, "ENDF", BadgeVariant::Orange),
-                    EndfStatus::Fetching => {
-                        ui.spinner();
-                    }
-                    EndfStatus::Loaded => badge(ui, "ENDF", BadgeVariant::Green),
-                    EndfStatus::Failed => badge(ui, "FAIL", BadgeVariant::Red),
-                }
-
-                let x_resp = ui.add(
-                    egui::Button::new(RichText::new("✕").size(9.0).color(tc.fg3)).frame(false),
-                );
-                if x_resp.clicked() {
-                    action = ChipAction::Remove;
-                }
-            });
-        });
-
-    let _ = id;
-    action
+    group_chip(ui, symbol, 1, value, status, enabled, id)
 }
 
-/// Compact group chip: colored dot + group name + member count badge + density + ENDF badge + X.
-///
-/// Same visual pattern as `isotope_chip` but with a member count label
-/// ("3 iso") to distinguish groups from individual isotopes.
 pub(crate) fn group_chip(
     ui: &mut Ui,
     name: &str,
-    n_members: usize,
-    density: f64,
-    endf_status: EndfStatus,
+    n: usize,
+    value: f64,
+    status: EndfStatus,
     enabled: bool,
     id: egui::Id,
 ) -> ChipAction {
-    let tc = ThemeColors::from_ctx(ui.ctx());
     let mut action = ChipAction::None;
-
-    let fill = if enabled { tc.bg3 } else { tc.bg2 };
-    egui::Frame::NONE
-        .fill(fill)
-        .stroke(Stroke::new(1.0_f32, tc.border))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-
-                let dot_color = isotope_dot_color(name);
-                let (dot_rect, _) = ui.allocate_exact_size(egui::Vec2::splat(8.0), Sense::hover());
-                ui.painter()
-                    .circle_filled(dot_rect.center(), 4.0, dot_color);
-
-                let sym_resp = ui.add(
-                    egui::Label::new(RichText::new(name).size(11.0).strong()).sense(Sense::click()),
-                );
-                sym_resp.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::Checkbox,
-                        sym_resp.enabled(),
-                        enabled,
-                        name,
-                    )
-                });
-                if sym_resp.clicked() {
-                    action = ChipAction::ToggleEnabled;
-                }
-
-                ui.label(
-                    RichText::new(format!("{n_members} iso"))
-                        .size(9.0)
-                        .color(tc.fg3),
-                );
-
-                ui.label(
-                    RichText::new(format!("{density:.4}"))
-                        .size(10.0)
-                        .color(tc.fg2),
-                );
-
-                match endf_status {
-                    EndfStatus::Pending => badge(ui, "ENDF", BadgeVariant::Orange),
-                    EndfStatus::Fetching => {
-                        ui.spinner();
-                    }
-                    EndfStatus::Loaded => badge(ui, "ENDF", BadgeVariant::Green),
-                    EndfStatus::Failed => badge(ui, "FAIL", BadgeVariant::Red),
-                }
-
-                let x_resp = ui.add(
-                    egui::Button::new(RichText::new("\u{2715}").size(9.0).color(tc.fg3))
-                        .frame(false),
-                );
-                if x_resp.clicked() {
-                    action = ChipAction::Remove;
-                }
-            });
-        });
-
-    let _ = id;
+    let label = match status {
+        EndfStatus::Loaded if enabled => "✓ ENDF",
+        EndfStatus::Loaded => "Off",
+        EndfStatus::Failed => "Failed",
+        _ => "Loading",
+    };
+    ui.push_id(id, |ui| {
+        ui.menu_button(format!("{name}   {}   {label} ▾", density(value)), |ui| {
+            if ui
+                .button(if enabled { "Disable" } else { "Enable" })
+                .clicked()
+            {
+                action = ChipAction::ToggleEnabled;
+                ui.close();
+            }
+            if ui.button("Remove").clicked() {
+                action = ChipAction::Remove;
+                ui.close();
+            }
+        })
+        .response
+        .on_hover_text(format!("{n} isotope(s) · {} atoms/barn", density(value)));
+    });
     action
 }
 
@@ -365,13 +340,16 @@ pub(crate) fn resolution_card(
             "From file"
         };
         let previous = choice;
-        egui::ComboBox::from_label("Family")
-            .selected_text(choice)
-            .show_ui(ui, |ui| {
-                for item in ["None", "Gaussian", "From file"] {
-                    ui.selectable_value(&mut choice, item, item);
-                }
-            });
+        field(ui, "Family", "", "", |ui| {
+            egui::ComboBox::from_id_salt("family")
+                .selected_text(choice)
+                .show_ui(ui, |ui| {
+                    for item in ["None", "Gaussian", "From file"] {
+                        ui.selectable_value(&mut choice, item, item);
+                    }
+                })
+                .response
+        });
         if choice != previous {
             *enabled = choice != "None";
             if choice == "Gaussian" {
@@ -407,26 +385,22 @@ pub(crate) fn resolution_card(
                 });
                 let prev_dt = *delta_t_us;
                 let prev_dl = *delta_l_m;
-                ui.horizontal(|ui| {
-                    let time_label = ui
-                        .label("Timing width (µs)")
-                        .on_hover_text("Gaussian width W = √2 σ");
+                field(ui, "Timing width", "µs", "", |ui| {
                     ui.add(
-                        egui::DragValue::new(delta_t_us)
+                        egui::DragValue::new(&mut *delta_t_us)
                             .speed(0.1)
-                            .range(0.0..=100.0),
+                            .range(0.0..=100.),
                     )
-                    .labelled_by(time_label.id);
-                    let path_label = ui
-                        .label("Path width (m)")
-                        .on_hover_text("Gaussian width W = √2 σ");
+                })
+                .on_hover_text("Gaussian width W = √2 σ");
+                field(ui, "Path width", "m", "", |ui| {
                     ui.add(
-                        egui::DragValue::new(delta_l_m)
+                        egui::DragValue::new(&mut *delta_l_m)
                             .speed(0.001)
-                            .range(0.0..=1.0),
+                            .range(0.0..=1.),
                     )
-                    .labelled_by(path_label.id);
-                });
+                })
+                .on_hover_text("Gaussian width W = √2 σ");
                 if *delta_t_us != prev_dt || *delta_l_m != prev_dl {
                     changed = true;
                 }

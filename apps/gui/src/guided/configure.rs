@@ -4,149 +4,132 @@ use nereids_io::endf::EndfLibrary;
 use std::sync::Arc;
 use std::sync::mpsc;
 
-pub(crate) fn flight_path_field(ui: &mut egui::Ui, entered: &mut Option<f64>) {
-    let mut path = entered.unwrap_or_default();
-    let label = ui.label("Flight path (m)");
-    ui.add(
-        egui::DragValue::new(&mut path)
-            .speed(0.1)
-            .range(0.0..=f64::MAX)
-            .custom_formatter(|value, decimals| {
-                if value > 0. {
-                    egui::emath::format_with_decimals_in_range(value, decimals)
-                } else {
-                    String::new()
-                }
-            })
-            .custom_parser(|s| {
-                if s.trim().is_empty() {
-                    Some(0.)
-                } else {
-                    s.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.)
-                }
-            }),
-    )
-    .labelled_by(label.id);
-    *entered = (path > 0.).then_some(path);
-}
-
-pub(crate) fn time_zero_field(ui: &mut egui::Ui, label: &str, value: &mut Option<f64>) {
-    let id = ui.label(label).id;
+fn geometry_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    unit: &str,
+    value: &mut Option<f64>,
+    recorded: &mut Option<f64>,
+    calibrated: bool,
+) {
+    let hint = if value.is_none() {
+        ""
+    } else if calibrated {
+        "calibrated"
+    } else if value == recorded {
+        "from file"
+    } else {
+        "entered"
+    };
+    let length = unit == "m";
     let empty = value.is_none();
     let mut current = value.unwrap_or_default();
     let widget = egui::DragValue::from_get_set(|new| {
         if let Some(v) = new {
             current = v;
-            *value = v.is_finite().then_some(v);
+            *value = (v.is_finite() && (!length || v > 0.)).then_some(v);
         }
         current
+    })
+    .range(if length {
+        0.0..=f64::MAX
+    } else {
+        f64::MIN..=f64::MAX
     })
     .speed(0.1)
     .custom_formatter(move |v, decimals| {
         if empty {
-            String::new()
+            "Enter value".into()
         } else {
             egui::emath::format_with_decimals_in_range(v, decimals)
         }
     });
-    let response = ui.add(widget).labelled_by(id);
+    let response = design::field(ui, label, unit, hint, |ui| ui.add(widget));
     let entered_zero = empty
         && ui.input(|i| {
             i.accesskit_action_requests(response.id, egui::accesskit::Action::SetValue)
                 .any(|r| matches!(r.data, Some(egui::accesskit::ActionData::NumericValue(0.))))
         });
-    if entered_zero || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+    if !length && entered_zero {
         *value = Some(current);
+    }
+    if response.changed() || empty && value.is_some() {
+        *recorded = None;
     }
 }
 
 /// Draw the Configure step content.
 pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
-    design::content_header(
-        ui,
-        "Set up",
-        "Check the geometry and choose the materials to fit.",
-    );
+    super::continue_to(ui, state, GuidedStep::Normalize);
     let previous_beamline = state.geometry;
     design::card_with_header(ui, "Geometry", None, |ui| {
-        ui.horizontal(|ui| {
-            flight_path_field(ui, &mut state.geometry.flight_path_m);
-            time_zero_field(ui, "Time origin (µs)", &mut state.geometry.time_zero_us);
-        });
-        if let Some(reason) = state.fit_path_requirement() {
-            ui.label(reason);
-        }
+        geometry_field(
+            ui,
+            "Flight path",
+            "m",
+            &mut state.geometry.flight_path_m,
+            &mut state.file_geometry.flight_path_m,
+            state.calibration.is_some(),
+        );
+        geometry_field(
+            ui,
+            "Time origin",
+            "µs",
+            &mut state.geometry.time_zero_us,
+            &mut state.file_geometry.time_zero_us,
+            state.calibration.is_some(),
+        );
         if previous_beamline != state.geometry {
             state.calibration = None;
             state.calibration_report = None;
             super::normalize::beamline_changed(state);
         }
     });
-    let res = design::resolution_card(
-        ui,
-        &mut state.resolution_enabled,
-        &mut state.resolution_mode,
-        state.geometry.flight_path_m.unwrap_or_default(),
-        &mut state.file_dialogs,
-        crate::file_dialog::ResolutionTarget::Configure,
-        state.expert,
-    );
-    if res.changed {
-        state.calibration = None;
-        state.calibration_report = None;
-        state.transmission_settings.instrument = None;
-        state.counts_settings.instrument = None;
-        state.clear_analyze_downstream();
-    }
     let prev_lib = state.endf_library;
     design::card(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Isotopes").size(14.0).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_enabled_ui(
-                    !state.is_fetching_endf
-                        && !state.is_fetching_fm_endf
-                        && !state.is_fetching_detect_endf,
-                    |ui| {
-                        ui.label("Nuclear data library");
-                        egui::ComboBox::from_id_salt("endf_lib")
-                            .selected_text(design::library_name(state.endf_library))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut state.endf_library,
-                                    EndfLibrary::EndfB8_0,
-                                    "ENDF/B-VIII.0",
-                                );
-                                ui.selectable_value(
-                                    &mut state.endf_library,
-                                    EndfLibrary::EndfB8_1,
-                                    "ENDF/B-VIII.1",
-                                );
-                                ui.selectable_value(
-                                    &mut state.endf_library,
-                                    EndfLibrary::Jeff3_3,
-                                    "JEFF-3.3",
-                                );
-                                ui.selectable_value(
-                                    &mut state.endf_library,
-                                    EndfLibrary::Jendl5,
-                                    "JENDL-5",
-                                );
-                                ui.selectable_value(
-                                    &mut state.endf_library,
-                                    EndfLibrary::Tendl2023,
-                                    "TENDL-2023",
-                                );
-                                ui.selectable_value(
-                                    &mut state.endf_library,
-                                    EndfLibrary::Cendl3_2,
-                                    "CENDL-3.2",
-                                );
-                            });
-                    },
-                );
-            });
-        });
+        ui.strong("Isotopes");
+        ui.add_enabled_ui(
+            !state.is_fetching_endf && !state.is_fetching_fm_endf && !state.is_fetching_detect_endf,
+            |ui| {
+                design::field(ui, "Nuclear data library", "", "", |ui| {
+                    egui::ComboBox::from_id_salt("endf_lib")
+                        .selected_text(design::library_name(state.endf_library))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut state.endf_library,
+                                EndfLibrary::EndfB8_0,
+                                "ENDF/B-VIII.0",
+                            );
+                            ui.selectable_value(
+                                &mut state.endf_library,
+                                EndfLibrary::EndfB8_1,
+                                "ENDF/B-VIII.1",
+                            );
+                            ui.selectable_value(
+                                &mut state.endf_library,
+                                EndfLibrary::Jeff3_3,
+                                "JEFF-3.3",
+                            );
+                            ui.selectable_value(
+                                &mut state.endf_library,
+                                EndfLibrary::Jendl5,
+                                "JENDL-5",
+                            );
+                            ui.selectable_value(
+                                &mut state.endf_library,
+                                EndfLibrary::Tendl2023,
+                                "TENDL-2023",
+                            );
+                            ui.selectable_value(
+                                &mut state.endf_library,
+                                EndfLibrary::Cendl3_2,
+                                "CENDL-3.2",
+                            );
+                        })
+                        .response
+                });
+            },
+        );
         if state.endf_library != prev_lib {
             for entry in state
                 .isotope_entries
@@ -257,11 +240,25 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
 
+    let res = design::resolution_card(
+        ui,
+        &mut state.resolution_enabled,
+        &mut state.resolution_mode,
+        state.geometry.flight_path_m.unwrap_or_default(),
+        &mut state.file_dialogs,
+        crate::file_dialog::ResolutionTarget::Configure,
+        state.expert,
+    );
+    if res.changed {
+        state.calibration = None;
+        state.calibration_report = None;
+        state.transmission_settings.instrument = None;
+        state.counts_settings.instrument = None;
+        state.clear_analyze_downstream();
+    }
     ui.collapsing("Calibrate from a reference sample", |ui| {
         super::analyze::reference(ui, state);
     });
-    ui.add_space(12.);
-    super::continue_to(ui, state, GuidedStep::Normalize);
 }
 
 struct ChipFlowResult {

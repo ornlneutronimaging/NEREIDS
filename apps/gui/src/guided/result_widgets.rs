@@ -88,7 +88,10 @@ pub(crate) fn summary_card(
                     .density_plane(i, false)
                     .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
                 {
-                    ui.label(format!("{label}: mean density = {mean:.4e} atoms/barn"));
+                    ui.label(format!(
+                        "{label}: mean density = {} atoms/barn",
+                        design::density(mean)
+                    ));
                 }
             }
         },
@@ -111,14 +114,17 @@ pub(crate) fn tile_toolbelt(
     ui.horizontal(|ui| {
         if let Some(tile) = tile_display.get_mut(tile_idx) {
             let current_label = tile.colormap.label();
-            egui::ComboBox::from_id_salt(format!("cmap_{tile_idx}"))
-                .selected_text(current_label)
-                .width(80.0)
-                .show_ui(ui, |ui| {
-                    for cmap in Colormap::ALL {
-                        ui.selectable_value(&mut tile.colormap, cmap, cmap.label());
-                    }
-                });
+            design::field(ui, "Palette", "", "", |ui| {
+                egui::ComboBox::from_id_salt(format!("cmap_{tile_idx}"))
+                    .selected_text(current_label)
+                    .width(80.0)
+                    .show_ui(ui, |ui| {
+                        for cmap in Colormap::ALL {
+                            ui.selectable_value(&mut tile.colormap, cmap, cmap.label());
+                        }
+                    })
+                    .response
+            });
         }
 
         if ui.small_button("Save PNG").clicked() {
@@ -231,14 +237,14 @@ pub(crate) fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colo
     painter.text(
         egui::pos2(label_x, bar_rect.top()),
         egui::Align2::LEFT_TOP,
-        format!("{vmax:.2e}"),
+        design::density(vmax),
         egui::FontId::proportional(10.0),
         ui.visuals().text_color(),
     );
     painter.text(
         egui::pos2(label_x, bar_rect.bottom()),
         egui::Align2::LEFT_BOTTOM,
-        format!("{vmin:.2e}"),
+        design::density(vmin),
         egui::FontId::proportional(10.0),
         ui.visuals().text_color(),
     );
@@ -274,93 +280,13 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
         }
         return;
     }
-    let converged = result.converged_map[[y, x]];
-    let loaded = crate::guided::analyze::map_pixel(state, y, x);
-    let report = loaded.as_deref();
-    let conv_badge = if let Some(message) = report.and_then(|r| nereids_analysis::fit_caution(r)) {
-        Some((message, BadgeVariant::Orange))
-    } else if converged {
-        Some(("Converged", BadgeVariant::Green))
+    if let Some(fit) = super::analyze::selected_pixel_fit_result_for_overlay(state, y, x) {
+        super::analyze::results::fit_results_panel(ui, state, &fit);
     } else {
-        Some(("NOT converged", BadgeVariant::Red))
-    };
-
-    design::card_with_header(
-        ui,
-        &format!("Pixel Inspector ({}, {})", y, x),
-        conv_badge,
-        |ui| {
-            if let Some(report) = report {
-                parameter_list(ui, report);
-            }
-            let (pixel_label, chi) = if let Some(fits) = &state.counts_spatial {
-                if let Some(Err(e)) = fits.pixel(y, x) {
-                    ui.label(e.to_string());
-                }
-                (
-                    "Fit quality (half deviance)",
-                    fits.pixel_statistic((y, x))
-                        .half_deviance()
-                        .unwrap_or(f64::NAN),
-                )
-            } else {
-                (
-                    "Fit quality (reduced chi-square)",
-                    result.chi_squared_map[[y, x]],
-                )
-            };
-            if result
-                .report
-                .as_ref()
-                .map_or(state.uncertainty_is_estimated, |m| m.unweighted)
-            {
-                let text = if chi.is_finite() {
-                    format!("{pixel_label} = {chi:.4} (approx.)")
-                } else {
-                    format!("{pixel_label} = \u{2014}")
-                };
-                ui.label(egui::RichText::new(text).color(crate::theme::semantic::ORANGE));
-            } else if chi.is_finite() {
-                ui.label(format!("{pixel_label} = {chi:.4}"));
-            } else {
-                ui.label(format!("{pixel_label} = \u{2014}"));
-            }
-
-            if let Some(t_map) = result.temperature_plane() {
-                let t = t_map[[y, x]];
-                if t.is_finite() {
-                    ui.label(format!("  T = {t:.1} K"));
-                }
-            }
-
-            for (i, label) in result.isotope_labels.iter().enumerate() {
-                if let Some(map) = result.density_plane(i, false) {
-                    let density = map[[y, x]];
-                    if !density.is_finite() {
-                        ui.label(format!("  {}: \u{2014} atoms/barn", label));
-                    } else {
-                        let unc = result.density_plane(i, true).map(|u| u[[y, x]]).map_or(
-                            "N/A".to_string(),
-                            |u| {
-                                if u.is_finite() {
-                                    format!("{:.2e}", u)
-                                } else {
-                                    "N/A".to_string()
-                                }
-                            },
-                        );
-                        ui.label(format!(
-                            "  {}: {:.6e} +/- {} atoms/barn",
-                            label, density, unc
-                        ));
-                    }
-                }
-            }
-        },
-    );
+        ui.label("No fit report for this pixel.");
+    }
 }
 
-/// Execute the export based on the selected format.
 pub(crate) fn run_export(state: &mut AppState) {
     let dir = match state.export_directory {
         Some(ref d) => d.clone(),
@@ -606,28 +532,21 @@ pub(crate) fn fit_status(
     }
 }
 
-pub(crate) fn parameter_list(ui: &mut egui::Ui, report: &nereids_analysis::FitReport) {
-    use nereids_analysis::Bound;
-    for e in report.estimates.iter().filter(|e| e.bound != Bound::Fixed) {
-        let state = if report.undetermined.contains(&e.name) {
-            "undetermined"
-        } else {
-            match e.bound {
-                Bound::Free => "free",
-                Bound::Lower => "at lower bound",
-                Bound::Upper => "at upper bound",
-                Bound::Fixed => unreachable!(),
-            }
-        };
-        let error = e
-            .standard_error
-            .map_or_else(|| "unavailable".into(), |s| format!("{s:.4e}"));
-        ui.label(format!(
-            "{} = {:.4e}, standard error {error} ({state})",
-            e.name, e.value
-        ));
-    }
-    if report.dropped_bins > 0 {
-        ui.label(format!("Dropped bins: {}", report.dropped_bins));
-    }
+pub(crate) fn quality(report: &nereids_analysis::FitReport) -> String {
+    use nereids_analysis::{Quality, Statistic};
+    let reduced = report.statistic.reduced(report.degrees_of_freedom);
+    let metric = match report.statistic {
+        Statistic::ChiSquare(_) => "χ²",
+        Statistic::Deviance(_) => "deviance",
+    };
+    let judgement = match Quality::from_reduced(reduced, report.errors_scaled_by_residual_variance)
+    {
+        Quality::Good => "Good",
+        Quality::Caution => "Caution",
+        Quality::Poor => "Poor",
+        Quality::Unknown => "Unknown",
+        Quality::Unweighted => "Unweighted · not judged",
+    };
+    let value = reduced.map_or_else(|| "—".into(), |x| format!("{x:.3}"));
+    format!("Fit quality   {judgement}   ·   {metric} per degree of freedom   {value}")
 }

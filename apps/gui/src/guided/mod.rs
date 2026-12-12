@@ -77,7 +77,7 @@ fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str> {
 
 pub(crate) fn step_bar(ui: &mut egui::Ui, state: &mut AppState) {
     let compact = ui.available_width() < 1000. || state.is_fitting;
-    for (i, step) in GuidedStep::STEPS.into_iter().enumerate() {
+    for (i, step) in GuidedStep::STEPS.into_iter().enumerate().skip(1) {
         let reason = blocked(state, step);
         let current = state.guided_step == step;
         let complete = GuidedStep::STEPS
@@ -92,9 +92,9 @@ pub(crate) fn step_bar(ui: &mut egui::Ui, state: &mut AppState) {
         } else {
             ""
         };
-        let name = format!("{}  {}", i + 1, step.label());
+        let name = format!("{i}  {}", step.label());
         let label = if compact {
-            format!("{mark}{}", i + 1)
+            format!("{mark}{i}")
         } else {
             format!("{mark} {name}")
         };
@@ -124,18 +124,50 @@ fn advance(state: &mut AppState) {
     }
 }
 
+fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&str>) -> bool {
+    ui.horizontal(|ui| {
+        let title = if state.guided_step == GuidedStep::Landing {
+            "Neutron resonance imaging"
+        } else {
+            state.guided_step.label()
+        };
+        let heading = ui.label(RichText::new(title).size(23.).strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let response = ui
+                .add_enabled_ui(reason.is_none(), |ui| {
+                    crate::widgets::design::btn_primary(ui, action)
+                })
+                .inner;
+            if state.guided_step != GuidedStep::Landing
+                && ui
+                    .add(egui::Button::new("Previous step").frame(false))
+                    .clicked()
+            {
+                state.nav_prev();
+            }
+            if let Some(r) = reason {
+                ui.add(egui::Label::new(r).wrap());
+            }
+            #[cfg(test)]
+            crate::walkthrough::surface::record_title(ui.ctx(), heading.rect, response.rect);
+            let _ = heading;
+            response.clicked()
+        })
+        .inner
+    })
+    .inner
+}
+
 fn continue_to(ui: &mut egui::Ui, state: &mut AppState, next: GuidedStep) {
-    let reason = blocked(state, next);
-    if let Some(message) = reason {
-        ui.label(message);
+    if title(
+        ui,
+        state,
+        &format!("Continue to {}", next.label()),
+        blocked(state, next),
+    ) {
+        advance(state);
     }
-    ui.add_enabled_ui(reason.is_none(), |ui| {
-        if crate::widgets::design::btn_primary(ui, &format!("Continue to {}", next.label()))
-            .clicked()
-        {
-            advance(state);
-        }
-    });
+    ui.add_space(12.);
 }
 
 pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
@@ -173,10 +205,27 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
 pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
     use GuidedStep::*;
     match state.guided_step {
-        Landing => landing::landing_step(ui, state),
-        Load => load::load_step(ui, state),
-        Configure => configure::configure_step(ui, state),
-        Normalize => normalize::normalize_step(ui, state),
+        Landing | Load | Configure | Normalize => {
+            let width = ui.available_width().min(if state.guided_step == Landing {
+                680.
+            } else {
+                880.
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(
+                    ((ui.available_width() - width) * 0.5 - ui.spacing().item_spacing.x).max(0.),
+                );
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    match state.guided_step {
+                        Landing => landing::landing_step(ui, state),
+                        Load => load::load_step(ui, state),
+                        Configure => configure::configure_step(ui, state),
+                        _ => normalize::normalize_step(ui, state),
+                    }
+                });
+            });
+        }
         Analyze => analyze::analyze_step(ui, state),
         Results => results::results_step(ui, state),
         tool => {

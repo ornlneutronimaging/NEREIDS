@@ -12,13 +12,14 @@ type Gui = Harness<'static, NereidsApp>;
 fn start() -> Gui {
     Harness::builder()
         .with_size([1440., 1000.])
-        .build_eframe(|cc| {
-            egui_extras::install_image_loaders(&cc.egui_ctx);
-            crate::theme::configure_fonts(&cc.egui_ctx);
-            let mut app = NereidsApp::new(&cc.egui_ctx, None);
-            app.state.file_dialogs.test_picks = Some(Default::default());
-            app
-        })
+        .build_eframe(app)
+}
+fn app(cc: &mut eframe::CreationContext<'_>) -> NereidsApp {
+    egui_extras::install_image_loaders(&cc.egui_ctx);
+    crate::theme::configure_fonts(&cc.egui_ctx);
+    let mut app = NereidsApp::new(&cc.egui_ctx, None);
+    app.state.file_dialogs.test_picks = Some(Default::default());
+    app
 }
 
 #[track_caller]
@@ -66,9 +67,18 @@ fn step(gui: &mut Gui, step: GuidedStep) {
     if gui.state().state.guided_step == step {
         return;
     }
-    let label = format!("{}  {}", step as usize + 1, step.label());
-    gui.get(By::new().role(Role::Button).label_contains(&label))
-        .click_accesskit();
+    let label = if step == GuidedStep::Landing {
+        "Home".into()
+    } else {
+        format!("{}  {}", step as usize, step.label())
+    };
+    let selector = By::new().role(Role::Button);
+    gui.get(if step == GuidedStep::Landing {
+        selector.label(&label)
+    } else {
+        selector.label_contains(&label)
+    })
+    .click_accesskit();
     gui.run_steps(3);
     assert_eq!(
         gui.state().state.guided_step,
@@ -112,7 +122,7 @@ fn accessible_workflow_steps() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/offset-histogram.h5");
     pick(&mut gui, "Open data", &histogram);
     assert!(gui.state().state.normalized.is_none());
-    pick(&mut gui, "Open beam", &histogram);
+    pick(&mut gui, "Choose open beam", &histogram);
     press(&mut gui, "Continue to Set up");
     add_iron(&mut gui);
     press(&mut gui, "Continue to Normalize");
@@ -153,7 +163,7 @@ fn missing_flight_path(gui: &mut Gui) {
         if mode == InputMode::Hdf5Event {
             combo(gui, "Input kind", "Event file");
         }
-        pick(gui, "Open beam", &file);
+        pick(gui, "Choose open beam", &file);
         if mode == InputMode::Hdf5Event {
             press(gui, "Bin events");
         }
@@ -181,14 +191,14 @@ fn missing_flight_path(gui: &mut Gui) {
         s.clear_analyze_downstream();
         step(gui, GuidedStep::Configure);
         assert_eq!(
-            gui.get(By::new().role(Role::SpinButton).label("Flight path (m)"))
+            gui.get(By::new().role(Role::SpinButton).label("Flight path"))
                 .value()
                 .as_deref(),
-            Some("")
+            Some("Enter value")
         );
-        number(gui, "Flight path (m)", 12.5);
+        number(gui, "Flight path", 12.5);
         assert!(gui.state().state.geometry.time_zero_us.is_none());
-        number(gui, "Time origin (µs)", 0.);
+        number(gui, "Time origin", 0.);
         press(gui, "Continue to Normalize");
         press(gui, "Normalize");
         let s = &gui.state().state;
@@ -314,7 +324,7 @@ fn measured_tiff_axis_and_normalization() {
 
     step(&mut gui, GuidedStep::Load);
     pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
-    pick(&mut gui, "Open beam", &dir.path().join("open.tif"));
+    pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     pick_path(&mut gui, "Spectrum file", &wrong);
     assert!(gui.state().state.load_error);
     let rejection = "Failed to parse spectrum: Shape mismatch: Spectrum has 3 rows for 4 frames";
@@ -323,7 +333,11 @@ fn measured_tiff_axis_and_normalization() {
     pick(&mut gui, "Spectrum file", &edges);
     assert!(!gui.state().state.load_error);
     let sample = gui.state().state.sample_data.clone().unwrap();
-    pick_path(&mut gui, "Open beam", &dir.path().join("missing.tif"));
+    pick_path(
+        &mut gui,
+        "Choose open beam",
+        &dir.path().join("missing.tif"),
+    );
     assert!(gui.state().state.load_error);
     assert!(std::sync::Arc::ptr_eq(
         &sample,
@@ -331,7 +345,7 @@ fn measured_tiff_axis_and_normalization() {
     ));
     pick(
         &mut gui,
-        "Open beam",
+        "Choose open beam",
         &dir.path().join("reference-open.tif"),
     );
     assert_eq!(
@@ -345,10 +359,10 @@ fn measured_tiff_axis_and_normalization() {
         "reference-open.tif"
     );
     assert!(gui.state().state.open_beam_data.is_some());
-    pick(&mut gui, "Open beam", &dir.path().join("open.tif"));
+    pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     press(&mut gui, "Continue to Set up");
-    number(&mut gui, "Flight path (m)", fixture::PATH_M);
-    number(&mut gui, "Time origin (µs)", 0.);
+    number(&mut gui, "Flight path", fixture::PATH_M);
+    number(&mut gui, "Time origin", 0.);
     add_iron(&mut gui);
     step(&mut gui, GuidedStep::Normalize);
     press(&mut gui, "Normalize");
@@ -393,7 +407,7 @@ fn measured_tiff_axis_and_normalization() {
     let times = state.axis.values.clone();
     let energy = state.energies.as_ref().unwrap()[0];
     step(&mut gui, GuidedStep::Configure);
-    number(&mut gui, "Flight path (m)", 50.);
+    number(&mut gui, "Flight path", 50.);
     assert_eq!(gui.state().state.spectrum_values().unwrap(), &times);
     assert!((gui.state().state.energies.as_ref().unwrap()[0] / energy - 4.).abs() < 1e-10);
     step(&mut gui, GuidedStep::Analyze);
@@ -472,14 +486,14 @@ fn add_iron(gui: &mut Gui) {
 fn configure(gui: &mut Gui) {
     use crate::state::FetchTarget;
     step(gui, GuidedStep::Configure);
-    number(gui, "Flight path (m)", fixture::PATH_M);
-    number(gui, "Time origin (µs)", fixture::T0_US);
+    number(gui, "Flight path", fixture::PATH_M);
+    number(gui, "Time origin", fixture::T0_US);
     if !gui.state().state.expert {
         activate(gui, Role::CheckBox, "Expert");
     }
     combo(gui, "Family", "Gaussian");
-    number(gui, "Timing width (µs)", 1.);
-    number(gui, "Path width (m)", 0.01);
+    number(gui, "Timing width", 1.);
+    number(gui, "Path width", 0.01);
     press(gui, "Add Isotope...");
     press(gui, "Fe");
     press(gui, "Fe-56 (91.75%)");
@@ -517,9 +531,19 @@ fn configured_single_and_natural_group() {
     let dir = tempfile::tempdir().unwrap();
     let path = fixture::normalization_files(dir.path());
     pick(&mut gui, "Open data", &dir.path().join("sample.tif"));
-    pick(&mut gui, "Open beam", &dir.path().join("open.tif"));
+    pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     pick(&mut gui, "Spectrum file", &path);
     configure(&mut gui);
+    gui.set_size(egui::vec2(1024., 700.));
+    activate(&mut gui, Role::CheckBox, "Expert");
+    surface::layout(&gui);
+    press(&mut gui, "Continue to Normalize");
+    press(&mut gui, "Normalize");
+    press(&mut gui, "Continue to Analyze");
+    surface::layout(&gui);
+    gui.set_size(egui::vec2(1440., 1000.));
+    activate(&mut gui, Role::CheckBox, "Expert");
+    step(&mut gui, GuidedStep::Configure);
     press(&mut gui, "Add Element...");
     press(&mut gui, "He");
     gui.get(By::new().role(Role::Button).label("Add He Group"))
@@ -606,8 +630,11 @@ fn both_panels_fit_and_restore_a_pixel() {
         let grid = fit.grid.unwrap();
         eprintln!("{panel}: {} ± {error}, {reason}", fit.densities[0]);
         assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
+        assert!(gui.query_by_label(reason).is_none());
+        activate(&mut gui, Role::CheckBox, "Expert");
         gui.get_by_label(reason);
         experiment::check_grid(&gui, grid);
+        activate(&mut gui, Role::CheckBox, "Expert");
     }
     let dir = tempfile::tempdir().unwrap();
     tools::tool_round_trip(&mut gui, |_, _| {});
@@ -623,7 +650,7 @@ fn both_panels_fit_and_restore_a_pixel() {
         press(&mut gui, "Close window");
     }
     step(&mut gui, GuidedStep::Analyze);
-    press(&mut gui, "Sample counts (TOF slice):");
+    press(&mut gui, "Sample counts at the selected time bin");
     let state = &gui.state().state;
     assert!(state.pixel_fit_result.is_none() && state.counts_pixel.is_none());
     drop(gui);
@@ -697,6 +724,7 @@ fn both_panels_fit_and_restore_a_pixel() {
 }
 
 mod experiment;
+mod gallery;
 
-mod surface;
+pub(crate) mod surface;
 mod tools;

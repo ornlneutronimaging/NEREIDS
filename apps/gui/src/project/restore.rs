@@ -673,6 +673,7 @@ pub(super) fn state_from_snapshot(
             Err(error) => state.nexus_probe_error = Some(format!("Probe failed: {error}")),
         }
     }
+    state.file_geometry = state.geometry;
     let mut status = geometry_notices.join(" ");
     if !status.is_empty() {
         status.push(' ');

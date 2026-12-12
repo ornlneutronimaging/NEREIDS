@@ -4,7 +4,7 @@
 use super::tool_groups;
 use crate::state::{AppState, EndfStatus, FetchTarget, PeriodicTableTarget};
 use crate::widgets::design;
-use egui_plot::{HLine, Line, Plot, PlotPoints};
+use egui_plot::{HLine, Line, PlotPoints};
 
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -66,20 +66,14 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
                 ui.add_enabled_ui(!locked, |ui| {
-                    let z_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut matrix.z)
-                                .prefix("Z=")
-                                .range(1..=118),
-                        )
-                        .changed();
-                    let a_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut matrix.a)
-                                .prefix("A=")
-                                .range(1..=300),
-                        )
-                        .changed();
+                    let z_changed = design::field(ui, "Z", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut matrix.z).range(1..=118))
+                    })
+                    .changed();
+                    let a_changed = design::field(ui, "A", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut matrix.a).range(1..=300))
+                    })
+                    .changed();
                     if z_changed && matrix.z > matrix.a {
                         matrix.a = matrix.z;
                     }
@@ -99,14 +93,10 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                 });
                 ui.label(&matrix.symbol);
                 ui.add_enabled_ui(!locked, |ui| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut matrix.initial_density)
-                                .speed(0.0001)
-                                .range(1e-6..=1.0)
-                                .max_decimals(6),
-                        )
-                        .changed()
+                    if design::field(ui, "Density", "atoms/barn", "", |ui| {
+                        ui.add(design::density_input(&mut matrix.initial_density).range(1e-6..=1.))
+                    })
+                    .changed()
                     {
                         state.detect_results.clear();
                     }
@@ -166,20 +156,14 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
                 ui.add_enabled_ui(!locked, |ui| {
-                    let z_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut entry.z)
-                                .prefix("Z=")
-                                .range(1..=118),
-                        )
-                        .changed();
-                    let a_changed = ui
-                        .add(
-                            egui::DragValue::new(&mut entry.a)
-                                .prefix("A=")
-                                .range(1..=300),
-                        )
-                        .changed();
+                    let z_changed = design::field(ui, "Z", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut entry.z).range(1..=118))
+                    })
+                    .changed();
+                    let a_changed = design::field(ui, "A", "", "", |ui| {
+                        ui.add(egui::DragValue::new(&mut entry.a).range(1..=300))
+                    })
+                    .changed();
                     if z_changed && entry.z > entry.a {
                         entry.a = entry.z;
                     }
@@ -199,14 +183,14 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                 });
                 ui.label(&entry.symbol);
                 ui.add_enabled_ui(!locked, |ui| {
-                    if ui
-                        .add(
+                    if design::field(ui, "Concentration", "ppm", "", |ui| {
+                        ui.add(
                             egui::DragValue::new(&mut entry.concentration_ppm)
-                                .prefix("ppm=")
-                                .speed(10.0)
+                                .speed(10.)
                                 .range(0.1..=1e6),
                         )
-                        .changed()
+                    })
+                    .changed()
                     {
                         state.detect_results.clear();
                     }
@@ -271,55 +255,48 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
     egui::CollapsingHeader::new("Advanced")
         .default_open(false)
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("SNR threshold:");
+            design::field(ui, "SNR threshold", "", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_snr_threshold)
                         .speed(0.1)
                         .range(0.1..=10.0),
-                );
+                )
             });
-            ui.horizontal(|ui| {
-                ui.label("I\u{2080} (counts/bin):").on_hover_text(
-                    "Expected counts per energy bin. Higher means better Poisson \
-                     statistics and a lower detection threshold (SNR \u{221d} \u{221a}I\u{2080}).",
-                );
+            design::field(ui, "Incident counts", "counts/bin", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_i0)
                         .speed(100.0)
                         .range(1.0..=1e8),
-                );
-            });
-            ui.horizontal(|ui| {
-                ui.label("E_min (eV):");
+                )
+            })
+            .on_hover_text("More counts per bin lower the detection threshold.");
+            design::field(ui, "Minimum energy", "eV", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_energy_min)
                         .speed(0.1)
                         .range(0.001..=1e4),
-                );
-                ui.label("E_max:");
+                )
+            });
+            design::field(ui, "Maximum energy", "eV", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_energy_max)
                         .speed(1.0)
                         .range(0.01..=1e6),
-                );
+                )
             });
-            ui.horizontal(|ui| {
-                let label = ui.label("Energy points:");
+            design::field(ui, "Energy points", "", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_n_energy_points)
                         .speed(10.0)
                         .range(100..=50000),
                 )
-                .labelled_by(label.id);
             });
-            ui.horizontal(|ui| {
-                ui.label("Temperature (K):");
+            design::field(ui, "Temperature", "K", "", |ui| {
                 ui.add(
                     egui::DragValue::new(&mut state.detect_temperature_k)
                         .range(1.0..=5000.0)
                         .speed(1.0),
-                );
+                )
             });
         });
 
@@ -505,11 +482,16 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
                     .weak(),
             );
             let plot_height = ui.available_height().clamp(200.0, 300.0);
-            Plot::new("detect_delta_t_plot")
+            ui.horizontal_wrapped(|ui| {
+                design::key(ui, egui::Color32::from_gray(180), "Threshold");
+                for (name, _) in &state.detect_results {
+                    design::key(ui, design::isotope_dot_color(name), name);
+                }
+            });
+            design::plot(ui, "detect_delta_t_plot")
                 .height(plot_height)
                 .x_axis_label("Energy (eV)")
                 .y_axis_label("|\u{0394}T|")
-                .legend(egui_plot::Legend::default())
                 .show(ui, |plot_ui| {
                     let threshold = state.detect_results[0].1.threshold;
                     plot_ui.hline(

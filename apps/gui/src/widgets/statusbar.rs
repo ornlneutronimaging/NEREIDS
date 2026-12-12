@@ -36,7 +36,13 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
                     ui.separator();
                 }
 
-                let n_enabled = state.isotope_entries.iter().filter(|e| e.enabled).count();
+                let n_enabled = state.isotope_entries.iter().filter(|e| e.enabled).count()
+                    + state
+                        .isotope_groups
+                        .iter()
+                        .filter(|g| g.enabled)
+                        .map(|g| g.members.len())
+                        .sum::<usize>();
                 if n_enabled > 0 {
                     ui.label(
                         egui::RichText::new(format!(
@@ -50,11 +56,13 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
                     ui.separator();
                 }
 
-                let fp_text = match state.require_flight_path() {
-                    Ok(path) => format!("Flight path: {path} m"),
-                    Err(_) => "Flight path unset".to_owned(),
-                };
-                ui.label(egui::RichText::new(fp_text).small().color(colors.fg2));
+                if state.guided_step != crate::state::GuidedStep::Landing {
+                    let fp_text = match state.require_flight_path() {
+                        Ok(path) => format!("Flight path: {path} m"),
+                        Err(_) => "Flight path unset".to_owned(),
+                    };
+                    ui.label(egui::RichText::new(fp_text).small().color(colors.fg2));
+                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(

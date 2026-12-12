@@ -3,20 +3,37 @@ use crate::state::{
 };
 use crate::widgets::design;
 use crate::widgets::image_view::show_preview;
-use egui_plot::{Line, Plot, PlotPoints, VLine};
+use egui_plot::{Line, PlotPoints, VLine};
 use ndarray::Axis;
 use nereids_io::spectrum::SpectrumUnit;
 use std::sync::Arc;
 
 /// Draw the normalization controls within the guided scroll area.
 pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
-    let subtitle = match state.input_mode {
-        InputMode::TiffPair => "Normalize raw data and preview transmission",
-        _ => "Preview transmission",
-    };
-    design::content_header(ui, "Normalize", subtitle);
-
     let has_data = state.normalized.is_some() && state.energies.is_some();
+    if has_data {
+        super::continue_to(ui, state, crate::state::GuidedStep::Analyze);
+    } else {
+        let label = if state.input_mode == InputMode::TransmissionTiff {
+            "Prepare transmission"
+        } else {
+            "Normalize"
+        };
+        if super::title(
+            ui,
+            state,
+            label,
+            super::blocked(state, crate::state::GuidedStep::Normalize),
+        ) {
+            state.preparation_error = None;
+            if state.input_mode == InputMode::TiffPair {
+                normalize_data(state);
+            } else {
+                prepare_transmission(state);
+            }
+        }
+        ui.add_space(12.);
+    }
     normalization_controls_card(ui, state);
     if has_data && state.expert {
         if let (Some(norm), Some(energies)) = (&state.normalized, &state.energies) {
@@ -40,7 +57,6 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     if has_data && state.normalized.is_some() {
-        super::continue_to(ui, state, crate::state::GuidedStep::Analyze);
         ui.add_space(8.0);
         transmission_preview_card(ui, state);
     }
@@ -50,44 +66,25 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Exposure and masks", None, |ui| {
         if state.input_mode != InputMode::TransmissionTiff {
             let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
-            egui::Grid::new("norm_params")
-                .num_columns(4)
-                .spacing([8.0, 6.0])
-                .show(ui, |ui| {
-                    let label = ui.label("Sample charge");
-                    ui.add(
-                        egui::DragValue::new(&mut state.proton_charge_sample)
-                            .range(0.001..=1e6)
-                            .speed(0.01),
-                    )
-                    .labelled_by(label.id);
-                    let label = ui.label("Open beam charge");
-                    ui.add(
-                        egui::DragValue::new(&mut state.proton_charge_ob)
-                            .range(0.001..=1e6)
-                            .speed(0.01),
-                    )
-                    .labelled_by(label.id);
-                    ui.end_row();
-                });
+            design::field(ui, "Sample charge", "", "", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut state.proton_charge_sample)
+                        .range(0.001..=1e6)
+                        .speed(0.01),
+                )
+            });
+            design::field(ui, "Open beam charge", "", "", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut state.proton_charge_ob)
+                        .range(0.001..=1e6)
+                        .speed(0.01),
+                )
+            });
             if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
                 charges_changed(state);
             }
         }
         if state.normalized.is_none() || state.energies.is_none() {
-            let label = if state.input_mode == InputMode::TransmissionTiff {
-                "Prepare transmission"
-            } else {
-                "Normalize"
-            };
-            if design::btn_primary(ui, label).clicked() {
-                state.preparation_error = None;
-                if state.input_mode == InputMode::TiffPair {
-                    normalize_data(state);
-                } else {
-                    prepare_transmission(state);
-                }
-            }
             if let Some(error) = &state.preparation_error {
                 ui.label(error);
             }
@@ -106,14 +103,14 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
 fn transmission_preview_card(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Transmission Preview", None, |ui| {
         let available_width = ui.available_width();
-        if available_width < 1060. {
+        if available_width < 760. {
             ui.allocate_ui(egui::vec2(240., 140.), |ui| preview_image_panel(ui, state));
             preview_spectrum_panel(ui, state);
             return;
         }
-        let image_width = 220.0_f32.min(available_width * 0.35);
+        let image_width = 245.;
 
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(image_width, 260.),
                 egui::Layout::top_down(egui::Align::LEFT),
@@ -153,9 +150,12 @@ fn preview_image_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .to_owned();
     show_preview(ui, &slice, "Transmission preview");
 
-    ui.add(
-        egui::Slider::new(&mut state.tof_slice_index, 0..=n_tof.saturating_sub(1)).text("TOF bin"),
-    );
+    design::field(ui, "Time bin", "", "", |ui| {
+        ui.add(egui::Slider::new(
+            &mut state.tof_slice_index,
+            0..=n_tof.saturating_sub(1),
+        ))
+    });
 }
 
 pub(crate) struct PreviewSpectrum {
@@ -318,27 +318,39 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let points: PlotPoints = (0..n_plot)
         .filter_map(|i| nereids_analysis::plot_point(x_values[i], spectrum[i]))
         .collect();
-    let line = Line::new("Transmission", points);
+    let line = Line::new("Transmission", points)
+        .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).accent);
 
     let tof_marker_x = x_values
         .get(state.tof_slice_index.min(n_plot.saturating_sub(1)))
         .copied();
 
-    Plot::new("normalize_spectrum_plot")
-        .height(if ui.available_width() < 1060. {
+    ui.horizontal(|ui| {
+        design::key(
+            ui,
+            crate::theme::ThemeColors::from_ctx(ui.ctx()).accent,
+            "Transmission",
+        );
+        design::key(
+            ui,
+            egui::Color32::from_rgb(255, 165, 0),
+            "Selected time bin",
+        );
+    });
+    design::plot(ui, "normalize_spectrum_plot")
+        .height(if ui.available_width() < 500. {
             175.
         } else {
             300.
         })
         .x_axis_label(x_label)
         .y_axis_label("Transmission")
-        .legend(egui_plot::Legend::default())
         .show(ui, |plot_ui| {
             plot_ui.line(line);
 
             if let Some(x) = tof_marker_x {
                 plot_ui.vline(
-                    VLine::new("TOF position", x)
+                    VLine::new("Selected time bin", x)
                         .color(egui::Color32::from_rgb(255, 165, 0))
                         .style(egui_plot::LineStyle::dashed_dense()),
                 );

@@ -2088,5 +2088,5 @@ tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::surface::input_round_trips"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3 with apps/gui/tests/data/generate_project.py (h5py 3.16.0) and 8x8 TIFFs at 30, 50 or 80 per 100 counts or transmission 0.5. Reopened estimates equal those exported by the fit."
+source = "egui_kittest 0.34.3 with apps/gui/src/walkthrough/fixture.rs generate, seed 1947, 16x16 pixels with two Fe-56 and F-19 density pairs and independent Poisson noise. Reopened estimates equal those exported by the fit."
 tier = "slow"

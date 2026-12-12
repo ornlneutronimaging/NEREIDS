@@ -5,7 +5,7 @@ use std::path::Path;
 fn pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     step(gui, GuidedStep::Load);
     pick(gui, "Choose sample", &directory.join(sample));
-    pick(gui, "Open beam", &directory.join(open));
+    pick(gui, "Choose open beam", &directory.join(open));
     pick(gui, "Spectrum file", &directory.join("edges.txt"));
     if gui.state().state.isotope_entries.is_empty() {
         configure(gui);
@@ -22,7 +22,7 @@ fn pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     step(gui, GuidedStep::Analyze);
     for panel in ["Normalized transmission", "Raw counts"] {
         choose_panel(gui, panel);
-        number(gui, "Temperature (K)", fixture::TEMPERATURE_K);
+        number(gui, "Temperature", fixture::TEMPERATURE_K);
     }
 }
 
@@ -96,8 +96,8 @@ pub(super) fn check_grid(gui: &Gui, grid: crate::fit_display::GridDiagnostics) {
 pub(super) fn region(gui: &mut Gui) {
     let start = Instant::now();
     let label = match gui.state().state.fit_input {
-        FitInput::RawCounts => "Sample counts (TOF slice):",
-        FitInput::NormalizedTransmission => "Transmission (TOF slice):",
+        FitInput::RawCounts => "Sample counts at the selected time bin",
+        FitInput::NormalizedTransmission => "Transmission at the selected time bin",
     };
     let rect = gui.get(By::new().role(Role::Button).label(label)).rect();
     let at = |x, y| rect.min + egui::vec2(x * rect.width(), y * rect.height());
@@ -305,10 +305,10 @@ fn map(gui: &mut Gui, cancel: bool) {
     let errors = (0..results.density_count())
         .map(|i| results.density_plane(i, true).unwrap().clone())
         .collect::<Vec<_>>();
-    press(gui, "i");
+    assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
     gui.get_by_label(selected_reason);
     check_grid(gui, grid);
-    press(gui, "Close window");
+
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("map.nrd.h5");
     save(gui, &saved);
@@ -489,7 +489,7 @@ fn reference_calibration_in_both_panels() {
             choose_panel(&mut gui, "Normalized transmission");
             reference(&mut gui);
             press(&mut gui, "Clear reference calibration");
-            number(&mut gui, "Time origin (µs)", fixture::T0_US);
+            number(&mut gui, "Time origin", fixture::T0_US);
         }
     }
     let saved_calibration =
@@ -617,7 +617,7 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
     pick(gui, "Open project", &project);
     step(gui, GuidedStep::Configure);
-    number(gui, "Flight path (m)", 0.);
+    number(gui, "Flight path", 0.);
     step(gui, GuidedStep::Load);
     pick(gui, "Choose sample", &sample);
     pick(gui, "Spectrum file", &axis);

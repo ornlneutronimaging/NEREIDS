@@ -10,7 +10,7 @@ use crate::widgets::design;
 use crate::widgets::image_view::{
     RoiEditorResult, apply_colormap, data_range, show_image_with_roi_editor,
 };
-use egui_plot::{Corner, Line, Plot, PlotPoints, PlotTransform, Points, VLine};
+use egui_plot::{Line, PlotPoints, PlotTransform, Points, VLine};
 use image::image_panel;
 use ndarray::Axis;
 use results::{fit_info_button, fit_info_drawer, isotope_track_picker};
@@ -53,21 +53,69 @@ struct TickCandidate {
 
 pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
     ensure_selected_pixel(state);
-    design::content_header(
-        ui,
-        "Analyze",
-        "Click a pixel or Shift-drag on the image to select a region.",
-    );
+    let label = match state.target {
+        Selection::Pixel => "Fit pixel",
+        Selection::Region => "Fit region",
+        Selection::Map => "Fit map",
+    };
+    let reason = if state.pending_spatial.is_some() || state.is_fitting {
+        Some("Wait for the map to finish.")
+    } else if state.target == Selection::Region && state.rois.is_empty() {
+        Some("Shift-drag on the image to draw a region.")
+    } else {
+        super::blocked(state, crate::state::GuidedStep::Analyze)
+    };
+    if super::title(ui, state, label, reason) {
+        run_selected(state);
+        return;
+    }
+    ui.add_space(8.);
+    if ui.available_width() < 1100. {
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(218., 224.),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| image_panel(ui, state),
+            );
+            ui.vertical(|ui| {
+                options(ui, state);
+                ui.label("Click a pixel or Shift-drag on the image to select a region.");
+            });
+        });
+        let height = (ui.ctx().content_rect().bottom() - ui.cursor().top() - 44.).max(304.);
+        spectrum_view(ui, state, height);
+    } else {
+        options(ui, state);
+        ui.horizontal_top(|ui| {
+            let width = ui.available_width().min(1500.) * 0.33;
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 422.),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.label("Click a pixel or Shift-drag on the image to select a region.");
+                    image_panel(ui, state);
+                },
+            );
+            spectrum_view(ui, state, 485.);
+        });
+    }
+}
+
+fn options(ui: &mut egui::Ui, state: &mut AppState) {
     design::card(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let previous = state.target;
-            egui::ComboBox::from_label("Fit target")
-                .selected_text(target_name(state.target))
-                .show_ui(ui, |ui| {
-                    for target in [Selection::Pixel, Selection::Region, Selection::Map] {
-                        ui.selectable_value(&mut state.target, target, target_name(target));
-                    }
-                });
+            design::field(ui, "Fit target", "", "", |ui| {
+                egui::ComboBox::from_id_salt("target")
+                    .width(86.)
+                    .selected_text(target_name(state.target))
+                    .show_ui(ui, |ui| {
+                        for target in [Selection::Pixel, Selection::Region, Selection::Map] {
+                            ui.selectable_value(&mut state.target, target, target_name(target));
+                        }
+                    })
+                    .response
+            });
             if state.target != previous {
                 state.selected_roi = if state.target == Selection::Region && !state.rois.is_empty()
                 {
@@ -77,19 +125,20 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
                 };
             }
             fit_input_picker(ui, state);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_enabled_ui(!state.is_fitting && state.pending_spatial.is_none(), |ui| {
-                    let label = match state.target {
-                        Selection::Pixel => "Fit pixel",
-                        Selection::Region => "Fit region",
-                        Selection::Map => "Fit map",
-                    };
-                    if design::btn_primary(ui, label).clicked() {
-                        run_selected(state);
-                    }
-                });
-            });
+            let mut enabled = state.fit_energy_range.is_some();
+            if ui.checkbox(&mut enabled, "Limit fit window").changed() {
+                state.fit_energy_range = if enabled {
+                    state
+                        .energies
+                        .as_deref()
+                        .and_then(nereids_analysis::defaults::full_window)
+                } else {
+                    None
+                };
+                state.clear_analyze_downstream();
+            }
         });
+        fit_controls(ui, state);
         if !counts_available(state) {
             ui.label("Fit transmission directly. Counts need raw sample and open beam data.");
         } else if display_as_counts(state) {
@@ -105,27 +154,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         if state.target == Selection::Map && !state.rois.is_empty() {
             ui.label("Map only the drawn regions.");
         }
-        fit_controls(ui, state);
     });
-    if let Some(message) = state.fit_path_requirement() {
-        ui.label(message);
-    }
-    if ui.available_width() < 1100. {
-        ui.allocate_ui(egui::vec2(ui.available_width(), 170.), |ui| {
-            image_panel(ui, state)
-        });
-        spectrum_view(ui, state, 235.);
-    } else {
-        ui.horizontal_top(|ui| {
-            let width = ui.available_width().min(1500.) * 0.35;
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, 400.),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| image_panel(ui, state),
-            );
-            spectrum_view(ui, state, 460.);
-        });
-    }
 }
 
 pub(super) fn spectrum_view(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
@@ -185,9 +214,9 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
         FitInput::NormalizedTransmission
     };
     let mut choice = selected;
-    ui.horizontal(|ui| {
-        let label = ui.label("Fit path");
+    design::field(ui, "Fit path", "", "", |ui| {
         egui::ComboBox::from_id_salt("fit_input")
+            .width(184.)
             .selected_text(match selected {
                 FitInput::NormalizedTransmission => "Normalized transmission",
                 FitInput::RawCounts => "Raw counts",
@@ -204,7 +233,6 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
                 });
             })
             .response
-            .labelled_by(label.id);
     });
     if choice != state.fit_input {
         state.set_fit_input(choice);
@@ -222,19 +250,14 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
     };
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.;
         for group in &mut settings.spectrum.groups {
             let mut value = group.density.start();
             let mut free = matches!(group.density, Param::Free { .. });
-            let label = ui.label(format!("{} (atoms/barn)", group.name));
-            let edited = ui
-                .add(
-                    egui::DragValue::new(&mut value)
-                        .speed(0.0001)
-                        .range(0.0..=f64::INFINITY)
-                        .max_decimals(8),
-                )
-                .labelled_by(label.id)
-                .changed();
+            let edited = design::field(ui, &group.name, "atoms/barn", "", |ui| {
+                ui.add(design::density_input(&mut value))
+            })
+            .changed();
             if ui.checkbox(&mut free, "Free").changed() || edited {
                 group.density =
                     defaults::edit_parameter(group.density, value, free, defaults::density(value));
@@ -252,38 +275,45 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
             }
             ui.separator();
         }
-    });
-    ui.horizontal_wrapped(|ui| {
-        let label = ui.label("Temperature (K)");
-        changed |= ui
-            .add(egui::DragValue::new(&mut state.temperature_k).range(0.0..=f64::INFINITY))
-            .labelled_by(label.id)
-            .changed();
-        changed |= ui
-            .checkbox(&mut state.fit_temperature, "Fit temperature")
-            .changed();
-        ui.separator();
-        let mut enabled = state.fit_energy_range.is_some();
-        if ui.checkbox(&mut enabled, "Limit fit window").changed() {
-            state.fit_energy_range = if enabled {
-                state.energies.as_deref().and_then(defaults::full_window)
+        let label = format!(
+            "Temperature   {} K · {} ▾",
+            state.temperature_k,
+            if state.fit_temperature {
+                "Free"
             } else {
-                None
-            };
-            changed = true;
-        }
-        if let Some((low, high)) = &mut state.fit_energy_range {
-            for (value, label) in [(low, "Min (eV)"), (high, "Max (eV)")] {
-                let id = ui.label(label).id;
-                changed |= ui
-                    .add(egui::DragValue::new(value).speed(0.1))
-                    .labelled_by(id)
-                    .changed();
+                "Fixed"
             }
+        );
+        let mut temperature = |ui: &mut egui::Ui| {
+            changed |= design::field(ui, "Temperature", "K", "", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut state.temperature_k)
+                        .range(0.0..=f64::INFINITY)
+                        .speed(0.1)
+                        .min_decimals(1),
+                )
+            })
+            .changed();
+            changed |= ui
+                .checkbox(&mut state.fit_temperature, "Fit temperature")
+                .changed();
+        };
+        if settings.spectrum.groups.len() > 1 && !state.expert {
+            ui.menu_button(label, temperature);
         } else {
-            ui.label("All energies");
+            temperature(ui);
         }
     });
+    if let Some((low, high)) = &mut state.fit_energy_range {
+        ui.horizontal(|ui| {
+            for (value, label) in [(low, "Min"), (high, "Max")] {
+                changed |= design::field(ui, label, "eV", "", |ui| {
+                    ui.add(egui::DragValue::new(value).speed(0.1))
+                })
+                .changed();
+            }
+        });
+    }
     if state.expert {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
@@ -303,28 +333,29 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 changed = true;
             }
             if let Some(e) = state.normalization_reference_ev.as_mut() {
-                changed |= ui
-                    .add(egui::DragValue::new(e).range(1e-12..=1e9).suffix(" eV"))
-                    .changed();
+                changed |= design::field(ui, "Reference energy", "eV", "", |ui| {
+                    ui.add(egui::DragValue::new(e).range(1e-12..=1e9))
+                })
+                .changed();
             }
             if counts {
                 changed |= ui
                     .checkbox(&mut settings.shared_beam_shape, "Share beam shape")
                     .changed();
-                ui.label("Beam knots");
-                changed |= ui
-                    .add(egui::DragValue::new(&mut settings.interior_knots))
-                    .changed();
+                changed |= design::field(ui, "Beam knots", "", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut settings.interior_knots))
+                })
+                .changed();
             }
-            ui.label("Iteration limit");
             let limit = if counts {
                 &mut state.counts_max_iterations
             } else {
                 &mut settings.max_iterations
             };
-            changed |= ui
-                .add(egui::DragValue::new(limit).range(1..=usize::MAX))
-                .changed();
+            changed |= design::field(ui, "Iteration limit", "", "", |ui| {
+                ui.add(egui::DragValue::new(limit).range(1..=usize::MAX))
+            })
+            .changed();
         });
         if counts {
             crate::counts::controls(ui, state);
@@ -343,10 +374,12 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         let (_, height, width) = sample.dim();
         let (y, x) = state.selected_pixel.get_or_insert((height / 2, width / 2));
         ui.horizontal(|ui| {
-            ui.label("Row");
-            ui.add(egui::DragValue::new(y).range(0..=height.saturating_sub(1)));
-            ui.label("Column");
-            ui.add(egui::DragValue::new(x).range(0..=width.saturating_sub(1)));
+            design::field(ui, "Row", "", "", |ui| {
+                ui.add(egui::DragValue::new(y).range(0..=height.saturating_sub(1)))
+            });
+            design::field(ui, "Column", "", "", |ui| {
+                ui.add(egui::DragValue::new(x).range(0..=width.saturating_sub(1)))
+            });
         });
     }
     fit_input_picker(ui, state);

@@ -51,12 +51,13 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(egui::RichText::new(message).color(tc.fg3));
         } else {
             ui.horizontal(|ui| {
-                ui.label("Factor:");
-                ui.add(
-                    egui::DragValue::new(&mut state.rebin_factor)
-                        .range(1..=n)
-                        .speed(0.2),
-                );
+                design::field(ui, "Factor", "", "", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut state.rebin_factor)
+                            .range(1..=n)
+                            .speed(0.2),
+                    )
+                });
                 for &f in &[2, 4, 8] {
                     if f <= n
                         && ui

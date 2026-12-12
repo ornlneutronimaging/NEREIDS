@@ -26,18 +26,22 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
         );
         design::card_with_header(ui, "Event binning", None, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label("TOF bins:");
-                ui.add(egui::DragValue::new(&mut state.event_n_bins).range(1..=10000));
-                ui.label("TOF min (\u{00B5}s):");
-                ui.add(egui::DragValue::new(&mut state.event_tof_min_us).speed(10.0));
-                ui.label("TOF max (\u{00B5}s):");
-                ui.add(egui::DragValue::new(&mut state.event_tof_max_us).speed(10.0));
-                ui.label("Height (px):");
-                ui.add(egui::DragValue::new(&mut state.event_height).range(1..=4096));
-                ui.label("Width (px):");
-                ui.add(egui::DragValue::new(&mut state.event_width).range(1..=4096));
+                design::field(ui, "Bins", "", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut state.event_n_bins).range(1..=10000))
+                });
+                design::field(ui, "Start", "µs", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut state.event_tof_min_us).speed(10.))
+                });
+                design::field(ui, "End", "µs", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut state.event_tof_max_us).speed(10.))
+                });
+                design::field(ui, "Height", "px", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut state.event_height).range(1..=4096))
+                });
+                design::field(ui, "Width", "px", "", |ui| {
+                    ui.add(egui::DragValue::new(&mut state.event_width).range(1..=4096))
+                });
             });
-
             if before
                 != (
                     state.event_n_bins,
@@ -131,6 +135,7 @@ fn histogram_events(state: &mut AppState) {
 
                 state.geometry.time_zero_us =
                     nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+                state.file_geometry = state.geometry;
             }
 
             state.file_dead_pixels = data.dead_pixels.clone();

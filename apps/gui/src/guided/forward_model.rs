@@ -3,7 +3,7 @@
 use super::tool_groups;
 use crate::state::{AppState, EndfStatus, FetchTarget, PeriodicTableTarget, SpectrumAxis};
 use crate::widgets::design;
-use egui_plot::{Line, Plot, PlotPoints};
+use egui_plot::{Line, PlotPoints};
 
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use std::sync::Arc;
@@ -84,14 +84,14 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, &header, None, |ui| {
         ui.add_enabled_ui(!isotope_locked, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Temp (K):");
-                if ui
-                    .add(
+                if design::field(ui, "Temperature", "K", "", |ui| {
+                    ui.add(
                         egui::DragValue::new(&mut state.fm_temperature_k)
                             .range(1.0..=5000.0)
                             .speed(1.0),
                     )
-                    .changed()
+                })
+                .changed()
                 {
                     state.fm_spectrum = None;
                     state.fm_per_isotope_spectra.clear();
@@ -105,7 +105,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
         for (idx, entry) in state.fm_isotope_entries.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!isotope_locked, |ui| {
-                    if ui.checkbox(&mut entry.enabled, "").changed() {
+                    if ui.checkbox(&mut entry.enabled, &entry.symbol).changed() {
                         changed = true;
                     }
                 });
@@ -116,17 +116,11 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
-                ui.label(&entry.symbol);
-
                 ui.add_enabled_ui(!isotope_locked, |ui| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut entry.initial_density)
-                                .speed(0.0001)
-                                .range(0.0..=f64::INFINITY)
-                                .max_decimals(6),
-                        )
-                        .changed()
+                    if design::field(ui, "Density", "atoms/barn", "", |ui| {
+                        ui.add(design::density_input(&mut entry.initial_density))
+                    })
+                    .changed()
                     {
                         changed = true;
                     }
@@ -341,11 +335,17 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     };
 
     let plot_height = ui.available_height().clamp(300.0, 350.0);
-    Plot::new("fm_spectrum_plot")
+    let combined_color = crate::theme::ThemeColors::from_ctx(ui.ctx()).accent;
+    ui.horizontal_wrapped(|ui| {
+        design::key(ui, combined_color, "Combined");
+        for (symbol, _) in &state.fm_per_isotope_spectra {
+            design::key(ui, design::isotope_dot_color(symbol), symbol);
+        }
+    });
+    design::plot(ui, "fm_spectrum_plot")
         .height(plot_height)
         .x_axis_label(x_label)
         .y_axis_label("Transmission")
-        .legend(egui_plot::Legend::default())
         .show(ui, |plot_ui| {
             if let Some(ref combined) = state.fm_spectrum {
                 let n_plot = x_values.len().min(combined.len());
@@ -353,7 +353,11 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .filter(|&i| x_values[i].is_finite())
                     .map(|i| [x_values[i], combined[i]])
                     .collect();
-                plot_ui.line(Line::new("Combined T(E)", points).width(2.0_f32));
+                plot_ui.line(
+                    Line::new("Combined", points)
+                        .color(combined_color)
+                        .width(2.0_f32),
+                );
             }
 
             for (symbol, spectrum) in state.fm_per_isotope_spectra.iter() {

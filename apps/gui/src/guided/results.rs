@@ -1,7 +1,7 @@
 use super::{analyze, landing, result_widgets};
 use crate::state::{AppState, Colormap};
 use crate::widgets::{design, image_view};
-use egui_plot::{Line, Plot, PlotPoints};
+use egui_plot::{Line, PlotPoints};
 
 pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(map) = &state.spatial_result
@@ -12,8 +12,29 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.selected_pixel = Some((h / 2, w / 2));
     }
     let exporting = state.results_tab == 3;
-    ui.horizontal(|ui| {
-        ui.heading("Results");
+    let disabled = if exporting && state.export_directory.is_none() {
+        Some("Choose an export folder.")
+    } else {
+        None
+    };
+    if super::title(
+        ui,
+        state,
+        if exporting {
+            "Export results"
+        } else {
+            "Export"
+        },
+        disabled,
+    ) {
+        if exporting {
+            result_widgets::run_export(state);
+        } else {
+            state.results_tab = 3;
+        }
+    }
+    ui.add_space(8.);
+    ui.horizontal_wrapped(|ui| {
         if state.pixel_fit_result.is_some() && state.spatial_result.is_some() {
             let map = state.map_cursor.is_some();
             if ui.selectable_label(!map, "Single fit").clicked() {
@@ -25,22 +46,14 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
                 state.results_tab = 0;
             }
         }
-        ui.separator();
-        landing::tools(ui, state);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !exporting && design::btn_primary(ui, "Export").clicked() {
-                state.results_tab = 3;
-            }
-        });
-    });
-    ui.add_space(12.);
-    ui.horizontal(|ui| {
         for (idx, name) in ["Fit", "Residuals", "Provenance"].into_iter().enumerate() {
             ui.selectable_value(&mut state.results_tab, idx, name);
         }
         if state.spatial_result.is_some() {
             ui.selectable_value(&mut state.results_tab, 4, "Summary");
         }
+        ui.separator();
+        landing::tools(ui, state);
     });
     ui.separator();
     if state.results_tab == 3 {
@@ -65,7 +78,8 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         provenance(ui, state);
         return;
     }
-    if mapped && ui.available_width() >= 1100. {
+    let compact = ui.ctx().content_rect().height() < 800.;
+    if mapped && ui.available_width() >= 940. {
         ui.horizontal_top(|ui| {
             let width = (ui.available_width() * 0.36).min(540.);
             ui.allocate_ui_with_layout(
@@ -73,13 +87,23 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| map_view(ui, state),
             );
-            ui.vertical(|ui| details(ui, state, 410.));
+            ui.vertical(|ui| details(ui, state, if compact { 260. } else { 390. }));
         });
     } else {
         if mapped {
             map_view(ui, state);
         }
-        details(ui, state, if mapped { 230. } else { 340. });
+        details(
+            ui,
+            state,
+            if mapped {
+                230.
+            } else if compact {
+                280.
+            } else {
+                340.
+            },
+        );
     }
 }
 
@@ -108,7 +132,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 .enumerate()
                 .filter_map(|(i, v)| Some([i as f64, (*v)?]))
                 .collect();
-            Plot::new("residuals")
+            design::plot(ui, "residuals")
                 .height(height)
                 .x_axis_label("Detector bin")
                 .y_axis_label("Residual")
@@ -162,7 +186,11 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
         settings.spectrum.temperature.start()
     ));
     for g in &settings.spectrum.groups {
-        ui.label(format!("{}   {} atoms/barn", g.name, g.density.start()));
+        ui.label(format!(
+            "{}   {} atoms/barn",
+            g.name,
+            design::density(g.density.start())
+        ));
     }
     if let Some((low, high)) = settings.spectrum.energy_range_ev {
         ui.label(format!("Fit window   {low} to {high} eV"));
@@ -193,13 +221,16 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
     }
     let index = &mut state.map_display_isotope;
     *index = (*index).min(labels.len() - 1);
-    egui::ComboBox::from_label("Map")
-        .selected_text(&labels[*index])
-        .show_ui(ui, |ui| {
-            for (i, name) in labels.iter().enumerate() {
-                ui.selectable_value(index, i, name);
-            }
-        });
+    design::field(ui, "Map", "", "", |ui| {
+        egui::ComboBox::from_id_salt("map")
+            .selected_text(&labels[*index])
+            .show_ui(ui, |ui| {
+                for (i, name) in labels.iter().enumerate() {
+                    ui.selectable_value(index, i, name);
+                }
+            })
+            .response
+    });
     let quality = map.report.is_some() && *index == labels.len() - 1;
     let i = if quality { n + 1 } else { *index };
     let data = if quality {
@@ -237,7 +268,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
     let selected = state.display_pixel();
     ui.horizontal_top(|ui| {
         let height = if ui.ctx().content_rect().width() < 1100. {
-            170.
+            260.
         } else {
             360.
         };
@@ -289,8 +320,7 @@ fn export(ui: &mut egui::Ui, state: &mut AppState) {
     if !state.inspecting_map() {
         ui.label("Export the fit report, including uncertainties and settings, as fit.json.");
     } else {
-        ui.horizontal(|ui| {
-            ui.label("Format:");
+        design::field(ui, "Format", "", "", |ui| {
             let current_label = state.export_format.label();
             egui::ComboBox::from_id_salt("dock_export_format")
                 .selected_text(current_label)
@@ -298,7 +328,8 @@ fn export(ui: &mut egui::Ui, state: &mut AppState) {
                     for fmt in crate::state::ExportFormat::ALL {
                         ui.selectable_value(&mut state.export_format, fmt, fmt.label());
                     }
-                });
+                })
+                .response
         });
     }
     if ui.button("Choose export folder").clicked() {
@@ -309,9 +340,6 @@ fn export(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if let Some(dir) = &state.export_directory {
         ui.label(dir.display().to_string());
-        if design::btn_primary(ui, "Export results").clicked() {
-            result_widgets::run_export(state);
-        }
     }
     if let Some(status) = &state.export_status {
         ui.label(status);

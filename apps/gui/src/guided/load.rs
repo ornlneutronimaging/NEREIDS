@@ -135,58 +135,52 @@ pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
 }
 
 pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
-    design::content_header(
-        ui,
-        "Load",
-        "Check the input kind and choose matching files.",
-    );
-    let mut kind = state.input_mode;
-    ui.horizontal(|ui| {
-        egui::ComboBox::from_label("Input kind")
-            .width(220.)
-            .selected_text(KINDS.iter().find(|(k, _)| *k == kind).unwrap().1)
-            .show_ui(ui, |ui| {
-                for (k, name) in KINDS {
-                    ui.selectable_value(&mut kind, k, name);
-                }
-            });
-        if ui.button("Choose sample").clicked() {
-            open_data(state);
+    super::continue_to(ui, state, GuidedStep::Configure);
+    design::card_with_header(ui, "Data files", None, |ui| {
+        let mut kind = state.input_mode;
+        design::field(ui, "Input kind", "", "", |ui| {
+            egui::ComboBox::from_id_salt("input_kind")
+                .width(218.)
+                .selected_text(KINDS.iter().find(|(k, _)| *k == kind).unwrap().1)
+                .show_ui(ui, |ui| {
+                    for (k, name) in KINDS {
+                        ui.selectable_value(&mut kind, k, name);
+                    }
+                })
+                .response
+        });
+        if kind != state.input_mode {
+            select_kind(state, kind);
         }
-        if matches!(kind, InputMode::TransmissionTiff | InputMode::TiffPair)
-            && ui.button("Sample folder").clicked()
-        {
-            state
-                .file_dialogs
-                .pick_folder(DialogIntent::OpenData, Default::default());
-        }
-    });
-    if kind != state.input_mode {
-        select_kind(state, kind);
-    }
-    ui.add_space(8.);
-    design::card(ui, |ui| {
-        let tiff = matches!(kind, InputMode::TransmissionTiff | InputMode::TiffPair);
-        let sample = if tiff {
+        let tiff = matches!(kind, InputMode::TiffPair | InputMode::TransmissionTiff);
+        let filename = |path: &Option<PathBuf>| {
+            path.as_deref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "No file chosen".into())
+        };
+        let name = filename(if tiff {
             &state.sample_path
         } else {
             &state.hdf5_path
-        };
-        ui.label(format!(
-            "Sample   {}",
-            sample.as_ref().map_or_else(
-                || "Choose a TIFF stack or NeXus file".into(),
-                |p| p
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            )
-        ));
-        if tiff {
-            if kind == InputMode::TiffPair {
-                ui.horizontal(|ui| {
-                    if ui.button("Open beam").clicked() {
+        });
+        ui.horizontal(|ui| {
+            if design::field(ui, "Sample", "", "", |ui| ui.button("Choose sample")).clicked() {
+                open_data(state);
+            }
+            if tiff && ui.button("Sample folder").clicked() {
+                state
+                    .file_dialogs
+                    .pick_folder(DialogIntent::OpenData, Default::default());
+            }
+            ui.label(name);
+        });
+        if kind != InputMode::TransmissionTiff {
+            ui.horizontal(|ui| {
+                if design::field(ui, "Open beam", "", "", |ui| ui.button("Choose open beam"))
+                    .clicked()
+                {
+                    if tiff {
                         state.file_dialogs.pick_file(
                             DialogIntent::TiffOpenBeam,
                             DialogOptions {
@@ -194,17 +188,23 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                                 ..Default::default()
                             },
                         );
+                    } else {
+                        hdf5_ob_picker(state);
                     }
-                    if ui.button("Open beam folder").clicked() {
-                        state
-                            .file_dialogs
-                            .pick_folder(DialogIntent::TiffOpenBeam, Default::default());
-                    }
-                    if let Some(path) = &state.open_beam_path {
-                        ui.label(path.file_name().unwrap_or_default().to_string_lossy());
-                    }
-                });
-            }
+                }
+                if tiff && ui.button("Open beam folder").clicked() {
+                    state
+                        .file_dialogs
+                        .pick_folder(DialogIntent::TiffOpenBeam, Default::default());
+                }
+                ui.label(filename(if tiff {
+                    &state.open_beam_path
+                } else {
+                    &state.hdf5_ob_path
+                }));
+            });
+        }
+        if tiff {
             spectrum_section(ui, state);
             if state.sample_path.is_some()
                 && state.spectrum_path.is_some()
@@ -267,10 +267,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             {
                 load_hdf5_histogram(state);
             }
-            hdf5_ob_picker(ui, state);
-            if kind == InputMode::Hdf5Event {
-                super::bin::bin_step(ui, state);
-            }
+
             if state.expert {
                 show_hdf5_tree(ui, state);
             }
@@ -278,14 +275,16 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
         load_status_ui(ui, state);
         show_loaded_info(ui, state);
     });
+    let kind = state.input_mode;
+    if kind == InputMode::Hdf5Event {
+        super::bin::bin_step(ui, state);
+    }
     if state.expert
         && has_required_data(state)
         && matches!(kind, InputMode::TiffPair | InputMode::Hdf5Histogram)
     {
         super::rebin::rebin_step(ui, state);
     }
-    ui.add_space(12.);
-    super::continue_to(ui, state, GuidedStep::Configure);
 }
 
 pub(crate) fn has_required_data(state: &AppState) -> bool {
@@ -307,19 +306,20 @@ pub(crate) fn has_required_data(state: &AppState) -> bool {
 
 /// Select a spectrum file and its axis units.
 fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
-    if let Some(path) = &state.spectrum_path {
-        ui.label(path.file_name().unwrap_or_default().to_string_lossy());
-    }
-    if ui.button("Spectrum file").clicked() {
-        state.file_dialogs.pick_file(
-            DialogIntent::SpectrumFile,
-            DialogOptions {
-                filters: vec![("Spectrum", &["csv", "txt", "dat"])],
-                ..Default::default()
-            },
-        );
-    }
-
+    ui.horizontal(|ui| {
+        if design::field(ui, "Spectrum axis", "", "", |ui| ui.button("Spectrum file")).clicked() {
+            state.file_dialogs.pick_file(
+                DialogIntent::SpectrumFile,
+                DialogOptions {
+                    filters: vec![("Spectrum", &["csv", "txt", "dat"])],
+                    ..Default::default()
+                },
+            );
+        }
+        if let Some(path) = &state.spectrum_path {
+            ui.label(path.file_name().unwrap_or_default().to_string_lossy());
+        }
+    });
     if state.input_mode == InputMode::TransmissionTiff
         && state
             .spectrum_path
@@ -388,43 +388,23 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 /// Select an open beam for normalization and counts fitting.
-fn hdf5_ob_picker(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card(ui, |ui| {
-        ui.label(
-            egui::RichText::new("Open beam (required for fitting)")
-                .size(10.0)
-                .color(ThemeColors::from_ctx(ui.ctx()).fg3),
-        );
-        ui.add_space(4.0);
-        let loaded = state.open_beam_data.is_some();
-        let display = state
-            .hdf5_ob_path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Click to select open beam...".to_string());
-        if ui.button("Open beam").clicked() {
-            state.file_dialogs.pick_file(
-                DialogIntent::Hdf5OpenBeam {
-                    mode: state.input_mode,
-                    event_params: nereids_io::nexus::EventBinningParams {
-                        n_bins: state.event_n_bins,
-                        tof_min_us: state.event_tof_min_us,
-                        tof_max_us: state.event_tof_max_us,
-                        height: state.event_height,
-                        width: state.event_width,
-                    },
-                },
-                DialogOptions {
-                    filters: vec![("HDF5", &["h5", "hdf5", "nxs", "nx5"])],
-                    ..Default::default()
-                },
-            );
-        }
-        if loaded {
-            ui.label(display);
-        }
-    });
+fn hdf5_ob_picker(state: &mut AppState) {
+    state.file_dialogs.pick_file(
+        DialogIntent::Hdf5OpenBeam {
+            mode: state.input_mode,
+            event_params: nereids_io::nexus::EventBinningParams {
+                n_bins: state.event_n_bins,
+                tof_min_us: state.event_tof_min_us,
+                tof_max_us: state.event_tof_max_us,
+                height: state.event_height,
+                width: state.event_width,
+            },
+        },
+        DialogOptions {
+            filters: vec![("HDF5", &["h5", "hdf5", "nxs", "nx5"])],
+            ..Default::default()
+        },
+    );
 }
 
 /// Display probed NeXus metadata (or inline probe error).
@@ -439,7 +419,9 @@ fn show_nexus_metadata(ui: &mut egui::Ui, state: &AppState) {
         return;
     }
 
-    if let Some(ref meta) = state.nexus_metadata {
+    if state.expert
+        && let Some(ref meta) = state.nexus_metadata
+    {
         let tc = ThemeColors::from_ctx(ui.ctx());
         ui.add_space(4.0);
         if meta.has_histogram {
@@ -586,6 +568,7 @@ fn load_hdf5_histogram(state: &mut AppState) {
 
                 state.geometry.time_zero_us =
                     nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+                state.file_geometry = state.geometry;
             }
 
             state.file_dead_pixels = data.dead_pixels.clone();
@@ -625,6 +608,7 @@ fn reset_nexus_flight_path(state: &mut AppState) {
         .as_ref()
         .and_then(|m| m.flight_path_m)
         .filter(|p| p.is_finite() && *p > 0.);
+    state.file_geometry = state.geometry;
 }
 
 /// Sample NeXus/HDF5 file picked: reset derived state, probe the file,
