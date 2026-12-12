@@ -52,6 +52,7 @@ impl CountsGroup {
 }
 
 #[derive(Clone, Debug)]
+/// Log flux continues along the end-knot tangents in flight time, giving exponential beam tails.
 pub enum Beam {
     Free,
     FixedShape(crate::BeamShape),
@@ -60,7 +61,7 @@ pub enum Beam {
 #[derive(Clone, Debug)]
 pub struct CountsConfig {
     pub moderator: Option<nereids_physics::resolution::Moderator<Parameter>>,
-    /// Maximum pre-origin bin fraction and minimum moderator node probability per included run.
+    /// Maximum flat-flux bin fraction omitted before the origin and at discarded moderator nodes.
     pub pre_origin_limit: f64,
     pub groups: Vec<CountsGroup>,
     pub temperature: Parameter,
@@ -115,6 +116,7 @@ pub struct CountsData {
 #[derive(Clone, Debug)]
 pub struct CountsFit {
     pub fitted_calibration: Option<crate::Calibration>,
+    /// Largest flat-flux bin fraction omitted before the origin and at discarded moderator nodes.
     pub max_pre_origin_fraction: f64,
     pub parameter_names: Vec<String>,
     /// Regional covariance is conditional on the supplied or pooled beam shape.

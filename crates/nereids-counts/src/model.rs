@@ -85,16 +85,7 @@ impl<'a> Prepared<'a> {
         shared: Option<&[GroupPlan<'a>]>,
         sources: Option<&Sources>,
     ) -> Result<Self, CountsError> {
-        Self::with_stencil(
-            data,
-            calibration,
-            config,
-            level,
-            shared,
-            sources,
-            &calibration.resolution,
-            &[],
-        )
+        Self::with_stencil(data, calibration, config, level, shared, sources, None, &[])
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -105,7 +96,7 @@ impl<'a> Prepared<'a> {
         level: usize,
         shared: Option<&[GroupPlan<'a>]>,
         sources: Option<&Sources>,
-        layout: &Resolution,
+        layout: Option<&Self>,
         probes: &[Resolution],
     ) -> Result<Self, CountsError> {
         data.validate()?;
@@ -280,16 +271,24 @@ impl<'a> Prepared<'a> {
         let mut run_starts = Vec::new();
         let mut first_bins = Vec::new();
         for (start, end) in runs {
-            let quadrature = layout.stencil_response(
-                &edges[start..=end],
-                &source_knots,
-                &features,
-                level,
-                config.nodes_per_bin,
-                config.pre_origin_limit,
-                probes,
-                &calibration.resolution,
-            )?;
+            let quadrature = if let Some(base) = layout {
+                base.quadratures[quadratures.len()].translated_response(
+                    &calibration.resolution,
+                    &edges[start..=end],
+                    edges[start] - base.edges[start],
+                )?
+            } else {
+                calibration.resolution.stencil_response(
+                    &edges[start..=end],
+                    &source_knots,
+                    &features,
+                    level,
+                    config.nodes_per_bin,
+                    config.pre_origin_limit,
+                    probes,
+                    &calibration.resolution,
+                )?
+            };
             nodes.extend_from_slice(quadrature.grid.nodes());
             source_energies.extend(
                 quadrature

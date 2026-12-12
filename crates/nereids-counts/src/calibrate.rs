@@ -90,6 +90,7 @@ struct CalibrationModel<'a> {
     config: &'a CountsConfig,
     plans: Vec<GroupPlan<'a>>,
     sources: Arc<Sources<'a>>,
+    layout: std::cell::OnceCell<Arc<Prepared<'a>>>,
     cache: std::cell::RefCell<Option<(Vec<f64>, Arc<Prepared<'a>>)>>,
     reference: &'a Reference,
     geometry: Vec<Parameter>,
@@ -98,20 +99,54 @@ struct CalibrationModel<'a> {
 }
 
 impl CalibrationModel<'_> {
+    fn reserve(&self, p: &[f64]) -> Result<Option<Resolution>, CountsError> {
+        let CalibrationKernel::Moderator(_) = &self.reference.kernel else {
+            return Ok(None);
+        };
+        let mut values = p.to_vec();
+        for i in 4..8 {
+            let bound = self.geometry[i];
+            if !bound.free() {
+                continue;
+            }
+            values[i] = match i {
+                4 if bound.lower > 0. => bound.lower,
+                5 => bound.upper.min(1.),
+                6 | 7 if bound.upper.is_finite() => bound.upper,
+                _ => p[i],
+            };
+        }
+        if values == p {
+            return Ok(None);
+        }
+        Ok(Some(self.reference.calibration(&values)?.resolution))
+    }
+
     fn prepare(&self, p: &[f64]) -> Result<CountsModel<'_>, CountsError> {
         let key = &p[..self.geometry.len()];
         let mut cache = self.cache.borrow_mut();
         if cache.as_ref().is_none_or(|(g, _)| g != key) {
             let c = self.reference.calibration(key)?;
-            let prepared = Prepared::with_plans(
+            let guard = if self.layout.get().is_none() {
+                self.reserve(key)?
+            } else {
+                None
+            };
+            let prepared = Prepared::with_stencil(
                 self.data,
                 &c,
                 self.config,
                 self.level,
                 Some(&self.plans),
                 Some(&self.sources),
+                self.layout.get().map(Arc::as_ref),
+                guard.as_slice(),
             )?;
-            *cache = Some((key.to_vec(), Arc::new(prepared)));
+            let prepared = Arc::new(prepared);
+            if matches!(c.resolution, Resolution::IkedaCarpenter(_)) {
+                self.layout.get_or_init(|| prepared.clone());
+            }
+            *cache = Some((key.to_vec(), prepared));
         }
         CountsModel::for_region(self.data, self.config, cache.as_ref().unwrap().1.clone())
     }
@@ -152,53 +187,35 @@ impl CalibrationModel<'_> {
             if is_shape && i >= 6 && !self.reference.variance(i) && p[i] == 0. {
                 continue;
             }
-            let base = self.reference.calibration(p)?;
-            let probes = if is_shape {
-                vec![
-                    self.reference.calibration(&left)?.resolution,
-                    self.reference.calibration(&right)?.resolution,
-                ]
-            } else {
-                vec![]
-            };
-            let predict = |values: &[f64]| {
-                if !is_shape {
-                    return self.predict(values);
+
+            let feasible = |v: &mut [f64]| loop {
+                match self.predict(v) {
+                    Err(CountsError::Resolution(
+                        e @ (nereids_physics::resolution::ResolutionError::PreOrigin { .. }
+                        | nereids_physics::resolution::ResolutionError::Omission { .. }),
+                    )) => break Ok(Err(CountsError::PreOriginLimit(e))),
+                    Err(CountsError::InvalidBin { .. }) if v[i] != p[i] => {
+                        let next = v[i].midpoint(p[i]);
+                        if next == v[i] || next == p[i] {
+                            break Ok(Err(CountsError::NumericalRange));
+                        }
+                        v[i] = next;
+                    }
+                    Err(e) => break Err(e),
+                    Ok(y) => break Ok(Ok(y)),
                 }
-                let c = self.reference.calibration(values)?;
-                let prepared = Prepared::with_stencil(
-                    self.data,
-                    &c,
-                    self.config,
-                    self.level,
-                    Some(&self.plans),
-                    Some(&self.sources),
-                    &base.resolution,
-                    &probes,
-                )?;
-                let model = CountsModel::for_region(self.data, self.config, Arc::new(prepared))?;
-                let (mut open, sample) = model.predict(&values[n..])?;
-                open.extend(sample);
-                Ok(open)
             };
-            let feasible = |v: &[f64]| match predict(v) {
-                Err(CountsError::Resolution(
-                    e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
-                )) => Ok(Err(e)),
-                Err(e) => Err(e),
-                Ok(y) => Ok(Ok(y)),
-            };
-            let (l, r, width) = match (feasible(&left)?, feasible(&right)?) {
-                (Ok(l), Ok(r)) => (l, r, width),
+            let (l, r, width) = match (feasible(&mut left)?, feasible(&mut right)?) {
+                (Ok(l), Ok(r)) => (l, r, right[i] - left[i]),
                 (Err(_), Ok(r)) if right[i] > p[i] => {
                     left[i] = p[i];
-                    (predict(p)?, r, right[i] - p[i])
+                    (self.predict(p)?, r, right[i] - p[i])
                 }
                 (Ok(l), Err(_)) if left[i] < p[i] => {
                     right[i] = p[i];
-                    (l, predict(p)?, p[i] - left[i])
+                    (l, self.predict(p)?, p[i] - left[i])
                 }
-                (Err(e), _) | (_, Err(e)) => return Err(CountsError::PreOriginLimit(e)),
+                (Err(e), _) | (_, Err(e)) => return Err(e),
             };
             let symmetric = left[i] < p[i]
                 && right[i] > p[i]
@@ -212,8 +229,15 @@ impl CalibrationModel<'_> {
                     self.parameter_names[i]
                 )));
             }
-            let inner_left = predict(&left)?;
-            let inner_right = predict(&right)?;
+            let (inner_left, inner_right) = match (feasible(&mut left)?, feasible(&mut right)?) {
+                (Ok(l), Ok(r)) if right[i] - left[i] == inner_width => (l, r),
+                _ => {
+                    for (bin, row) in rows.iter_mut().enumerate() {
+                        row[i] = (r[bin] - l[bin]) / width;
+                    }
+                    continue;
+                }
+            };
             let multiplier = if symmetric { 4. } else { 2. };
             for (bin, row) in rows.iter_mut().enumerate() {
                 let inner = (inner_right[bin] - inner_left[bin]) / inner_width;
@@ -232,13 +256,6 @@ impl CalibrationModel<'_> {
     }
 }
 impl PoissonModel for CalibrationModel<'_> {
-    fn pre_origin_binding(&self, p: &[f64]) -> Result<bool, PoissonError> {
-        let fraction = self
-            .prepare(p)
-            .map_err(PoissonError::Model)?
-            .max_pre_origin_fraction();
-        Ok(fraction >= self.config.pre_origin_limit * (1. - f64::EPSILON.sqrt()))
-    }
     fn log_intensities(&self) -> std::ops::Range<usize> {
         self.log_intensities.clone()
     }
@@ -381,17 +398,28 @@ fn fit_reference(
             p.upper = p.upper.powi(2);
         }
     }
+    let n = geometry.len();
     let mut start: Vec<_> = geometry.iter().map(|p| p.initial).collect();
     let mut bounds: Vec<_> = geometry.iter().map(|p| (p.lower, p.upper)).collect();
-    let initial = reference.calibration(&start)?;
+
     let plans = group_plans(config)?;
     let sources_at = |level| Prepared::sources_at(&plans, reference.temperature_k, level);
     let sources = sources_at(0)?;
-    let prepared = Prepared::with_plans(data, &initial, config, 0, Some(&plans), Some(&sources))?;
-    let prepared = Arc::new(prepared);
-    let counts_model = CountsModel::for_region(data, config, prepared.clone())?;
-    let log_intensities =
-        geometry.len() + counts_model.beam_start..geometry.len() + counts_model.norm_start;
+    let mut model = CalibrationModel {
+        level: 0,
+        data,
+        config,
+        cache: Default::default(),
+        layout: Default::default(),
+        plans: plans.clone(),
+        sources,
+        reference,
+        geometry,
+        parameter_names: &[],
+        log_intensities: 0..0,
+    };
+    let counts_model = model.prepare(&start)?;
+    let log_intensities = n + counts_model.beam_start..n + counts_model.norm_start;
     start.extend(counts_model.fit_start());
     for p in &counts_model.parameters {
         bounds.push((p.lower, p.upper));
@@ -419,18 +447,8 @@ fn fit_reference(
         observed.iter().flatten().count(),
         || parameter_names.clone(),
     )?;
-    let mut model = CalibrationModel {
-        level: 0,
-        data,
-        config,
-        cache: std::cell::RefCell::new(Some((start[..geometry.len()].to_vec(), prepared))),
-        plans: plans.clone(),
-        sources,
-        reference,
-        geometry,
-        parameter_names: &parameter_names,
-        log_intensities,
-    };
+    model.parameter_names = &parameter_names;
+    model.log_intensities = log_intensities;
     let mut offset = 0;
     let (mut fit, max_grid_shift) = loop {
         let fit =
@@ -458,6 +476,7 @@ fn fit_reference(
             level: model.level + 1,
             sources: sources_at(model.level + 1)?,
             cache: Default::default(),
+            layout: Default::default(),
             ..model.clone()
         };
         let Some(shift) = crate::fit::grid_shift(&model, &fine, &observed, &fit)? else {
@@ -566,10 +585,12 @@ pub(crate) fn moderator_columns(
     reference: &Reference,
     beam: &[f64],
     level: usize,
-) -> Vec<Vec<f64>> {
+    columns: bool,
+) -> (Vec<Vec<f64>>, [[Vec<f64>; 2]; 3]) {
     let plans = group_plans(config).unwrap();
     let sources = Prepared::sources_at(&plans, reference.temperature_k, level).unwrap();
-    let geometry = reference.geometry();
+    let mut geometry = reference.geometry();
+    geometry[6].upper = geometry[6].upper.powi(2);
     let mut point: Vec<_> = geometry.iter().map(|x| x.initial).collect();
     point[6] = point[6].powi(2);
     let model = CalibrationModel {
@@ -581,6 +602,7 @@ pub(crate) fn moderator_columns(
         plans,
         sources,
         cache: Default::default(),
+        layout: Default::default(),
         parameter_names: &[],
         log_intensities: 0..0,
     };
@@ -588,5 +610,34 @@ pub(crate) fn moderator_columns(
     let mut params: Vec<_> = base.parameters.iter().map(|x| x.initial).collect();
     params[base.beam_start..base.norm_start].copy_from_slice(beam);
     point.extend(params);
-    model.derivatives(&point).unwrap()
+    let jac = if columns {
+        model.derivatives(&point).unwrap()
+    } else {
+        vec![]
+    };
+    let pairs = [3, 2, 4].map(|j| {
+        [-1e-5, 1e-5].map(|h| {
+            let mut probe = point.clone();
+            if j == 4 {
+                probe[6] = (point[6].sqrt() + h).powi(2);
+            } else {
+                probe[j + 2] += h;
+            }
+            let cal = reference.calibration(&probe).unwrap();
+            let prepared = Prepared::with_stencil(
+                data,
+                &cal,
+                config,
+                level,
+                Some(&model.plans),
+                Some(&model.sources),
+                Some(&base.prepared),
+                &[],
+            )
+            .unwrap();
+            let rebuilt = CountsModel::for_region(data, config, Arc::new(prepared)).unwrap();
+            rebuilt.expected(&probe[8..]).unwrap()
+        })
+    });
+    (jac, pairs)
 }

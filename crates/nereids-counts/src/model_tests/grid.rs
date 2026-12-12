@@ -92,7 +92,6 @@ fn poisson_grid_recovery() {
 
 #[test]
 fn saturated_detector_bins() {
-    moderator_zero_weight_nodes();
     let mut group = material(26, 56, 55., 48., 1.);
     let m = Arc::make_mut(&mut group.members[0].0);
     m.ranges[0].l_groups[0].resonances[0].gn = 0.015;
@@ -155,7 +154,7 @@ fn saturated_detector_bins() {
     );
 }
 
-fn moderator_zero_weight_nodes() {
+pub(super) fn moderator_zero_weight_nodes() {
     use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
     let grid = SynthesisGrid {
         e_min_ev: 5.,
@@ -163,6 +162,26 @@ fn moderator_zero_weight_nodes() {
         n_energies: 32,
         n_tau: 129,
     };
+    let prompt = [0., 1., 0.1, 0., 0., 0.];
+    let edges = [100., 100.25, 100.5, 100.75, 101.];
+    let pulse = Moderator::new(grid.clone(), prompt)
+        .resolution(&prompt, 25.)
+        .unwrap();
+    let q = pulse
+        .stencil_response(&edges, &[], &[], 0, 4, 0.5, &[], &pulse)
+        .unwrap();
+    let retained: Vec<_> = (0..q.grid.nodes().len())
+        .map(|i| f64::from(q.first_receiving_bin(i).is_some()))
+        .collect();
+    for y in q.integrate(&retained).unwrap() {
+        assert!(y >= 0.125);
+    }
+    let gaussian = |width| Resolution::Gaussian(GaussianParams::new(25., width, 0., 0.).unwrap());
+    assert!(
+        gaussian(0.)
+            .stencil_response(&edges, &[], &[], 0, 4, 1e-6, &[], &gaussian(1.))
+            .is_err()
+    );
     let mut shape = [0.48, 0.27, 0.1, 0., 0., 0.];
     let moderator = Moderator::new(grid.clone(), shape);
     let scale = EnergyScale::nominal(25.);
@@ -194,18 +213,22 @@ fn moderator_zero_weight_nodes() {
         .iter()
         .sum::<f64>();
     assert!(receives(&probe) > 0. && mass < cfg.pre_origin_limit);
+    let layout = crate::model::Prepared::with_stencil(
+        &d,
+        &base,
+        &cfg,
+        0,
+        None,
+        None,
+        None,
+        std::slice::from_ref(&probe.resolution),
+    )
+    .unwrap();
     let inputs = |cal: &Calibration| {
-        let prepared = crate::model::Prepared::with_stencil(
-            &d,
-            cal,
-            &cfg,
-            0,
-            None,
-            None,
-            &base.resolution,
-            std::slice::from_ref(&probe.resolution),
-        )
-        .unwrap();
+        let prepared =
+            crate::model::Prepared::with_stencil(&d, cal, &cfg, 0, None, None, Some(&layout), &[])
+                .unwrap();
+        assert_eq!(layout.first_bins, prepared.first_bins);
         let model = CountsModel::for_region(&d, &cfg, Arc::new(prepared)).unwrap();
         let p: Vec<_> = model.parameters.iter().map(|x| x.initial).collect();
         model.predict(&p)
@@ -236,10 +259,74 @@ fn moderator_zero_weight_nodes() {
         error.contains("open arm at bin") && error.contains("beam flux at incident flight time"),
         "{error}"
     );
+}
+
+pub(super) fn moderator_columns() {
+    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
+    let grid = SynthesisGrid {
+        e_min_ev: 5.,
+        e_max_ev: 300.,
+        n_energies: 3,
+        n_tau: 32,
+    };
+    let scale = EnergyScale::nominal(25.);
+    let tail = Moderator::new(grid.clone(), [0.48, 0.27, 0.1, 0.13, 0., 0.]);
+    let high = tail.resolution(&tail.shape, 25.).unwrap();
+    let mut lower = tail.shape;
+    lower[3] -= f64::EPSILON.cbrt();
+    let low = tail.resolution(&lower, 25.).unwrap();
+    for bins in [1, 11] {
+        let edges: Vec<_> = (0..=bins).map(|i| 127.8 + 0.16 * f64::from(i)).collect();
+        let build = |pulse: &Resolution, limit| {
+            pulse
+                .stencil_response(&edges, &[], &[], 0, 4, limit, &[], pulse)
+                .unwrap()
+        };
+        let nominal = build(&high, config().pre_origin_limit);
+        let limit = nominal.max_pre_origin_fraction * (1. - 1e-6);
+        let base = build(&high, limit);
+        let probe = base.translated_response(&low, &edges, 0.).unwrap();
+        let fresh = build(&low, limit);
+        let mut crossed = false;
+        let mut missing = Vec::new();
+        let mut weights = Vec::new();
+        for (i, &t) in base.grid.nodes().iter().enumerate() {
+            let kept = base.first_receiving_bin(i);
+            assert_eq!(kept, probe.first_receiving_bin(i));
+            crossed |= kept.is_some() && fresh.first_receiving_bin(i).is_none();
+            if kept.is_none() {
+                missing.push(t);
+                weights.push(base.grid.weights()[i]);
+            }
+        }
+        assert!(crossed);
+        for (q, res) in [(&base, &high), (&probe, &low)] {
+            let p = res.detector_bin_probabilities(&missing, &edges).unwrap();
+            let mut worst = 0_f64;
+            for (i, e) in edges.windows(2).enumerate() {
+                let origin = res
+                    .detector_window(e, limit)
+                    .unwrap()
+                    .max_pre_origin_fraction;
+                let lost =
+                    p.iter().zip(&weights).map(|(v, w)| v[i] * w).sum::<f64>() / (e[1] - e[0]);
+                assert!(lost > 0. && origin + lost <= limit);
+                worst = worst.max(origin + lost);
+            }
+            close(q.max_pre_origin_fraction, worst, 1e-14);
+        }
+        assert!(probe.max_pre_origin_fraction < base.max_pre_origin_fraction);
+        eprintln!(
+            "{bins} bins, limit {limit:e} held {:e}, probe {:e}, reselected {:e}",
+            base.max_pre_origin_fraction,
+            probe.max_pre_origin_fraction,
+            fresh.max_pre_origin_fraction
+        );
+    }
+    let mut cfg = config();
     cfg.beam = Beam::Free;
-    cfg.groups.clear();
-    cfg.pre_origin_limit = 1e-10;
-    cfg.reference_energy_ev = None;
+    cfg.interior_knots = 2;
+    cfg.nodes_per_bin = 6;
     cfg.normalization[1] = Parameter::fixed(0.05);
     cfg.normalization[2] = Parameter::fixed(0.01);
     let beam = [2., 3., 3.7, 4., 3.4, 3.];
@@ -249,48 +336,48 @@ fn moderator_zero_weight_nodes() {
         p.lower = 0.;
         p.upper = 1.;
     }
-    let reference = Reference {
-        composition: vec![],
-        temperature_k: 0.,
-        t0_us: Parameter::fixed(0.),
-        flight_path_m: Parameter::fixed(25.),
-        kernel: CalibrationKernel::Moderator(Moderator::new(grid, params)),
-    };
+    let kernel = CalibrationKernel::Moderator(Moderator::new(grid, params));
     for (start, width, bins) in [(255.64, 0.16, 12), (127.8, 0.5, 40)] {
         let mut d = data(bins);
         d.bin_edges_us = (0..=bins).map(|j| start + width * j as f64).collect();
-        let observed = d.observed();
-        let predict = |values: [f64; 6], level| {
-            let cal = Calibration::new(scale, moderator.resolution(&values, 25.).unwrap());
-            predict_counts_at_level(&d, &cal, &cfg, &beam, level).unwrap()
+        let peak = scale.energy_ev(start + width * bins as f64 / 2.);
+        cfg.groups[0] = material(26, 56, 55., peak, 0.00015);
+        cfg.groups[0].density = Parameter::fixed(0.00015);
+        let reference = Reference {
+            composition: cfg.groups.clone(),
+            temperature_k: 0.,
+            t0_us: Parameter::fixed(0.),
+            flight_path_m: Parameter::fixed(25.),
+            kernel: kernel.clone(),
         };
-        let level = 1;
-        let base = predict(shape, level);
-        let columns = crate::calibrate::moderator_columns(&d, &cfg, &reference, &beam, level);
-        for j in [3, 2, 4] {
-            let slope: f64 = columns
-                .iter()
-                .zip(&observed)
-                .zip(&base)
-                .map(|((row, y), mu)| row[2 + j] * (1. - y.unwrap() as f64 / mu))
-                .sum();
-            let slope = if j == 4 { slope * 2. * shape[j] } else { slope };
-            let objective = |step, level| {
-                let mut values = shape;
-                values[j] += step;
-                crate::poisson::half_deviance(&observed, &predict(values, level)).unwrap()
-            };
-            let h = 1e-5;
-            let direct = |level| (objective(h, level) - objective(-h, level)) / (2. * h);
-            let (coarse, fine) = (direct(level), direct(level + 1));
-            assert!(
-                (coarse - fine).abs() < 1e-6 * fine.abs(),
-                "{bins} bins, shape {j}, grid {coarse} vs {fine}"
+        let observed = d.observed();
+        let level = 0;
+        let (columns, coarse) =
+            crate::calibrate::moderator_columns(&d, &cfg, &reference, &beam, level, true);
+        let (_, fine) =
+            crate::calibrate::moderator_columns(&d, &cfg, &reference, &beam, level + 1, false);
+        for (([l, r], [a, b]), j) in coarse.iter().zip(fine).zip([3, 2, 4]) {
+            let factor = if j == 4 { 2. * shape[j] } else { 1. };
+            let objective = |v: &[f64]| crate::poisson::half_deviance(&observed, v).unwrap();
+            let direct = (objective(&b) - objective(&a)) / 2e-5;
+            let rough = (objective(r) - objective(l)) / 2e-5;
+            let mut score = 0.;
+            let mut error = 0_f64;
+            let mut refinement = 0_f64;
+            for (i, row) in columns.iter().enumerate() {
+                let mu = l[i].midpoint(r[i]);
+                let slope = row[2 + j] * factor;
+                score += slope * (1. - observed[i].unwrap() as f64 / mu);
+                let exact = (b[i] - a[i]) / 2e-5;
+                error = error.max((slope - exact).abs() / mu);
+                refinement = refinement.max(((r[i] - l[i]) / 2e-5 - exact).abs() / mu);
+            }
+            eprintln!(
+                "{bins} bins, shape {j}, column {error:e}, refinement {refinement:e}, score {score:e} vs {direct:e}, coarse {rough:e}"
             );
-            assert!(
-                (slope - fine).abs() < 1e-6 * fine.abs(),
-                "{bins} bins, shape {j}, column {slope} vs {fine}"
-            );
+            assert!(error < 1e-6 && refinement < 1e-6);
+            assert!((direct - rough).abs() < 1e-6 * direct.abs());
+            assert!((direct - score).abs() < 1e-6 * direct.abs());
         }
     }
 }

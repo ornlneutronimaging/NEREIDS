@@ -59,6 +59,15 @@ pub enum ResolutionError {
         cutoff: f64,
         remedy: &'static str,
     },
+    #[error(
+        "The bin from {low:.6} to {high:.6} µs omits {fraction:.16e} of its flat-flux response before the origin and at discarded nodes, exceeding pre_origin_limit {limit:.16e}."
+    )]
+    Omission {
+        low: f64,
+        high: f64,
+        fraction: f64,
+        limit: f64,
+    },
     #[error("unable to access the cached moderator pulse")]
     CacheUnavailable,
     #[error("quadrature cell limit reached at refinement level {level}")]
@@ -202,6 +211,15 @@ impl Resolution {
         edges: &[f64],
         pre_origin_limit: f64,
     ) -> Result<DetectorWindow, ResolutionError> {
+        self.window(edges, pre_origin_limit, None)
+    }
+
+    fn window(
+        &self,
+        edges: &[f64],
+        pre_origin_limit: f64,
+        mut fractions: Option<&mut Vec<f64>>,
+    ) -> Result<DetectorWindow, ResolutionError> {
         if !pre_origin_limit.is_finite()
             || !(0.0..1.0).contains(&pre_origin_limit)
             || pre_origin_limit == 0.
@@ -325,6 +343,10 @@ impl Resolution {
                     remedy,
                 });
             }
+            if let Some(values) = fractions.as_mut() {
+                values.push(fraction);
+                continue;
+            }
             let limit = pre_origin_limit.min(1e-8) * width;
             let mut mass = 0.;
             for i in 0..16 {
@@ -350,6 +372,9 @@ impl Resolution {
             if bin[0] - cut >= decreasing_after {
                 break;
             }
+        }
+        if fractions.is_some() {
+            cut = lo.max(early * f64::EPSILON);
         }
         if cut <= 0. {
             return Err(ResolutionError::GridRange);

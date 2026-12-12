@@ -323,14 +323,20 @@ fn limit_returns_last_state() {
 
 struct IsolatedPoint {
     crossing: f64,
-    binding: bool,
+    accept_half: bool,
 }
 
 impl PoissonModel for IsolatedPoint {
-    fn pre_origin_binding(&self, _: &[f64]) -> Result<bool, PoissonError> {
-        Ok(self.binding)
-    }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        if p[0] != 1. && self.crossing.is_infinite() {
+            return Err(PoissonError::Model(crate::CountsError::InvalidBin {
+                arm: "open",
+                bin: 0,
+                time_us: 100.,
+                quantity: "beam flux".into(),
+                value: 0.,
+            }));
+        }
         if p[0] > self.crossing {
             return Err(PoissonError::Model(crate::CountsError::Resolution(
                 nereids_physics::resolution::ResolutionError::PreOrigin {
@@ -344,6 +350,9 @@ impl PoissonModel for IsolatedPoint {
                 },
             )));
         }
+        if self.accept_half && p[0] == 1.5 {
+            return Ok(vec![2.5]);
+        }
         Ok(vec![if p[0] == 1.0 { 2.0 } else { 10.0 }])
     }
     fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
@@ -353,14 +362,23 @@ impl PoissonModel for IsolatedPoint {
 
 #[test]
 fn no_admissible_descent() {
-    for (crossing, binding) in [(2., false), (1., false), (1.1, true), (1., true)] {
+    for (crossing, count, binding) in [
+        (f64::INFINITY, 3, false),
+        (2., 3, false),
+        (1.000001, 3, false),
+        (1., 3, true),
+        (1.0000001, 102, true),
+    ] {
         let result = fit_poisson(
-            &IsolatedPoint { crossing, binding },
-            &[Some(3)],
+            &IsolatedPoint {
+                crossing,
+                accept_half: false,
+            },
+            &[Some(count)],
             &[1.0],
             &[(0.0, 2.0)],
         );
-        if binding && crossing == 1. {
+        if binding {
             assert!(matches!(
                 result,
                 Err(PoissonError::Model(crate::CountsError::PreOriginLimit(_)))
@@ -369,10 +387,24 @@ fn no_admissible_descent() {
             assert!(matches!(result, Err(PoissonError::NoProgress(_))));
         }
     }
+    assert!(matches!(
+        super::fit_poisson(
+            &IsolatedPoint {
+                crossing: 1.5,
+                accept_half: true
+            },
+            &[Some(3)],
+            &[1.],
+            &[(0., 2.)],
+            &FitControl::new(1),
+            0
+        ),
+        Err(PoissonError::IterationLimit(_))
+    ));
     let Err(PoissonError::NoProgress(last)) = fit_poisson(
         &IsolatedPoint {
             crossing: 1.75,
-            binding: false,
+            accept_half: false,
         },
         &[Some(3)],
         &[1.0],

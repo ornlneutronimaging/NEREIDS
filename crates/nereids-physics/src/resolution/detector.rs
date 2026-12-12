@@ -3,12 +3,18 @@ use nereids_core::units::EnergyScale;
 
 const SOURCE_ORDER: usize = 6;
 
+struct Omission {
+    mask: Vec<f64>,
+    first_bins: Vec<Option<usize>>,
+}
+
 pub struct DetectorQuadrature {
     pub grid: FlightTimeGrid,
+    /// Largest flat-flux bin fraction omitted before the origin and at discarded nodes.
     pub max_pre_origin_fraction: f64,
     pre_origin_limit: f64,
     pulse: Option<super::pulse_response::PulseResponse>,
-    moderator: Option<(std::sync::Arc<super::IkedaCarpenter>, [f64; 2])>,
+    omitted: Option<std::sync::Arc<Omission>>,
     bins: usize,
     source: Option<FlightTimeGrid>,
     interpolation: Vec<(usize, [f64; SOURCE_ORDER])>,
@@ -66,7 +72,7 @@ impl Resolution {
             super::DEFAULT_PRE_ORIGIN_LIMIT,
             false,
             &[],
-            self,
+            None,
         )
     }
 
@@ -91,7 +97,7 @@ impl Resolution {
             pre_origin_limit,
             true,
             &[],
-            self,
+            None,
         )
     }
 
@@ -108,7 +114,7 @@ impl Resolution {
         probes: &[Resolution],
     ) -> Result<DetectorQuadrature, ResolutionError> {
         self.quadrature(
-            edges, knots, features, level, order, limit, true, probes, self,
+            edges, knots, features, level, order, limit, true, probes, None,
         )
     }
 
@@ -125,9 +131,49 @@ impl Resolution {
         probes: &[Resolution],
         response: &Resolution,
     ) -> Result<DetectorQuadrature, ResolutionError> {
-        self.quadrature(
-            edges, knots, features, level, order, limit, true, probes, response,
-        )
+        if !matches!(self, Self::IkedaCarpenter(_)) {
+            let grid =
+                self.stencil_quadrature(edges, knots, features, level, order, limit, probes)?;
+            if std::ptr::eq(self, response) {
+                return Ok(grid);
+            }
+            let (low, high) = response.detector_window(edges, limit)?.bounds;
+            let bounds = grid.grid.cell_boundaries();
+            if low < bounds[0] || high > bounds[bounds.len() - 1] {
+                return Err(ResolutionError::GridRange);
+            }
+            return grid.translated_response(response, edges, 0.);
+        }
+        let mut fractions = Vec::new();
+        let mut window = self.window(edges, limit, Some(&mut fractions))?;
+        for probe in probes {
+            let (lo, hi) = probe.detector_support(edges[0], edges[edges.len() - 1])?;
+            window.bounds.0 = window.bounds.0.min(lo.max(edges[0] * f64::EPSILON));
+            window.bounds.1 = window.bounds.1.max(hi);
+        }
+        if !std::ptr::eq(self, response) {
+            let (lo, hi) = response.detector_support(edges[0], edges[edges.len() - 1])?;
+            if lo.max(edges[0] * f64::EPSILON) < window.bounds.0 || hi > window.bounds.1 {
+                return Err(ResolutionError::GridRange);
+            }
+        }
+        let mut q = self.quadrature(
+            edges,
+            knots,
+            features,
+            level,
+            order,
+            limit,
+            true,
+            probes,
+            Some(window),
+        )?;
+        q.select_nodes(self, edges, &fractions, probes)?;
+        if std::ptr::eq(self, response) {
+            Ok(q)
+        } else {
+            q.translated_response(response, edges, 0.)
+        }
     }
 
     fn stencil_window(
@@ -161,20 +207,17 @@ impl Resolution {
         pre_origin_limit: f64,
         compact: bool,
         probes: &[Resolution],
-        response: &Resolution,
+        counts: Option<super::DetectorWindow>,
     ) -> Result<DetectorQuadrature, ResolutionError> {
         if edges.len() < 2 || source_knots_us.iter().any(|t| !t.is_finite()) {
             return Err(ResolutionError::InvalidTime);
         }
         let last = edges[edges.len() - 1];
-        let window = self.stencil_window(edges, pre_origin_limit, probes)?;
-        let fraction = if std::ptr::eq(self, response) {
-            window.max_pre_origin_fraction
-        } else {
-            response
-                .detector_window(edges, pre_origin_limit)?
-                .max_pre_origin_fraction
+        let window = match counts {
+            Some(window) => window,
+            None => self.stencil_window(edges, pre_origin_limit, probes)?,
         };
+        let fraction = window.max_pre_origin_fraction;
         let (low, high) = window.bounds;
         if low <= 0. || !high.is_finite() {
             return Err(ResolutionError::GridRange);
@@ -186,7 +229,7 @@ impl Resolution {
             let boundaries = refine_times(&times, scale, features, level, order)?;
             let grid = FlightTimeGrid::on_boundaries(boundaries, order)?;
             return Ok(DetectorQuadrature::on_grid(
-                response,
+                self,
                 edges,
                 grid,
                 None,
@@ -195,7 +238,7 @@ impl Resolution {
                 compact,
             ));
         }
-        let panels = split_times(
+        let mut panels = split_times(
             (0..=16)
                 .map(|i| {
                     if i == 16 {
@@ -207,6 +250,9 @@ impl Resolution {
                 .collect(),
             source_knots_us,
         );
+        if counts.is_some() {
+            panels = split_times(panels, &[edges[0]]);
+        }
         let boundaries = refine_times(&panels, scale, features, 0, 4)?;
         let fixed = split_times(times, &boundaries);
         let source_cells = if level == 0 {
@@ -265,7 +311,7 @@ impl Resolution {
         let detector_cells = refine_times(&split_times(fixed, &knots), scale, &[], level, order)?;
         let integration = FlightTimeGrid::on_boundaries(detector_cells, order.max(4))?;
         Ok(DetectorQuadrature::on_grid(
-            response,
+            self,
             edges,
             integration,
             Some(grid),
@@ -359,12 +405,7 @@ impl DetectorQuadrature {
             max_pre_origin_fraction,
             pre_origin_limit,
             pulse,
-            moderator: match resolution {
-                Resolution::IkedaCarpenter(pulse) => {
-                    Some((pulse.clone(), [edges[0], edges[edges.len() - 1]]))
-                }
-                _ => None,
-            },
+            omitted: None,
             bins: edges.len() - 1,
             response,
             source,
@@ -372,17 +413,115 @@ impl DetectorQuadrature {
         }
     }
 
-    /// Returns the first receiving bin for a node with sufficient moderator mass in the run.
-    pub fn first_receiving_bin(&self, node: usize) -> Option<usize> {
-        if let Some((pulse, span)) = &self.moderator {
-            let time = *self.grid.nodes().get(node)?;
-            let energy = EnergyScale::nominal(pulse.flight_path_m()).energy_ev(time);
-            let mass = pulse
-                .kernel(energy)
-                .probability(span[0] - time, span[1] - time);
-            if mass < self.pre_origin_limit {
-                return None;
+    fn omitted_fraction(
+        &self,
+        edges: &[f64],
+        origin: &[f64],
+        omitted: &[f64],
+    ) -> Result<(usize, f64), ResolutionError> {
+        Ok(self
+            .integrate(omitted)?
+            .iter()
+            .zip(edges.windows(2))
+            .zip(origin)
+            .map(|((&mass, e), p)| p + mass / (e[1] - e[0]))
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap())
+    }
+
+    fn select_nodes(
+        &mut self,
+        start: &Resolution,
+        edges: &[f64],
+        origin: &[f64],
+        probes: &[Resolution],
+    ) -> Result<(), ResolutionError> {
+        let scale = EnergyScale::nominal(start.flight_path_m());
+        let mut order: Vec<_> = self
+            .grid
+            .nodes()
+            .iter()
+            .zip(self.grid.weights())
+            .enumerate()
+            .map(|(i, (&t, &w))| {
+                let mass = |res: &Resolution| {
+                    w * res
+                        .kernel(t, scale.energy_ev(t))
+                        .probability(edges[0] - t, edges[self.bins] - t)
+                };
+                (i, mass(start), probes.iter().map(mass).fold(0., f64::max))
+            })
+            .collect();
+        order.sort_unstable_by(|a, b| {
+            a.1.total_cmp(&b.1)
+                .then(a.2.total_cmp(&b.2))
+                .then(a.0.cmp(&b.0))
+        });
+        let mut omitted = vec![0.; order.len()];
+        let mut low = 0;
+        let mut high = order.len() + 1;
+        let mut count = 0;
+        let guards: Vec<_> = probes
+            .iter()
+            .map(|probe| {
+                Self::on_grid(
+                    probe,
+                    edges,
+                    self.grid.reanchored(edges[0], 0.),
+                    None,
+                    0.,
+                    self.pre_origin_limit,
+                    true,
+                )
+            })
+            .collect();
+        // Search prefixes with the same bin integral used for predictions.
+        while high - low > 1 {
+            let mid = (low + high) / 2;
+            for &(i, _, _) in &order[mid.min(count)..mid.max(count)] {
+                omitted[i] = if mid > count { 1. } else { 0. };
             }
+            count = mid;
+            let fraction = self.omitted_fraction(edges, origin, &omitted)?.1;
+            // A free storage component can carry mass even when its starting fraction is zero.
+            let mut covered = fraction <= self.pre_origin_limit;
+            for guard in &guards {
+                covered = covered
+                    && guard.omitted_fraction(edges, origin, &omitted)?.1 <= self.pre_origin_limit;
+            }
+            if covered {
+                low = mid;
+                self.max_pre_origin_fraction = fraction;
+            } else {
+                high = mid;
+            }
+        }
+        if count > low {
+            omitted[order[low].0] = 0.;
+        }
+        let first_bins = omitted
+            .iter()
+            .enumerate()
+            .map(|(i, &drop)| {
+                if drop != 0. {
+                    return None;
+                }
+                self.first_receiving_bin(i)
+                    .or_else(|| guards.iter().filter_map(|g| g.first_receiving_bin(i)).min())
+            })
+            .collect();
+        self.omitted = Some(std::sync::Arc::new(Omission {
+            mask: omitted,
+            first_bins,
+        }));
+        Ok(())
+    }
+
+    /// Returns the first receiving bin of a retained incident node.
+    pub fn first_receiving_bin(&self, node: usize) -> Option<usize> {
+        if let Some(layout) = &self.omitted {
+            return *layout.first_bins.get(node)?;
         }
         match &self.pulse {
             Some(pulse) => pulse.first_bin(node),
@@ -442,6 +581,39 @@ impl DetectorQuadrature {
             || edges.windows(2).any(|w| w[0] >= w[1])
         {
             return Err(ResolutionError::InvalidTime);
+        }
+        if let Some(layout) = &self.omitted {
+            if !matches!(resolution, Resolution::IkedaCarpenter(_))
+                || edges.len() != self.bins + 1
+                || !shift.is_finite()
+                || edges[0] <= shift
+            {
+                return Err(ResolutionError::InvalidTime);
+            }
+            let mut origin = Vec::new();
+            let window = resolution.window(edges, self.pre_origin_limit, Some(&mut origin))?;
+            let move_grid = |g: &FlightTimeGrid| g.reanchored(edges[0] - shift, shift);
+            let mut q = Self::on_grid(
+                resolution,
+                edges,
+                move_grid(&self.grid),
+                self.source.as_ref().map(move_grid),
+                window.max_pre_origin_fraction,
+                self.pre_origin_limit,
+                true,
+            );
+            let (i, fraction) = q.omitted_fraction(edges, &origin, &layout.mask)?;
+            if fraction > self.pre_origin_limit {
+                return Err(ResolutionError::Omission {
+                    low: edges[i],
+                    high: edges[i + 1],
+                    fraction,
+                    limit: self.pre_origin_limit,
+                });
+            }
+            q.max_pre_origin_fraction = fraction;
+            q.omitted = Some(layout.clone());
+            return Ok(q);
         }
         let grid = self.grid.translated(shift)?;
         let integration = self

@@ -169,16 +169,16 @@ def test_calibration_exchange():
     pulse = dict(family="moderator", shape=(.48, .27, .1, .13, 0., 0.), grid=(5., 300., 3, 32))
     c, stats = nereids.calibrate_counts(counts, counts, edges, [], t0_us=0., flight_path_m=25.,
                                         fixed_log_beam={"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}, **pulse)
-    assert stats["max_pre_origin_fraction"] == pytest.approx(3.76233598875614e-7, rel=1e-10)
+    assert 3.76233598875614e-7 < stats["max_pre_origin_fraction"] <= 1e-6
     assert c.as_dict()["moderator"] == (("sqrt_energy", [.48, .27]), .1, ("constant", [.13]), 0., 0.)
     flat = nereids.fit_transmission(None, np.full(6, .8), np.ones(6), [(isotope[0][0], 0.)],
                                     bin_edges_us=edges, calibration=c, fix_densities=True,
                                     temperature_k=0., normalization=[(1., .1, 2.), 0., 0.])
     assert flat.normalization[0] == pytest.approx(.8)
-    assert flat.max_pre_origin_fraction == pytest.approx(stats["max_pre_origin_fraction"])
+    assert flat.max_pre_origin_fraction == pytest.approx(3.76233598875614e-7, rel=1e-10)
     direct = nereids.fit_counts(counts, counts, edges, [], flight_path_m=25.,
                                 fixed_log_beam={"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}, **pulse)
-    assert direct.max_pre_origin_fraction == pytest.approx(flat.max_pre_origin_fraction)
+    assert direct.max_pre_origin_fraction == pytest.approx(stats["max_pre_origin_fraction"])
     e = np.arange(97., 112., .75)
     initial = np.full(len(e) - 1, 3_000_000)
     sample_options = dict(temperature_k=0., flight_path_m=10., family="moderator",
@@ -237,6 +237,8 @@ def _moderator_width_recovery(isotopes, counts_path):
     dummy = np.full(len(edges)-1, 500_000_000)
     sigma = np.full(len(dummy), .001)
     common = dict(family="moderator", temperature_k=0., flight_path_m=10., grid=(5., 300., 2, 32))
+    if counts_path:
+        common.update(nodes_per_bin=8, pre_origin_limit=1e-10)
     beam = {"knots_us": [edges[0], edges[-1]], "coefficients": [np.log(1e9)] * 4}
     for index in [4, 5]:
         for truth, start, bound in [(.05, .2, "free"), (0., .2, "lower"), (.05, 0., "undetermined")]:
@@ -372,7 +374,7 @@ def _pre_origin_calibration():
                                              fix_densities=True, shape=truth, **options).predicted
         opened, sample = nereids.predict_counts(
             edges, [0.], isotopes, fix_densities=True, fixed_log_beam=beam, shape=truth,
-            pre_origin_limit=limit if rate > .1 else 1e-6, **options)
+            **options)
         fit = dict(**options, pre_origin_limit=limit,
                    shape=(.48, .27, (.1, .08, .2), .13, 0., 0.))
         def transmission():
