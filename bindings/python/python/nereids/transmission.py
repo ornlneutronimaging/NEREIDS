@@ -1,16 +1,16 @@
 """Fit transmission spectra on detector time axes in microseconds."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
-from ._adapters import _Map, run, legacy_fit
+from ._adapters import _Map, run, legacy_fit, _role
 
 
 class TransmissionFit:
-    """Weighted transmission fit with parameter estimates and covariance."""
+    """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
     __slots__ = (
-        "_report", "errors_scaled_by_residual_variance", "undetermined", "dropped_infinite_sigma", "bin_averaged",
+        "_report", "detected_count", "exposure_source", "errors_scaled_by_residual_variance", "undetermined", "dropped_infinite_sigma", "bin_averaged",
         "refinement_level", "max_grid_shift", "active_bounds", "background",
         "statistic", "chi_square", "covariance", "degrees_of_freedom",
         "densities", "flight_path_m", "iterations", "normalization",
@@ -20,12 +20,14 @@ class TransmissionFit:
     )
 
 
-@dataclass
+@dataclass(repr=False, eq=False)
 class TransmissionMap(_Map):
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
 
-    fits: np.ndarray
-    errors: np.ndarray
+    exposure_source: str | None = field(init=False, default=None)
+    detected_count: int = field(init=False, default=0)
+    fits: np.ndarray = field(repr=False, compare=False)
+    errors: np.ndarray = field(repr=False, compare=False)
     complete: bool
     n_groups: int
     region_fit: object = None
@@ -36,14 +38,10 @@ class TransmissionMap(_Map):
         obj = super()._from_report(report, keep)
         obj.n_groups = len(obj._groups)
         obj.region_fit = legacy_fit(report.region_fit) if report.region_fit else None
-        obj.held_nuisance = ()
-        if obj.region_fit:
-            options = report.provenance.settings.region_nuisance
-            obj.held_nuisance = tuple(
-                (role, estimate.bound, estimate.standard_error is not None)
-                for role, estimate in zip(obj.region_fit.roles, report.region_fit.estimates)
-                if estimate.bound != "Fixed" and getattr(options, role.split("(")[0].lower(), False)
-            )
+        obj.held_nuisance = tuple(
+            (_role(name, obj._groups), bound, determined)
+            for name, bound, determined in report.held_nuisance
+        )
         return obj
 
     @property
@@ -56,13 +54,13 @@ class TransmissionMap(_Map):
             if name in ("statistic", "chi_square"):
                 return report.statistic
             if name == "degrees_of_freedom":
-                return report.degrees_of_freedom
+                return self._masked(report.degrees_of_freedom)
             if name == "refinement_level":
-                return report.refinement_level
+                return self._masked(report.refinement_level)
             if name == "max_grid_shift":
                 return report.max_shift
             if name == "dropped_infinite_sigma":
-                return report.dropped_bins
+                return self._masked(report.dropped_bins)
             field = "standard_error" if name in ("uncertainties", "temperature_uncertainty") else "value"
             role = {"densities": "Density", "uncertainties": "Density", "temperature_k": "Temperature",
                     "temperature_uncertainty": "Temperature", "t0_us": "TimeZero",
@@ -135,7 +133,7 @@ class TransmissionMap(_Map):
     @property
     def converged_map(self):
         if hasattr(self, "_report"):
-            return self._report.status == 1
+            return self._report.fitted
         return self.fits != None  # noqa: E711
 
     @property
@@ -145,7 +143,7 @@ class TransmissionMap(_Map):
     @property
     def n_failed(self):
         if hasattr(self, "_report"):
-            return int(((self._report.status > 1) & (self._report.status < 8)).sum())
+            return int(self._report.failed.sum())
         return sum(e is not None for e in self.errors.flat)
 
     @property

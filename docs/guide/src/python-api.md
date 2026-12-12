@@ -138,9 +138,17 @@ prediction = report.predicted
 record = report.as_dict()
 ```
 
-For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length)`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one fit. The compatibility maps materialize pixel fits on access.
+For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length)`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance. Compatibility maps materialize pixel fits on access. Their `errors` entries contain strings for failed pixels.
 
-Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. The resulting calibration dictionary uses the project record keys. The module also exposes `predict`, `detectability` and `energy_grid`.
+Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. The resulting calibration dictionary uses the project record keys.
+
+During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. To fit Gaussian timing, supply a positive starting width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. A held time width may be zero when another Gaussian width is positive. For `family="tabulated"`, supply a table. The default `shape=(1, 0)` starts from the measured table. Scale varies from 0.1 to 10 and exponent from −1 to 1.
+
+A bare `resolution=` object or `family="fixed"` holds the kernel. In `a.calibrate`, an existing calibration supplies the held kernel and the energy selection scale. Time origin and flight path start from the dataset. Any explicit geometry or pulse triple `(start, lower, upper)` holds all companion scalars. Three equal values pin that parameter. At least one geometry or pulse parameter must vary. Counts calibration does not support the parametric moderator family.
+
+`map_counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset or map call to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source` (explicit, charges or equal). An explicit exposure ratio overrides proton charges. When used, invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
+
+The module also exposes `predict`, `detectability` and `energy_grid`.
 
 A truthy return from `progress(done, total, statistic)` requests cancellation. Inspect `AnalysisError.kind` and the exception's fields for details. Pass `sigma=None, unweighted=True` only to opt into residual-variance scaling. Check `errors_scaled_by_residual_variance` on the fit.
 
@@ -155,7 +163,7 @@ fit = nereids.fit_transmission(times_us, transmission, sigma, [(isotope, 0.001)]
                               t0_us=0., flight_path_m=25., temperature_k=300.)
 ```
 
-`times_us` contains measured detector times. Supply a positive finite standard deviation for every included observation. Pass `excluded` to mask observations. Scalar parameters are fixed. A triple gives the initial value, lower bound and upper bound for a varied coefficient.
+`times_us` contains measured detector times. Supply a positive finite standard deviation for every included observation. Pass `excluded` to mask observations. For ordinary fits scalar parameters are fixed. A triple gives the initial value, lower bound and upper bound for a varied coefficient.
 
 ### Raw Counts
 

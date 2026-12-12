@@ -1,6 +1,6 @@
 """Fit raw counts on measured detector time bins."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -9,9 +9,9 @@ from .analysis import defaults, _policy
 
 
 class CountsFit:
-    """Poisson fit estimates, uncertainties and expected counts in acquisition order."""
+    """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
     __slots__ = (
-        "_report", "refinement_level", "max_grid_shift", "beam_shape_held",
+        "_report", "detected_count", "exposure_source", "refinement_level", "max_grid_shift", "beam_shape_held",
         "active_bounds", "beam_coefficients", "covariance", "roles",
         "statistic", "degrees_of_freedom", "densities", "expected_open",
         "expected_sample", "fitted_background", "half_deviance", "iterations",
@@ -20,7 +20,7 @@ class CountsFit:
     )
 
 
-@dataclass
+@dataclass(repr=False, eq=False)
 class CountsMap(_Map):
     """Spatial estimates and the fit or failure for each included pixel."""
 
@@ -33,17 +33,19 @@ class CountsMap(_Map):
     refinement_level_map: np.ndarray
     max_grid_shift_map: np.ndarray
     converged_map: np.ndarray
-    fits: np.ndarray
-    errors: np.ndarray
+    exposure_source: str | None = field(init=False, default=None)
+    detected_count: int = field(init=False, default=0)
+    fits: np.ndarray = field(repr=False, compare=False)
+    errors: np.ndarray = field(repr=False, compare=False)
     complete: bool = True
 
     @classmethod
     def _from_report(cls, report, keep):
         obj = super()._from_report(report, keep)
         obj.half_deviance_map = report.half_deviance
-        obj.converged_map = report.status == 1
-        obj.degrees_of_freedom_map = report.degrees_of_freedom
-        obj.refinement_level_map = report.refinement_level
+        obj.converged_map = report.fitted
+        obj.degrees_of_freedom_map = obj._masked(report.degrees_of_freedom)
+        obj.refinement_level_map = obj._masked(report.refinement_level)
         obj.max_grid_shift_map = report.max_shift
         obj.density_maps = obj._stack("Density", len(obj._groups))
         obj.uncertainty_maps = obj._stack("Density", len(obj._groups), "standard_error")
@@ -71,7 +73,7 @@ class CountsMap(_Map):
     @property
     def n_failed(self):
         if hasattr(self, "_report"):
-            return int(((self._report.status > 1) & (self._report.status < 8)).sum())
+            return int(self._report.failed.sum())
         return sum(value is not None for value in self.errors.flat)
 
     @property

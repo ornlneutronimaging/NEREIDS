@@ -3,7 +3,13 @@ use crate::{
 };
 use ndarray::{Array2, Array3};
 use nereids_io::reduce;
-pub use reduce::resolve_exposure;
+pub fn resolve_exposure(
+    charges: Option<(f64, f64)>,
+    override_ratio: Option<f64>,
+) -> Result<Exposure, AnalysisError> {
+    reduce::resolve_exposure(charges, override_ratio)
+        .map_err(|err| AnalysisError::Input(err.to_string()))
+}
 use std::sync::Arc;
 
 pub fn transmission_uncertainty(
@@ -240,7 +246,11 @@ pub fn member_density(group_density: f64, fraction: f64) -> f64 {
 pub fn detected_mask(
     sample: &Array3<f64>,
     open: Option<&Array3<f64>>,
+    enabled: bool,
 ) -> Result<Array2<bool>, AnalysisError> {
+    if !enabled {
+        return Ok(Array2::from_elem((sample.dim().1, sample.dim().2), false));
+    }
     Ok(reduce::detect_bad_pixels(
         sample,
         open,
@@ -257,6 +267,7 @@ pub fn normalize(
     sample: &Array3<f64>,
     open: &Array3<f64>,
     exposure: Exposure,
+    detect: bool,
 ) -> Result<NormalizationResult, AnalysisError> {
     let params = reduce::NormalizationParams {
         proton_charge_sample: exposure.ratio(),
@@ -264,7 +275,7 @@ pub fn normalize(
     };
     Ok(NormalizationResult {
         data: reduce::normalize(sample, open, &params, None)?,
-        detected: detected_mask(sample, Some(open)),
+        detected: detected_mask(sample, Some(open), detect),
     })
 }
 

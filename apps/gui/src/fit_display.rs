@@ -176,9 +176,9 @@ impl MapDisplay {
             .then(|| map.clone());
         let view = Self {
             chi_squared_map: map.reduced_statistics(),
-            converged_map: map.status.mapv(|s| s == code::FITTED),
+            converged_map: map.status.mapv(|s| s == nereids_analysis::FITTED),
             grid: Array2::from_shape_fn(shape, |p| {
-                (map.status[p] == code::FITTED).then(|| GridDiagnostics {
+                (map.status[p] == nereids_analysis::FITTED).then(|| GridDiagnostics {
                     bin_averaged: map.provenance.axis.kind
                         == nereids_io::spectrum::SpectrumValueKind::BinEdges,
                     level: usize::from(map.refinement_level[p]),
@@ -193,7 +193,10 @@ impl MapDisplay {
                 .filter(|&&s| {
                     !matches!(
                         s,
-                        code::FITTED | code::MASKED | code::UNVISITED | code::CANCELLED
+                        nereids_analysis::FITTED
+                            | code::MASKED
+                            | nereids_analysis::UNVISITED
+                            | code::CANCELLED
                     )
                 })
                 .count(),

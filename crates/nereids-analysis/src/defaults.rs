@@ -52,6 +52,7 @@ pub const PULSE_FAMILIES: [PulseFamily; 3] = [
     PulseFamily::Tabulated,
 ];
 pub const MIN_TEMPERATURE_K: f64 = 1.;
+pub const DETECT_PIXELS: bool = true;
 pub const TEMPERATURE_K: f64 = policy().temperature;
 pub const INITIAL_DENSITY: f64 = policy().density;
 pub(crate) const TRANSMISSION_ITERATIONS: usize = policy().transmission_iterations;
@@ -101,7 +102,7 @@ pub fn background(start: f64, vary: bool) -> Param {
     }
 }
 
-pub fn calibration(time: f64, path: f64) -> (Param, Param) {
+pub(crate) fn calibration(time: f64, path: f64) -> (Param, Param) {
     let p = policy();
     (
         free(
@@ -138,23 +139,92 @@ pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
     settings
 }
 
-pub fn gaussian_calibration(time: f64, path: f64, decay: f64) -> [Param; 3] {
-    [
-        if time > 0. {
-            free(time, Some(0.), Some(20.))
+pub fn reference(
+    mut settings: FitSettings,
+    geometry: crate::Geometry,
+) -> Result<FitSettings, crate::AnalysisError> {
+    use crate::AnalysisError::Input;
+    use crate::TransmissionInstrument::{Gaussian, Moderator, Tabulated};
+    let scale = crate::energy_scale(geometry, true)?;
+    let (time, path) = calibration(scale.t0_us, scale.flight_path_m);
+    let is_free = |p: &Param| matches!(p, Param::Free { .. });
+    let mut explicit = settings.time_zero_us.is_some() || settings.flight_path_m.is_some();
+    let widths: &mut [Param] = match &mut settings.instrument {
+        Some(Gaussian(p)) => {
+            explicit |= p.iter().any(is_free);
+            if !explicit {
+                p[0] = free(p[0].start(), Some(0.), Some(20.));
+            }
+            p
+        }
+        Some(Tabulated { width, .. }) => {
+            explicit |= width.iter().any(is_free);
+            if !explicit {
+                width[0] = free(width[0].start(), Some(0.1), Some(10.));
+                width[1] = free(width[1].start(), Some(-1.), Some(1.));
+            }
+            width
+        }
+        Some(Moderator { shape, .. }) => {
+            if settings.path == FitPath::Counts {
+                return Err(Input(
+                    "The moderator family is not available for counts calibration.".into(),
+                ));
+            }
+            explicit |= shape.iter().any(is_free);
+            shape
+        }
+        _ => &mut [],
+    };
+    let pinned = |p| match p {
+        Param::Free {
+            start,
+            lower: Some(lo),
+            upper: Some(hi),
+        } if lo == start && hi == start => Param::Fixed(start),
+        _ => p,
+    };
+    for p in widths.iter_mut() {
+        *p = pinned(*p);
+    }
+    let mut varied = widths.iter().any(is_free);
+    if let Some(Gaussian(p)) = &settings.instrument
+        && ((is_free(&p[0]) && p[0].start() <= 0.) || p.iter().all(|v| v.start() == 0.))
+    {
+        return Err(Input(
+            "Supply a positive starting Gaussian time width in microseconds.".into(),
+        ));
+    }
+    let spec = &mut settings.spectrum;
+    for (slot, vary, default) in [
+        (&mut settings.time_zero_us, spec.calibrate_time_zero, time),
+        (
+            &mut settings.flight_path_m,
+            spec.calibrate_flight_path,
+            path,
+        ),
+    ] {
+        let fixed = Param::Fixed(default.start());
+        let p = if !vary {
+            fixed
+        } else if explicit {
+            pinned(slot.unwrap_or(fixed))
         } else {
-            Param::Fixed(time)
-        },
-        Param::Fixed(path),
-        Param::Fixed(decay),
-    ]
-}
-
-pub fn table_calibration() -> [Param; 2] {
-    [
-        free(1., Some(0.1), Some(10.)),
-        free(0., Some(-1.), Some(1.)),
-    ]
+            default
+        };
+        varied |= is_free(&p);
+        *slot = Some(p);
+    }
+    if !varied {
+        return Err(Input(
+            "Free at least one geometry or pulse parameter for calibration.".into(),
+        ));
+    }
+    for group in &mut spec.groups {
+        group.density = Param::Fixed(group.density.start());
+    }
+    spec.temperature = Param::Fixed(spec.temperature.start());
+    Ok(settings)
 }
 
 pub fn edit_parameter(old: Param, start: f64, vary: bool, default: Param) -> Param {
@@ -357,5 +427,6 @@ pub fn edited_normalization(old: [Param; 3], amplitude: bool, baseline: bool) ->
     }
 }
 
+pub const TABLE_WIDTHS: [f64; 2] = [1., 0.];
 pub const GAUSSIAN_WIDTHS: [f64; 3] = [0.; 3];
 pub const REGION_PARAMETERS: [&str; 2] = ["normalization", "background"];

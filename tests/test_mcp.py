@@ -133,6 +133,7 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert mapped["status_counts"]["masked"] == 2
     assert mapped["n_converged"] == 1 and mapped["errors_scaled_by_residual_variance"]
     cropped = workflow._process_density_map(tmp_path, manifest, tmp_path, 1)
+    assert cropped["density_maps"][0]["density_atoms_per_barn"]["shape"] == [1, 1]
     assert cropped["map_shape"] == [1, 1] and cropped["status_counts"]["masked"] == 0
     with np.load(cropped["output_npz"]) as out:
         np.testing.assert_array_equal(out["status"], [[1]])
@@ -141,10 +142,16 @@ def _check_cube_mean(tmp_path, monkeypatch):
              tof_edges_us=[98., 99., 100., 101.], dead_pixels=[[False, False, True]])
     config["data"] = dict(kind="counts", path="counts.npz", delay_us=0., flight_path_m=10.)
     config["fit"]["fixed_log_beam"] = [0.] * 4
+    config["data"].update(proton_charge_sample=2., proton_charge_ob=2.)
     fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
+    assert fit["exposure_source"] == "charges" and fit["detected_count"] == 1
     assert fit["normalization"][0] == pytest.approx(.8)
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2
+    assert mapped["exposure_source"] == "charges" and mapped["detected_count"] == 1
+    config["data"].update(detect_pixels=False, pc_ratio=1.)
+    mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
+    assert mapped["exposure_source"] == "explicit" and mapped["detected_count"] == 0
 
 
 def _check_tiff_frame_order(tmp_path, monkeypatch):

@@ -184,7 +184,8 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         if result.temperature_k is None
         else _finite_float_or_none(result.temperature_k),
     }
-    summary.update(errors_scaled_by_residual_variance=getattr(result, "errors_scaled_by_residual_variance", False),
+    summary.update(exposure_source=result.exposure_source, detected_count=result.detected_count,
+                   errors_scaled_by_residual_variance=getattr(result, "errors_scaled_by_residual_variance", False),
                    statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
                    reference_energy_ev=result.reference_energy_ev)
     if hasattr(result, "half_deviance"):
@@ -241,6 +242,8 @@ def _inputs(base, manifest, spatial, max_pixels=None):
         if ratio is not None:
             options.setdefault("c", float(ratio))
         charges = [meta.get(k, arrays.get(k)) for k in ("proton_charge_sample", "proton_charge_ob")]
+        if any(v is not None for v in charges) and None in charges:
+            raise ValueError("Supply both sample and open-beam proton charges.")
         if all(v is not None for v in charges):
             options.setdefault("proton_charges", tuple(float(v) for v in charges))
     elif kind in {"transmission_npz", "transmission", "spectrum", "transmission_tiff", "tiff"}:
@@ -269,6 +272,8 @@ def _inputs(base, manifest, spatial, max_pixels=None):
         raise ValueError(f"Unsupported data kind: {kind}")
     if spatial and values.ndim != 3:
         raise ValueError("A density map requires a detector cube.")
+    if "detect_pixels" in meta:
+        options.setdefault("detect_pixels", meta["detect_pixels"])
     if "calibration" in options:
         options.update(nominal_path=length, nominal_time=meta.get("delay_us"))
     else:
@@ -356,13 +361,20 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         arrays_to_save["dropped_infinite_sigma_map"] = result.dropped_infinite_sigma_map
         roles = result.undetermined_map
         arrays_to_save["undetermined_map"] = np.array([json.dumps(v) for v in roles.flat]).reshape(roles.shape)
+    region = args[1].Region[0]
+    def crop_plane(plane):
+        return plane[..., region.y_start:region.y_end, region.x_start:region.x_end]
+
+    for key, plane in arrays_to_save.items():
+        if isinstance(plane, np.ndarray) and plane.ndim >= 2:
+            arrays_to_save[key] = crop_plane(plane)
     density_stats = []
     for name, density_map, uncertainty_map in zip(
         names, result.density_maps, result.uncertainty_maps
     ):
         key = _safe_npz_key(name)
-        density_arr = np.asarray(density_map)
-        uncertainty_arr = np.asarray(uncertainty_map)
+        density_arr = crop_plane(density_map)
+        uncertainty_arr = crop_plane(uncertainty_map)
         arrays_to_save[f"density_{key}"] = density_arr
         arrays_to_save[f"uncertainty_{key}"] = uncertainty_arr
         density_stats.append(
@@ -379,13 +391,9 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
             if key not in fit_config and not (key == "temperature_k" and fit_config.get("fit_temperature")) and not (key in ("t0_us", "flight_path_m") and fit_config.get("fit_energy_scale")):
                 continue
             size = {"background": 5, "normalization": 3}.get(key)
-            array = result._field(key, size)
+            array = crop_plane(result._field(key, size))
             arrays_to_save[key + "_map"] = array
             fit_param_stats[key] = _array_stats(array)
-    region = args[1].Region[0]
-    for key, plane in arrays_to_save.items():
-        if isinstance(plane, np.ndarray) and plane.ndim >= 2:
-            arrays_to_save[key] = plane[..., region.y_start:region.y_end, region.x_start:region.x_end]
     status = arrays_to_save["status"]
     counts = result._report.status_counts.as_dict()
     counts["masked"] -= result._report.status.size - status.size
@@ -393,6 +401,8 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
 
     summary: dict[str, Any] = {
         "mode": "density_map",
+        "detected_count": result.detected_count,
+        "exposure_source": result.exposure_source,
         "complete": result.complete,
         "errors_scaled_by_residual_variance": result._report.unweighted,
         "status_counts": counts,

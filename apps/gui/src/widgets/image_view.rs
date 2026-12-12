@@ -731,9 +731,9 @@ pub(crate) fn status_color(
         .and_then(|r| r.status.get((y, x)))
         .copied()
     {
-        Some(code::FITTED) => None,
+        Some(nereids_analysis::FITTED) => None,
         Some(code::MASKED) => Some(MASKED),
-        Some(code::UNVISITED | code::CANCELLED) => Some(UNFITTED),
+        Some(nereids_analysis::UNVISITED | code::CANCELLED) => Some(UNFITTED),
         Some(_) => Some(FAILED),
         None => {
             if map.converged_map.get((y, x)) == Some(&true) {

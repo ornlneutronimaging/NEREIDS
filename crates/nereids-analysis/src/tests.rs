@@ -18,6 +18,7 @@ fn transmission() -> Dataset {
             values: Arc::new(arr3(&[[[1., 3.]], [[2., 4.]]])),
             uncertainty: Uncertainty::Supplied(Arc::new(arr3(&[[[3., 4.]], [[4., 3.]]]))),
         },
+        detected_count: 0,
         pixel_mask: None,
     }
 }
@@ -96,13 +97,16 @@ fn detector_clock_and_selection() {
             .unwrap(),
         ndarray::arr2(&[[true, true]])
     );
+    for invalid in [0., -1., f64::NAN] {
+        assert!(resolve_exposure(Some((12., invalid)), None).is_err());
+    }
     for (charges, over, expected) in [
         (Some((12., 2.)), None, 6.),
-        (Some((12., 0.)), None, 1.),
         (None, None, 1.),
         (Some((12., 2.)), Some(0.5), 0.5),
+        (Some((1., 0.)), Some(2.), 2.),
     ] {
-        assert_eq!(resolve_exposure(charges, over).ratio(), expected);
+        assert_eq!(resolve_exposure(charges, over).unwrap().ratio(), expected);
     }
 }
 
@@ -363,6 +367,7 @@ fn embedded_project_matches_library_calls() {
             open_beam: open,
             exposure: Exposure::Override(1.),
         },
+        detected_count: 0,
         pixel_mask: None,
     };
     let rd = Arc::new(project.endf_cache[0].1.clone());
@@ -717,6 +722,18 @@ fn embedded_project_matches_library_calls() {
     assert!(fit(&corrupt, &pixel, &isotopes, t, None, &no_progress).is_ok());
     project.reports.fit = Some(Arc::new(tf));
     let path = dir.path().join("fit.h5");
+    let failed = predict_pixel(&tiled, &isotopes, &partial, 0, 4).unwrap_err();
+    assert!(
+        matches!(&failed, AnalysisError::Io(message) if message.contains("nonnegative integer counts"))
+    );
+    let fitted = project.reports.map.replace(Arc::new(partial));
+    save_project(&path, &project).unwrap();
+    project.reports.map = fitted;
+    let reopened = load_project(&path).unwrap().reports.map.unwrap();
+    assert_eq!(
+        predict_pixel(&tiled, &isotopes, &reopened, 0, 4).unwrap_err(),
+        failed
+    );
     save_project(&path, &project).unwrap();
     if let Some(output) = std::env::var_os("NEREIDS_SCHEMA_FIXTURE") {
         std::fs::copy(&path, output).unwrap();

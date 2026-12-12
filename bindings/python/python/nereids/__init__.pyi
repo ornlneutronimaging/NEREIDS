@@ -69,7 +69,9 @@ class Calibration:
     def values(self) -> list[float]: ...
 
 class CountsFit:
-    """Poisson fit estimates, uncertainties and expected counts in acquisition order."""
+    """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
+    detected_count: int
+    exposure_source: str | None
     @property
     def refinement_level(self) -> int: ...
     @property
@@ -81,7 +83,7 @@ class CountsFit:
     @property
     def beam_coefficients(self) -> list[float]: ...
     @property
-    def covariance(self) -> list[list[float]]: ...
+    def covariance(self) -> list[list[float]] | None: ...
     @property
     def roles(self) -> list[str]: ...
     @property
@@ -113,7 +115,7 @@ class CountsFit:
 
 class AnalysisError(ValueError): ...
 
-class CountsFitError(AnalysisError): ...
+CountsFitError = AnalysisError
 
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
@@ -132,6 +134,8 @@ class CountsMap:
     temperature_map: np.ndarray
     temperature_uncertainty_map: np.ndarray
     converged_map: np.ndarray
+    exposure_source: str | None
+    detected_count: int
     fits: np.ndarray
     errors: np.ndarray
     complete: bool
@@ -436,7 +440,9 @@ class TraceDetectabilityReport:
         ...
 
 class TransmissionFit:
-    """Weighted transmission fit with parameter estimates and covariance."""
+    """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
+    detected_count: int
+    exposure_source: str | None
     errors_scaled_by_residual_variance: bool
     @property
     def undetermined(self) -> list[str]: ...
@@ -457,7 +463,7 @@ class TransmissionFit:
     @property
     def chi_square(self) -> float: ...
     @property
-    def covariance(self) -> list[list[float]]: ...
+    def covariance(self) -> list[list[float]] | None: ...
     @property
     def degrees_of_freedom(self) -> int: ...
     @property
@@ -492,6 +498,8 @@ class TransmissionMap:
     @property
     def errors_scaled_by_residual_variance(self) -> bool: ...
     def __init__(self, fits: np.ndarray, errors: np.ndarray, complete: bool, n_groups: int, region_fit: TransmissionFit | None=None, held_nuisance: tuple[tuple[str, str, bool], ...]=()) -> None: ...
+    exposure_source: str | None
+    detected_count: int
     fits: np.ndarray
     errors: np.ndarray
     complete: bool

@@ -241,21 +241,27 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
         labels.push("Fit quality".into());
     }
     labels.push("Fit status".into());
-    let index = &mut state.map_display_isotope;
-    *index = (*index).min(labels.len() - 1);
+    let mut index = state.map_display_isotope.min(labels.len() - 1);
+    if index < n && map.density_plane(index, false).is_none() {
+        index = labels.len() - 1;
+    }
     design::field(ui, "Map", "", "", |ui| {
         egui::ComboBox::from_id_salt("map")
-            .selected_text(&labels[*index])
+            .selected_text(&labels[index])
             .show_ui(ui, |ui| {
                 for (i, name) in labels.iter().enumerate() {
-                    ui.selectable_value(index, i, name);
+                    if (i >= n || map.density_plane(i, false).is_some())
+                        && ui.selectable_value(&mut index, i, name).clicked()
+                    {
+                        state.map_display_isotope = i;
+                    }
                 }
             })
             .response
     });
-    let status = *index == labels.len() - 1;
-    let quality = map.report.is_some() && *index == labels.len() - 2;
-    let i = if quality { n + 1 } else { *index };
+    let status = index == labels.len() - 1;
+    let quality = map.report.is_some() && index == labels.len() - 2;
+    let i = if quality { n + 1 } else { index };
     let data = if quality || status {
         Some(&map.chi_squared_map)
     } else if i < n {

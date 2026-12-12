@@ -217,11 +217,11 @@ pub fn tabulated(
 pub fn select_instrument(
     settings: &mut crate::FitSettings,
     calibration: Option<&Calibration>,
-    measured: impl FnOnce() -> Result<Option<Resolution>, AnalysisError>,
+    selected: impl FnOnce() -> Result<Option<Resolution>, AnalysisError>,
 ) -> Result<(), AnalysisError> {
     if calibration.is_none() && settings.instrument.is_none() {
         use crate::defaults::{PULSE_FAMILIES, PulseFamily};
-        let pulse = measured()?.as_ref().map(save_resolution);
+        let pulse = selected()?.as_ref().map(save_resolution);
         let family = match &pulse {
             None => Some(PulseFamily::None),
             Some(SavedResolution::Gaussian { .. }) => Some(PulseFamily::Gaussian),
@@ -233,7 +233,19 @@ pub fn select_instrument(
                 "Select an available measured pulse family.".into(),
             ));
         }
-        settings.instrument = pulse.map(crate::TransmissionInstrument::Measured);
+        use crate::{Param::Fixed, TransmissionInstrument};
+        settings.instrument = pulse.map(|r| match r {
+            SavedResolution::Gaussian { widths } => {
+                TransmissionInstrument::Gaussian(widths.map(Fixed))
+            }
+            SavedResolution::Tabulated { energies, kernels } => TransmissionInstrument::Tabulated {
+                energies,
+                kernels,
+                reference_ev: crate::defaults::REFERENCE_ENERGY_EV,
+                width: crate::defaults::TABLE_WIDTHS.map(Fixed),
+            },
+            saved => TransmissionInstrument::Measured(saved),
+        });
     }
     Ok(())
 }

@@ -3,6 +3,60 @@ use crate::run::Inputs;
 use nereids_transmission::{Instrument, Parameter as T};
 
 pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
+    for path in [FitPath::Transmission, FitPath::Counts] {
+        let mut base = defaults::fit(vec![], path);
+        calibration::select_instrument(&mut base, None, || {
+            calibration::gaussian(d.geometry.flight_path_m.unwrap(), 1., 0.01).map(Some)
+        })
+        .unwrap();
+        let params = defaults::reference(base.clone(), d.geometry).unwrap();
+        assert_eq!(
+            params.instrument,
+            Some(TransmissionInstrument::Gaussian([
+                defaults::free(1., Some(0.), Some(20.)),
+                Param::Fixed(0.01),
+                Param::Fixed(0.)
+            ]))
+        );
+        base.instrument = Some(TransmissionInstrument::Tabulated {
+            energies: vec![],
+            kernels: vec![],
+            reference_ev: 1.,
+            width: [Param::Fixed(1.2), Param::Fixed(-0.4)],
+        });
+        let params = defaults::reference(base.clone(), d.geometry).unwrap();
+        let Some(TransmissionInstrument::Tabulated { width, .. }) = params.instrument else {
+            panic!()
+        };
+        assert_eq!(
+            width,
+            [
+                defaults::free(1.2, Some(0.1), Some(10.)),
+                defaults::free(-0.4, Some(-1.), Some(1.))
+            ]
+        );
+        let mut shape = [Param::Fixed(1.); 6];
+        shape[0] = defaults::free(1., Some(0.), Some(2.));
+        base.instrument = Some(TransmissionInstrument::Moderator {
+            energy_bounds: [1., 100.],
+            grid_shape: [2, 400],
+            shape,
+        });
+        let result = defaults::reference(base, d.geometry);
+        if path == FitPath::Counts {
+            assert!(matches!(result, Err(AnalysisError::Input(s)) if s.contains("moderator")));
+        } else {
+            let result = result.unwrap();
+            assert_eq!(
+                result.time_zero_us,
+                d.geometry.time_zero_us.map(Param::Fixed)
+            );
+            assert_eq!(
+                result.flight_path_m,
+                d.geometry.flight_path_m.map(Param::Fixed)
+            );
+        }
+    }
     let mut data = d.clone();
     let mut settings = t.clone();
     settings.spectrum.groups[0].density = Param::Free {
@@ -47,7 +101,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         defaults::sync_geometry(&mut settings, true, time, path);
         let input = Inputs::new(&data, isotopes, &settings, None).unwrap();
         assert_eq!(input.excluded, [true, false, false, false, true]);
-        let layout = crate::transmission::layout(&input).unwrap();
+        let layout = crate::transmission::layout(&input, &[]).unwrap();
         assert!(matches!(
             layout.densities[0],
             T::Free {

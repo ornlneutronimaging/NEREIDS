@@ -3,17 +3,30 @@ use ndarray::{Array2, ArrayView3, Zip};
 
 pub use nereids_core::records::Exposure;
 
-pub fn resolve_exposure(charges: Option<(f64, f64)>, override_ratio: Option<f64>) -> Exposure {
+pub fn resolve_exposure(
+    charges: Option<(f64, f64)>,
+    override_ratio: Option<f64>,
+) -> Result<Exposure, IoError> {
+    let positive = |name, value: f64| {
+        if value.is_finite() && value > 0. {
+            Ok(())
+        } else {
+            Err(IoError::InvalidParameter(format!(
+                "Supply a positive finite {name}, got {value}."
+            )))
+        }
+    };
     if let Some(ratio) = override_ratio {
-        return Exposure::Override(ratio);
+        positive("exposure ratio", ratio)?;
+        return Ok(Exposure::Override(ratio));
     }
     if let Some((sample, open)) = charges {
-        let ratio = sample / open;
-        if sample > 0. && open > 0. && ratio.is_finite() && ratio > 0. {
-            return Exposure::ProtonCharges { sample, open };
-        }
+        positive("sample proton charge", sample)?;
+        positive("open-beam proton charge", open)?;
+        positive("proton charge ratio", sample / open)?;
+        return Ok(Exposure::ProtonCharges { sample, open });
     }
-    Exposure::Equal
+    Ok(Exposure::Equal)
 }
 
 pub fn combine_masks(
@@ -60,6 +73,16 @@ pub fn pool_counts(
         .collect()
 }
 
+pub fn check_signal(value: f64) -> Result<(), IoError> {
+    if value >= 0. && value.is_finite() {
+        Ok(())
+    } else {
+        Err(IoError::InvalidParameter(
+            "Supply finite nonnegative sample and open-beam intensities".into(),
+        ))
+    }
+}
+
 pub fn pool_signal(
     cube: ArrayView3<'_, f64>,
     pixels: &[(usize, usize)],
@@ -74,13 +97,9 @@ pub fn pool_signal(
         .map(|k| {
             pixels.iter().try_fold(0., |sum, &(y, x)| {
                 let value = cube[[k, y, x]];
-                if value >= 0. && (sum + value).is_finite() {
-                    Ok(sum + value)
-                } else {
-                    Err(IoError::InvalidParameter(
-                        "Supply finite nonnegative sample and open-beam intensities".into(),
-                    ))
-                }
+                check_signal(value)?;
+                check_signal(sum + value)?;
+                Ok(sum + value)
             })
         })
         .collect()

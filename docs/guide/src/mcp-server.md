@@ -159,7 +159,7 @@ under the corresponding `_map` names and encode each list in `undetermined_map` 
 With `fit.keep_map_spectra` enabled, counts archives include `expected_open` and `expected_sample` in frame order.
 
 Counts manifests accept `open_beam_background_shape` and `sample_background_shape` in
-`fit`, with one background count per measured bin. Set `open_beam_background_scale`
+`fit`, with one background count per measured bin per pixel. Summing a region multiplies each template by the number of live pixels in that region. Set `open_beam_background_scale`
 and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` triples.
 
 `single_spectrum` fits one spectrum. It supports:
@@ -183,11 +183,11 @@ and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` 
 - `nexus_histogram` or `nexus`: sample and open-beam NeXus histogram files,
   configured with `sample_path` and `open_beam_path`.
 
-Supply transmission uncertainties or choose `"unweighted": true` in `data` for errors scaled by residual variance. Supply `delay_us` and `flight_path_m` for measured times or resolution unless a calibration provides them. NPZ masks `dead_pixels` and `detected_dead_pixels` combine with detection on raw count cubes. True excludes the pixel.
+Supply transmission uncertainties or choose `"unweighted": true` in `data` for errors scaled by residual variance. Supply `delay_us` and `flight_path_m` for measured times or resolution unless a calibration provides them. NPZ masks `dead_pixels` and `detected_dead_pixels` combine with detection on raw count cubes. True excludes the pixel. Set `data.detect_pixels=false` to disable automatic detection. Summaries include `detected_count` and `exposure_source` (explicit, charges or equal). An explicit exposure ratio overrides proton charges. When used, both charges must be positive and finite.
 
 Paired arrays must have matching shapes. A transmission spectrum has one energy or time coordinate per plane. Raw counts require one more detector time-bin edge than planes. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
 
-The `calibrate_counts` and `calibrate_transmission` tools fit a reference sample of known density and temperature. Each returns a `calibration` record and `fit_statistics` containing the fit quality. Set `fit.calibration` to the calibration record or to its JSON filename relative to the manifest. Both sample fitting paths accept a calibration from either reference path. Without a calibration, provide the instrument geometry. NeXus files can supply the nominal flight path in their metadata.
+The `calibrate_counts` and `calibrate_transmission` tools fit a reference sample of known density and temperature. A resolution object or `family="fixed"` holds the kernel. Choose a parametric family for free widths. Explicit instrument triples hold companion scalar settings constant. Each tool returns a `calibration` record and `fit_statistics` containing the fit quality. Set `fit.calibration` to the calibration record or to its JSON filename relative to the manifest. Both sample fitting paths accept a calibration from either reference path. Without a calibration, provide the instrument geometry. NeXus files can supply the nominal flight path in their metadata.
 
 Example NeXus density-map manifest:
 
