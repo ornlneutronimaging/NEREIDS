@@ -396,6 +396,7 @@ fn no_admissible_descent() {
 }
 
 struct Curve {
+    trust: bool,
     x: Vec<f64>,
 }
 
@@ -410,6 +411,9 @@ impl Curve {
 }
 
 impl PoissonModel for Curve {
+    fn trust_region(&self) -> bool {
+        self.trust
+    }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
         Ok(self
             .x
@@ -454,35 +458,42 @@ fn reference(csv: &str) {
     let x = (0..counts.len())
         .map(|i| -1.0 + 2.0 * i as f64 / (counts.len() - 1) as f64)
         .collect();
-    let fit = fit_poisson(&Curve { x }, &counts, &rows[2], &bounds).unwrap();
-    for (i, (&p, &expected)) in fit.parameters.iter().zip(&rows[3]).enumerate() {
-        close(p, expected, 2e-6);
-        let expected_bound = if expected == bounds[i].0 {
-            Some(ActiveBound::Lower)
-        } else if expected == bounds[i].1 {
-            Some(ActiveBound::Upper)
-        } else {
-            None
-        };
-        assert_eq!(fit.active_bounds[i], expected_bound);
-        for (j, &value) in rows[5 + i].iter().enumerate() {
-            if value.is_nan() {
-                assert_eq!(fit.covariance[i][j], None);
+    let mut model = Curve { x, trust: false };
+    let oracle = fit_poisson(&model, &counts, &rows[2], &bounds).unwrap();
+    model.trust = true;
+    let trusted = fit_poisson(&model, &counts, &rows[2], &bounds).unwrap();
+    close(trusted.half_deviance, oracle.half_deviance, 2e-11);
+    assert_eq!(trusted.active_bounds, oracle.active_bounds);
+    for fit in [&oracle, &trusted] {
+        for (i, (&p, &expected)) in fit.parameters.iter().zip(&rows[3]).enumerate() {
+            close(p, expected, 2e-6);
+            let expected_bound = if expected == bounds[i].0 {
+                Some(ActiveBound::Lower)
+            } else if expected == bounds[i].1 {
+                Some(ActiveBound::Upper)
             } else {
-                close(fit.covariance[i][j].unwrap(), value, 2e-6);
+                None
+            };
+            assert_eq!(fit.active_bounds[i], expected_bound);
+            for (j, &value) in rows[5 + i].iter().enumerate() {
+                if value.is_nan() {
+                    assert_eq!(fit.covariance[i][j], None);
+                } else {
+                    close(fit.covariance[i][j].unwrap(), value, 2e-6);
+                }
             }
         }
+        close(fit.half_deviance, rows[4][0], 2e-11);
+        assert_eq!(
+            fit.degrees_of_freedom,
+            counts.len()
+                - rows[5..]
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, r)| r[*i].is_finite())
+                    .count()
+        );
     }
-    close(fit.half_deviance, rows[4][0], 2e-11);
-    assert_eq!(
-        fit.degrees_of_freedom,
-        counts.len()
-            - rows[5..]
-                .iter()
-                .enumerate()
-                .filter(|(i, r)| r[*i].is_finite())
-                .count()
-    );
 }
 
 #[test]
@@ -534,9 +545,12 @@ fn leave_zero_mean_boundary() {
     }
 }
 
-struct EvenMean;
+struct EvenMean(bool);
 
 impl PoissonModel for EvenMean {
+    fn trust_region(&self) -> bool {
+        self.0
+    }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
         let t = p[0];
         Ok(vec![0.25 + t * t * (1.75 - 0.203125 * t * t)])
@@ -549,11 +563,13 @@ impl PoissonModel for EvenMean {
 
 #[test]
 fn equal_deviance_overshoot() {
-    let fit = fit_poisson(&EvenMean, &[Some(2)], &[2.0], &[(-2.0, 2.0)]).unwrap();
-    let root =
-        ((1.75 - (1.75_f64.powi(2) - 4.0 * 0.203125 * 1.75).sqrt()) / (2.0 * 0.203125)).sqrt();
-    close(fit.parameters[0], root, 1e-7);
-    close(fit.half_deviance, 0.0, 1e-14);
+    for trust in [false, true] {
+        let fit = fit_poisson(&EvenMean(trust), &[Some(2)], &[2.0], &[(-2.0, 2.0)]).unwrap();
+        let root =
+            ((1.75 - (1.75_f64.powi(2) - 4.0 * 0.203125 * 1.75).sqrt()) / (2.0 * 0.203125)).sqrt();
+        close(fit.parameters[0], root, 1e-7);
+        close(fit.half_deviance, 0.0, 1e-14);
+    }
 
     struct Restricted(crate::CountsError);
     impl PoissonModel for Restricted {

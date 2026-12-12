@@ -1,9 +1,13 @@
 use nereids_core::solver::FitControl;
 mod linear;
+mod trust;
 
 use linear::Cholesky;
 
 pub(crate) trait PoissonModel {
+    fn trust_region(&self) -> bool {
+        false
+    }
     fn log_intensities(&self) -> std::ops::Range<usize> {
         0..0
     }
@@ -362,6 +366,44 @@ impl Scoring {
             .then_some(gain)
     }
 
+    fn direction(
+        &self,
+        curvature: &[Vec<f64>],
+        local: &[f64],
+        limits: &Bounds,
+        indices: &[usize],
+        damping: f64,
+    ) -> Result<Vec<f64>, PoissonError> {
+        let trial = nereids_core::solver::bounded_quadratic_step(
+            local,
+            limits,
+            indices,
+            |p, remaining| {
+                if remaining.len() == local.len() {
+                    return Cholesky::factor(curvature, damping)
+                        .map_err(|_| PoissonError::SingularInformation)?
+                        .solve(&self.score);
+                }
+                let mut rhs = Vec::new();
+                let mut matrix = Vec::new();
+                for &j in remaining {
+                    let row = &curvature[j];
+                    let h_step: f64 = row
+                        .iter()
+                        .zip(p.iter().zip(local))
+                        .map(|(h, (x, x0))| h * (x - x0))
+                        .sum();
+                    rhs.push(self.score[j] - h_step - damping * row[j] * (p[j] - local[j]));
+                    matrix.push(remaining.iter().map(|&k| row[k]).collect());
+                }
+                Cholesky::factor(&matrix, damping)
+                    .map_err(|_| PoissonError::SingularInformation)?
+                    .solve(&rhs)
+            },
+        )?;
+        Ok(trial.iter().zip(local).map(|(x, x0)| x - x0).collect())
+    }
+
     fn step(
         &self,
         model: &impl PoissonModel,
@@ -494,35 +536,9 @@ impl Scoring {
         let limits: Vec<_> = self.free.iter().map(|&j| bounds[j]).collect();
         let indices: Vec<_> = (0..local.len()).collect();
         for damping in [0.0, 1e-4, 1e-2, 1.0, 100.0, 1e4] {
-            let trial = nereids_core::solver::bounded_quadratic_step(
-                &local,
-                &limits,
-                &indices,
-                |p, remaining| {
-                    if remaining.len() == local.len() {
-                        return Cholesky::factor(&self.information, damping)
-                            .map_err(|_| PoissonError::SingularInformation)?
-                            .solve(&self.score);
-                    }
-                    let mut rhs = Vec::new();
-                    let mut matrix = Vec::new();
-                    for &j in remaining {
-                        let row = &self.information[j];
-                        let h_step: f64 = row
-                            .iter()
-                            .zip(p.iter().zip(&local))
-                            .map(|(h, (x, x0))| h * (x - x0))
-                            .sum();
-                        rhs.push(self.score[j] - h_step - damping * row[j] * (p[j] - local[j]));
-                        matrix.push(remaining.iter().map(|&k| row[k]).collect());
-                    }
-                    Cholesky::factor(&matrix, damping)
-                        .map_err(|_| PoissonError::SingularInformation)?
-                        .solve(&rhs)
-                },
-            );
-            if let Ok(trial) = trial {
-                let direction: Vec<_> = trial.iter().zip(&local).map(|(x, x0)| x - x0).collect();
+            if let Ok(direction) =
+                self.direction(&self.information, &local, &limits, &indices, damping)
+            {
                 let small_gain = if damping == 0. {
                     self.roundoff_gain(&local, &direction, deviance)
                 } else {
@@ -595,6 +611,7 @@ pub(crate) fn fit_poisson(
     let mut deviance = half_deviance(counts, &initial)?;
     let mut initial = Some(initial);
     let mut next_scoring = None;
+    let mut region = trust::Region::new();
     for iterations in offset..=max_iterations {
         let active = active_bounds(&parameters, bounds);
         let cancelled = control.report(iterations, 2. * deviance, &previous, &parameters);
@@ -636,15 +653,26 @@ pub(crate) fn fit_poisson(
         let mut converged = stationary;
         let mut no_progress = false;
         if iterations < max_iterations {
-            let step = scoring.step(
-                model,
-                counts,
-                &parameters,
-                bounds,
-                deviance,
-                stationary,
-                included,
-            );
+            let step = if model.trust_region()
+                && !stationary
+                && !scoring.irregular
+                && factor.is_ok()
+                && let Some(step) =
+                    region.step(&scoring, model, counts, &parameters, bounds, deviance)
+            {
+                Ok(step)
+            } else {
+                region = trust::Region::new();
+                scoring.step(
+                    model,
+                    counts,
+                    &parameters,
+                    bounds,
+                    deviance,
+                    stationary,
+                    included,
+                )
+            };
             match step {
                 Ok(Step::NoDescent) => {
                     if let Err(indices) = &factor {

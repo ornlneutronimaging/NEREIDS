@@ -360,6 +360,11 @@ fn imperfect_foil_solver_recovery() {
                 &calibration_control,
             ) {
                 Ok((cal, stats)) => {
+                    eprintln!(
+                        "Native calibration knots={knots} iterations={} time={:?}",
+                        stats.iterations,
+                        start.elapsed()
+                    );
                     let nereids_physics::calibration::FitStatistic::Deviance(value) =
                         stats.statistic
                     else {

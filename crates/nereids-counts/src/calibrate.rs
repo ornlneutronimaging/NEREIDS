@@ -176,6 +176,9 @@ impl CalibrationModel<'_> {
     }
 }
 impl PoissonModel for CalibrationModel<'_> {
+    fn trust_region(&self) -> bool {
+        true
+    }
     fn log_intensities(&self) -> std::ops::Range<usize> {
         self.log_intensities.clone()
     }
