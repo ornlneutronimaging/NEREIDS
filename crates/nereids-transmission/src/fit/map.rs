@@ -30,7 +30,7 @@ pub struct TransmissionMap {
     pub held_nuisance: Vec<(Role, ActiveBound, bool)>,
 }
 
-/// Fit each pixel, excluding bins with infinite uncertainty throughout the cube from the model domain.
+/// Fit each pixel, omitting its infinite-uncertainty detector bins from the integration domain.
 pub fn map_transmission(
     cube: &TransmissionCube<'_>,
     config: &TransmissionConfig<'_>,
@@ -49,7 +49,7 @@ pub struct RegionNuisance<'a> {
     pub temperature: bool,
 }
 
-/// Fit each pixel with regional nuisance estimates, excluding globally infinite-uncertainty bins from the model domain.
+/// Fit each pixel with regional nuisance estimates and its own detector-bin exclusions.
 pub fn map_transmission_with_region(
     cube: &TransmissionCube<'_>,
     config: &TransmissionConfig<'_>,
@@ -194,16 +194,17 @@ pub fn map_transmission_with_control(
             break;
         }
         let data = pixel(i);
-        let (domain, levels) = models.entry(data.excluded).or_insert_with(|| {
-            let mut domain = global.clone();
-            if let Some(mask) = data.excluded {
-                for (excluded, user) in domain.iter_mut().zip(mask) {
-                    *excluded |= user;
-                }
-            }
-            (domain, Vec::new())
-        });
-        let result = fit_cached(&data, config, levels, Some(domain), control);
+        let domain: Vec<_> = global
+            .iter()
+            .enumerate()
+            .map(|(j, &unused)| {
+                unused
+                    || data.excluded.is_some_and(|m| m[j])
+                    || (data.bin_edges_us.is_some() && data.sigma[j] == f64::INFINITY)
+            })
+            .collect();
+        let levels = models.entry(domain.clone()).or_insert_with(Vec::new);
+        let result = fit_cached(&data, config, levels, Some(&domain), control);
         if matches!(&result, Err(TransmissionError::IterationLimit(s)) if s.cancelled) {
             break;
         }

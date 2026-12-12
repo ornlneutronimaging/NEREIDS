@@ -89,6 +89,44 @@ pub(super) fn infinite_sigma_per_pixel() {
     ));
     let mut cfg = cfg;
     cfg.layout.instrument = Instrument::Gaussian([Fixed(0.), Fixed(0.), Fixed(3.)]);
+    cfg.pre_origin_limit = 1.6e-9;
+    let mixed = TransmissionCube {
+        times_us: &[60.5, 61.5],
+        bin_edges_us: Some(&[60., 61., 62.]),
+        columns: 2,
+        transmission: &[0., 0.8, 0.6, 0.6],
+        sigma: &[inf, 0.1, 0.1, 0.1],
+        ..cube
+    };
+    let single = fit_transmission(
+        &TransmissionData {
+            bin_edges_us: mixed.bin_edges_us,
+            ..spectrum(mixed.times_us, &mixed.transmission[..2], &mixed.sigma[..2])
+        },
+        &cfg,
+    )
+    .unwrap();
+    let result = map_transmission(
+        &mixed,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    let first = result.pixels[0].as_ref().unwrap();
+    assert_eq!(first.parameters[0].value, single.parameters[0].value);
+    assert_eq!(
+        first.max_pre_origin_fraction,
+        single.max_pre_origin_fraction
+    );
+    assert!(matches!(
+        &result.pixels[1],
+        Err(TransmissionError::Model(ModelError::Resolution(
+            nereids_physics::resolution::ResolutionError::PreOrigin { .. }
+        )))
+    ));
+    cfg.pre_origin_limit = nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT;
     let cube = TransmissionCube {
         times_us: &[54.5, 57.5, 60.5],
         bin_edges_us: Some(&[54., 55., 60., 61.]),

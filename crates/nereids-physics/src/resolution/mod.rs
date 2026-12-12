@@ -349,10 +349,23 @@ impl Resolution {
             }
             let limit = pre_origin_limit.min(1e-8) * width;
             let mut mass = 0.;
-            for i in 0..16 {
-                let lower = lo.max(0.);
-                let a = (cut - lower).mul_add(f64::from(i) / 16., lower);
-                let b = (cut - lower).mul_add(f64::from(i + 1) / 16., lower);
+            let lower = lo.max(0.);
+            // A weak storage tail can span many thousands of prompt lifetimes.
+            let split = match self.kernel(bin[0], scale.energy_ev(bin[0])) {
+                Kernel::Pulse(p) => (bin[0] - 32. / p.alpha).clamp(lower, cut),
+                Kernel::Folded(f) => {
+                    (bin[0] - 32. / f.pulse.alpha - 10. * f.sigma - f.channel).clamp(lower, cut)
+                }
+                _ => cut,
+            };
+            let panels = [(lower, split), (split, cut)]
+                .into_iter()
+                .filter(|(a, b)| a < b)
+                .flat_map(|(left, right)| {
+                    let edge = move |i| (right - left).mul_add(f64::from(i) / 16., left);
+                    (0..16).map(move |i| (edge(i), edge(i + 1)))
+                });
+            for (a, b) in panels {
                 let panel = integrate(a, b, bin[0]);
                 if mass + panel >= limit {
                     let (mut left, mut right) = (a, b);

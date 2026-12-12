@@ -2,6 +2,7 @@ use super::{FlightTimeGrid, Kernel, Resolution, ResolutionError, grid::refine_in
 use nereids_core::units::EnergyScale;
 
 const SOURCE_ORDER: usize = 6;
+pub(super) const MAX_RESPONSE_BYTES: usize = 256 * 1024 * 1024;
 
 struct Omission {
     mask: Vec<f64>,
@@ -223,12 +224,29 @@ impl Resolution {
             return Err(ResolutionError::GridRange);
         }
         let base = FlightTimeGrid::new(edges, 1, edges[0] - low, high - last)?;
-        let times = split_times(base.cell_boundaries().to_vec(), source_knots_us);
+        let mut times = split_times(base.cell_boundaries().to_vec(), source_knots_us);
         let scale = EnergyScale::nominal(self.flight_path_m());
+        if let Self::IkedaCarpenter(ic) = self {
+            let mut knots = Vec::new();
+            for (i, &edge) in edges.iter().enumerate() {
+                let width = if i == 0 {
+                    edges[1] - edge
+                } else {
+                    edge - edges[i - 1]
+                };
+                let alpha = ic.params().alpha.eval(ic.energy(scale.energy_ev(edge)));
+                if alpha * width > 8. {
+                    knots.extend((1..=32).map(|j| edge - f64::from(j) / alpha));
+                }
+            }
+            if !knots.is_empty() {
+                times = split_times(times, &knots);
+            }
+        }
         if features.is_empty() {
             let boundaries = refine_times(&times, scale, features, level, order)?;
             let grid = FlightTimeGrid::on_boundaries(boundaries, order)?;
-            return Ok(DetectorQuadrature::on_grid(
+            return DetectorQuadrature::on_grid(
                 self,
                 edges,
                 grid,
@@ -236,7 +254,7 @@ impl Resolution {
                 fraction,
                 pre_origin_limit,
                 compact,
-            ));
+            );
         }
         let mut panels = split_times(
             (0..=16)
@@ -310,7 +328,7 @@ impl Resolution {
         }
         let detector_cells = refine_times(&split_times(fixed, &knots), scale, &[], level, order)?;
         let integration = FlightTimeGrid::on_boundaries(detector_cells, order.max(4))?;
-        Ok(DetectorQuadrature::on_grid(
+        DetectorQuadrature::on_grid(
             self,
             edges,
             integration,
@@ -318,11 +336,11 @@ impl Resolution {
             fraction,
             pre_origin_limit,
             compact,
-        ))
+        )
     }
 }
 impl Kernel<'_> {
-    fn bin_weights(&self, time: f64, edges: &[f64], mut add: impl FnMut(usize, f64)) {
+    fn bin_range(&self, time: f64, edges: &[f64]) -> std::ops::Range<usize> {
         let (early, late) = self.support();
         let first = edges
             .partition_point(|&t| t <= time + early)
@@ -330,12 +348,7 @@ impl Kernel<'_> {
         let end = edges
             .partition_point(|&t| t <= time + late)
             .min(edges.len() - 1);
-        for i in first..end {
-            let mass = self.probability(edges[i] - time, edges[i + 1] - time);
-            if mass > 0. {
-                add(i, mass);
-            }
-        }
+        first..end
     }
 }
 
@@ -348,7 +361,7 @@ impl DetectorQuadrature {
         max_pre_origin_fraction: f64,
         pre_origin_limit: f64,
         compact: bool,
-    ) -> Self {
+    ) -> Result<Self, ResolutionError> {
         let scale = EnergyScale::nominal(resolution.flight_path_m());
         let constant = match resolution {
             Resolution::Gaussian(g) if g.delta_l_m() == 0. => Some(Kernel::Gaussian(g.kernel(1.))),
@@ -356,31 +369,49 @@ impl DetectorQuadrature {
         };
         let pulse = match resolution {
             Resolution::IkedaCarpenter(ic) if compact => {
-                super::pulse_response::PulseResponse::new(ic, edges, &grid)
+                super::pulse_response::PulseResponse::new(ic, edges, &grid)?
             }
             _ => None,
         };
-        let response = if pulse.is_some() {
-            Vec::new()
-        } else {
-            grid.nodes()
-                .iter()
-                .zip(grid.weights())
-                .map(|(&t, &w)| {
-                    let mut row = Vec::new();
-                    let variable;
-                    let kernel = match &constant {
-                        Some(kernel) => kernel,
-                        None => {
-                            variable = resolution.kernel(t, scale.energy_ev(t));
-                            &variable
-                        }
-                    };
-                    kernel.bin_weights(t, edges, |k, p| row.push((k, w * p)));
-                    row
-                })
-                .collect()
-        };
+        let mut response = Vec::new();
+        if pulse.is_none() {
+            let kernel_at = |t: f64| resolution.kernel(t, scale.energy_ev(t));
+            if matches!(resolution, Resolution::IkedaCarpenter(_)) {
+                let mut remaining = MAX_RESPONSE_BYTES / size_of::<(usize, f64)>();
+                for &t in grid.nodes() {
+                    let needed = kernel_at(t).bin_range(t, edges).len();
+                    remaining = remaining
+                        .checked_sub(needed)
+                        .ok_or(ResolutionError::GridRange)?;
+                }
+            }
+            response
+                .try_reserve_exact(grid.nodes().len())
+                .map_err(|_| ResolutionError::GridRange)?;
+            for (&t, &w) in grid.nodes().iter().zip(grid.weights()) {
+                let variable;
+                let kernel = match &constant {
+                    Some(k) => k,
+                    None => {
+                        variable = kernel_at(t);
+                        &variable
+                    }
+                };
+                let bins = kernel.bin_range(t, edges);
+                let mut row = Vec::new();
+                if matches!(resolution, Resolution::IkedaCarpenter(_)) {
+                    row.try_reserve_exact(bins.len())
+                        .map_err(|_| ResolutionError::GridRange)?;
+                }
+                for i in bins {
+                    let mass = kernel.probability(edges[i] - t, edges[i + 1] - t);
+                    if mass > 0. {
+                        row.push((i, w * mass));
+                    }
+                }
+                response.push(row);
+            }
+        }
         let mut interpolation = Vec::new();
         if let Some(source) = &source {
             let mut cell = 0;
@@ -400,7 +431,7 @@ impl DetectorQuadrature {
                 interpolation.push((start, coefficients));
             }
         }
-        Self {
+        Ok(Self {
             grid,
             max_pre_origin_fraction,
             pre_origin_limit,
@@ -410,7 +441,7 @@ impl DetectorQuadrature {
             response,
             source,
             interpolation,
-        }
+        })
     }
 
     fn omitted_fraction(
@@ -475,7 +506,7 @@ impl DetectorQuadrature {
                     true,
                 )
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         // Search prefixes with the same bin integral used for predictions.
         while high - low > 1 {
             let mid = (low + high) / 2;
@@ -601,7 +632,7 @@ impl DetectorQuadrature {
                 window.max_pre_origin_fraction,
                 self.pre_origin_limit,
                 true,
-            );
+            )?;
             let (i, fraction) = q.omitted_fraction(edges, &origin, &layout.mask)?;
             if fraction > self.pre_origin_limit {
                 return Err(ResolutionError::Omission {
@@ -621,7 +652,7 @@ impl DetectorQuadrature {
             .as_ref()
             .map(|g| g.translated(shift))
             .transpose()?;
-        Ok(Self::on_grid(
+        Self::on_grid(
             resolution,
             edges,
             grid,
@@ -631,6 +662,6 @@ impl DetectorQuadrature {
                 .max_pre_origin_fraction,
             self.pre_origin_limit,
             self.pulse.is_some(),
-        ))
+        )
     }
 }

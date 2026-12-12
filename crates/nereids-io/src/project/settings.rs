@@ -223,6 +223,15 @@ fn validate_edges(edges: &[f64]) -> Result<(), IoError> {
 pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoError> {
     snap.transmission = read(file, "config/transmission")?;
     snap.counts = read(file, "config/counts")?;
+    if snap
+        .counts
+        .beam_shape
+        .as_ref()
+        .is_some_and(|shape| shape.knots_us.is_empty())
+    {
+        snap.counts.beam_shape = None;
+        snap.load_notice = Some("The saved beam has no flight-time knots. Run the counts fit to estimate a new beam shape.".into());
+    }
     if file.link_exists("calibration") {
         let cal: SavedCalibration = read(file, "calibration")?;
         snap.calibration = Some(cal);

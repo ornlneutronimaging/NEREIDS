@@ -170,6 +170,10 @@ def test_calibration_exchange():
     c, stats = nereids.calibrate_counts(counts, counts, edges, [], t0_us=0., flight_path_m=25.,
                                         fixed_log_beam={"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}, **pulse)
     assert 3.76233598875614e-7 < stats["max_pre_origin_fraction"] <= 1e-6
+    with pytest.raises(nereids.CountsFitError, match="pre_origin_limit"):
+        nereids.fit_open_beam_shape(counts, edges, calibration=c, pre_origin_limit=1e-8)
+    fitted_beam = nereids.fit_open_beam_shape(counts, edges, calibration=c, pre_origin_limit=2e-6)
+    assert fitted_beam["knots_us"] == [edges[0], edges[-1]]
     assert c.as_dict()["moderator"] == (("sqrt_energy", [.48, .27]), .1, ("constant", [.13]), 0., 0.)
     flat = nereids.fit_transmission(None, np.full(6, .8), np.ones(6), [(isotope[0][0], 0.)],
                                     bin_edges_us=edges, calibration=c, fix_densities=True,

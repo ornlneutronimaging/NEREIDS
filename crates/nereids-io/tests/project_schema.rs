@@ -64,9 +64,16 @@ fn settings_calibration_and_edges() {
         let actual = load_project(&fixtures.join(file)).unwrap();
         let mut expected = source.counts.clone();
         if legacy {
-            let shape = expected.beam_shape.as_mut().unwrap();
-            shape.knots_us.clear();
-            shape.coefficients = vec![1., 2.];
+            expected.beam_shape = None;
+            assert!(
+                actual
+                    .load_notice
+                    .as_deref()
+                    .unwrap()
+                    .contains("no flight-time knots")
+            );
+        } else {
+            assert_eq!(actual.load_notice, None);
         }
         assert_eq!(actual.counts, expected);
         assert_eq!(actual.transmission, source.transmission);

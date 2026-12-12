@@ -1,4 +1,6 @@
-use super::{EnergyScale, FlightTimeGrid, IkedaCarpenter};
+use super::{
+    EnergyScale, FlightTimeGrid, IkedaCarpenter, ResolutionError, detector::MAX_RESPONSE_BYTES,
+};
 use std::{collections::HashMap, f64::consts::PI};
 
 const ORDER: usize = 8;
@@ -26,7 +28,7 @@ impl PulseResponse {
         pulse: &IkedaCarpenter,
         edges: &[f64],
         grid: &FlightTimeGrid,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, ResolutionError> {
         let scale = EnergyScale::nominal(pulse.flight_path_m());
         let params = pulse.params();
         let energies: Vec<_> = grid
@@ -39,20 +41,20 @@ impl PulseResponse {
         let high = rates.iter().copied().fold(0., f64::max);
         let groups = ((high / low).ln() / 1.0625_f64.ln()).ceil().max(1.) as usize;
         if groups > 128 {
-            return None;
+            return Ok(None);
         }
         let step = ((high / low).ln() / groups as f64).max(f64::EPSILON);
         let storage = energies.iter().any(|&e| params.r.eval(e) > 0.);
         let beta = params.beta;
         if storage && beta >= 0.75 * low && beta <= 1.25 * high {
-            return None;
+            return Ok(None);
         }
         let sigma = params.burst_sigma_us.unwrap_or(0.);
         let channel = params.channel_fwhm_us.unwrap_or(0.);
         let margin = 10. * sigma + channel;
         let fastest = high.max(if storage { beta } else { 0. });
         if fastest * sigma > 2. || fastest * channel > 16. {
-            return None;
+            return Ok(None);
         }
         let nodes: [f64; ORDER] =
             std::array::from_fn(|j| (PI * (j as f64 + 0.5) / ORDER as f64).cos());
@@ -80,6 +82,20 @@ impl PulseResponse {
             0.
         };
         let mut onset = Vec::new();
+        if margin > 0. {
+            let mut entries = 0usize;
+            for &time in grid.nodes() {
+                let first = edges.partition_point(|&t| t <= time - margin);
+                let end = edges.partition_point(|&t| t < time + margin);
+                entries = entries.saturating_add(end.saturating_sub(first));
+                if entries > MAX_RESPONSE_BYTES / size_of::<(usize, usize, f64)>() {
+                    return Err(ResolutionError::GridRange);
+                }
+            }
+            onset
+                .try_reserve_exact(entries)
+                .map_err(|_| ResolutionError::GridRange)?;
+        }
         let mut first_bins = Vec::with_capacity(rates.len());
         for (node, &time) in grid.nodes().iter().enumerate() {
             let first = edges.partition_point(|&t| t <= time - margin);
@@ -193,7 +209,7 @@ impl PulseResponse {
                 break;
             }
         }
-        Some(Self {
+        Ok(Some(Self {
             rates: basis_rates,
             attenuation,
             beta: if storage { beta } else { 0. },
@@ -202,7 +218,7 @@ impl PulseResponse {
             onset,
             ends,
             edges: edges.to_vec(),
-        })
+        }))
     }
 
     pub(super) fn first_bin(&self, node: usize) -> Option<usize> {

@@ -178,6 +178,8 @@ fn active_bounds(parameters: &[f64], bounds: &Bounds) -> Vec<Option<ActiveBound>
 }
 
 struct Scoring {
+    means: Vec<f64>,
+    fitted_deviance: f64,
     free: Vec<usize>,
     score: Vec<f64>,
     information: Vec<Vec<f64>>,
@@ -188,7 +190,7 @@ struct Scoring {
 impl Scoring {
     fn evaluate(
         counts: &[Option<u64>],
-        expected: &[f64],
+        expected: Vec<f64>,
         jacobian: &[Vec<f64>],
         active: &[Option<ActiveBound>],
         included: usize,
@@ -237,11 +239,15 @@ impl Scoring {
                 free: free.len(),
             });
         }
+        let mut fitted_deviance = 0.;
         let mut irregular = false;
         let mut information = vec![vec![0.0; free.len()]; free.len()];
         for (bin, row) in jacobian.iter().enumerate() {
-            if counts[bin].is_none() {
+            let Some(y) = counts[bin] else {
                 continue;
+            };
+            if free.iter().any(|&i| row[i] != 0.) {
+                fitted_deviance += bin_deviance(y as f64, expected[bin]);
             }
             let root = expected[bin].sqrt();
             if root == 0.0 {
@@ -277,6 +283,8 @@ impl Scoring {
             .collect();
         let score = free.iter().map(|&i| score[i]).collect();
         Ok(Self {
+            means: expected,
+            fitted_deviance,
             free,
             score,
             information,
@@ -314,6 +322,34 @@ impl Scoring {
         Ok(())
     }
 
+    fn reduction(&self, counts: &[Option<u64>], means: &[f64]) -> (f64, f64) {
+        let mut total = 0.;
+        let mut magnitude = 0.;
+        for ((&y, &a), &b) in counts.iter().zip(&self.means).zip(means) {
+            let Some(y) = y else {
+                continue;
+            };
+            if a == b {
+                continue;
+            }
+            let y = y as f64;
+            let change = if y == 0. {
+                a - b
+            } else {
+                let t = (b - a) / a;
+                if t.abs() < 1e-4 {
+                    // y ln(1+t) − a t, retaining the quadratic term near a stationary mean.
+                    (y - a) * t - y * t * t * (0.5 + t * (-1. / 3. + t * (0.25 - t / 5.)))
+                } else {
+                    bin_deviance(y, a) - bin_deviance(y, b)
+                }
+            };
+            total += change;
+            magnitude += change.abs();
+        }
+        (total, magnitude)
+    }
+
     fn interpolate_step(
         &self,
         p: &[f64],
@@ -343,8 +379,7 @@ impl Scoring {
 
     /// Tests the gain and relative size of the full projected Fisher step.
     ///
-    /// For total half deviance D the projected score bound is √(128 ε D) Fisher standard errors.
-    /// A large contribution from unrelated bins can mask a resolvable improvement in the fitted bins.
+    /// For half deviance D in bins sensitive to the free parameters, the projected score bound is √(128 ε D) Fisher standard errors.
     fn roundoff_gain(&self, point: &[f64], step: &[f64], deviance: f64) -> Option<f64> {
         let mut gain = 0.;
         let mut scaled_step = 0_f64;
@@ -368,10 +403,10 @@ impl Scoring {
         counts: &[Option<u64>],
         parameters: &[f64],
         bounds: &Bounds,
-        deviance: f64,
         stationary: bool,
         included: usize,
     ) -> Result<Step, PoissonError> {
+        let deviance = self.fitted_deviance;
         const HALVINGS: usize = 15;
         const MAX_DAMPING: f64 = 1e4;
         let mut crossing = None;
@@ -409,36 +444,39 @@ impl Scoring {
                 if trial.iter().all(|x| x.is_finite()) {
                     let evaluate = |p: &[f64]| {
                         let mu = model.expected(p)?;
-                        Ok((half_deviance(counts, &mu)?, mu))
+                        let value = half_deviance(counts, &mu)?;
+                        let (gain, scale) = self.reduction(counts, &mu);
+                        Ok((value, mu, gain, scale))
                     };
                     match evaluate(&trial) {
-                        Ok((value, _))
-                            if stationary && deviance - value <= 4. * f64::EPSILON * deviance
+                        Ok((_, _, gain, scale))
+                            if stationary && gain <= 4. * f64::EPSILON * deviance
                                 || fraction == 1.
-                                    && small_gain.is_some_and(|gain| {
-                                        (deviance - value - gain).abs() <= GAIN_ROUNDOFF * deviance
+                                    && gain <= GAIN_ROUNDOFF * scale
+                                    && small_gain.is_some_and(|predicted| {
+                                        (gain - predicted).abs() <= GAIN_ROUNDOFF * deviance
                                     }) =>
                         {
                             return Ok(Some(Step::Stationary));
                         }
-                        Ok((mut value, mut mu)) if value < deviance => {
+                        Ok((mut value, mut mu, gain, _)) if gain > 0. => {
                             if model.integrated_beam_only()
                                 && let Some(candidate) = self.interpolate_step(
                                     parameters,
                                     &trial,
                                     bounds,
-                                    deviance - value,
+                                    gain,
                                     limit / fraction,
                                 )
-                                && let Ok((v, m)) = evaluate(&candidate)
-                                && v < value
+                                && let Ok((v, m, improved, _)) = evaluate(&candidate)
+                                && improved > gain
                             {
                                 (trial, value, mu) = (candidate, v, m);
                             }
                             let linear = model.jacobian(&trial).and_then(|jac| {
                                 Self::evaluate(
                                     counts,
-                                    &mu,
+                                    mu,
                                     &jac,
                                     &active_bounds(&trial, bounds),
                                     included,
@@ -642,7 +680,7 @@ pub(crate) fn fit_poisson(
             Some(scoring) => scoring,
             None => Scoring::evaluate(
                 counts,
-                &initial.take().unwrap(),
+                initial.take().unwrap(),
                 &model.jacobian(&parameters)?,
                 &active,
                 included,
@@ -656,15 +694,7 @@ pub(crate) fn fit_poisson(
         let mut converged = stationary;
         let mut no_progress = false;
         if iterations < max_iterations {
-            let step = scoring.step(
-                model,
-                counts,
-                &parameters,
-                bounds,
-                deviance,
-                stationary,
-                included,
-            );
+            let step = scoring.step(model, counts, &parameters, bounds, stationary, included);
             match step {
                 Ok(Step::NoDescent) => {
                     if let Err(indices) = &factor {
@@ -675,7 +705,7 @@ pub(crate) fn fit_poisson(
                 }
                 Err(error) => return Err(error),
                 Ok(Step::Stationary) => {
-                    let score_bound = (2. * GAIN_ROUNDOFF * deviance).sqrt();
+                    let score_bound = (2. * GAIN_ROUNDOFF * scoring.fitted_deviance).sqrt();
                     if !stationary && score_bound > SCORE_TOLERANCE {
                         log::warn!(
                             "Poisson fit stopped at deviance round-off. The projected score bound is {score_bound:.3e} Fisher standard errors (score tolerance {SCORE_TOLERANCE:.1e})."

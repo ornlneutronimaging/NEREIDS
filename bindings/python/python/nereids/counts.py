@@ -249,7 +249,8 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
 def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t0_us=None,
                         calibration=None, resolution=None, delta_t_us=None, delta_l_m=None,
                         delta_e_us=None, interior_knots=0, nodes_per_bin=4, max_iter=200,
-                        progress=None, excluded=None, open_beam_background_shape=None, open_beam_background_scale=1.):
+                        progress=None, excluded=None, pre_origin_limit=1e-6,
+                        open_beam_background_shape=None, open_beam_background_scale=1.):
     """Estimate log-beam coefficients and flight-time knots from one open-beam spectrum."""
     beam = _integers(open_beam_counts)
     if beam.ndim != 1:
@@ -258,4 +259,5 @@ def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t
                 t0_us=t0_us, calibration=calibration, resolution=resolution, delta_t_us=delta_t_us,
                 delta_l_m=delta_l_m, delta_e_us=delta_e_us, interior_knots=interior_knots,
                 nodes_per_bin=nodes_per_bin, max_iter=max_iter, progress=progress, excluded=excluded,
+                pre_origin_limit=pre_origin_limit,
                 background=_background(open_beam_background_shape, open_beam_background_scale, None, 1.))

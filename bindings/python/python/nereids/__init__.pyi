@@ -623,8 +623,8 @@ def energy_to_tof(energy_ev: float, flight_path_m: float) -> float:
 def fit_open_beam_shape(open_beam_counts: ArrayLike, bin_edges_us: ArrayLike, *, flight_path_m=None,
                         t0_us=None, calibration=None, resolution=None, delta_t_us=None,
                         delta_l_m=None, delta_e_us=None, interior_knots=0, nodes_per_bin=4,
-                        max_iter=200, progress=None, excluded=None, open_beam_background_shape=None,
-                        open_beam_background_scale=1.) -> dict[str, list[float]]:
+                        max_iter=200, progress=None, excluded=None, pre_origin_limit=1e-6,
+                        open_beam_background_shape=None, open_beam_background_scale=1.) -> dict[str, list[float]]:
     """Estimate log-beam coefficients and flight-time knots from one open-beam spectrum."""
 
 def predict_counts(bin_edges_us, beam_coefficients, isotopes=None, *, refinement_level=0,

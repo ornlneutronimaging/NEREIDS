@@ -300,25 +300,27 @@ fn limit_returns_last_state() {
     assert_eq!(last.degrees_of_freedom, 1);
     assert_eq!(last.active_bounds, [None]);
 
-    struct Offset;
+    struct Offset(f64);
     impl PoissonModel for Offset {
         fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
-            Ok(vec![1.0002 + (p[0] - 1e5), 1e8])
+            Ok(vec![1.0002 + (p[0] - 1e5), self.0])
         }
         fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
             Ok(vec![vec![1.], vec![0.]])
         }
     }
-    let fit = fit_poisson(
-        &Offset,
-        &[Some(1), Some(0)],
-        &[1e5],
-        &[(1e5 - 1., 1e5 + 1.)],
-    )
-    .unwrap();
-    assert_eq!(fit.iterations, 0);
-    assert_eq!(fit.parameters, [1e5]);
-    close(fit.covariance[0][0].unwrap(), 1.0002, 1e-12);
+    for offset in [0., 1e8, 1e20] {
+        let fit = fit_poisson(
+            &Offset(offset),
+            &[Some(1), Some(0)],
+            &[1e5],
+            &[(1e5 - 1., 1e5 + 1.)],
+        )
+        .unwrap();
+        assert_eq!(fit.iterations, 1);
+        assert_eq!(fit.parameters, [1e5 - 0.0002]);
+        close(fit.covariance[0][0].unwrap(), 1., 1e-11);
+    }
 }
 
 struct IsolatedPoint {
