@@ -156,16 +156,16 @@ impl Region {
                 .map_or(f64::NEG_INFINITY, |(v, _)| deviance - v);
             let ratio = reduction / pred;
             // Compare both curvature models on the same accepted displacement.
-            let restart = (corrected.is_some() && (0.1..0.25).contains(&ratio))
-                .then(|| predicted(&fisher.score, &fisher.information, &d))
-                .filter(|&gain| gain > 0. && (gain - reduction).abs() < (pred - reduction).abs());
-            let quality = reduction / restart.unwrap_or(pred);
-            if quality < 0.25 {
+            let restart = corrected.is_some() && (0.1..0.25).contains(&ratio) && {
+                let gain = predicted(&fisher.score, &fisher.information, &d);
+                gain > 0. && (gain - reduction).abs() <= 0.25 * gain
+            };
+            if restart || ratio >= 0.75 {
+                self.radius = Some(self.radius.unwrap_or_default().max(length * 2.));
+            } else if ratio < 0.25 {
                 let slope = dot(&fisher.score, &d);
                 let factor = (0.5 * slope / (slope - reduction)).clamp(0.1, 0.5);
                 self.radius = Some(length * factor);
-            } else if quality >= 0.75 {
-                self.radius = Some(self.radius.unwrap_or_default().max(length * 2.));
             }
             if ratio >= 0.1 {
                 // A negative predicted deviance cannot diagnose persistent excess curvature.
@@ -181,7 +181,7 @@ impl Region {
                 let scoring =
                     Scoring::evaluate(counts, &mu, &jac, &active_bounds(&trial, bounds), included)
                         .ok()?;
-                if restart.is_none()
+                if !restart
                     && fisher.free == scoring.free
                     && (corrected.is_some() || start_correction)
                     && !fisher.free.iter().any(|&j| {
