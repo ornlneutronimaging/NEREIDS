@@ -17,19 +17,19 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     } else {
         None
     };
-    if super::title(
-        ui,
-        state,
-        if exporting {
-            "Export results"
-        } else {
-            "Export"
-        },
-        disabled,
-    ) {
+    let action = if !exporting {
+        "Export".to_owned()
+    } else if let Some(name) = &state.export_suggestion {
+        format!("Export as {name}")
+    } else {
+        "Export results".to_owned()
+    };
+    if super::title(ui, state, &action, disabled) {
         if exporting {
             result_widgets::run_export(state);
         } else {
+            state.export_status = None;
+            state.export_suggestion = None;
             state.results_tab = 3;
         }
     }
@@ -359,8 +359,13 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn export(ui: &mut egui::Ui, state: &mut AppState) {
+    if let Some(status) = &state.export_status {
+        ui.strong(status);
+    }
     if !state.inspecting_map() {
-        ui.label("Export the fit report, including uncertainties and settings, as fit.json.");
+        if state.export_status.is_none() {
+            ui.label("Export the fit report, including uncertainties and settings, as fit.json.");
+        }
     } else {
         design::field(ui, "Format", "", "", |ui| {
             let current_label = state.export_format.label();
@@ -382,8 +387,5 @@ fn export(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if let Some(dir) = &state.export_directory {
         ui.label(dir.display().to_string());
-    }
-    if let Some(status) = &state.export_status {
-        ui.label(status);
     }
 }

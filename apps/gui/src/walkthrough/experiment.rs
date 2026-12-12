@@ -22,8 +22,27 @@ fn pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     step(gui, GuidedStep::Analyze);
     for panel in ["Normalized transmission", "Raw counts"] {
         choose_panel(gui, panel);
-        number(gui, "Temperature", fixture::TEMPERATURE_K);
+        set_temperature(gui, fixture::TEMPERATURE_K);
     }
+}
+
+pub(super) fn set_temperature(gui: &mut Gui, value: f64) {
+    let menu = By::new().role(Role::Button).label("Temperature");
+    let compact = gui.query(menu.clone()).is_some();
+    if compact {
+        press(gui, "Temperature");
+    }
+    number(gui, "Temperature", value);
+    if compact {
+        shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);
+        assert!(
+            gui.get(menu)
+                .value()
+                .unwrap()
+                .starts_with(&format!("{value} K"))
+        );
+    }
+    assert_eq!(gui.state().state.temperature_k, value);
 }
 
 fn ready() -> (Gui, tempfile::TempDir) {

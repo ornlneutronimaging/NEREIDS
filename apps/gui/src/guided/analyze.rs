@@ -277,8 +277,8 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
             }
             ui.separator();
         }
-        let label = format!(
-            "Temperature   {} K · {} ▾",
+        let value = format!(
+            "{} K · {}",
             state.temperature_k,
             if state.fit_temperature {
                 "Free"
@@ -301,7 +301,12 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 .changed();
         };
         if settings.spectrum.groups.len() > 1 && !state.expert {
-            ui.menu_button(label, temperature);
+            let menu = ui.menu_button(format!("Temperature   {value} ▾"), temperature);
+            ui.ctx().accesskit_node_builder(menu.response.id, |node| {
+                node.set_label("Temperature");
+                node.set_value(value);
+                node.set_expanded(menu.inner.is_some());
+            });
         } else {
             temperature(ui);
         }

@@ -343,6 +343,9 @@ fn flow(gui: &mut Gui, kind: InputMode) {
             305.
         );
     }
+    if is_transmission {
+        std::fs::write(root.join("fit.json"), b"existing report").unwrap();
+    }
     round_trip(gui, root);
     assert!(!gui.state().state.pixel_changed);
     if kind == InputMode::Hdf5Event {
@@ -474,9 +477,21 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
         .clone();
     press(gui, "Export");
     pick(gui, "Choose export folder", root);
+    let original = root.join("fit.json");
+    let earlier = std::fs::read(&original).ok();
     press(gui, "Export results");
+    let file = if let Some(earlier) = earlier {
+        gui.get_by_label("Nothing was exported because fit.json already exists.");
+        layout(gui);
+        assert_eq!(std::fs::read(&original).unwrap(), earlier);
+        press(gui, "Export as fit-2.json");
+        assert_eq!(std::fs::read(&original).unwrap(), earlier);
+        root.join("fit-2.json")
+    } else {
+        original
+    };
     let exported: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(root.join("fit.json")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     let fit = gui
         .state()
         .state
@@ -486,6 +501,13 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
         .report
         .as_ref()
         .unwrap();
+    assert_eq!(
+        exported["provenance"]["settings"]["path"],
+        match fit.provenance.settings.path {
+            nereids_analysis::FitPath::Counts => "Counts",
+            nereids_analysis::FitPath::Transmission => "Transmission",
+        }
+    );
     let estimates = exported["estimates"].as_array().unwrap();
     assert!(!fit.provenance.settings.spectrum.groups.is_empty());
     for group in &fit.provenance.settings.spectrum.groups {

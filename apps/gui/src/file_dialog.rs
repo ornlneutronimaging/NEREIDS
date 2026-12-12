@@ -604,7 +604,12 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
         DialogIntent::SaveProjectAs { mode } => {
             crate::project::on_save_project_picked(state, path, mode);
         }
-        DialogIntent::ExportDirectory => state.export_directory = Some(path),
+        DialogIntent::ExportDirectory => {
+            state.export_directory = Some(path);
+            state.status_message = "Export folder selected.".into();
+            state.export_suggestion = None;
+            state.export_status = None;
+        }
         DialogIntent::SaveTilePng { tile_idx, label } => {
             crate::guided::result_widgets::save_tile_png(state, tile_idx, &label, &path);
         }

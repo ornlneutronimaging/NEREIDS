@@ -234,6 +234,7 @@ pub(crate) struct AppState {
     pub(crate) export_format: ExportFormat,
     pub(crate) export_directory: Option<PathBuf>,
     pub(crate) export_status: Option<String>,
+    pub(crate) export_suggestion: Option<String>,
 
     /// Path of the last saved/loaded project file (.nrd.h5).
     pub(crate) project_file_path: Option<PathBuf>,
@@ -438,6 +439,7 @@ impl AppState {
         self.counts_spatial = None;
         self.last_fit_feedback = None;
         self.export_status = None;
+        self.export_suggestion = None;
     }
 
     /// Replace the detection component and merge it with the file mask when shapes agree.
@@ -478,6 +480,7 @@ impl AppState {
         self.axis.values.clear();
         self.tile_display.clear();
         self.export_status = None;
+        self.export_suggestion = None;
         self.rebin_applied = false;
         self.rebin_factor = 1;
         self.analyze_tof_slice_index = 0;
@@ -730,6 +733,7 @@ impl Default for AppState {
             export_format: ExportFormat::Tiff,
             export_directory: None,
             export_status: None,
+            export_suggestion: None,
 
             project_file_path: None,
             show_save_modal: false,

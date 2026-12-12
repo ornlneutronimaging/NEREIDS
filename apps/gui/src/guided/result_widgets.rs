@@ -297,36 +297,47 @@ pub(crate) fn run_export(state: &mut AppState) {
         None => return,
     };
 
-    let result = if let Some(report) = state
+    let name = state
+        .export_suggestion
+        .take()
+        .unwrap_or_else(|| "fit.json".into());
+    let result = if let Some(map) = state
+        .spatial_result
+        .as_ref()
+        .filter(|_| state.inspecting_map())
+    {
+        write_export(&dir, state, map)
+    } else if let Some(report) = state
         .pixel_fit_result
         .as_ref()
-        .filter(|_| !state.inspecting_map())
         .and_then(|r| r.report.as_ref())
     {
-        export_fit(&dir, report)
-    } else if let Some(maps) = &state.spatial_result {
-        write_export(&dir, state, maps)
+        match export_fit(&dir, &name, report) {
+            Ok(()) => Ok(format!("Exported {name} to {}", dir.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                state.export_suggestion = (2..)
+                    .map(|i| format!("fit-{i}.json"))
+                    .find(|candidate| dir.join(candidate).symlink_metadata().is_err());
+                state.status_message = "Export stopped. Choose another name or folder.".into();
+                state.export_status = Some(format!(
+                    "Nothing was exported because {name} already exists."
+                ));
+                return;
+            }
+            Err(e) => Err(format!("Could not export {name}. {e}")),
+        }
     } else {
         Err("This project has no fit report. Run the fit again.".into())
     };
 
     match result {
         Ok(msg) => {
+            state.status_message = "Export complete.".into();
             state.export_status = Some(msg.clone());
-            state.log_provenance(
-                ProvenanceEventKind::Exported,
-                format!(
-                    "Exported {} to {}",
-                    if state.pixel_fit_result.is_some() && !state.inspecting_map() {
-                        "fit report"
-                    } else {
-                        state.export_format.label()
-                    },
-                    dir.display()
-                ),
-            );
+            state.log_provenance(ProvenanceEventKind::Exported, msg);
         }
         Err(e) => {
+            state.status_message = "Export stopped. See Results for details.".into();
             state.export_status = Some(format!("Error: {e}"));
         }
     }
@@ -334,14 +345,13 @@ pub(crate) fn run_export(state: &mut AppState) {
 
 fn export_fit(
     dir: &std::path::Path,
+    name: &str,
     report: &nereids_analysis::FitReport,
-) -> Result<String, String> {
-    let stage = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
-    let file = stage.path().join("fit.json");
-    let data = serde_json::to_vec_pretty(report).map_err(|e| e.to_string())?;
-    std::fs::write(&file, data).map_err(|e| e.to_string())?;
-    publish_files(dir, &[file], |src, dst| std::fs::rename(src, dst))?;
-    Ok(format!("Exported fit.json to {}", dir.display()))
+) -> std::io::Result<()> {
+    let stage = tempfile::tempdir_in(dir)?;
+    let file = stage.path().join(name);
+    std::fs::write(&file, serde_json::to_vec_pretty(report)?)?;
+    publish_files(dir, &[file], |src, dst| std::fs::rename(src, dst))
 }
 
 fn write_export(
@@ -402,10 +412,12 @@ fn write_export(
                 .collect::<Result<Vec<_>, _>>()
         })
         .map_err(|e| e.to_string())?;
-    publish_files(dir, &entries, |src, dst| std::fs::rename(src, dst))?;
+    publish_files(dir, &entries, |src, dst| std::fs::rename(src, dst))
+        .map_err(|e| e.to_string())?;
     Ok(format!(
-        "Exported {} file(s) to {}",
+        "Exported {} {} file(s) to {}",
         entries.len(),
+        state.export_format.label(),
         dir.display()
     ))
 }
@@ -414,7 +426,7 @@ pub(crate) fn publish_files(
     dir: &std::path::Path,
     staged: &[std::path::PathBuf],
     rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
-) -> Result<(), String> {
+) -> std::io::Result<()> {
     use std::fs::File;
     let mut published = Vec::new();
     for source in staged {
@@ -435,7 +447,7 @@ pub(crate) fn publish_files(
                     message.push_str(&format!("; removing {}: {error}", path.display()));
                 }
             }
-            return Err(message);
+            return Err(std::io::Error::new(error.kind(), message));
         }
     }
     Ok(())

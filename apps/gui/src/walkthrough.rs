@@ -609,6 +609,7 @@ fn configured_single_and_natural_group() {
     press(&mut gui, "Normalize");
     press(&mut gui, "Continue to Analyze");
     surface::layout(&gui);
+    experiment::set_temperature(&mut gui, 299.);
     gui.set_size(egui::vec2(1440., 1000.));
     activate(&mut gui, Role::CheckBox, "Expert");
     step(&mut gui, GuidedStep::Configure);
