@@ -124,10 +124,10 @@ class FitDidNotConverge(ValueError):
     statistic: float
     iterations: int
     cancelled: bool
-class CountsDidNotConverge(FitDidNotConverge, CountsFitError): ...
+class CountsDidNotConverge(FitDidNotConverge, CountsFitError):
+    insensitive: list[str]
 class TransmissionDidNotConverge(FitDidNotConverge):
     insensitive: list[str]
-
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
     def __init__(

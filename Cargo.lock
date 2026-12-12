@@ -2633,6 +2633,7 @@ dependencies = [
 name = "nereids-counts"
 version = "0.3.0"
 dependencies = [
+ "log",
  "nereids-core",
  "nereids-endf",
  "nereids-physics",

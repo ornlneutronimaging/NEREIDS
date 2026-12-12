@@ -9,7 +9,7 @@ class FitDidNotConverge(ValueError):
 
 
 class CountsDidNotConverge(FitDidNotConverge, CountsFitError):
-    pass
+    __slots__ = ("insensitive",)
 
 
 class TransmissionDidNotConverge(FitDidNotConverge):

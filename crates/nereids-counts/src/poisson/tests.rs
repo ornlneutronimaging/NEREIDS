@@ -284,6 +284,42 @@ fn no_admissible_descent() {
     assert_eq!(state.refinement_level, 2);
     assert_eq!(state.parameter_names, ["beam gain"]);
     assert!(state.insensitive.is_empty());
+
+    struct RoundedMeans(std::cell::Cell<usize>);
+    impl PoissonModel for RoundedMeans {
+        fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+            self.0.set(self.0.get() + 1);
+            let mean = (1e6 + 1e-8) * (1. + p[0]);
+            Ok(if p[0] == 0. {
+                vec![mean, mean]
+            } else {
+                vec![mean.next_down(), mean.next_up()]
+            })
+        }
+        fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+            Ok(vec![vec![1e6 + 1e-8]; 2])
+        }
+    }
+    let counts = [Some(1_000_064), Some(999_936)];
+    let model = RoundedMeans(std::cell::Cell::new(0));
+    let fit = fit_poisson(&model, &counts, &[0.], &[(-0.5, 0.5)]).unwrap();
+    assert_eq!(model.0.get(), 2);
+    assert_eq!(fit.iterations, 0);
+    assert_eq!(fit.parameters, [0.]);
+    assert!(fit.covariance[0][0].unwrap() > 0.);
+
+    let initial = 1. + 5e-8;
+    let fit = super::fit_poisson(
+        &Rate(vec![1e6]),
+        &[Some(1_000_000)],
+        &[initial],
+        &[(0., 2.)],
+        &FitControl::new(0),
+        0,
+    )
+    .unwrap();
+    assert_eq!(fit.iterations, 0);
+    assert_eq!(fit.parameters, [initial]);
 }
 
 struct Curve {

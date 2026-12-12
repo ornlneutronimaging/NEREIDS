@@ -561,8 +561,10 @@ pub(crate) fn solve_controlled(
                                 -1.
                             };
                             probe[j] = (parameters[j] + sign * h).clamp(bounds[j].0, bounds[j].1);
-                            let inward = evaluate((probe, 0.))?;
-                            if inward.reduction > roundoff && inward.cost < cost {
+                            if let Ok(inward) = evaluate((probe, 0.))
+                                && inward.reduction > roundoff
+                                && inward.cost < cost
+                            {
                                 if iterations == limit {
                                     return Err(LmError::IterationLimit(state(active_bounds)));
                                 }

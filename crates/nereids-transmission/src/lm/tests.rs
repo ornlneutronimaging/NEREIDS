@@ -190,6 +190,14 @@ fn nonfinite_model_outputs() {
         assert_eq!(fit.state.active_bounds, [ActiveBound::Lower]);
         assert!(fit.undetermined.is_empty() && fit.covariance.is_empty());
     }
+    let domain = least_squares(&Width(0.), &[Some(-1.)], &[1.], &[0.], &[(0., 2.)]).unwrap();
+    assert_eq!(domain.state.active_bounds, [ActiveBound::Lower]);
+    let nonfinite = Curve {
+        x: vec![0.],
+        equation: |_, p: &[f64]| (if p[0] > 0. { f64::NAN } else { 0. }, vec![0.]),
+    };
+    let domain = least_squares(&nonfinite, &[Some(-1.)], &[1.], &[0.], &[(0., 2.)]).unwrap();
+    assert_eq!(domain.state.active_bounds, [ActiveBound::Lower]);
     let Err(LmError::IterationLimit(stopped)) =
         solve(&Width(0.55), &[Some(1.)], &[1.], &[0.5], &[OPEN], 9)
     else {

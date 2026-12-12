@@ -1020,7 +1020,7 @@ source = "For y=(1,0), mu=(1,exp(t)), the scoring increment is -1, half deviance
 
 ["nereids-counts::poisson::tests::no_admissible_descent"]
 kind = "closed-form"
-source = "For y=3 the deviance at mu=10 exceeds that at mu=2, for every nonzero displacement in the supplied map."
+source = "For y=3 the deviance at mu=10 exceeds that at mu=2, for every nonzero displacement in the supplied map. For equal means m and observations 1000064 and 999936 the standardized score is (2000000 - 2m)/sqrt(2m). A one-ulp perturbation of each mean away from its observation raises deviance at stationarity."
 
 ["nereids-counts::poisson::tests::exponential"]
 kind = "other-implementation"
