@@ -203,6 +203,7 @@ fn map(gui: &mut Gui, cancel: bool) {
         press(gui, "Cancel map");
         assert!(!gui.state().state.is_fitting);
         press(gui, "▦");
+        assert!(gui.state().state.is_fitting);
     }
     let since = Instant::now();
     while gui.state().state.is_fitting {
@@ -545,22 +546,42 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     assert!(
         maps.density_plane(0, true).unwrap()[[0, 1]] > maps.density_plane(0, true).unwrap()[[0, 0]]
     );
-    let (tx, rx) = std::sync::mpsc::channel();
-    let state = &mut gui.state_mut().state;
-    state.pending_spatial = Some(rx);
-    state.is_fitting = true;
-    state.fitting_progress = Some(crate::state::FittingProgress::new(2).0);
+    let mut empty = maps.report.as_deref().unwrap().clone();
+    empty.complete = false;
+    empty.estimates.clear();
+    empty.names.clear();
+    empty.status.fill(nereids_analysis::UNVISITED);
+    empty.status_counts = [("unvisited".into(), 2)].into();
+    let empty = crate::fit_display::MapDisplay::from_report(empty.into());
+    for reply in [
+        Err(nereids_analysis::AnalysisError::Cancelled),
+        Ok(empty.clone()),
+    ] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let state = &mut gui.state_mut().state;
+        state.pending_spatial = Some(rx);
+        state.is_fitting = true;
+        state.fitting_progress = Some(crate::state::FittingProgress::new(2).0);
+        gui.step();
+        press(gui, "Cancel map");
+        assert!(!gui.state().state.is_fitting);
+        tx.send(reply).unwrap();
+        gui.step();
+        let state = &gui.state().state;
+        assert_eq!(state.status_message, "Spatial mapping cancelled.");
+        assert!(state.pending_spatial.is_none());
+        assert!(state.fitting_progress.is_none());
+        gui.get(By::new().role(Role::Button).label("▦"));
+        assert_eq!(state.spatial_result.as_ref().unwrap().n_converged, 2);
+    }
+    gui.state_mut().state.spatial_result = Some(empty.0);
     gui.step();
-    press(gui, "Cancel map");
-    assert!(!gui.state().state.is_fitting);
-    tx.send(Err(nereids_analysis::AnalysisError::Cancelled))
-        .unwrap();
-    gui.step();
-    let state = &gui.state().state;
-    assert_eq!(state.status_message, "Spatial mapping cancelled.");
-    assert!(state.pending_spatial.is_none());
-    assert!(state.fitting_progress.is_none());
-    assert_eq!(state.spatial_result.as_ref().unwrap().n_converged, 2);
+    gui.get(
+        By::new()
+            .role(Role::Button)
+            .label("Transmission (TOF slice):"),
+    );
+    gui.get(By::new().role(Role::Button).label("▦"));
 }
 
 pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {

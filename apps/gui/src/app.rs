@@ -182,6 +182,12 @@ impl eframe::App for NereidsApp {
 fn poll_pending_tasks(state: &mut AppState) {
     if let Some(ref rx) = state.pending_spatial {
         match rx.try_recv() {
+            Ok(Ok((result, _)))
+                if result.partial() && result.n_converged == 0 && result.n_failed == 0 =>
+            {
+                state.discard_spatial_map();
+                state.status_message = crate::state::MAP_CANCELLED.into();
+            }
             Ok(Ok((result, counts))) => {
                 state.counts_spatial = counts;
                 tracing::info!(
