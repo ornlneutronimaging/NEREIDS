@@ -104,7 +104,7 @@ fn faint_fixed_beam() {
         ..Default::default()
     };
     let fit = crate::fit_counts(&data, &calibration, &config).unwrap();
-    assert_eq!(fit.iterations, 0);
+    assert!(fit.iterations <= 1);
     close(fit.half_deviance, 0., 1e-18);
     let model = crate::model::CountsModel::new(&data, &calibration, &config).unwrap();
     let mut start = model.fit_start();
@@ -142,8 +142,13 @@ fn faint_fixed_beam() {
         lower: 0.1,
         upper: 2.,
     };
+    let model = crate::model::CountsModel::new(&masked, &calibration, &config).unwrap();
+    let start = model.fit_start();
+    assert_eq!(start[model.norm_start], 1.);
+    close(start[model.beam_start], 30. + 100_f64.ln(), 1e-12);
+    config.normalization[0].initial = 0.4;
     let fit = crate::fit_counts(&masked, &calibration, &config).unwrap();
-    assert_eq!(fit.iterations, 0);
+    assert!(fit.iterations <= 1);
     close(fit.normalization[0], 0.4, 1e-12);
 }
 

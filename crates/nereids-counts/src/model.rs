@@ -388,36 +388,20 @@ impl<'a> CountsModel<'a> {
         parameters.push(config.temperature);
         let beam_start = parameters.len();
         let n = prepared.knots_us.len() + 2;
-        let (count, initial) = match &config.beam {
-            Beam::Free => {
-                let total: f64 = data
-                    .open
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| data.included(*i))
-                    .map(|(_, y)| *y as f64)
-                    .sum();
-                let width: f64 = prepared
-                    .edges
-                    .windows(2)
-                    .enumerate()
-                    .filter(|(i, _)| data.included(*i))
-                    .map(|(_, c)| c[1] - c[0])
-                    .sum();
-                (n, (total.max(1.0) / width).ln())
-            }
+        let count = match &config.beam {
+            Beam::Free => n,
             Beam::FixedShape(c) => {
                 if c.coefficients.len() != n || c.coefficients.iter().any(|v| !v.is_finite()) {
                     return Err(CountsError::InvalidInput(
                         "invalid fixed log-beam coefficients",
                     ));
                 }
-                (1, 0.0)
+                1
             }
         };
         parameters.extend(vec![
             Parameter {
-                initial,
+                initial: 0.,
                 lower: f64::NEG_INFINITY,
                 upper: f64::INFINITY
             };
@@ -467,61 +451,65 @@ impl<'a> CountsModel<'a> {
 
     pub(crate) fn fit_start(&self) -> Vec<f64> {
         let mut start: Vec<_> = self.parameters.iter().map(|p| p.initial).collect();
-        let [norm, slope, curvature] = self.config.normalization;
-        let scalar = norm.free()
-            && slope.initial == 0.
-            && curvature.initial == 0.
-            && self.data.background[1].is_none();
-        let mut probe = start.clone();
-        if let Beam::FixedShape(shape) = &self.config.beam {
-            // A constant log offset cancels in the fitted gain.
-            probe[self.beam_start] = -shape.coefficients[0];
-        } else {
-            probe[self.log_intensities()].fill(0.);
-        }
-        if scalar {
-            probe[self.norm_start] = 1.;
-        }
-        let Ok((open, sample)) = self.predict(&probe) else {
-            return start;
-        };
-        let total = |arm: &[u64]| {
-            arm.iter()
-                .enumerate()
-                .filter(|(i, _)| self.data.included(*i))
-                .map(|(_, &y)| y as f64)
-                .sum::<f64>()
-        };
-
-        // A common flux scale multiplies the detector integral before additive background.
-        let background = self.data.background[0].as_ref().map_or(0., |shape| {
-            self.config.background_scales[0].initial
-                * shape
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| self.data.included(*i))
-                    .map(|(_, y)| y)
-                    .sum::<f64>()
-        });
-        let expected = open.iter().sum::<f64>() - background;
-        if !expected.is_finite() || expected <= 0. {
-            return start;
-        }
-        let log_scale = (total(&self.data.open) - background).max(1.).ln() - expected.ln();
-        let gain = probe[self.beam_start] + log_scale;
-        if !gain.is_finite() {
-            return start;
-        }
-        start[self.log_intensities()].fill(gain);
-        if scalar {
-            let log_ratio =
-                total(&self.data.sample).ln() - sample.iter().sum::<f64>().ln() - log_scale;
-            let value = log_ratio.exp().clamp(norm.lower, norm.upper);
-            if value.is_finite() && value > 0. {
-                start[self.norm_start] = value;
+        let mut total = 0.;
+        let mut background = 0.;
+        for (i, &y) in self.data.open.iter().enumerate() {
+            if self.data.included(i) {
+                total += y as f64;
+                if let Some(shape) = &self.data.background[0] {
+                    background += self.config.background_scales[0].initial * shape[i];
+                }
             }
         }
+        let gain = self
+            .open_gain(total - background)
+            .unwrap_or_else(|| match self.config.beam {
+                Beam::Free => {
+                    let width: f64 = self
+                        .prepared
+                        .edges
+                        .windows(2)
+                        .enumerate()
+                        .filter(|(i, _)| self.data.included(*i))
+                        .map(|(_, cell)| cell[1] - cell[0])
+                        .sum();
+                    (total.max(1.) / width).ln()
+                }
+                Beam::FixedShape(_) => 0.,
+            });
+        start[self.log_intensities()].fill(gain);
         start
+    }
+
+    fn open_gain(&self, signal: f64) -> Option<f64> {
+        if signal <= 0. {
+            return None;
+        }
+        // Centering the held shape keeps its arbitrary log offset out of the exponential.
+        let offset = match &self.config.beam {
+            Beam::Free => 0.,
+            Beam::FixedShape(shape) => shape.coefficients[0],
+        };
+        let mut expected = 0.;
+        for (response, basis) in self.prepared.response.iter().zip(&self.prepared.basis) {
+            if response.is_empty() {
+                continue;
+            }
+            let flux = match &self.config.beam {
+                Beam::Free => 1.,
+                Beam::FixedShape(shape) => {
+                    let log_flux = basis
+                        .iter()
+                        .zip(&shape.coefficients)
+                        .map(|(b, c)| b * c)
+                        .sum::<f64>();
+                    (log_flux - offset).exp()
+                }
+            };
+            expected += flux * response.iter().map(|(_, w)| w).sum::<f64>();
+        }
+        let gain = signal.ln() - expected.ln() - offset;
+        gain.is_finite().then_some(gain)
     }
 
     pub(crate) fn evaluate(

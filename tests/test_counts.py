@@ -67,6 +67,11 @@ def test_fixed_transmission_normalization_and_pixel_errors():
         options = dict(kwargs, b0_bounds=(.6, 2.))
         if cal:
             options["t0_us"] = 0.
+        with pytest.raises(nereids.CountsDidNotConverge) as initial:
+            func([80], [100], edges, [], **options, b0_init=1.17, progress=lambda *_: True)
+        start = dict(zip(initial.value.parameter_names, initial.value.parameters))
+        assert start["normalization coefficient 1"] == 1.17
+        assert start["beam gain"] == pytest.approx(np.log(100.))
         for cancelled, limit in ((False, 1), (True, 10)):
             history = []
             def report(iteration, statistic, change):

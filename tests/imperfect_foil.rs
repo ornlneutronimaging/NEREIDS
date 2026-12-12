@@ -306,7 +306,10 @@ fn imperfect_foil_solver_recovery() {
                         );
                         let reduced = deviance / fit.degrees_of_freedom as f64;
                         let initial_reduced = initial.get() / fit.degrees_of_freedom as f64;
-                        eprintln!("joint={joint} knots={knots} deviance/dof={reduced}");
+                        let poisson_ceiling = 1. + 5. * (2. / fit.degrees_of_freedom as f64).sqrt();
+                        eprintln!(
+                            "joint={joint} knots={knots} deviance/dof={reduced} poisson_ceiling={poisson_ceiling}"
+                        );
                         let case = format!("joint={joint} knots={knots}");
                         let tolerance = 1e-6 + 1e-8 * deviance;
                         let delta = deviance - reference;
@@ -325,7 +328,6 @@ fn imperfect_foil_solver_recovery() {
                         }
                         // The full window needs a denser spline to resolve the incident spectrum.
                         let resolved = if bins == 2773 { 24 } else { 12 };
-                        let poisson_ceiling = 1. + 5. * (2. / fit.degrees_of_freedom as f64).sqrt();
                         if !joint && knots >= resolved && reduced > poisson_ceiling {
                             failures.push(format!(
                                 "{case}: deviance/dof {reduced} exceeds {poisson_ceiling}"

@@ -198,7 +198,11 @@ fn delta_bins_and_analytic_jacobian() {
     let mut cfg = config();
     cfg.beam = Beam::Free;
     let m = CountsModel::new(&d, &c, &cfg).unwrap();
-    let p: Vec<_> = m.parameters.iter().map(|p| p.initial).collect();
+    let mut p = m.fit_start();
+    for &coefficient in &p[m.beam_start..m.norm_start] {
+        close(coefficient, (493_f64 / 5.).ln(), 1e-12);
+    }
+    p[m.beam_start..m.norm_start].fill(100_f64.ln());
     let (o, s) = m.predict(&p).unwrap();
     for k in 0..5 {
         close(o[k], 100.0 + d.background[0].as_ref().unwrap()[k], 1e-10);
@@ -207,6 +211,12 @@ fn delta_bins_and_analytic_jacobian() {
             200.0 * (-0.2_f64).exp() + d.background[1].as_ref().unwrap()[k],
             1e-10,
         );
+    }
+    let mut high = d.clone();
+    high.background[0] = Some(vec![101.; 5].into());
+    let high_model = CountsModel::new(&high, &c, &cfg).unwrap();
+    for &coefficient in &high_model.fit_start()[m.beam_start..m.norm_start] {
+        close(coefficient, 100_f64.ln(), 1e-12);
     }
     let jac = m.jacobian(&p).unwrap();
     for i in (0..p.len()).filter(|&i| i != cfg.groups.len()) {
