@@ -138,7 +138,6 @@ fn shortcut(gui: &mut Gui, modifier: egui::Modifiers, key: egui::Key) {
 #[test]
 fn accessible_workflow_steps() {
     access::contracts();
-    surface::defaults(2);
     let mut gui = start();
     assert!(!gui.state().state.expert);
     shortcut(&mut gui, egui::Modifiers::COMMAND, egui::Key::S);
@@ -209,7 +208,6 @@ use feedback::{pick, pick_path};
 
 #[test]
 fn measured_tiff_axis_and_normalization() {
-    surface::defaults(3);
     let mut gui = start();
     let state = &mut gui.state_mut().state;
     state.fitting_type = Some(crate::state::FittingType::Spatial);
@@ -518,7 +516,6 @@ fn configure(gui: &mut Gui) {
 
 #[test]
 fn configured_single_and_natural_group() {
-    surface::defaults(0);
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = fixture::normalization_files(dir.path());
@@ -600,7 +597,22 @@ fn save(gui: &mut Gui, saved: &std::path::Path) {
 
 #[test]
 fn both_panels_fit_and_restore_a_pixel() {
-    surface::defaults(1);
+    let mut plot = Harness::builder().with_size([640., 300.]).build_ui(|ui| {
+        crate::widgets::design::plot(ui, "transmission scale")
+            .height(240.)
+            .include_y(0.)
+            .include_y(1.)
+            .include_x(100.)
+            .show(ui, |_| {});
+    });
+    plot.run_steps(4);
+    assert!(
+        plot.output()
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0.5"))
+    );
+
     let mut gui = start();
     let data = tempfile::tempdir().unwrap();
     let path = copy_fixture(data.path(), "single-pixel.h5");
@@ -726,6 +738,35 @@ fn both_panels_fit_and_restore_a_pixel() {
     feedback::export(state);
     assert!(state.notices.latest.detail.contains("duplicate"));
     assert_eq!(std::fs::read_dir(clean.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn input_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture::normalization_files(dir.path());
+    failures::inputs(&mut start(), dir.path(), &mut |_, _| {});
+}
+
+fn fitted_project() -> (Gui, tempfile::TempDir) {
+    let mut gui = start();
+    let dir = tempfile::tempdir().unwrap();
+    let path = copy_fixture(dir.path(), "single-pixel.h5");
+    pick(&mut gui, "Open project", &path);
+    step(&mut gui, GuidedStep::Analyze);
+    press(&mut gui, "Fit pixel");
+    (gui, dir)
+}
+
+#[test]
+fn fit_reports() {
+    let (mut gui, dir) = fitted_project();
+    failures::exercise(&mut gui, dir.path(), |_, _| {});
+}
+
+#[test]
+fn tool_reports() {
+    let (mut gui, dir) = fitted_project();
+    failures::tool_failures(&mut gui, dir.path(), &mut |_, _| {});
 }
 
 mod access;
