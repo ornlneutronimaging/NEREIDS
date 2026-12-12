@@ -54,7 +54,7 @@ impl CountsGroup {
 #[derive(Clone, Debug)]
 pub enum Beam {
     Free,
-    FixedShape(Vec<f64>),
+    FixedShape(crate::BeamShape),
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +109,7 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub parameter_names: Vec<String>,
     /// Regional covariance is conditional on the supplied or pooled beam shape.
     pub beam_shape_held: bool,
     pub refinement_level: usize,
@@ -120,7 +121,7 @@ pub struct CountsFit {
     pub density_errors: Vec<Option<f64>>,
     pub temperature_k: f64,
     pub temperature_error: Option<f64>,
-    pub beam_coefficients: Vec<f64>,
+    pub beam_shape: crate::BeamShape,
     pub normalization: [f64; 3],
     pub reference_energy_ev: f64,
     pub fitted_background: [Option<f64>; 2],
@@ -130,6 +131,37 @@ pub struct CountsFit {
     pub degrees_of_freedom: usize,
     pub active_bounds: Vec<Option<crate::ActiveBound>>,
     pub iterations: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CountsStop {
+    pub refinement_level: usize,
+    pub parameter_names: Vec<String>,
+    pub moving: Vec<usize>,
+    pub insensitive: Vec<usize>,
+    pub active_bounds: Vec<Option<crate::ActiveBound>>,
+    pub parameters: Vec<f64>,
+    pub deviance: f64,
+    pub iterations: usize,
+    pub cancelled: bool,
+}
+
+impl CountsStop {
+    fn names(&self, indices: impl Iterator<Item = usize>) -> String {
+        let names = indices
+            .map(|i| {
+                self.parameter_names
+                    .get(i)
+                    .cloned()
+                    .unwrap_or_else(|| format!("parameter {}", i + 1))
+            })
+            .collect::<Vec<_>>();
+        if names.is_empty() {
+            "none".into()
+        } else {
+            names.join(", ")
+        }
+    }
 }
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq)]
@@ -142,20 +174,29 @@ pub enum CountsError {
     Unidentifiable(&'static str),
     #[error("fit cannot identify {0}")]
     UnidentifiableParameters(String),
+    #[error("Calibration derivative worker for {parameter} {reason}.")]
+    DerivativeWorker {
+        parameter: String,
+        reason: &'static str,
+    },
     #[error("no included counts")]
     NoCounts,
-    #[error("invalid expected counts or derivatives")]
-    InvalidPrediction,
+    #[error("Invalid {quantity} ({value}) for the {arm} arm at bin {bin}, time {time_us} µs.")]
+    InvalidBin {
+        arm: &'static str,
+        bin: usize,
+        time_us: f64,
+        quantity: String,
+        value: f64,
+    },
+    #[error("The likelihood or its information matrix exceeded the floating-point range.")]
+    NumericalRange,
     #[error("grid refinement shifts a parameter by {max_grid_shift} standard errors")]
     GridNotConverged { max_grid_shift: f64 },
-    #[error("no feasible descent step")]
-    NoDescent,
-    #[error("iteration limit reached at half deviance {half_deviance}")]
-    IterationLimit {
-        parameters: Vec<f64>,
-        half_deviance: f64,
-        iterations: usize,
-    },
+    #[error("Fit {} after {} iterations at deviance {:.6}. Inspect the last parameters and active bounds before restarting.", if .0.cancelled { "cancelled" } else { "reached the iteration limit" }, .0.iterations, .0.deviance)]
+    IterationLimit(CountsStop),
+    #[error("No feasible step reduced deviance {:.6} after {} iterations. Active bounds ({}), insensitive parameters ({}).", .0.deviance, .0.iterations, .0.names(.0.active_bounds.iter().enumerate().filter_map(|(i,b)| matches!(b,Some(crate::ActiveBound::Upper | crate::ActiveBound::Lower)).then_some(i))), .0.names(.0.insensitive.iter().copied()))]
+    NoProgress(CountsStop),
     #[error("{0}")]
     Physics(String),
     #[error(transparent)]
@@ -207,6 +248,25 @@ impl CountsData {
             ));
         }
         Ok(())
+    }
+    pub(crate) fn invalid_bin(
+        &self,
+        row: usize,
+        quantity: impl Into<String>,
+        value: f64,
+    ) -> CountsError {
+        let bin = row % self.open.len();
+        CountsError::InvalidBin {
+            arm: if row < self.open.len() {
+                "open"
+            } else {
+                "sample"
+            },
+            bin,
+            time_us: self.bin_edges_us[bin].midpoint(self.bin_edges_us[bin + 1]),
+            quantity: quantity.into(),
+            value,
+        }
     }
     pub(crate) fn included(&self, i: usize) -> bool {
         self.excluded.as_ref().is_none_or(|m| !m[i])

@@ -15,14 +15,21 @@ type Sources<'a> = Vec<Vec<doppler::SourceSpectrum<'a>>>;
 #[cfg(test)]
 thread_local! { static SPECTRUM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ModelError {
+    #[error("Invalid transmission settings ({0}).")]
     InvalidConfiguration(&'static str),
-    OutsideBounds(Role),
+    #[error("The estimate for {0} is outside its bounds.")]
+    OutsideBounds(String),
+    #[error("Check the detector times, bin edges and time origin.")]
     InvalidTimes,
+    #[error("The model predicted a non-finite transmission.")]
     NonFiniteOutput,
-    DifferenceStep(Role),
+    #[error("Cannot evaluate the derivative for {0} within its bounds.")]
+    DifferenceStep(String),
+    #[error("{0}")]
     CrossSection(CrossSectionError),
+    #[error("{0}")]
     Resolution(ResolutionError),
 }
 
@@ -101,6 +108,7 @@ struct GroupXs {
 }
 
 struct Column {
+    name: String,
     index: usize,
     role: Role,
     lower: f64,
@@ -258,7 +266,9 @@ impl<'a> TransmissionModel<'a> {
         let mut columns = Vec::new();
         for (index, (role, p)) in layout.entries().into_iter().enumerate() {
             if !p.value().is_finite() {
-                return Err(ModelError::OutsideBounds(role));
+                return Err(ModelError::OutsideBounds(
+                    role.label(&layout.instrument, groups),
+                ));
             }
             if let Parameter::Free {
                 start,
@@ -267,9 +277,12 @@ impl<'a> TransmissionModel<'a> {
             } = p
             {
                 if !(lower <= start && start <= upper && lower < upper) {
-                    return Err(ModelError::OutsideBounds(role));
+                    return Err(ModelError::OutsideBounds(
+                        role.label(&layout.instrument, groups),
+                    ));
                 }
                 columns.push(Column {
+                    name: role.label(&layout.instrument, groups),
                     index,
                     role,
                     lower,
@@ -299,7 +312,7 @@ impl<'a> TransmissionModel<'a> {
         };
         let v = Values::new(&result.start, result.plans.len());
         if v.scale.flight_path_m <= 0.0 {
-            return Err(ModelError::OutsideBounds(Role::FlightPath));
+            return Err(ModelError::OutsideBounds(Role::FlightPath.to_string()));
         }
         let fixed_shape = !result
             .columns
@@ -315,7 +328,7 @@ impl<'a> TransmissionModel<'a> {
         }
         let geometry = result.geometry(&v, None)?;
         if v.temperature < 0.0 {
-            return Err(ModelError::OutsideBounds(Role::Temperature));
+            return Err(ModelError::OutsideBounds(Role::Temperature.to_string()));
         }
         if fixed_shape
             && !result
@@ -348,7 +361,7 @@ impl<'a> TransmissionModel<'a> {
         let mut values = self.start.clone();
         for (c, &x) in self.columns.iter().zip(p) {
             if !x.is_finite() || x < c.lower || x > c.upper {
-                return Err(ModelError::OutsideBounds(c.role));
+                return Err(ModelError::OutsideBounds(c.name.clone()));
             }
             values[c.index] = x;
         }
@@ -357,7 +370,7 @@ impl<'a> TransmissionModel<'a> {
 
     fn geometry(&self, v: &Values<'_>, base: Option<&Geometry>) -> Result<Geometry, ModelError> {
         if v.scale.flight_path_m <= 0.0 {
-            return Err(ModelError::OutsideBounds(Role::FlightPath));
+            return Err(ModelError::OutsideBounds(Role::FlightPath.to_string()));
         }
         let energies: Vec<_> = self
             .times_us
@@ -702,7 +715,7 @@ impl<'a> TransmissionModel<'a> {
             let left = (x - nominal).max(c.lower);
             let right = (x + nominal).min(c.upper);
             if left >= x || right <= x {
-                return Err(ModelError::DifferenceStep(c.role));
+                return Err(ModelError::DifferenceStep(c.name.clone()));
             }
             let a = probe(left)?;
             let b = probe(right)?;
@@ -720,7 +733,7 @@ impl<'a> TransmissionModel<'a> {
         let middle = x + (end - x) / 2.0;
         let (h1, h2) = (middle - x, end - x);
         if h1 == 0.0 || middle == end {
-            return Err(ModelError::DifferenceStep(c.role));
+            return Err(ModelError::DifferenceStep(c.name.clone()));
         }
         let a = probe(x)?;
         let b = probe(middle)?;

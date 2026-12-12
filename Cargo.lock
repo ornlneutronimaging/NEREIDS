@@ -2633,9 +2633,11 @@ dependencies = [
 name = "nereids-counts"
 version = "0.3.0"
 dependencies = [
+ "log",
  "nereids-core",
  "nereids-endf",
  "nereids-physics",
+ "serde_json",
  "thiserror 2.0.18",
 ]
 
@@ -2739,8 +2741,12 @@ version = "0.3.0"
 dependencies = [
  "endf-mat",
  "nereids-core",
+ "nereids-counts",
  "nereids-endf",
  "nereids-physics",
+ "nereids-transmission",
+ "rand 0.9.4",
+ "rand_distr",
  "serde_json",
 ]
 
@@ -2751,6 +2757,7 @@ dependencies = [
  "nereids-core",
  "nereids-endf",
  "nereids-physics",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

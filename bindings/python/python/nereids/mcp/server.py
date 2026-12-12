@@ -72,7 +72,7 @@ def _reference_options(isotopes, config):
 
 
 @mcp.tool()
-def fit_open_beam_shape(open_beam_counts: list[int], bin_edges_us: list[float], config: dict) -> list[float]:
+def fit_open_beam_shape(open_beam_counts: list[int], bin_edges_us: list[float], config: dict) -> dict[str, list[float]]:
     """Fit log-beam spline coefficients to open counts on measured time edges in microseconds."""
     options = dict(config)
     if resolution := options.pop("resolution", None):

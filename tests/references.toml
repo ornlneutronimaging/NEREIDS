@@ -992,7 +992,7 @@ source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x)
 
 ["nereids-counts::poisson::tests::open_and_sample"]
 kind = "closed-form"
-source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher variance of log(T) = 1/S + 1/O."
+source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher variance of log(T) = 1/S + 1/O. Four unit exposures of 100 counts at log flux -30 give log gain 30 + ln(100) and variance 1/400."
 
 ["nereids-counts::poisson::tests::held_transmission"]
 kind = "closed-form"
@@ -1020,7 +1020,7 @@ source = "For y=(1,0), mu=(1,exp(t)), the scoring increment is -1, half deviance
 
 ["nereids-counts::poisson::tests::no_admissible_descent"]
 kind = "closed-form"
-source = "For y=3 the deviance at mu=10 exceeds that at mu=2, for every nonzero displacement in the supplied map."
+source = "For y=3 the deviance at mu=10 exceeds that at mu=2, for every nonzero displacement in the supplied map. For equal means m and observations 1000064 and 999936 the standardized score is (2000000 - 2m)/sqrt(2m). A one-ulp perturbation of each mean away from its observation raises deviance at stationarity."
 
 ["nereids-counts::poisson::tests::exponential"]
 kind = "other-implementation"
@@ -1393,8 +1393,10 @@ kind = "closed-form"
 source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, N=S/(c O T)=0.8. At z=1 and coefficients (c0,0.12,-0.02), c0=0.7. Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed. Eight interior knots are log-uniform between the retained flight bounds."
 
 ["nereids-counts::model_tests::delta_bins_and_analytic_jacobian"]
-kind = "consistency"
-source = "Analytic columns compared with symmetric parameter displacements of 1e-5. The identity kernel integrates constant phi and phi T over the 1 us bins."
+kind = "other-implementation"
+fixture = "tests/support/beam_edges.json"
+generator = "tests/support/beam_edges.py"
+version = "SciPy 1.18.1 BSpline and adaptive quadrature with analytic constant transmission, masked rank-constrained knots, tangent extrapolation, and exponential detector delay."
 
 ["nereids-counts::model_tests::map_and_invalid_acquisitions"]
 kind = "closed-form"
@@ -1755,8 +1757,8 @@ source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, w
 
 ["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
 kind = "other-implementation"
-fixture = "crates/nereids-io/tests/data/project-v2.h5"
-generator = "crates/nereids-io/tests/data/write_v2.rs"
+fixture = "crates/nereids-io/tests/data/project-v2-beam.h5"
+generator = "crates/nereids-io/tests/data/write_v2.rs; project-v2.h5 was generated with the schema 2.0 coefficient-only writer"
 version = "nereids-io schema 2.0, h5py 3.16.0"
 
 ["nereids-io::project_schema::invalid_archive_retains_saved_project"]
@@ -2066,3 +2068,10 @@ version = "SciPy 1.18.1, SLBW and Voigt attenuation with Gaussian and exponentia
 tier = "slow"
 kind = "consistency"
 source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 6364136223846793005, increment 1. Four hundred Reich-Moore levels with mean spacing 4 eV and widths near 60 meV. Beer-Lambert means at 296 K and 0.00018 atoms/barn define the synthetic recovery values."
+
+["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
+tier = "slow"
+kind = "consistency"
+source = "Independent spline and optimizer on the Rust detector response for joint and open-only fits. tests/support/foil_calibration.py uses bounded SciPy least_squares with independent three-point differences for every column on the native detector model from the calibration start and returned iterate. Matched Gaussian data use bin-probability integration with seeded Poisson sampling."
+generator = "tests/support/beam_reference.py"
+version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squares applied to signed deviance residuals using the fixed detector response and Beer-Lambert attenuation."

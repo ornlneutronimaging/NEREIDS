@@ -49,7 +49,7 @@ class BankSpectrum:
 class Calibration:
     """Reference geometry, instrument resolution and their fitted covariance."""
     @property
-    def active_bounds(self) -> list[str | None]: ...
+    def active_bounds(self) -> list[str]: ...
     def as_dict(self, /) -> dict:
         """Return a calibration record suitable for JSON storage."""
         ...
@@ -77,7 +77,9 @@ class CountsFit:
     @property
     def beam_shape_held(self) -> bool: ...
     @property
-    def active_bounds(self) -> list[str | None]: ...
+    def active_bounds(self) -> list[str]: ...
+    @property
+    def beam_knots_us(self) -> list[float]: ...
     @property
     def beam_coefficients(self) -> list[float]: ...
     @property
@@ -112,7 +114,20 @@ class CountsFit:
     def uncertainties(self) -> list[float | None]: ...
 
 class CountsFitError(ValueError): ...
-
+class FitDidNotConverge(ValueError):
+    no_progress: bool
+    refinement_level: int
+    parameters: list[float]
+    parameter_names: list[str]
+    active_bounds: list[str]
+    moving: list[str]
+    statistic: float
+    iterations: int
+    cancelled: bool
+class CountsDidNotConverge(FitDidNotConverge, CountsFitError):
+    insensitive: list[str]
+class TransmissionDidNotConverge(FitDidNotConverge):
+    insensitive: list[str]
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
     def __init__(
@@ -545,14 +560,14 @@ def calibrate_counts(
     flight_path_m: float | tuple[float, float, float] | None=None, family: str | None=None, shape=None,
     grid: tuple[float, float, int, int] | None=None, width_reference_ev: float=1.0, open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
-    sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,
+    sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, float, float], bool] | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
     """Fit an instrument to reference counts on measured time-bin edges."""
     ...
 
 def calibrate_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, float, float], bool] | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
     """Fit energy scale and resolution to a reference of known density and temperature."""
     ...
@@ -608,26 +623,31 @@ def energy_to_tof(energy_ev: float, flight_path_m: float) -> float:
 def fit_open_beam_shape(open_beam_counts: ArrayLike, bin_edges_us: ArrayLike, *, flight_path_m=None,
                         t0_us=None, calibration=None, resolution=None, delta_t_us=None,
                         delta_l_m=None, delta_e_us=None, interior_knots=0, nodes_per_bin=4,
-                        max_iter=200, excluded=None, open_beam_background_shape=None,
-                        open_beam_background_scale=1.) -> list[float]:
-    """Estimate log-beam spline coefficients from one open-beam spectrum on measured time bins."""
-    ...
+                        max_iter=200, progress=None, excluded=None, open_beam_background_shape=None,
+                        open_beam_background_scale=1.) -> dict[str, list[float]]:
+    """Estimate log-beam coefficients and flight-time knots from one open-beam spectrum."""
+
+def predict_counts(bin_edges_us, beam_coefficients, isotopes=None, *, refinement_level=0,
+                   open_beam_background_shape=None, open_beam_background_scale=1.,
+                   sample_background_shape=None, sample_background_scale=1., **kwargs) -> np.ndarray:
+    """Predict the open and sample count spectra at the supplied beam and geometry."""
+
+def predict_binned_transmission(bin_edges_us, isotopes=None, *, refinement_level=0, **kwargs) -> np.ndarray:
+    """Predict the mean transmission in each detector bin at the supplied geometry."""
 
 def fit_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
-    sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,
+    sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, float, float], bool] | None=None, **kwargs: Any,
 ) -> CountsFit:
     """Fit paired one-dimensional count spectra in increasing detector-time order."""
-    ...
 
 def fit_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, float, float], bool] | None=None, **kwargs: Any,
 ) -> TransmissionFit:
     """Fit a transmission spectrum with its measured standard deviations."""
-    ...
 
 def forward_model(
     energies: NDArray[np.float64], isotopes: list[tuple[ResonanceData, float]] | None = None,
@@ -636,33 +656,27 @@ def forward_model(
     delta_e_us: float | None = None, groups: list[tuple[IsotopeGroup, float]] | None = None,
 ) -> NDArray[np.float64]:
     """Compute transmission for a sample of isotopes or isotope groups."""
-    ...
 
 def intervals_intersect(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> list[tuple[float, float]]:
     """Intersect two lists of half-open time intervals."""
-    ...
 
 def intervals_where(
     times: NDArray[np.float64] | list[float], values: NDArray[np.float64] | list[float], duration_s: float,
     min_value: float | None = None, max_value: float | None = None,
 ) -> list[tuple[float, float]]:
     """Find the intervals where a transition log lies within the inclusive thresholds."""
-    ...
 
 def load_endf(z: int, a: int, library: str | None = None, mat: int | None = None) -> ResonanceData:
     """Load the selected library evaluation and verify its isotope."""
-    ...
 
 def load_endf_file(path: str) -> ResonanceData:
     """Load a local ENDF text file or ZIP archive."""
-    ...
 
 def load_nexus_bank_spectrum(
     path: str, bank: str, n_bins: int, tof_min_us: float, tof_max_us: float,
     keep_intervals: list[tuple[float, float]] | None = None,
 ) -> BankSpectrum:
     """Histogram one event bank on a detector time axis in microseconds."""
-    ...
 
 def load_nexus_events(
     path: str, n_bins: int, tof_min_us: float, tof_max_us: float, height: int, width: int,

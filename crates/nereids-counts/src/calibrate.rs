@@ -2,6 +2,7 @@ use crate::model::{CountsModel, GroupPlan, Prepared, Sources};
 use crate::poisson::{PoissonError, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsGroup, Parameter};
 use crate::{CalibrationBound, CalibrationRole};
+use nereids_core::solver::FitControl;
 use nereids_core::units::EnergyScale;
 use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
 use nereids_physics::doppler::SourceSpectrum;
@@ -80,6 +81,7 @@ impl Reference {
 #[derive(Clone)]
 struct CalibrationModel<'a> {
     level: usize,
+    workers: usize,
     data: &'a CountsData,
     config: &'a CountsConfig,
     plans: Vec<GroupPlan<'a>>,
@@ -88,6 +90,7 @@ struct CalibrationModel<'a> {
     reference: &'a Reference,
     geometry: Vec<Parameter>,
     parameter_names: &'a [String],
+    log_intensities: std::ops::Range<usize>,
 }
 
 impl CalibrationModel<'_> {
@@ -127,29 +130,108 @@ impl CalibrationModel<'_> {
                 r
             })
             .collect::<Vec<_>>();
-        for (i, bound) in self.geometry.iter().enumerate().filter(|(_, b)| b.free()) {
-            let h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
-            let mut left = p.to_vec();
-            let mut right = p.to_vec();
-            left[i] = (p[i] - h).max(bound.lower);
-            right[i] = (p[i] + h).min(bound.upper);
-            let width = right[i] - left[i];
-            if width <= 0.0 {
-                return Err(CountsError::UnidentifiableParameters(format!(
-                    "{} at the supplied displacement bounds",
-                    self.parameter_names[i]
-                )));
-            }
-            let l = self.predict(&left)?;
-            let r = self.predict(&right)?;
-            for (row, (a, b)) in rows.iter_mut().zip(l.into_iter().zip(r)) {
-                row[i] = (b - a) / width;
+        let indices: Vec<_> = self
+            .geometry
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| b.free().then_some(i))
+            .collect();
+        let workers = if self.data.open.len() >= 1024 {
+            self.workers
+        } else {
+            1
+        };
+        for batch in indices.chunks(workers) {
+            let columns = std::thread::scope(|scope| {
+                let jobs: Vec<_> = batch[1..]
+                    .iter()
+                    .map(|&i| {
+                        let m = self.clone();
+                        std::thread::Builder::new().spawn_scoped(scope, move || m.column(p, i))
+                    })
+                    .collect();
+                let mut columns = vec![self.column(p, batch[0])];
+                // Join every worker even if an earlier column failed.
+                for (&i, job) in batch[1..].iter().zip(jobs) {
+                    let failure = |reason| CountsError::DerivativeWorker {
+                        parameter: self.parameter_names[i].clone(),
+                        reason,
+                    };
+                    columns.push(match job {
+                        Ok(job) => job.join().unwrap_or_else(|_| Err(failure("panicked"))),
+                        Err(_) => Err(failure("could not start")),
+                    });
+                }
+                columns
+            });
+            for (&i, column) in batch.iter().zip(columns) {
+                for (row, v) in rows.iter_mut().zip(column?) {
+                    row[i] = v;
+                }
             }
         }
         Ok(rows)
     }
+    fn column(&self, p: &[f64], i: usize) -> Result<Vec<f64>, CountsError> {
+        let base = self.cache.take();
+        let result = self.difference(p, i);
+        self.cache.replace(base);
+        result
+    }
+    fn difference(&self, p: &[f64], i: usize) -> Result<Vec<f64>, CountsError> {
+        let bound = &self.geometry[i];
+        let h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
+        let mut left = p.to_vec();
+        let mut right = p.to_vec();
+        left[i] = (p[i] - h).max(bound.lower);
+        right[i] = (p[i] + h).min(bound.upper);
+        let width = right[i] - left[i];
+        if width <= 0.0 {
+            return Err(CountsError::UnidentifiableParameters(format!(
+                "{} at the supplied displacement bounds",
+                self.parameter_names[i]
+            )));
+        }
+        let l = self.predict(&left)?;
+        let r = self.predict(&right)?;
+        let symmetric = left[i] < p[i]
+            && right[i] > p[i]
+            && (right[i] - p[i] - (p[i] - left[i])).abs() <= f64::EPSILON * p[i].abs().max(1.);
+        left[i] = f64::midpoint(p[i], left[i]);
+        right[i] = f64::midpoint(p[i], right[i]);
+        let inner_width = right[i] - left[i];
+        if inner_width == 0. {
+            return Err(CountsError::UnidentifiableParameters(format!(
+                "{} at the supplied displacement bounds",
+                self.parameter_names[i]
+            )));
+        }
+        let inner_left = self.predict(&left)?;
+        let inner_right = self.predict(&right)?;
+        let multiplier = if symmetric { 4. } else { 2. };
+        let mut column = vec![0.; l.len()];
+        for (bin, v) in column.iter_mut().enumerate() {
+            let inner = (inner_right[bin] - inner_left[bin]) / inner_width;
+            let outer = (r[bin] - l[bin]) / width;
+            *v = (multiplier * inner - outer) / (multiplier - 1.);
+            if !v.is_finite() {
+                return Err(self.data.invalid_bin(
+                    bin,
+                    format!("derivative for {}", self.parameter_names[i]),
+                    *v,
+                ));
+            }
+        }
+        Ok(column)
+    }
 }
 impl PoissonModel for CalibrationModel<'_> {
+    fn trust_region(&self) -> bool {
+        true
+    }
+    fn log_intensities(&self) -> std::ops::Range<usize> {
+        self.log_intensities.clone()
+    }
     fn singular_information(&self, columns: &[usize]) -> PoissonError {
         crate::fit::singular_parameters(self.parameter_names, columns)
     }
@@ -161,10 +243,100 @@ impl PoissonModel for CalibrationModel<'_> {
     }
 }
 
+fn group_plans(config: &CountsConfig) -> Result<Vec<GroupPlan<'_>>, CountsError> {
+    config
+        .groups
+        .iter()
+        .map(|g| {
+            g.members
+                .iter()
+                .map(|(data, f)| {
+                    Ok((
+                        Arc::new(nereids_physics::xs::CrossSectionPlan::new(data)?),
+                        *f,
+                    ))
+                })
+                .collect::<Result<_, CountsError>>()
+        })
+        .collect()
+}
+
+fn calibration_sources<'a>(
+    plans: &[GroupPlan<'a>],
+    t: f64,
+    level: usize,
+) -> Result<Arc<Sources<'a>>, CountsError> {
+    Ok(Arc::new(
+        plans
+            .iter()
+            .map(|g| {
+                g.iter()
+                    .map(|(plan, _)| {
+                        #[cfg(test)]
+                        crate::model::SPECTRUM_BUILDS.set(crate::model::SPECTRUM_BUILDS.get() + 1);
+                        Ok(SourceSpectrum::new(Arc::clone(plan), t, level, [t, t])?)
+                    })
+                    .collect::<Result<_, CountsError>>()
+            })
+            .collect::<Result<_, _>>()?,
+    ))
+}
+
+/// Computes the paired count means for a calibration grid level.
+///
+/// Supply free-beam coefficients or the held shape's log gain. Other parameters use their configured initial values. Open bins precede sample bins.
+pub fn predict_counts_at_level(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &CountsConfig,
+    beam: &[f64],
+    level: usize,
+) -> Result<Vec<f64>, CountsError> {
+    data.validate()?;
+    if level > 3 || config.temperature.free() {
+        return Err(CountsError::InvalidInput(
+            "count predictions need a fixed temperature and a grid level from 0 to 3",
+        ));
+    }
+    let plans = group_plans(config)?;
+    let sources = calibration_sources(&plans, config.temperature.initial, level)?;
+    let prepared = Prepared::with_plans(
+        data,
+        calibration,
+        config,
+        level,
+        Some(&plans),
+        Some(&sources),
+    )?;
+    let model = CountsModel::for_region(data, config, Arc::new(prepared))?;
+    if model.norm_start - model.beam_start != beam.len() {
+        return Err(CountsError::InvalidInput(
+            "incorrect number of beam coefficients",
+        ));
+    }
+    let mut p: Vec<_> = model.parameters.iter().map(|v| v.initial).collect();
+    p[model.beam_start..model.norm_start].copy_from_slice(beam);
+    model.expected(&p).map_err(CountsError::from)
+}
+
 pub fn calibrate_counts(
     data: &CountsData,
     reference: &Reference,
     config: &CountsConfig,
+) -> Result<(Calibration, CalibrationStatistics), CountsError> {
+    calibrate_counts_with_control(
+        data,
+        reference,
+        config,
+        &FitControl::new(config.max_iterations),
+    )
+}
+
+pub fn calibrate_counts_with_control(
+    data: &CountsData,
+    reference: &Reference,
+    config: &CountsConfig,
+    control: &FitControl,
 ) -> Result<(Calibration, CalibrationStatistics), CountsError> {
     data.validate()?;
     let mut config = config.clone();
@@ -186,45 +358,16 @@ pub fn calibrate_counts(
     let mut start: Vec<_> = geometry.iter().map(|p| p.initial).collect();
     let mut bounds: Vec<_> = geometry.iter().map(|p| (p.lower, p.upper)).collect();
     let initial = reference.calibration(&start)?;
-    let plans: Vec<GroupPlan> = config
-        .groups
-        .iter()
-        .map(|g| {
-            g.members
-                .iter()
-                .map(|(data, f)| {
-                    Ok((
-                        Arc::new(nereids_physics::xs::CrossSectionPlan::new(data)?),
-                        *f,
-                    ))
-                })
-                .collect::<Result<_, CountsError>>()
-        })
-        .collect::<Result<_, _>>()?;
-    let sources_at = |level| -> Result<Arc<Sources>, CountsError> {
-        let t = reference.temperature_k;
-        Ok(Arc::new(
-            plans
-                .iter()
-                .map(|g| {
-                    g.iter()
-                        .map(|(plan, _)| {
-                            #[cfg(test)]
-                            crate::model::SPECTRUM_BUILDS
-                                .set(crate::model::SPECTRUM_BUILDS.get() + 1);
-                            Ok(SourceSpectrum::new(Arc::clone(plan), t, level, [t, t])?)
-                        })
-                        .collect::<Result<_, CountsError>>()
-                })
-                .collect::<Result<_, _>>()?,
-        ))
-    };
+    let plans = group_plans(&config)?;
+    let sources_at = |level| calibration_sources(&plans, reference.temperature_k, level);
     let sources = sources_at(0)?;
     let prepared = Prepared::with_plans(data, &initial, &config, 0, Some(&plans), Some(&sources))?;
     let prepared = Arc::new(prepared);
     let counts_model = CountsModel::for_region(data, &config, prepared.clone())?;
+    let log_intensities =
+        geometry.len() + counts_model.beam_start..geometry.len() + counts_model.norm_start;
+    start.extend(counts_model.fit_start());
     for p in &counts_model.parameters {
-        start.push(p.initial);
         bounds.push((p.lower, p.upper));
     }
     use CalibrationRole::*;
@@ -237,7 +380,7 @@ pub fn calibrate_counts(
         .into_iter()
         .chain(widths.iter().copied())
         .collect();
-    let mut parameter_names: Vec<_> = roles.iter().map(|role| format!("{role:?}")).collect();
+    let mut parameter_names: Vec<_> = roles.iter().map(ToString::to_string).collect();
     parameter_names.extend(crate::fit::counts_parameter_names(
         &config,
         data,
@@ -251,6 +394,11 @@ pub fn calibrate_counts(
     )?;
     let mut model = CalibrationModel {
         level: 0,
+        workers: std::env::var("RAYON_NUM_THREADS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(1)
+            .clamp(1, 4),
         data,
         config: &config,
         cache: std::cell::RefCell::new(Some((start[..geometry.len()].to_vec(), prepared))),
@@ -259,15 +407,15 @@ pub fn calibrate_counts(
         reference,
         geometry,
         parameter_names: &parameter_names,
+        log_intensities,
     };
+    let mut offset = 0;
     let (fit, max_grid_shift) = loop {
-        let fit = fit_poisson(
-            &model,
-            &observed,
-            &start,
-            &bounds,
-            model.config.max_iterations,
-        )?;
+        let fit =
+            fit_poisson(&model, &observed, &start, &bounds, control, offset).map_err(|e| {
+                crate::fit::named_error(e, data, model.level, || parameter_names.clone())
+            })?;
+        offset = fit.iterations;
         let fine = CalibrationModel {
             level: model.level + 1,
             sources: sources_at(model.level + 1)?,

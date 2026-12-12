@@ -57,6 +57,7 @@ fn spectrum<'a>(times: &'a [f64], y: &'a [f64], s: &'a [f64]) -> TransmissionDat
 
 #[test]
 fn density_variance_and_weighted_normalization() {
+    geometry::refinement_budget();
     observations::unidentified_exponent_keeps_initial_value();
     let m = flat(2.5);
     let mut cfg = TransmissionConfig {
@@ -165,6 +166,28 @@ fn mapped_spectra_and_cancellation() {
     .unwrap();
     assert!(!partial.complete);
     assert_eq!(partial.pixels.len(), 2);
+    let starts = std::cell::Cell::new(0);
+    let control = FitControl {
+        max_iterations: 500,
+        progress: &|i, _, _| {
+            if i == 0 {
+                starts.set(starts.get() + 1);
+            }
+            starts.get() == 2
+        },
+    };
+    let partial = map_transmission_with_control(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+        None,
+        &control,
+    )
+    .unwrap();
+    assert!(!partial.complete);
+    assert!(partial.pixels.last().is_some_and(Result::is_err));
 }
 
 #[test]
@@ -327,6 +350,30 @@ fn gaussian_calibration() {
         assert_eq!(row.len(), 3);
         assert!(row[i].unwrap() > 0.);
     }
+    cfg.layout.densities[0] = Fixed(1.);
+    cfg.layout.time_zero_us = Fixed(scale.t0_us);
+    cfg.layout.path_m = Fixed(scale.flight_path_m);
+    cfg.layout.instrument = Instrument::Gaussian([
+        Free {
+            start: 0.,
+            lower: 0.,
+            upper: 3.,
+        },
+        Fixed(0.),
+        Fixed(0.),
+    ]);
+    let sharp = predict_transmission(&t, &cfg).unwrap();
+    let fit = fit_transmission(&spectrum(&t, &sharp, &vec![1e-4; t.len()]), &cfg).unwrap();
+    let timing = fit
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::Resolution(0))
+        .unwrap();
+    assert_eq!(
+        (timing.name.as_str(), timing.bound, timing.standard_error),
+        ("timing width", ActiveBound::Lower, None)
+    );
+    assert!(!fit.undetermined.contains(&timing.role));
 }
 
 #[test]
@@ -544,36 +591,7 @@ fn errors_identify_physical_inputs() {
         ),
         Err(TransmissionError::InvalidReference)
     ));
-    let p = Prepared::new(&t, &cfg).unwrap();
-    assert!(matches!(
-        p.error(LmError::NonFiniteJacobian {
-            point: 2,
-            parameter: 1
-        }),
-        TransmissionError::NonFiniteJacobian {
-            point: 2,
-            role: Role::FlightPath
-        }
-    ));
-    let failure = LmError::IterationLimit(LmState {
-        parameters: vec![0.3, 26.],
-        chi_square: 12.,
-        iterations: 500,
-        active_bounds: vec![ActiveBound::Free, ActiveBound::Upper],
-    });
-    let TransmissionError::IterationLimit(last) = p.error(failure) else {
-        panic!()
-    };
-    assert_eq!(last.parameters[0].bound, ActiveBound::Fixed);
-    let path = last
-        .parameters
-        .iter()
-        .find(|p| p.role == Role::FlightPath)
-        .unwrap();
-    assert_eq!(
-        (path.value, path.bound, path.standard_error),
-        (26., ActiveBound::Upper, None)
-    );
+    observations::solver_error_roles(&cfg, &t);
     let w = TraceWindow {
         matrix: &[(&m, 1.)],
         energies: &[10.],

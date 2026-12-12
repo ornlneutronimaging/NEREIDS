@@ -1,33 +1,71 @@
 use crate::model::{CountsModel, Prepared};
 use crate::poisson::{PoissonError, PoissonFit, PoissonModel, fit_poisson};
 use crate::{Beam, Calibration, CountsConfig, CountsData, CountsError, CountsFit};
+use nereids_core::solver::FitControl;
 use std::sync::Arc;
 
 impl From<PoissonError> for CountsError {
     fn from(e: PoissonError) -> Self {
+        let no_progress = matches!(e, PoissonError::NoProgress(_));
         match e {
             PoissonError::Model(e) => e,
             PoissonError::NoCounts => Self::NoCounts,
-            PoissonError::NoDescent => Self::NoDescent,
             PoissonError::InvalidDimensions | PoissonError::InvalidParameter(_) => {
                 Self::InvalidInput("invalid solver dimensions or bounds")
             }
-            PoissonError::InvalidExpected(_)
+            PoissonError::Overflow { .. }
+            | PoissonError::InvalidExpected(_)
             | PoissonError::NonFiniteJacobian { .. }
-            | PoissonError::NumericalRange => Self::InvalidPrediction,
+            | PoissonError::NumericalRange => Self::NumericalRange,
             PoissonError::InsufficientBins { included, free } => Self::UnidentifiableParameters(
                 format!("{free} free parameters from {included} included bins"),
             ),
             PoissonError::SingularInformation => {
                 Self::Unidentifiable("linearly dependent parameters")
             }
-            PoissonError::IterationLimit(f) => Self::IterationLimit {
-                parameters: f.parameters,
-                half_deviance: f.half_deviance,
-                iterations: f.iterations,
-            },
+            PoissonError::NoProgress(f) | PoissonError::IterationLimit(f) => {
+                let state = crate::CountsStop {
+                    refinement_level: 0,
+                    cancelled: f.cancelled,
+                    insensitive: f.insensitive,
+                    moving: f.moving,
+                    active_bounds: f.active_bounds,
+                    parameter_names: vec![],
+                    parameters: f.parameters,
+                    deviance: 2. * f.half_deviance,
+                    iterations: f.iterations,
+                };
+                if no_progress {
+                    Self::NoProgress(state)
+                } else {
+                    Self::IterationLimit(state)
+                }
+            }
         }
     }
+}
+
+pub(crate) fn named_error(
+    e: PoissonError,
+    data: &CountsData,
+    level: usize,
+    names: impl FnOnce() -> Vec<String>,
+) -> CountsError {
+    if let PoissonError::Overflow {
+        bin,
+        parameter,
+        quantity,
+        value,
+    } = e
+    {
+        return data.invalid_bin(bin, format!("{quantity} for {}", names()[parameter]), value);
+    }
+    let mut err = CountsError::from(e);
+    if let CountsError::IterationLimit(state) | CountsError::NoProgress(state) = &mut err {
+        state.refinement_level = level;
+        state.parameter_names = names();
+    }
+    err
 }
 
 pub(crate) fn counts_parameter_names(
@@ -51,22 +89,21 @@ pub(crate) fn counts_parameter_names(
         .collect();
     names.push("temperature".into());
     match config.beam {
-        Beam::Free => names.extend((0..beam_count).map(|i| format!("beam coefficient {i}"))),
+        Beam::Free => names.extend((0..beam_count).map(|i| format!("beam coefficient {}", i + 1))),
         Beam::FixedShape(_) => names.push("beam gain".into()),
     }
     names.extend(
         [
-            "normalization",
-            "normalization slope",
-            "normalization curvature",
+            "normalization coefficient 1",
+            "normalization coefficient 2",
+            "normalization coefficient 3",
         ]
         .map(String::from),
     );
-    for (shape, name) in data
-        .background
-        .iter()
-        .zip(["open background", "sample background"])
-    {
+    for (shape, name) in data.background.iter().zip([
+        "background coefficient 1 (open arm)",
+        "background coefficient 2 (sample arm)",
+    ]) {
         if shape.is_some() {
             names.push(name.into());
         }
@@ -109,6 +146,20 @@ pub fn fit_counts(
     calibration: &Calibration,
     config: &CountsConfig,
 ) -> Result<CountsFit, CountsError> {
+    fit_counts_with_control(
+        data,
+        calibration,
+        config,
+        &FitControl::new(config.max_iterations),
+    )
+}
+
+pub fn fit_counts_with_control(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &CountsConfig,
+    control: &FitControl,
+) -> Result<CountsFit, CountsError> {
     data.validate()?;
     solve(
         data,
@@ -117,6 +168,7 @@ pub fn fit_counts(
         &mut Vec::new(),
         &data.observed(),
         true,
+        control,
     )
 }
 
@@ -142,7 +194,7 @@ pub(crate) fn grid_shift(
             continue;
         }
         if coarse[i] <= 0. {
-            return Err(CountsError::InvalidPrediction);
+            return Err(CountsError::NumericalRange);
         }
         let residual = (finer[i] - coarse[i]) / coarse[i];
         for (s, j) in score.iter_mut().zip(row) {
@@ -160,7 +212,7 @@ pub(crate) fn grid_shift(
             .abs()
             / v.sqrt();
         if !shift.is_finite() {
-            return Err(CountsError::InvalidPrediction);
+            return Err(CountsError::NumericalRange);
         }
         largest = largest.max(shift);
     }
@@ -174,21 +226,28 @@ fn solve<'a>(
     levels: &mut Vec<Arc<Prepared<'a>>>,
     observed: &[Option<u64>],
     keep_spectra: bool,
+    control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
     if levels.is_empty() {
         levels.push(Arc::new(Prepared::new(data, calibration, config, 0)?));
     }
     let first = CountsModel::for_region(data, config, levels[0].clone())?;
-    let mut start: Vec<_> = first.parameters.iter().map(|p| p.initial).collect();
+    let mut start = first.fit_start();
     let bounds: Vec<_> = first
         .parameters
         .iter()
         .map(|p| (p.lower, p.upper))
         .collect();
     let mut level = 0;
+    let mut offset = 0;
     let (model, fit, max_grid_shift) = loop {
         let model = CountsModel::for_region(data, config, levels[level].clone())?;
-        let fit = fit_poisson(&model, observed, &start, &bounds, config.max_iterations)?;
+        let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {
+            named_error(e, data, level, || {
+                counts_parameter_names(config, data, model.norm_start - model.beam_start)
+            })
+        })?;
+        offset = fit.iterations;
         if levels.len() == level + 1 {
             levels.push(Arc::new(Prepared::with_plans(
                 data,
@@ -225,7 +284,11 @@ fn solve<'a>(
         .collect();
     let coefficients = match &config.beam {
         Beam::Free => p[model.beam_start..model.norm_start].to_vec(),
-        Beam::FixedShape(shape) => shape.iter().map(|s| s + p[model.beam_start]).collect(),
+        Beam::FixedShape(shape) => shape
+            .coefficients
+            .iter()
+            .map(|s| s + p[model.beam_start])
+            .collect(),
     };
     let mut scales = p[model.norm_start + 3..].iter().copied();
     let fitted_background =
@@ -236,6 +299,7 @@ fn solve<'a>(
         Default::default()
     };
     Ok(CountsFit {
+        parameter_names: counts_parameter_names(config, data, coefficients.len()),
         beam_shape_held: matches!(config.beam, Beam::FixedShape(_)),
         refinement_level: level,
         max_grid_shift,
@@ -245,7 +309,10 @@ fn solve<'a>(
         density_errors: errors[..ng].to_vec(),
         temperature_k: p[ng],
         temperature_error: errors[ng],
-        beam_coefficients: coefficients,
+        beam_shape: crate::BeamShape {
+            knots_us: model.prepared.knots_us.clone(),
+            coefficients,
+        },
         normalization: std::array::from_fn(|i| p[model.norm_start + i]),
         reference_energy_ev: model.reference_energy,
         fitted_background,
@@ -330,6 +397,7 @@ pub fn map_counts(
                 &mut levels,
                 &region.observed(),
                 config.keep_map_spectra,
+                &FitControl::new(config.max_iterations),
             )
         };
         fits.push(result);
@@ -345,7 +413,7 @@ fn pooled_shape(
     cube: &CountsCube,
     calibration: &Calibration,
     config: &CountsConfig,
-) -> Result<Vec<f64>, CountsError> {
+) -> Result<crate::BeamShape, CountsError> {
     let mut regions = cube
         .regions
         .iter()
@@ -353,13 +421,15 @@ fn pooled_shape(
     let first = regions.next().ok_or(CountsError::NoCounts)?;
     let mut total = first.clone();
     for region in regions {
-        if region.excluded != first.excluded {
-            return Err(CountsError::InvalidInput(
-                "pooled regions require common exclusions",
-            ));
+        if region.excluded != total.excluded {
+            total.excluded = Some(
+                (0..total.open.len())
+                    .map(|i| !total.included(i) || !region.included(i))
+                    .collect(),
+            );
         }
         for (i, (sum, add)) in total.open.iter_mut().zip(&region.open).enumerate() {
-            if !region.included(i) {
+            if total.excluded.as_ref().is_some_and(|mask| mask[i]) {
                 continue;
             }
             *sum = sum
@@ -385,10 +455,25 @@ fn pooled_shape(
 
 /// Estimate log-beam coefficients from an aggregate open spectrum and its detector background.
 pub fn fit_open_beam_shape(
+    total: CountsData,
+    calibration: &Calibration,
+    config: &CountsConfig,
+) -> Result<crate::BeamShape, CountsError> {
+    fit_open_beam_shape_with_control(
+        total,
+        calibration,
+        config,
+        &FitControl::new(config.max_iterations),
+    )
+    .map(|fit| fit.beam_shape)
+}
+
+pub fn fit_open_beam_shape_with_control(
     mut total: CountsData,
     calibration: &Calibration,
     config: &CountsConfig,
-) -> Result<Vec<f64>, CountsError> {
+    control: &FitControl,
+) -> Result<CountsFit, CountsError> {
     total.sample.resize(total.open.len(), 0);
     total.background[1] = None;
     total.exposure_ratio = 1.;
@@ -402,13 +487,13 @@ pub fn fit_open_beam_shape(
     };
     let mut observed = total.observed();
     observed[total.open.len()..].fill(None);
-    let fit = solve(
+    solve(
         &total,
         calibration,
         &open_config,
         &mut Vec::new(),
         &observed,
         false,
-    )?;
-    Ok(fit.beam_coefficients)
+        control,
+    )
 }
