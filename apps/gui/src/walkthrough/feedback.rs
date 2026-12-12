@@ -246,6 +246,34 @@ fn reports_and_actions() {
     assert!(gui.query_by_label("Check the file picker.").is_none());
     step(&mut gui, GuidedStep::Load);
     gui.get_by_label("Check the file picker.");
+    let s = &mut gui.state_mut().state;
+    let png = root.join("tile.png");
+    s.file_dialogs
+        .test_picks
+        .as_mut()
+        .unwrap()
+        .push_back(png.clone());
+    s.file_dialogs.save_file(
+        crate::file_dialog::DialogIntent::SaveTilePng {
+            tile_idx: 0,
+            label: "Density".into(),
+        },
+        Default::default(),
+    );
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    crate::jobs::start(s, Map, move |_| {
+        let _ = wait.recv_timeout(Duration::from_secs(2));
+    });
+    gui.run_steps(3);
+    gui.get_by_label("Check the file picker.");
+    assert!(gui.query_by_label("PNG was not saved. Wait for the job to finish or cancel it, then choose Save PNG again.").is_some(), "Missing PNG retry message");
+    assert!(!png.exists());
+    let s = &mut gui.state_mut().state;
+    assert!(crate::jobs::cancel(s));
+    drop(release);
+    settle(&mut gui);
+    gui.state_mut().state.notices.details = None;
+    gui.run_steps(2);
     press(&mut gui, "Dismiss");
     assert!(gui.query_by_label("Check the file picker.").is_none());
     super::failures::exercise(&mut gui, root, |_, _| {});

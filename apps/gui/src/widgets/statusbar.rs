@@ -29,13 +29,12 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64
                     .on_hover_text(&n.summary)
                     .clicked()
                 {
-                    state.notices.details = !state.notices.details;
+                    state.notices.details = state.notices.details.is_none().then(|| n.clone());
                 }
                 if let Some(job) = &state.job {
                     job.indicator(ui);
                 }
-                if state.notices.details {
-                    let n = n.clone();
+                if let Some(n) = state.notices.details.clone() {
                     let mut open = true;
                     egui::Window::new("Status")
                         .open(&mut open)
@@ -66,7 +65,9 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64
                                 env!("CARGO_PKG_VERSION")
                             ));
                         });
-                    state.notices.details = open;
+                    if !open {
+                        state.notices.details = None;
+                    }
                 }
             });
         });

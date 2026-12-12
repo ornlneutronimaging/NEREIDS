@@ -610,7 +610,11 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
             state.export_directory = Some(path);
             return;
         }
-        SaveTilePng { .. } if crate::jobs::busy(state) => return,
+        SaveTilePng { .. } if state.job.is_some() => {
+            state.notices.info("PNG was not saved. Wait for the job to finish or cancel it, then choose Save PNG again.".into());
+            state.notices.details = Some(state.notices.latest.clone());
+            return;
+        }
         SaveTilePng { .. } => Op::Export,
         InstallLocalEndf { .. } => Op::Fetch,
         ResolutionFile(_) => Op::Pulse,

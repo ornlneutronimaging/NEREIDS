@@ -132,9 +132,9 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     visit(gui, "after-undo");
     gui.get_by_label("✓ Ready").click();
     gui.run_steps(3);
-    assert!(gui.state().state.notices.details);
+    assert!(gui.state().state.notices.details.is_some());
     visit(gui, "status-detail");
-    gui.state_mut().state.notices.details = false;
+    gui.state_mut().state.notices.details = None;
     let path = copy_fixture(root, "single-pixel.h5");
     crate::project::load_project_from_path(&mut gui.state_mut().state, &path);
     gui.run_steps(3);

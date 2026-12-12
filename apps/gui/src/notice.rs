@@ -158,7 +158,7 @@ pub(crate) struct Notices {
     pub(crate) active: Vec<Notice>,
     pub(crate) source: GuidedStep,
     pub(crate) log: Option<Notice>,
-    pub(crate) details: bool,
+    pub(crate) details: Option<Notice>,
 }
 
 impl Default for Notices {
@@ -176,7 +176,7 @@ impl Default for Notices {
             source: GuidedStep::Landing,
             active: vec![],
             log: None,
-            details: false,
+            details: None,
         }
     }
 }
