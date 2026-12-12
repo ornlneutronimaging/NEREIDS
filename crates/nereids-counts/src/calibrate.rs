@@ -89,6 +89,7 @@ struct CalibrationModel<'a> {
     reference: &'a Reference,
     geometry: Vec<Parameter>,
     parameter_names: &'a [String],
+    log_intensities: std::ops::Range<usize>,
 }
 
 impl CalibrationModel<'_> {
@@ -175,6 +176,9 @@ impl CalibrationModel<'_> {
     }
 }
 impl PoissonModel for CalibrationModel<'_> {
+    fn log_intensities(&self) -> std::ops::Range<usize> {
+        self.log_intensities.clone()
+    }
     fn singular_information(&self, columns: &[usize]) -> PoissonError {
         crate::fit::singular_parameters(self.parameter_names, columns)
     }
@@ -307,8 +311,10 @@ pub fn calibrate_counts_with_control(
     let prepared = Prepared::with_plans(data, &initial, &config, 0, Some(&plans), Some(&sources))?;
     let prepared = Arc::new(prepared);
     let counts_model = CountsModel::for_region(data, &config, prepared.clone())?;
+    let log_intensities =
+        geometry.len() + counts_model.beam_start..geometry.len() + counts_model.norm_start;
+    start.extend(counts_model.fit_start());
     for p in &counts_model.parameters {
-        start.push(p.initial);
         bounds.push((p.lower, p.upper));
     }
     use CalibrationRole::*;
@@ -343,6 +349,7 @@ pub fn calibrate_counts_with_control(
         reference,
         geometry,
         parameter_names: &parameter_names,
+        log_intensities,
     };
     let mut offset = 0;
     let (fit, max_grid_shift) = loop {

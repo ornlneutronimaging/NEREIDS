@@ -992,7 +992,7 @@ source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x)
 
 ["nereids-counts::poisson::tests::open_and_sample"]
 kind = "closed-form"
-source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher variance of log(T) = 1/S + 1/O."
+source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher variance of log(T) = 1/S + 1/O. Four unit exposures of 100 counts at log flux -30 give log gain 30 + ln(100) and variance 1/400."
 
 ["nereids-counts::poisson::tests::held_transmission"]
 kind = "closed-form"

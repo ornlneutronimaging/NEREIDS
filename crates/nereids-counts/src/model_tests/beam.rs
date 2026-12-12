@@ -103,7 +103,8 @@ pub(super) fn refinement_budget() {
     });
     for i in 0..8 {
         d.open[i] = (2e4 * (0.375 * (i as f64 + 0.5)).exp()).round() as u64;
-        d.sample[i] = 2 * d.open[i];
+        // Unequal arm rates require a gain update before grid refinement.
+        d.sample[i] = 3 * d.open[i];
     }
     let seen = std::cell::Cell::new(None);
     let budget = std::cell::Cell::new(None);

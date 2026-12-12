@@ -4,6 +4,9 @@ mod linear;
 use linear::Cholesky;
 
 pub(crate) trait PoissonModel {
+    fn log_intensities(&self) -> std::ops::Range<usize> {
+        0..0
+    }
     fn integrated_beam_only(&self) -> bool {
         false
     }
@@ -143,6 +146,7 @@ pub(crate) fn half_deviance(
 
 type Bounds = [(f64, f64)];
 
+const MAX_LOG_INTENSITY_STEP: f64 = 10.;
 const SCORE_TOLERANCE: f64 = 1e-4;
 const GAIN_ROUNDOFF: f64 = 64. * f64::EPSILON;
 
@@ -316,6 +320,7 @@ impl Scoring {
         trial: &[f64],
         bounds: &Bounds,
         reduction: f64,
+        max_multiplier: f64,
     ) -> Option<Vec<f64>> {
         let slope = self
             .free
@@ -327,7 +332,7 @@ impl Scoring {
         if !(slope > 0. && curvature > 0.) {
             return None;
         }
-        let multiplier = (slope / curvature).min(32.);
+        let multiplier = (slope / curvature).min(32.).min(max_multiplier);
         let mut candidate = p.to_vec();
         for &i in &self.free {
             candidate[i] =
@@ -372,7 +377,16 @@ impl Scoring {
         let mut search = |direction: &[f64],
                           small_gain: Option<f64>|
          -> Result<Option<Step>, PoissonError> {
-            let mut fraction = 1.0;
+            let logs = model.log_intensities();
+            let largest = self
+                .free
+                .iter()
+                .zip(direction)
+                .filter(|(i, _)| logs.contains(i))
+                .map(|(_, d)| d.abs())
+                .fold(0., f64::max);
+            let limit = MAX_LOG_INTENSITY_STEP / largest;
+            let mut fraction = limit.min(1.);
             for _ in 0..16 {
                 let mut trial = parameters.to_vec();
                 for (&i, &delta) in self.free.iter().zip(direction) {
@@ -404,13 +418,13 @@ impl Scoring {
                             return Ok(Some(Step::Stationary));
                         }
                         Ok((mut value, mut mu)) if value < deviance => {
-                            if !stationary
-                                && model.integrated_beam_only()
+                            if model.integrated_beam_only()
                                 && let Some(candidate) = self.interpolate_step(
                                     parameters,
                                     &trial,
                                     bounds,
                                     deviance - value,
+                                    limit / fraction,
                                 )
                                 && let Ok((v, m)) = evaluate(&candidate)
                                 && v < value

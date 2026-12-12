@@ -232,7 +232,7 @@ fn solve<'a>(
         levels.push(Arc::new(Prepared::new(data, calibration, config, 0)?));
     }
     let first = CountsModel::for_region(data, config, levels[0].clone())?;
-    let mut start: Vec<_> = first.parameters.iter().map(|p| p.initial).collect();
+    let mut start = first.fit_start();
     let bounds: Vec<_> = first
         .parameters
         .iter()

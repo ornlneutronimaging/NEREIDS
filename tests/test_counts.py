@@ -63,7 +63,10 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     np.testing.assert_allclose(expected, [[100.], [80.]])
     for cal in (False, True):
         func = nereids.calibrate_counts if cal else nereids.fit_counts
-        options = dict(kwargs, t0_us=0.) if cal else kwargs
+        # An active lower bound requires a gain update before convergence.
+        options = dict(kwargs, b0_bounds=(.6, 2.))
+        if cal:
+            options["t0_us"] = 0.
         for cancelled, limit in ((False, 1), (True, 10)):
             history = []
             def report(iteration, statistic, change):

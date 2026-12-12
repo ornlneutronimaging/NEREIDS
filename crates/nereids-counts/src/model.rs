@@ -465,6 +465,65 @@ impl<'a> CountsModel<'a> {
         })
     }
 
+    pub(crate) fn fit_start(&self) -> Vec<f64> {
+        let mut start: Vec<_> = self.parameters.iter().map(|p| p.initial).collect();
+        let [norm, slope, curvature] = self.config.normalization;
+        let scalar = norm.free()
+            && slope.initial == 0.
+            && curvature.initial == 0.
+            && self.data.background[1].is_none();
+        let mut probe = start.clone();
+        if let Beam::FixedShape(shape) = &self.config.beam {
+            // A constant log offset cancels in the fitted gain.
+            probe[self.beam_start] = -shape.coefficients[0];
+        } else {
+            probe[self.log_intensities()].fill(0.);
+        }
+        if scalar {
+            probe[self.norm_start] = 1.;
+        }
+        let Ok((open, sample)) = self.predict(&probe) else {
+            return start;
+        };
+        let total = |arm: &[u64]| {
+            arm.iter()
+                .enumerate()
+                .filter(|(i, _)| self.data.included(*i))
+                .map(|(_, &y)| y as f64)
+                .sum::<f64>()
+        };
+
+        // A common flux scale multiplies the detector integral before additive background.
+        let background = self.data.background[0].as_ref().map_or(0., |shape| {
+            self.config.background_scales[0].initial
+                * shape
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| self.data.included(*i))
+                    .map(|(_, y)| y)
+                    .sum::<f64>()
+        });
+        let expected = open.iter().sum::<f64>() - background;
+        if !expected.is_finite() || expected <= 0. {
+            return start;
+        }
+        let log_scale = (total(&self.data.open) - background).max(1.).ln() - expected.ln();
+        let gain = probe[self.beam_start] + log_scale;
+        if !gain.is_finite() {
+            return start;
+        }
+        start[self.log_intensities()].fill(gain);
+        if scalar {
+            let log_ratio =
+                total(&self.data.sample).ln() - sample.iter().sum::<f64>().ln() - log_scale;
+            let value = log_ratio.exp().clamp(norm.lower, norm.upper);
+            if value.is_finite() && value > 0. {
+                start[self.norm_start] = value;
+            }
+        }
+        start
+    }
+
     pub(crate) fn evaluate(
         &self,
         p: &[f64],
@@ -618,6 +677,9 @@ impl<'a> CountsModel<'a> {
 }
 
 impl PoissonModel for CountsModel<'_> {
+    fn log_intensities(&self) -> std::ops::Range<usize> {
+        self.beam_start..self.norm_start
+    }
     fn integrated_beam_only(&self) -> bool {
         self.config.interior_knots > 0
             && matches!(self.config.beam, Beam::Free)
