@@ -180,6 +180,13 @@ def test_calibration_exchange():
     assert scalar.covariance_roles == ["TimeZero", "FlightPath"]
     assert default.time_zero_us.lower <= scalar.t0_us <= default.time_zero_us.upper
     assert default.flight_path_m.lower <= scalar.flight_path_m <= default.flight_path_m.upper
+    records = []
+    for pulse in (dict(delta_t_us=.02), dict(family="gaussian", delta_t_us=.02), dict(shape=[.02, 0., 0.])):
+        gaussian, _ = nereids.calibrate_transmission(times, values, sigma, isotope, temperature_k=0.,
+                                                    t0_us=.01, flight_path_m=10.001, **pulse)
+        assert gaussian.covariance_roles == ["TimeZero", "FlightPath", "TimingWidth"]
+        records.append(gaussian.as_dict())
+    assert records[0] == records[1] == records[2]
     assert direct.calibration.as_dict() == c.as_dict()
     assert direct.statistic == stats["chi_square"]
     assert c.t0_us == pytest.approx(0., abs=.002)
@@ -278,7 +285,15 @@ def test_reference_geometry_counts(free_time, free_path):
             sample, beam, np.arange(97, 108.), isotope, temperature_k=0., shape=(.6, 0., .7),
             fixed_log_beam=coeff, nodes_per_bin=12, c=1.3, t0_us=.00001, flight_path_m=10.000001,
         )
-        assert scalar.covariance_roles == ["TimeZero", "FlightPath"]
+        assert scalar.covariance_roles == ["TimeZero", "FlightPath", "TimingWidth"]
+        from nereids import analysis as a
+        data = a.Dataset.counts(sample, beam, np.arange(97, 108.), t0_us=.00001, flight_path_m=10.000001)
+        default = a.defaults.calibration(data, isotope)
+        assert (default.time_zero_us.lower, default.time_zero_us.upper) == (.00001 - 10., .00001 + 10.)
+        assert (default.flight_path_m.lower, default.flight_path_m.upper) == (10.000001 * .95, 10.000001 * 1.05)
+        assert default.time_zero_us.lower <= scalar.t0_us <= default.time_zero_us.upper
+        assert default.flight_path_m.lower <= scalar.flight_path_m <= default.flight_path_m.upper
+        assert 0. <= scalar.as_dict()["gaussian"][0] <= 20.
 
 
 def test_bin_flux_and_orientation():

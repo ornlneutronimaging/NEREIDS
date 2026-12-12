@@ -183,7 +183,7 @@ and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` 
 - `nexus_histogram` or `nexus`: sample and open-beam NeXus histogram files,
   configured with `sample_path` and `open_beam_path`.
 
-Supply transmission uncertainties or choose `"unweighted": true` in `data` for errors scaled by residual variance. Supply `delay_us` and `flight_path_m` for measured times or resolution unless a calibration provides them. NPZ masks `dead_pixels` and `detected_dead_pixels` combine with detection on raw count cubes. True excludes the pixel. Set `data.detect_pixels=false` to disable automatic detection. Summaries include `detected_count` and `exposure_source` (explicit, charges or equal). Both proton charges must be positive and finite when supplied.
+Supply transmission uncertainties or choose `"unweighted": true` in `data` for errors scaled by residual variance. Supply `delay_us` and `flight_path_m` for measured times or resolution unless a calibration provides them. NPZ masks `dead_pixels` and `detected_dead_pixels` combine with detection on raw count cubes. True excludes the pixel. Set `data.detect_pixels=false` to disable automatic detection. Summaries include `detected_count` and `exposure_source` (explicit, charges or equal). An explicit exposure ratio overrides proton charges. When used, both charges must be positive and finite.
 
 Paired arrays must have matching shapes. A transmission spectrum has one energy or time coordinate per plane. Raw counts require one more detector time-bin edge than planes. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
 

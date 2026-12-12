@@ -470,17 +470,43 @@ pub(super) fn map(
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<RegionalFit, AnalysisError> {
     let bins = input.times.len();
-    let mut valid = Vec::with_capacity(coords.len());
-    let mut all_missing = vec![true; bins];
-    for &p in coords {
-        match spectrum(input.dataset, &Selection::Pixel(p.0, p.1)) {
-            Ok(data) => {
-                for (missing, &s) in all_missing.iter_mut().zip(&data.uncertainty) {
-                    *missing &= s == f64::INFINITY;
-                }
-                valid.push(p);
+    let mut valid = coords.to_vec();
+    let mut all_missing = vec![false; bins];
+    match &input.dataset.measurement {
+        Measurement::Transmission {
+            uncertainty: Uncertainty::Supplied(sigma),
+            values,
+        } => {
+            if sigma.dim() != values.dim() {
+                return Err(AnalysisError::Input(
+                    "Supply one uncertainty for each transmission observation.".into(),
+                ));
             }
-            Err(e) => crate::report::store_pixel(out, p, Err(e)),
+            for (missing, frame) in all_missing.iter_mut().zip(sigma.outer_iter()) {
+                *missing = valid.iter().all(|&p| frame[p] == f64::INFINITY);
+            }
+        }
+        Measurement::Transmission { .. } => {}
+        Measurement::Counts {
+            sample, open_beam, ..
+        } => {
+            if sample.dim() != open_beam.dim() {
+                return Err(AnalysisError::Input(
+                    "Supply paired sample and open-beam cubes with the same dimensions.".into(),
+                ));
+            }
+            for frame in sample.outer_iter().chain(open_beam.outer_iter()) {
+                valid.retain(|&p| {
+                    if let Err(error) = nereids_io::reduce::check_signal(frame[p]) {
+                        crate::report::store_pixel(out, p, Err(error.into()));
+                        return false;
+                    }
+                    true
+                });
+            }
+            for (missing, frame) in all_missing.iter_mut().zip(open_beam.outer_iter()) {
+                *missing = valid.iter().all(|&p| frame[p] == 0.);
+            }
         }
     }
     if valid.is_empty() {

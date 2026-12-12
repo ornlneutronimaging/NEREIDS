@@ -104,6 +104,7 @@ fn detector_clock_and_selection() {
         (Some((12., 2.)), None, 6.),
         (None, None, 1.),
         (Some((12., 2.)), Some(0.5), 0.5),
+        (Some((1., 0.)), Some(2.), 2.),
     ] {
         assert_eq!(resolve_exposure(charges, over).unwrap().ratio(), expected);
     }
@@ -719,6 +720,18 @@ fn embedded_project_matches_library_calls() {
     project.reports.fit = Some(Arc::new(tf));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fit.h5");
+    let failed = predict_pixel(&tiled, &isotopes, &partial, 0, 4).unwrap_err();
+    assert!(
+        matches!(&failed, AnalysisError::Io(message) if message.contains("nonnegative integer counts"))
+    );
+    let fitted = project.reports.map.replace(Arc::new(partial));
+    save_project(&path, &project).unwrap();
+    project.reports.map = fitted;
+    let reopened = load_project(&path).unwrap().reports.map.unwrap();
+    assert_eq!(
+        predict_pixel(&tiled, &isotopes, &reopened, 0, 4).unwrap_err(),
+        failed
+    );
     save_project(&path, &project).unwrap();
     if let Some(output) = std::env::var_os("NEREIDS_SCHEMA_FIXTURE") {
         std::fs::copy(&path, output).unwrap();

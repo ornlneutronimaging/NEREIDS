@@ -6,7 +6,7 @@ use nereids_analysis::{
 };
 use nereids_core::units::EnergyScale;
 use nereids_counts as counts;
-use nereids_io::settings::{SavedResolution, TransmissionInstrument};
+use nereids_io::settings::TransmissionInstrument;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_transmission::{
     Instrument, Layout, Normalization, Parameter as T,
@@ -152,7 +152,7 @@ fn compare(
                 background: [T::Fixed(0.); 5],
                 time_zero_us: T::Fixed(fixture::T0_US),
                 path_m: T::Fixed(fixture::PATH_M),
-                instrument: Instrument::Fixed(resolution),
+                instrument: Instrument::Gaussian([1., 0.01, 0.].map(T::Fixed)),
             };
             let input = TransmissionData {
                 times_us: &times,
@@ -351,10 +351,8 @@ fn seeded_walkthrough_fits() {
             config.spectrum.calibrate_time_zero = path == FitPath::Transmission;
             config.spectrum.calibrate_flight_path = path == FitPath::Counts;
             config.spectrum.temperature = Param::Fixed(fixture::TEMPERATURE_K);
-            config.instrument = Some(TransmissionInstrument::Measured(
-                SavedResolution::Gaussian {
-                    widths: [1., 0.01, 0.],
-                },
+            config.instrument = Some(TransmissionInstrument::Gaussian(
+                [1., 0.01, 0.].map(Param::Fixed),
             ));
             for (selection, truth) in [
                 (Selection::Pixel(0, 0), fixture::THIN),

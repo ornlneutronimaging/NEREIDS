@@ -217,12 +217,22 @@ pub fn tabulated(
 pub fn select_instrument(
     settings: &mut crate::FitSettings,
     calibration: Option<&Calibration>,
-    measured: impl FnOnce() -> Result<Option<Resolution>, AnalysisError>,
+    selected: impl FnOnce() -> Result<Option<Resolution>, AnalysisError>,
 ) -> Result<(), AnalysisError> {
     if calibration.is_none() && settings.instrument.is_none() {
-        settings.instrument = measured()?
-            .as_ref()
-            .map(|r| crate::TransmissionInstrument::Measured(save_resolution(r)));
+        use crate::{Param::Fixed, TransmissionInstrument};
+        settings.instrument = selected()?.as_ref().map(|r| match save_resolution(r) {
+            SavedResolution::Gaussian { widths } => {
+                TransmissionInstrument::Gaussian(widths.map(Fixed))
+            }
+            SavedResolution::Tabulated { energies, kernels } => TransmissionInstrument::Tabulated {
+                energies,
+                kernels,
+                reference_ev: crate::defaults::REFERENCE_ENERGY_EV,
+                width: crate::defaults::TABLE_WIDTHS.map(Fixed),
+            },
+            saved => TransmissionInstrument::Measured(saved),
+        });
     }
     Ok(())
 }

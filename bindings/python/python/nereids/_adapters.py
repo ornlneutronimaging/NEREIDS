@@ -12,13 +12,13 @@ from .nereids import _resolution
 _policy = a._policy
 
 
-def _parameter(value):
+def _parameter(value, *, preserve_triple=False):
     if isinstance(value, Param):
         return value
     if np.isscalar(value):
         return Param.fixed(value)
     start, lo, hi = value
-    if lo == hi == start:
+    if lo == hi == start and not preserve_triple:
         return Param.fixed(start)
     return Param.free(start, None if lo == -np.inf else lo, None if hi == np.inf else hi)
 
@@ -31,28 +31,29 @@ def _edit(param, start, vary, bounds):
     return _parameter((start, *(bounds if bounds is not None else (param.lower, param.upper))))
 
 
-def _instrument(settings, time, path, resolution, family, shape, grid, reference, widths):
+def _instrument(settings, time, path, resolution, family, shape, grid, reference, widths, calibrating):
     specified = any(w is not None for w in widths)
     if specified and (shape is not None or resolution is not None or family not in (None, "gaussian")):
         raise _input("Specify Gaussian widths or a resolution shape.")
-    params = [time, path, *(shape if shape is not None else widths)]
-    explicit = any(v is not None and not np.isscalar(v) for v in params)
-    if explicit:
-        if time is not None:
-            settings.time_zero_us = _parameter(time)
-        if path is not None:
-            settings.flight_path_m = _parameter(path)
+    if time is not None and not np.isscalar(time):
+        settings.time_zero_us = _parameter(time)
+    if path is not None and not np.isscalar(path):
+        settings.flight_path_m = _parameter(path)
+
+    def parameters(values):
+        return [_parameter(v, preserve_triple=calibrating) for v in values]
+
     if resolution is not None:
         saved = _resolution(resolution)
         if family == "tabulated" or (family is None and "Tabulated" in saved and shape is not None):
             if "Tabulated" not in saved:
                 raise _input("Supply a tabulated resolution.")
             table = saved["Tabulated"]
-            width = [a._wrap(v) for v in _policy["table"]]
-            if shape is not None:
-                width = [_parameter(v) for v in shape]
-            else:
-                width = [Param.fixed(p.start) for p in width]
+            if shape is None and not calibrating:
+                shape = _policy["table"]
+            if shape is None or len(shape) != 2:
+                raise _input("Supply a starting width scale and exponent for the tabulated family.")
+            width = parameters(shape)
             settings.instrument = {"Tabulated": dict(table, reference_ev=reference, width=width)}
         elif family in (None, "fixed") and (shape is None or len(shape) == 0):
             settings.instrument = {"Measured": saved}
@@ -60,17 +61,19 @@ def _instrument(settings, time, path, resolution, family, shape, grid, reference
             raise _input("Specify a resolution object or a parametric resolution family.")
     elif family == "moderator" and shape is not None and grid is not None:
         settings.instrument = {"Moderator": dict(energy_bounds=grid[:2], grid_shape=grid[2:],
-                                                 shape=[_parameter(v) for v in shape])}
+                                                 shape=parameters(shape))}
+    elif family == "moderator":
+        raise _input("Supply starting moderator parameters and a synthesis grid.")
+    elif family == "tabulated":
+        raise _input("Supply the table and starting width scale and exponent.")
     elif family not in (None, "gaussian"):
         raise _input("Supply a resolution object or a complete pulse family.")
     elif specified or shape is not None or family is not None:
         if shape is None:
             shape = [d if w is None else w for d, w in zip(_policy["gaussian"], widths)]
-        settings.instrument = {"Gaussian": [_parameter(v) for v in shape]}
-    return grid is None and (
-        (family == "tabulated" and shape is None) or
-        (resolution is None and family == "gaussian" and specified)
-    )
+        if len(shape) != 3:
+            raise _input("Supply starting Gaussian time, path and decay widths.")
+        settings.instrument = {"Gaussian": parameters(shape)}
 
 
 def detector_selection(shape, roi, max_pixels):
@@ -189,10 +192,8 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
                              nodes_per_bin=nodes_per_bin, shared_beam_shape=shared_beam_shape).items():
         if value is not None:
             setattr(settings, field, value)
-    choose_widths = _instrument(settings, t0_us, flight_path_m, resolution, family, shape, grid,
-                width_reference_ev, widths)
-    if calibrating:
-        settings = a._reference(settings, data, choose_widths)
+    _instrument(settings, t0_us, flight_path_m, resolution, family, shape, grid,
+                width_reference_ev, widths, calibrating)
     if region_mask is not None:
         if region_parameters is None:
             region_parameters = _policy["regional"]

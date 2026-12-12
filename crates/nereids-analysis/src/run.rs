@@ -393,14 +393,16 @@ pub fn calibrate(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
-    energy_scale(dataset.geometry, true)?;
     if settings.region_nuisance.is_some() {
         return Err(AnalysisError::Input(
             "Run a transmission map to hold regional nuisance estimates.".into(),
         ));
     }
     let mut settings = settings.clone();
-    defaults::reference(&mut settings, dataset.geometry, false);
+    if calibration.is_some() {
+        settings.instrument = None;
+    }
+    let settings = defaults::reference(settings, dataset.geometry)?;
     let inputs = Inputs::for_operation(dataset, reference, &settings, calibration, true)?;
     if progress(0, settings.max_iterations, None) {
         return Err(cancelled());

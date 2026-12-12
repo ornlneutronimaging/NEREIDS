@@ -142,9 +142,11 @@ For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_pa
 
 Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. The resulting calibration dictionary uses the project record keys.
 
-Scalar-only reference geometry frees time origin within ±10 µs and flight path within ±5%. A bare `resolution=` object or `family="fixed"` holds the kernel. To vary widths, select `family="tabulated"` with a table or `family="gaussian"` with a positive `delta_t_us`. An explicit instrument triple (start, lower, upper) holds every other scalar instrument setting constant. A triple with three equal values pins the parameter.
+During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. Supply a positive Gaussian time width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. For `family="tabulated"`, supply a table and `shape=(scale, exponent)`. Scale varies from 0.1 to 10 and exponent from −1 to 1.
 
-`map_counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset or map call to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source` (explicit, charges or equal). Invalid proton charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
+A bare `resolution=` object or `family="fixed"` holds the kernel. Any explicit geometry or pulse triple `(start, lower, upper)` holds all companion scalars. Three equal values pin that parameter. At least one geometry or pulse parameter must vary. Counts calibration does not support the parametric moderator family.
+
+`map_counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset or map call to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source` (explicit, charges or equal). An explicit exposure ratio overrides proton charges. When used, invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
 
 The module also exposes `predict`, `detectability` and `energy_grid`.
 

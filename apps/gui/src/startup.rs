@@ -25,9 +25,9 @@ fn fits_embedded_project_in_both_panels() {
     state.transmission_settings.spectrum.calibrate_time_zero = false;
     state.transmission_settings.spectrum.calibrate_flight_path = false;
     let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
-    assert!(
-        calibration.starts_with("Supply a reference with known composition"),
-        "{calibration}"
+    assert_eq!(
+        calibration,
+        "Free at least one geometry or pulse parameter for calibration."
     );
     state.normalization_reference_ev = Some(-1.);
     run(state, Selection::Pixel);

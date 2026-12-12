@@ -74,13 +74,7 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
             .map(|p| record(py, p))
             .collect::<PyResult<Vec<_>>>()?,
     )?;
-    d.set_item(
-        "table",
-        defaults::table_calibration()
-            .iter()
-            .map(|p| record(py, p))
-            .collect::<PyResult<Vec<_>>>()?,
-    )?;
+    d.set_item("table", defaults::TABLE_WIDTHS)?;
     d.set_item("gaussian", defaults::GAUSSIAN_WIDTHS)?;
     d.set_item("detect_pixels", defaults::DETECT_PIXELS)?;
     d.set_item("fitted", analysis::FITTED)?;
@@ -104,10 +98,8 @@ fn _calibration_defaults<'py>(
     py: Python<'py>,
     settings: &str,
     geometry: &str,
-    choose_widths: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let mut settings = parse(settings)?;
-    defaults::reference(&mut settings, parse(geometry)?, choose_widths);
+    let settings = defaults::reference(parse(settings)?, parse(geometry)?).map_err(error)?;
     record(py, &settings)
 }
 

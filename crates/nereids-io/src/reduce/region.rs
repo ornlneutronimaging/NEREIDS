@@ -16,18 +16,17 @@ pub fn resolve_exposure(
             )))
         }
     };
-    let mut exposure = Exposure::Equal;
+    if let Some(ratio) = override_ratio {
+        positive("exposure ratio", ratio)?;
+        return Ok(Exposure::Override(ratio));
+    }
     if let Some((sample, open)) = charges {
         positive("sample proton charge", sample)?;
         positive("open-beam proton charge", open)?;
         positive("proton charge ratio", sample / open)?;
-        exposure = Exposure::ProtonCharges { sample, open };
+        return Ok(Exposure::ProtonCharges { sample, open });
     }
-    if let Some(ratio) = override_ratio {
-        positive("exposure ratio", ratio)?;
-        exposure = Exposure::Override(ratio);
-    }
-    Ok(exposure)
+    Ok(Exposure::Equal)
 }
 
 pub fn combine_masks(
@@ -74,6 +73,16 @@ pub fn pool_counts(
         .collect()
 }
 
+pub fn check_signal(value: f64) -> Result<(), IoError> {
+    if value >= 0. && value.is_finite() {
+        Ok(())
+    } else {
+        Err(IoError::InvalidParameter(
+            "Supply finite nonnegative sample and open-beam intensities".into(),
+        ))
+    }
+}
+
 pub fn pool_signal(
     cube: ArrayView3<'_, f64>,
     pixels: &[(usize, usize)],
@@ -88,13 +97,9 @@ pub fn pool_signal(
         .map(|k| {
             pixels.iter().try_fold(0., |sum, &(y, x)| {
                 let value = cube[[k, y, x]];
-                if value >= 0. && (sum + value).is_finite() {
-                    Ok(sum + value)
-                } else {
-                    Err(IoError::InvalidParameter(
-                        "Supply finite nonnegative sample and open-beam intensities".into(),
-                    ))
-                }
+                check_signal(value)?;
+                check_signal(sum + value)?;
+                Ok(sum + value)
             })
         })
         .collect()

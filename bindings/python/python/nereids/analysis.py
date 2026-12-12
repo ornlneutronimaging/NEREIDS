@@ -178,7 +178,12 @@ def _isotopes(items):
 
 
 class FitSettings(_Record):
-    """Editable fit settings with the project record field names."""
+    """Editable fit settings with the project record field names.
+
+    Calibration fits scalar geometry and family widths unless a triple holds companion scalars.
+    Supply a starting width for a parametric family. Resolution objects stay constant.
+    At least one geometry or pulse parameter must vary.
+    """
 
     def __init__(self, path, **fields):
         if not isinstance(path, str) or path.lower() not in ("transmission", "counts"):
@@ -227,12 +232,8 @@ class _Defaults:
 
     def calibration(self, dataset, isotopes=(), path=None):
         settings = self.fit(dataset, isotopes, path)
-        return _reference(settings, dataset, False)
-
-
-def _reference(settings, dataset, choose_widths):
-    return FitSettings.from_dict(_native._calibration_defaults(
-        _json(settings), _json(dataset.geometry), choose_widths))
+        return FitSettings.from_dict(_native._calibration_defaults(
+            _json(settings), _json(dataset.geometry)))
 
 
 defaults = _Defaults()
