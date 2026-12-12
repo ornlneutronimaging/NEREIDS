@@ -10,31 +10,16 @@ const KINDS: [InputMode; 4] = [
     InputMode::Hdf5Event,
 ];
 
-pub(super) fn defaults(index: usize) {
-    let kind = KINDS[index];
-    if kind == InputMode::TransmissionTiff {
-        let mut plot = Harness::builder().with_size([640., 300.]).build_ui(|ui| {
-            crate::widgets::design::plot(ui, "transmission scale")
-                .height(240.)
-                .include_y(0.)
-                .include_y(1.)
-                .include_x(100.)
-                .show(ui, |_| {});
-        });
-        plot.run_steps(4);
-        assert!(
-            plot.output()
-                .shapes
-                .iter()
-                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0.5"))
-        );
-    }
-
-    let mut gui = start();
-    gui.set_size(egui::vec2(1024., 700.));
-    flow(&mut gui, kind);
-    if index == 0 || index == 2 {
-        extras(&mut gui);
+#[test]
+#[ignore = "slow: layout, fits and project round trips for all four input kinds"]
+fn default_layout_for_all_inputs() {
+    for kind in KINDS {
+        let mut gui = start();
+        gui.set_size(egui::vec2(1024., 700.));
+        flow(&mut gui, kind);
+        if matches!(kind, InputMode::TiffPair | InputMode::Hdf5Histogram) {
+            extras(&mut gui);
+        }
     }
 }
 

@@ -64,7 +64,7 @@ use crate::notice::Severity;
 use crate::state::{AppState, RoiSelection, SaveDataMode};
 use std::sync::Arc;
 
-const JOBS: [Operation; 18] = [
+const FILE_JOBS: &[Operation] = &[
     Tiff,
     Nexus,
     Events,
@@ -72,17 +72,13 @@ const JOBS: [Operation; 18] = [
     Axis,
     Uncertainty,
     Pulse,
-    Rebin,
-    Normalize,
-    Pixel,
-    Region,
-    Map,
-    Calibrate,
-    Forward,
-    Detect,
     Fetch,
     Export,
     Open,
+    Save,
+];
+const ANALYSIS_JOBS: &[Operation] = &[
+    Rebin, Normalize, Pixel, Region, Map, Calibrate, Forward, Detect,
 ];
 
 fn source(op: Operation) -> GuidedStep {
@@ -209,17 +205,10 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path) {
 
 #[test]
 fn reports_and_actions() {
-    let mut gui = start();
-    let dir = tempfile::tempdir().unwrap();
+    let (mut gui, dir) = fitted_project();
     let root = dir.path();
-    let _ = fixture::normalization_files(root);
-    let path = copy_fixture(root, "single-pixel.h5");
-    pick(&mut gui, "Open project", &path);
-    step(&mut gui, GuidedStep::Analyze);
-    press(&mut gui, "Fit pixel");
-    let temperature = gui.state().state.temperature_k;
-    history(&mut gui, &path);
-    gui.state_mut().state.temperature_k = temperature;
+    fixture::normalization_files(root);
+    confirmations(&mut gui, &root.join("single-pixel.h5"));
     let s = &mut gui.state_mut().state;
     s.notices = Default::default();
     s.notices.source = GuidedStep::Load;
@@ -268,7 +257,6 @@ fn reports_and_actions() {
     failures::check_expiry(&mut gui);
     press(&mut gui, "Dismiss");
     assert!(gui.query_by_label("Check the file picker.").is_none());
-    super::failures::exercise(&mut gui, root, |_, _| {});
 }
 
 fn timed(gui: &mut Gui, op: Operation) {
@@ -281,7 +269,7 @@ fn timed(gui: &mut Gui, op: Operation) {
     );
 }
 
-fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
+fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration, operations: &[Operation]) {
     let _ = copy_fixture(root, "missing-flight-path.h5");
     let s = &mut gui.state_mut().state;
     s.rois = vec![RoiSelection {
@@ -371,7 +359,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
             .collect::<std::collections::BTreeMap<_, _>>()
     };
     let before = files();
-    for op in JOBS.into_iter().chain([Save]) {
+    for &op in operations {
         let t = Instant::now();
         submit(&mut gui.state_mut().state, op, root);
         assert!(t.elapsed() < Duration::from_millis(50), "{op:?}");
@@ -455,7 +443,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
     settle(gui);
     assert_eq!(files(), before);
     let original = std::mem::take(&mut gui.state_mut().state);
-    for op in JOBS.into_iter().chain([Save]) {
+    for &op in operations {
         let mut fresh = crate::jobs::snapshot(&original)();
         fresh.file_dialogs.test_picks = Some(Default::default());
         submit(&mut fresh, op, root);
@@ -496,8 +484,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
     gui.state_mut().state = original;
 }
 
-#[test]
-fn responsive_jobs() {
+fn job_fixture() -> (Gui, tempfile::TempDir) {
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -541,7 +528,19 @@ fn responsive_jobs() {
     guided::normalize::normalize_data(s);
     step(&mut gui, GuidedStep::Analyze);
     press(&mut gui, "Fit pixel");
-    jobs(&mut gui, root, Duration::from_secs(2));
+    (gui, dir)
+}
+
+#[test]
+fn responsive_jobs() {
+    let (mut gui, dir) = job_fixture();
+    jobs(&mut gui, dir.path(), Duration::from_secs(2), ANALYSIS_JOBS);
+}
+
+#[test]
+fn responsive_file_jobs() {
+    let (mut gui, dir) = job_fixture();
+    jobs(&mut gui, dir.path(), Duration::from_secs(2), FILE_JOBS);
     let s = &mut gui.state_mut().state;
     s.pause_publish = false;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -588,9 +587,6 @@ fn responsive_jobs() {
         "The worker stopped unexpectedly. Retry the operation or reopen the project."
     );
     assert!(crate::logging::take_crash(dir.path()).is_none());
-    let dir = tempfile::tempdir().unwrap();
-    fixture::normalization_files(dir.path());
-    super::failures::inputs(&mut gui, dir.path(), &mut |_, _| {});
 }
 
 #[test]
@@ -601,10 +597,18 @@ fn physical_jobs() {
     gui.get_by_label("Fit pixel").click_accesskit();
     gui.run_steps(2);
     settle(&mut gui);
-    jobs(&mut gui, dir.path(), Duration::from_secs(20));
+    jobs(
+        &mut gui,
+        dir.path(),
+        Duration::from_secs(20),
+        &[FILE_JOBS, ANALYSIS_JOBS].concat(),
+    );
 }
 
-fn history(gui: &mut Gui, path: &std::path::Path) {
+#[test]
+fn undo_and_stale_results() {
+    let (mut gui, _dir) = fitted_project();
+    let gui = &mut gui;
     use crate::edits;
     use egui::{Key, Modifiers};
     let undo = |gui: &mut Gui| shortcut(gui, Modifiers::COMMAND, Key::Z);
@@ -725,6 +729,10 @@ fn history(gui: &mut Gui, path: &std::path::Path) {
     gui.run_steps(3);
     press(gui, "Fit again");
     assert_eq!(edits::stale(&gui.state().state), None);
+}
+
+fn confirmations(gui: &mut Gui, path: &std::path::Path) {
+    use crate::edits;
     let s = &mut gui.state_mut().state;
     let original = s.sample_data.clone().unwrap();
     crate::project::load_project_from_path(s, path);

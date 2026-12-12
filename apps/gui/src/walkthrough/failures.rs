@@ -9,6 +9,15 @@ use std::sync::Arc;
 
 type Visit<'a> = dyn FnMut(&mut Gui, &str) + 'a;
 
+fn capture_log() -> tracing::subscriber::DefaultGuard {
+    tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(|| crate::logging::Recent)
+            .with_ansi(false)
+            .finish(),
+    )
+}
+
 fn check(gui: &mut Gui, visit: &mut Visit<'_>, op: Operation, expected: &str) {
     gui.run_steps(2);
     let n = gui
@@ -106,12 +115,7 @@ fn check(gui: &mut Gui, visit: &mut Visit<'_>, op: Operation, expected: &str) {
 }
 
 pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gui, &str)) {
-    let _log = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_writer(|| crate::logging::Recent)
-            .with_ansi(false)
-            .finish(),
-    );
+    let _log = capture_log();
     let s = &mut gui.state_mut().state;
     s.notices = Default::default();
     s.target = Selection::Pixel;
@@ -153,8 +157,12 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     press(gui, "Cancel");
     output(gui, root, &mut visit);
     fits(gui, &mut visit);
-    tools(gui, root, &mut visit);
-    normalization(gui, &mut visit);
+}
+
+pub(super) fn tool_failures(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
+    let _log = capture_log();
+    tools(gui, root, visit);
+    normalization(gui, visit);
 }
 
 fn running(gui: &mut Gui, button: &str, visit: &mut Visit<'_>) {
@@ -454,12 +462,7 @@ fn normalization(gui: &mut Gui, visit: &mut Visit<'_>) {
 }
 
 pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
-    let _log = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_writer(|| crate::logging::Recent)
-            .with_ansi(false)
-            .finish(),
-    );
+    let _log = capture_log();
     let fresh = |gui: &mut Gui, step| {
         let s = &mut gui.state_mut().state;
         *s = AppState::default();
