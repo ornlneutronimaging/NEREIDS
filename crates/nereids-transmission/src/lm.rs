@@ -1,5 +1,6 @@
 use crate::model::ModelError;
 use nereids_core::solver::FitControl;
+use nereids_physics::resolution::ResolutionError;
 
 pub(crate) trait Model {
     fn pre_origin_binding(&self, _p: &[f64], _limit: f64) -> Result<bool, ModelError> {
@@ -148,9 +149,9 @@ impl<M: Model> Problem<'_, M> {
         self.model
             .jacobian(parameters, &mut derivatives)
             .map_err(|error| match error {
-                ModelError::Resolution(
-                    e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
-                ) => LmError::PreOriginLimit(e),
+                ModelError::Resolution(e @ ResolutionError::PreOrigin { .. }) => {
+                    LmError::PreOriginLimit(e)
+                }
                 e => LmError::Model(e),
             })?;
         let mut columns = Vec::new();
@@ -344,6 +345,7 @@ fn chi_square(residuals: &[f64]) -> Result<f64, LmError> {
 }
 
 struct Trial {
+    linear: Option<Linearization>,
     parameters: Vec<f64>,
     residuals: Vec<f64>,
     cost: f64,
@@ -516,16 +518,30 @@ pub(crate) fn solve_controlled(
         let step = |lambda| linear.trial(&parameters, bounds, &free, lambda, &residuals);
         let evaluate = |(parameters, predicted): (Vec<f64>, f64)| -> Result<Trial, LmError> {
             let next = problem.residuals(&parameters)?;
-            let cost = chi_square(&next)?;
+            let next_cost = chi_square(&next)?;
+            let linear = if next_cost < cost && iterations < limit {
+                match problem.linearize(&parameters, &next) {
+                    Ok(jac) => Some(jac),
+                    Err(
+                        e @ LmError::Model(ModelError::Resolution(ResolutionError::ResponseSize {
+                            ..
+                        })),
+                    ) => return Err(e),
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
             let reduction = residuals
                 .iter()
                 .zip(&next)
                 .map(|(a, b)| (a - b) * (a + b))
                 .sum();
             Ok(Trial {
+                linear,
                 parameters,
                 residuals: next,
-                cost,
+                cost: next_cost,
                 reduction,
                 predicted,
             })
@@ -579,6 +595,7 @@ pub(crate) fn solve_controlled(
                                 if iterations == limit {
                                     return Err(LmError::IterationLimit(state(active_bounds)));
                                 }
+                                cached_linearization = inward.linear;
                                 parameters = inward.parameters;
                                 residuals = inward.residuals;
                                 cost = inward.cost;
@@ -590,7 +607,13 @@ pub(crate) fn solve_controlled(
                         } else if had_sensitivity[j] && active_bounds[j] == ActiveBound::Free {
                             let mut probe = parameters.clone();
                             probe[j] = start[j];
-                            if problem.linearize(&probe, &residuals)?.scales[j] != 0. {
+                            let sensitivity = match problem.linearize(&probe, &residuals) {
+                                Err(LmError::Model(ModelError::Resolution(
+                                    ResolutionError::ResponseSize { .. },
+                                ))) => continue,
+                                other => other?.scales[j],
+                            };
+                            if sensitivity != 0. {
                                 return Err(LmError::LostSensitivity { parameter: j });
                             }
                         }
@@ -612,6 +635,7 @@ pub(crate) fn solve_controlled(
                 if trial.cost < cost && trial.reduction > roundoff && iterations < limit {
                     trial_error = None;
                     growth = 2.;
+                    cached_linearization = trial.linear;
                     parameters = trial.parameters;
                     residuals = trial.residuals;
                     cost = trial.cost;
@@ -620,9 +644,9 @@ pub(crate) fn solve_controlled(
             }
         }
         let pressing = |error: &LmError| -> Result<Option<LmError>, LmError> {
-            let LmError::Model(ModelError::Resolution(
-                nereids_physics::resolution::ResolutionError::PreOrigin { limit, .. },
-            )) = error
+            let LmError::Model(ModelError::Resolution(ResolutionError::PreOrigin {
+                limit, ..
+            })) = error
             else {
                 return Ok(None);
             };
@@ -649,8 +673,11 @@ pub(crate) fn solve_controlled(
                 .collect();
             Ok(match problem.residuals(&near) {
                 Err(LmError::Model(ModelError::Resolution(
-                    e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
+                    e @ ResolutionError::PreOrigin { .. },
                 ))) => Some(LmError::PreOriginLimit(e)),
+                Err(LmError::Model(ModelError::Resolution(ResolutionError::ResponseSize {
+                    ..
+                }))) => None,
                 Err(e) => return Err(e),
                 Ok(_) => None,
             })
@@ -673,6 +700,7 @@ pub(crate) fn solve_controlled(
             {
                 trial_error = None;
                 let gain = trial.reduction / trial.predicted;
+                cached_linearization = trial.linear;
                 parameters = trial.parameters;
                 residuals = trial.residuals;
                 cost = trial.cost;
@@ -711,6 +739,7 @@ pub(crate) fn solve_controlled(
                                 && trial.cost < cost
                                 && trial.reduction > roundoff
                             {
+                                cached_linearization = trial.linear;
                                 parameters = trial.parameters;
                                 residuals = trial.residuals;
                                 cost = trial.cost;
@@ -731,7 +760,8 @@ pub(crate) fn solve_controlled(
                         if !matches!(
                             error,
                             LmError::Model(ModelError::Resolution(
-                                nereids_physics::resolution::ResolutionError::PreOrigin { .. }
+                                ResolutionError::PreOrigin { .. }
+                                    | ResolutionError::ResponseSize { .. }
                             ))
                         ) {
                             return Err(error);

@@ -2,11 +2,13 @@ use super::{FlightTimeGrid, Kernel, Resolution, ResolutionError, grid::refine_in
 use nereids_core::units::EnergyScale;
 
 const SOURCE_ORDER: usize = 6;
-pub(super) const MAX_RESPONSE_BYTES: usize = 256 * 1024 * 1024;
+pub(super) const MAX_ONSET_BYTES: usize = 256 * 1024 * 1024;
+const MAX_EXPLICIT_BYTES: usize = 3 * 1024 * 1024 * 1024;
 
 struct Omission {
     mask: Vec<f64>,
     first_bins: Vec<Option<usize>>,
+    source_span: std::ops::Range<usize>,
 }
 
 pub struct DetectorQuadrature {
@@ -355,15 +357,34 @@ impl DetectorQuadrature {
         let mut response = Vec::new();
         if pulse.is_none() {
             let kernel_at = |t: f64| resolution.kernel(t, scale.energy_ev(t));
-            if matches!(resolution, Resolution::IkedaCarpenter(_)) {
-                let mut remaining = MAX_RESPONSE_BYTES / size_of::<(usize, f64)>();
-                for &t in grid.nodes() {
-                    let needed = kernel_at(t).bin_range(t, edges).len();
-                    remaining = remaining
-                        .checked_sub(needed)
-                        .ok_or(ResolutionError::GridRange)?;
+            let moderator = matches!(resolution, Resolution::IkedaCarpenter(_));
+            if moderator {
+                let bytes = |exact: bool| {
+                    grid.nodes().iter().fold(0usize, |total, &t| {
+                        let kernel = kernel_at(t);
+                        let bins = kernel.bin_range(t, edges);
+                        let count = if exact {
+                            bins.filter(|&i| {
+                                kernel.probability(edges[i] - t, edges[i + 1] - t) > 0.
+                            })
+                            .count()
+                        } else {
+                            bins.len()
+                        };
+                        total.saturating_add(count.saturating_mul(size_of::<(usize, f64)>()))
+                    })
+                };
+                if bytes(false) > MAX_EXPLICIT_BYTES {
+                    let needed = bytes(true);
+                    if needed > MAX_EXPLICIT_BYTES {
+                        return Err(ResolutionError::ResponseSize {
+                            needed,
+                            limit: MAX_EXPLICIT_BYTES,
+                        });
+                    }
                 }
             }
+            let mut scratch = Vec::new();
             response
                 .try_reserve_exact(grid.nodes().len())
                 .map_err(|_| ResolutionError::GridRange)?;
@@ -376,18 +397,21 @@ impl DetectorQuadrature {
                         &variable
                     }
                 };
-                let bins = kernel.bin_range(t, edges);
-                let mut row = Vec::new();
-                if matches!(resolution, Resolution::IkedaCarpenter(_)) {
-                    row.try_reserve_exact(bins.len())
-                        .map_err(|_| ResolutionError::GridRange)?;
-                }
-                for i in bins {
+                scratch.clear();
+                for i in kernel.bin_range(t, edges) {
                     let mass = kernel.probability(edges[i] - t, edges[i + 1] - t);
                     if mass > 0. {
-                        row.push((i, w * mass));
+                        scratch.push((i, w * mass));
                     }
                 }
+                if !moderator {
+                    response.push(std::mem::take(&mut scratch));
+                    continue;
+                }
+                let mut row = Vec::new();
+                row.try_reserve_exact(scratch.len())
+                    .map_err(|_| ResolutionError::GridRange)?;
+                row.extend_from_slice(&scratch);
                 response.push(row);
             }
         }
@@ -525,7 +549,19 @@ impl DetectorQuadrature {
                 bin
             })
             .collect();
+        let source_span = if self.source.is_some() {
+            let mut active = self
+                .interpolation
+                .iter()
+                .zip(&omitted)
+                .filter_map(|(&(start, _), &drop)| (drop == 0.).then_some(start));
+            let first = active.next().ok_or(ResolutionError::GridRange)?;
+            first..(active.next_back().unwrap_or(first) + SOURCE_ORDER)
+        } else {
+            0..self.grid.nodes().len()
+        };
         self.omitted = Some(std::sync::Arc::new(Omission {
+            source_span,
             mask: omitted,
             first_bins,
         }));
@@ -562,7 +598,10 @@ impl DetectorQuadrature {
 
     /// Flight times at which to evaluate cross sections before detector integration.
     pub fn source_nodes(&self) -> &[f64] {
-        self.source.as_ref().unwrap_or(&self.grid).nodes()
+        let nodes = self.source.as_ref().unwrap_or(&self.grid).nodes();
+        self.omitted
+            .as_ref()
+            .map_or(nodes, |layout| &nodes[layout.source_span.clone()])
     }
 
     /// Interpolate cross sections or their temperature derivatives onto integration nodes.
@@ -573,10 +612,18 @@ impl DetectorQuadrature {
         if self.source.is_none() {
             return Ok(values);
         }
+        let offset = self
+            .omitted
+            .as_ref()
+            .map_or(0, |layout| layout.source_span.start);
         Ok(self
             .interpolation
             .iter()
             .map(|&(start, w)| {
+                if start < offset || start >= offset + values.len() {
+                    return 0.;
+                }
+                let start = start - offset;
                 let v = &values[start..start + SOURCE_ORDER];
                 w.iter().zip(v).map(|(a, b)| a * b).sum()
             })

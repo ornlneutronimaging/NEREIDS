@@ -191,11 +191,24 @@ impl CalibrationModel<'_> {
             let feasible = |v: &mut [f64]| {
                 let mut halvings = 0;
                 loop {
-                    match self.predict(v) {
+                    let prediction = if is_shape {
+                        let c = self.reference.calibration(v)?;
+                        model.predict_shape(&p[n..], &c.resolution)
+                    } else {
+                        self.predict(v)
+                    };
+                    match prediction {
                         Err(CountsError::Resolution(
                             e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
                         )) => break Ok(Err(CountsError::PreOriginLimit(e))),
-                        Err(e @ CountsError::InvalidBin { .. }) if v[i] != p[i] => {
+                        Err(
+                            e @ (CountsError::InvalidBin { .. }
+                            | CountsError::Resolution(
+                                nereids_physics::resolution::ResolutionError::ResponseSize {
+                                    ..
+                                },
+                            )),
+                        ) if v[i] != p[i] => {
                             let next = v[i].midpoint(p[i]);
                             if halvings == 30 || next == v[i] || next == p[i] {
                                 break Ok(Err(e));

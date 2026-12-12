@@ -300,6 +300,11 @@ fn limit_returns_last_state() {
     assert_eq!(last.degrees_of_freedom, 1);
     assert_eq!(last.active_bounds, [None]);
 
+    let rate = 1e8 + 1.;
+    let samples = [Some(0), Some(200_000_000)];
+    let fit = fit_poisson(&Rate(vec![1., 1.]), &samples, &[rate], &[(1., 2e8)]).unwrap();
+    assert_eq!(fit.iterations, 0);
+    assert_eq!(fit.parameters, [rate]);
     struct Offset(f64);
     impl PoissonModel for Offset {
         fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
@@ -339,7 +344,13 @@ impl PoissonModel for IsolatedPoint {
                 value: 0.,
             }));
         }
-        if p[0] > self.crossing {
+        if self.crossing == 0. && p[0] != 1. {
+            use nereids_physics::resolution::ResolutionError::ResponseSize;
+            let (needed, limit) = (2, 1);
+            let e = ResponseSize { needed, limit };
+            return Err(PoissonError::Model(crate::CountsError::Resolution(e)));
+        }
+        if self.crossing > 0. && p[0] > self.crossing {
             return Err(PoissonError::Model(crate::CountsError::Resolution(
                 nereids_physics::resolution::ResolutionError::PreOrigin {
                     low: 100.,
@@ -365,6 +376,7 @@ impl PoissonModel for IsolatedPoint {
 #[test]
 fn no_admissible_descent() {
     for (crossing, count, binding) in [
+        (0., 3, false),
         (f64::INFINITY, 3, false),
         (2., 3, false),
         (1.000001, 3, false),
@@ -399,6 +411,8 @@ fn no_admissible_descent() {
                     err.to_string()
                         .contains("beam flux (0) for the open arm at bin 0")
                 );
+            } else if crossing == 0. {
+                assert!(err.to_string().contains("needs 2 bytes"));
             } else {
                 assert!(state.last_invalid.is_none());
             }

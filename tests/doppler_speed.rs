@@ -447,6 +447,8 @@ fn moderator_window_calibration() {
         config.layout.path_m = free(25.0005, 24.97, 25.03);
         let stages = if channel > 0. {
             &[(3, 30.), (4, 90.)][..]
+        } else if size == 2773 {
+            &[(0, 10.), (1, 30.), (2, 90.), (5, 180.)][..]
         } else {
             &[(0, 10.), (1, 30.), (2, 90.)][..]
         };
@@ -461,6 +463,10 @@ fn moderator_window_calibration() {
             }
             if stage == 4 {
                 shape[5] = free(0.12, 0., 0.25);
+            }
+            if stage == 5 {
+                shape[3] = free(0., 0., 1.);
+                shape[4] = free(0.2, 0., 2.);
             }
             let trans = Moderator::new(grid.clone(), shape);
             let counts = Moderator::new(grid.clone(), shape.map(count_parameter));
@@ -511,7 +517,8 @@ fn moderator_window_calibration() {
                         let fraction = ic.params().r.eval(50.);
                         let geometry = cal.energy_scale;
                         eprintln!("{name}: geometry {geometry:?}, shape {:?}", ic.params());
-                        if (ic.params().channel_fwhm_us.unwrap_or(0.) - channel).abs() >= 0.005
+                        if ic.params().burst_sigma_us.unwrap_or(0.) >= 0.005
+                            || (ic.params().channel_fwhm_us.unwrap_or(0.) - channel).abs() >= 0.005
                             || (fraction - truth[3]).abs() >= 0.005
                             || (geometry.flight_path_m - 25.).abs() >= 0.01
                         {
@@ -574,30 +581,57 @@ fn moderator_window_calibration() {
                         ],
                     ));
                 }
-                let started = Instant::now();
-                match counts::calibrate_counts(&data, &reference, &cfg) {
-                    Ok((cal, stats)) => {
-                        let Resolution::IkedaCarpenter(ic) = &cal.resolution else {
-                            panic!("counts calibration lost its moderator shape")
-                        };
-                        let fraction = ic.params().r.eval(50.);
-                        eprintln!(
-                            "counts {size} bins, two free beam knots: {:.6} s, {} iterations, R={fraction:.8}, max omission {:.8e}",
-                            started.elapsed().as_secs_f64(),
-                            stats.iterations,
-                            stats.max_pre_origin_fraction
-                        );
-                        if (fraction - truth[3]).abs() >= 0.005
-                            || (cal.energy_scale.flight_path_m - 25.).abs() >= 0.01
-                        {
-                            failures.push(format!(
-                                "counts {size} bins, two-knot recovery: R={fraction}, path {} m",
-                                cal.energy_scale.flight_path_m
-                            ));
+                let limits = if size == 1974 {
+                    [(2, 32.), (12, 36.)]
+                } else {
+                    [(2, 76.), (12, 98.)]
+                };
+                for (knots, seconds) in limits {
+                    cfg.interior_knots = knots;
+                    let name = format!("counts {size} bins, {knots} free beam knots");
+                    let started = Instant::now();
+                    let first = std::cell::OnceCell::new();
+                    let last = std::cell::Cell::new(0.);
+                    let control = counts::FitControl {
+                        max_iterations: cfg.max_iterations,
+                        progress: &|_, _, _| {
+                            let elapsed = started.elapsed().as_secs_f64();
+                            first.get_or_init(|| elapsed);
+                            last.set(elapsed);
+                            false
+                        },
+                    };
+                    let fit = timed(&mut overruns, &name, seconds, || {
+                        counts::calibrate_counts_with_control(&data, &reference, &cfg, &control)
+                    });
+                    let setup = first.get().copied().unwrap_or_default();
+                    eprintln!(
+                        "{name}, setup {setup:.6} s, iterations {:.6} s, finish {:.6} s",
+                        last.get() - setup,
+                        started.elapsed().as_secs_f64() - last.get()
+                    );
+                    match fit {
+                        Ok((cal, stats)) => {
+                            let Resolution::IkedaCarpenter(ic) = &cal.resolution else {
+                                panic!("counts calibration lost its moderator shape")
+                            };
+                            let fraction = ic.params().r.eval(50.);
+                            eprintln!(
+                                "{name}: {:.6} s, {} iterations, R={fraction:.8}, max omission {:.8e}",
+                                started.elapsed().as_secs_f64(),
+                                stats.iterations,
+                                stats.max_pre_origin_fraction
+                            );
+                            if (fraction - truth[3]).abs() >= 0.005
+                                || (cal.energy_scale.flight_path_m - 25.).abs() >= 0.01
+                            {
+                                failures.push(format!(
+                                    "{name}, recovery: R={fraction}, path {} m",
+                                    cal.energy_scale.flight_path_m
+                                ));
+                            }
                         }
-                    }
-                    Err(e) => {
-                        failures.push(format!("counts {size} bins, two free beam knots: {e}"))
+                        Err(e) => failures.push(format!("{name}: {e}")),
                     }
                 }
             }

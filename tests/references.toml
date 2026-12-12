@@ -1016,7 +1016,7 @@ source = "rank(J^T W J) cannot exceed the number of included bins or the number 
 
 ["nereids-counts::poisson::tests::limit_returns_last_state"]
 kind = "closed-form"
-source = "For y=(1,0), mu=(1,exp(t)), the scoring increment is -1, half deviance exp(t), and variance exp(-t)."
+source = "For y=(1,0), mu=(1,exp(t)), the scoring increment is -1, half deviance exp(t), and variance exp(-t). For two equal means fitted to (0,2e8), the optimum is 1e8 and the gain from one count above it is below the round-off of the total."
 
 ["nereids-counts::poisson::tests::no_admissible_descent"]
 kind = "closed-form"
@@ -2075,7 +2075,7 @@ source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 636413
 ["nereids-gui::doppler_speed::moderator_window_calibration"]
 tier = "slow"
 kind = "consistency"
-source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows fit six free cubic beam coefficients from R=0. The narrow-window reference uses a curved log beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1. The 2773-bin prompt-only cases use R=0, a fixed beam and either a free slope starting at 0.504 or a free flight path starting at 25.0005 m."
+source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows fit two and twelve interior beam knots from R=0. Both 2773-bin paths fit R and a free burst width starting at 0.2 µs with bounds [0,2] µs. The narrow-window reference uses a curved log beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1. The 2773-bin prompt-only cases use R=0, a fixed beam and either a free slope starting at 0.504 or a free flight path starting at 25.0005 m."
 
 ["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
 tier = "slow"

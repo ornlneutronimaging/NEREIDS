@@ -187,7 +187,7 @@ pub fn map_transmission_with_control(
             *excluded &= sigma == f64::INFINITY;
         }
     }
-    let mut models = std::collections::HashMap::new();
+    let mut shared = Vec::new();
     let mut pixels = Vec::new();
     for i in 0..count {
         if (progress.cancel)(i, count) {
@@ -203,7 +203,12 @@ pub fn map_transmission_with_control(
                     || (data.bin_edges_us.is_some() && data.sigma[j] == f64::INFINITY)
             })
             .collect();
-        let levels = models.entry(domain.clone()).or_insert_with(Vec::new);
+        let mut single = Vec::new();
+        let levels = if domain == global {
+            &mut shared
+        } else {
+            &mut single
+        };
         let result = fit_cached(&data, config, levels, Some(&domain), control);
         if matches!(&result, Err(TransmissionError::IterationLimit(s)) if s.cancelled) {
             break;

@@ -165,6 +165,37 @@ fn nonfinite_model_outputs() {
             Ok(())
         }
     }
+    struct Oversized;
+    impl Model for Oversized {
+        fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] > 1.5 {
+                return Err(ModelError::Resolution(ResolutionError::ResponseSize {
+                    needed: 2,
+                    limit: 1,
+                }));
+            }
+            out[0] = p[0] * p[0];
+            Ok(())
+        }
+        fn jacobian(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] > 1.1 {
+                return Err(ModelError::Resolution(ResolutionError::ResponseSize {
+                    needed: 2,
+                    limit: 1,
+                }));
+            }
+            out[0] = 2. * p[0];
+            Ok(())
+        }
+    }
+    let limited = |p| least_squares(&Oversized, &[Some(1.)], &[1.], &[p], &[OPEN]);
+    close(limited(0.1).unwrap().state.parameters[0], 1.);
+    assert!(matches!(
+        limited(2.),
+        Err(LmError::Model(ModelError::Resolution(
+            ResolutionError::ResponseSize { .. }
+        )))
+    ));
     let fit = |maximum| least_squares(&Width(maximum), &[Some(1.)], &[1.], &[0.1], &[OPEN]);
     close(fit(1.5).unwrap().state.parameters[0], 1.);
     assert!(matches!(

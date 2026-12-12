@@ -453,7 +453,7 @@ impl Scoring {
                         Ok((_, _, gain, scale))
                             if stationary && gain <= 4. * f64::EPSILON * deviance
                                 || fraction == 1.
-                                    && gain <= GAIN_ROUNDOFF * scale
+                                    && gain <= GAIN_ROUNDOFF * scale.max(deviance)
                                     && small_gain.is_some_and(|predicted| {
                                         (gain - predicted).abs() <= GAIN_ROUNDOFF * deviance
                                     }) =>
@@ -535,9 +535,14 @@ impl Scoring {
                 }
                 if !valid && let Some(error) = invalid {
                     return match error {
-                        PoissonError::Model(e @ crate::CountsError::InvalidBin { .. }) => {
-                            Ok(Step::NoDescent(Some(Box::new(e))))
-                        }
+                        PoissonError::Model(
+                            e @ (crate::CountsError::InvalidBin { .. }
+                            | crate::CountsError::Resolution(
+                                nereids_physics::resolution::ResolutionError::ResponseSize {
+                                    ..
+                                },
+                            )),
+                        ) => Ok(Step::NoDescent(Some(Box::new(e)))),
                         _ => Err(error),
                     };
                 }

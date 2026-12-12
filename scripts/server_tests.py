@@ -85,18 +85,19 @@ def rust_suites(packages, pattern):
     return scope, groups
 
 
-def rust_tests(scope, pattern, groups, foil_python):
+def rust_tests(scope, pattern, groups):
     print("Required Rust tests", flush=True)
     gate = run(["cargo", "test", "-j", "2", *scope, "--no-fail-fast", "--", *([pattern] if pattern else [])]).returncode
+    foil = []
     for binary, command, slow, _ in groups:
+        if "imperfect_foil_solver_recovery" in slow:
+            foil.append([*command, "--", "--ignored", "--exact", "imperfect_foil_solver_recovery"])
+            slow = [case for case in slow if case != "imperfect_foil_solver_recovery"]
         if slow:
             print(f"{binary}: {len(slow)} required slow tests", flush=True)
-            env = None
-            if "imperfect_foil_solver_recovery" in slow:
-                env = {**os.environ, "PYTHON": foil_python}
-            status = run([*command, "--", "--ignored", "--exact", *slow], env=env).returncode
+            status = run([*command, "--", "--ignored", "--exact", *slow]).returncode
             gate = gate or status
-    return gate
+    return gate, foil
 
 
 def open_rust(groups, report):
@@ -129,15 +130,17 @@ def main():
         parser.error("--filter requires --package")
     report = []
     scope, groups = rust_suites(args.package, args.filter)
-    foil_python = None
-    if not args.package or any("imperfect_foil_solver_recovery" in slow for _, _, slow, _ in groups):
+    gate, foil = rust_tests(scope, args.filter, groups)
+    if not args.package or foil:
         setup = run(["pixi", "run", "build"]).returncode
         if setup:
-            return setup
+            return gate or setup
         foil_python = subprocess.check_output(
             ["pixi", "run", "python", "-c", "import nereids, scipy, sys; print(sys.executable)"], text=True
         ).strip()
-    gate = rust_tests(scope, args.filter, groups, foil_python)
+        for command in foil:
+            status = run(command, env={**os.environ, "PYTHON": foil_python}).returncode
+            gate = gate or status
     with tempfile.TemporaryDirectory() as tmp:
         json_file = Path(tmp) / "pytest.json"
         if not args.package:

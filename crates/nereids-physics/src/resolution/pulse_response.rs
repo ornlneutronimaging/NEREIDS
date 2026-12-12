@@ -1,5 +1,5 @@
 use super::{
-    EnergyScale, FlightTimeGrid, IkedaCarpenter, ResolutionError, detector::MAX_RESPONSE_BYTES,
+    EnergyScale, FlightTimeGrid, IkedaCarpenter, ResolutionError, detector::MAX_ONSET_BYTES,
 };
 use std::{collections::HashMap, f64::consts::PI};
 
@@ -17,7 +17,8 @@ pub(super) struct PulseResponse {
     attenuation: HashMap<u64, Vec<f64>>,
     beta: f64,
     events: Vec<Event>,
-    onset: Vec<(usize, usize, f64)>,
+    onset: Vec<f64>,
+    onset_rows: Vec<(usize, usize)>,
     first_bins: Vec<Option<usize>>,
     ends: Vec<usize>,
     edges: Vec<f64>,
@@ -53,7 +54,10 @@ impl PulseResponse {
         let channel = params.channel_fwhm_us.unwrap_or(0.);
         let margin = 10. * sigma + channel;
         let fastest = high.max(if storage { beta } else { 0. });
-        if fastest * sigma > 2. || fastest * channel > 16. {
+        if (channel > 0. && fastest * sigma > 2.)
+            || (storage && beta * sigma > 2.)
+            || fastest * channel > 16.
+        {
             return Ok(None);
         }
         let nodes: [f64; ORDER] =
@@ -74,7 +78,14 @@ impl PulseResponse {
         }
         let moments: Vec<_> = basis_rates
             .iter()
-            .map(|&a| super::folded_pulse::tilted_moments(a, sigma, channel))
+            .map(|&a| {
+                // Beyond 10σ the Gaussian-folded prompt tail is below 6e-18 for ασ ≥ 7.
+                if a * sigma >= 7. {
+                    [0.; 3]
+                } else {
+                    super::folded_pulse::tilted_moments(a, sigma, channel)
+                }
+            })
             .collect();
         let slow_moment = if storage {
             super::folded_pulse::tilted_moments(beta, sigma, channel)[0]
@@ -82,16 +93,26 @@ impl PulseResponse {
             0.
         };
         let mut onset = Vec::new();
+        let mut onset_rows = Vec::new();
         if margin > 0. {
             let mut entries = 0usize;
             for &time in grid.nodes() {
                 let first = edges.partition_point(|&t| t <= time - margin);
                 let end = edges.partition_point(|&t| t < time + margin);
                 entries = entries.saturating_add(end.saturating_sub(first));
-                if entries > MAX_RESPONSE_BYTES / size_of::<(usize, usize, f64)>() {
-                    return Err(ResolutionError::GridRange);
-                }
             }
+            let needed = entries
+                .saturating_mul(size_of::<f64>())
+                .saturating_add(rates.len().saturating_mul(size_of::<(usize, usize)>()));
+            if needed > MAX_ONSET_BYTES {
+                return Err(ResolutionError::ResponseSize {
+                    needed,
+                    limit: MAX_ONSET_BYTES,
+                });
+            }
+            onset_rows
+                .try_reserve_exact(rates.len())
+                .map_err(|_| ResolutionError::GridRange)?;
             onset
                 .try_reserve_exact(entries)
                 .map_err(|_| ResolutionError::GridRange)?;
@@ -114,17 +135,10 @@ impl PulseResponse {
             );
             // Before the recurrence starts, each edge needs its exact folded CDF.
             if margin > 0. {
-                for (j, &edge) in edges[first..]
-                    .iter()
-                    .enumerate()
-                    .take_while(|(_, e)| **e < time + margin)
-                {
-                    onset.push((
-                        first + j,
-                        node,
-                        grid.weights()[node] * (1. - folded.survival(edge - time)),
-                    ));
+                for &edge in edges[first..].iter().take_while(|&&e| e < time + margin) {
+                    onset.push(grid.weights()[node] * (1. - folded.survival(edge - time)));
                 }
+                onset_rows.push((first, onset.len()));
             }
         }
         let mut events = Vec::with_capacity(rates.len());
@@ -216,6 +230,7 @@ impl PulseResponse {
             events,
             first_bins,
             onset,
+            onset_rows,
             ends,
             edges: edges.to_vec(),
         }))
@@ -227,8 +242,14 @@ impl PulseResponse {
 
     pub(super) fn apply(&self, values: &[f64]) -> Vec<f64> {
         let mut cdf = vec![0.; self.edges.len()];
-        for &(edge, node, mass) in &self.onset {
-            cdf[edge] += mass * values[node];
+        let mut offset = 0;
+        for (&(first, end), &v) in self.onset_rows.iter().zip(values) {
+            if v != 0. {
+                for (sum, mass) in cdf[first..].iter_mut().zip(&self.onset[offset..end]) {
+                    *sum += mass * v;
+                }
+            }
+            offset = end;
         }
         let mut states = vec![[0.; 3]; self.rates.len()];
         let nonnegative = values.iter().all(|&v| v >= 0.);

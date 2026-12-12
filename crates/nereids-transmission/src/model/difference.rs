@@ -57,8 +57,14 @@ impl TransmissionModel<'_> {
                 );
             }
             let full = self.expand(p)?;
-            shared = self.geometry(&Values::new(&full, self.plans.len()), None, &probes)?;
-            &shared
+            match self.geometry(&Values::new(&full, self.plans.len()), None, &probes) {
+                Ok(g) => {
+                    shared = g;
+                    &shared
+                }
+                Err(ModelError::Resolution(ResolutionError::ResponseSize { .. })) => base,
+                Err(e) => return Err(e),
+            }
         } else {
             base
         };
@@ -72,9 +78,11 @@ impl TransmissionModel<'_> {
         for value in [left, right] {
             match probe(value) {
                 Ok(y) => samples.push((value, y)),
-                Err(e @ ModelError::Resolution(ResolutionError::PreOrigin { .. })) => {
-                    domain = Some(e)
-                }
+                Err(
+                    e @ ModelError::Resolution(
+                        ResolutionError::PreOrigin { .. } | ResolutionError::ResponseSize { .. },
+                    ),
+                ) => domain = Some(e),
                 Err(e) => return Err(e),
             }
         }

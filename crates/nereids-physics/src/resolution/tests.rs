@@ -347,8 +347,28 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
         let grid = FlightTimeGrid::on_boundaries(edges.clone(), 4).unwrap();
         assert!(matches!(
             DetectorQuadrature::on_grid(&wide, &edges, grid, None, 0., 1e-6, true),
-            Err(ResolutionError::GridRange)
+            Err(ResolutionError::ResponseSize{needed,limit}) if needed>limit
         ));
+    }
+    let edges: Vec<_> = (0..=2773).map(|j| 127.8 + 0.16 * f64::from(j)).collect();
+    let burst = IkedaCarpenterParams {
+        burst_sigma_us: Some(0.3),
+        ..IkedaCarpenterParams::constant(8., 0.1, 0.13)
+    };
+    let pulse = Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(burst, 25., &g).unwrap()));
+    let q = pulse
+        .detector_quadrature_with_limit(&edges, &[], &[], 0, 4, 1e-6)
+        .unwrap();
+    assert!(q.response.is_empty());
+    let held = pulse
+        .stencil_response(&edges[799..811], &[], &[(50., 0.25)], 0, 4, 1e-6, &[])
+        .unwrap();
+    assert!(held.source_nodes()[0] > 90.);
+    let times = held.interpolate(held.source_nodes().to_vec()).unwrap();
+    for (i, (&actual, &expected)) in times.iter().zip(held.grid.nodes()).enumerate() {
+        if held.first_receiving_bin(i).is_some() {
+            assert!((actual - expected).abs() < 1e-10);
+        }
     }
     let quantile = 42.91560742312621;
     assert!((200.0 - scale.tof_us(upper) - quantile).abs() < 1e-8);
@@ -451,7 +471,15 @@ fn folded_moderator_quadrature_between_references() {
         largest = largest.max((mass - v[7]).abs() / v[7]);
         assert!((mass - v[7]).abs() < 1e-8 * v[7], "{row}: {mass}");
     }
-    for (burst, channel) in [(0., 0.1), (0., 1.), (0.15, 0.025), (0.01, 0.)] {
+    for (burst, channel) in [
+        (0., 0.1),
+        (0., 1.),
+        (0.15, 0.025),
+        (0.01, 0.),
+        (0.3, 0.),
+        (0.8, 0.),
+        (2., 0.),
+    ] {
         let res = Resolution::IkedaCarpenter(Arc::new(make(0.13, 0.1, burst, channel)));
         let edges = [127.8, 127.96, 128.12, 128.28, 133.8, 133.96, 180., 180.16];
         let project = |compact| {

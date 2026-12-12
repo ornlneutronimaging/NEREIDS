@@ -543,10 +543,35 @@ impl<'a> CountsModel<'a> {
         gain.is_finite().then_some(gain)
     }
 
+    pub(crate) fn predict_shape(
+        &self,
+        p: &[f64],
+        pulse: &Resolution,
+    ) -> Result<Vec<f64>, CountsError> {
+        let prepared = &self.prepared;
+        let mut probes = Vec::new();
+        for (q, &i) in prepared.quadratures.iter().zip(&prepared.run_starts) {
+            let mut end = i + 1;
+            while end < self.data.open.len() && self.data.included(end) {
+                end += 1;
+            }
+            let edges = &prepared.edges[i..=end];
+            probes.push(q.translated_response(pulse, edges, 0.)?);
+        }
+        Ok(self.evaluate_on(p, false, &probes)?.0)
+    }
     pub(crate) fn evaluate(
         &self,
         p: &[f64],
         derivatives: bool,
+    ) -> Result<(Vec<f64>, Vec<Vec<f64>>), CountsError> {
+        self.evaluate_on(p, derivatives, &self.prepared.quadratures)
+    }
+    fn evaluate_on(
+        &self,
+        p: &[f64],
+        derivatives: bool,
+        quadratures: &[DetectorQuadrature],
     ) -> Result<(Vec<f64>, Vec<Vec<f64>>), CountsError> {
         if p.len() != self.parameters.len() {
             return Err(CountsError::InvalidInput("incorrect parameter count"));
@@ -631,12 +656,7 @@ impl<'a> CountsModel<'a> {
         let project = |values: &[f64]| -> Result<Vec<f64>, CountsError> {
             let mut out = vec![0.; bins];
             let mut start = 0;
-            for (&bin, q) in self
-                .prepared
-                .run_starts
-                .iter()
-                .zip(&self.prepared.quadratures)
-            {
+            for (&bin, q) in self.prepared.run_starts.iter().zip(quadratures) {
                 let end = start + q.grid.nodes().len();
                 let local = q.integrate(&values[start..end])?;
                 out[bin..bin + local.len()].copy_from_slice(&local);

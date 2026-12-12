@@ -45,8 +45,14 @@ pub enum ResolutionError {
     InvalidRate,
     #[error("invalid flight time or detector bin edges")]
     InvalidTime,
-    #[error("resolution support exceeds the representable working grid")]
+    #[error(
+        "resolution support exceeds the representable working grid. Narrow the time window, reduce the pulse widths or use a coarser detector grid."
+    )]
     GridRange,
+    #[error(
+        "Detector response needs {needed} bytes, exceeding the {limit} byte limit. Narrow the time window, reduce the pulse widths or use a coarser detector grid."
+    )]
+    ResponseSize { needed: usize, limit: usize },
     #[error(
         "The bin from {low:.6} to {high:.6} µs after time zero ({energy:.6} eV) has {fraction:.16e} of its response before the origin, exceeding the limit {limit:.16e}. {remedy}, exclude bins starting before {cutoff:.4} µs, or increase pre_origin_limit to accept the omission."
     )]

@@ -230,7 +230,11 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
         .is_some_and(|shape| shape.knots_us.is_empty())
     {
         snap.counts.beam_shape = None;
-        snap.load_notice = Some("The saved beam has no flight-time knots. Run the counts fit to estimate a new beam shape.".into());
+        let notice = snap.load_notice.get_or_insert_with(String::new);
+        if !notice.is_empty() {
+            notice.push(' ');
+        }
+        notice.push_str("The saved beam has no flight-time knots. Run the counts fit to estimate a new beam shape.");
     }
     if file.link_exists("calibration") {
         let cal: SavedCalibration = read(file, "calibration")?;
