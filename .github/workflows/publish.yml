@@ -51,6 +51,30 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print("kind=candidate" if candidate else "kind=stable", file=output)
 
+  release-checks:
+    needs: release-tag
+    if: needs.release-tag.outputs.kind == 'stable'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Require green tests and crate graph on the tagged commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          if ! gh api "$runs?event=push&branch=next&head_sha=$sha&per_page=1" |
+            jq -e --arg sha "$sha" '.workflow_runs[0] | .head_sha == $sha and .conclusion == "success"'; then
+            echo "::error::Require successful next CI for $sha"
+            exit 1
+          fi
+      - run: cargo clippy --locked --workspace --exclude nereids-python --all-targets -j 2 -- -D warnings
+      - run: python3 scripts/test_update_cask.py
+
   # ── Library wheels (Python bindings) ──────────────────────────────────
   build-wheels:
     name: Wheel (${{ matrix.os }}, ${{ matrix.target }})
@@ -232,9 +256,9 @@ jobs:
   # ── Publish library to PyPI ───────────────────────────────────────────
   publish-pypi:
     name: Publish to PyPI
-    needs: [release-tag, build-wheels, build-sdist]
+    needs: [release-checks, build-wheels, build-sdist]
     runs-on: ubuntu-latest
-    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
+    if: ${{ !inputs.dry_run }}
     environment:
       name: pypi
       url: https://pypi.org/p/nereids
@@ -267,9 +291,9 @@ jobs:
   # ── Publish GUI to PyPI ───────────────────────────────────────────────
   publish-gui-pypi:
     name: Publish GUI to PyPI
-    needs: [release-tag, build-gui]
+    needs: [release-checks, build-gui]
     runs-on: ubuntu-latest
-    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
+    if: ${{ !inputs.dry_run }}
     environment:
       name: pypi-gui
       url: https://pypi.org/p/nereids-gui
@@ -292,9 +316,9 @@ jobs:
   # ── Publish Rust crates to crates.io ──────────────────────────────────
   publish-crates:
     name: Publish to crates.io
-    needs: [release-tag, build-wheels]
+    needs: [release-checks, build-wheels]
     runs-on: ubuntu-latest
-    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
+    if: ${{ !inputs.dry_run }}
     environment:
       name: crates-io
       url: https://crates.io/crates/nereids-core
@@ -311,9 +335,9 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           for crate in endf-mat nereids-core nereids-endf nereids-physics \
-                        nereids-io nereids-counts nereids-transmission; do
+                        nereids-io nereids-counts nereids-transmission nereids-analysis; do
             echo "Publishing $crate..."
-            if output=$(cargo publish -p "$crate" --no-verify 2>&1); then
+            if output=$(cargo publish -p "$crate" 2>&1); then
               echo "Waiting for crates.io indexing..."
               sleep 60
             else
@@ -330,7 +354,8 @@ jobs:
   # ── GitHub Release ────────────────────────────────────────────────────
   github-release:
     name: GitHub Release
-    needs: [release-tag, build-wheels, build-sdist, build-gui, build-macos-app]
+    needs: [release-checks, build-wheels, build-sdist, build-gui, build-macos-app]
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -375,16 +400,17 @@ jobs:
         with:
           files: release/*
           generate_release_notes: true
-          draft: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'true' }}
-          prerelease: ${{ needs.release-tag.outputs.kind == 'candidate' }}
 
   # ── Update Homebrew cask ─────────────────────────────────────────────
   update-homebrew:
     name: Update Homebrew Cask
-    needs: [release-tag, github-release]
+    needs: [release-checks, github-release]
     runs-on: macos-latest
-    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
+    if: ${{ !inputs.dry_run }}
     steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
       - name: Extract version
         id: version
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
@@ -423,12 +449,9 @@ jobs:
             exit 1
           fi
           git clone https://github.com/ornlneutronimaging/homebrew-nereids.git
+          python3 scripts/update_cask.py homebrew-nereids/Casks/nereids.rb "$VERSION" "$SHA256"
           cd homebrew-nereids
           git remote set-url origin "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/ornlneutronimaging/homebrew-nereids.git"
-          [ -f Casks/nereids.rb ] || { echo "::error::Casks/nereids.rb not found in tap repo"; exit 1; }
-          # BSD sed syntax — requires macos runner
-          sed -i '' "s/version \"[^\"]*\"/version \"${VERSION}\"/" Casks/nereids.rb
-          sed -i '' "s/sha256 \"[^\"]*\"/sha256 \"${SHA256}\"/" Casks/nereids.rb
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add Casks/nereids.rb
