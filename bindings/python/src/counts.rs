@@ -47,17 +47,8 @@ fn error(e: CountsError) -> PyErr {
         })
         .unwrap_or_else(|err| err);
     }
-    let CountsError::IterationLimit {
-        refinement_level,
-        parameters,
-        parameter_names,
-        moving,
-        active_bounds,
-        deviance: statistic,
-        iterations,
-        reason,
-    } = e
-    else {
+    let no_progress = matches!(e, CountsError::NoProgress(_));
+    let (CountsError::IterationLimit(state) | CountsError::NoProgress(state)) = e else {
         let err = CountsFitError::new_err(message);
         if let CountsError::GridNotConverged { max_grid_shift } = e {
             return Python::attach(|py| {
@@ -69,24 +60,31 @@ fn error(e: CountsError) -> PyErr {
         }
         return err;
     };
-    let bounds = bound_names(&active_bounds);
-    let moving: Vec<_> = moving.iter().map(|&i| parameter_names[i].clone()).collect();
-    let cancelled = reason == "cancelled";
+    let bounds = bound_names(&state.active_bounds);
+    let names = |indices: &[usize]| {
+        indices
+            .iter()
+            .map(|&i| state.parameter_names[i].clone())
+            .collect::<Vec<_>>()
+    };
+    let moving = names(&state.moving);
+    let insensitive = names(&state.insensitive);
     Python::attach(|py| -> PyResult<PyErr> {
         let class = py
             .import("nereids.solver_errors")?
             .getattr("CountsDidNotConverge")?;
         let error = PyErr::from_value(class.call1((message,))?);
         let value = error.value(py);
-        value.setattr("parameters", parameters)?;
-        value.setattr("parameter_names", parameter_names)?;
+        value.setattr("parameters", state.parameters)?;
+        value.setattr("parameter_names", state.parameter_names)?;
         value.setattr("active_bounds", bounds)?;
         value.setattr("moving", moving)?;
-        value.setattr("statistic", statistic)?;
-        value.setattr("iterations", iterations)?;
-        value.setattr("cancelled", cancelled)?;
-        value.setattr("refinement_level", refinement_level)?;
-        value.setattr("no_progress", reason == "found no feasible descent step")?;
+        value.setattr("statistic", state.deviance)?;
+        value.setattr("iterations", state.iterations)?;
+        value.setattr("cancelled", state.cancelled)?;
+        value.setattr("refinement_level", state.refinement_level)?;
+        value.setattr("no_progress", no_progress)?;
+        value.setattr("insensitive", insensitive)?;
         Ok(error)
     })
     .unwrap_or_else(|e| e)
@@ -162,7 +160,7 @@ impl From<CountsFit> for PyCountsFit {
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature=(mode, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra, evaluation=None))]
+#[pyo3(signature=(mode, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra, prediction=None))]
 fn _counts(
     py: Python<'_>,
     mode: &str,
@@ -195,7 +193,7 @@ fn _counts(
     reference: Option<ReferenceSpec>,
     progress: Option<Py<PyAny>>,
     keep_map_spectra: bool,
-    evaluation: Option<(Vec<f64>, usize)>,
+    prediction: Option<(Vec<f64>, usize)>,
 ) -> PyResult<Py<PyAny>> {
     let single = mode != "map";
     let table = match &resolution {
@@ -319,16 +317,15 @@ fn _counts(
             .collect(),
     };
     if mode == "predict" {
-        let (beam, level) = evaluation.ok_or_else(|| {
-            CountsFitError::new_err("supply beam coefficients and a refinement level")
-        })?;
+        let (beam, level) = prediction
+            .ok_or_else(|| CountsFitError::new_err("supply beam coefficients and a grid level"))?;
         let region = cube
             .regions
             .first()
             .ok_or_else(|| CountsFitError::new_err("supply one reference spectrum"))?;
         return py
             .detach(|| {
-                nereids_counts::reference_expectation(region, &calibration, &config, &beam, level)
+                nereids_counts::predict_counts_at_level(region, &calibration, &config, &beam, level)
             })
             .map_err(error)?
             .into_py_any(py);

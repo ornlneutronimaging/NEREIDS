@@ -119,11 +119,11 @@ pub(super) fn refinement_budget() {
     };
     assert!(matches!(
         fit_counts_with_control(&d, &c, &cfg, &control),
-        Err(CountsError::IterationLimit { .. })
+        Err(CountsError::IterationLimit(_))
     ));
     let budget = budget.get().unwrap();
     assert!(budget > 0);
     assert!(
-        matches!(fit_counts_with_control(&d,&c,&cfg,&FitControl::new(budget)), Err(CountsError::IterationLimit {iterations,..}) if iterations == budget)
+        matches!(fit_counts_with_control(&d,&c,&cfg,&FitControl::new(budget)), Err(CountsError::IterationLimit(stop)) if stop.iterations == budget)
     );
 }

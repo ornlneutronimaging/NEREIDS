@@ -216,7 +216,7 @@ impl<'a> Prepared<'a> {
         let knots = if let Beam::FixedShape(shape) = &config.beam {
             if shape.knots_us.is_empty() {
                 return Err(CountsError::InvalidInput(
-                    "Fixed beam shape has no knots. Refit the open beam with fit_open_beam_shape.",
+                    "Fixed beam shape has no knots. Refit the open-beam shape.",
                 ));
             }
             shape.knots_us.clone()

@@ -10,7 +10,6 @@ impl From<PoissonError> for CountsError {
         match e {
             PoissonError::Model(e) => e,
             PoissonError::NoCounts => Self::NoCounts,
-            PoissonError::NoDescent => Self::NoDescent,
             PoissonError::InvalidDimensions | PoissonError::InvalidParameter(_) => {
                 Self::InvalidInput("invalid solver dimensions or bounds")
             }
@@ -24,22 +23,24 @@ impl From<PoissonError> for CountsError {
             PoissonError::SingularInformation => {
                 Self::Unidentifiable("linearly dependent parameters")
             }
-            PoissonError::NoProgress(f) | PoissonError::IterationLimit(f) => Self::IterationLimit {
-                refinement_level: 0,
-                reason: if f.cancelled {
-                    "cancelled"
-                } else if no_progress {
-                    "found no feasible descent step"
+            PoissonError::NoProgress(f) | PoissonError::IterationLimit(f) => {
+                let state = crate::CountsStop {
+                    refinement_level: 0,
+                    cancelled: f.cancelled,
+                    insensitive: f.insensitive,
+                    moving: f.moving,
+                    active_bounds: f.active_bounds,
+                    parameter_names: vec![],
+                    parameters: f.parameters,
+                    deviance: 2. * f.half_deviance,
+                    iterations: f.iterations,
+                };
+                if no_progress {
+                    Self::NoProgress(state)
                 } else {
-                    "reached the iteration limit"
-                },
-                moving: f.moving,
-                active_bounds: f.active_bounds,
-                parameter_names: vec![],
-                parameters: f.parameters,
-                deviance: 2. * f.half_deviance,
-                iterations: f.iterations,
-            },
+                    Self::IterationLimit(state)
+                }
+            }
         }
     }
 }
@@ -60,14 +61,9 @@ pub(crate) fn named_error(
         return data.invalid_bin(bin, format!("{quantity} for {}", names()[parameter]), value);
     }
     let mut err = CountsError::from(e);
-    if let CountsError::IterationLimit {
-        parameter_names,
-        refinement_level,
-        ..
-    } = &mut err
-    {
-        *refinement_level = level;
-        *parameter_names = names();
+    if let CountsError::IterationLimit(state) | CountsError::NoProgress(state) = &mut err {
+        state.refinement_level = level;
+        state.parameter_names = names();
     }
     err
 }
@@ -104,11 +100,10 @@ pub(crate) fn counts_parameter_names(
         ]
         .map(String::from),
     );
-    for (shape, name) in data
-        .background
-        .iter()
-        .zip(["open background", "sample background"])
-    {
+    for (shape, name) in data.background.iter().zip([
+        "background coefficient 1 (open arm)",
+        "background coefficient 2 (sample arm)",
+    ]) {
         if shape.is_some() {
             names.push(name.into());
         }

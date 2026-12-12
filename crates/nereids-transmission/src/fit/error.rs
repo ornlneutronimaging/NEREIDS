@@ -1,10 +1,10 @@
-use super::{Estimate, ModelError, Role};
+use super::{Estimate, ModelError};
 
 #[derive(Debug)]
 pub struct LastIterate {
     pub refinement_level: usize,
-    pub insensitive: Vec<Role>,
-    pub moving: Vec<Role>,
+    pub insensitive: Vec<String>,
+    pub moving: Vec<String>,
     pub cancelled: bool,
     pub parameters: Vec<Estimate>,
     pub chi_square: f64,
@@ -28,11 +28,11 @@ pub enum TransmissionError {
     #[error("Non-finite prediction at bin {point}.")]
     NonFinitePrediction { point: usize },
     #[error("Non-finite derivative for {role} at bin {point}.")]
-    NonFiniteJacobian { point: usize, role: Role },
+    NonFiniteJacobian { point: usize, role: String },
     #[error("The fit has {included} usable bins for {free} free parameters.")]
     InsufficientPoints { included: usize, free: usize },
     #[error("The model lost sensitivity to {role}.")]
-    LostSensitivity { role: Role },
+    LostSensitivity { role: String },
     #[error("The data cannot distinguish the free fit parameters.")]
     SingularNormalMatrix,
     #[error("The fit exceeded the floating-point range.")]
@@ -48,7 +48,7 @@ pub enum TransmissionError {
     },
 }
 
-fn names<'a>(roles: impl Iterator<Item = &'a Role>) -> String {
+fn names<'a>(roles: impl Iterator<Item = &'a String>) -> String {
     let names = roles.map(ToString::to_string).collect::<Vec<_>>();
     if names.is_empty() {
         "none".into()
@@ -64,7 +64,7 @@ impl LastIterate {
             self.parameters
                 .iter()
                 .filter(|p| matches!(p.bound, ActiveBound::Lower | ActiveBound::Upper))
-                .map(|p| &p.role),
+                .map(|p| &p.name),
         )
     }
 }

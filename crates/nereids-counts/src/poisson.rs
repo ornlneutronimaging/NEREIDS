@@ -31,6 +31,7 @@ pub(crate) struct PoissonFit {
     pub(crate) covariance: Vec<Vec<Option<f64>>>,
     pub(crate) iterations: usize,
     pub(crate) moving: Vec<usize>,
+    pub(crate) insensitive: Vec<usize>,
     pub(crate) cancelled: bool,
     pub(crate) active_bounds: Vec<Option<ActiveBound>>,
 }
@@ -58,7 +59,6 @@ pub(crate) enum PoissonError {
     NoCounts,
     SingularInformation,
     NumericalRange,
-    NoDescent,
     NoProgress(PoissonFit),
     IterationLimit(PoissonFit),
 }
@@ -89,7 +89,6 @@ impl std::fmt::Display for PoissonError {
             Self::NoCounts => f.write_str("no positive observation in the included bins"),
             Self::SingularInformation => f.write_str("singular Fisher information"),
             Self::NumericalRange => f.write_str("value outside floating-point range"),
-            Self::NoDescent => f.write_str("no feasible descent step"),
             Self::NoProgress(fit) => {
                 write!(f, "No feasible descent after {} steps.", fit.iterations)
             }
@@ -154,6 +153,7 @@ fn bound_at(value: f64, (lower, upper): (f64, f64)) -> Option<ActiveBound> {
 }
 
 enum Step {
+    NoDescent,
     Stationary,
     Accepted {
         parameters: Vec<f64>,
@@ -175,6 +175,7 @@ struct Scoring {
     score: Vec<f64>,
     information: Vec<Vec<f64>>,
     irregular: bool,
+    insensitive: Vec<usize>,
 }
 
 impl Scoring {
@@ -258,12 +259,22 @@ impl Scoring {
         if information.iter().flatten().any(|v| !v.is_finite()) {
             return Err(PoissonError::NumericalRange);
         }
+        let insensitive = (0..n)
+            .filter(|&j| {
+                active[j] != Some(ActiveBound::Both)
+                    && counts
+                        .iter()
+                        .zip(jacobian)
+                        .all(|(y, row)| y.is_none() || row[j] == 0.)
+            })
+            .collect();
         let score = free.iter().map(|&i| score[i]).collect();
         Ok(Self {
             free,
             score,
             information,
             irregular,
+            insensitive,
         })
     }
 
@@ -322,6 +333,23 @@ impl Scoring {
         Some(candidate)
     }
 
+    fn roundoff_gain(&self, point: &[f64], step: &[f64], deviance: f64) -> Option<f64> {
+        let mut gain = 0.;
+        let mut scaled_step = 0_f64;
+        let mut scaled_point = 0_f64;
+        for (i, row) in self.information.iter().enumerate() {
+            let curvature = row.iter().zip(step).map(|(h, d)| h * d).sum::<f64>();
+            gain += step[i] * (self.score[i] - 0.5 * curvature);
+            let scale = row[i].sqrt();
+            scaled_step = scaled_step.hypot(scale * step[i]);
+            scaled_point = scaled_point.hypot(scale * point[i]);
+        }
+        (scaled_point.is_finite()
+            && scaled_step <= f64::EPSILON.sqrt() * scaled_point
+            && gain.abs() <= 64. * f64::EPSILON * deviance)
+            .then_some(gain)
+    }
+
     fn step(
         &self,
         model: &impl PoissonModel,
@@ -334,87 +362,94 @@ impl Scoring {
     ) -> Result<Step, PoissonError> {
         let mut last_invalid = None;
         let mut valid_trial = false;
-        let mut search = |direction: &[f64]| -> Result<Option<Step>, PoissonError> {
-            let mut fraction = 1.0;
-            for _ in 0..16 {
-                let mut trial = parameters.to_vec();
-                for (&i, &delta) in self.free.iter().zip(direction) {
-                    trial[i] = nereids_core::solver::project_step(
-                        parameters[i],
-                        fraction * delta,
-                        bounds[i],
-                    );
-                }
-                if trial == parameters {
-                    if stationary {
-                        return Ok(Some(Step::Stationary));
+        let mut search =
+            |direction: &[f64], small_gain: Option<f64>| -> Result<Option<Step>, PoissonError> {
+                let mut fraction = 1.0;
+                for _ in 0..16 {
+                    let mut trial = parameters.to_vec();
+                    for (&i, &delta) in self.free.iter().zip(direction) {
+                        trial[i] = nereids_core::solver::project_step(
+                            parameters[i],
+                            fraction * delta,
+                            bounds[i],
+                        );
                     }
-                    break;
-                }
-                if trial.iter().all(|x| x.is_finite()) {
-                    let evaluate = |p: &[f64]| {
-                        let mu = model.expected(p)?;
-                        Ok((half_deviance(counts, &mu)?, mu))
-                    };
-                    match evaluate(&trial) {
-                        Ok((value, _))
-                            if stationary && deviance - value <= 4. * f64::EPSILON * deviance =>
-                        {
+                    if trial == parameters {
+                        if stationary || fraction == 1. && small_gain.is_some() {
                             return Ok(Some(Step::Stationary));
                         }
-                        Ok((mut value, mut mu)) if value < deviance => {
-                            if !stationary
-                                && model.integrated_beam_only()
-                                && let Some(candidate) = self.interpolate_step(
-                                    parameters,
-                                    &trial,
-                                    bounds,
-                                    deviance - value,
-                                )
-                                && let Ok((v, m)) = evaluate(&candidate)
-                                && v < value
-                            {
-                                (trial, value, mu) = (candidate, v, m);
-                            }
-                            let linear = model.jacobian(&trial).and_then(|jac| {
-                                Self::evaluate(
-                                    counts,
-                                    &mu,
-                                    &jac,
-                                    &active_bounds(&trial, bounds),
-                                    included,
-                                )
-                            });
-                            match linear {
-                                Ok(scoring) => {
-                                    return Ok(Some(Step::Accepted {
-                                        parameters: trial,
-                                        deviance: value,
-                                        scoring,
-                                    }));
-                                }
-                                Err(
-                                    e @ (PoissonError::Model(_)
-                                    | PoissonError::Overflow { .. }
-                                    | PoissonError::NumericalRange
-                                    | PoissonError::NonFiniteJacobian { .. }),
-                                ) => last_invalid = Some(e),
-                                Err(e) => return Err(e),
-                            }
-                        }
-                        Ok(_) => valid_trial = true,
-                        Err(
-                            e @ (PoissonError::InvalidExpected(_)
-                            | PoissonError::NumericalRange
-                            | PoissonError::Model(_)),
-                        ) => last_invalid = Some(e),
-                        Err(e) => return Err(e),
+                        break;
                     }
+                    if trial.iter().all(|x| x.is_finite()) {
+                        let evaluate = |p: &[f64]| {
+                            let mu = model.expected(p)?;
+                            Ok((half_deviance(counts, &mu)?, mu))
+                        };
+                        match evaluate(&trial) {
+                            Ok((value, _))
+                                if stationary
+                                    && (deviance - value).abs() <= 4. * f64::EPSILON * deviance
+                                    || fraction == 1.
+                                        && small_gain.is_some_and(|gain| {
+                                            (deviance - value - gain).abs()
+                                                <= 64. * f64::EPSILON * deviance
+                                        }) =>
+                            {
+                                return Ok(Some(Step::Stationary));
+                            }
+                            Ok((mut value, mut mu)) if value < deviance => {
+                                if !stationary
+                                    && model.integrated_beam_only()
+                                    && let Some(candidate) = self.interpolate_step(
+                                        parameters,
+                                        &trial,
+                                        bounds,
+                                        deviance - value,
+                                    )
+                                    && let Ok((v, m)) = evaluate(&candidate)
+                                    && v < value
+                                {
+                                    (trial, value, mu) = (candidate, v, m);
+                                }
+                                let linear = model.jacobian(&trial).and_then(|jac| {
+                                    Self::evaluate(
+                                        counts,
+                                        &mu,
+                                        &jac,
+                                        &active_bounds(&trial, bounds),
+                                        included,
+                                    )
+                                });
+                                match linear {
+                                    Ok(scoring) => {
+                                        return Ok(Some(Step::Accepted {
+                                            parameters: trial,
+                                            deviance: value,
+                                            scoring,
+                                        }));
+                                    }
+                                    Err(
+                                        e @ (PoissonError::Model(_)
+                                        | PoissonError::Overflow { .. }
+                                        | PoissonError::NumericalRange
+                                        | PoissonError::NonFiniteJacobian { .. }),
+                                    ) => last_invalid = Some(e),
+                                    Err(e) => return Err(e),
+                                }
+                            }
+                            Ok(_) => valid_trial = true,
+                            Err(
+                                e @ (PoissonError::InvalidExpected(_)
+                                | PoissonError::NumericalRange
+                                | PoissonError::Model(_)),
+                            ) => last_invalid = Some(e),
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    fraction *= 0.5;
                 }
-                fraction *= 0.5;
-            }
-            Ok(None)
-        };
+                Ok(None)
+            };
         if self.irregular {
             // At zero mean the likelihood has a one-sided score but no finite Fisher weight.
             let direction: Vec<_> = self
@@ -429,13 +464,11 @@ impl Scoring {
                     }
                 })
                 .collect();
-            return search(&direction)?.ok_or_else(|| {
-                if valid_trial {
-                    PoissonError::NoDescent
-                } else {
-                    last_invalid.unwrap_or(PoissonError::NoDescent)
-                }
-            });
+            return match search(&direction, None)? {
+                Some(step) => Ok(step),
+                None if !valid_trial && last_invalid.is_some() => Err(last_invalid.unwrap()),
+                None => Ok(Step::NoDescent),
+            };
         }
         let local: Vec<_> = self.free.iter().map(|&j| parameters[j]).collect();
         let limits: Vec<_> = self.free.iter().map(|&j| bounds[j]).collect();
@@ -470,7 +503,12 @@ impl Scoring {
             );
             if let Ok(trial) = trial {
                 let direction: Vec<_> = trial.iter().zip(&local).map(|(x, x0)| x - x0).collect();
-                if let Some(step) = search(&direction)? {
+                let small_gain = if damping == 0. {
+                    self.roundoff_gain(&local, &direction, deviance)
+                } else {
+                    None
+                };
+                if let Some(step) = search(&direction, small_gain)? {
                     return Ok(step);
                 }
             }
@@ -488,13 +526,11 @@ impl Scoring {
             })
             .collect();
         if diagonal.iter().all(|v| v.is_finite()) {
-            return search(&diagonal)?.ok_or_else(|| {
-                if valid_trial {
-                    PoissonError::NoDescent
-                } else {
-                    last_invalid.unwrap_or(PoissonError::NoDescent)
-                }
-            });
+            return match search(&diagonal, None)? {
+                Some(step) => Ok(step),
+                None if !valid_trial && last_invalid.is_some() => Err(last_invalid.unwrap()),
+                None => Ok(Step::NoDescent),
+            };
         }
         Err(PoissonError::NumericalRange)
     }
@@ -555,6 +591,7 @@ pub(crate) fn fit_poisson(
                 covariance: vec![],
                 iterations,
                 moving,
+                insensitive: vec![],
                 cancelled,
                 active_bounds: active,
             }));
@@ -579,25 +616,23 @@ pub(crate) fn fit_poisson(
         let mut converged = false;
         let mut no_progress = false;
         if stationary || iterations < max_iterations {
-            let step = scoring
-                .step(
-                    model,
-                    counts,
-                    &parameters,
-                    bounds,
-                    deviance,
-                    stationary,
-                    included,
-                )
-                .map_err(|e| match (&e, &factor) {
-                    (PoissonError::NoDescent, Err(indices)) => {
-                        let columns: Vec<_> = indices.iter().map(|&i| scoring.free[i]).collect();
-                        model.singular_information(&columns)
-                    }
-                    _ => e,
-                });
+            let step = scoring.step(
+                model,
+                counts,
+                &parameters,
+                bounds,
+                deviance,
+                stationary,
+                included,
+            );
             match step {
-                Err(PoissonError::NoDescent) => no_progress = true,
+                Ok(Step::NoDescent) => {
+                    if let Err(indices) = &factor {
+                        let columns: Vec<_> = indices.iter().map(|&i| scoring.free[i]).collect();
+                        return Err(model.singular_information(&columns));
+                    }
+                    no_progress = true;
+                }
                 Err(error) => return Err(error),
                 Ok(Step::Stationary) => converged = true,
                 Ok(Step::Accepted {
@@ -618,6 +653,7 @@ pub(crate) fn fit_poisson(
             covariance: vec![vec![None; parameters.len()]; parameters.len()],
             parameters,
             moving,
+            insensitive: scoring.insensitive.clone(),
             cancelled,
             active_bounds: active,
             half_deviance: deviance,

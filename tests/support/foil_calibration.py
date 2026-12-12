@@ -6,7 +6,6 @@ from functools import lru_cache
 
 import numpy as np
 import nereids
-from nereids import counts, transmission
 from scipy.optimize import least_squares
 
 
@@ -36,15 +35,12 @@ class Objective:
         t0, path, width, decay = point[:4]
         geometry = dict(t0_us=t0, flight_path_m=path, delta_t_us=width, delta_e_us=decay)
         if self.knots == 0:
-            mu = transmission._run("predict", None, self.ratio, self.sigma, bin_edges_us=self.edges,
-                                   evaluation_level=self.level, **self.common, **geometry)
-            return (self.ratio - mu) / self.sigma, None
-        means, derivatives = counts._run(
-            "predict", self.sample[None, :], self.open[None, :], self.edges,
-            interior_knots=self.knots, evaluation=(point[4:-1], self.level),
-            normalization=(point[-1], 0., 0.), background=((None, None), ((1., 1., 1.),)*2),
-            **self.common, **geometry)
-        mu = np.asarray(means)
+            mu = nereids.predict_binned_transmission(self.edges, refinement_level=self.level,
+                                                    **self.common, **geometry)
+            return (self.ratio - mu) / self.sigma
+        mu = nereids.predict_counts(self.edges, point[4:-1], refinement_level=self.level,
+                                   interior_knots=self.knots, normalization=(point[-1], 0., 0.),
+                                   **self.common, **geometry).ravel()
         occupied = self.observed > 0
         z = (mu[occupied] - self.observed[occupied]) / self.observed[occupied]
         loss = z - np.log1p(z)
@@ -54,10 +50,7 @@ class Objective:
         term = mu.copy()
         term[occupied] = self.observed[occupied] * loss
         residual = np.sign(mu - self.observed) * np.sqrt(2 * term)
-        slope = np.divide((mu-self.observed)/mu, residual,
-                          out=1/np.sqrt(mu), where=residual != 0)
-        nuisance = np.asarray(derivatives)[:, 2:-2]
-        return residual, slope[:, None] * nuisance
+        return residual
 
     def fit(self, seed, free):
         point = np.array(seed, dtype=float)
@@ -65,26 +58,9 @@ class Objective:
 
         def residual(x):
             point[free] = x
-            return self.evaluate(tuple(point))[0]
+            return self.evaluate(tuple(point))
 
-        def jacobian(x):
-            base = residual(x)
-            nuisance = self.evaluate(tuple(point))[1]
-            columns = []
-            for j in free:
-                if j >= 4:
-                    columns.append(nuisance[:, j-4])
-                    continue
-                h = np.cbrt(np.finfo(float).eps) * max(1., abs(point[j]))
-                left, right = point.copy(), point.copy()
-                left[j] = max(self.lower[j], point[j] - h)
-                right[j] = min(self.upper[j], point[j] + h)
-                lo = base if left[j] == point[j] else self.evaluate(tuple(left))[0]
-                hi = base if right[j] == point[j] else self.evaluate(tuple(right))[0]
-                columns.append((hi - lo)/(right[j] - left[j]))
-            return np.column_stack(columns)
-
-        result = least_squares(residual, point[free], jac=jacobian, x_scale="jac",
+        result = least_squares(residual, point[free], jac="3-point", x_scale="jac",
                                bounds=(self.lower[free], self.upper[free]),
                                ftol=1e-11, xtol=1e-11, gtol=1e-8, max_nfev=150)
         if not result.success:
@@ -106,7 +82,7 @@ def run(data):
     candidate = np.asarray(data["point"], dtype=float)
     if candidate.shape != seed.shape:
         raise ValueError("Both optimizers require the complete parameter vector")
-    r = objective.evaluate(tuple(candidate))[0]
+    r = objective.evaluate(tuple(candidate))
     at_candidate = float(r @ r)
     tolerance = 1.e-6 + 1.e-8 * data["statistic"]
     if abs(at_candidate - data["statistic"]) > tolerance:

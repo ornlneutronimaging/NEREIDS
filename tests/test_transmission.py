@@ -120,6 +120,7 @@ def test_density_map_and_cancellation():
 
 def test_calibration_exchange():
     isotope, times, values, sigma = _reference()
+    np.testing.assert_allclose(nereids.predict_binned_transmission([100., 101.], [(isotope[0][0], 0.)], temperature_k=0., flight_path_m=10.), [1.])
     for calibrate in (False, True):
         func = nereids.calibrate_transmission if calibrate else nereids.fit_transmission
         material = isotope if calibrate else [(isotope[0][0], 2 * isotope[0][1])]
@@ -133,6 +134,8 @@ def test_calibration_exchange():
         assert history[0][2] == 0. and history[-1][2] > 0.
         assert stop.value.cancelled and stop.value.iterations == history[-1][0] == 1
         assert stop.value.statistic == history[-1][1] and stop.value.moving
+        assert stop.value.parameter_names[0].startswith("density group 1 (")
+        assert "timing width" in stop.value.parameter_names
         assert len(stop.value.parameters) == len(stop.value.parameter_names) == len(stop.value.active_bounds)
         with pytest.raises(nereids.TransmissionDidNotConverge) as stop:
             func(times, values, sigma, material, temperature_k=0., **geometry, max_iter=0)

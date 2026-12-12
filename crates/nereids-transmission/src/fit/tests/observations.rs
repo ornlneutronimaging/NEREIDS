@@ -138,9 +138,7 @@ pub(super) fn difference_failure_keeps_its_role() {
     let data = spectrum(&[400., 410.], &[0.9; 2], &[0.1; 2]);
     assert!(matches!(
         fit_transmission(&data, &cfg),
-        Err(TransmissionError::Model(ModelError::DifferenceStep(
-            Role::TimeZero
-        )))
+        Err(TransmissionError::Model(ModelError::DifferenceStep(name))) if name == "time origin"
     ));
 }
 
@@ -202,7 +200,11 @@ pub(super) fn unidentified_exponent_keeps_initial_value() {
     .unwrap();
     assert_eq!(pixel.parameters[0].value, 0.);
     assert_eq!(pixel.parameters[0].bound, ActiveBound::Lower);
-    assert_eq!(pixel.undetermined, [Role::Temperature]);
+    assert!(pixel.undetermined.is_empty());
+    assert!(matches!(
+        pixel.parameters[1].bound,
+        ActiveBound::Upper | ActiveBound::Lower
+    ));
     assert_eq!(pixel.parameters[1].standard_error, None);
 }
 
@@ -395,8 +397,8 @@ pub(super) fn solver_error_roles(config: &TransmissionConfig, times: &[f64]) {
         ),
         TransmissionError::NonFiniteJacobian {
             point: 2,
-            role: Role::FlightPath
-        }
+            role
+        } if role == "flight path"
     ));
     let failure = LmError::IterationLimit(LmState {
         parameters: vec![0.3, 26.],

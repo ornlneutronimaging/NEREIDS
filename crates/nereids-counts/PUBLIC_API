@@ -218,3 +218,25 @@ fn conditional(fit: &CountsFit) -> bool { fit.beam_shape_held }
 ```rust
 assert!(!nereids_counts::CountsConfig::default().keep_map_spectra);
 ```
+
+## predict_counts_at_level
+
+```rust
+use nereids_counts::{Calibration, CountsConfig, CountsData, predict_counts_at_level};
+fn detector_means(data: &CountsData, calibration: &Calibration, config: &CountsConfig,
+                  log_beam: &[f64]) -> Vec<f64> {
+    predict_counts_at_level(data, calibration, config, log_beam, 0).unwrap()
+}
+```
+
+## CountsStop
+
+```rust
+use nereids_counts::{CountsError, CountsStop};
+fn stopped(error: &CountsError) -> Option<&CountsStop> {
+    match error {
+        CountsError::IterationLimit(state) | CountsError::NoProgress(state) => Some(state),
+        _ => None,
+    }
+}
+```

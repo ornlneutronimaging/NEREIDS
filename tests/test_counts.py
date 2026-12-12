@@ -58,6 +58,9 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert fit.normalization[0] == pytest.approx(0.4)
     assert fit.half_deviance == pytest.approx(0.0, abs=1e-11)
     assert fit.degrees_of_freedom == 0
+    expected = nereids.predict_counts(edges, [np.log(100.)], [], flight_path_m=10.,
+                                      c=2, normalization=(.4,0.,0.), fixed_log_beam=kwargs["fixed_log_beam"])
+    np.testing.assert_allclose(expected, [[100.], [80.]])
     for cal in (False, True):
         func = nereids.calibrate_counts if cal else nereids.fit_counts
         options = dict(kwargs, t0_us=0.) if cal else kwargs
@@ -71,6 +74,7 @@ def test_fixed_transmission_normalization_and_pixel_errors():
             err = stopped.value
             assert history[0][2] == 0. and history[-1][2] > 0.
             assert err.iterations == history[-1][0] == 1
+            assert not err.no_progress and err.insensitive == []
             assert err.statistic == history[-1][1] and err.cancelled == cancelled
             assert err.moving and len(err.parameters) == len(err.parameter_names) == len(err.active_bounds)
     with pytest.raises(nereids.CountsFitError) as invalid:
@@ -186,7 +190,7 @@ def test_grouped_fixed_density_has_held_covariance():
     assert result.max_grid_shift == pytest.approx(0.)
     coeff = nereids.fit_open_beam_shape(np.full(8, 100), np.arange(99., 108.), flight_path_m=10.)
     assert coeff["knots_us"] == [99., 107.]
-    with pytest.raises(nereids.CountsFitError, match="Refit the open beam"):
+    with pytest.raises(nereids.CountsFitError, match="Refit the open-beam shape"):
         nereids.fit_counts([1]*8, [1]*8, np.arange(99., 108.), [], flight_path_m=10., fixed_log_beam=coeff["coefficients"])
     np.testing.assert_allclose(np.exp(coeff["coefficients"]), np.full(4, 100.), rtol=1e-7)
 

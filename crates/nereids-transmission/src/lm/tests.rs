@@ -177,12 +177,19 @@ fn nonfinite_model_outputs() {
         panic!("expected iteration limit after a rejected trial");
     };
     let width = least_squares(&Width(2.), &[Some(1.)], &[1.], &[0.], &[(0., 2.)]).unwrap();
-    assert_eq!(width.state.active_bounds, [ActiveBound::Lower]);
-    assert_eq!(width.undetermined, [0]);
-    assert!(matches!(
-        least_squares(&Width(2.), &[Some(-0.5)], &[1.], &[1.], &[(0., 2.)]),
-        Err(LmError::LostSensitivity { parameter: 0 })
-    ));
+    close(width.state.parameters[0], 1.);
+    for datum in [-1., 0.] {
+        let fit = least_squares(
+            &Width(2.),
+            &[Some(datum)],
+            &[1.],
+            &[if datum == 0. { 0. } else { 1. }],
+            &[(0., 2.)],
+        )
+        .unwrap();
+        assert_eq!(fit.state.active_bounds, [ActiveBound::Lower]);
+        assert!(fit.undetermined.is_empty() && fit.covariance.is_empty());
+    }
     let Err(LmError::IterationLimit(stopped)) =
         solve(&Width(0.55), &[Some(1.)], &[1.], &[0.5], &[OPEN], 9)
     else {
@@ -315,6 +322,30 @@ fn rounded_linear_solution() {
 
 #[test]
 fn nearly_parallel_columns() {
+    let ridge = Curve {
+        x: vec![0., 1., 2.],
+        equation: |x, p: &[f64]| {
+            let (a, b) = if x == 0. {
+                (1., 1.)
+            } else if x == 1. {
+                (2e-7, -2e-7)
+            } else {
+                (0., 0.)
+            };
+            (a * p[0] + b * p[1], vec![a, b])
+        },
+    };
+    let optimum = solve(
+        &ridge,
+        &[Some(0.), Some(0.3), Some(1000.)],
+        &[1.; 3],
+        &[0.; 2],
+        &[OPEN; 2],
+        30,
+    )
+    .unwrap();
+    assert!((optimum.state.chi_square - 1e6).abs() < 1e-6);
+    assert!(optimum.state.iterations < 20);
     let model = Curve {
         x: vec![-1.0, 0.0, 1.0],
         equation: |x, p: &[f64]| {

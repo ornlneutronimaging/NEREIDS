@@ -433,7 +433,7 @@ pub(crate) fn solve_controlled(
     let mut had_sensitivity = vec![false; start.len()];
     let mut previous = parameters.clone();
     let mut moving = Vec::new();
-    for iterations in offset..=limit {
+    'iterations: for iterations in offset..=limit {
         let cancelled = control.report(iterations, cost, &previous, &parameters);
         if previous != parameters {
             moving = previous
@@ -549,10 +549,32 @@ pub(crate) fn solve_controlled(
             {
                 if let Some(termination) = trial.termination(statistical, step_size, roundoff) {
                     for j in 0..start.len() {
-                        if had_sensitivity[j]
-                            && linear.scales[j] == 0.
-                            && active_bounds[j] != ActiveBound::Fixed
-                        {
+                        if linear.scales[j] != 0. {
+                            continue;
+                        }
+                        if matches!(active_bounds[j], ActiveBound::Lower | ActiveBound::Upper) {
+                            let h = f64::EPSILON.cbrt() * parameters[j].abs().max(1.);
+                            let mut probe = parameters.clone();
+                            let sign = if active_bounds[j] == ActiveBound::Lower {
+                                1.
+                            } else {
+                                -1.
+                            };
+                            probe[j] = (parameters[j] + sign * h).clamp(bounds[j].0, bounds[j].1);
+                            let inward = evaluate((probe, 0.))?;
+                            if inward.reduction > roundoff && inward.cost < cost {
+                                if iterations == limit {
+                                    return Err(LmError::IterationLimit(state(active_bounds)));
+                                }
+                                parameters = inward.parameters;
+                                residuals = inward.residuals;
+                                cost = inward.cost;
+                                growth = 2.;
+                                damping = 1e-3;
+                                trial_error = None;
+                                continue 'iterations;
+                            }
+                        } else if had_sensitivity[j] && active_bounds[j] == ActiveBound::Free {
                             let mut probe = parameters.clone();
                             probe[j] = start[j];
                             if problem.linearize(&probe, &residuals)?.scales[j] != 0. {
@@ -565,7 +587,7 @@ pub(crate) fn solve_controlled(
                     return Ok(LmFit {
                         undetermined: (0..start.len())
                             .filter(|&j| {
-                                linear.scales[j] == 0. && active_bounds[j] != ActiveBound::Fixed
+                                linear.scales[j] == 0. && active_bounds[j] == ActiveBound::Free
                             })
                             .collect(),
                         termination,
@@ -576,6 +598,7 @@ pub(crate) fn solve_controlled(
                 }
                 if trial.cost < cost && trial.reduction > roundoff && iterations < limit {
                     trial_error = None;
+                    growth = 2.;
                     parameters = trial.parameters;
                     residuals = trial.residuals;
                     cost = trial.cost;
@@ -620,12 +643,36 @@ pub(crate) fn solve_controlled(
                         return Err(error);
                     }
                 }
-                if damping >= 1.0 / f64::EPSILON
-                    && let Some(error) = trial_error.take()
-                {
-                    return Err(error);
-                }
                 if exhausted || damping >= 1.0 / f64::EPSILON {
+                    for lambda in [0., (0.25 * damping).min(f64::EPSILON.sqrt())] {
+                        let Ok((target, predicted)) = step(lambda) else {
+                            continue;
+                        };
+                        let mut trial_point = target;
+                        for _ in 0..20 {
+                            if trial_point == parameters {
+                                break;
+                            }
+                            if let Ok(trial) = evaluate((trial_point.clone(), predicted))
+                                && trial.cost < cost
+                                && trial.reduction > roundoff
+                            {
+                                parameters = trial.parameters;
+                                residuals = trial.residuals;
+                                cost = trial.cost;
+                                growth = 2.;
+                                damping = lambda.max(f64::EPSILON);
+                                trial_error = None;
+                                continue 'iterations;
+                            }
+                            for (x, p) in trial_point.iter_mut().zip(&parameters) {
+                                *x = x.midpoint(*p);
+                            }
+                        }
+                    }
+                    if let Some(error) = trial_error.take() {
+                        return Err(error);
+                    }
                     let insensitive = (0..parameters.len())
                         .filter(|&j| {
                             linear.scales[j] == 0. && active_bounds[j] != ActiveBound::Fixed

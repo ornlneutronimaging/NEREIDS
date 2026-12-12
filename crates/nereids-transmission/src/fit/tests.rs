@@ -350,6 +350,30 @@ fn gaussian_calibration() {
         assert_eq!(row.len(), 3);
         assert!(row[i].unwrap() > 0.);
     }
+    cfg.layout.densities[0] = Fixed(1.);
+    cfg.layout.time_zero_us = Fixed(scale.t0_us);
+    cfg.layout.path_m = Fixed(scale.flight_path_m);
+    cfg.layout.instrument = Instrument::Gaussian([
+        Free {
+            start: 0.,
+            lower: 0.,
+            upper: 3.,
+        },
+        Fixed(0.),
+        Fixed(0.),
+    ]);
+    let sharp = predict_transmission(&t, &cfg).unwrap();
+    let fit = fit_transmission(&spectrum(&t, &sharp, &vec![1e-4; t.len()]), &cfg).unwrap();
+    let timing = fit
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::Resolution(0))
+        .unwrap();
+    assert_eq!(
+        (timing.name.as_str(), timing.bound, timing.standard_error),
+        ("timing width", ActiveBound::Lower, None)
+    );
+    assert!(!fit.undetermined.contains(&timing.role));
 }
 
 #[test]

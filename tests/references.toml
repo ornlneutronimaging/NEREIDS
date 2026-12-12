@@ -1757,8 +1757,8 @@ source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, w
 
 ["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
 kind = "other-implementation"
-fixture = "crates/nereids-io/tests/data/project-v2.h5"
-generator = "crates/nereids-io/tests/data/write_v2.rs"
+fixture = "crates/nereids-io/tests/data/project-v2-beam.h5"
+generator = "crates/nereids-io/tests/data/write_v2.rs; project-v2.h5 was generated with the schema 2.0 coefficient-only writer"
 version = "nereids-io schema 2.0, h5py 3.16.0"
 
 ["nereids-io::project_schema::invalid_archive_retains_saved_project"]
@@ -2072,6 +2072,6 @@ source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 636413
 ["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
 tier = "slow"
 kind = "consistency"
-source = "Independent spline and optimizer on the Rust detector response for joint and open-only fits. tests/support/foil_calibration.py uses bounded SciPy least_squares on the native detector model from the calibration start and returned iterate. Matched Gaussian data use bin-probability integration with seeded Poisson sampling."
+source = "Independent spline and optimizer on the Rust detector response for joint and open-only fits. tests/support/foil_calibration.py uses bounded SciPy least_squares with independent three-point differences for every column on the native detector model from the calibration start and returned iterate. Matched Gaussian data use bin-probability integration with seeded Poisson sampling."
 generator = "tests/support/beam_reference.py"
 version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squares applied to signed deviance residuals using the fixed detector response and Beer-Lambert attenuation."

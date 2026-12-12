@@ -226,6 +226,26 @@ fn limit_returns_last_state() {
     close(last.covariance[0][0].unwrap().ln(), -300.0, 1e-10);
     assert_eq!(last.degrees_of_freedom, 1);
     assert_eq!(last.active_bounds, [None]);
+
+    struct Offset;
+    impl PoissonModel for Offset {
+        fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+            Ok(vec![1.0002 + (p[0] - 1e5), 1e8])
+        }
+        fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+            Ok(vec![vec![1.], vec![0.]])
+        }
+    }
+    let fit = fit_poisson(
+        &Offset,
+        &[Some(1), Some(0)],
+        &[1e5],
+        &[(1e5 - 1., 1e5 + 1.)],
+    )
+    .unwrap();
+    assert_eq!(fit.iterations, 0);
+    assert_eq!(fit.parameters, [1e5]);
+    close(fit.covariance[0][0].unwrap(), 1.0002, 1e-12);
 }
 
 struct IsolatedPoint;
@@ -252,6 +272,18 @@ fn no_admissible_descent() {
     assert_eq!(last.parameters, [1.0]);
     assert_eq!(last.iterations, 0);
     assert!(last.half_deviance.is_finite());
+    let err = crate::fit::named_error(
+        PoissonError::NoProgress(last),
+        &crate::CountsData::default(),
+        2,
+        || vec!["beam gain".into()],
+    );
+    let crate::CountsError::NoProgress(state) = err else {
+        panic!("{err}")
+    };
+    assert_eq!(state.refinement_level, 2);
+    assert_eq!(state.parameter_names, ["beam gain"]);
+    assert!(state.insensitive.is_empty());
 }
 
 struct Curve {

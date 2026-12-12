@@ -15,9 +15,9 @@ pub use nereids_core::types::BeamShape;
 pub use poisson::ActiveBound;
 pub use types::*;
 mod calibrate;
+pub use calibrate::predict_counts_at_level;
 pub use calibrate::{
     CalibrationKernel, Reference, calibrate_counts, calibrate_counts_with_control,
-    reference_expectation,
 };
 
 #[cfg(test)]

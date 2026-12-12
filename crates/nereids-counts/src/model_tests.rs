@@ -543,7 +543,7 @@ fn pooled_shape_and_model_domains() {
     cfg.max_iterations = 0;
     assert!(matches!(
         fit_counts(&first, &c, &cfg),
-        Err(CountsError::IterationLimit { iterations: 0, .. })
+        Err(CountsError::IterationLimit(stop)) if stop.iterations == 0
     ));
     let rd = Arc::make_mut(&mut cfg.groups[0].members[0].0);
     rd.awr = -1.0;

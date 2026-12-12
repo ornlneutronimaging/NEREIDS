@@ -143,8 +143,25 @@ impl CalibrationModel<'_> {
             }
             let l = self.predict(&left)?;
             let r = self.predict(&right)?;
-            for (bin, (row, (a, b))) in rows.iter_mut().zip(l.into_iter().zip(r)).enumerate() {
-                row[i] = (b - a) / width;
+            let symmetric = left[i] < p[i]
+                && right[i] > p[i]
+                && (right[i] - p[i] - (p[i] - left[i])).abs() <= f64::EPSILON * p[i].abs().max(1.);
+            left[i] = f64::midpoint(p[i], left[i]);
+            right[i] = f64::midpoint(p[i], right[i]);
+            let inner_width = right[i] - left[i];
+            if inner_width == 0. {
+                return Err(CountsError::UnidentifiableParameters(format!(
+                    "{} at the supplied displacement bounds",
+                    self.parameter_names[i]
+                )));
+            }
+            let inner_left = self.predict(&left)?;
+            let inner_right = self.predict(&right)?;
+            let multiplier = if symmetric { 4. } else { 2. };
+            for (bin, row) in rows.iter_mut().enumerate() {
+                let inner = (inner_right[bin] - inner_left[bin]) / inner_width;
+                let outer = (r[bin] - l[bin]) / width;
+                row[i] = (multiplier * inner - outer) / (multiplier - 1.);
                 if !row[i].is_finite() {
                     return Err(self.data.invalid_bin(
                         bin,
@@ -208,19 +225,20 @@ fn calibration_sources<'a>(
     ))
 }
 
-/// Computes the paired count means and their derivatives for a calibration grid level.
+/// Computes the paired count means for a calibration grid level.
 ///
-/// Supply free-beam coefficients or the held shape's log gain. Other parameters use their configured initial values. Open bins precede sample bins. Columns use counts parameter order.
-pub fn reference_expectation(
+/// Supply free-beam coefficients or the held shape's log gain. Other parameters use their configured initial values. Open bins precede sample bins.
+pub fn predict_counts_at_level(
     data: &CountsData,
     calibration: &Calibration,
     config: &CountsConfig,
     beam: &[f64],
     level: usize,
-) -> Result<(Vec<f64>, Vec<Vec<f64>>), CountsError> {
+) -> Result<Vec<f64>, CountsError> {
+    data.validate()?;
     if level > 3 || config.temperature.free() {
         return Err(CountsError::InvalidInput(
-            "reference predictions need a fixed temperature and a grid level from 0 to 3",
+            "count predictions need a fixed temperature and a grid level from 0 to 3",
         ));
     }
     let plans = group_plans(config)?;
@@ -241,7 +259,7 @@ pub fn reference_expectation(
     }
     let mut p: Vec<_> = model.parameters.iter().map(|v| v.initial).collect();
     p[model.beam_start..model.norm_start].copy_from_slice(beam);
-    model.evaluate(&p, true)
+    model.expected(&p).map_err(CountsError::from)
 }
 
 pub fn calibrate_counts(

@@ -374,7 +374,12 @@ impl From<TransmissionFit> for PyFit {
             }
         }
         let mut out = Self {
-            undetermined: f.undetermined.iter().map(ToString::to_string).collect(),
+            undetermined: f
+                .parameters
+                .iter()
+                .filter(|p| f.undetermined.contains(&p.role))
+                .map(|p| p.name.clone())
+                .collect(),
             dropped_infinite_sigma: f.dropped_infinite_sigma,
             bin_averaged: f.bin_averaged,
             termination: match f.termination {
@@ -403,7 +408,7 @@ impl From<TransmissionFit> for PyFit {
             active_bounds: vec![],
         };
         for p in f.parameters {
-            out.roles.push(p.role.to_string());
+            out.roles.push(p.name);
             out.values.push(p.value);
             out.active_bounds.push(bound_name(p.bound).into());
             match p.role {
@@ -429,9 +434,8 @@ impl From<TransmissionFit> for PyFit {
 #[derive(FromPyObject)]
 #[pyo3(from_item_all)]
 struct Options {
+    refinement_level: usize,
     max_iterations: usize,
-    #[pyo3(default)]
-    evaluation_level: usize,
     region: Option<(Vec<bool>, bool, bool, bool)>,
     bin_edges_us: Option<Vec<f64>>,
     incident_flux: Option<Vec<(f64, f64)>>,
@@ -595,19 +599,22 @@ fn _transmission(
         sigma: &sigma,
         excluded: Some(&excluded),
     };
-    match mode {
-        "predict" => py
+    if mode == "predict" {
+        let level = options.refinement_level;
+        return py
             .detach(|| {
                 predict_transmission_at_level(
                     &times,
                     data.bin_edges_us,
                     data.incident_flux,
                     &config,
-                    options.evaluation_level,
+                    level,
                 )
             })
             .map_err(error)?
-            .into_py_any(py),
+            .into_py_any(py);
+    }
+    match mode {
         "fit" => PyFit::from(
             py.detach(|| {
                 super::core::with_fit_progress(

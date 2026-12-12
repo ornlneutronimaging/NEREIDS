@@ -40,13 +40,13 @@ pub(super) fn error(e: TransmissionError) -> PyErr {
         .unwrap_or_else(|err| err);
     };
     let parameters: Vec<_> = last.parameters.iter().map(|p| p.value).collect();
-    let parameter_names: Vec<_> = last.parameters.iter().map(|p| p.role.to_string()).collect();
+    let parameter_names: Vec<_> = last.parameters.iter().map(|p| p.name.as_str()).collect();
     let bounds: Vec<_> = last
         .parameters
         .iter()
         .map(|p| bound_name(p.bound))
         .collect();
-    let moving: Vec<_> = last.moving.iter().map(ToString::to_string).collect();
+    let moving: Vec<_> = last.moving.iter().collect();
     let statistic = last.chi_square;
     let iterations = last.iterations;
     let cancelled = last.cancelled;

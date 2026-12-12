@@ -96,7 +96,7 @@ fn calibration_checks(
     limits: &[[f64; 4]; 2],
 ) {
     assert!(
-        statistic.is_finite() && statistic <= initial && iterations <= 100,
+        statistic.is_finite() && statistic <= initial && iterations <= 90,
         "{role}: statistic {statistic}, start {initial}, iterations {iterations}"
     );
     assert_eq!(values.len(), 4);
@@ -327,6 +327,12 @@ fn imperfect_foil_solver_recovery() {
                     else {
                         unreachable!()
                     };
+                    for (i, row) in cal.covariance.iter().enumerate() {
+                        match cal.active_bounds[i] {
+                            None => assert!(row[i].is_some_and(|v| v.is_finite() && v > 0.)),
+                            Some(_) => assert!(row[i].is_none()),
+                        }
+                    }
                     calibration_checks(
                         "counts",
                         &cal.values,
@@ -346,18 +352,14 @@ fn imperfect_foil_solver_recovery() {
                         max_iterations: calibration_control.max_iterations,
                         progress: &cancel,
                     };
-                    let Err(counts::CountsError::IterationLimit {
-                        parameters,
-                        deviance,
-                        refinement_level,
-                        reason: "cancelled",
-                        ..
-                    }) = counts::calibrate_counts_with_control(&data, &reference, &cfg, &replay)
+                    let Err(counts::CountsError::IterationLimit(stop)) =
+                        counts::calibrate_counts_with_control(&data, &reference, &cfg, &replay)
                     else {
                         panic!("failed to recover the accepted joint iterate")
                     };
+                    assert!(stop.cancelled);
                     assert_eq!(
-                        (deviance, refinement_level),
+                        (stop.deviance, stop.refinement_level),
                         (value, stats.refinement_level)
                     );
                     scipy(
@@ -365,7 +367,7 @@ fn imperfect_foil_solver_recovery() {
                         &material,
                         knots,
                         &bounds,
-                        serde_json::json!({"point":counts_point(&parameters),"statistic":value,"level":stats.refinement_level}),
+                        serde_json::json!({"point":counts_point(&stop.parameters),"statistic":value,"level":stats.refinement_level}),
                     );
                     eprintln!(
                         "calibration {knots} {stats:?} values={:?} bounds={:?} time={:?}",
@@ -373,42 +375,6 @@ fn imperfect_foil_solver_recovery() {
                         cal.active_bounds,
                         start.elapsed()
                     )
-                }
-                Err(counts::CountsError::IterationLimit {
-                    refinement_level,
-                    parameters,
-                    active_bounds,
-                    deviance,
-                    iterations,
-                    reason,
-                    ..
-                }) => {
-                    let indices = [0, 1, 2, 4];
-                    let values = indices.map(|i| parameters[i]);
-                    let active = indices.map(|i| match active_bounds[i] {
-                        Some(counts::ActiveBound::Lower) => Some(counts::CalibrationBound::Lower),
-                        Some(counts::ActiveBound::Upper) => Some(counts::CalibrationBound::Upper),
-                        _ => None,
-                    });
-                    eprintln!(
-                        "counts {knots} {reason}, iterations={iterations} deviance={deviance} point={values:?} bounds={active:?}"
-                    );
-                    calibration_checks(
-                        "counts",
-                        &values,
-                        &active,
-                        deviance,
-                        iterations,
-                        initial.get(),
-                        &bounds,
-                    );
-                    scipy(
-                        &data,
-                        &material,
-                        knots,
-                        &bounds,
-                        serde_json::json!({"point":counts_point(&parameters),"statistic":deviance,"level":refinement_level}),
-                    );
                 }
                 Err(e) => failures.push(format!("calibration {knots}: {e}")),
             }
@@ -496,42 +462,6 @@ fn imperfect_foil_solver_recovery() {
                     serde_json::json!({"point":c.values,"statistic":value,"level":s.refinement_level}),
                 );
             }
-            Err(TransmissionError::IterationLimit(last) | TransmissionError::NoProgress(last)) => {
-                let free: Vec<_> = last
-                    .parameters
-                    .iter()
-                    .filter(|p| p.bound != ActiveBound::Fixed)
-                    .collect();
-                let values = free.iter().map(|p| p.value).collect::<Vec<_>>();
-                let active = free
-                    .iter()
-                    .map(|p| match p.bound {
-                        ActiveBound::Lower => Some(counts::CalibrationBound::Lower),
-                        ActiveBound::Upper => Some(counts::CalibrationBound::Upper),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                eprintln!(
-                    "transmission stop chi-square={} iterations={} parameters={values:?}",
-                    last.chi_square, last.iterations
-                );
-                calibration_checks(
-                    "transmission",
-                    &values,
-                    &active,
-                    last.chi_square,
-                    last.iterations,
-                    initial.get(),
-                    &bounds,
-                );
-                scipy(
-                    &data,
-                    &material,
-                    0,
-                    &bounds,
-                    serde_json::json!({"point":values,"statistic":last.chi_square,"level":last.refinement_level}),
-                );
-            }
             Err(e) => failures.push(format!("transmission: {e}")),
         }
     }
@@ -547,6 +477,7 @@ fn imperfect_foil_solver_recovery() {
         let nereids_physics::calibration::FitStatistic::Deviance(deviance) = stats.statistic else {
             unreachable!()
         };
+        assert!(stats.iterations <= 90);
         let dof = stats.degrees_of_freedom as f64;
         assert!((deviance - dof).abs() <= 5. * (2. * dof).sqrt());
         for (i, truth) in [0., 25.].into_iter().enumerate() {

@@ -36,7 +36,7 @@ def _run(
     b1_bounds=(-0.05, 0.05), b2_bounds=(-0.05, 0.05), fit_energy_scale=False,
     fit_energy_range=None, t0_us=None, flight_path_m=None, resolution=None,
     delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, reference=None,
-    normalization=None, progress=None, keep_map_spectra=False, evaluation=None,
+    normalization=None, progress=None, keep_map_spectra=False, prediction=None,
 ):
     if edges is None or len(edges) == sample.shape[-1]:
         raise CountsFitError("measured detector time-bin edges in microseconds are required")
@@ -76,14 +76,14 @@ def _run(
         calibration = Calibration.from_dict(calibration)
     if fixed_log_beam is not None:
         if not isinstance(fixed_log_beam, dict) or not {"knots_us", "coefficients"} <= fixed_log_beam.keys():
-            raise CountsFitError("Fixed beam shape requires knots_us and coefficients. Refit the open beam with fit_open_beam_shape.")
+            raise CountsFitError("Fixed beam shape requires knots_us and coefficients. Refit the open-beam shape.")
         fixed_log_beam = fixed_log_beam["knots_us"], fixed_log_beam["coefficients"]
     return _counts(
         mode, sample, open_beam, edges, c, excluded,
         background[0], background[1], isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
         fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
-        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra, evaluation,
+        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra, prediction,
     )
 
 
@@ -97,6 +97,21 @@ def _check_axes(edges, kwargs):
         raise CountsFitError("measured detector time-bin edges in microseconds are required")
     if kwargs.get("fit_energy_scale"):
         raise CountsFitError("use calibrate_counts to fit the energy scale on a reference sample")
+
+
+def predict_counts(bin_edges_us, beam_coefficients, isotopes=None, *, refinement_level=0,
+                   open_beam_background_shape=None, open_beam_background_scale=1.,
+                   sample_background_shape=None, sample_background_scale=1., **kwargs):
+    """Predict the open and sample count spectra at the supplied beam and geometry.
+
+    Coefficients describe the log beam on the included bins. With a supplied beam shape,
+    supply its single log gain instead. Grid levels range from zero through three.
+    """
+    bins = np.zeros((1, len(bin_edges_us) - 1), dtype=np.uint64)
+    means = _run("predict", bins, bins, bin_edges_us, isotopes, prediction=(beam_coefficients, refinement_level),
+                 background=_background(open_beam_background_shape, open_beam_background_scale,
+                                        sample_background_shape, sample_background_scale), **kwargs)
+    return np.asarray(means).reshape(2, -1)
 
 
 def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *,

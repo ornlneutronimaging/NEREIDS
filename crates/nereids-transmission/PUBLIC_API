@@ -591,3 +591,13 @@ fn unity(cal: &Calibration) -> Normalization {
     Normalization::new([Fixed(1.),Fixed(0.),Fixed(0.)], None, &[100.,101.], cal.energy_scale, None).unwrap()
 }
 ```
+
+## predict_transmission_at_level
+
+```rust
+use nereids_transmission::fit::{TransmissionConfig, predict_transmission_at_level};
+fn spectrum(edges: &[f64], config: &TransmissionConfig<'_>, level: usize) -> Vec<f64> {
+    let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+    predict_transmission_at_level(&times, Some(edges), None, config, level).unwrap()
+}
+```

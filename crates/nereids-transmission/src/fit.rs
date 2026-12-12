@@ -39,6 +39,7 @@ pub struct TransmissionData<'a> {
 #[derive(Debug)]
 pub struct Estimate {
     pub role: Role,
+    pub name: String,
     pub value: f64,
     pub bound: ActiveBound,
     pub standard_error: Option<f64>,
@@ -67,6 +68,7 @@ struct Prepared<'a> {
     segments: Vec<(std::ops::Range<usize>, TransmissionModel<'a>)>,
     bins: usize,
     entries: Vec<(Role, Parameter)>,
+    names: Vec<String>,
     start: Vec<f64>,
     bounds: Vec<(f64, f64)>,
     lines: Option<Vec<LineCoverage>>,
@@ -198,11 +200,19 @@ impl<'a> Prepared<'a> {
             .into_iter()
             .map(|(_, x, b)| (x, b))
             .unzip();
+        if layout.densities.len() != config.groups.len() {
+            return Err(TransmissionError::InvalidInput);
+        }
+        let entries = layout.entries();
         Ok(Self {
             segments,
             bins: times.len(),
             reference_energy_ev: layout.normalization.reference_ev,
-            entries: layout.entries(),
+            names: entries
+                .iter()
+                .map(|(role, _)| role.label(&layout.instrument, config.groups))
+                .collect(),
+            entries,
             start,
             bounds,
             lines: line_coverage(times, edges, config),
@@ -281,7 +291,8 @@ impl<'a> Prepared<'a> {
         let mut errors = covariance.iter().enumerate().map(|(i, row)| row[i].sqrt());
         self.entries
             .iter()
-            .map(|&(role, parameter)| {
+            .zip(&self.names)
+            .map(|(&(role, parameter), name)| {
                 let (value, bound, identified) = match parameter {
                     Parameter::Fixed(x) => (x, ActiveBound::Fixed, false),
                     Parameter::Free { .. } => {
@@ -296,6 +307,7 @@ impl<'a> Prepared<'a> {
                 };
                 Estimate {
                     role,
+                    name: name.clone(),
                     value,
                     bound,
                     standard_error,
@@ -305,26 +317,28 @@ impl<'a> Prepared<'a> {
     }
 
     fn error(&self, error: LmError, level: usize) -> TransmissionError {
-        let free_role = |parameter| {
+        let free_name = |j| {
             self.entries
                 .iter()
-                .filter(|(_, p)| matches!(p, Parameter::Free { .. }))
-                .nth(parameter)
+                .zip(&self.names)
+                .filter(|((_, p), _)| matches!(p, Parameter::Free { .. }))
+                .nth(j)
                 .unwrap()
-                .0
+                .1
+                .clone()
         };
         let last = |s: LmState, insensitive: Vec<usize>| LastIterate {
             refinement_level: level,
             parameters: self.estimates(&s, &[], &[]),
-            insensitive: insensitive.into_iter().map(free_role).collect(),
-            moving: s.moving.iter().copied().map(free_role).collect(),
+            insensitive: insensitive.into_iter().map(free_name).collect(),
+            moving: s.moving.iter().copied().map(free_name).collect(),
             cancelled: s.cancelled,
             chi_square: s.chi_square,
             iterations: s.iterations,
         };
         match error {
             LmError::LostSensitivity { parameter } => TransmissionError::LostSensitivity {
-                role: free_role(parameter),
+                role: free_name(parameter),
             },
             LmError::Model(e) => e.into(),
             LmError::InvalidInput => TransmissionError::InvalidInput,
@@ -335,7 +349,7 @@ impl<'a> Prepared<'a> {
             LmError::NonFiniteJacobian { point, parameter } => {
                 TransmissionError::NonFiniteJacobian {
                     point,
-                    role: free_role(parameter),
+                    role: free_name(parameter),
                 }
             }
             LmError::InsufficientPoints { included, free } => {
@@ -685,19 +699,7 @@ pub fn calibrate_transmission_with_control(
         .map_err(TransmissionError::from)?;
     let mut result = Calibration::new(scale, resolution);
     use CalibrationRole::*;
-    let widths: &[CalibrationRole] = match config.layout.instrument {
-        crate::Instrument::Fixed(_) => &[],
-        crate::Instrument::Gaussian(_) => &[TimingWidth, PathWidth, DecayTime],
-        crate::Instrument::Tabulated { .. } => &[WidthScale, WidthExponent],
-        crate::Instrument::Moderator { .. } => &[
-            AlphaSqrt,
-            AlphaConstant,
-            Beta,
-            StorageFraction,
-            BurstSigma,
-            ChannelFwhm,
-        ],
-    };
+    let widths = config.layout.instrument.roles();
     let mut free_column = 0;
     let mut indices = Vec::new();
     for p in &fit.parameters {
