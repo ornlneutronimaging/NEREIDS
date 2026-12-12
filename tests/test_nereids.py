@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -54,7 +55,7 @@ def test_energy_to_tof():
 
 def test_tof_to_energy_centers():
     centers = nr.tof_to_energy_centers(np.array([100., 120., 150.]), 10., 2.)
-    np.testing.assert_allclose(centers, ENERGY_TIME * 100 / np.array([118 * 148, 98 * 118]))
+    np.testing.assert_allclose(centers, ENERGY_TIME * 100 / np.array([133**2, 108**2]))
 
 
 def test_create_resonance_data(iron):
@@ -66,9 +67,28 @@ def test_load_endf_file():
     assert (data.z, data.a, data.awr) == (26, 56, 55.45443)
 
 
-def test_load_endf():
+def test_load_endf(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="Unknown library"):
         nr.load_endf(26, 56, library="invalid")
+    if sys.platform in ("linux", "darwin"):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        cache = tmp_path / "Library/Caches" if sys.platform == "darwin" else tmp_path
+        folder = cache / "nereids/endf/JEFF-3.3"
+        folder.mkdir(parents=True)
+        (folder / "Fe-56.endf").write_bytes((DATA / "endf/parameters/Fe-56.endf").read_bytes())
+        iron = nr.load_endf(26, 56, library="jeff3.3")
+        assert iron.endf_library == "JEFF-3.3"
+        group = nr.IsotopeGroup.custom("Fe", [(26, 56, 1.)])
+        group.load_endf(library="JEFF-3.3")
+        data = nr.analysis.Dataset.transmission([.8] * 3, [.01] * 3, energies_ev=E, endf_library="endf8.0")
+        for item in (iron, group, nr.IsotopeGroup.from_data("Fe", [(iron, 1.)])):
+            settings = nr.analysis.defaults.fit(data, [item])
+            settings.spectrum.groups[0].density = nr.analysis.Param.fixed(0.)
+            settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
+            fit = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [item], settings)
+            assert fit.provenance.endf_library == "JEFF-3.3"
+        assert data.endf_library == "ENDF/B-VIII.0"
 
 
 def test_cross_sections(iron):
@@ -80,6 +100,8 @@ def test_doppler_broaden(iron):
 
 
 def test_forward_model(iron):
+    direct = nr.analysis.predict(E, [(iron, .00015)], temperature_k=0.)
+    np.testing.assert_array_equal(direct.predicted, nr.forward_model(E, [(iron, .00015)], temperature_k=0.))
     np.testing.assert_allclose(nr.forward_model(E, [(iron, .00015)], temperature_k=0.),
                                np.exp(-.00015 * slbw(E)), rtol=1e-6)
 
@@ -114,7 +136,31 @@ def _trace_contrast():
 
 
 def test_trace_detectability(iron):
+    def detect(ppm, incident, threshold):
+        return nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, ppm)], E,
+                                         i0=incident, snr_threshold=threshold)
+
+    for invalid in (-1., np.nan, np.inf):
+        with pytest.raises(nr.AnalysisError, match="concentration"):
+            detect(invalid, 1., 1.)
+        with pytest.raises(nr.AnalysisError, match="threshold"):
+            detect(1., 1., invalid)
+    for invalid in (0., -1., np.nan, np.inf):
+        with pytest.raises(nr.AnalysisError, match="Incident counts"):
+            detect(1., invalid, 1.)
+    for inputs in [(0., .9, 0.), (.09, .9, 10.1), (1_000_001., 1e12, .01)]:
+        assert len(detect(*inputs)) == 1
+    for n in (0, 1):
+        with pytest.raises(nr.AnalysisError, match="at least two"):
+            nr.analysis.energy_grid(1., 100., n)
+    for n in (2, 10, 99, 50_001):
+        assert len(nr.analysis.energy_grid(1., 100., n)) == n
+
     report = nr.trace_detectability(iron, .00015, iron, 10000., E, 1e6, temperature_k=0.)
+    (_, direct), = nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, 10000.)],
+                                             E, i0=1e6, temperature_k=0.)
+    np.testing.assert_array_equal(direct.delta_t_spectrum, report.delta_t_spectrum)
+    assert direct.peak_snr == report.peak_snr
     np.testing.assert_allclose(report.delta_t_spectrum, _trace_contrast(), rtol=1e-6)
 
 
@@ -153,6 +199,18 @@ def test_normalize():
     assert inspect.signature(nr.normalize).parameters["dark_scales"].default == (1., 1.)
     sample = np.array([[[20., 40.]], [[60., 80.]]])
     beam = np.full_like(sample, 100.)
+    for invalid in (0., -1., np.nan):
+        with pytest.raises(nr.AnalysisError, match="sample proton charge"):
+            nr.normalize(sample, beam, invalid, 1.)
+    for charges in [(.0009, 2.), (1., 1_000_001.), (2e12, 3e12)]:
+        ratio = charges[0] / charges[1]
+        measured, _ = nr.normalize(sample, beam, *charges)
+        np.testing.assert_allclose(measured, sample / beam / ratio)
+        data = nr.analysis.Dataset.counts(sample, beam, [1., 2., 3.], proton_charges=charges,
+                                          detect_pixels=False)
+        pixel = nr.analysis.spectrum(data, nr.analysis.Selection.pixel(0, 0))
+        assert pixel.exposure_source == "charges"
+        np.testing.assert_allclose(pixel.values, sample[:, 0, 0] / 100 / ratio)
     transmission, sigma = nr.normalize(sample, beam, 4., 2.)
     np.testing.assert_allclose(transmission, sample / 200)
     np.testing.assert_allclose(sigma, np.sqrt(sample + sample**2 / 100) / 200)

@@ -94,69 +94,7 @@ struct LineCoverage {
     from_previous: bool,
 }
 
-fn line_coverage(
-    times: &[f64],
-    edges: Option<&[f64]>,
-    config: &TransmissionConfig<'_>,
-) -> Option<Vec<LineCoverage>> {
-    let layout = &config.layout;
-    if matches!(layout.temperature_k, Parameter::Fixed(_)) {
-        return None;
-    }
-    let scale = EnergyScale {
-        t0_us: layout.time_zero_us.value(),
-        flight_path_m: layout.path_m.value(),
-    };
-    let mut centers = Vec::new();
-    for (group, density) in config.groups.iter().zip(&layout.densities) {
-        if matches!(density, Parameter::Fixed(0.0)) {
-            continue;
-        }
-        for (isotope, fraction) in group {
-            if *fraction == 0.0 {
-                continue;
-            }
-            for range in &isotope.ranges {
-                let ordinary = range
-                    .l_groups
-                    .iter()
-                    .flat_map(|g| g.resonances.iter().map(|r| r.energy));
-                let limited = range
-                    .rml
-                    .iter()
-                    .flat_map(|r| &r.spin_groups)
-                    .flat_map(|g| g.resonances.iter().map(|r| r.energy));
-                centers.extend(
-                    ordinary
-                        .chain(limited)
-                        .filter(|&e| {
-                            e > 0.0
-                                && e >= range.energy_low
-                                && e <= range.energy_high
-                                && range.is_evaluable(e)
-                        })
-                        .map(|e| scale.tof_us(e)),
-                );
-            }
-        }
-    }
-    centers.sort_by(f64::total_cmp);
-
-    let contains = |a: f64, b: f64| {
-        let i = centers.partition_point(|&c| c < a.min(b));
-        centers.get(i).is_some_and(|&c| c <= a.max(b))
-    };
-    Some(
-        times
-            .iter()
-            .enumerate()
-            .map(|(i, &time)| LineCoverage {
-                at_point: edges.map_or_else(|| contains(time, time), |e| contains(e[i], e[i + 1])),
-                from_previous: i > 0 && contains(times[i - 1], time),
-            })
-            .collect(),
-    )
-}
+use estimates::line_coverage;
 
 #[cfg(test)]
 thread_local! { static PREPARED_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
@@ -611,8 +549,9 @@ fn fit_cached<'a>(
 mod estimates;
 mod map;
 pub use map::{
-    Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
-    map_transmission_with_control, map_transmission_with_region,
+    PixelAxis, Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
+    map_transmission_with_control, map_transmission_with_region, visit_transmission_map,
+    visit_transmission_pixels,
 };
 
 pub struct Reference<'a> {
@@ -666,6 +605,48 @@ pub fn predict_transmission_at_level(
         .map(|(_, x, _)| x)
         .collect::<Vec<_>>();
     model.predict(&start).map_err(TransmissionError::from)
+}
+
+pub fn predict_at_level(
+    data: &TransmissionData<'_>,
+    config: &TransmissionConfig<'_>,
+    level: usize,
+    domain_excluded: &[bool],
+    parameters: &[f64],
+) -> Result<Vec<f64>, TransmissionError> {
+    let n = data.times_us.len();
+    if level > 5 || data.sigma.len() != n || data.excluded.is_some_and(|m| m.len() != n) {
+        return Err(TransmissionError::InvalidInput);
+    }
+    let prepare = |level, previous| {
+        Prepared::at_level(
+            data.times_us,
+            config,
+            level,
+            data.bin_edges_us,
+            data.incident_flux,
+            Some(domain_excluded),
+            previous,
+        )
+    };
+    let first = prepare(0, None)?;
+    if parameters.len() != first.start.len() {
+        return Err(TransmissionError::InvalidInput);
+    }
+    let fine;
+    let model = if level == 0 {
+        &first
+    } else {
+        fine = prepare(level, Some(&first))?;
+        &fine
+    };
+    let mut prediction = model.evaluate(parameters, false)?;
+    for (i, value) in prediction.iter_mut().enumerate() {
+        if data.sigma[i] == f64::INFINITY || data.excluded.is_some_and(|mask| mask[i]) {
+            *value = f64::NAN;
+        }
+    }
+    Ok(prediction)
 }
 
 pub fn calibrate_transmission(
@@ -776,6 +757,7 @@ pub fn calibrate_transmission_with_control(
         result,
         CalibrationStatistics {
             max_pre_origin_fraction: fit.max_pre_origin_fraction,
+            threads_used: 1,
             statistic: FitStatistic::ChiSquare(fit.chi_square),
             degrees_of_freedom: fit.degrees_of_freedom,
             termination: match fit.termination {

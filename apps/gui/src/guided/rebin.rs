@@ -1,5 +1,6 @@
 //! Count and edge rebinning for the guided workflow.
 
+use crate::quantity as q;
 use std::sync::Arc;
 
 use crate::state::{AppState, InputMode};
@@ -9,12 +10,6 @@ use nereids_io::spectrum::SpectrumValueKind;
 
 /// Render the Rebin step.
 pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
-    design::content_header(
-        ui,
-        "Rebin Energy Axis",
-        "Optionally coarsen the energy binning (this step can be skipped)",
-    );
-
     let n_bins = current_bin_count(state);
 
     design::card_with_header(ui, "Rebinning", None, |ui| {
@@ -23,7 +18,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
         if let Some(n) = n_bins {
             ui.label(format!("Current bins: {n}"));
         } else {
-            ui.label(egui::RichText::new("No spectrum data available.").color(tc.fg3));
+            ui.label(egui::RichText::new("No spectrum data available.").color(tc.fg2));
             return;
         }
         let n = n_bins.unwrap();
@@ -38,31 +33,42 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                     design::BadgeVariant::Green,
                 );
                 if ui.button("Undo").clicked() {
-                    state.sample_data = None;
-                    state.open_beam_data = None;
-                    state.open_beam_tof_axis = None;
-                    state.spectrum_values = None;
-                    state.rebin_applied = false;
-                    state.rebin_factor = 1;
-                    state.load_error = false;
-                    state.invalidate_results();
-                    state.log_provenance(
-                        crate::state::ProvenanceEventKind::ConfigChanged,
-                        "Rebin undone — reloading original data",
-                    );
-                    state.guided_step = crate::state::GuidedStep::Load;
+                    crate::edits::replace(state, "reload the original bins".into(), |state| {
+                        state.sample_data = None;
+                        state.open_beam_data = None;
+                        state.open_beam_tof_axis = None;
+                        state.axis.values.clear();
+                        state.rebin_applied = false;
+                        state.rebin_factor = 1;
+                        state.load_error = false;
+                        state.invalidate_results();
+                        state.log_provenance(
+                            crate::state::ProvenanceEventKind::ConfigChanged,
+                            "Rebin undone — reloading original data",
+                        );
+                        state.guided_step = crate::state::GuidedStep::Load;
+                    });
                 }
             });
         } else if let Err(message) = rebin_inputs(state) {
-            ui.label(egui::RichText::new(message).color(tc.fg3));
+            if !state
+                .notices
+                .active
+                .iter()
+                .any(|n| n.operation == Some(crate::notice::Operation::Rebin))
+            {
+                ui.label(egui::RichText::new(message.to_string()).color(tc.fg2));
+            }
         } else {
             ui.horizontal(|ui| {
-                ui.label("Factor:");
-                ui.add(
-                    egui::DragValue::new(&mut state.rebin_factor)
-                        .range(1..=n)
-                        .speed(0.2),
-                );
+                design::field(ui, "Factor", "", "", |ui| {
+                    ui.add(
+                        q::NUMBER
+                            .input(&mut state.rebin_factor)
+                            .range(1..=n)
+                            .speed(0.2),
+                    )
+                });
                 for &f in &[2, 4, 8] {
                     if f <= n
                         && ui
@@ -78,7 +84,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 let n_new = n.div_ceil(state.rebin_factor);
                 ui.label(
                     egui::RichText::new(format!("{n} \u{2192} {n_new} bins"))
-                        .size(12.0)
+                        .size(crate::theme::size(ui, 12.0))
                         .color(tc.fg2),
                 );
             }
@@ -86,68 +92,69 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui.add_space(4.0);
 
             let can_apply = state.rebin_factor > 1 && state.sample_data.is_some();
-            ui.add_enabled_ui(can_apply, |ui| {
-                if ui.button("Apply Rebinning").clicked()
-                    && let Err(message) = apply_rebin(state)
-                {
-                    state.status_message = message;
+            crate::theme::enabled_ui(ui, can_apply, |ui| {
+                if ui.button("Apply Rebinning").clicked() {
+                    start(state);
                 }
             });
+            if !can_apply {
+                ui.label("Select a factor greater than one to combine bins.");
+            }
         }
     });
 
     if let Some(n) = n_bins {
         let label = format!("{n}");
-        design::stat_row(ui, &[(&label, "energy bins")]);
-    }
-
-    match design::nav_buttons(ui, Some("\u{2190} Back"), "Continue \u{2192}", true, "") {
-        design::NavAction::Back => state.nav_prev(),
-        design::NavAction::Continue => state.nav_next(),
-        design::NavAction::None => {}
+        design::stat_row(ui, &[(&label, crate::quantity::ENERGY_BINS)]);
     }
 }
 
 fn current_bin_count(state: &AppState) -> Option<usize> {
-    let vals = state.spectrum_values.as_ref()?;
-    Some(if state.spectrum_kind == SpectrumValueKind::BinEdges {
+    let vals = state.spectrum_values()?;
+    Some(if state.axis.kind == SpectrumValueKind::BinEdges {
         vals.len().saturating_sub(1)
     } else {
         vals.len()
     })
 }
 
-fn rebin_inputs(state: &AppState) -> Result<(), String> {
+pub(crate) fn start(state: &mut AppState) {
+    let op = crate::notice::Operation::Rebin;
+    crate::jobs::start(state, op, move |s| {
+        if let Err(error) = apply_rebin(s) {
+            s.notices.analysis(op, error);
+        }
+    });
+}
+
+fn rebin_inputs(state: &AppState) -> Result<(), nereids_analysis::AnalysisError> {
     if state.input_mode == InputMode::TransmissionTiff
         || (state.input_mode == InputMode::TiffPair && state.open_beam_data.is_none())
     {
-        return Err("Rebinning requires sample and open-beam counts.".into());
+        return Err(crate::notice::operation::rebin_counts());
     }
-    if state.spectrum_kind != SpectrumValueKind::BinEdges {
-        return Err("Rebinning requires bin edges.".into());
+    if state.axis.kind != SpectrumValueKind::BinEdges {
+        return Err(crate::notice::operation::missing_edges());
     }
     let sample = state
         .sample_data
         .as_ref()
-        .ok_or("Load sample counts to rebin.")?;
+        .ok_or_else(crate::notice::operation::missing_sample)?;
     let edges = state
-        .spectrum_values
-        .as_ref()
-        .ok_or("Load bin edges to rebin.")?;
+        .spectrum_values()
+        .ok_or_else(crate::notice::operation::missing_edges)?;
     if edges.len().checked_sub(1) != Some(sample.shape()[0])
         || state
             .open_beam_data
             .as_ref()
             .is_some_and(|ob| ob.shape() != sample.shape())
     {
-        return Err(
-            "Rebinning requires matching sample, open-beam and bin-edge dimensions.".into(),
-        );
+        return Err(crate::notice::operation::rebin_shape());
     }
     Ok(())
 }
 
-pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), String> {
+pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> {
     rebin_inputs(state)?;
     state.invalidate_fit_results();
     let factor = state.rebin_factor;
@@ -156,18 +163,18 @@ pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), String> {
         .open_beam_data
         .as_ref()
         .map(|counts| Arc::new(nereids_io::reduce::rebin_counts(counts, factor)));
-    let edges = nereids_io::reduce::rebin_edges(state.spectrum_values.as_ref().unwrap(), factor);
+    let edges = nereids_io::reduce::rebin_edges(state.spectrum_values().unwrap(), factor);
     state.preview_image = Some(sample.sum_axis(ndarray::Axis(0)));
     state.sample_data = Some(Arc::new(sample));
     state.open_beam_data = ob;
-    state.spectrum_values = Some(Arc::new(edges));
+    state.axis.values = edges;
     if state.open_beam_tof_axis.is_some() {
-        state.open_beam_tof_axis = state.spectrum_values.clone();
+        state.open_beam_tof_axis = state.spectrum_values().cloned().map(Arc::new);
     }
 
     state.rebin_applied = true;
     state.energies = None;
-    state.status_message = format!("Rebinned by factor {factor}");
+    state.notices.info(format!("Rebinned by factor {factor}"));
     state.log_provenance(
         crate::state::ProvenanceEventKind::ConfigChanged,
         format!("Rebinned by factor {factor}"),

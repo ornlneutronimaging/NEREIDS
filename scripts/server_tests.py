@@ -10,6 +10,7 @@ from pathlib import Path
 
 from branch_tests import MANIFEST, owner, suite_target
 from check_graph import metadata
+from check_gui import check_gui
 from test_tiers import rust_annotations, tier, workspace_files
 
 
@@ -59,6 +60,8 @@ def libtest_suites(scope):
 
 
 def rust_suites(packages, pattern):
+    if not packages or "nereids-gui" in packages:
+        check_gui()
     scope = [arg for p in packages for arg in ("-p", p)] if packages else ["--workspace", "--exclude", "nereids-python"]
     discover = nextest_suites if shutil.which("cargo-nextest") else libtest_suites
     annotations = rust_annotations(workspace_files())
@@ -129,19 +132,21 @@ def main():
     if args.filter and not args.package:
         parser.error("--filter requires --package")
     report = []
-    scope, groups = rust_suites(args.package, args.filter)
-    gate, foil = rust_tests(scope, args.filter, groups)
-    if not args.package or foil:
-        setup = run(["pixi", "run", "build"]).returncode
-        if setup:
-            return gate or setup
-        foil_python = subprocess.check_output(
-            ["pixi", "run", "python", "-c", "import nereids, scipy, sys; print(sys.executable)"], text=True
-        ).strip()
-        for command in foil:
-            status = run(command, env={**os.environ, "PYTHON": foil_python}).returncode
-            gate = gate or status
     with tempfile.TemporaryDirectory() as tmp:
+        if not args.package:
+            os.environ["NEREIDS_GUI_REPORTS"] = str(Path(tmp) / "gui-reports.json")
+        scope, groups = rust_suites(args.package, args.filter)
+        gate, foil = rust_tests(scope, args.filter, groups)
+        if not args.package or foil:
+            setup = run(["pixi", "run", "build"]).returncode
+            if setup:
+                return gate or setup
+            foil_python = subprocess.check_output(
+                ["pixi", "run", "python", "-c", "import nereids, scipy, sys; print(sys.executable)"], text=True
+            ).strip()
+            for command in foil:
+                status = run(command, env={**os.environ, "PYTHON": foil_python}).returncode
+                gate = gate or status
         json_file = Path(tmp) / "pytest.json"
         if not args.package:
             setup = run(["pixi", "run", "python", "-c", "import fastmcp, h5py, tifffile"]).returncode

@@ -86,6 +86,7 @@ impl Reference {
 #[derive(Clone)]
 struct CalibrationModel<'a> {
     level: usize,
+    workers: usize,
     data: &'a CountsData,
     config: &'a CountsConfig,
     plans: Vec<GroupPlan<'a>>,
@@ -140,109 +141,151 @@ impl CalibrationModel<'_> {
                 r
             })
             .collect::<Vec<_>>();
-        for (i, bound) in self.geometry.iter().enumerate().filter(|(_, b)| b.free()) {
-            let h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
-            let mut left = p.to_vec();
-            let mut right = p.to_vec();
-            left[i] = (p[i] - h).max(bound.lower);
-            right[i] = (p[i] + h).min(bound.upper);
-            let width = right[i] - left[i];
-            if width <= 0.0 {
-                return Err(CountsError::UnidentifiableParameters(format!(
-                    "{} at the supplied displacement bounds",
-                    self.parameter_names[i]
-                )));
-            }
-            let is_shape =
-                i >= 2 && matches!(self.reference.kernel, CalibrationKernel::Moderator(_));
-            if is_shape && i >= 6 && !self.reference.variance(i) && p[i] == 0. {
-                continue;
-            }
-
-            let feasible = |v: &mut [f64]| {
-                let mut halvings = 0;
-                loop {
-                    let prediction = if is_shape {
-                        let c = self.reference.calibration(v)?;
-                        model.predict_shape(&p[n..], &c.resolution)
-                    } else {
-                        self.predict(v)
+        let indices: Vec<_> = self
+            .geometry
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| b.free().then_some(i))
+            .collect();
+        for batch in indices.chunks(self.workers) {
+            let columns = std::thread::scope(|scope| {
+                let jobs: Vec<_> = batch[1..]
+                    .iter()
+                    .map(|&i| {
+                        let m = self.clone();
+                        std::thread::Builder::new().spawn_scoped(scope, move || m.column(p, i))
+                    })
+                    .collect();
+                let mut columns = vec![self.column(p, batch[0])];
+                // Join every worker even if an earlier column failed.
+                for (&i, job) in batch[1..].iter().zip(jobs) {
+                    let failure = |reason| CountsError::DerivativeWorker {
+                        parameter: self.parameter_names[i].clone(),
+                        reason,
                     };
-                    match prediction {
-                        Err(CountsError::Resolution(
-                            e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
-                        )) => break Ok(Err(CountsError::PreOriginLimit(e))),
-                        Err(
-                            e @ CountsError::Resolution(
-                                nereids_physics::resolution::ResolutionError::ResponseSize {
-                                    ..
-                                },
-                            ),
-                        ) => break Ok(Err(e)),
-                        Err(e @ CountsError::InvalidBin { .. }) if v[i] != p[i] => {
-                            let next = v[i].midpoint(p[i]);
-                            if halvings == 30 || next == v[i] || next == p[i] {
-                                break Ok(Err(e));
-                            }
-                            halvings += 1;
-                            v[i] = next;
-                        }
-                        Err(e) => break Err(e),
-                        Ok(y) => break Ok(Ok(y)),
-                    }
+                    columns.push(match job {
+                        Ok(job) => job.join().unwrap_or_else(|_| Err(failure("panicked"))),
+                        Err(_) => Err(failure("could not start")),
+                    });
                 }
-            };
-            let (l, r, width) = match (feasible(&mut left)?, feasible(&mut right)?) {
-                (Ok(l), Ok(r)) => (l, r, right[i] - left[i]),
-                (Err(_), Ok(r)) if right[i] > p[i] => {
-                    left[i] = p[i];
-                    (self.predict(p)?, r, right[i] - p[i])
-                }
-                (Ok(l), Err(_)) if left[i] < p[i] => {
-                    right[i] = p[i];
-                    (l, self.predict(p)?, p[i] - left[i])
-                }
-                (Err(e), _) | (_, Err(e)) => return Err(e),
-            };
-            let symmetric = left[i] < p[i]
-                && right[i] > p[i]
-                && (right[i] - p[i] - (p[i] - left[i])).abs() <= f64::EPSILON * p[i].abs().max(1.);
-            left[i] = f64::midpoint(p[i], left[i]);
-            right[i] = f64::midpoint(p[i], right[i]);
-            let inner_width = right[i] - left[i];
-            if inner_width == 0. {
-                return Err(CountsError::UnidentifiableParameters(format!(
-                    "{} at the supplied displacement bounds",
-                    self.parameter_names[i]
-                )));
-            }
-            let (inner_left, inner_right) = match (feasible(&mut left)?, feasible(&mut right)?) {
-                (Ok(l), Ok(r)) if right[i] - left[i] == inner_width => (l, r),
-                _ => {
-                    for (bin, row) in rows.iter_mut().enumerate() {
-                        row[i] = (r[bin] - l[bin]) / width;
-                    }
-                    continue;
-                }
-            };
-            let multiplier = if symmetric { 4. } else { 2. };
-            for (bin, row) in rows.iter_mut().enumerate() {
-                let inner = (inner_right[bin] - inner_left[bin]) / inner_width;
-                let outer = (r[bin] - l[bin]) / width;
-                row[i] = (multiplier * inner - outer) / (multiplier - 1.);
-                if !row[i].is_finite() {
-                    return Err(self.data.invalid_bin(
-                        bin,
-                        format!("derivative for {}", self.parameter_names[i]),
-                        row[i],
-                    ));
+                columns
+            });
+            for (&i, column) in batch.iter().zip(columns) {
+                for (row, v) in rows.iter_mut().zip(column?) {
+                    row[i] = v;
                 }
             }
         }
         Ok(rows)
     }
+    fn column(&self, p: &[f64], i: usize) -> Result<Vec<f64>, CountsError> {
+        let base = self.cache.borrow().clone();
+        let result = self.difference(p, i);
+        self.cache.replace(base);
+        result
+    }
+    fn difference(&self, p: &[f64], i: usize) -> Result<Vec<f64>, CountsError> {
+        let bound = &self.geometry[i];
+        let h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
+        let mut left = p.to_vec();
+        let mut right = p.to_vec();
+        left[i] = (p[i] - h).max(bound.lower);
+        right[i] = (p[i] + h).min(bound.upper);
+        let width = right[i] - left[i];
+        if width <= 0.0 {
+            return Err(CountsError::UnidentifiableParameters(format!(
+                "{} at the supplied displacement bounds",
+                self.parameter_names[i]
+            )));
+        }
+        let is_shape = i >= 2 && matches!(self.reference.kernel, CalibrationKernel::Moderator(_));
+        if is_shape && i >= 6 && !self.reference.variance(i) && p[i] == 0. {
+            return Ok(vec![0.; self.data.open.len() * 2]);
+        }
+
+        let feasible = |v: &mut [f64]| {
+            let mut halvings = 0;
+            loop {
+                let prediction = if is_shape {
+                    let c = self.reference.calibration(v)?;
+                    self.prepare(p)?
+                        .predict_shape(&p[self.geometry.len()..], &c.resolution)
+                } else {
+                    self.predict(v)
+                };
+                match prediction {
+                    Err(CountsError::Resolution(
+                        e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
+                    )) => break Ok(Err(CountsError::PreOriginLimit(e))),
+                    Err(
+                        e @ CountsError::Resolution(
+                            nereids_physics::resolution::ResolutionError::ResponseSize { .. },
+                        ),
+                    ) => break Ok(Err(e)),
+                    Err(e @ CountsError::InvalidBin { .. }) if v[i] != p[i] => {
+                        let next = v[i].midpoint(p[i]);
+                        if halvings == 30 || next == v[i] || next == p[i] {
+                            break Ok(Err(e));
+                        }
+                        halvings += 1;
+                        v[i] = next;
+                    }
+                    Err(e) => break Err(e),
+                    Ok(y) => break Ok(Ok(y)),
+                }
+            }
+        };
+        let (l, r, width) = match (feasible(&mut left)?, feasible(&mut right)?) {
+            (Ok(l), Ok(r)) => (l, r, right[i] - left[i]),
+            (Err(_), Ok(r)) if right[i] > p[i] => {
+                left[i] = p[i];
+                (self.predict(p)?, r, right[i] - p[i])
+            }
+            (Ok(l), Err(_)) if left[i] < p[i] => {
+                right[i] = p[i];
+                (l, self.predict(p)?, p[i] - left[i])
+            }
+            (Err(e), _) | (_, Err(e)) => return Err(e),
+        };
+        let symmetric = left[i] < p[i]
+            && right[i] > p[i]
+            && (right[i] - p[i] - (p[i] - left[i])).abs() <= f64::EPSILON * p[i].abs().max(1.);
+        left[i] = f64::midpoint(p[i], left[i]);
+        right[i] = f64::midpoint(p[i], right[i]);
+        let inner_width = right[i] - left[i];
+        if inner_width == 0. {
+            return Err(CountsError::UnidentifiableParameters(format!(
+                "{} at the supplied displacement bounds",
+                self.parameter_names[i]
+            )));
+        }
+        let (inner_left, inner_right) = match (feasible(&mut left)?, feasible(&mut right)?) {
+            (Ok(l), Ok(r)) if right[i] - left[i] == inner_width => (l, r),
+            _ => {
+                return Ok(r.iter().zip(&l).map(|(r, l)| (r - l) / width).collect());
+            }
+        };
+        let multiplier = if symmetric { 4. } else { 2. };
+        let mut column = vec![0.; l.len()];
+        for (bin, v) in column.iter_mut().enumerate() {
+            let inner = (inner_right[bin] - inner_left[bin]) / inner_width;
+            let outer = (r[bin] - l[bin]) / width;
+            *v = (multiplier * inner - outer) / (multiplier - 1.);
+            if !v.is_finite() {
+                return Err(self.data.invalid_bin(
+                    bin,
+                    format!("derivative for {}", self.parameter_names[i]),
+                    *v,
+                ));
+            }
+        }
+        Ok(column)
+    }
 }
 impl PoissonModel for CalibrationModel<'_> {
+    fn trust_region(&self) -> bool {
+        true
+    }
     fn log_intensities(&self) -> std::ops::Range<usize> {
         self.log_intensities.clone()
     }
@@ -312,6 +355,16 @@ pub fn predict_counts_at_level(
     let mut p: Vec<_> = model.parameters.iter().map(|v| v.initial).collect();
     p[model.beam_start..model.norm_start].copy_from_slice(beam);
     model.expected(&p).map_err(CountsError::from)
+}
+
+pub(crate) fn calibration_workers(limit: Option<usize>, bins: usize, columns: usize) -> usize {
+    if bins < 1024 || columns < 2 {
+        return 1;
+    }
+    limit
+        .or_else(|| std::env::var("RAYON_NUM_THREADS").ok()?.parse().ok())
+        .unwrap_or(1)
+        .clamp(1, columns.min(4))
 }
 
 pub fn calibrate_counts(
@@ -394,6 +447,11 @@ fn fit_reference(
     let sources = sources_at(0)?;
     let mut model = CalibrationModel {
         level: 0,
+        workers: calibration_workers(
+            control.threads,
+            data.open.len(),
+            geometry.iter().filter(|p| p.free()).count(),
+        ),
         data,
         config,
         cache: Default::default(),
@@ -565,6 +623,7 @@ fn fit_reference(
         .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
     let stats = CalibrationStatistics {
+        threads_used: model.workers,
         statistic: FitStatistic::Deviance(2. * fit.half_deviance),
         degrees_of_freedom: fit.degrees_of_freedom,
         termination: "stationary",
@@ -624,6 +683,7 @@ pub(crate) fn moderator_columns(
     point[6] = point[6].powi(2);
     let model = CalibrationModel {
         level,
+        workers: 3,
         data,
         config,
         reference,
@@ -639,6 +699,10 @@ pub(crate) fn moderator_columns(
     let mut params: Vec<_> = base.parameters.iter().map(|x| x.initial).collect();
     params[base.beam_start..base.norm_start].copy_from_slice(beam);
     point.extend(params);
+    assert!(Arc::ptr_eq(
+        model.layout.get().unwrap(),
+        model.clone().layout.get().unwrap()
+    ));
     let jac = if columns {
         model.derivatives(&point).unwrap()
     } else {

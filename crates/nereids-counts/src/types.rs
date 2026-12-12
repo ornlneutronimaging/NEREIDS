@@ -120,6 +120,7 @@ pub struct CountsFit {
     pub max_pre_origin_fraction: f64,
     pub parameter_names: Vec<String>,
     /// Regional covariance is conditional on the supplied or pooled beam shape.
+    pub beam_gain: Option<f64>,
     pub beam_shape_held: bool,
     pub refinement_level: usize,
     /// Maximum shift in standard errors, or None in the absence of an interior parameter.
@@ -146,6 +147,7 @@ pub struct CountsFit {
 pub struct CountsStop {
     /// Final omitted flat-flux fraction, limit and grid reselections at this level.
     pub omission: Option<(f64, f64, usize)>,
+    pub response_error: Option<Box<nereids_physics::resolution::ResolutionError>>,
     pub last_invalid: Option<Box<CountsError>>,
     pub refinement_level: usize,
     pub parameter_names: Vec<String>,
@@ -165,6 +167,9 @@ impl CountsStop {
             .as_ref()
             .map(|e| format!(" {e}"))
             .unwrap_or_default();
+        if let Some(e) = &self.response_error {
+            detail.push_str(&format!(" {e}"));
+        }
         if let Some((fraction, limit, repeats)) = self.omission {
             detail.push_str(&format!(" Omitted flat-flux fraction {fraction:.16e}, pre_origin_limit {limit:.16e}, grid reselections {repeats}."));
         }
@@ -194,10 +199,19 @@ pub enum CountsError {
     EdgesRequired,
     #[error("{0}")]
     InvalidInput(&'static str),
+    #[error(
+        "Calibrate the moderator shape first and pass the fixed calibration to the counts map."
+    )]
+    FreeModeratorMap,
     #[error("fit cannot identify {0}")]
     Unidentifiable(&'static str),
     #[error("fit cannot identify {0}")]
     UnidentifiableParameters(String),
+    #[error("Calibration derivative worker for {parameter} {reason}.")]
+    DerivativeWorker {
+        parameter: String,
+        reason: &'static str,
+    },
     #[error("no included counts")]
     NoCounts,
     #[error("Invalid {quantity} ({value}) for the {arm} arm at bin {bin}, time {time_us} µs.")]

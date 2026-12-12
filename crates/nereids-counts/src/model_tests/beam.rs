@@ -113,6 +113,7 @@ pub(super) fn refinement_budget() {
     let seen = std::cell::Cell::new(None);
     let budget = std::cell::Cell::new(None);
     let control = FitControl {
+        threads: None,
         max_iterations: 40,
         progress: &|i, _, _| {
             if seen.replace(Some(i)) == Some(i) {

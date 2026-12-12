@@ -1,4 +1,16 @@
 use super::*;
+use crate::quantity as q;
+
+fn read_width_flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[bool; 2]>, D::Error> {
+    serde::Deserialize::deserialize(d).map(Some)
+}
+
+fn write_width_flags<S: serde::Serializer>(
+    flags: &Option<[bool; 2]>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&flags.unwrap_or_default(), s)
+}
 
 /// Preferences and pipeline selections retained across sessions.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -11,7 +23,7 @@ pub(crate) struct SessionCache {
     /// Beamline flight path (m).
     pub(crate) flight_path_m: f64,
     /// Beamline delay (μs).
-    pub(crate) delay_us: f64,
+    pub(crate) delay_us: Option<f64>,
     /// Temperature (K).
     pub(crate) temperature_k: f64,
     /// Proton charge sample.
@@ -22,12 +34,23 @@ pub(crate) struct SessionCache {
     pub(crate) isotopes: Vec<CachedIsotope>,
     /// Selected ENDF library name.
     pub(crate) endf_library_name: String,
+    #[serde(default)]
+    resolution_enabled: bool,
     /// Resolution broadening: "gaussian" or "tabulated".
     pub(crate) resolution_kind: String,
+    #[serde(default)]
+    moderator: Option<([Option<f64>; 6], (f64, f64, usize, usize))>,
     /// Gaussian Δt (μs), only used when resolution_kind == "gaussian".
     pub(crate) resolution_delta_t_us: f64,
     /// Gaussian ΔL (m), only used when resolution_kind == "gaussian".
     pub(crate) resolution_delta_l_m: f64,
+    #[serde(
+        default,
+        deserialize_with = "read_width_flags",
+        serialize_with = "write_width_flags",
+        skip_serializing_if = "Option::is_none"
+    )]
+    widths_unset: Option<[bool; 2]>,
     /// Tabulated resolution file path (if applicable).
     pub(crate) resolution_path: Option<String>,
     /// Energy rebin factor (1 = no rebinning).
@@ -36,12 +59,10 @@ pub(crate) struct SessionCache {
     /// Whether rebinning has been applied.
     #[serde(default)]
     pub(crate) rebin_applied: bool,
-    /// Whether the sidebar is collapsed (icon-only mode).
-    #[serde(default)]
-    pub(crate) sidebar_collapsed: bool,
-    /// Vary the transmission amplitude and additive background.
-    #[serde(default, alias = "background_enabled")]
+    #[serde(default, skip_serializing, alias = "background_enabled")]
     pub(crate) transmission_background: bool,
+    #[serde(default)]
+    background: Option<[nereids_analysis::Param; 5]>,
     #[serde(default, alias = "kl_background_enabled")]
     pub(crate) counts_fit_anorm: bool,
     /// Vary the multiplicative baseline.
@@ -100,7 +121,7 @@ pub(crate) struct CachedGroupMember {
 impl SessionCache {
     /// Build a session cache from the current application state.
     pub(crate) fn from_state(state: &AppState) -> Option<Self> {
-        if state.fitting_type.is_none() || state.data_type.is_none() || state.pipeline.is_empty() {
+        if state.fitting_type.is_none() || state.data_type.is_none() {
             return None;
         }
         Some(Self {
@@ -108,8 +129,8 @@ impl SessionCache {
             data_type: state.data_type,
             input_mode: state.input_mode,
             fit_input: state.fit_input,
-            flight_path_m: state.beamline.flight_path_m,
-            delay_us: state.beamline.delay_us,
+            flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
+            delay_us: state.geometry.time_zero_us,
             temperature_k: state.temperature_k,
             proton_charge_sample: state.proton_charge_sample,
             proton_charge_ob: state.proton_charge_ob,
@@ -125,16 +146,29 @@ impl SessionCache {
                 })
                 .collect(),
             endf_library_name: crate::widgets::design::library_name(state.endf_library).to_string(),
+            resolution_enabled: state.resolution_enabled,
+            moderator: match &state.resolution_mode {
+                ResolutionMode::Moderator { shape, grid } => Some((*shape, *grid)),
+                _ => None,
+            },
             resolution_kind: match &state.resolution_mode {
+                ResolutionMode::Moderator { .. } => "moderator".into(),
                 ResolutionMode::Gaussian { .. } => "gaussian".to_string(),
                 ResolutionMode::Tabulated { .. } => "tabulated".to_string(),
             },
+            widths_unset: Some(match &state.resolution_mode {
+                ResolutionMode::Gaussian {
+                    delta_t_us,
+                    delta_l_m,
+                } => [delta_t_us.is_none(), delta_l_m.is_none()],
+                _ => [true, true],
+            }),
             resolution_delta_t_us: match &state.resolution_mode {
-                ResolutionMode::Gaussian { delta_t_us, .. } => *delta_t_us,
+                ResolutionMode::Gaussian { delta_t_us, .. } => delta_t_us.unwrap_or_default(),
                 _ => 0.0,
             },
             resolution_delta_l_m: match &state.resolution_mode {
-                ResolutionMode::Gaussian { delta_l_m, .. } => *delta_l_m,
+                ResolutionMode::Gaussian { delta_l_m, .. } => delta_l_m.unwrap_or_default(),
                 _ => 0.0,
             },
             resolution_path: match &state.resolution_mode {
@@ -143,8 +177,8 @@ impl SessionCache {
             },
             rebin_factor: state.rebin_factor,
             rebin_applied: state.rebin_applied,
-            sidebar_collapsed: state.sidebar_collapsed,
-            transmission_background: state.transmission_background,
+            transmission_background: false,
+            background: Some(state.transmission_settings.background),
             counts_fit_anorm: state.counts_fit_anorm,
             baseline_enabled: state.baseline_enabled,
             counts_charge_ratio_override: state.counts_charge_ratio_override,
@@ -180,8 +214,9 @@ impl SessionCache {
         state.data_type = self.data_type;
         state.preparation_error = None;
         state.input_mode = self.input_mode;
-        state.beamline.flight_path_m = self.flight_path_m;
-        state.beamline.delay_us = self.delay_us;
+        state.kind_override = None;
+        state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
+        state.geometry.time_zero_us = self.delay_us;
         state.temperature_k = self.temperature_k;
         state.proton_charge_sample = self.proton_charge_sample;
         state.proton_charge_ob = self.proton_charge_ob;
@@ -223,44 +258,41 @@ impl SessionCache {
             })
             .collect();
 
-        state.endf_library = match self.endf_library_name.as_str() {
-            "ENDF/B-VIII.1" => nereids_io::endf::EndfLibrary::EndfB8_1,
-            "JEFF-3.3" => nereids_io::endf::EndfLibrary::Jeff3_3,
-            "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
-            "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
-            "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
-            "ENDF/B-VIII.0" => nereids_io::endf::EndfLibrary::EndfB8_0,
-            _ => nereids_io::endf::EndfLibrary::default(),
-        };
+        state.endf_library =
+            nereids_io::endf::EndfLibrary::from_name(&self.endf_library_name).unwrap_or_default();
 
         state.fit_input = self.fit_input;
 
-        state.resolution_mode = if self.resolution_kind == "tabulated" {
-            if let Some(ref p) = self.resolution_path {
-                ResolutionMode::Tabulated {
-                    path: PathBuf::from(p),
-                    data: None,
-                    error: None,
-                }
-            } else {
-                ResolutionMode::Gaussian {
-                    delta_t_us: self.resolution_delta_t_us,
-                    delta_l_m: self.resolution_delta_l_m,
-                }
-            }
-        } else {
-            ResolutionMode::Gaussian {
-                delta_t_us: self.resolution_delta_t_us,
-                delta_l_m: self.resolution_delta_l_m,
-            }
+        state.resolution_enabled = self.resolution_enabled;
+        let dt = self.resolution_delta_t_us;
+        let dl = self.resolution_delta_l_m;
+        let unset = self.widths_unset.unwrap_or([dt == 0. && dl == 0.; 2]);
+        state.resolution_mode = match (self.resolution_kind.as_str(), &self.resolution_path) {
+            ("moderator", _) => self
+                .moderator
+                .map_or_else(ResolutionMode::moderator, |(shape, grid)| {
+                    ResolutionMode::Moderator { shape, grid }
+                }),
+            ("tabulated", Some(path)) => ResolutionMode::Tabulated {
+                path: PathBuf::from(path),
+                data: None,
+                error: None,
+            },
+            _ => ResolutionMode::Gaussian {
+                delta_t_us: (!unset[0]).then_some(dt),
+                delta_l_m: (!unset[1]).then_some(dl),
+            },
         };
 
         state.rebin_factor = self.rebin_factor;
         state.rebin_applied = self.rebin_applied;
 
-        state.sidebar_collapsed = self.sidebar_collapsed;
-
-        state.transmission_background = self.transmission_background;
+        if let Some(background) = self.background {
+            state.transmission_settings.background = background;
+        } else if self.transmission_background {
+            state.transmission_settings.background[..3]
+                .fill(nereids_analysis::defaults::background(0., true));
+        }
         state.counts_fit_anorm = self.counts_fit_anorm;
         state.baseline_enabled = self.baseline_enabled;
         state.counts_charge_ratio_override = self
@@ -268,28 +300,21 @@ impl SessionCache {
             .or_else(|| self.legacy_charge_ratio.filter(|&c| c != 1.0));
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;
-
-        state.rebuild_pipeline();
     }
 
     /// Describe the cached workflow and isotope selection.
     pub(crate) fn summary(&self) -> String {
-        let fitting = match self.fitting_type {
-            Some(FittingType::Spatial) => "Spatial",
-            Some(FittingType::Single) => "Single",
-            None => "Unknown",
-        };
         let data = match self.data_type {
             Some(DataType::Events) => "Events",
-            Some(DataType::PreNormalized) => "Pre-norm",
-            Some(DataType::Transmission) => "Transmission",
+            Some(DataType::PreNormalized) => q::COUNTS,
+            Some(DataType::Transmission) => q::TRANSMISSION,
             None => "Unknown",
         };
         let n_iso = self.isotopes.iter().filter(|i| i.enabled).count();
         if n_iso > 0 {
-            format!("{fitting} + {data}, {n_iso} isotope(s)")
+            format!("{data}, {n_iso} isotope(s)")
         } else {
-            format!("{fitting} + {data}")
+            data.to_string()
         }
     }
 }

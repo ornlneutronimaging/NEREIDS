@@ -1,6 +1,8 @@
 /// Single-fit iteration budget and cancellation callback.
 pub struct FitControl<'a> {
     pub max_iterations: usize,
+    /// Counts calibration worker limit, falling back to RAYON_NUM_THREADS or one.
+    pub threads: Option<usize>,
     /// Receives the cumulative iteration, objective and largest fractional parameter change.
     pub progress: &'a dyn Fn(usize, f64, f64) -> bool,
 }
@@ -9,6 +11,7 @@ impl FitControl<'_> {
     pub fn new(max_iterations: usize) -> Self {
         Self {
             max_iterations,
+            threads: None,
             progress: &|_, _, _| false,
         }
     }

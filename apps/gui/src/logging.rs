@@ -168,9 +168,15 @@ fn init_inner() {
     let _ = Registry::default()
         .with(file_layer)
         .with(stderr_layer)
+        .with(
+            fmt::layer()
+                .with_writer(|| Recent)
+                .with_ansi(false)
+                .with_filter(env_filter()),
+        )
         .try_init();
 
-    install_panic_hook();
+    let _restore = install_panic_hook(dir.clone());
 
     if log::set_logger(&LOG_BRIDGE).is_ok() {
         let hint = <EnvFilter as tracing_subscriber::layer::Filter<Registry>>::max_level_hint(
@@ -213,8 +219,19 @@ pub(crate) fn shutdown() {
     }
 }
 
-fn install_panic_hook() {
-    let previous = std::panic::take_hook();
+fn record_crash(interface: std::thread::ThreadId, dir: &std::path::Path, message: &str) {
+    if std::thread::current().id() == interface {
+        let _ = std::fs::write(
+            dir.join("interrupted.log"),
+            format!("{message}\n{}", tail()),
+        );
+    }
+}
+
+pub(crate) fn install_panic_hook(directory: PathBuf) -> impl FnOnce() {
+    let interface = std::thread::current().id();
+    let previous = std::sync::Arc::new(std::panic::take_hook());
+    let restore = previous.clone();
     std::panic::set_hook(Box::new(move |info| {
         let backtrace = std::backtrace::Backtrace::force_capture();
         let location = info
@@ -232,8 +249,10 @@ fn install_panic_hook() {
             backtrace = %backtrace,
             "panic: {payload}"
         );
+        record_crash(interface, &directory, &format!("{location} {payload}"));
         previous(info);
     }));
+    move || std::panic::set_hook(Box::new(move |info| restore(info)))
 }
 
 #[cfg(test)]
@@ -397,4 +416,38 @@ mod tests {
         );
         assert_eq!(take_dialog_backend_failure(), None);
     }
+}
+
+static RECENT: std::sync::Mutex<std::collections::VecDeque<String>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+pub(crate) struct Recent;
+
+impl std::io::Write for Recent {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if let Ok(mut lines) = RECENT.lock() {
+            if lines.len() == 16 {
+                lines.pop_front();
+            }
+            lines.push_back(String::from_utf8_lossy(bytes).chars().take(2000).collect());
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn tail() -> String {
+    RECENT
+        .lock()
+        .map(|q| q.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
+pub(crate) fn take_crash(dir: &std::path::Path) -> Option<String> {
+    let path = dir.join("interrupted.log");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(path);
+    Some(text)
 }

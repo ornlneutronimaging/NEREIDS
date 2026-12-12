@@ -13,10 +13,11 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         None => "unknown",
     };
     let (resolution_kind, delta_t_us, delta_l_m, tabulated_path) = match &state.resolution_mode {
+        ResolutionMode::Moderator { .. } => ("moderator", None, None, None),
         ResolutionMode::Gaussian {
             delta_t_us: dt,
             delta_l_m: dl,
-        } => ("gaussian", Some(*dt), Some(*dl), None),
+        } => ("gaussian", *dt, *dl, None),
         ResolutionMode::Tabulated { path, .. } => (
             "tabulated",
             None,
@@ -25,18 +26,18 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         ),
     };
 
-    let rois: Vec<[u64; 4]> = state
-        .rois
-        .iter()
-        .map(|r| {
-            [
-                r.y_start as u64,
-                r.y_end as u64,
-                r.x_start as u64,
-                r.x_end as u64,
-            ]
-        })
-        .collect();
+    let regions = |rois: &[RoiSelection]| {
+        rois.iter()
+            .map(|r| {
+                [
+                    r.y_start as u64,
+                    r.y_end as u64,
+                    r.x_start as u64,
+                    r.x_end as u64,
+                ]
+            })
+            .collect()
+    };
 
     let n_iso = state.isotope_entries.len();
     let mut isotope_z = Vec::with_capacity(n_iso);
@@ -84,20 +85,27 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         .filter_map(|e| {
             e.resonance_data
                 .as_ref()
-                .map(|rd| (e.symbol.clone(), rd.clone()))
+                .map(|rd| (e.symbol.clone(), rd.as_ref().clone()))
         })
         .collect();
 
     for group in &state.isotope_groups {
         for member in &group.members {
             if let Some(ref rd) = member.resonance_data {
-                endf_cache.push((member.symbol.clone(), rd.clone()));
+                endf_cache.push((member.symbol.clone(), rd.as_ref().clone()));
             }
         }
     }
 
-    let normalized = state.normalized.as_ref().map(|nd| nd.transmission.clone());
-    let normalized_uncertainty = state.normalized.as_ref().map(|nd| nd.uncertainty.clone());
+    let normalized = state
+        .normalized
+        .as_ref()
+        .map(|nd| nd.transmission.as_ref().clone());
+    let normalized_uncertainty = state
+        .normalized
+        .as_ref()
+        .map(|nd| nd.uncertainty.as_ref().clone())
+        .or_else(|| state.uncertainties.as_deref().cloned());
 
     let (
         density_maps,
@@ -115,7 +123,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         baseline_global,
         baseline_e_ref_ev,
         baseline_maps,
-    ) = if let Some(ref sr) = state.spatial_result {
+    ) = if let Some(sr) = state.spatial_result.as_ref().filter(|s| s.report.is_none()) {
         (
             Some(sr.density_maps.clone()),
             Some(sr.uncertainty_maps.clone()),
@@ -157,7 +165,11 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         single_fit_background,
         single_fit_baseline,
         single_fit_baseline_e_ref_ev,
-    ) = if let Some(ref pfr) = state.pixel_fit_result {
+    ) = if let Some(pfr) = state
+        .pixel_fit_result
+        .as_ref()
+        .filter(|s| s.report.is_none())
+    {
         let labels: Vec<String> = match state.last_fit_feedback.as_ref() {
             Some(fb) if fb.densities.len() == pfr.densities.len() && !fb.densities.is_empty() => {
                 fb.densities.iter().map(|(s, _)| s.clone()).collect()
@@ -207,16 +219,28 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
 
     let endf_library_name = library_name(state.endf_library).to_string();
 
-    let spectrum_unit = match state.spectrum_unit {
+    let spectrum_unit = match state.axis.unit {
         SpectrumUnit::TofMicroseconds => "tof_us",
         SpectrumUnit::EnergyEv => "energy_ev",
     };
-    let spectrum_kind = match state.spectrum_kind {
+    let spectrum_kind = match state.axis.kind {
         SpectrumValueKind::BinEdges => "bin_edges",
         SpectrumValueKind::BinCenters => "bin_centers",
     };
 
+    let binning = state.active_binning();
     ProjectSnapshot {
+        reports: nereids_io::project::ProjectReports {
+            inputs: Some(crate::edits::saved(state)),
+            fit: state
+                .pixel_fit_result
+                .as_ref()
+                .and_then(|f| f.report.clone()),
+            map: state.spatial_result.as_ref().and_then(|m| m.report.clone()),
+            map_rois: state.spatial_result.as_ref().map(|m| regions(&m.rois)),
+            calibration: state.calibration_report.clone(),
+        },
+        unweighted: state.unweighted,
         transmission: crate::panel_settings::transmission(state),
         counts: if !state.panels_initialized || state.fit_input == FitInput::RawCounts {
             crate::panel_settings::counts(state)
@@ -228,7 +252,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             .as_ref()
             .map(crate::project_calibration::save),
         measured_edges_us: (spectrum_kind == "bin_edges" && spectrum_unit == "tof_us")
-            .then(|| state.spectrum_values.as_deref().cloned())
+            .then(|| state.spectrum_values().cloned())
             .flatten(),
         load_notice: None,
         schema_version: PROJECT_SCHEMA_VERSION.to_string(),
@@ -236,8 +260,8 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         software_version: env!("CARGO_PKG_VERSION").to_string(),
         fitting_type: fitting_type.into(),
         data_type: data_type.into(),
-        flight_path_m: state.beamline.flight_path_m,
-        delay_us: state.beamline.delay_us,
+        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
+        delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
         proton_charge_sample: state.proton_charge_sample,
         proton_charge_ob: state.proton_charge_ob,
         isotope_z,
@@ -257,11 +281,11 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             InputMode::Hdf5Event => "hdf5_event",
         }
         .into(),
-        event_n_bins: state.event_n_bins as u32,
-        event_tof_min_us: state.event_tof_min_us,
-        event_tof_max_us: state.event_tof_max_us,
-        event_height: state.event_height as u32,
-        event_width: state.event_width as u32,
+        event_n_bins: binning.n_bins as u32,
+        event_tof_min_us: binning.tof_min_us,
+        event_tof_max_us: binning.tof_max_us,
+        event_height: binning.height as u32,
+        event_width: binning.width as u32,
         fit_input: match state.fit_input {
             FitInput::NormalizedTransmission => "normalized_transmission",
             FitInput::RawCounts => "raw_counts",
@@ -282,7 +306,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         delta_t_us,
         delta_l_m,
         tabulated_path,
-        rois,
+        rois: regions(&state.rois),
         endf_library: endf_library_name,
         data_mode: "linked".into(),
         sample_path: state

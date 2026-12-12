@@ -386,8 +386,13 @@ impl DetectorQuadrature {
                     }
                 };
                 scratch.clear();
+                let mut survival = None;
                 for i in kernel.bin_range(t, edges) {
-                    let mass = kernel.probability(edges[i] - t, edges[i + 1] - t);
+                    let (lo, hi) = (edges[i] - t, edges[i + 1] - t);
+                    let mass = match kernel {
+                        Kernel::Gaussian(g) => g.adjacent_probability(lo, hi, &mut survival),
+                        _ => kernel.probability(lo, hi),
+                    };
                     if mass > 0. {
                         scratch.push((i, w * mass));
                     }

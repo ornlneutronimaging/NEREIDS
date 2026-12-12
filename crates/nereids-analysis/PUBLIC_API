@@ -1,0 +1,28 @@
+## markdown
+
+```rust
+assert!(nereids_analysis::defaults::markdown().contains("293.6 K"));
+```
+
+## Progress
+
+```rust
+use nereids_analysis::Progress;
+let cancel: &Progress = &|done, total, _| done == total;
+assert!(!cancel(1, 3, None));
+```
+
+## requires_flight_path
+
+```rust
+use nereids_analysis::{Dataset, FitSettings, FlightPathReason, requires_flight_path};
+let check: fn(&Dataset, &FitSettings) -> Option<FlightPathReason> = requires_flight_path;
+```
+
+## PredictionReport
+
+```rust
+use nereids_analysis::PredictionReport;
+let result = PredictionReport { predicted: vec![1.0, 0.9] };
+assert_eq!(result.predicted.len(), 2);
+```

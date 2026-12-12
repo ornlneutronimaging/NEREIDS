@@ -14,9 +14,9 @@ fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
             suffix.push_str(&format!(", summed {} DAQ chunks ({ids})", info.n_chunks));
         } else {
             suffix.push_str(&format!(
-                ", detected {} DAQ chunks ({ids}) — NOT summed (transmission \
-                 mode); frames are concatenated",
+                ", detected {} DAQ chunks ({ids}) — {} mode, frames concatenated without summing",
                 info.n_chunks,
+                crate::quantity::TRANSMISSION,
             ));
         }
     }
@@ -50,7 +50,7 @@ pub(super) fn is_frame_starts(path: &std::path::Path) -> bool {
 }
 
 /// Load all data: TIFF stacks + spectrum file with validation and auto-detect.
-pub(super) fn load_all_data(state: &mut AppState) {
+pub(crate) fn load_all_data(state: &mut AppState) {
     state.invalidate_results();
 
     let options = if state.input_mode == InputMode::TransmissionTiff {
@@ -62,8 +62,12 @@ pub(super) fn load_all_data(state: &mut AppState) {
         nereids_io::tiff::TiffOptions::default()
     };
 
-    if let Some(ref path) = state.sample_path {
-        match nereids_io::tiff::load(path, None, &options) {
+    if state.sample_data.is_none()
+        && let Some(ref path) = state.sample_path
+    {
+        match nereids_io::tiff::load_with_progress(path, None, &options, &|n, total| {
+            state.progress.update(n, total)
+        }) {
             Ok((data, info)) => {
                 state.preview_image = Some(data.sum_axis(Axis(0)));
                 let n_frames = data.shape()[0];
@@ -76,10 +80,10 @@ pub(super) fn load_all_data(state: &mut AppState) {
                     ),
                 );
                 state.sample_data = Some(Arc::new(data));
-                state.status_message = "Sample loaded".into();
+                state.notices.info("Sample loaded".into());
             }
             Err(e) => {
-                state.status_message = format!("Failed to load sample: {}", e);
+                state.notices.io(crate::notice::Operation::Tiff, e);
                 state.load_error = true;
                 return;
             }
@@ -89,7 +93,9 @@ pub(super) fn load_all_data(state: &mut AppState) {
     if state.input_mode == InputMode::TiffPair
         && let Some(ref path) = state.open_beam_path
     {
-        match nereids_io::tiff::load(path, None, &options) {
+        match nereids_io::tiff::load_with_progress(path, None, &options, &|n, total| {
+            state.progress.update(n, total)
+        }) {
             Ok((data, info)) => {
                 let suffix = tiff_load_suffix(&info);
                 if !suffix.is_empty() {
@@ -104,11 +110,11 @@ pub(super) fn load_all_data(state: &mut AppState) {
                     );
                 }
                 state.open_beam_data = Some(Arc::new(data));
-                state.status_message = "Sample and open beam loaded".into();
+                state.notices.info("Sample and open beam loaded".into());
             }
             Err(e) => {
-                state.status_message = format!("Failed to load open beam: {}", e);
-                state.sample_data = None;
+                state.notices.io(crate::notice::Operation::Beam, e);
+                state.open_beam_data = None;
                 state.load_error = true;
                 return;
             }
@@ -116,14 +122,16 @@ pub(super) fn load_all_data(state: &mut AppState) {
     }
 
     if let (Some(sample), Some(ob)) = (&state.sample_data, &state.open_beam_data)
-        && sample.shape()[0] != ob.shape()[0]
+        && sample.dim() != ob.dim()
     {
-        state.status_message = format!(
-            "Frame count mismatch: sample has {} frames, open beam has {}",
-            sample.shape()[0],
-            ob.shape()[0]
+        state.notices.io(
+            crate::notice::Operation::Beam,
+            nereids_io::error::IoError::ShapeMismatch(format!(
+                "Sample dimensions {} differ from open beam {}",
+                q::dimensions(sample.shape()),
+                q::dimensions(ob.shape())
+            )),
         );
-        state.sample_data = None;
         state.open_beam_data = None;
         state.open_beam_tof_axis = None;
         state.load_error = true;
@@ -141,18 +149,20 @@ pub(super) fn load_all_data(state: &mut AppState) {
         let n_frames = state.sample_data.as_ref().map(|d| d.shape()[0]);
         match nereids_io::spectrum::read(path, format, n_frames) {
             Ok(values) => {
-                state.spectrum_kind = if sidecar || n_frames == Some(values.len() - 1) {
+                state.axis.kind = if sidecar || n_frames == Some(values.len() - 1) {
                     SpectrumValueKind::BinEdges
                 } else if n_frames == Some(values.len()) {
                     SpectrumValueKind::BinCenters
                 } else {
-                    state.status_message =
-                        "Load sample frames to identify spectrum edges or centers".into();
+                    state.notices.analysis(
+                        crate::notice::Operation::Axis,
+                        crate::notice::operation::missing_sample(),
+                    );
                     state.load_error = true;
                     return;
                 };
                 if sidecar || state.input_mode != InputMode::TransmissionTiff {
-                    state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+                    state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
                 }
                 state.log_provenance(
                     ProvenanceEventKind::DataLoaded,
@@ -164,17 +174,17 @@ pub(super) fn load_all_data(state: &mut AppState) {
                             "verbatim axis"
                         },
                         values.len(),
-                        match state.spectrum_kind {
+                        match state.axis.kind {
                             SpectrumValueKind::BinEdges => "bin edges",
                             SpectrumValueKind::BinCenters => "bin centers",
                         },
                     ),
                 );
-                state.spectrum_values = Some(Arc::new(values));
-                state.status_message = "All data loaded".into();
+                state.axis.values = values;
+                state.notices.info("All data loaded".into());
             }
             Err(e) => {
-                state.status_message = format!("Failed to parse spectrum: {}", e);
+                state.notices.io(crate::notice::Operation::Axis, e);
                 state.load_error = true;
             }
         }
@@ -183,6 +193,8 @@ pub(super) fn load_all_data(state: &mut AppState) {
 
 /// Select the sample TIFF path and invalidate results for the prior sample.
 pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathBuf) {
+    state.invalidate_results();
+    state.uncertainties = None;
     state.sample_path = Some(path);
     state.sample_data = None;
     state.preparation_error = None;
@@ -190,6 +202,7 @@ pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathB
     state.dead_pixels = None;
     state.file_dead_pixels = None;
     state.detected_dead_pixels = None;
+    state.detected_total = None;
     state.energies = None;
     state.pixel_fit_result = None;
     state.spatial_result = None;
@@ -198,6 +211,7 @@ pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathB
 
 /// Open-beam TIFF stack picked.
 pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::PathBuf) {
+    state.invalidate_results();
     state.open_beam_path = Some(path);
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
@@ -206,6 +220,7 @@ pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::Pa
     state.dead_pixels = None;
     state.file_dead_pixels = None;
     state.detected_dead_pixels = None;
+    state.detected_total = None;
     state.energies = None;
     state.pixel_fit_result = None;
     state.spatial_result = None;
@@ -214,9 +229,10 @@ pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::Pa
 
 /// TOF spectrum file picked.
 pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf) {
+    state.invalidate_results();
     state.spectrum_path = Some(path);
-    state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
-    state.spectrum_values = None;
+    state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+    state.axis.values.clear();
     state.sample_data = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
@@ -224,4 +240,158 @@ pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf)
     state.preparation_error = None;
     state.normalized = None;
     state.load_error = false;
+}
+
+pub(super) fn reload(state: &mut AppState) {
+    if let Some((path, error)) = [
+        &state.sample_path,
+        &state.open_beam_path,
+        &state.spectrum_path,
+        &state.hdf5_path,
+        &state.hdf5_ob_path,
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|p| p.metadata().err().map(|e| (p, e)))
+    {
+        state.notices.io(
+            crate::notice::Operation::Tiff,
+            nereids_io::error::IoError::FileNotFound(path.display().to_string(), error),
+        );
+        return;
+    }
+    let mut next = AppState {
+        input_mode: state.input_mode,
+        sample_path: state.sample_path.clone(),
+        open_beam_path: state.open_beam_path.clone(),
+        spectrum_path: state.spectrum_path.clone(),
+        hdf5_path: state.hdf5_path.clone(),
+        hdf5_ob_path: state.hdf5_ob_path.clone(),
+        ..Default::default()
+    };
+    next.axis.unit = state.axis.unit;
+    next.notices.source = state.notices.source;
+    next.progress = state.progress.clone();
+    if state.input_mode == InputMode::Hdf5Histogram {
+        super::load_hdf5_histogram(&mut next);
+    } else {
+        load_all_data(&mut next);
+    }
+    let needs_beam = state.open_beam_data.is_some()
+        || state.hdf5_ob_path.is_some()
+        || state.open_beam_path.is_some();
+    if next.load_error || needs_beam && next.open_beam_data.is_none() {
+        state.notices = next.notices;
+        return;
+    }
+    let Some(sample) = &next.sample_data else {
+        state.notices.io(
+            crate::notice::Operation::Tiff,
+            crate::notice::operation::FileError::MissingSample,
+        );
+        return;
+    };
+    if next.spectrum_values().is_none() {
+        state.notices.io(
+            crate::notice::Operation::Axis,
+            crate::notice::operation::FileError::MissingSpectrum,
+        );
+        return;
+    }
+    let previous = state
+        .sample_data
+        .as_ref()
+        .map(|a| a.dim())
+        .or_else(|| state.normalized.as_ref().map(|n| n.transmission.dim()));
+    let (bins, h, w) = sample.dim();
+    let factor = if state.rebin_applied {
+        state.rebin_factor.max(1)
+    } else {
+        1
+    };
+    let protected = state.has_results()
+        || state.normalized.is_some()
+        || !state.rois.is_empty()
+        || state.is_fitting;
+    if protected && previous.is_some_and(|dim| dim != (bins.div_ceil(factor), h, w))
+        || state
+            .spatial_result
+            .as_ref()
+            .is_some_and(|m| m.converged_map.dim() != (h, w))
+    {
+        state.notices.io(
+            crate::notice::Operation::Tiff,
+            crate::notice::operation::FileError::ChangedDimensions,
+        );
+        return;
+    }
+    state.invalidate_results();
+    state.uncertainties = None;
+    state.uncertainty_is_estimated = false;
+    if state.input_mode == InputMode::TransmissionTiff && !state.unweighted {
+        next.notices.warn(
+            "Supply uncertainties for the reloaded data or choose an unweighted fit.",
+            String::new(),
+            crate::notice::Action::Uncertainties,
+        );
+    }
+    state.load_error = false;
+    state.sample_data = next.sample_data;
+    state.open_beam_data = next.open_beam_data;
+    state.open_beam_tof_axis = next.open_beam_tof_axis;
+    state.axis = next.axis;
+    state.preview_image = next.preview_image;
+    state.file_dead_pixels = next.file_dead_pixels;
+    state.dead_pixels = next.dead_pixels;
+    state.provenance_log.extend(next.provenance_log);
+    state.notices = next.notices;
+}
+
+pub(super) fn auto(s: &mut AppState, op: crate::notice::Operation, run: fn(&mut AppState)) {
+    if s.job.is_none() && s.paused != Some(op) && s.confirm.is_none() {
+        crate::jobs::start(s, op, run);
+    }
+}
+
+pub(super) fn load_status_ui(ui: &mut egui::Ui, state: &mut AppState) {
+    if (state.load_error || state.paused.is_some()) && ui.button("Retry").clicked() {
+        state.load_error = false;
+        state.paused = None;
+    }
+}
+
+pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
+    let options = nereids_io::tiff::TiffOptions {
+        pixel_policy: nereids_io::tiff::PixelValuePolicy::Allow,
+        sum_chunks: false,
+    };
+    match nereids_io::tiff::load_with_progress(&path, None, &options, &|n, total| {
+        state.progress.update(n, total)
+    }) {
+        Ok((cube, _)) => {
+            if state
+                .sample_data
+                .as_ref()
+                .is_some_and(|s| s.dim() != cube.dim())
+            {
+                state.notices.io(
+                    crate::notice::Operation::Uncertainty,
+                    nereids_io::error::IoError::ShapeMismatch(
+                        "Supply one uncertainty per observation.".into(),
+                    ),
+                );
+                return;
+            }
+            state.invalidate_fit_results();
+            state.uncertainty_is_estimated = false;
+            state.uncertainty_revision += 1;
+            state.uncertainties = Some(Arc::new(cube));
+            state.unweighted = false;
+            state.notices.info(format!(
+                "Uncertainties loaded from {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
+        Err(e) => state.notices.io(crate::notice::Operation::Uncertainty, e),
+    }
 }

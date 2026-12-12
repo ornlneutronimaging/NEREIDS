@@ -249,10 +249,12 @@ fn imperfect_foil_solver_recovery() {
         false
     };
     let control = FitControl {
+        threads: None,
         max_iterations: 30,
         progress: &progress,
     };
     let calibration_control = FitControl {
+        threads: None,
         max_iterations: 100,
         progress: &progress,
     };
@@ -360,6 +362,11 @@ fn imperfect_foil_solver_recovery() {
                 &calibration_control,
             ) {
                 Ok((cal, stats)) => {
+                    eprintln!(
+                        "Native calibration knots={knots} iterations={} time={:?}",
+                        stats.iterations,
+                        start.elapsed()
+                    );
                     let nereids_physics::calibration::FitStatistic::Deviance(value) =
                         stats.statistic
                     else {
@@ -387,6 +394,7 @@ fn imperfect_foil_solver_recovery() {
                         reports.get() == calls.get()
                     };
                     let replay = FitControl {
+                        threads: None,
                         max_iterations: calibration_control.max_iterations,
                         progress: &cancel,
                     };

@@ -1,0 +1,524 @@
+use super::*;
+use crate::run::Inputs;
+use nereids_transmission::{Instrument, Parameter as T};
+
+pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
+    for path in [FitPath::Transmission, FitPath::Counts] {
+        let mut base = defaults::fit(vec![], path);
+        calibration::select_instrument(&mut base, None, || {
+            calibration::gaussian(d.geometry.flight_path_m.unwrap(), 1., 0.01).map(Some)
+        })
+        .unwrap();
+        let params = defaults::reference(base.clone(), d.geometry).unwrap();
+        assert_eq!(
+            params.instrument,
+            Some(TransmissionInstrument::Gaussian([
+                defaults::free(1., Some(0.), Some(20.)),
+                Param::Fixed(0.01),
+                Param::Fixed(0.)
+            ]))
+        );
+        base.instrument = Some(TransmissionInstrument::Tabulated {
+            energies: vec![],
+            kernels: vec![],
+            reference_ev: 1.,
+            width: [Param::Fixed(1.2), Param::Fixed(-0.4)],
+        });
+        let params = defaults::reference(base.clone(), d.geometry).unwrap();
+        let Some(TransmissionInstrument::Tabulated { width, .. }) = params.instrument else {
+            panic!()
+        };
+        assert_eq!(
+            width,
+            [
+                defaults::free(1.2, Some(0.1), Some(10.)),
+                defaults::free(-0.4, Some(-1.), Some(1.))
+            ]
+        );
+        base.instrument = Some(TransmissionInstrument::Moderator {
+            energy_bounds: [1., 100.],
+            grid_shape: [2, 400],
+            shape: [0.48, 0.27, 0.1, 0.13, 0.2, 0.3].map(Param::Fixed),
+        });
+        let params = defaults::reference(base.clone(), d.geometry).unwrap();
+        let Some(TransmissionInstrument::Moderator { shape, .. }) = params.instrument else {
+            panic!()
+        };
+        assert_eq!(
+            shape,
+            [
+                defaults::free(0.48, None, None),
+                defaults::free(0.27, None, None),
+                defaults::free(0.1, Some(f64::MIN_POSITIVE), None),
+                defaults::free(0.13, Some(0.), Some(1.)),
+                defaults::free(0.2, Some(0.), None),
+                defaults::free(0.3, Some(0.), None),
+            ]
+        );
+        let mut shape = [Param::Fixed(1.); 6];
+        shape[0] = defaults::free(1., Some(0.), Some(2.));
+        base.instrument = Some(TransmissionInstrument::Moderator {
+            energy_bounds: [1., 100.],
+            grid_shape: [2, 400],
+            shape,
+        });
+        let result = defaults::reference(base, d.geometry);
+        {
+            let result = result.unwrap();
+            assert_eq!(
+                result.time_zero_us,
+                d.geometry.time_zero_us.map(Param::Fixed)
+            );
+            assert_eq!(
+                result.flight_path_m,
+                d.geometry.flight_path_m.map(Param::Fixed)
+            );
+        }
+    }
+    let mut data = d.clone();
+    let mut settings = t.clone();
+    settings.spectrum.groups[0].density = Param::Free {
+        start: 0.015,
+        lower: Some(0.),
+        upper: None,
+    };
+    settings.spectrum.temperature = Param::Free {
+        start: 310.,
+        lower: Some(1.),
+        upper: None,
+    };
+    settings.spectrum.reference_ev = Some(4.);
+    settings.background[3] = Param::Free {
+        start: 0.2,
+        lower: None,
+        upper: None,
+    };
+    settings.spectrum.energy_range_ev = Some((3., 17.));
+    settings.instrument = Some(TransmissionInstrument::Gaussian([
+        Param::Fixed(1.5),
+        Param::Fixed(0.03),
+        Param::Fixed(0.),
+    ]));
+    data.axis = Axis {
+        values: vec![1., 4., 9., 16., 25.],
+        unit: EnergyEv,
+        kind: BinCenters,
+    };
+    data.measurement = Measurement::Transmission {
+        values: Arc::new(ndarray::Array3::ones((5, 1, 1))),
+        uncertainty: Uncertainty::Unweighted,
+    };
+    for (path, time, path_bounds, time_bounds) in [
+        (20., 2., [19., 21.], [-8., 12.]),
+        (30., 3., [28.5, 31.5], [-7., 13.]),
+    ] {
+        data.geometry = Geometry {
+            time_zero_us: Some(time),
+            flight_path_m: Some(path),
+        };
+        defaults::sync_geometry(&mut settings, true, time, path);
+        let input = Inputs::new(&data, isotopes, &settings, None).unwrap();
+        assert_eq!(input.excluded, [true, false, false, false, true]);
+        let layout = crate::transmission::layout(&input, &[]).unwrap();
+        assert!(matches!(
+            layout.densities[0],
+            T::Free {
+                start: 0.015,
+                lower: 0.,
+                upper: f64::INFINITY
+            }
+        ));
+        assert!(matches!(
+            layout.temperature_k,
+            T::Free {
+                start: 310.,
+                lower: 1.,
+                upper: f64::INFINITY
+            }
+        ));
+        assert!(matches!(
+            layout.background[3],
+            T::Free {
+                start: 0.2,
+                lower: f64::NEG_INFINITY,
+                upper: f64::INFINITY
+            }
+        ));
+        assert_eq!(layout.normalization.reference_ev, 4.);
+        assert!(matches!(
+            layout.instrument,
+            Instrument::Gaussian([T::Fixed(1.5), T::Fixed(0.03), T::Fixed(0.)])
+        ));
+        for (param, expected, bounds) in [
+            (layout.path_m, path, path_bounds),
+            (layout.time_zero_us, time, time_bounds),
+        ] {
+            let T::Free {
+                start,
+                lower,
+                upper,
+            } = param
+            else {
+                panic!("free geometry")
+            };
+            assert_eq!(start, expected);
+            assert_eq!([lower, upper], bounds);
+        }
+    }
+    let mut data = d.clone();
+    data.geometry = Geometry {
+        time_zero_us: Some(4.),
+        flight_path_m: Some(17.),
+    };
+    let mut settings = c.clone();
+    settings.spectrum.groups[0].density = Param::Fixed(0.125);
+    settings.spectrum.temperature = Param::Free {
+        start: 350.,
+        lower: Some(200.),
+        upper: Some(500.),
+    };
+    settings.spectrum.reference_ev = Some(5.);
+    settings.spectrum.excluded = vec![false; data.shape().0];
+    settings.spectrum.excluded[0] = true;
+    settings.background_scales = [Param::Fixed(1.5), Param::Fixed(2.)];
+    settings.background_shapes = [
+        Some(vec![1.; data.shape().0]),
+        Some(vec![2.; data.shape().0]),
+    ];
+    settings.nodes_per_bin = 8;
+    settings.beam_shape = Some(nereids_core::types::BeamShape {
+        knots_us: vec![1., 7.],
+        coefficients: vec![1., 2., 2., 1.],
+    });
+    let input = Inputs::new(&data, isotopes, &settings, None).unwrap();
+    assert!(input.excluded[0] && input.excluded[1..].iter().all(|v| !*v));
+    let cal = input.counts_calibration().unwrap();
+    assert_eq!(
+        (cal.energy_scale.flight_path_m, cal.energy_scale.t0_us),
+        (17., 4.)
+    );
+    let config = crate::counts::config(&input).unwrap();
+    let t = config.temperature;
+    assert_eq!((t.initial, t.lower, t.upper), (350., 200., 500.));
+    let density = config.groups[0].density;
+    assert_eq!(
+        (density.initial, density.lower, density.upper),
+        (0.125, 0.125, 0.125)
+    );
+    assert_eq!(config.nodes_per_bin, 8);
+    assert_eq!(config.reference_energy_ev, Some(5.));
+    assert_eq!(config.background_scales.map(|p| p.initial), [1.5, 2.]);
+    assert!(
+        matches!(config.beam,nereids_counts::Beam::FixedShape(ref b) if Some(b)==settings.beam_shape.as_ref())
+    );
+}
+
+pub(super) fn descending_spectra(
+    d: &Dataset,
+    isotopes: &Isotopes,
+    base: &FitSettings,
+    clock_times: &[f64],
+) {
+    use nereids_physics::{
+        calibration::Calibration,
+        resolution::{GaussianParams, Resolution},
+    };
+    use nereids_transmission::{
+        Layout, Normalization,
+        fit::{TransmissionConfig, TransmissionData, fit_transmission},
+    };
+    let raw_scale = EnergyScale {
+        flight_path_m: d.geometry.flight_path_m.unwrap(),
+        t0_us: d.geometry.time_zero_us.unwrap(),
+    };
+    let cal_scale = EnergyScale {
+        flight_path_m: raw_scale.flight_path_m + 1.,
+        t0_us: raw_scale.t0_us + 0.5,
+    };
+    let cal = Calibration::new(
+        cal_scale,
+        Resolution::Gaussian(GaussianParams::new(cal_scale.flight_path_m, 0., 0., 0.).unwrap()),
+    );
+    let rd = &isotopes[&(26, 56)];
+    let materials = vec![vec![(rd.as_ref(), 0.25), (rd.as_ref(), 0.75)]];
+    for unit in [TofMicroseconds, EnergyEv] {
+        let values: Vec<_> = clock_times
+            .iter()
+            .rev()
+            .map(|&t| match unit {
+                TofMicroseconds => t,
+                EnergyEv => raw_scale.energy_ev(t),
+            })
+            .collect();
+        let times: Vec<_> = values
+            .iter()
+            .map(|&v| match unit {
+                TofMicroseconds => v,
+                EnergyEv => raw_scale.tof_us(v),
+            })
+            .collect();
+        let y: Vec<_> = (0..times.len()).map(|i| 0.45 + 0.002 * i as f64).collect();
+        let sigma = vec![0.02; times.len()];
+        let mut data = d.clone();
+        data.axis = Axis {
+            unit,
+            kind: BinCenters,
+            values,
+        };
+        let cube =
+            |v: Vec<_>| Arc::new(ndarray::Array3::from_shape_vec((times.len(), 1, 1), v).unwrap());
+        data.measurement = Measurement::Transmission {
+            values: cube(y.clone()),
+            uncertainty: Uncertainty::Supplied(cube(sigma.clone())),
+        };
+        let mut s = base.clone();
+        let last = times.len() - 1;
+        let (lo, hi) = (
+            cal_scale.energy_ev(times[1]),
+            cal_scale.energy_ev(times[last - 1]),
+        );
+        s.spectrum.energy_range_ev = Some((lo, hi));
+        s.spectrum.excluded = vec![false; times.len()];
+        s.spectrum.excluded[4] = true;
+        s.spectrum.reference_ev = Some(4.);
+        s.background[0] = Param::Fixed(0.01);
+        s.spectrum.groups[0].members = vec![(26, 56, 0.25), (26, 56, 0.75)];
+        let excluded: Vec<_> = (0..times.len())
+            .map(|i| i == 0 || i == 4 || i == last)
+            .collect();
+        let mut layout = Layout {
+            densities: vec![T::Free {
+                start: 0.4,
+                lower: 0.,
+                upper: 2.,
+            }],
+            temperature_k: T::Fixed(0.),
+            normalization: Normalization {
+                reference_ev: 4.,
+                coefficients: [T::Fixed(1.), T::Fixed(0.), T::Fixed(0.)],
+            },
+            background: [
+                T::Fixed(0.01),
+                T::Fixed(0.),
+                T::Fixed(0.),
+                T::Fixed(0.),
+                T::Fixed(0.),
+            ],
+            time_zero_us: T::Fixed(raw_scale.t0_us),
+            path_m: T::Fixed(raw_scale.flight_path_m),
+            instrument: Instrument::Gaussian([T::Fixed(0.); 3]),
+        };
+        layout.apply_calibration(&cal);
+        let expected = fit_transmission(
+            &TransmissionData {
+                times_us: &times,
+                bin_edges_us: None,
+                incident_flux: None,
+                transmission: &y,
+                sigma: &sigma,
+                excluded: Some(&excluded),
+            },
+            &TransmissionConfig {
+                pre_origin_limit: defaults::PRE_ORIGIN_LIMIT,
+                groups: &materials,
+                layout,
+            },
+        )
+        .unwrap();
+        let actual = fit(
+            &data,
+            &Selection::Pixel(0, 0),
+            isotopes,
+            &s,
+            Some(&cal),
+            &|_, _, _| false,
+        )
+        .unwrap();
+        assert!(
+            actual
+                .predicted
+                .iter()
+                .map(|v| v.to_bits())
+                .eq(expected.predicted.iter().map(|v| v.to_bits()))
+        );
+        assert!(matches!(actual.statistic,Statistic::ChiSquare(v) if v==expected.chi_square));
+        for (a, e) in actual.estimates.iter().zip(expected.parameters) {
+            assert_eq!(a.value, e.value);
+            assert_eq!(a.standard_error, e.standard_error);
+        }
+    }
+}
+
+pub(super) fn error_details() {
+    for (sample, beam) in [(0.0009, 1_000_001.), (2e12, 3e12)] {
+        let exposure = resolve_exposure(Some((sample, beam)), None).unwrap();
+        assert_eq!(exposure.ratio(), sample / beam);
+    }
+    for charges in [(f64::MAX, 0.1), (f64::MIN_POSITIVE, f64::MAX)] {
+        let error = resolve_exposure(Some(charges), None).unwrap_err();
+        assert!(error.to_string().contains("proton charge ratio"));
+    }
+    for spacing in [Spacing::Linear, Spacing::Log] {
+        for n in [0, 1, 2, 10, 99, 100, 50_000, 50_001] {
+            assert_eq!(energy_grid(1., 2., n, spacing).is_ok(), n >= 2);
+        }
+    }
+    use nereids_counts::CountsError;
+    use nereids_physics::resolution::ResolutionError;
+    for (error, summary, detail) in [
+        (
+            crate::counts::error(CountsError::InvalidInput("invalid bin: 12")),
+            "Check the counts and fit settings.",
+            "invalid bin: 12",
+        ),
+        (
+            crate::counts::error(CountsError::Physics("cross section at 34 eV".into())),
+            "The count prediction is invalid. Check the fit range and pulse settings.",
+            "cross section at 34 eV",
+        ),
+        (
+            AnalysisError::from(ResolutionError::InvalidFormat("missing column 3".into())),
+            "Check the pulse shape and resolution grid.",
+            "missing column 3",
+        ),
+        (
+            AnalysisError::from(ResolutionError::FlightGrid(
+                nereids_counts::GridError::ZeroNodes,
+            )),
+            "Check the detector times and bin edges.",
+            "each cell requires at least one quadrature node",
+        ),
+    ] {
+        assert_eq!(error.summary(), summary);
+        assert!(error.detail().contains(detail), "{error}");
+    }
+}
+
+pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
+    use nereids_counts::{CountsError as C, GridError, SplineError};
+    use nereids_physics::resolution::ResolutionError as R;
+    use nereids_transmission::{
+        Role,
+        fit::{LastIterate, ModelError as M, TransmissionError as T},
+    };
+    let role = Role::Temperature;
+    let res_errors = [
+        R::FlightGrid(GridError::ZeroNodes),
+        R::UnsortedEnergies,
+        R::LengthMismatch,
+        R::InvalidFlightPath,
+        R::InvalidWidth("decay time"),
+        R::InvalidRate,
+        R::InvalidTime,
+        R::GridRange,
+        R::GridNotConverged { level: 3 },
+        R::InvalidFormat("missing columns".into()),
+    ];
+    for r in res_errors {
+        assert_eq!(
+            AnalysisError::from(r.clone()),
+            crate::transmission::analysis_error(T::Model(M::Resolution(r.clone())))
+        );
+        cases.push(r.into());
+    }
+    let last = |iterations| LastIterate {
+        response_error: None,
+        parameters: vec![],
+        refinement_level: 0,
+        cancelled: false,
+        moving: vec![],
+        insensitive: vec![],
+        chi_square: 1.,
+        iterations,
+    };
+    cases.extend(
+        [
+            T::InvalidInput,
+            T::NoResonance,
+            T::InvalidReference,
+            T::InvalidSigma { point: 0 },
+            T::NonFinitePrediction { point: 1 },
+            T::NonFiniteJacobian {
+                point: 1,
+                role: role.to_string(),
+            },
+            T::InsufficientPoints {
+                included: 3,
+                free: 4,
+            },
+            T::LostSensitivity {
+                role: role.to_string(),
+            },
+            T::SingularNormalMatrix,
+            T::ArithmeticOverflow,
+            T::IterationLimit(last(2)),
+            T::IterationLimit(last(1)),
+            T::IterationLimit(last(0)),
+            T::NoProgress(last(2)),
+            T::GridNotConverged {
+                level: 3,
+                max_grid_shift: Some(0.2),
+            },
+            T::Model(M::InvalidConfiguration("normalization reference energy")),
+            T::Model(M::OutsideBounds(role.to_string())),
+            T::Model(M::InvalidTimes),
+            T::Model(M::NonFiniteOutput),
+            T::Model(M::DifferenceStep(role.to_string())),
+            T::Model(M::CrossSection(
+                nereids_physics::xs::CrossSectionError::InvalidEnergy(-1.),
+            )),
+        ]
+        .into_iter()
+        .map(|e| {
+            let input = matches!(
+                e,
+                T::InsufficientPoints { .. } | T::Model(M::OutsideBounds(_))
+            );
+            let result = crate::transmission::analysis_error(e);
+            if input {
+                assert!(matches!(&result, AnalysisError::Input(d) if d.context.is_some()));
+            }
+            result
+        }),
+    );
+    let last = |iterations| nereids_counts::CountsStop {
+        response_error: None,
+        last_invalid: None,
+        omission: None,
+        refinement_level: 0,
+        parameter_names: vec![],
+        moving: vec![],
+        insensitive: vec![],
+        active_bounds: vec![],
+        cancelled: false,
+        parameters: vec![],
+        deviance: 2.,
+        iterations,
+    };
+    cases.extend(
+        [
+            C::EdgesRequired,
+            C::InvalidInput("missing time bins"),
+            C::Unidentifiable("density"),
+            C::UnidentifiableParameters("density and amplitude".into()),
+            C::NoCounts,
+            C::NumericalRange,
+            C::DerivativeWorker {
+                parameter: role.to_string(),
+                reason: "panicked",
+            },
+            C::GridNotConverged {
+                max_grid_shift: 0.2,
+            },
+            C::IterationLimit(last(2)),
+            C::IterationLimit(last(1)),
+            C::IterationLimit(last(0)),
+            C::NoProgress(last(2)),
+            C::Physics("invalid neutron energy".into()),
+            C::Grid(GridError::TooFewEdges),
+            C::Spline(SplineError::TooFewKnots),
+        ]
+        .into_iter()
+        .map(crate::counts::error),
+    );
+}

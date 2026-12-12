@@ -82,7 +82,7 @@ sample = nereids.fit_transmission(times_us, transmission, sigma, [(hf, 5e-5)],
                                  fit_temperature=True, calibration=calibration)
 ```
 
-For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. Each entry is a fixed value or an `(initial, lower, upper)` triple with inclusive bounds.
+For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. The default grid is `(0.001, 1000., 64, 600)`. Supply all six parameters. A fit holds scalar entries fixed. A calibration fits scalar starts within the ranges below, with no individual bounds on the prompt slope and intercept. Any explicit geometry or pulse triple `(initial, lower, upper)` uses inclusive bounds and holds the remaining scalars fixed. Three equal entries pin a parameter.
 
 | Entry | Meaning | Unit or range |
 |---|---|---|
@@ -101,7 +101,9 @@ For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incide
 
 Moderator counts use the included detector bins to place the free beam knots and set the default normalization reference energy. A held beam retains its own knots. Beyond the end knots, log flux continues along the end tangents.
 
-For each contiguous run of included bins, counts omits a moderator node when its summed probability of reaching the run is below `pre_origin_limit`. The omitted nodes contribute neither counts nor derivatives. An invalid beam flux at a retained node reports the receiving bin and incident flight time.
+At the start of each solve, nodes are ranked by their mass across each run of included bins. The smallest are omitted while the total lost flat-flux response in every bin fits half the limit. The layout stays fixed for all trials and derivative probes, including parallel probes. Only true pre-origin survival can reject a step for exceeding the limit.
+
+The reported fraction includes pre-origin mass, masked nodes and mass beyond the held grid at the final point. If it exceeds the limit, the fit rebuilds the layout there and repeats up to three times. A convergence error carries the last fraction and repeat count. An invalid beam flux at a retained node reports the receiving bin and incident flight time.
 
 
 ## Choosing a calibrant (important)

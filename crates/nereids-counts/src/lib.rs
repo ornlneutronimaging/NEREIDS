@@ -8,7 +8,7 @@ mod types;
 pub use beam_spline::{BeamSpline, SplineError};
 pub use fit::{
     CountsCube, CountsMap, Progress, fit_counts, fit_counts_with_control, fit_open_beam_shape,
-    fit_open_beam_shape_with_control, map_counts,
+    fit_open_beam_shape_with_control, map_counts, replay_counts_at_level,
 };
 pub use flight_time::{FlightTimeGrid, GridError};
 pub use nereids_core::types::BeamShape;

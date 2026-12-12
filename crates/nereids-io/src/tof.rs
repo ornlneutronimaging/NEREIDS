@@ -14,63 +14,7 @@ pub struct BeamlineParams {
     pub delay_us: f64,
 }
 
-/// Convert ascending detector time edges in microseconds to ascending energy edges in eV.
-///
-/// # Arguments
-/// * `tof_edges` — TOF bin edges in microseconds, ascending.
-/// * `params` — Beamline parameters (flight path, delay).
-///
-/// # Returns
-/// Energy bin edges in eV, ascending order.
-pub(crate) fn tof_edges_to_energy(
-    tof_edges: &[f64],
-    params: &BeamlineParams,
-) -> Result<Array1<f64>, IoError> {
-    if tof_edges.len() < 2 {
-        return Err(IoError::InvalidParameter(
-            "Need at least 2 TOF bin edges".into(),
-        ));
-    }
-
-    if !params.flight_path_m.is_finite() || params.flight_path_m <= 0.0 {
-        return Err(IoError::InvalidParameter(
-            "Flight path must be finite and positive".into(),
-        ));
-    }
-
-    if !params.delay_us.is_finite() {
-        return Err(IoError::InvalidParameter(
-            "Delay time must be finite".into(),
-        ));
-    }
-
-    let scale = EnergyScale {
-        t0_us: params.delay_us,
-        flight_path_m: params.flight_path_m,
-    };
-    let mut energies: Vec<f64> = Vec::with_capacity(tof_edges.len());
-    for (i, &tof) in tof_edges.iter().enumerate() {
-        if !tof.is_finite() {
-            return Err(IoError::InvalidParameter(format!(
-                "TOF edge is non-finite ({}) at index {}",
-                tof, i
-            )));
-        }
-        let corrected_tof = tof - params.delay_us;
-        if !corrected_tof.is_finite() || corrected_tof <= 0.0 {
-            return Err(IoError::InvalidParameter(format!(
-                "TOF edge {:.6} us minus delay {:.6} us is non-positive or non-finite at index {}",
-                tof, params.delay_us, i
-            )));
-        }
-        energies.push(scale.energy_ev(tof));
-    }
-
-    energies.reverse();
-    Ok(Array1::from_vec(energies))
-}
-
-/// Return the geometric means of adjacent energy edges.
+/// Return energies at the detector time midpoints.
 ///
 /// # Arguments
 /// * `tof_edges` — TOF bin edges in μs, ascending.
@@ -82,10 +26,26 @@ pub fn tof_edges_to_energy_centers(
     tof_edges: &[f64],
     params: &BeamlineParams,
 ) -> Result<Array1<f64>, IoError> {
-    let edges = tof_edges_to_energy(tof_edges, params)?;
-    let n = edges.len() - 1;
-    let centers: Vec<f64> = (0..n).map(|i| (edges[i] * edges[i + 1]).sqrt()).collect();
-    Ok(Array1::from_vec(centers))
+    use nereids_core::records::{Axis, SpectrumUnit, SpectrumValueKind};
+    if params.flight_path_m <= 0. {
+        return Err(IoError::InvalidParameter(
+            "Supply a positive flight path.".into(),
+        ));
+    }
+    let axis = Axis {
+        values: tof_edges.to_vec(),
+        unit: SpectrumUnit::TofMicroseconds,
+        kind: SpectrumValueKind::BinEdges,
+    };
+    let scale = EnergyScale {
+        t0_us: params.delay_us,
+        flight_path_m: params.flight_path_m,
+    };
+    let mut energies = axis
+        .energies(scale)
+        .map_err(|e| IoError::InvalidParameter(e.to_string()))?;
+    energies.reverse();
+    Ok(Array1::from_vec(energies))
 }
 
 /// Generate linearly-spaced TOF bin edges.

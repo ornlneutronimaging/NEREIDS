@@ -304,7 +304,7 @@ def _load_energy_grid(
     data_config: dict[str, Any],
     arrays: dict[str, np.ndarray] | None,
     n_expected: int | None = None,
-) -> np.ndarray:
+) -> np.ndarray | None:
     """Load or synthesize an energy grid from manifest config and data arrays."""
     grid_config = data_config.get("energy_grid") or data_config.get("energies") or {}
     if isinstance(grid_config, str):
@@ -330,9 +330,8 @@ def _load_energy_grid(
         return _validate_array("energies", np.loadtxt(path), ndim=1)
 
     measured = _measured_edges(data_config, arrays)
-    if measured is not None and data_config.get("flight_path_m") is not None:
-        centres = measured[:-1] + np.diff(measured) / 2
-        return np.array([nereids.tof_to_energy(t - data_config.get("delay_us", 0.), data_config["flight_path_m"]) for t in centres])
+    if measured is not None and not grid_config:
+        return None
 
     tiff = _normalise_kind(data_config.get("kind"), "") in {"transmission_tiff", "tiff"}
     start = grid_config.get("start_ev", data_config.get("energy_max_ev" if tiff else "energy_min_ev"))
@@ -343,4 +342,6 @@ def _load_energy_grid(
             "energy grid is required: provide energies_ev in the data file or "
             "energy_grid with start_ev, stop_ev, and n_points"
         )
-    return np.linspace(float(start), float(stop), int(n_points), dtype=np.float64)
+    start, stop = float(start), float(stop)
+    grid = nereids.analysis.energy_grid(min(start, stop), max(start, stop), int(n_points))
+    return grid if start < stop else grid[::-1]

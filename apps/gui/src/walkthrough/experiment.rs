@@ -2,48 +2,66 @@ use super::*;
 use crate::state::FitInput;
 use std::path::Path;
 
-fn pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
-    activate(gui, Role::Link, "Load");
-    let initial = gui.state().state.sample_path.is_none();
-    let previous = |path: &Option<std::path::PathBuf>, fallback: &str| {
-        path.as_ref().map_or_else(
-            || fallback.to_owned(),
-            |p| p.file_name().unwrap().to_str().unwrap().to_owned(),
-        )
-    };
-    let sample_label = previous(&gui.state().state.sample_path, "Click to select Sample...");
-    let open_label = previous(
-        &gui.state().state.open_beam_path,
-        "Click to select Open Beam...",
-    );
-    pick(gui, &sample_label, &directory.join(sample));
-    pick(gui, &open_label, &directory.join(open));
-    if initial {
-        pick(
-            gui,
-            "Click to select spectrum file...",
-            &directory.join("edges.txt"),
-        );
+fn replace_pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
+    step(gui, GuidedStep::Load);
+    pick(gui, "Choose sample", &directory.join(sample));
+    gui.get_by_label_contains(&format!("load {sample}?"));
+    press(gui, "Replace");
+    load_beam(gui, directory, open);
+}
+
+fn load_beam(gui: &mut Gui, directory: &Path, open: &str) {
+    pick(gui, "Choose open beam", &directory.join(open));
+    pick(gui, "Spectrum file", &directory.join("edges.txt"));
+    if gui.state().state.isotope_entries.is_empty() {
+        configure(gui);
     }
     let s = &gui.state().state;
     assert!(
         s.sample_data.is_some() && s.open_beam_data.is_some() && !s.load_error,
         "{}",
-        s.status_message
+        s.notices.latest.detail
     );
-    activate(gui, Role::Link, "Normalize");
+    step(gui, GuidedStep::Normalize);
     press(gui, "Normalize");
-    assert_eq!(gui.state().state.status_message, "Normalization complete");
-    activate(gui, Role::Link, "Analyze");
+    assert_eq!(
+        gui.state().state.notices.latest.detail,
+        "Normalization complete"
+    );
+    step(gui, GuidedStep::Analyze);
+    for panel in ["Transmission", "Counts"] {
+        choose_panel(gui, panel);
+        set_temperature(gui, fixture::TEMPERATURE_K);
+    }
 }
 
-fn ready() -> (Gui, tempfile::TempDir) {
+pub(super) fn set_temperature(gui: &mut Gui, value: f64) {
+    let menu = By::new().role(Role::Button).label("Temperature");
+    let compact = gui.query(menu.clone()).is_some();
+    if compact {
+        press(gui, "Temperature");
+    }
+    number(gui, "Temperature", value);
+    if compact {
+        shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);
+        assert!(
+            gui.get(menu)
+                .value()
+                .unwrap()
+                .starts_with(&format!("{value} K"))
+        );
+    }
+    assert_eq!(gui.state().state.temperature_k, value);
+}
+
+pub(super) fn ready() -> (Gui, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     fixture::generate(dir.path());
     let mut gui = start();
-    start_pair(&mut gui);
-    configure(&mut gui);
-    pair(&mut gui, dir.path(), "sample.tif", "open.tif");
+
+    step(&mut gui, GuidedStep::Load);
+    pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
+    load_beam(&mut gui, dir.path(), "open.tif");
     (gui, dir)
 }
 
@@ -52,21 +70,22 @@ fn fit(gui: &mut Gui, button: &str, truth: [f64; 2], limit: Duration) {
     gui.get(By::new().role(Role::Button).label(button))
         .click_accesskit();
     gui.run_steps(2);
+    super::feedback::settle_for(gui, limit);
     assert!(start.elapsed() < limit, "fit {button} exceeded {limit:?}");
     let state = &gui.state().state;
     let fit = state
         .pixel_fit_result
         .as_ref()
-        .unwrap_or_else(|| panic!("{}", state.status_message));
+        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     assert!(
         state.last_fit_feedback.as_ref().unwrap().success,
         "{}",
-        state.status_message
+        state.notices.latest.detail
     );
     assert_eq!(fit.densities.len(), 2);
     eprintln!(
         "densities {:?}, uncertainties {:?}, {}",
-        fit.densities, fit.uncertainties, state.status_message
+        fit.densities, fit.uncertainties, state.notices.latest.detail
     );
     let reason = fit.termination.unwrap();
     let grid = fit.grid.unwrap();
@@ -90,26 +109,26 @@ fn fit(gui: &mut Gui, button: &str, truth: [f64; 2], limit: Duration) {
         assert!(error.is_finite() && error > 0.);
         assert!((density - expected).abs() <= 3. * error);
     }
-    press(gui, "i");
+    assert_eq!(state.guided_step, GuidedStep::Results);
     gui.get_by_label(reason);
     check_grid(gui, grid);
-    press(gui, "Close window");
+    step(gui, GuidedStep::Analyze);
 }
 
 pub(super) fn check_grid(gui: &Gui, grid: crate::fit_display::GridDiagnostics) {
     gui.get_by_label("Bin-averaged prediction");
     gui.get_by_label(&format!("Grid refinement level: {}", grid.level));
     gui.get_by_label(&format!(
-        "Largest grid shift: {:.3e} standard errors",
-        grid.max_shift.unwrap()
+        "Largest grid shift: {} standard errors",
+        crate::quantity::NUMBER.value(grid.max_shift.unwrap())
     ));
 }
 
 pub(super) fn region(gui: &mut Gui) {
     let start = Instant::now();
     let label = match gui.state().state.fit_input {
-        FitInput::RawCounts => "Sample counts (TOF slice):",
-        FitInput::NormalizedTransmission => "Transmission (TOF slice):",
+        FitInput::RawCounts => "Sample counts at the selected time bin",
+        FitInput::NormalizedTransmission => "Transmission at the selected time bin",
     };
     let rect = gui.get(By::new().role(Role::Button).label(label)).rect();
     let at = |x, y| rect.min + egui::vec2(x * rect.width(), y * rect.height());
@@ -146,60 +165,120 @@ pub(super) fn region(gui: &mut Gui) {
 #[ignore = "slow: physical two-isotope region fit and GUI round trip"]
 fn transmission_region_on_measured_edges() {
     let (mut gui, _dir) = ready();
-    choose_panel(&mut gui, "Normalized transmission");
+    choose_panel(&mut gui, "Transmission");
     assert_eq!(
         gui.state().state.fit_input,
         FitInput::NormalizedTransmission
     );
     region(&mut gui);
-    fit(&mut gui, "▣", fixture::THIN, Duration::from_secs(2));
+    fit(
+        &mut gui,
+        "Fit region",
+        fixture::THIN,
+        Duration::from_secs(2),
+    );
 }
 
 fn advanced(gui: &mut Gui) {
-    if let Some(button) = gui.query(By::new().role(Role::Button).label("⚙ Advanced ▼")) {
-        button.click_accesskit();
-        gui.run_steps(2);
+    if !gui.state().state.expert {
+        activate(gui, Role::CheckBox, "Expert");
     }
-    gui.get(By::new().role(Role::CheckBox).label("Fit temperature"));
+}
+
+fn launch_map(gui: &mut Gui) {
+    feedback::settle(gui);
+    step(gui, GuidedStep::Analyze);
+    if gui.state().state.target != crate::guided::analyze::Selection::Map {
+        combo(gui, "Fit target", "Map");
+    }
+    press(gui, "Fit map");
+}
+
+fn reference(gui: &mut Gui) {
+    step(gui, GuidedStep::Configure);
+    if gui.query_by_label("Calibrate reference pixel").is_none() {
+        gui.get_by_label("Calibrate from a reference sample")
+            .click_accesskit();
+        gui.run_steps(12);
+    }
 }
 
 fn map(gui: &mut Gui, cancel: bool) {
+    use crate::guided::analyze::{map_pixel, selected_pixel_fit_result_for_overlay as overlay};
+    use std::sync::Arc;
+    let initial = &gui.state().state;
+    let single = initial
+        .pixel_fit_result
+        .as_ref()
+        .unwrap()
+        .report
+        .clone()
+        .unwrap();
+    let counts = initial.counts_pixel.clone();
+    let region = !initial.rois.is_empty();
     if !gui.state().state.rois.is_empty() {
-        press(gui, "⊘");
+        press(gui, "Clear regions");
     }
-    press(gui, "▦");
+    launch_map(gui);
     if cancel {
         assert!(gui.state().state.is_fitting);
-        press(gui, "Cancel map");
+        let started = Instant::now();
+        while gui.state().state.progress.done() == 0 {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        press(gui, "Cancel");
         assert!(!gui.state().state.is_fitting);
         assert_eq!(
-            gui.state().state.status_message,
+            gui.state().state.notices.latest.detail,
             "Spatial mapping cancelled."
         );
-        press(gui, "▦");
+        feedback::settle(gui);
+        let state = &gui.state().state;
+        assert!(state.spatial_result.is_none());
+        assert_eq!(state.notices.latest.detail, "Spatial mapping cancelled.");
+        launch_map(gui);
+        press(gui, "Cancel");
+        assert!(!gui.state().state.is_fitting);
+        launch_map(gui);
     }
     let since = Instant::now();
-    while gui.state().state.is_fitting {
-        assert!(
-            since.elapsed() < Duration::from_secs(20),
-            "map exceeded twenty seconds"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-        gui.step();
-    }
+    feedback::settle_for(gui, Duration::from_secs(20));
     let state = &gui.state().state;
     let results = state
         .spatial_result
         .as_ref()
-        .unwrap_or_else(|| panic!("{}", state.status_message));
+        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
+    assert_eq!(state.guided_step, GuidedStep::Results);
     assert_eq!(results.n_total, fixture::SIDE * fixture::SIDE);
     assert_eq!(results.n_converged, results.n_total);
-    assert!(
-        state.pixel_fit_result.is_none()
-            && state.counts_observed.is_none()
-            && state.counts_pixel.is_none()
-    );
-    let selected = state.selected_pixel.unwrap();
+    assert!(!results.partial());
+    assert!(state.inspecting_map());
+    assert_eq!(crate::edits::stale(state), None);
+    assert!(Arc::ptr_eq(
+        &single,
+        state
+            .pixel_fit_result
+            .as_ref()
+            .unwrap()
+            .report
+            .as_ref()
+            .unwrap()
+    ));
+    assert_eq!(state.counts_pixel.is_some(), counts.is_some());
+    if let Some(counts) = counts {
+        assert!(Arc::ptr_eq(&counts, state.counts_pixel.as_ref().unwrap()));
+    }
+    let selected = state.display_pixel().unwrap();
+    let replay = map_pixel(state, selected.0, selected.1).unwrap();
+    let displayed = |gui: &Gui| {
+        overlay(&gui.state().state, selected.0, selected.1)
+            .unwrap()
+            .report
+            .unwrap()
+    };
+    assert!(!Arc::ptr_eq(&single, &replay));
+    assert!(Arc::ptr_eq(&displayed(gui), &replay));
     eprintln!(
         "Map elapsed {:?}, levels {:?}..{:?}, largest shift {:?}",
         since.elapsed(),
@@ -232,8 +311,8 @@ fn map(gui: &mut Gui, cancel: bool) {
             fixture::THICK
         };
         for (i, expected) in truth.into_iter().enumerate() {
-            let v = results.density_maps[i][[y, x]];
-            let e = results.uncertainty_maps[i][[y, x]];
+            let v = results.density_plane(i, false).unwrap()[[y, x]];
+            let e = results.density_plane(i, true).unwrap()[[y, x]];
             assert!(e.is_finite() && e > 0. && v.is_finite());
             let pull = (v - expected) / e;
             pulls[i].push(pull);
@@ -265,20 +344,39 @@ fn map(gui: &mut Gui, cancel: bool) {
         FitInput::RawCounts => [0.; 2],
     };
     eprintln!("Predicted mean pulls: {expected_means:?}");
-    let densities = results.density_maps.clone();
-    let errors = results.uncertainty_maps.clone();
-    press(gui, "i");
+    let densities = (0..results.density_count())
+        .map(|i| results.density_plane(i, false).unwrap().clone())
+        .collect::<Vec<_>>();
+    let errors = (0..results.density_count())
+        .map(|i| results.density_plane(i, true).unwrap().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
     gui.get_by_label(selected_reason);
     check_grid(gui, grid);
-    press(gui, "Close window");
+    combo(gui, "View", "Single fit");
+    assert!(Arc::ptr_eq(&displayed(gui), &single));
+    assert_eq!(
+        crate::edits::stale(&gui.state().state),
+        region.then_some("Regions")
+    );
+    if region {
+        gui.get_by_label("Regions changed since this fit.");
+    }
+    combo(gui, "View", "Map");
+    assert!(Arc::ptr_eq(&displayed(gui), &replay));
+    assert_eq!(crate::edits::stale(&gui.state().state), None);
+
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("map.nrd.h5");
     save(gui, &saved);
     let mut fresh = start();
-    pick(&mut fresh, "📂 Open", &saved);
+    pick(&mut fresh, "Open project", &saved);
     let restored = fresh.state().state.spatial_result.as_ref().unwrap();
-    assert_eq!(restored.density_maps, densities);
-    assert_eq!(restored.uncertainty_maps, errors);
+    assert_eq!(restored.density_count(), densities.len());
+    for (i, (density, error)) in densities.iter().zip(&errors).enumerate() {
+        assert_eq!(restored.density_plane(i, false), Some(density));
+        assert_eq!(restored.density_plane(i, true), Some(error));
+    }
     let n = (fixture::SIDE * fixture::SIDE) as f64;
     for (((mean, sd), tails), expected) in moments.into_iter().zip(outliers).zip(expected_means) {
         assert!(
@@ -304,8 +402,13 @@ fn map(gui: &mut Gui, cancel: bool) {
 #[ignore = "slow: 256 transmission fits with map cancellation, restart and project round trip"]
 fn transmission_map_cancel_and_restart() {
     let (mut gui, _dir) = ready();
-    choose_panel(&mut gui, "Normalized transmission");
-    fit(&mut gui, "●", fixture::THICK, Duration::from_secs(20));
+    choose_panel(&mut gui, "Transmission");
+    fit(
+        &mut gui,
+        "Fit pixel",
+        fixture::THICK,
+        Duration::from_secs(20),
+    );
     map(&mut gui, true);
 }
 
@@ -313,9 +416,19 @@ fn transmission_map_cancel_and_restart() {
 #[ignore = "slow: 256 Poisson fits and project round trip"]
 fn counts_pixel_region_and_map() {
     let (mut gui, _dir) = ready();
-    fit(&mut gui, "●", fixture::THICK, Duration::from_secs(20));
+    fit(
+        &mut gui,
+        "Fit pixel",
+        fixture::THICK,
+        Duration::from_secs(20),
+    );
     region(&mut gui);
-    fit(&mut gui, "▣", fixture::THIN, Duration::from_secs(20));
+    fit(
+        &mut gui,
+        "Fit region",
+        fixture::THIN,
+        Duration::from_secs(20),
+    );
     map(&mut gui, false);
 }
 
@@ -323,12 +436,12 @@ fn counts_pixel_region_and_map() {
 #[ignore = "slow: free-temperature transmission region fit and GUI panel switches"]
 fn panel_settings_and_region_temperature() {
     let (mut gui, _dir) = ready();
-    choose_panel(&mut gui, "Normalized transmission");
+    choose_panel(&mut gui, "Transmission");
     advanced(&mut gui);
     activate(&mut gui, Role::CheckBox, "Fit temperature");
-    choose_panel(&mut gui, "Raw counts");
+    choose_panel(&mut gui, "Counts");
     assert!(!gui.state().state.fit_temperature);
-    choose_panel(&mut gui, "Normalized transmission");
+    choose_panel(&mut gui, "Transmission");
     assert!(gui.state().state.fit_temperature);
     region_temperature(&mut gui);
 }
@@ -344,7 +457,7 @@ fn counts_region_temperature() {
 
 fn region_temperature(gui: &mut Gui) {
     region(gui);
-    fit(gui, "▣", fixture::THIN, Duration::from_secs(20));
+    fit(gui, "Fit region", fixture::THIN, Duration::from_secs(20));
     let fit = gui.state().state.pixel_fit_result.as_ref().unwrap();
     let value = fit.temperature_k.unwrap();
     let error = fit.temperature_k_unc.unwrap();
@@ -370,18 +483,27 @@ fn checkbox(gui: &mut Gui, label: &str, checked: bool) {
 fn reference_calibration_in_both_panels() {
     use nereids_physics::calibration::CalibrationRole;
     let (mut gui, dir) = ready();
-    pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
-    choose_panel(&mut gui, "Normalized transmission");
-    advanced(&mut gui);
+    replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
+    choose_panel(&mut gui, "Transmission");
+    reference(&mut gui);
     for (time, role, truth) in [
         (true, CalibrationRole::TimeZero, fixture::T0_US),
         (false, CalibrationRole::FlightPath, fixture::PATH_M),
     ] {
-        checkbox(&mut gui, "Calibrate time zero", time);
+        checkbox(&mut gui, "Calibrate time origin", time);
         checkbox(&mut gui, "Calibrate flight path", !time);
+        let before = gui.state().state.geometry;
         check_calibration_status(&mut gui, "chi-square");
         let state = &gui.state().state;
         let calibration = state.calibration.as_ref().unwrap();
+        assert_eq!(
+            state.geometry.time_zero_us,
+            Some(calibration.energy_scale.t0_us)
+        );
+        assert_eq!(
+            state.geometry.flight_path_m,
+            Some(calibration.energy_scale.flight_path_m)
+        );
         let index = calibration
             .covariance_roles
             .iter()
@@ -395,31 +517,41 @@ fn reference_calibration_in_both_panels() {
             "{role:?} gave {estimate} ± {error} for truth {truth}. Three standard errors cover about 99.7% of Gaussian draws."
         );
         let (label, unit) = if time {
-            ("Time zero", "μs")
+            ("Time origin", "µs")
         } else {
             ("Flight path", "m")
         };
-        gui.get_by_label(&format!("{label}: {estimate:.6} ± {error:.6} {unit}"));
+        gui.get_by_label(&format!(
+            "{label}: {} ± {} {unit}",
+            crate::quantity::for_unit(unit).value(estimate),
+            crate::quantity::for_unit(unit).value(error)
+        ));
         if time {
             assert_eq!(calibration.energy_scale.flight_path_m, fixture::PATH_M);
         } else {
             assert_eq!(calibration.energy_scale.t0_us, fixture::T0_US);
         }
         let calibrated = crate::project_calibration::save(calibration);
-        pair(&mut gui, dir.path(), "sample.tif", "open.tif");
-        for name in ["Normalized transmission", "Raw counts"] {
+        replace_pair(&mut gui, dir.path(), "sample.tif", "open.tif");
+        for name in ["Transmission", "Counts"] {
             choose_panel(&mut gui, name);
             assert_eq!(
                 crate::project_calibration::save(gui.state().state.calibration.as_ref().unwrap()),
                 calibrated
             );
-            fit(&mut gui, "●", fixture::THICK, Duration::from_secs(20));
+            fit(
+                &mut gui,
+                "Fit pixel",
+                fixture::THICK,
+                Duration::from_secs(20),
+            );
         }
         if time {
-            pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
-            choose_panel(&mut gui, "Normalized transmission");
-            advanced(&mut gui);
+            replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
+            choose_panel(&mut gui, "Transmission");
+            reference(&mut gui);
             press(&mut gui, "Clear reference calibration");
+            assert_eq!(gui.state().state.geometry, before);
         }
     }
     let saved_calibration =
@@ -432,7 +564,7 @@ fn reference_calibration_in_both_panels() {
     let densities = prior.pixel_fit_result.as_ref().unwrap().densities.clone();
     drop(gui);
     let mut fresh = start();
-    pick(&mut fresh, "📂 Open", &saved);
+    pick(&mut fresh, "Open project", &saved);
     let state = &fresh.state().state;
     assert_eq!(
         crate::project_calibration::save(state.calibration.as_ref().unwrap()),
@@ -444,49 +576,52 @@ fn reference_calibration_in_both_panels() {
         state.pixel_fit_result.as_ref().unwrap().densities,
         densities
     );
-    pair(
+    replace_pair(
         &mut fresh,
         dir.path(),
         "reference.tif",
         "reference-open.tif",
     );
-    choose_panel(&mut fresh, "Raw counts");
-    advanced(&mut fresh);
+    choose_panel(&mut fresh, "Counts");
+    reference(&mut fresh);
     press(&mut fresh, "Clear reference calibration");
-    checkbox(&mut fresh, "Calibrate time zero", true);
+    checkbox(&mut fresh, "Calibrate time origin", true);
     checkbox(&mut fresh, "Calibrate flight path", false);
     check_calibration_status(&mut fresh, "deviance");
 }
 
 fn check_calibration_status(gui: &mut Gui, label: &str) {
-    use nereids_physics::calibration::FitStatistic;
+    use nereids_analysis::Statistic as FitStatistic;
     let (_, quality) = crate::guided::analyze::calibrate_pixel(&gui.state().state).unwrap();
     let value = match quality.statistic {
         FitStatistic::ChiSquare(x) | FitStatistic::Deviance(x) => x,
     };
     let before = Instant::now();
-    gui.get_by_label("Calibrate on selected reference pixel")
+    gui.get_by_label("Calibrate reference pixel")
         .click_accesskit();
-    gui.run_steps(2);
+    feedback::settle_for(gui, Duration::from_secs(20));
     assert!(before.elapsed() < Duration::from_secs(20));
     let message = gui
         .state()
         .state
-        .status_message
+        .notices
+        .latest
+        .detail
         .strip_prefix("Reference calibration applied with ")
         .unwrap();
     assert_eq!(
         message,
         format!(
-            "{label} {value:.1} for {} degrees of freedom.",
+            "{label} {} for {} degrees of freedom.",
+            crate::quantity::QUALITY.value(value),
             quality.degrees_of_freedom
         )
     );
 }
 
 pub(super) fn zero_open_beam_map(gui: &mut Gui) {
-    activate(gui, Role::Link, "Analyze");
-    choose_panel(gui, "Normalized transmission");
+    step(gui, GuidedStep::Analyze);
+    choose_panel(gui, "Transmission");
     let s = &mut gui.state_mut().state;
     s.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
         (16, 1, 2),
@@ -501,18 +636,75 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
         s.normalized.as_ref().unwrap().uncertainty[[7, 0, 1]],
         f64::INFINITY
     );
-    press(gui, "▦");
-    let start = Instant::now();
-    while gui.state().state.is_fitting {
-        assert!(start.elapsed() < Duration::from_secs(2));
-        gui.step();
-    }
+    launch_map(gui);
+    feedback::settle(gui);
     let maps = gui.state().state.spatial_result.as_ref().unwrap();
     assert_eq!(maps.n_converged, 2, "{:?}", maps.warnings);
-    for &density in &maps.density_maps[0] {
+    for &density in maps.density_plane(0, false).unwrap() {
         assert!((density - std::f64::consts::LN_2).abs() < 1e-5);
     }
-    assert!(maps.uncertainty_maps[0][[0, 1]] > maps.uncertainty_maps[0][[0, 0]]);
+    assert!(
+        maps.density_plane(0, true).unwrap()[[0, 1]] > maps.density_plane(0, true).unwrap()[[0, 0]]
+    );
+    let previous = maps.report.clone().unwrap();
+    let mut empty = (*previous).clone();
+    empty.complete = false;
+    empty.estimates.clear();
+    empty.names.clear();
+    empty.status.fill(nereids_analysis::UNVISITED);
+    empty.status_counts = [("unvisited".into(), 2)].into();
+    let empty = crate::fit_display::MapDisplay::from_report(empty.into());
+    step(gui, GuidedStep::Analyze);
+    for escape in [true, false] {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let state = &mut gui.state_mut().state;
+        crate::jobs::start(state, crate::notice::Operation::Map, move |_| {
+            let _ = rx.recv_timeout(Duration::from_secs(1));
+        });
+        gui.step();
+        if escape {
+            shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);
+        } else {
+            gui.get_by_label("Cancel").click_accesskit();
+            gui.step();
+        }
+        assert!(!gui.state().state.is_fitting);
+        drop(tx);
+        feedback::settle(gui);
+        let state = &gui.state().state;
+        assert_eq!(state.notices.latest.detail, "Spatial mapping cancelled.");
+        assert!(state.job.is_none());
+        assert!(state.progress.stopped());
+        assert!(
+            !gui.get(By::new().role(Role::Button).label("Fit map"))
+                .accesskit_node()
+                .is_disabled()
+        );
+        let kept = state.spatial_result.as_ref().unwrap();
+        assert_eq!(kept.n_converged, 2);
+        assert!(std::sync::Arc::ptr_eq(
+            &previous,
+            kept.report.as_ref().unwrap()
+        ));
+    }
+    gui.state_mut().state.spatial_result = Some(empty.0.into());
+    step(gui, GuidedStep::Results);
+    gui.get_by_label("Unfitted");
+    press(gui, "Previous step");
+    gui.get(
+        By::new()
+            .role(Role::Button)
+            .label("Transmission at the selected time bin"),
+    );
+    press(gui, "Fit map");
+    feedback::settle(gui);
+    let state = &gui.state().state;
+    assert_eq!(state.guided_step, GuidedStep::Results);
+    let restarted = state.spatial_result.as_ref().unwrap();
+    assert!(!restarted.partial());
+    assert_eq!(restarted.n_converged, 2);
+    assert!(restarted.density_plane(0, false).is_some());
+    gui.get_by_label("Density (atoms/barn)");
 }
 
 pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
@@ -526,51 +718,56 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
         }
     }
     std::fs::write(&axis, (1..=5).map(|i| format!("{i}\n")).collect::<String>()).unwrap();
-    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
-    pick(gui, "📂 Open", &project);
-    activate(gui, Role::Link, "Configure");
-    number(gui, "Flight Path (m):", 0.);
-    activate(gui, Role::Link, "Load");
-    gui.get_by_label("Transmission TIFF").click_accesskit();
-    gui.run_steps(2);
-    pick(gui, "Click to select Transmission...", &sample);
-    pick(gui, "Click to select spectrum file...", &axis);
-    activate(gui, Role::Link, "Normalize");
-    let s = &mut gui.state_mut().state;
+    let temp = tempfile::tempdir().unwrap();
+    let project = copy_fixture(temp.path(), "single-pixel.h5");
+    pick(gui, "Open project", &project);
+    gui.get_by_label_contains("discard the unsaved project and results?");
+    press(gui, "Replace");
+    step(gui, GuidedStep::Configure);
+    number(gui, "Flight path", 0.);
+    step(gui, GuidedStep::Load);
+    pick(gui, "Choose sample", &sample);
+    gui.get_by_label_contains("load transmission.tif?");
+    press(gui, "Replace");
+    pick(gui, "Spectrum file", &axis);
+    checkbox(gui, "Unweighted (scale errors by residual variance)", true);
+    press(gui, "Continue to Set up");
     assert!(
-        s.preparation_error
-            .as_deref()
+        gui.state()
+            .state
+            .fit_path_requirement()
             .unwrap()
             .contains("measured times")
     );
-    assert!(s.normalized.is_none() && s.energies.is_none());
-    s.status_message = "Unchanged inputs".into();
-    gui.run_steps(3);
-    assert_eq!(gui.state().state.status_message, "Unchanged inputs");
-    activate(gui, Role::Link, "Load");
+    step(gui, GuidedStep::Load);
     activate(gui, Role::RadioButton, "Energy (eV)");
-    activate(gui, Role::Link, "Normalize");
+    press(gui, "Continue to Set up");
+    press(gui, "Continue to Normalize");
+    press(gui, "Prepare transmission");
     let s = &gui.state().state;
     assert!(s.preparation_error.is_none());
-    assert_eq!(s.energies.as_ref().unwrap()[0], 2_f64.sqrt());
-    activate(gui, Role::Link, "Analyze");
-    press(gui, "●");
+    let scale = nereids_core::units::EnergyScale::nominal(1.);
+    assert_eq!(
+        s.energies.as_ref().unwrap()[0],
+        scale.energy_ev(scale.tof_us(1.).midpoint(scale.tof_us(2.)))
+    );
+    step(gui, GuidedStep::Analyze);
+    press(gui, "Fit pixel");
     let state = &gui.state().state;
     let fit = state.pixel_fit_result.as_ref().unwrap();
     assert!(fit.converged && (fit.densities[0] - std::f64::consts::LN_2).abs() < 1e-5);
     assert!(fit.energy_scale_flight_path_m.is_none());
     assert!(
-        crate::transmission::fitted_spectrum(state, fit, state.energies.as_ref().unwrap())
+        fit.report
+            .as_ref()
+            .map(|r| r.predicted.as_slice())
             .unwrap()
             .iter()
             .all(|v| (v - 0.5).abs() < 1e-5)
     );
+    step(gui, GuidedStep::Analyze);
     advanced(gui);
-    activate(
-        gui,
-        Role::CheckBox,
-        "Fit detector time offset and flight path",
-    );
+    activate(gui, Role::CheckBox, "Fit energy scale");
     assert!(
         gui.state()
             .state
@@ -578,13 +775,9 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
             .unwrap()
             .contains("fit the energy scale")
     );
-    activate(
-        gui,
-        Role::CheckBox,
-        "Fit detector time offset and flight path",
-    );
-    activate(gui, Role::Link, "Configure");
-    activate(gui, Role::CheckBox, "Enable broadening");
+    activate(gui, Role::CheckBox, "Fit energy scale");
+    step(gui, GuidedStep::Configure);
+    combo(gui, "Family", "Gaussian");
     assert_eq!(
         gui.state().state.fit_path_requirement(),
         Some(crate::state::BROADENING_PATH_REQUIRED)

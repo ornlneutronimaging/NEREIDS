@@ -2,16 +2,18 @@
 
 mod app;
 mod counts;
+mod edits;
 mod file_dialog;
 mod fit_display;
 mod guided;
+mod jobs;
 mod logging;
+mod notice;
 mod panel_settings;
 mod project;
 mod project_calibration;
-mod rerun;
+mod quantity;
 mod state;
-mod studio;
 mod telemetry;
 mod theme;
 mod transmission;
@@ -22,6 +24,7 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_min_inner_size([1024.0, 700.0])
             .with_inner_size([1280.0, 800.0])
             .with_title("NEREIDS — Neutron Resonance Resolved Imaging"),
         renderer: eframe::Renderer::Glow,
@@ -35,23 +38,20 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             egui_extras::install_image_loaders(&cc.egui_ctx);
-            theme::configure_fonts(&cc.egui_ctx);
+
             let mut app = app::NereidsApp::new(&cc.egui_ctx, cc.storage);
+            app.state.notices.previous_crash(&logging::log_dir());
             if let Some(ref path) = project_arg {
-                if path.exists() {
-                    tracing::info!(path = %path.display(), "loading project from CLI arg");
-                    project::load_project_from_path(&mut app.state, path);
-                } else {
-                    tracing::warn!(
-                        path = %path.display(),
-                        "CLI project arg does not exist; ignoring"
-                    );
-                }
+                project::load_project_from_path(&mut app.state, path);
             }
             Ok(Box::new(app))
         }),
     )
 }
+
+#[cfg(test)]
+#[path = "../citation.rs"]
+mod citation;
 
 #[cfg(test)]
 mod startup;

@@ -164,6 +164,7 @@ fn mapped_spectra_and_cancellation() {
     assert_eq!(partial.pixels.len(), 2);
     let starts = std::cell::Cell::new(0);
     let control = FitControl {
+        threads: None,
         max_iterations: 500,
         progress: &|i, _, _| {
             if i == 0 {

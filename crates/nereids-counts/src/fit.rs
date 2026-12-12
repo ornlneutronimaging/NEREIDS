@@ -27,6 +27,7 @@ impl From<PoissonError> for CountsError {
                 let state = crate::CountsStop {
                     omission: None,
                     last_invalid: f.last_invalid,
+                    response_error: f.response_error,
                     refinement_level: 0,
                     cancelled: f.cancelled,
                     insensitive: f.insensitive,
@@ -363,6 +364,7 @@ pub(crate) fn summarize(
         fitted_calibration: None,
         max_pre_origin_fraction: model.max_pre_origin_fraction(),
         parameter_names: counts_parameter_names(config, data, coefficients.len()),
+        beam_gain: matches!(config.beam, Beam::FixedShape(_)).then(|| p[model.beam_start]),
         beam_shape_held: matches!(config.beam, Beam::FixedShape(_)),
         refinement_level: level,
         max_grid_shift,
@@ -385,6 +387,30 @@ pub(crate) fn summarize(
         active_bounds: fit.active_bounds,
         iterations: fit.iterations,
     })
+}
+
+pub fn replay_counts_at_level(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &CountsConfig,
+    level: usize,
+    parameters: &[f64],
+) -> Result<(Vec<f64>, Vec<f64>), CountsError> {
+    data.validate()?;
+    if level > 3 {
+        return Err(CountsError::InvalidInput("invalid fitted grid level"));
+    }
+    let coarse = Prepared::new(data, calibration, config, 0)?;
+    let prepared = if level == 0 {
+        coarse
+    } else {
+        Prepared::with_plans(data, calibration, config, level, Some(&coarse.plans), None)?
+    };
+    let model = CountsModel::for_region(data, config, Arc::new(prepared))?;
+    if parameters.len() != model.parameters.len() {
+        return Err(CountsError::InvalidInput("invalid fitted parameter count"));
+    }
+    model.predict(parameters)
 }
 
 #[derive(Clone, Debug)]
@@ -412,9 +438,7 @@ pub fn map_counts(
         .as_ref()
         .is_some_and(|m| m.shape.iter().any(|p| p.free()))
     {
-        return Err(CountsError::InvalidInput(
-            "Calibrate the moderator shape first and pass the fixed calibration to the counts map.",
-        ));
+        return Err(CountsError::FreeModeratorMap);
     }
     let first = cube
         .regions
