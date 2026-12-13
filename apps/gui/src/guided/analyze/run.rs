@@ -155,11 +155,7 @@ pub(crate) fn calibrate_pixel(
     let (y, x) = state
         .selected_pixel
         .ok_or_else(crate::notice::operation::missing_reference_pixel)?;
-    let mut p = Panel::new(state)?;
-    if p.settings.path == FitPath::Counts {
-        let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        p.settings.threads = Some(cores.saturating_sub(1).clamp(1, 4));
-    }
+    let p = Panel::new(state)?;
     let r = nereids_analysis::calibrate(
         &p.dataset,
         &Target::Pixel(y, x),
@@ -241,13 +237,9 @@ pub(crate) fn execute(
     state: &mut AppState,
     selection: Selection,
 ) -> Result<(), nereids_analysis::AnalysisError> {
-    let mut panel = Panel::new(state)?;
+    let panel = Panel::new(state)?;
     let target = match selection {
         Selection::Map => {
-            panel.settings.threads.get_or_insert_with(|| {
-                let cores = std::thread::available_parallelism().map_or(1, usize::from);
-                cores.saturating_sub(1).clamp(1, 4)
-            });
             let (_, h, w) = panel.dataset.shape();
             let mask = nereids_analysis::region_mask(
                 (h, w),

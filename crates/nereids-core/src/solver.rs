@@ -23,6 +23,19 @@ impl FitControl<'_> {
         }
     }
 
+    pub fn pixel_workers(&self, count: usize) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        self.threads
+            .or_else(|| std::env::var("RAYON_NUM_THREADS").ok()?.parse().ok())
+            .unwrap_or(1)
+            .clamp(
+                1,
+                count.min(std::thread::available_parallelism().map_or(1, usize::from)),
+            )
+    }
+
     /// Deliver pixel results in selection order, including errors for undelivered work.
     pub fn visit_pixels<S: Default, T: Send, E: Send + From<PixelWorkerStopped>>(
         &self,
@@ -38,14 +51,7 @@ impl FitControl<'_> {
         if count == 0 || cancel(0) {
             return;
         }
-        let workers = self
-            .threads
-            .or_else(|| std::env::var("RAYON_NUM_THREADS").ok()?.parse().ok())
-            .unwrap_or(1)
-            .clamp(
-                1,
-                count.min(std::thread::available_parallelism().map_or(1, usize::from)),
-            );
+        let workers = self.pixel_workers(count);
         let stop = AtomicBool::new(false);
         let max_iterations = self.max_iterations;
         let cancelled = |_, _, _| stop.load(Ordering::Relaxed);

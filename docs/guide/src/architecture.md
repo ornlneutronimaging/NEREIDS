@@ -83,9 +83,10 @@ for the full rationale.
 ### Spatial Mapping
 
 The GUI starts maps in a background job. Both paths fit selected pixels in
-parallel and report progress in detector order. The worker limit comes from
-`FitSettings.threads`, then `RAYON_NUM_THREADS`, and defaults to one. A progress
-callback can cancel the map between pixels.
+parallel and report progress in detector order. Maps and counts calibration use
+`FitSettings.threads`, then `RAYON_NUM_THREADS`, then one fewer than the available
+logical CPUs, clamped to 1–4 workers. A progress callback can cancel the map
+between pixels.
 
 ### Python Bindings and MCP
 

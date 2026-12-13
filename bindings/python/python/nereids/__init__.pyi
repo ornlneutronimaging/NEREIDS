@@ -165,6 +165,7 @@ class CountsMap:
     fits: np.ndarray
     errors: np.ndarray
     complete: bool
+    threads_used: int | None
     @property
     def beam_shape_held_map(self) -> np.ndarray: ...
     @property
@@ -533,6 +534,7 @@ class TransmissionMap:
     fits: np.ndarray
     errors: np.ndarray
     complete: bool
+    threads_used: int | None
     n_groups: int
     region_fit: TransmissionFit | None
     held_nuisance: tuple[tuple[str, str, bool], ...]

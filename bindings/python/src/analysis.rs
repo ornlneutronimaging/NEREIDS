@@ -517,6 +517,7 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     let d = PyDict::new(py);
     d.set_item("provenance", record(py, &map.provenance)?)?;
     d.set_item("complete", map.complete)?;
+    d.set_item("threads_used", map.threads_used)?;
     d.set_item("unweighted", map.unweighted)?;
     d.set_item("names", &map.names)?;
     d.set_item("status_counts", &map.status_counts)?;

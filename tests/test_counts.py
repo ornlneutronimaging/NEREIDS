@@ -90,7 +90,7 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
                                  flight_path_m=10., **(options | {"t0_us": (0.,)*3}))
 
 
-def test_fixed_transmission_normalization_and_pixel_errors():
+def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     edges = [100.0, 101.0]
     kwargs = dict(t0_us=0., flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0), fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.0] * 4})
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
@@ -156,6 +156,18 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert "no included counts" in exc.value.detail
     assert result.errors[0, 1] is None and result.fits[0, 1] is None
     assert result._report.status_counts.masked == 1
+    assert result.threads_used == 1
+    with monkeypatch.context() as env:
+        env.setenv("RAYON_NUM_THREADS", "1")
+        pixels = ([[[80, 81, 82]]], [[[100, 100, 100]]], edges, [])
+        serial = nereids.map_counts(*pixels, **kwargs)
+        assert serial.threads_used == 1
+        parallel = nereids.map_counts(*pixels, threads=3, **kwargs)
+        env.setenv("RAYON_NUM_THREADS", "3")
+        automatic = nereids.map_counts(*pixels, **kwargs)
+        assert automatic.threads_used == parallel.threads_used
+        assert automatic._report.provenance.settings.threads is None
+        assert serial.statistic_map.tobytes() == parallel.statistic_map.tobytes() == automatic.statistic_map.tobytes()
     from nereids import analysis as a
     data = a.Dataset.counts([[[80, 0]]], [[[100, 0]]], edges, exposure_ratio=2., t0_us=0., flight_path_m=10.)
     settings = a.defaults.fit(data)

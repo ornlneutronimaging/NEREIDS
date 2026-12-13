@@ -639,17 +639,21 @@ pub(super) fn map(
         report(Selection::Pixel(p.0, p.1), input, data, &config, f)
     };
     let mut done = 0;
+    let control = crate::run::parallel_control(input.settings, &|_, _, _| false);
     visit_counts_pixels(
         total,
         &calibration,
         &config,
-        &input.settings.control(&|_, _, _| false),
+        &control,
         &|i, n| progress(i, n, None),
         |i| {
             let (y, x) = coords[i];
             region(input, &Selection::Pixel(y, x))
         },
         |i, result| {
+            if i == 0 {
+                out.threads_used = Some(control.pixel_workers(total));
+            }
             let p = coords[i];
             let result =
                 result.and_then(|(data, fit)| fit.map(|f| store(out, p, &data, f)).map_err(error));
