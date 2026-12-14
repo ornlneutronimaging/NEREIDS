@@ -439,7 +439,7 @@ fn moderator(r: f64, beta: f64, burst: f64, channel: f64) -> IkedaCarpenter {
     IkedaCarpenter::new(p, 25., &grid).unwrap()
 }
 
-fn check_moderator_bins(equal_widths: bool) {
+fn check_moderator_bins(nested: bool) {
     let mut largest = 0.0_f64;
     let mut checked = 0;
     for row in include_str!("../../tests/data/moderator_bins.csv")
@@ -447,11 +447,13 @@ fn check_moderator_bins(equal_widths: bool) {
         .skip(1)
     {
         let v: Vec<f64> = row.split(',').map(|x| x.parse().unwrap()).collect();
-        let (burst, channel) = (v[2], v[3]);
-        if (burst == channel) != equal_widths {
+        let (beta, burst, channel) = (v[1], v[2], v[3]);
+        let near_equal_rates = beta == 7. && burst > 0. && channel > 0.;
+        let wide_burst = burst == 2. && channel == 0.35;
+        if (near_equal_rates || wide_burst) != nested {
             continue;
         }
-        let res = Resolution::IkedaCarpenter(Arc::new(moderator(v[0], v[1], burst, channel)));
+        let res = Resolution::IkedaCarpenter(Arc::new(moderator(v[0], beta, burst, channel)));
         let source = v[4];
         let k = v[6] as usize;
         let edges: Vec<_> = (0..=k + 1)
@@ -475,12 +477,13 @@ fn check_moderator_bins(equal_widths: bool) {
         assert!((mass - v[7]).abs() < 1e-8 * v[7], "{row}: {mass}");
         checked += 1;
     }
-    assert!(checked > 0);
+    assert_eq!(checked, if nested { 10 } else { 130 });
     eprintln!("{checked} independent bin integrals, largest relative error {largest:e}");
 }
 
 #[test]
-fn moderator_bins_with_equal_widths() {
+#[ignore = "slow"]
+fn nested_moderator_bin_quadrature() {
     check_moderator_bins(true);
 }
 

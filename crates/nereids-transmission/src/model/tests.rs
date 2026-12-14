@@ -121,6 +121,7 @@ fn gaussian_line_quadrature() {
 
 #[test]
 fn derivative_consistency() {
+    moderator::storage_objective();
     let m = material(vec![
         (0.01, 0.1),
         (6.8, 0.2),
@@ -343,12 +344,7 @@ fn time_origin_stencil_at_bounds() {
 #[test]
 fn moderator_rates_and_physical_path() {
     use nereids_physics::resolution::ikeda_carpenter::SynthesisGrid;
-    let tungsten = nereids_endf::parser::parse_endf(include_str!(
-        "../../../../tests/data/rml/W-182-lrf3.endf"
-    ))
-    .unwrap();
-    let (limited, mid, early) = storage_fixture(tungsten);
-    moderator::storage_column(&limited, &mid, &early);
+    moderator::storage_column();
     let shape = [0.5, 1.0, 0.25, 0.4, 0., 0.];
     let instrument = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
         SynthesisGrid {

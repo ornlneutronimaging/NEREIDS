@@ -223,14 +223,17 @@ impl PulseResponse {
                 }
                 let mut storage_weight = 0.;
                 let weight = grid.weights()[i];
-                let prompt = std::array::from_fn(|j| {
+                let mut prompt = [[0.; 3]; ORDER];
+                // Reuse factors before j without dividing by x − nodes[j], which can be zero.
+                let mut prefix = 1.;
+                for j in 0..ORDER {
                     let alpha = basis_rates[group * ORDER + j];
-                    let w = weight
-                        * (0..ORDER)
-                            .filter(|&k| k != j)
-                            .map(|k| x - nodes[k])
-                            .product::<f64>()
-                        / denominators[j];
+                    let mut product = prefix;
+                    prefix *= x - nodes[j];
+                    for &node in &nodes[j + 1..] {
+                        product *= x - node;
+                    }
+                    let w = weight * product / denominators[j];
                     let (c0, c1, c2) = if coupled.is_some() {
                         storage_weight += w * r * ic_pulse(alpha, beta, 1., delay) / beta;
                         (1., 1., 1.)
@@ -244,18 +247,18 @@ impl PulseResponse {
                     };
                     let d = alpha * delay;
                     if d > 745. {
-                        return [0.; 3];
+                        continue;
                     }
                     let attenuation = w * (-d).exp();
                     let [m0, m1, m2] = moments[group * ORDER + j];
-                    [
+                    prompt[j] = [
                         attenuation
                             * (m0 * (c0 + d * (c1 + 0.5 * d * c2)) - m1 * (c1 + d * c2)
                                 + 0.5 * m2 * c2),
                         attenuation * (m0 * (c1 + d * c2) - m1 * c2),
                         attenuation * m0 * c2,
-                    ]
-                });
+                    ];
+                }
                 events.push(Event {
                     group,
                     weight,
