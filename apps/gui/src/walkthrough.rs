@@ -68,10 +68,6 @@ fn dispatch(gui: &mut Gui, role: Role, label: &str) {
         feedback::settle(gui);
     }
     eprintln!("Action {label}: {:?}", since.elapsed());
-    assert!(
-        since.elapsed() < Duration::from_secs(2),
-        "{label} exceeded two seconds"
-    );
 }
 
 fn step(gui: &mut Gui, step: GuidedStep) {

@@ -155,14 +155,18 @@ pub(crate) fn calibrate_pixel(
     let (y, x) = state
         .selected_pixel
         .ok_or_else(crate::notice::operation::missing_reference_pixel)?;
-    let p = Panel::new(state)?;
+    let mut p = Panel::new(state)?;
+    if p.settings.path == FitPath::Counts {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        p.settings.threads = Some(cores.saturating_sub(1).clamp(1, 4));
+    }
     let r = nereids_analysis::calibrate(
         &p.dataset,
         &Target::Pixel(y, x),
         &p.isotopes,
         &p.settings,
         p.calibration.as_ref(),
-        &|_, _, _| state.progress.stopped(),
+        &|done, total, _| state.progress.update(done, total),
     )?;
     Ok((
         nereids_analysis::calibration::load(r.calibration.clone())?,
@@ -309,7 +313,7 @@ pub(crate) fn execute(
         &panel.isotopes,
         &panel.settings,
         panel.calibration.as_ref(),
-        &|_, _, _| state.progress.stopped(),
+        &|done, total, _| state.progress.update(done, total),
     )?;
     state.counts_pixel = f.counts.clone();
     let summary = crate::guided::result_widgets::quality(&f);

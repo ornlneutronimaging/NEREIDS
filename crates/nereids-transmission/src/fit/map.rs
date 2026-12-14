@@ -56,9 +56,21 @@ pub fn map_transmission_with_region(
     progress: &Progress<'_>,
     region: Option<&RegionNuisance<'_>>,
 ) -> Result<TransmissionMap, TransmissionError> {
+    map_transmission_with_control(cube, config, progress, region, &FitControl::new(500))
+}
+
+pub fn map_transmission_with_control(
+    cube: &TransmissionCube<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<&RegionNuisance<'_>>,
+    control: &FitControl,
+) -> Result<TransmissionMap, TransmissionError> {
     let mut pixels = Vec::new();
     let (region_fit, held_nuisance) =
-        visit_transmission_map(cube, config, progress, region, |_, fit| pixels.push(fit))?;
+        visit_transmission_map(cube, config, progress, region, control, |_, fit| {
+            pixels.push(fit)
+        })?;
     Ok(TransmissionMap {
         rows: cube.rows,
         columns: cube.columns,
@@ -74,6 +86,7 @@ pub fn visit_transmission_map(
     config: &TransmissionConfig<'_>,
     progress: &Progress<'_>,
     region: Option<&RegionNuisance<'_>>,
+    control: &FitControl,
     sink: impl FnMut(usize, Result<TransmissionFit, TransmissionError>),
 ) -> Result<RegionalFit, TransmissionError> {
     let count = cube
@@ -111,6 +124,7 @@ pub fn visit_transmission_map(
         config,
         progress,
         region,
+        control,
         |i| {
             let range = i * n..(i + 1) * n;
             Ok((
@@ -138,6 +152,7 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]>, M: AsRef<[bool]>>(
     config: &TransmissionConfig<'_>,
     progress: &Progress<'_>,
     region: Option<&RegionNuisance<'_>>,
+    control: &FitControl,
     read: impl Fn(usize) -> Result<(V, V, Option<M>), TransmissionError>,
     mut sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
 ) -> Result<RegionalFit, TransmissionError> {
@@ -201,7 +216,7 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]>, M: AsRef<[bool]>>(
                 *s = f64::INFINITY;
             }
         }
-        let fit = fit_transmission(
+        let fit = match fit_transmission_with_control(
             &TransmissionData {
                 transmission: &mean,
                 sigma: &sigma,
@@ -211,7 +226,13 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]>, M: AsRef<[bool]>>(
                 incident_flux: axis.flux,
             },
             config,
-        )?;
+            control,
+        ) {
+            Err(TransmissionError::IterationLimit(s)) if s.cancelled => {
+                return Ok((None, held_nuisance));
+            }
+            other => other?,
+        };
         for p in &fit.parameters {
             let value = Parameter::Fixed(p.value);
             match p.role {
@@ -257,11 +278,11 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]>, M: AsRef<[bool]>>(
             levels.clear();
             domain = next;
         }
-        sink(
-            i,
-            &data,
-            fit_cached(&data, config, &mut levels, Some(&domain)),
-        );
+        let result = fit_cached(&data, config, &mut levels, Some(&domain), control);
+        if matches!(&result, Err(TransmissionError::IterationLimit(s)) if s.cancelled) {
+            break;
+        }
+        sink(i, &data, result);
     }
     Ok((region_fit, held_nuisance))
 }

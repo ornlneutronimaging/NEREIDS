@@ -12,26 +12,73 @@ use serde::{Serialize, de::DeserializeOwned};
 pyo3::create_exception!(nereids, AnalysisError, PyValueError);
 
 pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
-    Python::attach(|py| {
-        let exc = AnalysisError::new_err(e.to_string());
+    Python::attach(|py| -> PyResult<PyErr> {
+        let summary = e.summary();
+        let exc = if let analysis::AnalysisError::Convergence { last, .. } = &e {
+            let class = match last.statistic {
+                Some(analysis::Statistic::Deviance(_)) => "CountsDidNotConverge",
+                Some(analysis::Statistic::ChiSquare(_)) => "TransmissionDidNotConverge",
+                None => "FitDidNotConverge",
+            };
+            let ty = py.import("nereids.solver_errors")?.getattr(class)?;
+            PyErr::from_value(ty.call1((&summary,))?)
+        } else {
+            AnalysisError::new_err(summary.clone())
+        };
         let value = exc.value(py);
-        let details = || -> PyResult<()> {
-            if matches!(e, analysis::AnalysisError::Cancelled) {
-                value.setattr("kind", "Cancelled")?;
-            } else {
-                for (kind, fields) in record(py, &e)? {
-                    value.setattr("kind", kind)?;
-                    if let Ok(fields) = fields.cast::<PyDict>() {
-                        value
-                            .getattr("__dict__")?
-                            .call_method1("update", (fields,))?;
+        if matches!(e, analysis::AnalysisError::Cancelled) {
+            value.setattr("kind", "Cancelled")?;
+        } else {
+            for (kind, fields) in record(py, &e)? {
+                value.setattr("kind", kind)?;
+                if let Ok(fields) = fields.cast::<PyDict>() {
+                    for (name, field) in fields {
+                        value.setattr(name.cast::<pyo3::types::PyString>()?, field)?;
                     }
                 }
             }
-            value.setattr("message", e.to_string())
-        };
-        details().err().unwrap_or(exc)
+        }
+        if let analysis::AnalysisError::Convergence { last, .. } = &e {
+            if last.cancelled {
+                value.setattr("kind", "Cancelled")?;
+            }
+            value.setattr(
+                "statistic",
+                last.statistic.map(|s| match s {
+                    analysis::Statistic::ChiSquare(x) | analysis::Statistic::Deviance(x) => x,
+                }),
+            )?;
+            value.setattr(
+                "active_bounds",
+                last.active_bounds
+                    .iter()
+                    .map(|b| match b {
+                        analysis::Bound::Lower => "lower",
+                        analysis::Bound::Upper => "upper",
+                        analysis::Bound::Free => "free",
+                        analysis::Bound::Fixed => "fixed",
+                    })
+                    .collect::<Vec<_>>(),
+            )?;
+        }
+        if let analysis::AnalysisError::Input(diagnostic) = &e
+            && let Some(context) = diagnostic.context.as_deref()
+        {
+            for (name, field) in record(py, context)? {
+                if !field.is_none() {
+                    value.setattr(name.cast::<pyo3::types::PyString>()?, field)?;
+                }
+            }
+        }
+        if let analysis::AnalysisError::Model { context, .. } = &e {
+            value.setattr("value", context.value)?;
+        }
+        value.setattr("detail", e.detail())?;
+        value.setattr("message", &summary)?;
+        value.setattr("summary", summary)?;
+        Ok(exc)
     })
+    .unwrap_or_else(|err| err)
 }
 
 fn input(message: &str) -> PyErr {
@@ -83,6 +130,7 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let termination = PyDict::new(py);
     termination.set_item(analysis::STATISTICAL, "statistical")?;
     termination.set_item(analysis::STEP_SIZE, "step_size")?;
+    termination.set_item(analysis::STATIONARY, "stationary")?;
     d.set_item("termination", termination)?;
     d.set_item("regional", defaults::REGION_PARAMETERS)?;
     d.set_item("reference_ev", defaults::REFERENCE_ENERGY_EV)?;
@@ -309,6 +357,7 @@ impl _Dataset {
         calibration: Option<PyCalibration>,
         progress: Option<Py<PyAny>>,
         excluded: Option<PyReadonlyArray3<bool>>,
+        prediction: Option<(Vec<f64>, usize)>,
     ) -> PyResult<Py<PyAny>> {
         let settings: FitSettings = parse(settings)?;
         let mut libraries = std::collections::BTreeSet::new();
@@ -374,10 +423,27 @@ impl _Dataset {
                     .map_err(error)?;
                 record(py, &result)?.into_py_any(py)
             }
-            "open" => py
-                .detach(|| analysis::open_beam_shape(dataset, &selection, &settings, cal))
+            "open" => {
+                let shape = py
+                    .detach(|| {
+                        super::core::with_progress(progress.as_ref(), |cb| {
+                            analysis::open_beam_shape(dataset, &selection, &settings, cal, cb)
+                        })
+                    })?
+                    .map_err(error)?;
+                record(py, &shape)?.into_py_any(py)
+            }
+            "predict" => {
+                let (beam, level) =
+                    prediction.ok_or_else(|| input("Supply a beam and refinement level."))?;
+                py.detach(|| {
+                    analysis::predict_bins(
+                        dataset, &selection, &isotopes, &settings, cal, &beam, level,
+                    )
+                })
                 .map_err(error)?
-                .into_py_any(py),
+                .into_py_any(py)
+            }
             "map" => {
                 let (_, h, w) = dataset.shape();
                 let mask = analysis::region_mask((h, w), &selection, None).map_err(error)?;
@@ -439,6 +505,7 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     d.set_item("status_counts", &map.status_counts)?;
     d.set_item("domain_excluded", &map.domain_excluded)?;
     d.set_item("shared_beam", &map.shared_beam)?;
+    d.set_item("beam_knots_us", &map.beam_knots_us)?;
     d.set_item(
         "max_pre_origin_fraction",
         map.max_pre_origin_fraction

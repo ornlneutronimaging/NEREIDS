@@ -11,6 +11,15 @@ use nereids_transmission::{Instrument, Layout, Normalization, Parameter};
 
 mod errors;
 use errors::fit_error;
+fn bound(value: ActiveBound) -> Bound {
+    match value {
+        ActiveBound::Free => Bound::Free,
+        ActiveBound::Lower => Bound::Lower,
+        ActiveBound::Upper => Bound::Upper,
+        ActiveBound::Fixed => Bound::Fixed,
+    }
+}
+
 fn parameter(p: FitParameter) -> Parameter {
     match p {
         FitParameter::Fixed(x) => Fixed(x),
@@ -110,72 +119,96 @@ pub fn predict(
         },
     )
     .map(|predicted| PredictionReport { predicted })
-    .map_err(|e| analysis_error(e, &[]))
+    .map_err(analysis_error)
 }
 
-pub(super) fn analysis_error(error: TransmissionError, groups: &[FitGroup]) -> AnalysisError {
+pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
     use TransmissionError::*;
     if let Model(ModelError::Resolution(e)) = error {
         return e.into();
     }
     if matches!(
         error,
-        InvalidInput
-            | InvalidReference
-            | InsufficientPoints { .. }
-            | Model(ModelError::InvalidConfiguration(_))
-            | Model(ModelError::OutsideBounds(_))
+        InvalidInput | InvalidReference | Model(ModelError::InvalidConfiguration(_))
     ) {
-        return AnalysisError::Input(fit_error(error, groups).into());
+        return AnalysisError::Input(fit_error(error).into());
     }
     if matches!(error, Model(ModelError::InvalidTimes)) {
-        return AnalysisError::Geometry(fit_error(error, groups).into());
+        return AnalysisError::Geometry(fit_error(error).into());
     }
-    let (bin, role) = match &error {
-        InvalidSigma { point } | NonFinitePrediction { point } => (Some(*point), None),
-        NonFiniteJacobian { point, role } => (Some(*point), Some(errors::parameter(*role, groups))),
-        LostSensitivity { role } => (None, Some(errors::parameter(*role, groups))),
-        IterationLimit(last) => {
+    let mut context = ModelContext::default();
+    match &error {
+        InvalidSigma { point } | NonFinitePrediction { point } => context.bin = Some(*point),
+        NonFiniteJacobian { point, role } => {
+            context.bin = Some(*point);
+            context.parameter = Some(role.clone());
+        }
+        LostSensitivity { role } => context.parameter = Some(role.clone()),
+        Model(ModelError::OutsideBounds(role) | ModelError::DifferenceStep(role)) => {
+            context.parameter = Some(role.clone());
+        }
+        InsufficientPoints { included, free } => {
+            context.included = Some(*included);
+            context.free = Some(*free);
+        }
+        GridNotConverged {
+            level,
+            max_grid_shift,
+        } => {
+            context.level = Some(*level);
+            context.max_grid_shift = *max_grid_shift;
+        }
+        IterationLimit(last) | NoProgress(last) => {
             return AnalysisError::Convergence {
-                message: "Adjust the starting parameters and retry the fit.".into(),
-                parameters: last.parameters.iter().map(|p| p.value).collect(),
-                statistic: Some(Statistic::ChiSquare(last.chi_square)),
-                iterations: last.iterations,
+                message: error.to_string(),
+                last: Box::new(FitStop {
+                    parameters: last.parameters.iter().map(|p| p.value).collect(),
+                    parameter_names: last.parameters.iter().map(|p| p.name.clone()).collect(),
+                    active_bounds: last.parameters.iter().map(|p| bound(p.bound)).collect(),
+                    moving: last.moving.clone(),
+                    insensitive: last.insensitive.clone(),
+                    cancelled: last.cancelled,
+                    no_progress: matches!(error, NoProgress(_)),
+                    refinement_level: last.refinement_level,
+                    statistic: Some(Statistic::ChiSquare(last.chi_square)),
+                    iterations: last.iterations,
+                }),
             };
         }
-        _ => (None, None),
-    };
+        _ => {}
+    }
+    if matches!(
+        error,
+        InsufficientPoints { .. } | Model(ModelError::OutsideBounds(_))
+    ) {
+        return AnalysisError::Input(
+            crate::Diagnostic::from(fit_error(error)).with_context(context),
+        );
+    }
     let message = match error {
         Model(ModelError::CrossSection(reason)) => {
             crate::Diagnostic::explained("Check the isotope data.", reason)
         }
         GridNotConverged { .. } => crate::Diagnostic::explained(
             "Narrow the fit window or refine the pulse grid.",
-            fit_error(error, groups),
+            fit_error(error),
         ),
-        _ => fit_error(error, groups).into(),
+        _ => fit_error(error).into(),
     };
     AnalysisError::Model {
         message,
-        bin,
-        time_us: None,
-        energy_ev: None,
-        parameter: role,
+        context: Box::new(context),
     }
 }
 
 fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
-    let mut error = analysis_error(err, &input.settings.spectrum.groups);
-    if let AnalysisError::Model {
-        bin: Some(bin),
-        time_us,
-        energy_ev,
-        ..
-    } = &mut error
-        && let Some(&t) = input.times.get(*bin)
+    let mut error = analysis_error(err);
+    if let AnalysisError::Model { context, .. } = &mut error
+        && let Some(bin) = context.bin
+        && let Some(&t) = input.times.get(bin)
     {
-        *time_us = Some(t);
-        *energy_ev = Some(
+        context.time_us = Some(t);
+        context.energy_ev = Some(
             input
                 .calibration
                 .map_or(input.scale, |c| c.energy_scale)
@@ -217,7 +250,7 @@ pub(super) fn layout(input: &Inputs<'_>, missing: &[bool]) -> Result<Layout, Ana
         scale,
         Some(&excluded),
     )
-    .map_err(|e| analysis_error(TransmissionError::Model(e), &s.spectrum.groups))?;
+    .map_err(|e| analysis_error(TransmissionError::Model(e)))?;
     if let Some(c) = input.calibration {
         l.apply_calibration(c);
     }
@@ -289,12 +322,7 @@ fn report(
             name: name(p.role),
             value: p.value,
             standard_error: p.standard_error.zip(variance).map(|(s, v)| s * v.sqrt()),
-            bound: match p.bound {
-                ActiveBound::Free => Bound::Free,
-                ActiveBound::Lower => Bound::Lower,
-                ActiveBound::Upper => Bound::Upper,
-                ActiveBound::Fixed => Bound::Fixed,
-            },
+            bound: bound(p.bound),
         })
         .collect();
     let residuals = crate::report::residuals(
@@ -317,6 +345,7 @@ fn report(
         }
     }
     FitReport {
+        parameter_names: f.parameters.iter().map(|p| p.name.clone()).collect(),
         selection,
         provenance: input.provenance.clone(),
         covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
@@ -448,13 +477,17 @@ pub(super) fn replay(
     Ok(())
 }
 
-pub(super) fn fit(input: &Inputs<'_>, data: &SpectrumData) -> Result<FitReport, AnalysisError> {
+pub(super) fn fit(
+    input: &Inputs<'_>,
+    data: &SpectrumData,
+    control: &FitControl,
+) -> Result<FitReport, AnalysisError> {
     let groups = groups(input)?;
     let config = TransmissionConfig {
         groups: &groups,
         layout: layout(input, &data.missing)?,
     };
-    fit_transmission(&observations(input, data), &config)
+    fit_transmission_with_control(&observations(input, data), &config, control)
         .map(|f| {
             report(
                 input,
@@ -470,6 +503,7 @@ pub(super) fn fit(input: &Inputs<'_>, data: &SpectrumData) -> Result<FitReport, 
 pub(super) fn calibrate(
     input: &Inputs<'_>,
     data: &SpectrumData,
+    control: &FitControl,
 ) -> Result<(Calibration, CalibrationStatistics), AnalysisError> {
     let mut l = layout(input, &data.missing)?;
     let groups = groups(input)?;
@@ -480,13 +514,14 @@ pub(super) fn calibrate(
     };
     l.time_zero_us = parameter(input.settings.time_zero_us.unwrap());
     l.path_m = parameter(input.settings.flight_path_m.unwrap());
-    calibrate_transmission(
+    calibrate_transmission_with_control(
         &observations(input, data),
         &reference,
         &TransmissionConfig {
             groups: &groups,
             layout: l,
         },
+        control,
     )
     .map_err(|e| fit_failure(input, e))
 }
@@ -584,6 +619,7 @@ pub(super) fn map(
             cancel: &|d, _| progress(invalid + d, coords.len(), None),
         },
         nuisance.as_ref(),
+        &FitControl::new(input.settings.max_iterations),
         |i| {
             let (y, x) = valid[i];
             let data = spectrum(input.dataset, &Selection::Pixel(y, x))
@@ -703,9 +739,25 @@ pub fn detectability<K>(
                     opaque: m.opaque_fraction > 0.5,
                 },
             )),
-            Err(e) => errors.push((name, analysis_error(e, &[]))),
+            Err(e) => errors.push((name, analysis_error(e))),
         }
     }
     results.sort_by(|(_, a), (_, b)| b.peak_snr.total_cmp(&a.peak_snr));
     (results, errors)
+}
+
+pub(super) fn predict_bins(input: &Inputs<'_>, level: usize) -> Result<Vec<f64>, AnalysisError> {
+    let groups = groups(input)?;
+    let config = TransmissionConfig {
+        groups: &groups,
+        layout: layout(input, &[])?,
+    };
+    predict_transmission_at_level(
+        &input.times,
+        input.edges.as_deref(),
+        input.dataset.incident_flux.as_deref(),
+        &config,
+        level,
+    )
+    .map_err(|e| fit_failure(input, e))
 }

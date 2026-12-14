@@ -241,7 +241,7 @@ fn check_flight_times_and_width(direct_log: bool) {
     let model = TransmissionModel::new(&t, &[vec![(&m, 1.)]], l).unwrap();
     assert!(matches!(
         model.predict(&[0.5, 26.1, 1.5]),
-        Err(ModelError::OutsideBounds(Role::FlightPath))
+        Err(ModelError::OutsideBounds(name)) if name == "flight path"
     ));
     let fit = crate::lm::least_squares(
         &model,
@@ -379,7 +379,7 @@ fn moderator_rates_and_physical_path() {
         l.instrument = Instrument::Gaussian([width, Fixed(0.), Fixed(0.)]);
         assert!(matches!(
             TransmissionModel::new(&times(&[4., 5.]), &[vec![(&m, 1.0)]], l.clone()),
-            Err(ModelError::OutsideBounds(Role::FlightPath))
+            Err(ModelError::OutsideBounds(name)) if name == "flight path"
         ));
     }
 }

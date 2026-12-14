@@ -155,15 +155,29 @@ pub struct FitSettings {
     pub flight_path_m: Option<FitParameter>,
     pub background: [FitParameter; 5],
     pub background_scales: [FitParameter; 2],
-    pub beam_shape: Option<Vec<f64>>,
+    #[serde(default)]
+    pub beam_shape: Option<crate::types::BeamShape>,
     pub shared_beam_shape: bool,
     pub interior_knots: usize,
     pub nodes_per_bin: usize,
     pub max_iterations: usize,
+    #[serde(default)]
+    pub threads: Option<usize>,
     pub pre_origin_limit: f64,
 }
 
 impl FitSettings {
+    pub fn control<'a>(
+        &self,
+        progress: &'a dyn Fn(usize, f64, f64) -> bool,
+    ) -> crate::solver::FitControl<'a> {
+        crate::solver::FitControl {
+            max_iterations: self.max_iterations,
+            threads: self.threads,
+            progress,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), crate::records::RecordError> {
         let spec = &self.spectrum;
         if spec.reference_ev.is_some_and(|e| !e.is_finite() || e <= 0.) {
@@ -172,6 +186,9 @@ impl FitSettings {
             ));
         }
         let invalid = |message: &str| crate::records::RecordError::Input(message.into());
+        if self.threads == Some(0) {
+            return Err(invalid("Choose at least one calibration thread."));
+        }
         if !spec.temperature.is_valid() {
             return Err(invalid("Choose a temperature start inside its bounds."));
         }
@@ -256,6 +273,7 @@ impl FitSettings {
             interior_knots: 0,
             nodes_per_bin: 0,
             max_iterations: 0,
+            threads: None,
             pre_origin_limit: 0.,
             background_shapes: [None, None],
         }

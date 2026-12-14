@@ -109,7 +109,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             bin_edges_us=None, incident_flux=None, region_mask=None, region_parameters=None,
             baseline=False, fit_b0=True, fit_b1=True, fit_b2=True, b0_init=None, b1_init=None, b2_init=None,
             b0_bounds=None, b1_bounds=None, b2_bounds=None, fit_energy_scale=False, c=None,
-            fixed_log_beam=None, interior_knots=None, max_iter=None, nodes_per_bin=None, shared_beam_shape=None,
+            fixed_log_beam=None, interior_knots=None, max_iter=None, threads=None, nodes_per_bin=None, shared_beam_shape=None,
             open_beam_background_shape=None, open_beam_background_scale=None, sample_background_shape=None,
             sample_background_scale=None, unweighted=False, energies_ev=None, proton_charges=None,
             detect_pixels=_policy["detect_pixels"], selection=None, nominal_time=None, nominal_path=None, endf_library=None):
@@ -188,7 +188,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
     for i, scale in enumerate((open_beam_background_scale, sample_background_scale)):
         if scale is not None:
             settings.background_scales[i] = _parameter(scale)
-    for field, value in dict(beam_shape=fixed_log_beam, interior_knots=interior_knots, max_iterations=max_iter,
+    for field, value in dict(beam_shape=fixed_log_beam, interior_knots=interior_knots, max_iterations=max_iter, threads=threads,
                              nodes_per_bin=nodes_per_bin, shared_beam_shape=shared_beam_shape).items():
         if value is not None:
             setattr(settings, field, value)
@@ -206,23 +206,23 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
     return data, selection, items, settings, calibration
 
 
-def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_spectra=False, **kwargs):
+def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_spectra=False, prediction=None, **kwargs):
     if path == "counts" and "energies" in kwargs:
         raise _input("Measured detector time-bin edges in microseconds are required.")
     data, selection, items, settings, calibration = prepare(mode, path, values, other, axis, isotopes, **kwargs)
     callback = progress
-    if progress is not None:
+    if mode == "map" and progress is not None:
         try:
             inspect.signature(progress).bind(0, 0, None)
         except (TypeError, ValueError):
             callback = lambda done, total, statistic: progress(done, total)
-    if mode == "open":
-        return a._run(mode, data, selection, items, settings, calibration, callback)
+    if mode in ("open", "predict"):
+        return a._run(mode, data, selection, items, settings, calibration, callback, prediction)
     if mode == "calibrate":
         report = a.calibrate(data, selection, items, settings, callback, calibration=calibration)
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
         return report.calibration, {key: report.statistic, "degrees_of_freedom": report.degrees_of_freedom,
-            "termination": report.termination, "iterations": report.iterations,
+            "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
             "refinement_level": report.grid.level, "max_grid_shift": report.grid.max_shift,
             "reference_energy_ev": report.reference_energy_ev,
             "errors_scaled_by_residual_variance": report.errors_scaled_by_residual_variance,
@@ -253,8 +253,8 @@ def legacy_fit(report, keep=True):
     result._report = report
     groups = report.provenance.settings.spectrum.groups
     estimates = report.estimates
-    result.roles = [_role(e.name, groups) for e in estimates]
-    named = dict(zip(result.roles, estimates))
+    result.roles = report.parameter_names or [e.name for e in estimates]
+    named = {_role(e.name, groups): e for e in estimates}
     result.densities = [e.value for e in estimates[:len(groups)]]
     result.uncertainties = [e.standard_error for e in estimates[:len(groups)]]
     result.temperature_k = named["Temperature"].value
@@ -273,13 +273,14 @@ def legacy_fit(report, keep=True):
         result.half_deviance = counts.half_deviance
         result.beam_shape_held = counts.beam_shape_held
         result.beam_coefficients = counts.beam_coefficients.tolist()
+        result.beam_knots_us = counts.beam_knots_us.tolist()
         result.expected_open = counts.expected_open.tolist() if keep else []
         result.expected_sample = counts.expected_sample.tolist() if keep else []
         result.fitted_background = [named[k].value if k in named else None for k in ("OpenBackground", "SampleBackground")]
-        result.active_bounds = [{"Fixed": "Both", "Free": None}.get(e.bound, e.bound) for e in estimates]
+
     else:
         result.errors_scaled_by_residual_variance = report.errors_scaled_by_residual_variance
-        result.active_bounds = [e.bound for e in estimates]
+
         result.values = [e.value for e in estimates]
         result.background = [named[f"Background({i})"].value for i in range(5)]
         result.chi_square = report.statistic
@@ -287,9 +288,10 @@ def legacy_fit(report, keep=True):
         result.bin_averaged = report.grid.bin_averaged
         result.t0_us = named["TimeZero"].value
         result.flight_path_m = named["FlightPath"].value
-        result.termination = _policy["termination"][report.termination]
-        result.undetermined = [_role(k, groups) for k in report.undetermined]
+        result.undetermined = [name for e, name in zip(estimates, result.roles) if e.name in report.undetermined]
         result.dropped_infinite_sigma = report.dropped_bins
+    result.termination = _policy["termination"][report.termination]
+    result.active_bounds = [e.bound.lower() for e in estimates]
     return result
 
 

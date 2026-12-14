@@ -162,6 +162,15 @@ let (lo, hi) = r.detector_flight_bounds(99., 101.).unwrap();
 assert!(lo < 99. && hi > 101.);
 ```
 
+## detector_axis_bounds
+
+```rust
+use nereids_physics::resolution::{GaussianParams, Resolution};
+let r = Resolution::Gaussian(GaussianParams::new(25., 1., 0., 0.).unwrap());
+let (lo, hi) = r.detector_axis_bounds(&[99., 100., 101.]).unwrap();
+assert!(lo < 99. && hi > 101.);
+```
+
 ## integration_breaks
 
 ```rust

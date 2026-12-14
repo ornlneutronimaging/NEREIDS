@@ -78,6 +78,8 @@ pub struct Residuals {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FitReport {
+    #[serde(default)]
+    pub parameter_names: Vec<String>,
     pub selection: Selection,
     pub provenance: Arc<Provenance>,
     pub estimates: Vec<Estimate>,
@@ -114,6 +116,8 @@ pub struct CountSpectra {
     pub scaled_open: Vec<f64>,
     pub open_residuals: Residuals,
     pub sample_residuals: Residuals,
+    #[serde(default)]
+    pub beam_knots_us: Vec<f64>,
     pub beam_coefficients: Vec<f64>,
     pub beam_shape_held: bool,
 }
@@ -123,6 +127,8 @@ pub use map::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationReport {
+    #[serde(default)]
+    pub threads_used: Option<usize>,
     pub errors_scaled_by_residual_variance: bool,
     pub calibration: SavedCalibration,
     pub standard_errors: Vec<Option<f64>>,

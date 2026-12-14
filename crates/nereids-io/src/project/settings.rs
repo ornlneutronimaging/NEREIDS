@@ -249,7 +249,8 @@ struct CountsSettings {
     spectrum: SpectrumSettings,
     background_scales: [FitParameter; 2],
     background: [Option<Vec<f64>>; 2],
-    beam_shape: Option<Vec<f64>>,
+    #[serde(default)]
+    beam_shape: Option<nereids_core::types::BeamShape>,
     shared_beam_shape: bool,
     interior_knots: usize,
     nodes_per_bin: usize,

@@ -125,17 +125,6 @@ impl<'a> Inputs<'a> {
                 .into(),
             ));
         }
-        if settings.path == FitPath::Transmission
-            && settings.max_iterations != defaults::TRANSMISSION_ITERATIONS
-        {
-            return Err(AnalysisError::Input(
-                format!(
-                    "Use the supported transmission iteration limit of {}.",
-                    defaults::TRANSMISSION_ITERATIONS
-                )
-                .into(),
-            ));
-        }
         for (param, measured, name) in [
             (
                 settings.time_zero_us,
@@ -376,6 +365,22 @@ impl<'a> Inputs<'a> {
     }
 }
 
+pub fn predict_bins(
+    dataset: &Dataset,
+    selection: &Selection,
+    isotopes: &Isotopes,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+    beam: &[f64],
+    level: usize,
+) -> Result<Vec<f64>, AnalysisError> {
+    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    match settings.path {
+        FitPath::Transmission => transmission::predict_bins(&inputs, level),
+        FitPath::Counts => counts::predict(&inputs, selection, beam, level),
+    }
+}
+
 pub fn fit(
     dataset: &Dataset,
     selection: &Selection,
@@ -390,12 +395,13 @@ pub fn fit(
         ));
     }
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
-    if progress(0, settings.max_iterations, None) {
-        return Err(cancelled());
-    }
+    let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
+    let control = settings.control(&notify);
     match settings.path {
-        FitPath::Transmission => transmission::fit(&inputs, &spectrum(dataset, selection)?),
-        FitPath::Counts => counts::fit(&inputs, selection),
+        FitPath::Transmission => {
+            transmission::fit(&inputs, &spectrum(dataset, selection)?, &control)
+        }
+        FitPath::Counts => counts::fit(&inputs, selection, &control),
     }
 }
 
@@ -420,12 +426,13 @@ pub fn calibrate(
     }
     let settings = defaults::reference(settings, dataset.geometry)?;
     let inputs = Inputs::for_operation(dataset, reference, &settings, calibration, true)?;
-    if progress(0, settings.max_iterations, None) {
-        return Err(cancelled());
-    }
+    let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
+    let control = settings.control(&notify);
     let (mut cal, stats) = match settings.path {
-        FitPath::Transmission => transmission::calibrate(&inputs, &spectrum(dataset, selection)?)?,
-        FitPath::Counts => counts::calibrate(&inputs, selection)?,
+        FitPath::Transmission => {
+            transmission::calibrate(&inputs, &spectrum(dataset, selection)?, &control)?
+        }
+        FitPath::Counts => counts::calibrate(&inputs, selection, &control)?,
     };
     let unweighted = matches!(
         dataset.measurement,
@@ -531,21 +538,41 @@ pub fn predict_pixel_with_exclusions(
                 .get(&(row * map.status.ncols() + column))
                 .cloned()
                 .unwrap_or_else(|| e.to_string());
+            let details = map
+                .solver_failures
+                .get(&(row * map.status.ncols() + column));
             match e {
-                PixelFailure::Input => AnalysisError::Input(message.into()),
+                PixelFailure::Input => AnalysisError::Input(match details {
+                    Some(SolverFailure::InputContext(context)) => {
+                        crate::Diagnostic::from(message).with_context(context.clone())
+                    }
+                    Some(SolverFailure::Input(detail)) => {
+                        crate::Diagnostic::explained(message, detail)
+                    }
+                    _ => message.into(),
+                }),
                 PixelFailure::Geometry => AnalysisError::Geometry(message.into()),
-                PixelFailure::Model => AnalysisError::Model {
-                    message: message.into(),
-                    bin: None,
-                    time_us: None,
-                    energy_ev: None,
-                    parameter: None,
-                },
+                PixelFailure::Model => {
+                    let (message, context) = match details {
+                        Some(SolverFailure::Model(c, detail)) => {
+                            (crate::Diagnostic::explained(message, detail), c.clone())
+                        }
+                        _ => (message.into(), ModelContext::default()),
+                    };
+                    AnalysisError::Model {
+                        message,
+                        context: Box::new(context),
+                    }
+                }
                 PixelFailure::Convergence => AnalysisError::Convergence {
                     message,
-                    parameters: vec![],
-                    statistic: None,
-                    iterations: map.iterations[p],
+                    last: Box::new(match details {
+                        Some(SolverFailure::Stopped(last)) => last.clone(),
+                        _ => FitStop {
+                            iterations: map.iterations[p],
+                            ..Default::default()
+                        },
+                    }),
                 },
                 PixelFailure::Io => AnalysisError::Io(message.into()),
                 PixelFailure::Cancelled => AnalysisError::Cancelled,
@@ -615,6 +642,7 @@ pub fn predict_pixel_with_exclusions(
         }
     }
     let mut report = FitReport {
+        parameter_names: map.parameter_names.clone(),
         selection: Selection::Pixel(row, column),
         provenance: provenance.clone(),
         undetermined: map
@@ -631,7 +659,7 @@ pub fn predict_pixel_with_exclusions(
         termination: match map.termination[p] {
             1 => STATISTICAL,
             2 => STEP_SIZE,
-            _ => "Stationary Poisson score",
+            _ => STATIONARY,
         }
         .into(),
         iterations: map.iterations[p],
@@ -660,8 +688,4 @@ pub fn predict_pixel_with_exclusions(
         FitPath::Counts => counts::replay(&inputs, map, &mut report, observed)?,
     }
     Ok(report)
-}
-
-pub(crate) fn cancelled() -> AnalysisError {
-    AnalysisError::Cancelled
 }

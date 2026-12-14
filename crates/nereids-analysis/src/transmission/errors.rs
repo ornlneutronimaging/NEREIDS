@@ -18,7 +18,7 @@ pub(super) fn parameter(role: Role, groups: &[crate::FitGroup]) -> String {
     .name()
 }
 
-pub(super) fn model_error(error: ModelError, groups: &[crate::FitGroup]) -> String {
+pub(super) fn model_error(error: ModelError) -> String {
     match error {
         ModelError::InvalidConfiguration("normalization reference energy") => {
             "Supply a positive normalization reference energy or include an energy bin.".into()
@@ -27,38 +27,34 @@ pub(super) fn model_error(error: ModelError, groups: &[crate::FitGroup]) -> Stri
             format!("Check the transmission settings for {reason}.")
         }
         ModelError::OutsideBounds(role) => {
-            format!(
-                "Choose a start within the bounds for {}.",
-                parameter(role, groups)
-            )
+            format!("Choose a start within the bounds for {}.", role)
         }
         ModelError::InvalidTimes => "Check the detector times, bin edges and time origin.".into(),
         ModelError::NonFiniteOutput => {
             "Check the parameter starts and reduce the fit window.".into()
         }
-        ModelError::DifferenceStep(role) => format!(
-            "Widen the bounds for {} to evaluate its derivative.",
-            parameter(role, groups)
-        ),
+        ModelError::DifferenceStep(role) => {
+            format!("Widen the bounds for {} to evaluate its derivative.", role)
+        }
         ModelError::CrossSection(error) => format!("Check the isotope data. {error}"),
         ModelError::Resolution(error) => crate::AnalysisError::from(error).to_string(),
     }
 }
 
-pub(super) fn fit_error(error: TransmissionError, groups: &[crate::FitGroup]) -> String {
+pub(super) fn fit_error(error: TransmissionError) -> String {
     match error {
-        TransmissionError::Model(error) => model_error(error, groups),
+        TransmissionError::Model(error) => model_error(error),
         TransmissionError::InvalidInput => "Check the lengths and values of the transmission inputs.".into(),
         TransmissionError::NoResonance => "Include a resonance in the fit window.".into(),
         TransmissionError::InvalidReference => "Supply a reference with known composition, positive density and valid temperature. Free a geometry or resolution parameter.".into(),
         TransmissionError::InvalidSigma { point } => format!("Check the uncertainty at bin {}.", point + 1),
         TransmissionError::NonFinitePrediction { point } => format!("Check the model settings for bin {}.", point + 1),
-        TransmissionError::NonFiniteJacobian { point, role } => format!("Check the bounds for {} at bin {}.", parameter(role, groups), point + 1),
+        TransmissionError::NonFiniteJacobian { point, role } => format!("Check the bounds for {role} at bin {}.", point + 1),
         TransmissionError::InsufficientPoints { included, free } => format!("The fit has {included} usable bins for {free} free parameters. Include more bins or fix parameters."),
-        TransmissionError::LostSensitivity { role } => format!("Fix {} or extend the fit window.", parameter(role, groups)),
+        TransmissionError::LostSensitivity { role } => format!("Fix {role} or extend the fit window."),
         TransmissionError::SingularNormalMatrix => "Fix one of the correlated parameters or include more data.".into(),
         TransmissionError::ArithmeticOverflow => "Reduce the parameter starts or narrow the energy range.".into(),
-        TransmissionError::IterationLimit(last) => format!("The fit reached its limit of {} iterations (chi-square {:.2}).", last.iterations, last.chi_square),
+        TransmissionError::IterationLimit(_) | TransmissionError::NoProgress(_) => error.to_string(),
         TransmissionError::GridNotConverged { level, max_grid_shift } => {
             let mut message = format!("Narrow the fit window or refine the pulse grid beyond level {level}.");
             if let Some(shift) = max_grid_shift {

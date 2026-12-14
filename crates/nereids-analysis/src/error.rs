@@ -1,4 +1,4 @@
-use crate::{PixelFailure, Statistic};
+use crate::{FitStop, ModelContext, PixelFailure};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,6 +16,8 @@ pub enum Remedy {
 pub struct Diagnostic {
     message: String,
     #[serde(skip)]
+    pub context: Option<Box<ModelContext>>,
+    #[serde(skip)]
     detail: Option<String>,
     #[serde(skip)]
     remedy: Option<Remedy>,
@@ -27,6 +29,7 @@ impl From<String> for Diagnostic {
             message,
             detail: None,
             remedy: None,
+            context: None,
         }
     }
 }
@@ -38,12 +41,18 @@ impl From<&str> for Diagnostic {
 }
 
 impl Diagnostic {
-    pub fn explained(summary: &'static str, reason: impl std::fmt::Display) -> Self {
+    pub fn explained(summary: impl Into<String>, reason: impl std::fmt::Display) -> Self {
         Self {
             message: summary.into(),
             detail: Some(reason.to_string()),
             remedy: None,
+            context: None,
         }
+    }
+
+    pub(crate) fn with_context(mut self, context: ModelContext) -> Self {
+        self.context = Some(Box::new(context));
+        self
     }
 
     pub fn with_remedy(mut self, remedy: Remedy) -> Self {
@@ -63,17 +72,14 @@ pub enum AnalysisError {
     #[error("{message}")]
     Model {
         message: Diagnostic,
-        bin: Option<usize>,
-        time_us: Option<f64>,
-        energy_ev: Option<f64>,
-        parameter: Option<String>,
+        #[serde(flatten)]
+        context: Box<ModelContext>,
     },
-    #[error("{message}")]
+    #[error("{}", stop_summary(.last))]
     Convergence {
         message: String,
-        parameters: Vec<f64>,
-        statistic: Option<Statistic>,
-        iterations: usize,
+        #[serde(flatten)]
+        last: Box<FitStop>,
     },
     #[error("{0}")]
     Io(#[source] IoFailure),
@@ -193,6 +199,25 @@ impl From<nereids_physics::resolution::ResolutionError> for AnalysisError {
     }
 }
 
+fn stop_summary(last: &FitStop) -> String {
+    if last.cancelled {
+        return "Analysis cancelled. Run again to finish.".into();
+    }
+    if last.no_progress {
+        return "The fit stopped improving. Adjust the starting values or bounds.".into();
+    }
+    match last.iterations {
+        0 => {
+            "The fit did not converge. Adjust the starting values or increase the iteration limit."
+                .into()
+        }
+        1 => "The fit stopped after one iteration. Increase the iteration limit.".into(),
+        n => format!(
+            "The fit stopped after {n} iterations. Increase the iteration limit or adjust the starting values."
+        ),
+    }
+}
+
 impl AnalysisError {
     pub fn missing_isotope(z: u32, a: u32) -> Self {
         Self::Input(format!("Load resonance data for Z={z}, A={a}.").into())
@@ -200,28 +225,17 @@ impl AnalysisError {
 
     pub fn summary(&self) -> String {
         match self {
-            Self::Convergence { iterations: 1, .. } => {
-                "The fit stopped after one iteration. Increase the iteration limit.".into()
-            }
-            Self::Convergence { iterations, .. } if *iterations > 1 => {
-                format!(
-                    "The fit stopped after {iterations} iterations. Increase the iteration limit or adjust the starting values."
-                )
-            }
-            Self::Convergence { .. } => {
-                "The fit did not converge. Adjust the starting values or increase the iteration limit."
-                    .into()
-            }
-            Self::Io(io) => io.source.as_ref().map_or_else(
-                || io.message.clone(),
-                |e| e.summary().into(),
-            ),
+            Self::Io(io) => io
+                .source
+                .as_ref()
+                .map_or_else(|| io.message.clone(), |e| e.summary().into()),
             _ => self.to_string(),
         }
     }
 
     pub fn detail(&self) -> String {
         match self {
+            Self::Convergence { message, .. } => message.clone(),
             Self::Input(message) | Self::Geometry(message) | Self::Model { message, .. } => message
                 .detail
                 .clone()

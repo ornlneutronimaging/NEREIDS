@@ -48,7 +48,7 @@ class BankSpectrum:
 class Calibration:
     """Reference geometry, instrument resolution and their fitted covariance."""
     @property
-    def active_bounds(self) -> list[str | None]: ...
+    def active_bounds(self) -> list[str]: ...
     def as_dict(self, /) -> dict:
         """Return a calibration record suitable for JSON storage."""
         ...
@@ -78,7 +78,11 @@ class CountsFit:
     @property
     def beam_shape_held(self) -> bool: ...
     @property
-    def active_bounds(self) -> list[str | None]: ...
+    def termination(self) -> str: ...
+    @property
+    def active_bounds(self) -> list[str]: ...
+    @property
+    def beam_knots_us(self) -> list[float]: ...
     @property
     def beam_coefficients(self) -> list[float]: ...
     @property
@@ -115,6 +119,20 @@ class CountsFit:
 class AnalysisError(ValueError): ...
 
 CountsFitError = AnalysisError
+class FitDidNotConverge(AnalysisError):
+    no_progress: bool
+    refinement_level: int
+    parameters: list[float]
+    parameter_names: list[str]
+    active_bounds: list[str]
+    moving: list[str]
+    insensitive: list[str]
+    statistic: float | None
+    iterations: int
+    cancelled: bool
+class CountsDidNotConverge(FitDidNotConverge): ...
+class TransmissionDidNotConverge(FitDidNotConverge): ...
+
 
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
@@ -548,29 +566,25 @@ def apply_resolution(
 ) -> NDArray[np.float64]:
     """Apply tabulated resolution broadening to a spectrum."""
     ...
-
 def beer_lambert(cross_sections: NDArray[np.float64], thickness: float) -> NDArray[np.float64]:
     """Beer-Lambert transmission: T = exp(-thickness * sigma)."""
     ...
-
 def calibrate_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, t0_us: float | tuple[float, float, float],
     flight_path_m: float | tuple[float, float, float] | None=None, family: str | None=None, shape=None,
     grid: tuple[float, float, int, int] | None=None, width_reference_ev: float=1.0, open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
-    sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,
+    sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, int, float], bool] | None=None, threads: int | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
     """Fit an instrument to reference counts on measured time-bin edges."""
     ...
-
 def calibrate_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
     """Fit energy scale and resolution to a reference of known density and temperature."""
     ...
-
 def create_resonance_data(
     z: int, a: int, awr: float, scattering_radius: float, resonances: list[tuple[float, float, float, float]],
     target_spin: float = 0.0, l_groups: list[tuple[int, list[tuple[float, float, float, float]]]] | None = None,
@@ -578,71 +592,66 @@ def create_resonance_data(
 ) -> ResonanceData:
     """Create ResonanceData from parameters (for testing/custom isotopes)."""
     ...
-
 def cross_sections(energies: NDArray[np.float64], data: ResonanceData) -> dict[str, NDArray[np.float64]]:
     """Compute cross-sections at given energies for an isotope."""
     ...
-
 def detect_bad_pixels(
     sample: NDArray[np.float64], open_beam: NDArray[np.float64] | None = None, hot_k_mad: float | None = 6.0,
 ) -> NDArray[np.bool_]:
     """Combine dead and hot pixel masks from the sample and optional open beam."""
     ...
-
 def detect_dead_pixels(data: NDArray[np.float64]) -> NDArray[np.bool_]:
     """Find detector pixels with zero counts in every bin."""
     ...
-
 def detect_dead_pixels_chunked(chunks: list[NDArray[np.float64]]) -> NDArray[np.bool_]:
     """Find pixels with zero counts throughout any acquisition chunk."""
     ...
-
 def detect_hot_pixels(data: NDArray[np.float64], k_mad: float = 6.0) -> NDArray[np.bool_]:
     """Detect isolated hot pixels using neighborhood and detector-wide count statistics."""
     ...
-
 def doppler_broaden(
     energies: NDArray[np.float64], data: ResonanceData, temperature_k: float, channel: str = 'total',
 ) -> NDArray[np.float64]:
     """Integrate the free-gas cross section for one isotope and reaction channel."""
     ...
-
 def element_name(z: int) -> str | None:
     """Get the element name for a given atomic number Z."""
     ...
-
 def element_symbol(z: int) -> str | None:
     """Get the element symbol for a given atomic number Z."""
     ...
-
 def energy_to_tof(energy_ev: float, flight_path_m: float) -> float:
     """Convert energy (eV) to time-of-flight (μs)."""
     ...
-
+def predict_counts(bin_edges_us, beam_coefficients, isotopes=None, *, refinement_level=0,
+                   open_beam_background_shape=None, open_beam_background_scale=1.,
+                   sample_background_shape=None, sample_background_scale=1., **kwargs) -> np.ndarray:
+    """Predict the open and sample count spectra at the supplied beam and geometry."""
+    ...
+def predict_binned_transmission(bin_edges_us, isotopes=None, *, refinement_level=0, **kwargs) -> np.ndarray:
+    """Predict the mean transmission in each detector bin at the supplied geometry."""
+    ...
 def fit_open_beam_shape(open_beam_counts: ArrayLike, bin_edges_us: ArrayLike, *, flight_path_m=None,
                         t0_us=None, calibration=None, resolution=None, delta_t_us=None,
                         delta_l_m=None, delta_e_us=None, interior_knots=0, nodes_per_bin=4,
-                        max_iter=200, excluded=None, open_beam_background_shape=None,
-                        open_beam_background_scale=1.) -> list[float]:
-    """Estimate log-beam spline coefficients from one open-beam spectrum on measured time bins."""
+                        max_iter=200, progress: Callable[[int, int, float], bool] | None=None, excluded=None, open_beam_background_shape=None,
+                        open_beam_background_scale=1.) -> dict[str, list[float]]:
+    """Estimate flight-time knots and log-flux coefficients from one open-beam spectrum."""
     ...
-
 def fit_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
-    sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,
+    sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
 ) -> CountsFit:
     """Fit paired one-dimensional count spectra in increasing detector-time order."""
     ...
-
 def fit_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
 ) -> TransmissionFit:
     """Fit a transmission spectrum with its measured standard deviations."""
     ...
-
 def forward_model(
     energies: NDArray[np.float64], isotopes: list[tuple[ResonanceData, float]] | None = None,
     temperature_k: float = ..., flight_path_m: float | None = None, delta_t_us: float | None = None,
@@ -651,83 +660,68 @@ def forward_model(
 ) -> NDArray[np.float64]:
     """Compute transmission for a sample of isotopes or isotope groups."""
     ...
-
 def intervals_intersect(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> list[tuple[float, float]]:
     """Intersect two lists of half-open time intervals."""
     ...
-
 def intervals_where(
     times: NDArray[np.float64] | list[float], values: NDArray[np.float64] | list[float], duration_s: float,
     min_value: float | None = None, max_value: float | None = None,
 ) -> list[tuple[float, float]]:
     """Find the intervals where a transition log lies within the inclusive thresholds."""
     ...
-
 def load_endf(z: int, a: int, library: str | None = None, mat: int | None = None) -> ResonanceData:
     """Load the selected library evaluation and verify its isotope."""
     ...
-
 def load_endf_file(path: str) -> ResonanceData:
     """Load a local ENDF text file or ZIP archive."""
     ...
-
 def load_nexus_bank_spectrum(
     path: str, bank: str, n_bins: int, tof_min_us: float, tof_max_us: float,
     keep_intervals: list[tuple[float, float]] | None = None,
 ) -> BankSpectrum:
     """Histogram one event bank on a detector time axis in microseconds."""
     ...
-
 def load_nexus_events(
     path: str, n_bins: int, tof_min_us: float, tof_max_us: float, height: int, width: int,
 ) -> NexusData:
     """Load event data from a NeXus/HDF5 file, histogramming into TOF bins."""
     ...
-
 def load_nexus_histogram(path: str, multi_angle_mode: str = 'error', angle_index: int = 0) -> NexusData:
     """Load detector histograms and measured time-bin edges from NeXus."""
     ...
-
 def load_resolution(path: str, flight_path_m: float) -> TabulatedResolution:
     """Load a tabulated resolution function from a VENUS/FTS-format file."""
     ...
-
 def load_tiff_folder(
     folder: str, pattern: str | None = None, sum_chunks: bool = True, pixel_policy: str = 'reject', *,
     return_info: bool = False,
 ) -> NDArray[np.float64] | tuple[NDArray[np.float64], dict[str, Any]]:
     """Load single-frame TIFFs in detector frame order."""
     ...
-
 def load_tiff_stack(path: str, pixel_policy: str = 'reject') -> NDArray[np.float64]:
     """Load a multi-frame TIFF file in (frame, row, column) order."""
     ...
-
 def map_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, *, dead_pixels: ArrayLike | None=None, progress: Callable[[int, int], bool] | None=None, keep_map_spectra: bool=False,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, dead_pixels: ArrayLike | None=None, progress: Callable[[int, int, None], bool] | Callable[[int, int], bool] | None=None, keep_map_spectra: bool=False,
     open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
-    sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,
+    sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, **kwargs: Any,
 ) -> CountsMap:
     """Fit paired cubes with axes (time bin, row, column)."""
     ...
-
 def map_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, None], bool] | Callable[[int, int], bool] | None=None, **kwargs: Any,
 ) -> TransmissionMap:
     """Fit a (time, row, column) cube with optional progress and cancellation."""
     ...
-
 def natural_abundance(z: int, a: int) -> float | None:
     """Get the natural isotopic abundance for a specific isotope."""
     ...
-
 def natural_isotopes(z: int) -> list[tuple[tuple[int, int], float]]:
     """Get all naturally occurring isotopes for an element."""
     ...
-
 def normalize(
     sample: NDArray[np.float64], open_beam: NDArray[np.float64], pc_sample: float, pc_ob: float,
     dark_current: NDArray[np.float64] | None = None,
@@ -735,50 +729,40 @@ def normalize(
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Normalize raw sample and open-beam data to transmission."""
     ...
-
 def parse_isotope_str(s: str) -> tuple[int, int] | None:
     """Parse an isotope string like "U-238" into (Z, A)."""
     ...
-
 def probe_nexus(path: str) -> NexusMetadata:
     """Probe a NeXus/HDF5 file for available data without loading it."""
     ...
-
 def read_run_log(path: str, pv: str) -> RunLog:
     """Read a DASlogs process variable as a transition log."""
     ...
-
 def read_tof_sidecar(path: str, n_frames: int | None = None) -> NDArray[np.float64]:
     """Read frame starts in seconds and return microsecond edges with the final frame width repeated."""
     ...
-
 def require_matching_edges(sample: ArrayLike, open_beam: ArrayLike) -> None:
     """Require identical measured detector time-bin edges for both arms."""
     ...
-
 def resolution_broaden(
     energies: NDArray[np.float64], cross_sections: NDArray[np.float64], flight_path_m: float, delta_t_us: float,
     delta_l_m: float, delta_e_us: float = 0.0,
 ) -> NDArray[np.float64]:
     """Apply Gaussian resolution broadening to a cross-section or spectrum array."""
     ...
-
 def run_health(
     path: str, pause_pv: str = 'pause', power_pv: str = 'proton_charge', power_dip_fraction: float = 0.5,
 ) -> RunHealth:
     """Summarize pause and beam-power logs from a NeXus acquisition."""
     ...
-
 def tof_to_energy(tof_us: float, flight_path_m: float) -> float:
     """Convert time-of-flight (μs) to energy (eV)."""
     ...
-
 def tof_to_energy_centers(
     tof_edges: NDArray[np.float64], flight_path_m: float, delay_us: float,
 ) -> NDArray[np.float64]:
     """Convert TOF bin edges to energy bin centers."""
     ...
-
 def trace_detectability(
     matrix: ResonanceData, matrix_density: float, trace: ResonanceData, trace_ppm: float,
     energies: NDArray[np.float64], i0: float, temperature_k: float = ..., flight_path_m: float | None = None,
@@ -788,7 +772,6 @@ def trace_detectability(
 ) -> TraceDetectabilityReport:
     """Estimate the detectability of a trace isotope in a matrix."""
     ...
-
 def trace_detectability_survey(
     matrix: ResonanceData, matrix_density: float, trace_candidates: list[ResonanceData], trace_ppm: float,
     energies: NDArray[np.float64], i0: float, temperature_k: float = ..., flight_path_m: float | None = None,

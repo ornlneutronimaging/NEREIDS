@@ -4,7 +4,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ._adapters import _Map, run, legacy_fit, _role
+from ._adapters import _Map, run, legacy_fit
+from .analysis import _policy
+
+_limit = _policy["transmission"]["max_iterations"]
 
 
 class TransmissionFit:
@@ -39,7 +42,7 @@ class TransmissionMap(_Map):
         obj.n_groups = len(obj._groups)
         obj.region_fit = legacy_fit(report.region_fit) if report.region_fit else None
         obj.held_nuisance = tuple(
-            (_role(name, obj._groups), bound, determined)
+            (name, bound.lower(), determined)
             for name, bound, determined in report.held_nuisance
         )
         return obj
@@ -151,21 +154,32 @@ class TransmissionMap(_Map):
         return self.n_converged + self.n_failed
 
 
-def fit_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
+def fit_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=_limit, progress=None, **kwargs):
     """Fit a transmission spectrum with its measured standard deviations."""
-    return run("fit", "transmission", transmission, sigma, times_us, isotopes, **kwargs)
+    return run("fit", "transmission", transmission, sigma, times_us, isotopes, max_iter=max_iter, progress=progress, **kwargs)
 
 
-def map_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
+def map_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=_limit, progress=None, **kwargs):
     """Fit a (time, row, column) cube with optional progress and cancellation.
 
     Bins with infinite uncertainty throughout the cube are excluded from the model.
     With region_mask, pixel errors omit regional estimation uncertainty.
     Each held_nuisance entry gives the role, regional bound and whether an interior standard error exists.
     """
-    return run("map", "transmission", transmission, sigma, times_us, isotopes, **kwargs)
+    return run("map", "transmission", transmission, sigma, times_us, isotopes, max_iter=max_iter, progress=progress, **kwargs)
 
 
-def calibrate_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
+def calibrate_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=_limit, progress=None, **kwargs):
     """Fit energy scale and resolution to a reference of known density and temperature."""
-    return run("calibrate", "transmission", transmission, sigma, times_us, isotopes, **kwargs)
+    return run("calibrate", "transmission", transmission, sigma, times_us, isotopes, max_iter=max_iter, progress=progress, **kwargs)
+
+
+def predict_binned_transmission(bin_edges_us, isotopes=None, *, refinement_level=0, **kwargs):
+    """Predict the mean transmission in each detector bin at the supplied geometry.
+
+    Grid levels range from zero through five. Incident flux, when supplied, weights the
+    transmission within each bin.
+    """
+    bins = np.ones(len(bin_edges_us) - 1)
+    return np.asarray(run("predict", "transmission", bins, bins, None, isotopes,
+                          prediction=([], refinement_level), bin_edges_us=bin_edges_us, **kwargs))

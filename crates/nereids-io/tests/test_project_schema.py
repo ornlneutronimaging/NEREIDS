@@ -8,7 +8,7 @@ from pathlib import Path
 import h5py
 
 
-def check_groups(path):
+def check_groups(path, legacy=False):
     with h5py.File(path, "r") as project:
         assert project["meta"].attrs["version"] == "2.0"
         transmission = json.loads(project["config/transmission"].attrs["settings"])
@@ -16,14 +16,15 @@ def check_groups(path):
         calibration = json.loads(project["calibration"].attrs["settings"])
         assert transmission["spectrum"]["reference_ev"] == 4
         assert transmission["instrument"]["Gaussian"][0] == {"Fixed": 1.5}
-        assert counts["beam_shape"] == [1, 2]
+        assert counts["beam_shape"] == ([1, 2] if legacy else {"knots_us": [1, 7], "coefficients": [1, 2, 2, 1]})
         assert calibration["covariance"] == [[0.125]]
         assert project["data/bin_edges_us"][:].tolist() == [1, 3, 7]
 
 
 def test_project_groups():
     data = Path(__file__).parent / "data"
-    check_groups(data / "project-v2.h5")
+    check_groups(data / "project-v2.h5", legacy=True)
+    check_groups(data / "project-v2-beam.h5")
     with h5py.File(data / "project-v21.h5", "r") as project:
         assert project["meta"].attrs["version"] == "2.1"
         assert "beamline" not in project["config"]

@@ -51,6 +51,26 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
         )
         .create("domain_excluded")
         .map_err(error)?;
+    if !m.parameter_names.is_empty() {
+        let data = serde_json::to_vec(&m.parameter_names).map_err(error)?;
+        g.new_dataset_builder()
+            .with_data(&data)
+            .create("parameter_names")
+            .map_err(error)?;
+    }
+    if !m.beam_knots_us.is_empty() {
+        g.new_dataset_builder()
+            .with_data(&m.beam_knots_us)
+            .create("beam_knots_us")
+            .map_err(error)?;
+    }
+    if !m.solver_failures.is_empty() {
+        let data = serde_json::to_vec(&m.solver_failures).map_err(error)?;
+        g.new_dataset_builder()
+            .with_data(&data)
+            .create("solver_failures")
+            .map_err(error)?;
+    }
     if !m.failure_messages.is_empty() {
         let messages = serde_json::to_vec(&m.failure_messages).map_err(error)?;
         g.new_dataset_builder()
@@ -127,6 +147,31 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
         estimates,
         status,
         status_counts,
+        parameter_names: if g.link_exists("parameter_names") {
+            let data = g
+                .dataset("parameter_names")
+                .and_then(|d| d.read_raw::<u8>())
+                .map_err(error)?;
+            serde_json::from_slice(&data).map_err(error)?
+        } else {
+            vec![]
+        },
+        beam_knots_us: if g.link_exists("beam_knots_us") {
+            g.dataset("beam_knots_us")
+                .and_then(|ds| ds.read_raw())
+                .map_err(error)?
+        } else {
+            vec![]
+        },
+        solver_failures: if g.link_exists("solver_failures") {
+            let data = g
+                .dataset("solver_failures")
+                .and_then(|d| d.read_raw::<u8>())
+                .map_err(error)?;
+            serde_json::from_slice(&data).map_err(error)?
+        } else {
+            BTreeMap::new()
+        },
         failure_messages: if g.link_exists("failure_messages") {
             let data = g
                 .dataset("failure_messages")

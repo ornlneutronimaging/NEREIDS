@@ -72,6 +72,7 @@ pub struct RegionalFit {
 }
 
 pub use nereids_core::records::pixel_status::{FITTED, UNVISITED};
+pub const STATIONARY: &str = "Stationary Poisson score";
 pub const STATISTICAL: &str = "Statistical convergence";
 pub const STEP_SIZE: &str = "Step-size convergence";
 
@@ -86,6 +87,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         complete: false,
         provenance: input.provenance.clone(),
         names: vec![],
+        parameter_names: vec![],
         estimates: BTreeMap::new(),
         status,
         statistic: Array2::from_elem(shape, f64::NAN),
@@ -98,6 +100,8 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         reference_ev: Array2::from_elem(shape, f64::NAN),
         dropped_bins: Array2::zeros(shape),
         failure_messages: BTreeMap::new(),
+        solver_failures: BTreeMap::new(),
+        beam_knots_us: vec![],
         status_counts: BTreeMap::from([("masked".into(), h * w - coords.len())]),
         shared_beam: None,
         domain_excluded: vec![],
@@ -117,12 +121,43 @@ pub(crate) fn store_pixel(
     result: Result<FitReport, AnalysisError>,
 ) {
     if let Err(e) = &result {
-        out.failure_messages
-            .insert(p.0 * out.status.ncols() + p.1, e.to_string());
+        let index = p.0 * out.status.ncols() + p.1;
+        match e {
+            AnalysisError::Input(diagnostic) => {
+                if let Some(context) = diagnostic.context.as_deref() {
+                    out.solver_failures
+                        .insert(index, SolverFailure::InputContext(context.clone()));
+                } else if e.detail() != e.summary() {
+                    out.solver_failures
+                        .insert(index, SolverFailure::Input(e.detail()));
+                }
+            }
+            AnalysisError::Model { context, .. } => {
+                out.solver_failures.insert(
+                    index,
+                    SolverFailure::Model(context.as_ref().clone(), e.detail()),
+                );
+            }
+            AnalysisError::Convergence { last, .. } => {
+                out.iterations[p] = last.iterations;
+                out.solver_failures
+                    .insert(index, SolverFailure::Stopped(last.as_ref().clone()));
+            }
+            _ => {}
+        }
+        out.failure_messages.insert(
+            index,
+            if matches!(e, AnalysisError::Convergence { .. }) {
+                e.detail()
+            } else {
+                e.to_string()
+            },
+        );
     }
     let (code, label) = match result {
         Ok(f) => {
             if out.names.is_empty() {
+                out.parameter_names = f.parameter_names;
                 out.names = f.estimates.iter().map(|e| e.name.clone()).collect();
             }
             let shape = out.status.dim();
@@ -186,6 +221,7 @@ pub(crate) fn calibration_report(
 ) -> CalibrationReport {
     use nereids_physics::calibration::FitStatistic;
     CalibrationReport {
+        threads_used: Some(s.threads_used),
         errors_scaled_by_residual_variance,
         standard_errors: crate::calibration::standard_errors(&c),
         calibration: crate::calibration::save(&c),

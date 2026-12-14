@@ -149,7 +149,7 @@ pub fn load(cal: SavedCalibration) -> Result<Calibration, AnalysisError> {
             roles
                 .iter()
                 .copied()
-                .find(|r| format!("{r:?}") == *s)
+                .find(|r| format!("{r:?}") == *s || r.to_string() == *s)
                 .ok_or_else(|| {
                     AnalysisError::Input(
                         format!("Check the unknown calibration parameter {s}.").into(),
@@ -161,9 +161,9 @@ pub fn load(cal: SavedCalibration) -> Result<Calibration, AnalysisError> {
         .bounds
         .into_iter()
         .map(|s| match s.as_deref() {
-            None => Ok(None),
-            Some("Lower") => Ok(Some(CalibrationBound::Lower)),
-            Some("Upper") => Ok(Some(CalibrationBound::Upper)),
+            None | Some("free") => Ok(None),
+            Some("Lower" | "lower") => Ok(Some(CalibrationBound::Lower)),
+            Some("Upper" | "upper") => Ok(Some(CalibrationBound::Upper)),
             Some(s) => Err(AnalysisError::Input(
                 format!("Check the unknown calibration bound {s}.").into(),
             )),

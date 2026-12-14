@@ -170,7 +170,10 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         Some(vec![2.; data.shape().0]),
     ];
     settings.nodes_per_bin = 8;
-    settings.beam_shape = Some(vec![1., 2.]);
+    settings.beam_shape = Some(nereids_core::types::BeamShape {
+        knots_us: vec![1., 7.],
+        coefficients: vec![1., 2., 2., 1.],
+    });
     let input = Inputs::new(&data, isotopes, &settings, None).unwrap();
     assert!(input.excluded[0] && input.excluded[1..].iter().all(|v| !*v));
     let cal = input.counts_calibration().unwrap();
@@ -189,7 +192,9 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
     assert_eq!(config.nodes_per_bin, 8);
     assert_eq!(config.reference_energy_ev, Some(5.));
     assert_eq!(config.background_scales.map(|p| p.initial), [1.5, 2.]);
-    assert!(matches!(config.beam,nereids_counts::Beam::FixedShape(ref b) if b==&[1.,2.]));
+    assert!(
+        matches!(config.beam,nereids_counts::Beam::FixedShape(ref b) if Some(b)==settings.beam_shape.as_ref())
+    );
 }
 
 pub(super) fn descending_spectra(
@@ -370,4 +375,129 @@ pub(super) fn error_details() {
         assert_eq!(error.summary(), summary);
         assert!(error.detail().contains(detail), "{error}");
     }
+}
+
+pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
+    use nereids_counts::{CountsError as C, GridError, SplineError};
+    use nereids_physics::resolution::ResolutionError as R;
+    use nereids_transmission::{
+        Role,
+        fit::{LastIterate, ModelError as M, TransmissionError as T},
+    };
+    let role = Role::Temperature;
+    let res_errors = [
+        R::FlightGrid(GridError::ZeroNodes),
+        R::UnsortedEnergies,
+        R::LengthMismatch,
+        R::InvalidFlightPath,
+        R::InvalidWidth("decay time"),
+        R::InvalidRate,
+        R::InvalidTime,
+        R::GridRange,
+        R::GridNotConverged { level: 3 },
+        R::InvalidFormat("missing columns".into()),
+    ];
+    for r in res_errors {
+        assert_eq!(
+            AnalysisError::from(r.clone()),
+            crate::transmission::analysis_error(T::Model(M::Resolution(r.clone())))
+        );
+        cases.push(r.into());
+    }
+    let last = |iterations| LastIterate {
+        parameters: vec![],
+        refinement_level: 0,
+        cancelled: false,
+        moving: vec![],
+        insensitive: vec![],
+        chi_square: 1.,
+        iterations,
+    };
+    cases.extend(
+        [
+            T::InvalidInput,
+            T::NoResonance,
+            T::InvalidReference,
+            T::InvalidSigma { point: 0 },
+            T::NonFinitePrediction { point: 1 },
+            T::NonFiniteJacobian {
+                point: 1,
+                role: role.to_string(),
+            },
+            T::InsufficientPoints {
+                included: 3,
+                free: 4,
+            },
+            T::LostSensitivity {
+                role: role.to_string(),
+            },
+            T::SingularNormalMatrix,
+            T::ArithmeticOverflow,
+            T::IterationLimit(last(2)),
+            T::IterationLimit(last(1)),
+            T::IterationLimit(last(0)),
+            T::NoProgress(last(2)),
+            T::GridNotConverged {
+                level: 3,
+                max_grid_shift: Some(0.2),
+            },
+            T::Model(M::InvalidConfiguration("normalization reference energy")),
+            T::Model(M::OutsideBounds(role.to_string())),
+            T::Model(M::InvalidTimes),
+            T::Model(M::NonFiniteOutput),
+            T::Model(M::DifferenceStep(role.to_string())),
+            T::Model(M::CrossSection(
+                nereids_physics::xs::CrossSectionError::InvalidEnergy(-1.),
+            )),
+        ]
+        .into_iter()
+        .map(|e| {
+            let input = matches!(
+                e,
+                T::InsufficientPoints { .. } | T::Model(M::OutsideBounds(_))
+            );
+            let result = crate::transmission::analysis_error(e);
+            if input {
+                assert!(matches!(&result, AnalysisError::Input(d) if d.context.is_some()));
+            }
+            result
+        }),
+    );
+    let last = |iterations| nereids_counts::CountsStop {
+        refinement_level: 0,
+        parameter_names: vec![],
+        moving: vec![],
+        insensitive: vec![],
+        active_bounds: vec![],
+        cancelled: false,
+        parameters: vec![],
+        deviance: 2.,
+        iterations,
+    };
+    cases.extend(
+        [
+            C::EdgesRequired,
+            C::InvalidInput("missing time bins"),
+            C::Unidentifiable("density"),
+            C::UnidentifiableParameters("density and amplitude".into()),
+            C::NoCounts,
+            C::NumericalRange,
+            C::DerivativeWorker {
+                parameter: role.to_string(),
+                reason: "panicked",
+            },
+            C::GridNotConverged {
+                max_grid_shift: 0.2,
+            },
+            C::IterationLimit(last(2)),
+            C::IterationLimit(last(1)),
+            C::IterationLimit(last(0)),
+            C::NoProgress(last(2)),
+            C::Physics("invalid neutron energy".into()),
+            C::Grid(GridError::TooFewEdges),
+            C::Spline(SplineError::TooFewKnots),
+        ]
+        .into_iter()
+        .map(crate::counts::error),
+    );
 }

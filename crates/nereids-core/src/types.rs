@@ -113,6 +113,42 @@ impl std::fmt::Display for Isotope {
     }
 }
 
+/// A cubic log-flux spline on distinct flight-time knots in microseconds.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "StoredBeam")]
+pub struct BeamShape {
+    pub knots_us: Vec<f64>,
+    pub coefficients: Vec<f64>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum StoredBeam {
+    Spline {
+        knots_us: Vec<f64>,
+        coefficients: Vec<f64>,
+    },
+    Coefficients(Vec<f64>),
+}
+
+impl From<StoredBeam> for BeamShape {
+    fn from(value: StoredBeam) -> Self {
+        match value {
+            StoredBeam::Spline {
+                knots_us,
+                coefficients,
+            } => Self {
+                knots_us,
+                coefficients,
+            },
+            StoredBeam::Coefficients(coefficients) => Self {
+                knots_us: vec![],
+                coefficients,
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

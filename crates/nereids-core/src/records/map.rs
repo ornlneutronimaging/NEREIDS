@@ -14,6 +14,8 @@ pub struct MapReport {
     pub complete: bool,
     pub provenance: Arc<Provenance>,
     pub names: Vec<String>,
+    #[serde(default)]
+    pub parameter_names: Vec<String>,
     pub estimates: BTreeMap<String, EstimateMap>,
     pub status: Array2<u8>,
     pub statistic: Array2<f64>,
@@ -30,8 +32,49 @@ pub struct MapReport {
     pub failure_messages: BTreeMap<usize, String>,
     pub status_counts: BTreeMap<String, usize>,
     pub shared_beam: Option<Vec<f64>>,
+    #[serde(default)]
+    pub beam_knots_us: Vec<f64>,
+    #[serde(default)]
+    pub solver_failures: BTreeMap<usize, SolverFailure>,
     pub domain_excluded: Vec<bool>,
     pub unweighted: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SolverFailure {
+    Input(String),
+    InputContext(ModelContext),
+    Model(ModelContext, String),
+    Stopped(FitStop),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelContext {
+    pub bin: Option<usize>,
+    pub time_us: Option<f64>,
+    pub energy_ev: Option<f64>,
+    pub parameter: Option<String>,
+    pub arm: Option<String>,
+    pub quantity: Option<String>,
+    pub value: Option<f64>,
+    pub included: Option<usize>,
+    pub free: Option<usize>,
+    pub level: Option<usize>,
+    pub max_grid_shift: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FitStop {
+    pub parameters: Vec<f64>,
+    pub parameter_names: Vec<String>,
+    pub active_bounds: Vec<Bound>,
+    pub moving: Vec<String>,
+    pub insensitive: Vec<String>,
+    pub cancelled: bool,
+    pub no_progress: bool,
+    pub refinement_level: usize,
+    pub statistic: Option<Statistic>,
+    pub iterations: usize,
 }
 
 pub mod pixel_status {

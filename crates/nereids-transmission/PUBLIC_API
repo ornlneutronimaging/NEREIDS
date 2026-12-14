@@ -137,6 +137,15 @@ fn time_origin(data: &TransmissionData, reference: &Reference, config: &Transmis
 }
 ```
 
+## map_transmission_with_region
+
+```rust
+use nereids_transmission::fit::*;
+fn regional_map(cube: &TransmissionCube, config: &TransmissionConfig, region: &RegionNuisance) -> Result<TransmissionMap, TransmissionError> {
+    map_transmission_with_region(cube, config, &Progress { cancel: &|_, _| false }, Some(region))
+}
+```
+
 ## trace_detectability
 
 ```rust
@@ -583,6 +592,16 @@ fn unity(cal: &Calibration) -> Normalization {
 }
 ```
 
+## predict_transmission_at_level
+
+```rust
+use nereids_transmission::fit::{TransmissionConfig, predict_transmission_at_level};
+fn spectrum(edges: &[f64], config: &TransmissionConfig<'_>, level: usize) -> Vec<f64> {
+    let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+    predict_transmission_at_level(&times, Some(edges), None, config, level).unwrap()
+}
+```
+
 ## predict_sampled_transmission
 
 ```rust
@@ -592,13 +611,13 @@ fn observe(config: &TransmissionConfig<'_>) -> Vec<f64> {
 }
 ```
 
-## map_transmission_with_region
+## map_transmission_with_control
 
 ```rust
 use nereids_transmission::fit::*;
 fn regional(cube: &TransmissionCube, config: &TransmissionConfig, region: &RegionNuisance)
     -> Result<TransmissionMap, TransmissionError> {
-    map_transmission_with_region(cube, config, &Progress { cancel: &|_, _| false }, Some(region))
+    map_transmission_with_control(cube, config, &Progress { cancel: &|_, _| false }, Some(region), &FitControl::new(20))
 }
 ```
 
@@ -617,7 +636,7 @@ fn held(map: &TransmissionMap) -> usize { map.held_nuisance.len() }
 fn held_count(cube: &TransmissionCube, config: &TransmissionConfig, region: &RegionNuisance)
     -> Result<usize, TransmissionError> {
     let progress = Progress { cancel: &|_, _| false };
-    let (_, held) = visit_transmission_map(cube, config, &progress, Some(region), |_, _| {})?;
+    let (_, held) = visit_transmission_map(cube, config, &progress, Some(region), &FitControl::new(500), |_, _| {})?;
     Ok(held.len())
 }
 ```

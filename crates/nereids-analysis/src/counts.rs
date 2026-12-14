@@ -1,31 +1,50 @@
 use crate::run::Inputs;
 use crate::*;
 use nereids_counts::{
-    ActiveBound, Beam, Calibration, CalibrationKernel, CountsConfig, CountsCube, CountsData,
-    CountsError, CountsFit, CountsGroup, Parameter, Reference, calibrate_counts, fit_counts,
-    fit_open_beam_shape, map_counts,
+    ActiveBound, Beam, BeamShape, Calibration, CalibrationKernel, CountsConfig, CountsCube,
+    CountsData, CountsError, CountsFit, CountsGroup, FitControl, Parameter, Reference,
+    calibrate_counts_with_control, fit_counts, fit_counts_with_control, fit_open_beam_shape,
+    map_counts,
 };
 use nereids_physics::calibration::CalibrationStatistics;
 use std::sync::Arc;
 
 pub(super) fn error(e: CountsError) -> AnalysisError {
+    let no_progress = matches!(e, CountsError::NoProgress(_));
+    let detail = e.to_string();
     match e {
-        CountsError::IterationLimit {
-            parameters,
-            half_deviance,
-            iterations,
-        } => AnalysisError::Convergence {
-            message: "Increase the iteration limit or adjust the starting parameters.".into(),
-            parameters,
-            statistic: Some(Statistic::Deviance(2. * half_deviance)),
-            iterations,
-        },
+        CountsError::IterationLimit(last) | CountsError::NoProgress(last) => {
+            let names = |indices: &[usize]| {
+                indices
+                    .iter()
+                    .map(|&i| last.parameter_names[i].clone())
+                    .collect()
+            };
+            AnalysisError::Convergence {
+                message: detail,
+                last: Box::new(FitStop {
+                    moving: names(&last.moving),
+                    insensitive: names(&last.insensitive),
+                    parameters: last.parameters,
+                    parameter_names: last.parameter_names,
+                    active_bounds: last.active_bounds.into_iter().map(bound).collect(),
+                    cancelled: last.cancelled,
+                    no_progress,
+                    refinement_level: last.refinement_level,
+                    statistic: Some(Statistic::Deviance(last.deviance)),
+                    iterations: last.iterations,
+                }),
+            }
+        }
         CountsError::EdgesRequired => {
             AnalysisError::Input("Supply measured time-bin edges in microseconds.".into())
         }
         CountsError::NoCounts => AnalysisError::Input(
-            Diagnostic::from("There are no counts in the selected bins. Widen the fit range.")
-                .with_remedy(Remedy::WidenFitRange),
+            Diagnostic::explained(
+                "There are no counts in the selected bins. Widen the fit range.",
+                detail,
+            )
+            .with_remedy(Remedy::WidenFitRange),
         ),
         CountsError::InvalidInput(reason) => AnalysisError::Input(Diagnostic::explained(
             "Check the counts and fit settings.",
@@ -39,17 +58,48 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
                 CountsError::GridNotConverged { .. } => {
                     "The prediction is sensitive to bin spacing. Reduce the energy grid spacing."
                 }
-                CountsError::NoDescent => "The fit stopped improving. Adjust the starting values.",
+                CountsError::DerivativeWorker { .. } => {
+                    "A calibration worker failed. Retry with threads=1 or set RAYON_NUM_THREADS=1."
+                }
                 _ => "The count prediction is invalid. Check the fit range and pulse settings.",
             };
+            let mut context = ModelContext::default();
+            match &e {
+                CountsError::InvalidBin {
+                    arm,
+                    bin,
+                    time_us,
+                    quantity,
+                    value,
+                } => {
+                    context.arm = Some((*arm).into());
+                    context.bin = Some(*bin);
+                    context.time_us = Some(*time_us);
+                    context.quantity = Some(quantity.clone());
+                    context.value = Some(*value);
+                }
+                CountsError::GridNotConverged { max_grid_shift } => {
+                    context.max_grid_shift = Some(*max_grid_shift)
+                }
+                CountsError::DerivativeWorker { parameter, .. } => {
+                    context.parameter = Some(parameter.clone())
+                }
+                _ => {}
+            }
             AnalysisError::Model {
                 message: Diagnostic::explained(summary, e).with_remedy(Remedy::AdjustParameters),
-                bin: None,
-                time_us: None,
-                energy_ev: None,
-                parameter: None,
+                context: Box::new(context),
             }
         }
+    }
+}
+
+fn bound(value: Option<ActiveBound>) -> Bound {
+    match value {
+        Some(ActiveBound::Lower) => Bound::Lower,
+        Some(ActiveBound::Upper) => Bound::Upper,
+        Some(ActiveBound::Both) => Bound::Fixed,
+        None => Bound::Free,
     }
 }
 
@@ -70,6 +120,14 @@ fn parameter(p: Param) -> Parameter {
 
 pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> {
     let s = input.settings;
+    if s.beam_shape
+        .as_ref()
+        .is_some_and(|shape| shape.knots_us.is_empty())
+    {
+        return Err(AnalysisError::Input(
+            "Fixed beam shape has no knots. Refit the open-beam shape.".into(),
+        ));
+    }
     let groups = s
         .spectrum
         .groups
@@ -164,7 +222,8 @@ fn report(
     match &config.beam {
         Beam::FixedShape(_) => values.push(("beam gain".into(), f.beam_gain.unwrap())),
         Beam::Free => values.extend(
-            f.beam_coefficients
+            f.beam_shape
+                .coefficients
                 .iter()
                 .enumerate()
                 .map(|(i, &v)| (format!("beam coefficient {}", i + 1), v)),
@@ -193,22 +252,18 @@ fn report(
                 std::cmp::Ordering::Equal => f.temperature_error,
                 std::cmp::Ordering::Greater => f.covariance[i][i].map(f64::sqrt),
             },
-            bound: match f.active_bounds[i] {
-                Some(ActiveBound::Lower) => Bound::Lower,
-                Some(ActiveBound::Upper) => Bound::Upper,
-                Some(ActiveBound::Both) => Bound::Fixed,
-                None => Bound::Free,
-            },
+            bound: bound(f.active_bounds[i]),
         })
         .collect();
     let mut report = FitReport {
+        parameter_names: f.parameter_names,
         selection,
         provenance: input.provenance.clone(),
         covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
         estimates,
         statistic: Statistic::Deviance(2. * f.half_deviance),
         degrees_of_freedom: f.degrees_of_freedom,
-        termination: "Stationary Poisson score".into(),
+        termination: STATIONARY.into(),
         iterations: f.iterations,
         grid: GridDiagnostics {
             bin_averaged: true,
@@ -233,7 +288,7 @@ fn report(
             &mut report,
             f.expected_open,
             f.expected_sample,
-            f.beam_coefficients,
+            f.beam_shape,
             f.beam_shape_held,
         );
     }
@@ -246,7 +301,7 @@ fn attach_spectra(
     report: &mut FitReport,
     open: Vec<f64>,
     sample: Vec<f64>,
-    beam_coefficients: Vec<f64>,
+    beam_shape: BeamShape,
     beam_shape_held: bool,
 ) {
     let residual = |values: &[u64], expected: &[f64]| {
@@ -311,7 +366,8 @@ fn attach_spectra(
         expected_sample: sample,
         open: data.open.clone(),
         sample: data.sample.clone(),
-        beam_coefficients,
+        beam_coefficients: beam_shape.coefficients,
+        beam_knots_us: beam_shape.knots_us,
         beam_shape_held,
     }));
 }
@@ -348,10 +404,13 @@ pub(super) fn replay(
     };
     let mut config = config(input)?;
     if let Some(shape) = &map.shared_beam {
-        config.beam = Beam::FixedShape(shape.clone());
+        config.beam = Beam::FixedShape(BeamShape {
+            knots_us: map.beam_knots_us.clone(),
+            coefficients: shape.clone(),
+        });
     }
     let parameters: Vec<_> = report.estimates.iter().map(|v| v.value).collect();
-    let (open, sample) = nereids_counts::predict_counts_at_level(
+    let (open, sample) = nereids_counts::replay_counts_at_level(
         &data,
         &input.counts_calibration()?,
         &config,
@@ -362,7 +421,11 @@ pub(super) fn replay(
     let beam_start = config.groups.len() + 1;
     let (coefficients, held) = match &config.beam {
         Beam::FixedShape(shape) => (
-            shape.iter().map(|s| s + parameters[beam_start]).collect(),
+            shape
+                .coefficients
+                .iter()
+                .map(|s| s + parameters[beam_start])
+                .collect(),
             true,
         ),
         Beam::Free => (
@@ -379,19 +442,36 @@ pub(super) fn replay(
         data.open = Vec::new();
         data.sample = Vec::new();
     }
-    attach_spectra(input, &data, report, open, sample, coefficients, held);
+    attach_spectra(
+        input,
+        &data,
+        report,
+        open,
+        sample,
+        BeamShape {
+            knots_us: map.beam_knots_us.clone(),
+            coefficients,
+        },
+        held,
+    );
     Ok(())
 }
-pub(super) fn fit(input: &Inputs<'_>, selection: &Selection) -> Result<FitReport, AnalysisError> {
+pub(super) fn fit(
+    input: &Inputs<'_>,
+    selection: &Selection,
+    control: &FitControl,
+) -> Result<FitReport, AnalysisError> {
     let data = region(input, selection)?;
     let config = config(input)?;
-    let f = fit_counts(&data, &input.counts_calibration()?, &config).map_err(error)?;
+    let f = fit_counts_with_control(&data, &input.counts_calibration()?, &config, control)
+        .map_err(error)?;
     Ok(report(selection.clone(), input, &data, &config, f))
 }
 
 pub(super) fn calibrate(
     input: &Inputs<'_>,
     selection: &Selection,
+    control: &FitControl,
 ) -> Result<(Calibration, CalibrationStatistics), AnalysisError> {
     let c = input.counts_calibration()?;
     let config = config(input)?;
@@ -436,7 +516,8 @@ pub(super) fn calibrate(
         flight_path_m: parameter(input.settings.flight_path_m.unwrap()),
         kernel,
     };
-    calibrate_counts(&region(input, selection)?, &reference, &config).map_err(error)
+    calibrate_counts_with_control(&region(input, selection)?, &reference, &config, control)
+        .map_err(error)
 }
 
 pub(super) fn map(
@@ -502,8 +583,15 @@ pub(super) fn map(
             Beam::FixedShape(fit_open_beam_shape(pooled, &calibration, &config).map_err(error)?);
     }
     if let Beam::FixedShape(shape) = &config.beam {
-        out.shared_beam = Some(shape.clone());
+        out.shared_beam = Some(shape.coefficients.clone());
+        out.beam_knots_us = shape.knots_us.clone();
     }
+    let store = |out: &mut MapReport, p: (usize, usize), data: &CountsData, f: CountsFit| {
+        if out.beam_knots_us.is_empty() {
+            out.beam_knots_us.clone_from(&f.beam_shape.knots_us);
+        }
+        report(Selection::Pixel(p.0, p.1), input, data, &config, f)
+    };
     let mut done = 0;
     for chunk in coords.chunks(8) {
         let regions = chunk
@@ -515,15 +603,12 @@ pub(super) fn map(
                 if progress(done, total, None) {
                     return Ok(());
                 }
-                crate::report::store_pixel(
-                    out,
-                    (y, x),
-                    region.and_then(|d| {
-                        fit_counts(&d, &calibration, &config)
-                            .map(|f| report(Selection::Pixel(y, x), input, &d, &config, f))
-                            .map_err(error)
-                    }),
-                );
+                let result = region.and_then(|d| {
+                    fit_counts(&d, &calibration, &config)
+                        .map(|f| store(out, (y, x), &d, f))
+                        .map_err(error)
+                });
+                crate::report::store_pixel(out, (y, x), result);
                 done += 1;
             }
             if done == total {
@@ -540,12 +625,8 @@ pub(super) fn map(
         })
         .map_err(error)?;
         for ((f, d), &p) in part.fits.into_iter().zip(&cube.regions).zip(chunk) {
-            crate::report::store_pixel(
-                out,
-                p,
-                f.map(|f| report(Selection::Pixel(p.0, p.1), input, d, &config, f))
-                    .map_err(error),
-            );
+            let result = f.map(|f| store(out, p, d, f)).map_err(error);
+            crate::report::store_pixel(out, p, result);
             done += 1;
         }
         if !part.complete {
@@ -560,10 +641,34 @@ pub fn open_beam_shape(
     selection: &Selection,
     settings: &FitSettings,
     calibration: Option<&Calibration>,
-) -> Result<Vec<f64>, AnalysisError> {
+    progress: &Progress<'_>,
+) -> Result<BeamShape, AnalysisError> {
     let isotopes = Isotopes::new();
     let input = Inputs::new(dataset, &isotopes, settings, calibration)?;
     let mut data = region(&input, selection)?;
     data.sample.clear();
-    fit_open_beam_shape(data, &input.counts_calibration()?, &config(&input)?).map_err(error)
+    nereids_counts::fit_open_beam_shape_with_control(
+        data,
+        &input.counts_calibration()?,
+        &config(&input)?,
+        &settings.control(&|done, value, _| progress(done, settings.max_iterations, Some(value))),
+    )
+    .map(|fit| fit.beam_shape)
+    .map_err(error)
+}
+
+pub(super) fn predict(
+    input: &Inputs<'_>,
+    selection: &Selection,
+    beam: &[f64],
+    level: usize,
+) -> Result<Vec<f64>, AnalysisError> {
+    nereids_counts::predict_counts_at_level(
+        &region(input, selection)?,
+        &input.counts_calibration()?,
+        &config(input)?,
+        beam,
+        level,
+    )
+    .map_err(error)
 }

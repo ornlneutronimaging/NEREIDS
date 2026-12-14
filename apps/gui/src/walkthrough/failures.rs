@@ -180,20 +180,7 @@ fn running(gui: &mut Gui, button: &str, visit: &mut Visit<'_>) {
     gui.get(By::new().role(Role::Button).label(button))
         .click_accesskit();
     gui.run_steps(3);
-    let start = Instant::now();
-    while !gui
-        .state()
-        .state
-        .progress
-        .paused
-        .as_ref()
-        .unwrap()
-        .load(std::sync::atomic::Ordering::Relaxed)
-    {
-        assert!(start.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_millis(2));
-        gui.step();
-    }
+    feedback::held_frame(gui, None);
     gui.run_steps(2);
     if access::matrix() {
         access::running(gui);
@@ -271,6 +258,10 @@ fn fits(gui: &mut Gui, visit: &mut Visit<'_>) {
         Region,
         "The fit stopped after one iteration. Increase the iteration limit.",
     );
+    gui.state_mut().state.expert = false;
+    gui.run_steps(3);
+    dispatch(gui, Role::Button, "Show fit settings");
+    assert!(gui.state().state.expert);
     dispatch(gui, Role::Button, "Dismiss");
     let s = &mut gui.state_mut().state;
     s.counts_max_iterations = limit;
@@ -284,14 +275,8 @@ fn fits(gui: &mut Gui, visit: &mut Visit<'_>) {
     let (n, h, w) = sample.as_ref().unwrap().dim();
     if w == 1 {
         for stack in [&mut s.sample_data, &mut s.open_beam_data] {
-            *stack = Some(Arc::new(
-                stack
-                    .as_ref()
-                    .unwrap()
-                    .broadcast((n, h, 2))
-                    .unwrap()
-                    .to_owned(),
-            ));
+            let cube = stack.as_ref().unwrap();
+            *stack = Some(Arc::new(cube.broadcast((n, h, 2)).unwrap().to_owned()));
         }
     }
     gui.run_steps(3);

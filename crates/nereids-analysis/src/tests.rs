@@ -175,104 +175,20 @@ fn actionable_messages() {
     let mut cases = vec![
         AnalysisError::Input("Supply an uncertainty for every observation.".into()),
         energy_scale(Geometry::default(), true).unwrap_err(),
-        crate::run::cancelled(),
+        AnalysisError::Cancelled,
         AnalysisError::Model {
             message: "Check the bounds for temperature at bin 2.".into(),
-            bin: Some(1),
-            time_us: None,
-            energy_ev: None,
-            parameter: Some("temperature".into()),
+            context: Box::new(ModelContext {
+                bin: Some(1),
+                parameter: Some("temperature".into()),
+                ..Default::default()
+            }),
         },
         AnalysisError::from(nereids_io::error::IoError::ShapeMismatch(
             "detector dimensions differ".into(),
         )),
     ];
-    use nereids_counts::{CountsError as C, GridError, SplineError};
-    use nereids_physics::resolution::ResolutionError as R;
-    use nereids_transmission::{
-        Role,
-        fit::{LastIterate, ModelError as M, TransmissionError as T},
-    };
-    let role = Role::Temperature;
-    let res_errors = [
-        R::FlightGrid(GridError::ZeroNodes),
-        R::UnsortedEnergies,
-        R::LengthMismatch,
-        R::InvalidFlightPath,
-        R::InvalidWidth("decay time"),
-        R::InvalidRate,
-        R::InvalidTime,
-        R::GridRange,
-        R::GridNotConverged { level: 3 },
-        R::InvalidFormat("missing columns".into()),
-    ];
-    for r in res_errors {
-        assert_eq!(
-            AnalysisError::from(r.clone()),
-            crate::transmission::analysis_error(T::Model(M::Resolution(r.clone())), &[])
-        );
-        cases.push(r.into());
-    }
-    cases.extend(
-        [
-            T::InvalidInput,
-            T::NoResonance,
-            T::InvalidReference,
-            T::InvalidSigma { point: 0 },
-            T::NonFinitePrediction { point: 1 },
-            T::NonFiniteJacobian { point: 1, role },
-            T::InsufficientPoints {
-                included: 3,
-                free: 4,
-            },
-            T::LostSensitivity { role },
-            T::SingularNormalMatrix,
-            T::ArithmeticOverflow,
-            T::IterationLimit(LastIterate {
-                parameters: vec![],
-                chi_square: 1.,
-                iterations: 2,
-            }),
-            T::GridNotConverged {
-                level: 3,
-                max_grid_shift: Some(0.2),
-            },
-            T::Model(M::InvalidConfiguration("normalization reference energy")),
-            T::Model(M::OutsideBounds(role)),
-            T::Model(M::InvalidTimes),
-            T::Model(M::NonFiniteOutput),
-            T::Model(M::DifferenceStep(role)),
-            T::Model(M::CrossSection(
-                nereids_physics::xs::CrossSectionError::InvalidEnergy(-1.),
-            )),
-        ]
-        .into_iter()
-        .map(|e| crate::transmission::analysis_error(e, &[])),
-    );
-    cases.extend(
-        [
-            C::EdgesRequired,
-            C::InvalidInput("missing time bins"),
-            C::Unidentifiable("density"),
-            C::UnidentifiableParameters("density and amplitude".into()),
-            C::NoCounts,
-            C::InvalidPrediction,
-            C::GridNotConverged {
-                max_grid_shift: 0.2,
-            },
-            C::NoDescent,
-            C::IterationLimit {
-                parameters: vec![],
-                half_deviance: 1.,
-                iterations: 2,
-            },
-            C::Physics("invalid neutron energy".into()),
-            C::Grid(GridError::TooFewEdges),
-            C::Spline(SplineError::TooFewKnots),
-        ]
-        .into_iter()
-        .map(crate::counts::error),
-    );
+    adapters::solver_errors(&mut cases);
     use nereids_io::error::IoError as I;
     cases.extend(
         [
@@ -317,14 +233,26 @@ fn actionable_messages() {
         assert!(
             [
                 "Supply", "Enter", "Run", "Check", "Include", "Free", "Choose", "Reduce", "Widen",
-                "Fix", "Adjust", "Narrow", "Mask", "Select", "Increase"
+                "Fix", "Adjust", "Narrow", "Mask", "Select", "Increase", "Retry"
             ]
             .iter()
             .any(|v| message.contains(v)),
             "{message}"
         );
         assert!(message.trim_end_matches('.').split(". ").count() <= 2);
-        for token in ["{", "}", "Some(", "Err(", "AnalysisError", "IoError"] {
+        for token in [
+            "{",
+            "}",
+            "Some(",
+            "Err(",
+            "AnalysisError",
+            "IoError",
+            "NoProgress",
+            "IterationLimit",
+            "DerivativeWorker",
+            "CountsError",
+            "TransmissionError",
+        ] {
             assert!(!message.contains(token));
         }
     }
@@ -381,8 +309,8 @@ fn embedded_project_matches_library_calls() {
     adapters::descending_spectra(&d, &isotopes, t, &times);
     let selection = Selection::Pixel(0, 0);
     let no_progress = |_: usize, _: usize, _: Option<f64>| false;
-    let tf = fit(&d, &selection, &isotopes, t, None, &no_progress).unwrap();
-    let cf = fit(&d, &selection, &isotopes, c, None, &no_progress).unwrap();
+    let tf = fit(&d, &selection, &isotopes, t, None, &|_, _, _| false).unwrap();
+    let cf = fit(&d, &selection, &isotopes, c, None, &|_, _, _| false).unwrap();
     let Measurement::Counts {
         sample, open_beam, ..
     } = &d.measurement
@@ -513,12 +441,12 @@ fn embedded_project_matches_library_calls() {
         values: observed.clone(),
         uncertainty: Uncertainty::Supplied(Arc::new(ndarray::Array3::ones((times.len(), 1, 1)))),
     };
-    let weighted = fit(&unit, &selection, &isotopes, t, None, &no_progress).unwrap();
+    let weighted = fit(&unit, &selection, &isotopes, t, None, &|_, _, _| false).unwrap();
     unit.measurement = Measurement::Transmission {
         values: observed.clone(),
         uncertainty: Uncertainty::Unweighted,
     };
-    let unweighted = fit(&unit, &selection, &isotopes, t, None, &no_progress).unwrap();
+    let unweighted = fit(&unit, &selection, &isotopes, t, None, &|_, _, _| false).unwrap();
     assert!(unweighted.errors_scaled_by_residual_variance);
     assert_eq!(unweighted.predicted, weighted.predicted);
     let variance = weighted
@@ -569,7 +497,7 @@ fn embedded_project_matches_library_calls() {
             },
         }],
         temperature: C::fixed(0.),
-        beam: Beam::FixedShape(vec![0.; 4]),
+        beam: Beam::FixedShape(c.beam_shape.clone().unwrap()),
         reference_energy_ev: c.spectrum.reference_ev,
         ..Default::default()
     };
@@ -651,6 +579,7 @@ fn embedded_project_matches_library_calls() {
     saved_cal.active_bounds = vec![None];
     saved_cal.covariance = vec![vec![Some(0.25)]];
     project.reports.calibration = Some(CalibrationReport {
+        threads_used: Some(1),
         calibration: crate::calibration::save(&saved_cal),
         standard_errors: crate::calibration::standard_errors(&saved_cal),
         statistic: Statistic::ChiSquare(12.),
@@ -740,10 +669,28 @@ fn embedded_project_matches_library_calls() {
     };
     Arc::make_mut(sample)[[0, 0, 4]] = 1.5;
     let pixel = Selection::Pixel(0, 4);
-    assert!(fit(&corrupt, &pixel, &isotopes, c, None, &no_progress).is_err());
-    assert!(fit(&corrupt, &pixel, &isotopes, t, None, &no_progress).is_ok());
+    assert!(fit(&corrupt, &pixel, &isotopes, c, None, &|_, _, _| false).is_err());
+    assert!(fit(&corrupt, &pixel, &isotopes, t, None, &|_, _, _| false).is_ok());
     project.reports.fit = Some(Arc::new(tf));
     let path = dir.path().join("fit.h5");
+    for settings in [t, c] {
+        let mut limited = settings.clone();
+        limited.max_iterations = 0;
+        let mask = Array2::from_elem((1, 1), true);
+        let report = map(&d, &mask, &isotopes, &limited, None, &no_progress).unwrap();
+        let expected = predict_pixel(&d, &isotopes, &report, 0, 0).unwrap_err();
+        assert!(matches!(&expected, AnalysisError::Convergence { last, .. }
+            if last.iterations == 0 && !last.parameters.is_empty()
+                && last.parameters.len() == last.active_bounds.len()));
+        let saved_map = project.reports.map.replace(Arc::new(report));
+        save_project(&path, &project).unwrap();
+        project.reports.map = saved_map;
+        let reopened = load_project(&path).unwrap().reports.map.unwrap();
+        assert_eq!(
+            predict_pixel(&d, &isotopes, &reopened, 0, 0).unwrap_err(),
+            expected
+        );
+    }
     let failed = predict_pixel(&tiled, &isotopes, &partial, 0, 4).unwrap_err();
     assert!(
         matches!(&failed, AnalysisError::Io(message) if message.to_string().contains("nonnegative integer counts"))
@@ -770,6 +717,7 @@ fn embedded_project_matches_library_calls() {
         calibration.calibration,
         crate::calibration::save(&saved_cal)
     );
+    assert_eq!(calibration.threads_used, Some(1));
     assert_eq!(calibration.standard_errors, [Some(0.5)]);
     assert_eq!(calibration.degrees_of_freedom, 15);
     assert!(matches!(calibration.statistic, Statistic::ChiSquare(12.)));

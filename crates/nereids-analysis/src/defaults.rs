@@ -310,6 +310,11 @@ pub fn markdown() -> String {
     };
     let rows = [
         (
+            "Iteration limit",
+            format!("Transmission {TRANSMISSION_ITERATIONS}, counts {COUNTS_ITERATIONS}"),
+            "—",
+        ),
+        (
             "Temperature",
             format!(
                 "{} K {}; when free, bounds [{} K, {}]",

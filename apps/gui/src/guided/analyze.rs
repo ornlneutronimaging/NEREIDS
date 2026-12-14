@@ -469,6 +469,13 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if let Some(c) = &state.calibration {
         results::calibration_summary(ui, c);
+        if let Some(threads) = state
+            .calibration_report
+            .as_ref()
+            .and_then(|r| r.threads_used)
+        {
+            ui.label(format!("Calibration threads: {threads}"));
+        }
         if ui.button("Clear reference calibration").clicked() {
             if let Some(geometry) = state.before_calibration.take() {
                 state.geometry = geometry;

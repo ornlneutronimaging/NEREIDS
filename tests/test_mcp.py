@@ -45,7 +45,7 @@ def _check_manifest(tmp_path, case):
                   open_beam_counts=np.full(shape, 100), tof_edges_us=edges_us)
     fit = dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.)
     if not is_transmission:
-        fit["fixed_log_beam"] = [0.] * 4
+        fit["fixed_log_beam"] = {"knots_us": [99., 108.], "coefficients": [0.] * 4}
     if case == "counts_map":
         fit["keep_map_spectra"] = True
     if case == "transmission_map":
@@ -146,7 +146,7 @@ def _check_cube_mean(tmp_path, monkeypatch):
     np.savez(tmp_path / "counts.npz", sample_counts=samples, open_beam_counts=np.full_like(samples, 100),
              tof_edges_us=[98., 99., 100., 101.], dead_pixels=[[False, False, True]])
     config["data"] = dict(kind="counts", path="counts.npz", delay_us=0., flight_path_m=10.)
-    config["fit"]["fixed_log_beam"] = [0.] * 4
+    config["fit"]["fixed_log_beam"] = {"knots_us": [99.,108.], "coefficients": [0.]*4}
     config["data"].update(proton_charge_sample=2., proton_charge_ob=2.)
     fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
     assert fit["exposure_source"] == "charges" and fit["detected_count"] == 1
@@ -185,7 +185,7 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
 
 def _check_reference_density():
     coeff = server.fit_open_beam_shape([100] * 8, list(range(99, 108)), {"flight_path_m": 10., "t0_us": 0.})
-    np.testing.assert_allclose(np.exp(coeff), [100.] * 4)
+    np.testing.assert_allclose(np.exp(coeff["coefficients"]), [100.] * 4)
     entry = dict(IRON)
     del entry["initial_density"]
     for tool, args in [(server.calibrate_transmission, ([1.], [1.], [1.])),

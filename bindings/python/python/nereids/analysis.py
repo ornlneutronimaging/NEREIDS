@@ -14,7 +14,7 @@ _policy = _native._defaults()
 def _input(message):
     error = AnalysisError(message)
     error.kind = "Input"
-    error.message = message
+    error.message = error.summary = error.detail = message
     return error
 
 
@@ -335,7 +335,7 @@ def spectrum(dataset, selection):
                         exposure_source=dataset.exposure_source)
 
 
-def _run(mode, dataset, selection, isotopes, settings, calibration, progress):
+def _run(mode, dataset, selection, isotopes, settings, calibration, progress, prediction=None):
     if isinstance(calibration, dict):
         calibration = Calibration.from_dict(calibration)
     isotopes = list(isotopes)
@@ -343,7 +343,7 @@ def _run(mode, dataset, selection, isotopes, settings, calibration, progress):
         create = defaults.calibration if mode == "calibrate" else defaults.fit
         settings = create(dataset, isotopes)
     return dataset._data.run(mode, _json(selection), list(_isotopes(isotopes)), _json(settings), calibration, progress,
-                             getattr(settings, "_pixel_exclusions", None))
+                             getattr(settings, "_pixel_exclusions", None), prediction)
 
 
 def fit(dataset, selection, isotopes, settings=None, calibration=None, progress=None):

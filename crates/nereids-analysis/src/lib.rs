@@ -27,7 +27,8 @@ mod transmission;
 pub use report::*;
 pub use run::{
     FlightPathReason, Isotopes, Progress, calibrate, fit, flight_path_reason, has_broadening, map,
-    map_with_region, predict_pixel, predict_pixel_with_exclusions, requires_flight_path,
+    map_with_region, predict_bins, predict_pixel, predict_pixel_with_exclusions,
+    requires_flight_path,
 };
 pub use transmission::{detectability, predict};
 

@@ -24,7 +24,10 @@ fn settings_calibration_and_edges() {
     ]));
     source.counts.spectrum.temperature = FitParameter::Fixed(315.);
     source.counts.spectrum.excluded = vec![false, true];
-    source.counts.beam_shape = Some(vec![1., 2.]);
+    source.counts.beam_shape = Some(nereids_core::types::BeamShape {
+        knots_us: vec![1., 7.],
+        coefficients: vec![1., 2., 2., 1.],
+    });
     source.measured_edges_us = Some(vec![1., 3., 7.]);
     source.calibration = Some(SavedCalibration {
         time_zero_us: 2.,
@@ -58,13 +61,19 @@ fn settings_calibration_and_edges() {
     assert_eq!(saved.calibration, source.calibration);
     assert_eq!(saved.measured_edges_us, source.measured_edges_us);
     assert_eq!(saved.schema_version, "2.1");
-    for version in ["v1", "v2"] {
+    for version in ["v1", "v2", "v2-beam"] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../nereids-io/tests/data/project-{version}.h5"));
         let old = load_project(&path).unwrap();
+        if version == "v2-beam" {
+            assert_eq!(old.counts.beam_shape, source.counts.beam_shape);
+        }
         if version == "v2" {
             assert_eq!(old.transmission.spectrum.reference_ev, Some(4.));
-            assert_eq!(old.counts.beam_shape.as_deref(), Some([1., 2.].as_slice()));
+            assert_eq!(
+                old.counts.beam_shape.as_ref().unwrap().coefficients,
+                [1., 2.]
+            );
             assert_eq!(
                 old.calibration.as_ref().unwrap().covariance,
                 vec![vec![Some(0.125)]]

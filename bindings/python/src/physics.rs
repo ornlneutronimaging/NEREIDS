@@ -595,7 +595,11 @@ impl PyCalibration {
     }
     #[getter]
     fn covariance_roles(&self) -> Vec<String> {
-        nereids_analysis::calibration::save(&self.inner).roles
+        self.inner
+            .covariance_roles
+            .iter()
+            .map(ToString::to_string)
+            .collect()
     }
     #[getter]
     fn values(&self) -> Vec<f64> {
@@ -606,8 +610,12 @@ impl PyCalibration {
         self.inner.covariance.clone()
     }
     #[getter]
-    fn active_bounds(&self) -> Vec<Option<String>> {
-        nereids_analysis::calibration::save(&self.inner).bounds
+    fn active_bounds(&self) -> Vec<String> {
+        nereids_analysis::calibration::save(&self.inner)
+            .bounds
+            .into_iter()
+            .map(|b| b.as_deref().unwrap_or("free").to_lowercase())
+            .collect()
     }
     /// Return a calibration record suitable for JSON storage.
     fn as_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {

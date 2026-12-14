@@ -12,11 +12,11 @@ class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
     __slots__ = (
         "_report", "detected_count", "exposure_source", "refinement_level", "max_grid_shift", "beam_shape_held",
-        "active_bounds", "beam_coefficients", "covariance", "roles",
+        "active_bounds", "beam_knots_us", "beam_coefficients", "covariance", "roles",
         "statistic", "degrees_of_freedom", "densities", "expected_open",
         "expected_sample", "fitted_background", "half_deviance", "iterations",
         "normalization", "reference_energy_ev", "temperature_k", "temperature_uncertainty",
-        "uncertainties",
+        "uncertainties", "termination",
     )
 
 
@@ -87,32 +87,32 @@ _open, _sample = (p["Fixed"] for p in _counts["background_scales"])
 
 def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *,
                open_beam_background_shape=None, open_beam_background_scale=_open,
-               sample_background_shape=None, sample_background_scale=_sample, **kwargs):
+               sample_background_shape=None, sample_background_scale=_sample, max_iter=_counts["max_iterations"], progress=None, **kwargs):
     """Fit paired one-dimensional count spectra in increasing detector-time order."""
     return run("fit", "counts", sample_counts, open_beam_counts, bin_edges_us, isotopes,
                open_beam_background_shape=open_beam_background_shape,
                open_beam_background_scale=open_beam_background_scale,
                sample_background_shape=sample_background_shape,
-               sample_background_scale=sample_background_scale, **kwargs)
+               sample_background_scale=sample_background_scale, max_iter=max_iter, progress=progress, **kwargs)
 
 
 def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None, progress=None, keep_map_spectra=False,
                open_beam_background_shape=None, open_beam_background_scale=_open,
-               sample_background_shape=None, sample_background_scale=_sample, **kwargs):
+               sample_background_shape=None, sample_background_scale=_sample, max_iter=_counts["max_iterations"], **kwargs):
     """Fit paired cubes with axes (time bin, row, column)."""
     return run("map", "counts", sample_counts, open_beam_counts, bin_edges_us, isotopes,
-               dead_pixels=dead_pixels, progress=progress, keep_map_spectra=keep_map_spectra,
+               dead_pixels=dead_pixels, keep_map_spectra=keep_map_spectra,
                open_beam_background_shape=open_beam_background_shape,
                open_beam_background_scale=open_beam_background_scale,
                sample_background_shape=sample_background_shape,
-               sample_background_scale=sample_background_scale, **kwargs)
+               sample_background_scale=sample_background_scale, max_iter=max_iter, progress=progress, **kwargs)
 
 
 def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=None, *,
                      t0_us, flight_path_m=None, family=None, shape=None,
                      grid=None, width_reference_ev=defaults.reference_ev,
                      open_beam_background_shape=None, open_beam_background_scale=_open,
-                     sample_background_shape=None, sample_background_scale=_sample, **kwargs):
+                     sample_background_shape=None, sample_background_scale=_sample, max_iter=_counts["max_iterations"], progress=None, threads=None, **kwargs):
     """Fit an instrument to reference counts on measured time-bin edges."""
     return run("calibrate", "counts", sample_counts, open_beam_counts, bin_edges_us, isotopes,
                t0_us=t0_us, flight_path_m=flight_path_m, family=family, shape=shape, grid=grid,
@@ -120,18 +120,36 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
                open_beam_background_shape=open_beam_background_shape,
                open_beam_background_scale=open_beam_background_scale,
                sample_background_shape=sample_background_shape,
-               sample_background_scale=sample_background_scale, **kwargs)
+               sample_background_scale=sample_background_scale, max_iter=max_iter, progress=progress, threads=threads, **kwargs)
 
 
 def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t0_us=None,
                         calibration=None, resolution=None, delta_t_us=None, delta_l_m=None,
                         delta_e_us=None, interior_knots=_counts["interior_knots"], nodes_per_bin=_counts["nodes_per_bin"],
                         max_iter=_counts["max_iterations"],
-                        excluded=None, open_beam_background_shape=None, open_beam_background_scale=_open):
-    """Estimate log-beam spline coefficients from one open-beam spectrum on measured time bins."""
+                        progress=None, excluded=None, open_beam_background_shape=None, open_beam_background_scale=_open):
+    """Estimate flight-time knots and log-flux coefficients from one open-beam spectrum."""
     return run("open", "counts", open_beam_counts, open_beam_counts, bin_edges_us, [],
                flight_path_m=flight_path_m, t0_us=t0_us, calibration=calibration, resolution=resolution,
                delta_t_us=delta_t_us, delta_l_m=delta_l_m, delta_e_us=delta_e_us,
-               interior_knots=interior_knots, nodes_per_bin=nodes_per_bin, max_iter=max_iter,
+               interior_knots=interior_knots, nodes_per_bin=nodes_per_bin, max_iter=max_iter, progress=progress,
                excluded=excluded, open_beam_background_shape=open_beam_background_shape,
                open_beam_background_scale=open_beam_background_scale)
+
+
+def predict_counts(bin_edges_us, beam_coefficients, isotopes=None, *, refinement_level=0,
+                   open_beam_background_shape=None, open_beam_background_scale=_open,
+                   sample_background_shape=None, sample_background_scale=_sample, **kwargs):
+    """Predict the open and sample count spectra at the supplied beam and geometry.
+
+    Coefficients describe the log beam on the included bins. With a supplied beam shape,
+    supply its single log gain instead. Grid levels range from zero through three.
+    """
+    bins = np.zeros(len(bin_edges_us) - 1, dtype=np.uint64)
+    means = run("predict", "counts", bins, bins, bin_edges_us, isotopes,
+                prediction=(beam_coefficients, refinement_level),
+                open_beam_background_shape=open_beam_background_shape,
+                open_beam_background_scale=open_beam_background_scale,
+                sample_background_shape=sample_background_shape,
+                sample_background_scale=sample_background_scale, **kwargs)
+    return np.asarray(means).reshape(2, -1)
