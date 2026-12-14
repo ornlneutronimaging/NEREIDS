@@ -425,7 +425,7 @@ fn scipy_sloped_beam_and_reference_calibration() {
 
 #[test]
 fn thermal_jacobian_and_resonance_window() {
-    grid::moderator_columns();
+    grid::moderator_columns(255.64, 0.16, 12);
     let mut d = data(8);
     d.bin_edges_us = (98..=106).map(f64::from).collect();
     let mut cfg = config();
@@ -642,6 +642,8 @@ fn indistinguishable_densities_are_named() {
 
 #[test]
 fn poisson_joint_geometry_calibration() {
+    grid::translated_moderator_stencil();
+    grid::moderator_columns(127.8, 0.5, 40);
     let mut d = data(30);
     d.bin_edges_us = (0..=30).map(|i| 50. + 4. * f64::from(i)).collect();
     d.exposure_ratio = 1.;

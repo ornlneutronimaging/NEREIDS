@@ -1481,7 +1481,7 @@ source = "Poisson deviance is nonnegative at every valid fitted pixel. Server su
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
 generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us."
-version = "CPython 3.15, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization."
+version = "CPython 3.15, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization. In twelve 0.16 µs bins the moderator columns and Poisson score use central differences with a 1e-5 step on two grid levels."
 source = "Central differences of resonant bin means and Poisson half deviance on two grid levels check storage fraction, storage rate and burst width on 1.92 and 20 microsecond windows. Summed bin probabilities check the fixed omission set across a threshold on one and eleven bins."
 
 ["nereids-counts::model_tests::pooled_rates_and_model_domains"]
@@ -2097,7 +2097,7 @@ version = "SciPy 1.18.1 independent free-gas and detector quadrature, 32 indepen
 ["nereids-counts::model_tests::poisson_joint_geometry_calibration"]
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/geometry_counts.csv"
-generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us with six Lorentzian absorber lines and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling a rate in each bin."
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us with six Lorentzian absorber lines and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling a rate in each bin. Explicit sums check omitted probability on translated stencils. In forty 0.5 µs bins central differences with a 1e-5 step check moderator columns and the Poisson score on two grid levels."
 version = "CPython 3.15, 512 midpoint panels per detector bin"
 
 

@@ -1,4 +1,5 @@
 use super::*;
+use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
 
 fn material(z: u32, a: u32, awr: f64, centre: f64, start: f64) -> CountsGroup {
     let mut group = resonance();
@@ -151,7 +152,6 @@ fn saturated_detector_bins() {
 }
 
 pub(super) fn moderator_zero_weight_nodes() {
-    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
     let grid = SynthesisGrid {
         e_min_ev: 5.,
         e_max_ev: 300.,
@@ -243,16 +243,17 @@ pub(super) fn moderator_zero_weight_nodes() {
     assert!(fit.expected_open.iter().all(|&x| x > 0.));
 }
 
-pub(super) fn moderator_columns() {
-    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
-    let grid = SynthesisGrid {
+fn moderator_grid() -> SynthesisGrid {
+    SynthesisGrid {
         e_min_ev: 5.,
         e_max_ev: 300.,
         n_energies: 3,
         n_tau: 32,
-    };
-    let scale = EnergyScale::nominal(25.);
-    let tail = Moderator::new(grid.clone(), [0.48, 0.27, 0.1, 0.13, 0., 0.]);
+    }
+}
+
+pub(super) fn translated_moderator_stencil() {
+    let tail = Moderator::new(moderator_grid(), [0.48, 0.27, 0.1, 0.13, 0., 0.]);
     let high = tail.resolution(&tail.shape, 25.).unwrap();
     let mut lower = tail.shape;
     lower[3] -= f64::EPSILON.cbrt();
@@ -318,6 +319,10 @@ pub(super) fn moderator_columns() {
         }
         assert!(moved.final_omission(&high, &shifted).unwrap() > base.max_pre_origin_fraction);
     }
+}
+
+pub(super) fn moderator_columns(start: f64, width: f64, bins: usize) {
+    let scale = EnergyScale::nominal(25.);
     let mut cfg = config();
     cfg.nodes_per_bin = 6;
     cfg.normalization[1] = Parameter::fixed(0.05);
@@ -328,42 +333,39 @@ pub(super) fn moderator_columns() {
         p.lower = 0.;
         p.upper = 1.;
     }
-    let kernel = CalibrationKernel::Moderator(Moderator::new(grid, params));
-    for (start, width, bins) in [(255.64, 0.16, 12), (127.8, 0.5, 40)] {
-        let mut d = data(bins);
-        d.bin_edges_us = (0..=bins).map(|j| start + width * j as f64).collect();
-        let peak = scale.energy_ev(start + width * bins as f64 / 2.);
-        cfg.groups[0] = material(26, 56, 55., peak, 0.00015);
-        cfg.groups[0].density = Parameter::fixed(0.00015);
-        let reference = Reference {
-            composition: cfg.groups.clone(),
-            temperature_k: 0.,
-            t0_us: Parameter::fixed(0.),
-            flight_path_m: Parameter::fixed(25.),
-            kernel: kernel.clone(),
-        };
-        let observed = d.observed();
-        let level = 1;
-        let (columns, coarse) =
-            crate::calibrate::moderator_columns(&d, &cfg, &reference, level, true);
-        let (_, fine) = crate::calibrate::moderator_columns(&d, &cfg, &reference, level + 1, false);
-        for (([l, r], [a, b]), j) in coarse.iter().zip(fine).zip([3, 2, 4]) {
-            let factor = if j == 4 { 2. * shape[j] } else { 1. };
-            let objective = |v: &[f64]| crate::poisson::half_deviance(&observed, v).unwrap();
-            let direct = (objective(r) - objective(l)) / 2e-5;
-            let mut score = 0.;
-            let mut error = 0_f64;
-            let mut refinement = 0_f64;
-            for (i, row) in columns.iter().enumerate() {
-                let mu = l[i].midpoint(r[i]);
-                let slope = row[2 + j] * factor;
-                score += slope * (1. - observed[i].unwrap() as f64 / mu);
-                let exact = (b[i] - a[i]) / 2e-5;
-                error = error.max((slope - exact).abs() / mu);
-                refinement = refinement.max(((r[i] - l[i]) / 2e-5 - exact).abs() / mu);
-            }
-            assert!(error < 1e-6 && refinement < 1e-6, "{error} {refinement}");
-            assert!((direct - score).abs() < 1e-6 * direct.abs());
+    let kernel = CalibrationKernel::Moderator(Moderator::new(moderator_grid(), params));
+    let mut d = data(bins);
+    d.bin_edges_us = (0..=bins).map(|j| start + width * j as f64).collect();
+    let peak = scale.energy_ev(start + width * bins as f64 / 2.);
+    cfg.groups[0] = material(26, 56, 55., peak, 0.00015);
+    cfg.groups[0].density = Parameter::fixed(0.00015);
+    let reference = Reference {
+        composition: cfg.groups.clone(),
+        temperature_k: 0.,
+        t0_us: Parameter::fixed(0.),
+        flight_path_m: Parameter::fixed(25.),
+        kernel,
+    };
+    let observed = d.observed();
+    let level = 1;
+    let (columns, coarse) = crate::calibrate::moderator_columns(&d, &cfg, &reference, level, true);
+    let (_, fine) = crate::calibrate::moderator_columns(&d, &cfg, &reference, level + 1, false);
+    for (([l, r], [a, b]), j) in coarse.iter().zip(fine).zip([3, 2, 4]) {
+        let factor = if j == 4 { 2. * shape[j] } else { 1. };
+        let objective = |v: &[f64]| crate::poisson::half_deviance(&observed, v).unwrap();
+        let direct = (objective(r) - objective(l)) / 2e-5;
+        let mut score = 0.;
+        let mut error = 0_f64;
+        let mut refinement = 0_f64;
+        for (i, row) in columns.iter().enumerate() {
+            let mu = l[i].midpoint(r[i]);
+            let slope = row[2 + j] * factor;
+            score += slope * (1. - observed[i].unwrap() as f64 / mu);
+            let exact = (b[i] - a[i]) / 2e-5;
+            error = error.max((slope - exact).abs() / mu);
+            refinement = refinement.max(((r[i] - l[i]) / 2e-5 - exact).abs() / mu);
         }
+        assert!(error < 1e-6 && refinement < 1e-6, "{error} {refinement}");
+        assert!((direct - score).abs() < 1e-6 * direct.abs());
     }
 }
