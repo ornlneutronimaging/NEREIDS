@@ -40,7 +40,8 @@ targeted `Edit` patches. Do not suppress clippy warnings with `#[allow(...)]`.
 - `crates/nereids-physics` — cross-section physics (Reich-Moore, SLBW, RML)
 - `crates/nereids-transmission` — weighted transmission fitting and maps
 - `crates/nereids-counts`   — joint Poisson sample and open-beam fitting and maps
-- `crates/nereids-io`      — TIFF I/O, TOF normalisation
+- `crates/nereids-io`      — ENDF retrieval, TIFF and NeXus I/O, normalization
+- `crates/nereids-analysis` — shared datasets, settings, fits, calibrations, maps and reports
 - `crates/nereids-testref` — unpublished test reference readers and fixtures
 - `bindings/python`        — PyO3 bindings (`nereids-python`)
 - `apps/gui`               — egui desktop application
@@ -99,8 +100,8 @@ narrower fix list as the recommended option.
 
 ## Validation Patterns
 
-- **Validate config up-front** in public entry points, before rayon
-  iterators. `Err(_) => None` in `filter_map` only for per-pixel edge cases.
+- **Validate config up-front** in public entry points, before starting
+  pixel workers. `Err(_) => None` in `filter_map` only for per-pixel edge cases.
 - **NaN bypasses guards**: `NaN < 1.0` is `false`. Always pair with
   `.is_finite()`.
 - **Empty collections pass equality**: `0 == 0` passes. Guard

@@ -23,19 +23,18 @@ output spatially resolved isotopic composition maps.
 - **Unresolved Resonance Region** -- energy-averaged Hauser-Feshbach
   cross-sections (width-fluctuation correction planned, not yet implemented)
 - **Doppler broadening** -- Free Gas Model (crystal-lattice model planned, not yet implemented)
-- **Resolution broadening** -- Gaussian (channel width + flight path) and
-  tabulated instrument functions
+- **Instrument calibration** -- fit time origin, flight path and pulse shape
+  together using Gaussian, tabulated or moderator pulse models
 - **ENDF nuclear data** -- automatic retrieval and caching (ENDF/B-VIII.0
   and VIII.1 from NNDC with IAEA fallback; JEFF-3.3, JENDL-5, TENDL-2023,
   and CENDL-3.2 from IAEA)
-- **Spectrum fitting** -- Levenberg-Marquardt and Poisson/KL divergence
-  optimizers with analytical Jacobians
-- **Spatial mapping** -- parallel per-pixel fitting via rayon for 2D
-  isotopic density maps
+- **Spectrum fitting** -- weighted least squares for transmission or a joint
+  Poisson fit to sample and open-beam counts
+- **Spatial mapping** -- parallel per-pixel fitting for 2D isotopic density maps
 - **Detectability analysis** -- energy-window optimization for trace
   element sensitivity
 - **Python bindings** -- full API via PyO3, pip-installable
-- **Desktop GUI** -- egui application with Guided and Studio modes
+- **Desktop GUI** -- guided setup, spectrum fitting and interactive map inspection
 
 ## Installation
 
@@ -45,15 +44,15 @@ output spatially resolved isotopic composition maps.
 pip install nereids
 ```
 
-Requires Python >= 3.10. Prebuilt wheels are available for Linux (x86_64),
-macOS (ARM), and Windows (x86_64).
+Requires Python 3.10 or later and NumPy. Check the release files for
+wheel availability on Linux (x86_64), macOS (arm64) and Windows (x86_64).
 
 ### Rust
 
-Add the libraries your application uses with Cargo.
+Use `nereids-analysis` for datasets, fits, calibrations and maps on both paths.
 
 ```sh
-cargo add nereids-core@0.3.0 nereids-endf@0.3.0 nereids-physics@0.3.0
+cargo add nereids-analysis@0.4.0
 ```
 
 ### GUI application
@@ -126,7 +125,8 @@ Minimal spectrum manifest:
     "data": {
       "kind": "counts_npz",
       "path": "aggregated_hf_120min.npz",
-      "pc_ratio": 5.98
+      "pc_ratio": 5.98,
+      "delay_us": 0.0
     },
     "isotopes": [
       {"isotope": "Hf-177", "endf_file": "Hf-177.endf", "initial_density": 1e-5}
@@ -184,36 +184,22 @@ transmission = nereids.forward_model(
 trans_3d = transmission[:, None, None] * np.ones((1, 4, 4))  # (n_e, ny, nx)
 sigma_3d = np.full_like(trans_3d, 0.01)
 times_us = [nereids.energy_to_tof(e, 25.) for e in energies]
-result = nereids.map_transmission(times_us, trans_3d, sigma_3d, [(u238, 0.005), (fe56, 0.01)], flight_path_m=25.)
+result = nereids.map_transmission(
+    times_us, trans_3d, sigma_3d, [(u238, 0.005), (fe56, 0.01)],
+    t0_us=0., flight_path_m=25., temperature_k=293.6,
+)
 
 print(f"Converged: {result.n_converged}/{result.n_total} pixels")
 ```
 
-See the [examples/notebooks/](examples/notebooks/) directory for 18 tutorial
+See the [examples/notebooks/](examples/notebooks/) directory for 19 tutorial
 notebooks covering foundations, building blocks, workflows, and applications.
 
 ## Architecture
 
-NEREIDS is organized as a Rust workspace with layered crates:
-
-```
-endf-mat              ENDF MAT lookup tables
-    |
-nereids-core          Types, constants and isotope registry
-    |
-nereids-endf          ENDF resonance parameters and cross sections
-    |
-nereids-physics       Cross sections, Doppler broadening, resolution and calibration
-    |
-    +-- nereids-counts         Joint Poisson counts fitting and mapping
-    +-- nereids-transmission   Weighted transmission fitting and mapping
-
-nereids-io            ENDF retrieval, TIFF/NeXus I/O, normalization and rebinning
-
-Frontends
-    +-- nereids-python    PyO3 Python bindings (bindings/python)
-    +-- nereids-gui       egui desktop application (apps/gui)
-```
+The GUI and Python bindings use `nereids-analysis` for both fitting paths.
+The MCP server calls the Python bindings. Transmission and counts share
+cross sections, Doppler broadening and instrument response.
 
 | Crate | Description |
 |-------|-------------|
@@ -225,6 +211,7 @@ Frontends
 | `nereids-io` | ENDF retrieval and caching, TIFF/NeXus data I/O, VENUS normalization |
 | `nereids-transmission` | Weighted transmission fits, spatial maps, reference calibration and trace detectability |
 | `nereids-counts` | Paired counts fits, spatial maps and reference calibration |
+| `nereids-analysis` | Dataset selection, settings, fits, calibrations, maps and reports for both paths |
 | `nereids-python` | PyO3 Python bindings for Jupyter |
 | `nereids-gui` | egui desktop application |
 
@@ -232,7 +219,7 @@ Frontends
 
 - **[User Guide](https://ornlneutronimaging.github.io/NEREIDS/)** -- Installation, quickstart, architecture
 - **[API Reference](https://ornlneutronimaging.github.io/NEREIDS/api/nereids_transmission/)** -- Rustdoc for all crates
-- **[Jupyter Notebooks](examples/notebooks/)** -- 18 tutorials organized by complexity
+- **[Jupyter Notebooks](examples/notebooks/)** -- 19 tutorials organized by complexity
 
 ## Troubleshooting
 

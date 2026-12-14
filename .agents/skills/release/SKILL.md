@@ -29,58 +29,47 @@ the bumps right and verifies CI succeeded.
 Run `pixi run bump-version <NEW>` to update the release files and refresh
 `Cargo.lock`. Stage them together in Step 5.
 
-- [README.md](README.md) — use the workspace version for every crate in the Rust install command.
+Check these files from the workspace root.
 
-- [Cargo.toml](Cargo.toml)
-  - `workspace.package.version = "<NEW>"` (around L16)
-  - 7 inter-crate path deps in `[workspace.dependencies]` — each line
-    `<crate> = { version = "<NEW>", path = "..." }` (around L23-29)
-- [pyproject.toml](pyproject.toml)
-  - `[project] version = "<NEW>"` (around L3)
-  - `[project.optional-dependencies] gui = ["nereids-gui==<NEW>"]`
-    (around L40)
-- [apps/gui/pyproject.toml](apps/gui/pyproject.toml)
-  - `[project] version = "<NEW>"` (around L7)
-- [homebrew/nereids.rb](homebrew/nereids.rb)
-  - `version "<NEW>"` (around L4) — note this is the in-repo template;
-    the CI's `update-homebrew` job substitutes into the *separate*
-    `homebrew-nereids` tap repo (`Casks/nereids.rb`). Bumping the in-repo
-    template anyway keeps it as a useful reference.
+- `Cargo.toml` sets the workspace package version and eight versioned internal dependencies. The unpublished `nereids-testref` dependency uses only a path.
+- `pyproject.toml` sets the Python package version and pins the `gui` extra to `nereids-gui==<NEW>`.
+- `apps/gui/pyproject.toml` sets the GUI wheel version.
+- `README.md` uses the workspace version in the Rust installation command.
+- `CITATION.cff` supplies the version and date for both packages through the GUI symlink.
+- `CHANGELOG.md` contains the dated release notes and comparison links. Curate the notes under `[Unreleased]` before the bump.
 
-- [CITATION.cff](CITATION.cff) — release version and date.
-- [CHANGELOG.md](CHANGELOG.md) — dated release notes and comparison links.
+Preserve fixture versions and historical references. Update the Homebrew
+template version and checksum together after verifying the stable DMG digest.
+See [Refresh the cask template](../../../docs/guide/src/releases.md#refresh-the-cask-template).
 
-**Skip in the bump** anything matching `0.1.<old>` in code/docs that isn't
-a version declaration (e.g. example notebooks may have hardcoded version
-strings — those are reference, not authoritative). If you find such
-references, mention them in the release commit message but don't update
-unless the user asks.
+## Step 3: Verify Cargo.lock
 
-## Step 3: Refresh Cargo.lock
-
-```
-cargo check --workspace --exclude nereids-python
+```sh
+cargo check --workspace --locked -j 2
 ```
 
-This regenerates `Cargo.lock` with the new internal-crate version pins.
-All ten workspace packages inherit the workspace version.
+All eleven workspace packages inherit the workspace version. Check that
+the lockfile diff changes only their versions.
 
 ## Step 4: Pre-commit checklist (mandatory)
 
 ```
 cargo fmt --all
-cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings
-cargo test --workspace --exclude nereids-python
+cargo clippy --workspace --exclude nereids-python --all-targets -j 2 -- -D warnings
+cargo test --workspace --exclude nereids-python -j 2
 pixi run test-python
 ```
 
 All four must pass before tagging. If any fails, the release commit
 should NOT be created.
 
+Run `scripts/check.sh` for the public API doctests, Python stub and guide
+checks. Run `scripts/test_all.sh` on the full-suite server before tagging.
+
 ## Step 5: Merge release preparation into `next`
 
 ```sh
-git add Cargo.toml Cargo.lock README.md pyproject.toml apps/gui/pyproject.toml homebrew/nereids.rb CITATION.cff CHANGELOG.md
+git add Cargo.toml Cargo.lock README.md pyproject.toml apps/gui/pyproject.toml CITATION.cff CHANGELOG.md
 git commit -S -m "Prepare v<NEW>"
 ```
 
@@ -130,7 +119,8 @@ prerelease. Stable tags enable all publication jobs in the
 5. `publish-pypi` — uploads `nereids` to PyPI (env: `pypi`).
 6. `publish-gui-pypi` — uploads `nereids-gui` to PyPI (env: `pypi-gui`).
 7. `publish-crates` — publishes `endf-mat`, `nereids-core`, `nereids-endf`,
-   `nereids-physics`, `nereids-io`, `nereids-counts`, then `nereids-transmission`.
+   `nereids-physics`, `nereids-io`, `nereids-counts`, `nereids-transmission`,
+   then `nereids-analysis`.
    `nereids-testref` is development-only. The Python binding and GUI ship as wheels.
 8. `github-release` — creates the GitHub Release with all artifacts and
    `generate_release_notes: true` (auto-fills from merged PRs since the
@@ -196,16 +186,10 @@ explicitly so the user can decide whether to investigate or accept.
 
 - **Tag already exists.** Verify its target. Use the next RC number for a
   revised candidate and a new stable version for a new release.
-- **`publish-pypi` succeeded but `publish-gui-pypi` failed.** PyPI
-  rejects re-uploads of the same filename, so deleting the partial
-  release and re-running won't help. Fix: bump to `v<NEW>.1` or `v<NEW>+1`
-  and re-release. (`publish-pypi` uses `skip-existing: true` so a partial
-  retry is safe for the library wheel matrix.)
-- **`publish-crates` halfway through.** The script skips already-published
-  crates (`already (uploaded|exists)` substring match), so re-running
-  the workflow on the same tag is safe. If a *non*-already-published
-  failure happens (network, sleep race), `gh workflow run publish.yml
-  -f dry_run=false` re-runs the workflow on the same tag.
+- **Partial publication.** Check which files and crate versions reached each
+  registry. Set `RUN_ID` to the original run ID. Retry failed jobs with `gh run rerun "$RUN_ID" --failed` on the
+  original tag. The library wheel job skips existing files. The GUI wheel
+  job does not. Use a new patch version for replacement artifacts.
 - **macOS DMG download timeout in `update-homebrew`.** The job retries
   for 5 minutes; if all 30 attempts fail, the GitHub Release exists but
   Homebrew is stale. Manual fix: clone the tap, edit Casks/nereids.rb

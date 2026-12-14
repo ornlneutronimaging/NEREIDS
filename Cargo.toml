@@ -15,7 +15,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/ornlneutronimaging/NEREIDS"
@@ -24,14 +24,14 @@ readme = "README.md"
 [workspace.dependencies]
 nereids-testref = { path = "crates/nereids-testref" }
 # Internal crates (version required for crates.io; path used locally)
-endf-mat = { version = "0.3.0", path = "crates/endf-mat" }
-nereids-core = { version = "0.3.0", path = "crates/nereids-core" }
-nereids-endf = { version = "0.3.0", path = "crates/nereids-endf" }
-nereids-physics = { version = "0.3.0", path = "crates/nereids-physics" }
-nereids-transmission = { version = "0.3.0", path = "crates/nereids-transmission" }
-nereids-counts = { version = "0.3.0", path = "crates/nereids-counts" }
-nereids-analysis = { version = "0.3.0", path = "crates/nereids-analysis" }
-nereids-io = { version = "0.3.0", path = "crates/nereids-io" }
+endf-mat = { version = "0.4.0", path = "crates/endf-mat" }
+nereids-core = { version = "0.4.0", path = "crates/nereids-core" }
+nereids-endf = { version = "0.4.0", path = "crates/nereids-endf" }
+nereids-physics = { version = "0.4.0", path = "crates/nereids-physics" }
+nereids-transmission = { version = "0.4.0", path = "crates/nereids-transmission" }
+nereids-counts = { version = "0.4.0", path = "crates/nereids-counts" }
+nereids-analysis = { version = "0.4.0", path = "crates/nereids-analysis" }
+nereids-io = { version = "0.4.0", path = "crates/nereids-io" }
 
 # Common external dependencies
 libm = "0.2"
@@ -86,9 +86,7 @@ egui_plot = "0.35"
 # by hand) keep passing. Any bump must re-verify those emission sites
 # and update both classifiers AND their tests.
 rfd = { version = "=0.17.2", default-features = false }
-# Pure-egui in-app file browser (Linux fallback dialog tier). LOCKSTEP
-# with egui minors: 0.12 <-> egui 0.33, 0.13 <-> 0.34, 0.14 <-> 0.35 —
-# any egui/eframe bump MUST bump this together.
+# The fallback browser must use the same egui minor as the desktop application.
 egui-file-dialog = "0.13"
 hdf5 = { package = "hdf5-metno", version = "0.12", features = ["static", "zlib"] }
 tracing = "0.1"

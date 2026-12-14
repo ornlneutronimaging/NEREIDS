@@ -2,7 +2,14 @@
 
 ## Rust Library
 
-Use the fitting crate for the measured data.
+Use `nereids-analysis` for dataset selection, fits, calibrations, maps and
+reports. It supports both transmission and paired counts.
+
+```sh
+cargo add nereids-analysis
+```
+
+For direct access to a solver, choose the crate for the measured data.
 
 ```sh
 cargo add nereids-transmission  # normalized transmission
@@ -13,9 +20,11 @@ Source builds use the toolchain in `rust-toolchain.toml`.
 
 ### Optional: HDF5 support
 
-The `nereids-io` crate has an optional `hdf5` feature for NeXus file support:
+Enable the `hdf5` feature for NeXus input in the analysis layer or the
+standalone I/O crate.
 
 ```sh
+cargo add nereids-analysis --features hdf5
 cargo add nereids-io --features hdf5
 ```
 
@@ -57,16 +66,13 @@ pip install "nereids[gui]"
 nereids-gui
 ```
 
-The `[gui]` extra pulls in the separately-published `nereids-gui` wheel,
-which is what provides the `nereids-gui` console script (it is not declared
-in the base `nereids` package). If the install resolves but `nereids-gui`
-is not found on `PATH`, the `nereids-gui` wheel has not been published for
-your platform/Python version — verify with:
+The `[gui]` extra installs the matching `nereids-gui` wheel, which provides
+the executable on Linux x86_64 and macOS arm64. If the shell cannot find
+`nereids-gui`, check the active environment and its executable search path.
 
 ```bash
-which nereids-gui    # should print a path; empty output means missing
-pip show nereids-gui # should print metadata; "not installed" means the
-                     # extra resolved a different way
+command -v nereids-gui
+python -m pip show nereids-gui
 ```
 
 You can also install the GUI distribution directly:

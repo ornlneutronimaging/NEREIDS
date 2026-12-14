@@ -4,6 +4,15 @@ Merge feature and release-preparation PRs into `next`. Set the package
 versions to the intended stable version before cutting a candidate. Both
 `qa` and `main` accept fast-forwards only and never receive merges.
 
+## Prepare the release
+
+Write the release notes under `[Unreleased]` in `CHANGELOG.md`. Run
+`pixi run bump-version 0.4.0` for the 0.4.0 release. Check the workspace
+version, the eight internal dependency versions and the eleven workspace
+entries in `Cargo.lock`. Both Python packages and the `nereids-gui` extra
+pin must match. Verify the README, citation and changelog before merging.
+Keep the Homebrew template paired with its verified DMG checksum.
+
 ## Cut a candidate
 
 For both candidate and stable tags, the tagged commit must have been the

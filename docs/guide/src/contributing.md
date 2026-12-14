@@ -107,6 +107,7 @@ NEREIDS/
     nereids-transmission/    Transmission fitting, calibration and mapping
     nereids-io/        # ENDF retrieval and caching, Data I/O (TIFF, NeXus)
     nereids-counts/          Joint sample and open-beam counts fitting, calibration and mapping
+    nereids-analysis/  Shared datasets, selections, fits, calibrations, maps and reports
     nereids-testref/   # Unpublished SAMMY readers and fixtures for tests
   bindings/python/     # PyO3 Python bindings
   apps/gui/            # egui desktop application
