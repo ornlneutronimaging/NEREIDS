@@ -141,6 +141,8 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     d.set_item("moderator_grid", defaults::MODERATOR_GRID)?;
     d.set_item("table", defaults::TABLE_WIDTHS)?;
     d.set_item("gaussian", defaults::GAUSSIAN_WIDTHS)?;
+    d.set_item("gaussian_input", defaults::GAUSSIAN_INPUT)?;
+    d.set_item("moderator_input", defaults::MODERATOR_INPUT)?;
     d.set_item("detect_pixels", defaults::DETECT_PIXELS)?;
     d.set_item("fitted", analysis::FITTED)?;
     d.set_item("unvisited", analysis::UNVISITED)?;

@@ -62,9 +62,17 @@ def test_create_resonance_data(iron):
     assert (iron.z, iron.a, iron.awr, iron.n_resonances, iron.l_values) == (26, 56, 55., 1, [0])
 
 
-def test_load_endf_file():
+def test_load_endf_file(tmp_path):
     data = nr.load_endf_file(str(DATA / "endf/parameters/Fe-56.endf"))
     assert (data.z, data.a, data.awr) == (26, 56, 55.45443)
+    source = DATA / "synthetic/mf3_mt91_decreasing.endf"
+    with pytest.warns(UserWarning, match=r"MF=3 MT=91.*1800000 eV.*1700000 eV"):
+        data = nr.load_endf_file(str(source))
+    assert (data.z, data.a, data.n_resonances) == (72, 178, 1)
+    required = tmp_path / "capture.endf"
+    required.write_text(source.read_text().replace("7237 3 91", "7237 3102"))
+    with pytest.raises(ValueError, match=r"capture\.endf.*MF=3 MT=102.*1800000 eV.*1700000 eV"):
+        nr.load_endf_file(str(required))
 
 
 def test_load_endf(monkeypatch, tmp_path):
@@ -95,6 +103,37 @@ def test_load_endf(monkeypatch, tmp_path):
 
 def test_cross_sections(iron):
     np.testing.assert_allclose(nr.cross_sections(E, iron)["total"], slbw(E), rtol=1e-6)
+
+
+def test_joint_moderator_calibration(iron):
+    edges = 16 * 10.22 + 1.5 * np.arange(-4, 6)
+    flight = np.arange(.0025, edges[-1], .005)
+    energy = ENERGY_TIME * (16 / flight)**2
+    alpha = .35 * np.sqrt(energy.clip(max=1000)) + .1
+    beta, fraction = .2, .15
+
+    def cdf(edge):
+        delay = np.maximum(edge - flight, 0.)
+        x = alpha * delay
+        z = (alpha - beta) * delay
+        prompt = 1 - np.exp(-x) * (1 + x + x*x/2)
+        stored = (alpha / (alpha - beta))**3 * (np.exp(-beta*delay) - np.exp(-x) * (1 + z + z*z/2))
+        return prompt - fraction * stored
+
+    weights = np.diff([cdf(edge) for edge in edges], axis=0)
+    beam = np.rint(1e5 * .005 * weights.sum(axis=1))
+    sample = np.rint(1e5 * .005 * (weights * np.exp(-.00015 * slbw(energy))).sum(axis=1))
+    sigma = np.sqrt(sample * (1 + sample/beam)) / beam
+    cal, stats = nr.calibrate_transmission(
+        None, sample/beam, sigma, [(iron, .00015)], bin_edges_us=edges, temperature_k=0.,
+        t0_us=0., flight_path_m=16., family="moderator", shape=(.48, .27, .1, .13, 0., 0.),
+        grid=(.001, 1000., 4, 32))
+    t0, path, slope, intercept, rate, storage, *_ = cal.as_dict()["values"]
+    assert stats["chi_square"] < .001
+    assert abs(t0) < .1 and abs(path - 16) < .01
+    assert slope >= 0 and intercept >= 0
+    assert slope*np.sqrt(50) + intercept == pytest.approx(.35*np.sqrt(50) + .1, abs=.01)
+    np.testing.assert_allclose([rate, storage], [beta, fraction], atol=.001)
 
 
 def test_doppler_broaden(iron):

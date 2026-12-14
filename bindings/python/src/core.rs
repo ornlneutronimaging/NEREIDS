@@ -130,6 +130,18 @@ fn endf_error(error: EndfRetrievalError) -> PyErr {
     }
 }
 
+fn read_evaluation<T: Send>(
+    py: Python<'_>,
+    read: impl FnOnce(&mut Vec<String>) -> Result<T, EndfRetrievalError> + Send,
+) -> PyResult<T> {
+    let mut warnings = Vec::new();
+    let data = py.detach(|| read(&mut warnings)).map_err(endf_error)?;
+    for warning in warnings {
+        py.import("warnings")?.call_method1("warn", (warning,))?;
+    }
+    Ok(data)
+}
+
 /// Isotopes sharing one areal density in specified fractional proportions.
 ///
 /// An isotope group binds multiple isotopes with specified fractional ratios
@@ -220,21 +232,22 @@ impl PyIsotopeGroup {
         let lib = parse_library_name(library)?;
 
         let members = self.inner.members();
-        let data = py
-            .detach(|| {
-                members
-                    .iter()
-                    .map(|(iso, _)| {
-                        endf::load_endf(iso, lib).map(|data| {
+        let data = read_evaluation(py, |warnings| {
+            let retriever = endf::EndfRetriever::new();
+            members
+                .iter()
+                .map(|(iso, _)| {
+                    retriever
+                        .load_with_warnings(iso, lib, None, |w| warnings.push(w))
+                        .map(|data| {
                             Some(PyResonanceData {
                                 inner: Arc::new(data),
                                 library: Some(lib),
                             })
                         })
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(endf_error)?;
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })?;
         self.resonance_data = data;
         Ok(())
     }
@@ -379,12 +392,9 @@ fn load_endf(
     let isotope = Isotope::new(z, a)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Invalid isotope: {}", e)))?;
 
-    let data = py
-        .detach(|| match mat {
-            Some(mat) => endf::load_endf_with_mat(&isotope, lib, mat),
-            None => endf::load_endf(&isotope, lib),
-        })
-        .map_err(endf_error)?;
+    let data = read_evaluation(py, |warnings| {
+        endf::EndfRetriever::new().load_with_warnings(&isotope, lib, mat, |w| warnings.push(w))
+    })?;
 
     Ok(PyResonanceData {
         inner: Arc::new(data),
@@ -403,9 +413,11 @@ fn load_endf(
 ///     ResonanceData parsed from the file.
 #[pyfunction]
 fn load_endf_file(py: Python<'_>, path: &str) -> PyResult<PyResonanceData> {
-    let (data, _) = py
-        .detach(|| endf::EndfRetriever::read_local(std::path::Path::new(path)))
-        .map_err(endf_error)?;
+    let (data, _) = read_evaluation(py, |warnings| {
+        endf::EndfRetriever::read_local_with_warnings(std::path::Path::new(path), |w| {
+            warnings.push(w)
+        })
+    })?;
     Ok(PyResonanceData {
         inner: Arc::new(data),
         library: None,

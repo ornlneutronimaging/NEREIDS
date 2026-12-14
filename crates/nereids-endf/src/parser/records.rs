@@ -212,11 +212,11 @@ pub(super) fn parse_tab1(lines: &[&str], pos: &mut usize) -> Result<Tab1, EndfPa
             && x < x_prev
         {
             return Err(EndfParseError::UnsupportedFormat(format!(
-                "TAB1 x[{}]={} is below x[{}]={}",
-                i,
-                x,
+                "TAB1 energy decreases from {} eV at index {} to {} eV at index {}",
+                x_prev,
                 i - 1,
-                x_prev
+                x,
+                i
             )));
         }
         points.push((x, y));

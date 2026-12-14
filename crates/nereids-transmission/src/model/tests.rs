@@ -374,6 +374,29 @@ fn moderator_rates_and_physical_path() {
     for y in model.predict(&[0.5]).unwrap() {
         assert!((y - (-1.0_f64).exp()).abs() < 1e-12);
     }
+    let intercept = -0.5 + 1e-6;
+    for upper in [1., intercept] {
+        let Instrument::Moderator(pulse) = &mut l.instrument else {
+            panic!()
+        };
+        pulse.shape[1] = Free {
+            start: intercept,
+            lower: -1.,
+            upper,
+        };
+        let binned = TransmissionModel::at_level(
+            &[800., 802.],
+            &[vec![(&m, 1.)]],
+            l.clone(),
+            0,
+            Some(&[799., 801., 803.]),
+            None,
+        )
+        .unwrap();
+        for row in binned.jacobian(&[0.5, intercept]).unwrap().chunks_exact(2) {
+            assert!(row[1].abs() < 1e-8);
+        }
+    }
     l.path_m = Fixed(0.);
     for width in [
         Fixed(1.),

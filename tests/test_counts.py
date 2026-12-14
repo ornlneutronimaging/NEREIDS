@@ -25,6 +25,27 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     calibration = nereids.Calibration.from_dict(dict(t0_us=0., flight_path_m=10., gaussian=[0., 0., 0.], covariance_roles=[], values=[], active_bounds=[], covariance=[]))
     spectrum = np.array([100])
     cube = spectrum[:, None, None]
+    for path, args, data, functions in [
+        ("counts", (spectrum, spectrum, [100., 101.], []),
+         nereids.analysis.Dataset.counts(spectrum, spectrum, [100., 101.]),
+         (nereids.fit_counts, nereids.calibrate_counts)),
+        ("transmission", ([100.], [1.], [.01], []),
+         nereids.analysis.Dataset.transmission([1.], [.01], times_us=[100.]),
+         (nereids.fit_transmission, nereids.calibrate_transmission)),
+    ]:
+        for family, units, empty, n in [
+            ("gaussian", r"delta_t_us .*µs.*delta_l_m .*m.*delta_e_us .*µs", [], 3),
+            ("moderator", r"alpha_sqrt .*eV⁻½.*alpha_constant .*µs⁻¹.*beta .*µs⁻¹.*storage_fraction .*dimensionless.*burst_sigma_us .*µs.*channel_fwhm_us .*µs", {}, 6),
+        ]:
+            for function in functions:
+                with pytest.raises(nereids.AnalysisError, match=units):
+                    function(*args, family=family, t0_us=0., flight_path_m=10.)
+            settings = nereids.analysis.FitSettings(path)
+            zeros = [nereids.analysis.Param.fixed(0.)] * n
+            for params in [empty, zeros if n == 3 else dict(shape=zeros, energy_bounds=[1., 10.], grid_shape=[2, 32])]:
+                settings.instrument = {family.title(): params}
+                with pytest.raises(nereids.AnalysisError, match=units):
+                    nereids.analysis.fit(data, nereids.analysis.Selection.pixel(0, 0), [], settings)
     for fit, args in [(nereids.fit_counts, (spectrum, spectrum, [100., 101.], [])),
                       (nereids.map_counts, (cube, cube, [100., 101.], [])),
                       (nereids.fit_transmission, ([100.], [1.], [.01], [])),

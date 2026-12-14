@@ -166,7 +166,9 @@ pub(crate) fn build_resolution_function(
         ResolutionMode::Gaussian {
             delta_t_us: Some(t),
             delta_l_m: Some(l),
-        } => nereids_analysis::calibration::gaussian(flight_path_m, *t, *l).map(Some),
+        } if *t != 0. || *l != 0. => {
+            nereids_analysis::calibration::gaussian(flight_path_m, *t, *l).map(Some)
+        }
         ResolutionMode::Gaussian { .. } => Err(crate::notice::operation::missing_widths()),
         ResolutionMode::Tabulated {
             data: Some(tab), ..

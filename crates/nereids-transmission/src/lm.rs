@@ -544,11 +544,9 @@ pub(crate) fn solve_controlled(
                 let linear = if next_cost < cost && enough && iterations < limit {
                     match problem.linearize(&parameters, &next).inspect_err(remember) {
                         Ok(jac) => Some(jac),
-                        Err(
-                            e @ LmError::Model(ModelError::Resolution(
-                                ResolutionError::ResponseSize { .. },
-                            )),
-                        ) => return Err(e),
+                        Err(LmError::Model(e)) if e.infeasible_pulse() => {
+                            return Err(LmError::Model(e));
+                        }
                         Err(_) => None,
                     }
                 } else {
@@ -618,9 +616,7 @@ pub(crate) fn solve_controlled(
                             let mut probe = parameters.clone();
                             probe[j] = start[j];
                             let sensitivity = match problem.linearize(&probe, &residuals) {
-                                Err(LmError::Model(ModelError::Resolution(
-                                    ResolutionError::ResponseSize { .. },
-                                ))) => continue,
+                                Err(LmError::Model(e)) if e.infeasible_pulse() => continue,
                                 other => other?.scales[j],
                             };
                             if sensitivity != 0. {
@@ -685,9 +681,7 @@ pub(crate) fn solve_controlled(
                 Err(LmError::Model(ModelError::Resolution(
                     e @ ResolutionError::PreOrigin { .. },
                 ))) => Some(LmError::PreOriginLimit(e)),
-                Err(LmError::Model(ModelError::Resolution(ResolutionError::ResponseSize {
-                    ..
-                }))) => None,
+                Err(LmError::Model(e)) if e.infeasible_pulse() => None,
                 Err(e) => return Err(e),
                 Ok(_) => None,
             })
@@ -761,13 +755,7 @@ pub(crate) fn solve_controlled(
                         if let Some(stop) = pressing(&error)? {
                             return Err(stop);
                         }
-                        if !matches!(
-                            error,
-                            LmError::Model(ModelError::Resolution(
-                                ResolutionError::PreOrigin { .. }
-                                    | ResolutionError::ResponseSize { .. }
-                            ))
-                        ) {
+                        if !matches!(&error, LmError::Model(e) if e.infeasible_pulse()) {
                             return Err(error);
                         }
                     }

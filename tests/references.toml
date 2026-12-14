@@ -66,8 +66,9 @@
 "tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "m_n L^2 / (2(t-t0)^2) at detector midpoints, ascending in eV." }
 "tests/test_nereids.py::test_create_resonance_data" = { kind = "closed-form", source = "One supplied Fe-56 s-wave level has L=0, isotope (26,56), and AWR=55." }
 "tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain. IAEA neutron listings for ENDF/B-VIII.1, JEFF-3.3 and JENDL-5 distinguish Fe-60." }
-"tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12." }
+"tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12. ENDF-102 §0.5.2.1 and §3.1 require ordered points in each reaction table. The synthetic Hf-178 fragment has one resonance and a decrease from 1.8 to 1.7 MeV." }
 "tests/test_nereids.py::test_cross_sections" = { kind = "published", source = "ENDF-102 MF2, LRF=1 s-wave Breit-Wigner total cross section with negligible potential scattering." }
+"tests/test_nereids.py::test_joint_moderator_calibration" = { kind = "other-implementation", source = "Single-level Breit-Wigner transmission integrated on a 5 ns midpoint mesh. Each 1.5 µs bin uses the Erlang-3 CDF minus the surviving stored population from exponential decay at 0.2 per µs and storage fraction 0.15. Both detector arms are rounded to integer counts." }
 "tests/test_nereids.py::test_doppler_broaden" = { kind = "published", source = "At zero temperature the Doppler kernel is the identity; ENDF-102 MF2 single-level Breit-Wigner." }
 "tests/test_nereids.py::test_forward_model" = { kind = "closed-form", source = "Beer-Lambert exp(-n sigma) with the independently evaluated ENDF-102 SLBW cross section." }
 "tests/test_nereids.py::test_beer_lambert" = { kind = "closed-form", source = "Beer-Lambert, transmission = exp(-n sigma)." }
@@ -742,6 +743,10 @@ source = "ORNL/TM-9179/R8 Table VI B.2 and Fortran formatted numeric input, appl
 kind = "published"
 source = "ENDF-102 Section 2.2.1.6; W-182 ENDF/B-VIII.0, MAT 7431, first positive s-wave resonance."
 
+["nereids-endf::parser::parameters::file_three_energy_order"]
+kind = "published"
+source = "ENDF-102 §0.5.2.1 and §3.1. Equal energies encode a discontinuity in MT4. MT91 descends from 1.8 MeV to 1.7 MeV. Reconstruction uses total, elastic, nonelastic, fission and capture reactions."
+
 ["nereids-endf::parser::parameters::single_material_cardinality"]
 kind = "published"
 source = "ENDF-102 File 2 section 2.1, isotope count and scattering-radius-only CONT layout; this parser accepts one material and one isotope."
@@ -1123,6 +1128,12 @@ source = "Convolution of two exp(-x^2/W^2) Gaussians gives the quadrature width 
 kind = "other-implementation"
 source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and brentq for total survival equal to float epsilon with alpha=1 and R=1e-20, beta=0.001 for the prompt distribution and beta=0.025 with the 0.35-microsecond channel triangle. Direct detector rows for signed input at equal and crossing prompt and storage rates."
 
+["nereids-physics::resolution::tests::moderator_bins_with_equal_widths"]
+kind = "other-implementation"
+fixture = "crates/nereids-physics/tests/data/moderator_bins.csv"
+generator = "scripts/moderator_bin_reference.py"
+version = "SciPy 1.18.1 hyp1f1 and Gauss-Legendre integration of the Erlang density and its exponential storage convolution for equal burst sigma and channel FWHM, including zero."
+
 ["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
 kind = "other-implementation"
 source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2. scripts/moderator_bin_reference.py generates crates/nereids-physics/tests/data/moderator_bins.csv by Gauss-Legendre integration over incident time and emission delay with the Erlang density and its exponential storage convolution (SciPy 1.18.1 hyp1f1), including multiple source energies, unequal folds, and consecutive and deep-tail bins."
@@ -1375,7 +1386,7 @@ source = "For a transparent sample and B=sqrt(E), the derivative with respect to
 
 ["nereids-transmission::model::tests::moderator_rates_and_physical_path"]
 kind = "closed-form"
-source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission. Positive neutron flight length is required independently of free shape parameters. At the 195 eV resonance the R column at zero is compared with refined common-grid predictions. The truncated objective is checked at R=0.13."
+source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission, giving zero intercept derivative even when the negative probe crosses the rate boundary. Positive neutron flight length is required independently of free shape parameters. At the 195 eV resonance the R column at zero is compared with refined common-grid predictions. The truncated objective is checked at R=0.13."
 
 ["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
 kind = "closed-form"
@@ -1442,7 +1453,7 @@ version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wign
 
 ["tests/test_counts.py::test_measured_edges_and_reference_only_geometry"]
 kind = "closed-form"
-source = "A histogram with K bins has K+1 measured edges; geometry is fixed in the counts likelihood. Reference geometry and manual instrument parameters are mutually exclusive; reference temperature is known. Held Gaussian widths and tabulated reference energies survive reference calibration."
+source = "A histogram with K bins has K+1 measured edges. Geometry is fixed in the counts likelihood. Zero Gaussian widths yield the identity and a zero prompt rate cannot normalize the Erlang density. Reference geometry and manual instrument parameters are mutually exclusive. Held Gaussian widths and tabulated reference energies survive reference calibration."
 
 ["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
 kind = "closed-form"

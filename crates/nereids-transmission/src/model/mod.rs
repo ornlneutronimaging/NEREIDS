@@ -45,6 +45,29 @@ impl From<ResolutionError> for ModelError {
     }
 }
 
+impl ModelError {
+    fn invalid_shape(&self) -> bool {
+        matches!(
+            self,
+            Self::Resolution(
+                ResolutionError::InvalidRate
+                    | ResolutionError::InvalidWidth(_)
+                    | ResolutionError::InvalidFormat(_)
+            )
+        )
+    }
+
+    pub(crate) fn infeasible_pulse(&self) -> bool {
+        self.invalid_shape()
+            || matches!(
+                self,
+                Self::Resolution(
+                    ResolutionError::PreOrigin { .. } | ResolutionError::ResponseSize { .. }
+                )
+            )
+    }
+}
+
 struct Values<'a> {
     densities: &'a [f64],
     temperature: f64,

@@ -59,24 +59,26 @@ def _instrument(settings, time, path, resolution, family, shape, grid, reference
             settings.instrument = {"Measured": saved}
         else:
             raise _input("Specify a resolution object or a parametric resolution family.")
-    elif family == "moderator" and shape is not None:
+    elif family == "moderator":
+        if shape is None or len(shape) != 6 or any(v is None for v in shape):
+            raise _input(_policy["moderator_input"])
         if grid is None:
             grid = defaults.moderator_grid
-        if len(shape) != 6 or len(grid) != 4:
-            raise _input("Supply six moderator parameters and four synthesis grid entries.")
+        if len(grid) != 4:
+            raise _input("Supply minimum and maximum energy (eV), energy count and delay sample count.")
         settings.instrument = {"Moderator": dict(energy_bounds=grid[:2], grid_shape=grid[2:],
                                                  shape=parameters(shape))}
-    elif family == "moderator":
-        raise _input("Supply starting moderator parameters and a synthesis grid.")
     elif family == "tabulated":
         raise _input("Supply a table for the tabulated family.")
     elif family not in (None, "gaussian"):
         raise _input("Supply a resolution object or a complete pulse family.")
     elif specified or shape is not None or family is not None:
         if shape is None:
+            if not specified:
+                raise _input(_policy["gaussian_input"])
             shape = [d if w is None else w for d, w in zip(_policy["gaussian"], widths)]
-        if len(shape) != 3:
-            raise _input("Supply starting Gaussian time, path and decay widths.")
+        if len(shape) != 3 or any(v is None for v in shape):
+            raise _input(_policy["gaussian_input"])
         settings.instrument = {"Gaussian": parameters(shape)}
 
 
