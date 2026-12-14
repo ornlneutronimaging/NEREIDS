@@ -116,7 +116,7 @@ pub(crate) const TRACE_FAILURE: &str =
 pub(crate) const MISSING_BEAM: &str =
     "An open beam is required to normalize and fit counts. Load an open beam.";
 pub(crate) const MISSING_WIDTHS: &str =
-    "Enter both Gaussian widths in Set up, timing (µs) and path (m). At least one must be positive.";
+    "Enter both timing and path widths (µs and m) in Set up. At least one must be positive.";
 pub(crate) fn dimensions(shape: &[usize]) -> String {
     if shape.is_empty() {
         "scalar".into()
