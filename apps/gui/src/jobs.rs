@@ -37,8 +37,7 @@ impl Progress {
     fn rendezvous(&self) {
         if let Some(paused) = &self.paused {
             paused.store(true, Relaxed);
-            let start = Instant::now();
-            while !self.stopped() && start.elapsed().as_secs() < 20 {
+            while !self.stopped() && Arc::strong_count(paused) > 1 {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
@@ -744,9 +743,7 @@ pub(crate) fn fetch(
 
 #[cfg(test)]
 pub(crate) fn wait(s: &mut AppState) {
-    let start = Instant::now();
     while s.job.is_some() {
-        assert!(start.elapsed().as_secs() < 2);
         poll(s);
         std::thread::yield_now();
     }

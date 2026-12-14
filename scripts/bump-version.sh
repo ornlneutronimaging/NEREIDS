@@ -10,13 +10,13 @@
 #   2. Cargo.toml  [workspace.dependencies] — all internal crate version fields
 #   3. pyproject.toml  (Python bindings)
 #   4. apps/gui/pyproject.toml  (GUI wheel)
-#   5. homebrew/nereids.rb  (local template)
-#   6. pyproject.toml  — nereids-gui optional-dependency pin
-#   7. CITATION.cff  — version + date-released
-#   8. CHANGELOG.md  — roll [Unreleased] → new dated section + link-refs
-#   9. Cargo.lock  (via cargo update --workspace)
+#   5. pyproject.toml  — nereids-gui optional-dependency pin
+#   6. CITATION.cff  — version + date-released
+#   7. CHANGELOG.md  — roll [Unreleased] → new dated section + link-refs
+#   8. Cargo.lock  (via cargo update --workspace)
 #
 # The script does NOT touch:
+#   - The cask template (its version and DMG digest must change together)
 #   - Test fixtures with hardcoded versions (those are test data)
 #   - Runtime code (uses env!("CARGO_PKG_VERSION") from Cargo.toml)
 #   - The tap repo (ornlneutronimaging/homebrew-nereids) — CI handles that
@@ -185,28 +185,17 @@ apply_sed "$REPO_ROOT/pyproject.toml" \
 apply_sed "$REPO_ROOT/apps/gui/pyproject.toml" \
     "s/^version = \"$CURRENT_RE\"/version = \"$NEW_VERSION\"/"
 
-# 5. homebrew/nereids.rb (local template)
-apply_sed "$REPO_ROOT/homebrew/nereids.rb" \
-    "s/version \"$CURRENT_RE\"/version \"$NEW_VERSION\"/"
-
-# 6. pyproject.toml — gui optional dependency version
 apply_sed "$REPO_ROOT/pyproject.toml" \
     "s/nereids-gui==$CURRENT_RE/nereids-gui==$NEW_VERSION/"
 
-# 7. CITATION.cff — version + date-released
-#    `^version:` is anchored so it never matches the `cff-version:` line.
-#    The date-released line is rewritten in place and must already exist (it
-#    does as of v0.1.8). If the field is absent the sed is a silent no-op — the
-#    script does NOT insert it, so the date simply would not be stamped.
+# The version anchor excludes cff-version. The release date field must exist.
 apply_sed "$REPO_ROOT/CITATION.cff" \
     "s/^version: $CURRENT_RE$/version: $NEW_VERSION/"
 apply_sed "$REPO_ROOT/CITATION.cff" \
     "s/^date-released:.*/date-released: $RELEASE_DATE/"
 
-# 8. CHANGELOG.md — roll [Unreleased] to the new dated version + link-refs
 roll_changelog "$REPO_ROOT/CHANGELOG.md"
 
-# 9. Cargo.lock — regenerate from updated Cargo.toml
 if ! $DRY_RUN; then
     echo "  updating Cargo.lock..."
     (cd "$REPO_ROOT" && cargo update --workspace 2>/dev/null)
@@ -225,4 +214,5 @@ else
     echo "  2. Commit: git commit -S -am 'Bump version to $NEW_VERSION'"
     echo "  3. Open a release-preparation PR into next."
     echo "  4. Follow docs/guide/src/releases.md to promote and tag the tested commit."
+    echo "  5. After the stable release, refresh the cask template with the verified DMG digest."
 fi
