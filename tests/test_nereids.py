@@ -105,12 +105,11 @@ def test_cross_sections(iron):
     np.testing.assert_allclose(nr.cross_sections(E, iron)["total"], slbw(E), rtol=1e-6)
 
 
-def test_joint_moderator_calibration(iron):
+def _moderator_counts(slope, intercept, beta, fraction):
     edges = 16 * 10.22 + 1.5 * np.arange(-4, 6)
     flight = np.arange(.0025, edges[-1], .005)
     energy = ENERGY_TIME * (16 / flight)**2
-    alpha = .35 * np.sqrt(energy.clip(max=1000)) + .1
-    beta, fraction = .2, .15
+    alpha = slope * np.sqrt(energy.clip(max=1000)) + intercept
 
     def cdf(edge):
         delay = np.maximum(edge - flight, 0.)
@@ -123,6 +122,44 @@ def test_joint_moderator_calibration(iron):
     weights = np.diff([cdf(edge) for edge in edges], axis=0)
     beam = np.rint(1e5 * .005 * weights.sum(axis=1))
     sample = np.rint(1e5 * .005 * (weights * np.exp(-.00015 * slbw(energy))).sum(axis=1))
+    return edges, sample.astype("uint64"), beam.astype("uint64")
+
+
+def test_counts_moderator_probe_at_rate_boundary(iron):
+    boundary = -.48 * np.sqrt(.001)
+    b = boundary + 1e-6
+    truth = b + .0001
+    edges, sample, beam = _moderator_counts(.48, truth, .1, .13)
+
+    def fit(initial, upper, low=.001, lower=-.1, iterations=5):
+        return nr.calibrate_counts(
+            sample, beam, edges, [(iron, .00015)], temperature_k=0., t0_us=0., flight_path_m=16.,
+            family="moderator", shape=(.48, (initial, lower, upper), .1, .13, 0., 0.),
+            grid=(low, 1000., 4, 32), normalization=[1., 0., 0.], max_iter=iterations)
+
+    cal, stats = fit(b, .2)
+    assert cal.as_dict()["values"] == pytest.approx([truth], abs=.00003)
+    assert stats["deviance"] < .001
+    capped, _ = fit(b, b)
+    assert capped.as_dict()["values"] == [b]
+    with pytest.raises(nr.AnalysisError, match="pulse shape"):
+        fit(-.05, .2)
+    edge = np.nextafter(-.48, np.inf)
+    with pytest.raises(nr.AnalysisError, match="cannot distinguish"):
+        fit(edge, edge, low=1., lower=-1.)
+
+    sample = np.array([147598, 145677, 140390, 118917, 74210, 104209, 132814, 141102, 144101])
+    beam = np.full(9, 150000)
+    for upper in (.2, b):
+        with pytest.raises(nr.CountsDidNotConverge) as stopped:
+            fit(b, upper, iterations=1)
+        assert stopped.value.iterations == 1 and not stopped.value.no_progress
+        assert boundary < stopped.value.parameters[3] < b
+
+
+def test_joint_moderator_calibration(iron):
+    beta, fraction = .2, .15
+    edges, sample, beam = _moderator_counts(.35, .1, beta, fraction)
     sigma = np.sqrt(sample * (1 + sample/beam)) / beam
     cal, stats = nr.calibrate_transmission(
         None, sample/beam, sigma, [(iron, .00015)], bin_edges_us=edges, temperature_k=0.,

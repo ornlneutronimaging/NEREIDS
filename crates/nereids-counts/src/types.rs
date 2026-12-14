@@ -245,6 +245,20 @@ impl From<nereids_physics::xs::CrossSectionError> for CountsError {
         Self::Physics(e.to_string())
     }
 }
+impl CountsError {
+    pub(crate) fn invalid_shape(&self) -> bool {
+        use nereids_physics::resolution::ResolutionError;
+        matches!(
+            self,
+            Self::Resolution(
+                ResolutionError::InvalidRate
+                    | ResolutionError::InvalidWidth(_)
+                    | ResolutionError::InvalidFormat(_)
+            )
+        )
+    }
+}
+
 impl From<nereids_physics::resolution::ResolutionError> for CountsError {
     fn from(e: nereids_physics::resolution::ResolutionError) -> Self {
         Self::Resolution(e)

@@ -1,5 +1,7 @@
 use super::*;
 
+mod pulse;
+
 fn fit_poisson(
     model: &impl PoissonModel,
     counts: &[Option<u64>],

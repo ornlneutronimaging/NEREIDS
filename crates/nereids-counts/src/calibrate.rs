@@ -144,16 +144,18 @@ impl CalibrationModel<'_> {
             .enumerate()
             .filter_map(|(i, b)| b.free().then_some(i))
             .collect();
+        let values = ratios.as_slice();
         for batch in indices.chunks(self.workers) {
             let columns = std::thread::scope(|scope| {
                 let jobs: Vec<_> = batch[1..]
                     .iter()
                     .map(|&i| {
                         let m = self.clone();
-                        std::thread::Builder::new().spawn_scoped(scope, move || m.column(p, i))
+                        std::thread::Builder::new()
+                            .spawn_scoped(scope, move || m.column(p, i, values))
                     })
                     .collect();
-                let mut columns = vec![self.column(p, batch[0])];
+                let mut columns = vec![self.column(p, batch[0], values)];
                 // Join every worker even if an earlier column failed.
                 for (&i, job) in batch[1..].iter().zip(jobs) {
                     let failure = |reason| CountsError::DerivativeWorker {
@@ -175,25 +177,43 @@ impl CalibrationModel<'_> {
         }
         model.projected(&p[n..], &ratios, rows, n)
     }
-    fn column(&self, p: &[f64], i: usize) -> Result<Vec<f64>, CountsError> {
+    fn column(&self, p: &[f64], i: usize, values: &[f64]) -> Result<Vec<f64>, CountsError> {
         let base = self.cache.borrow().clone();
-        let result = self.difference(p, i);
+        let mut h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
+        let mut result = None;
+        for _ in 0..f64::MANTISSA_DIGITS {
+            match self.difference(p, i, h, values) {
+                Err(e) if e.invalid_shape() => h *= 0.5,
+                column => {
+                    result = Some(column);
+                    break;
+                }
+            }
+        }
         self.cache.replace(base);
-        result
+        result.unwrap_or_else(|| Err(self.unidentified(i)))
     }
-    fn difference(&self, p: &[f64], i: usize) -> Result<Vec<f64>, CountsError> {
+    fn unidentified(&self, i: usize) -> CountsError {
+        CountsError::UnidentifiableParameters(format!(
+            "{} at the supplied displacement bounds",
+            self.parameter_names[i]
+        ))
+    }
+    fn difference(
+        &self,
+        p: &[f64],
+        i: usize,
+        h: f64,
+        values: &[f64],
+    ) -> Result<Vec<f64>, CountsError> {
         let bound = &self.geometry[i];
-        let h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
         let mut left = p.to_vec();
         let mut right = p.to_vec();
         left[i] = (p[i] - h).max(bound.lower);
         right[i] = (p[i] + h).min(bound.upper);
         let width = right[i] - left[i];
         if width <= 0.0 {
-            return Err(CountsError::UnidentifiableParameters(format!(
-                "{} at the supplied displacement bounds",
-                self.parameter_names[i]
-            )));
+            return Err(self.unidentified(i));
         }
         let is_shape = i >= 2 && matches!(self.reference.kernel, CalibrationKernel::Moderator(_));
         if is_shape && i >= 6 && !self.reference.variance(i) && p[i] == 0. {
@@ -201,12 +221,16 @@ impl CalibrationModel<'_> {
         }
 
         let feasible = |v: &mut [f64]| {
+            if v[i] == p[i] {
+                return Ok(Ok(values.to_vec()));
+            }
             let mut halvings = 0;
             loop {
                 let prediction = if is_shape {
-                    let c = self.reference.calibration(v)?;
-                    self.prepare(p)?
-                        .predict_shape(&p[self.geometry.len()..], &c.resolution)
+                    self.reference.calibration(v).and_then(|c| {
+                        self.prepare(p)?
+                            .predict_shape(&p[self.geometry.len()..], &c.resolution)
+                    })
                 } else {
                     self.predict(v)
                 };
@@ -219,7 +243,8 @@ impl CalibrationModel<'_> {
                             nereids_physics::resolution::ResolutionError::ResponseSize { .. },
                         ),
                     ) => break Ok(Err(e)),
-                    Err(e @ CountsError::InvalidBin { .. }) if v[i] != p[i] => {
+                    Err(e) if e.invalid_shape() => break Ok(Err(e)),
+                    Err(e @ CountsError::InvalidBin { .. }) => {
                         let next = v[i].midpoint(p[i]);
                         if halvings == 30 || next == v[i] || next == p[i] {
                             break Ok(Err(e));
@@ -236,11 +261,11 @@ impl CalibrationModel<'_> {
             (Ok(l), Ok(r)) => (l, r, right[i] - left[i]),
             (Err(_), Ok(r)) if right[i] > p[i] => {
                 left[i] = p[i];
-                (self.predict(p)?, r, right[i] - p[i])
+                (values.to_vec(), r, right[i] - p[i])
             }
             (Ok(l), Err(_)) if left[i] < p[i] => {
                 right[i] = p[i];
-                (l, self.predict(p)?, p[i] - left[i])
+                (l, values.to_vec(), p[i] - left[i])
             }
             (Err(e), _) | (_, Err(e)) => return Err(e),
         };
@@ -251,10 +276,7 @@ impl CalibrationModel<'_> {
         right[i] = f64::midpoint(p[i], right[i]);
         let inner_width = right[i] - left[i];
         if inner_width == 0. {
-            return Err(CountsError::UnidentifiableParameters(format!(
-                "{} at the supplied displacement bounds",
-                self.parameter_names[i]
-            )));
+            return Err(self.unidentified(i));
         }
         let (inner_left, inner_right) = match (feasible(&mut left)?, feasible(&mut right)?) {
             (Ok(l), Ok(r)) if right[i] - left[i] == inner_width => (l, r),

@@ -25,6 +25,7 @@ impl Scoring {
                     nereids_physics::resolution::ResolutionError::PreOrigin { .. },
                 ),
             ) => {}
+            PoissonError::Model(e) if e.invalid_shape() => {}
             e => last_invalid = Some(e),
         };
         let mut valid_trial = false;
