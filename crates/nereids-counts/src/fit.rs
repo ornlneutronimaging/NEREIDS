@@ -95,6 +95,7 @@ pub(crate) fn counts_parameter_names(config: &CountsConfig, data: &CountsData) -
         ]
         .map(String::from),
     );
+    names.extend((1..=5).map(|i| format!("background coefficient {i}")));
     for (shape, name) in data.background.iter().zip([
         "background coefficient 1 (open arm)",
         "background coefficient 2 (sample arm)",
@@ -336,7 +337,7 @@ pub(crate) fn summarize(
         .enumerate()
         .map(|(i, row)| row[i].map(f64::sqrt))
         .collect();
-    let mut scales = p[model.norm_start + 3..].iter().copied();
+    let mut scales = p[model.detector_start()..].iter().copied();
     let fitted_background =
         std::array::from_fn(|i| data.background[i].as_ref().and_then(|_| scales.next()));
     let spectra = if keep_spectra {
@@ -361,6 +362,7 @@ pub(crate) fn summarize(
         temperature_error: errors[ng],
         normalization: std::array::from_fn(|i| p[model.norm_start + i]),
         reference_energy_ev: model.reference_energy,
+        background: *model.background(p),
         fitted_background,
         covariance: fit.covariance,
         half_deviance: fit.half_deviance,

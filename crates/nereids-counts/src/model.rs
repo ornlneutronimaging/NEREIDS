@@ -1,6 +1,7 @@
 use crate::poisson::{PoissonError, PoissonModel};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, Parameter};
 use nereids_core::units::EnergyScale;
+use nereids_physics::calibration::transmission_background;
 use nereids_physics::resolution::{DetectorQuadrature, Resolution};
 use nereids_physics::{doppler, xs::CrossSectionPlan};
 
@@ -379,7 +380,7 @@ impl<'a> CountsModel<'a> {
             ));
         }
         let norm_start = parameters.len();
-        for p in config.normalization {
+        for p in config.normalization.into_iter().chain(config.background) {
             p.validate()?;
             parameters.push(p);
         }
@@ -400,6 +401,16 @@ impl<'a> CountsModel<'a> {
             norm_start,
             reference_energy,
         })
+    }
+
+    pub(crate) fn detector_start(&self) -> usize {
+        self.norm_start + self.config.normalization.len() + self.config.background.len()
+    }
+
+    pub(crate) fn background<'p>(&self, p: &'p [f64]) -> &'p [f64; 5] {
+        p[self.norm_start + 3..self.detector_start()]
+            .try_into()
+            .unwrap()
     }
 
     pub(crate) fn fit_start(&self) -> Vec<f64> {
@@ -476,12 +487,15 @@ impl<'a> CountsModel<'a> {
             &owned
         };
         let norm = &p[self.norm_start..self.norm_start + 3];
+        let background = self.background(p);
         let mut sample = Vec::with_capacity(self.prepared.energies.len());
+        let mut direct = Vec::with_capacity(sample.capacity());
         let mut transmitted = Vec::with_capacity(sample.capacity());
         let mut log_energy = Vec::with_capacity(sample.capacity());
         for (j, &energy) in self.prepared.energies.iter().enumerate() {
             let Some(bin) = self.prepared.first_bins[j] else {
                 sample.push(0.);
+                direct.push(0.);
                 transmitted.push(0.);
                 log_energy.push(0.);
                 continue;
@@ -490,7 +504,14 @@ impl<'a> CountsModel<'a> {
             let z = (energy / self.reference_energy).ln();
             let baseline = norm[0] + z * (norm[1] + z * norm[2]);
             let attenuated = self.data.exposure_ratio * (-tau).exp();
-            let expected = attenuated * baseline;
+            let signal = attenuated * baseline;
+            let expected = if background[..4] == [0.; 4] {
+                signal
+            } else {
+                signal
+                    + self.data.exposure_ratio
+                        * transmission_background(energy.sqrt(), background).0
+            };
             if !baseline.is_finite() || baseline <= 0. {
                 return Err(self.data.invalid_bin(bins + bin, "normalization", baseline));
             }
@@ -500,6 +521,7 @@ impl<'a> CountsModel<'a> {
                     .invalid_bin(bins + bin, "attenuated rate", expected));
             }
             sample.push(expected);
+            direct.push(signal);
             transmitted.push(attenuated);
             log_energy.push(z);
         }
@@ -552,6 +574,11 @@ impl<'a> CountsModel<'a> {
             Ok(out)
         };
         let ratios = project(&sample)?;
+        for (i, &r) in ratios.iter().enumerate() {
+            if r < 0. {
+                return Err(self.data.invalid_bin(bins + i, "sample to open ratio", r));
+            }
+        }
         if derivatives {
             let mut column = |i: usize, value: &dyn Fn(usize) -> f64| -> Result<(), CountsError> {
                 let values: Vec<_> = self
@@ -567,15 +594,23 @@ impl<'a> CountsModel<'a> {
                 Ok(())
             };
             for (i, xs) in sigma.iter().enumerate() {
-                column(i, &|j| -sample[j] * xs[j])?;
+                column(i, &|j| -direct[j] * xs[j])?;
             }
             column(groups, &|j| {
-                -sample[j] * dsigma.iter().zip(p).map(|(s, n)| s[j] * n).sum::<f64>()
+                -direct[j] * dsigma.iter().zip(p).map(|(s, n)| s[j] * n).sum::<f64>()
             })?;
             for i in 0..3 {
                 column(self.norm_start + i, &|j| {
                     transmitted[j] * log_energy[j].powi(i as i32)
                 })?;
+            }
+            for (i, term) in self.config.background.iter().enumerate() {
+                if term.free() {
+                    column(self.norm_start + 3 + i, &|j| {
+                        let root = self.prepared.energies[j].sqrt();
+                        self.data.exposure_ratio * transmission_background(root, background).1[i]
+                    })?;
+                }
             }
         }
         Ok((ratios, jac))
@@ -589,7 +624,7 @@ impl<'a> CountsModel<'a> {
     ) -> Result<Vec<crate::profile::Pair>, CountsError> {
         let mut pairs = Vec::with_capacity(ratios.len());
         for (i, &r) in ratios.iter().enumerate() {
-            let mut scales = p[self.norm_start + 3..].iter();
+            let mut scales = p[self.detector_start()..].iter();
             let [a, d] = self.data.background.each_ref().map(|shape| {
                 shape
                     .as_ref()
@@ -659,7 +694,7 @@ impl<'a> CountsModel<'a> {
             for (j, v) in row.iter().enumerate() {
                 let mut da = 0.;
                 let mut ds = pair.b * v;
-                let mut k = offset + self.norm_start + 3;
+                let mut k = offset + self.detector_start();
                 for (arm, shape) in self.data.background.iter().enumerate() {
                     if let Some(shape) = shape {
                         if j == k {

@@ -15,7 +15,7 @@ class CountsFit:
         "active_bounds", "uniform_fallback_bins", "residuals", "covariance", "roles",
         "statistic", "degrees_of_freedom", "densities", "expected_open",
         "expected_sample", "fitted_background", "half_deviance", "iterations",
-        "normalization", "reference_energy_ev", "temperature_k", "temperature_uncertainty",
+        "normalization", "background", "reference_energy_ev", "temperature_k", "temperature_uncertainty",
         "uncertainties", "termination",
     )
 
@@ -59,6 +59,10 @@ class CountsMap(_Map):
         return obj
 
     @property
+    def background_maps(self):
+        return self._stack("Background", 5)
+
+    @property
     def statistic_map(self):
         if hasattr(self, "_report"):
             return self._report.statistic
@@ -84,23 +88,23 @@ _open, _sample = (p["Fixed"] for p in _counts["background_scales"])
 
 
 def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *,
-               open_beam_background_shape=None, open_beam_background_scale=_open,
+               background=None, open_beam_background_shape=None, open_beam_background_scale=_open,
                sample_background_shape=None, sample_background_scale=_sample, max_iter=_counts["max_iterations"], progress=None, **kwargs):
     """Fit paired one-dimensional count spectra in increasing detector-time order."""
     return run("fit", "counts", sample_counts, open_beam_counts, bin_edges_us, isotopes,
-               open_beam_background_shape=open_beam_background_shape,
+               background=background, open_beam_background_shape=open_beam_background_shape,
                open_beam_background_scale=open_beam_background_scale,
                sample_background_shape=sample_background_shape,
                sample_background_scale=sample_background_scale, max_iter=max_iter, progress=progress, **kwargs)
 
 
 def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None, progress=None, keep_map_spectra=False,
-               open_beam_background_shape=None, open_beam_background_scale=_open,
+               background=None, open_beam_background_shape=None, open_beam_background_scale=_open,
                sample_background_shape=None, sample_background_scale=_sample, max_iter=_counts["max_iterations"], **kwargs):
     """Fit paired cubes with axes (time bin, row, column)."""
     return run("map", "counts", sample_counts, open_beam_counts, bin_edges_us, isotopes,
                dead_pixels=dead_pixels, keep_map_spectra=keep_map_spectra,
-               open_beam_background_shape=open_beam_background_shape,
+               background=background, open_beam_background_shape=open_beam_background_shape,
                open_beam_background_scale=open_beam_background_scale,
                sample_background_shape=sample_background_shape,
                sample_background_scale=sample_background_scale, max_iter=max_iter, progress=progress, **kwargs)
@@ -109,20 +113,20 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
 def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=None, *,
                      t0_us, flight_path_m=None, family=None, shape=None,
                      grid=None, width_reference_ev=defaults.reference_ev,
-                     open_beam_background_shape=None, open_beam_background_scale=_open,
+                     background=None, open_beam_background_shape=None, open_beam_background_scale=_open,
                      sample_background_shape=None, sample_background_scale=_sample, max_iter=_counts["max_iterations"], progress=None, threads=None, **kwargs):
     """Fit an instrument to reference counts on measured time-bin edges."""
     return run("calibrate", "counts", sample_counts, open_beam_counts, bin_edges_us, isotopes,
                t0_us=t0_us, flight_path_m=flight_path_m, family=family, shape=shape, grid=grid,
                width_reference_ev=width_reference_ev,
-               open_beam_background_shape=open_beam_background_shape,
+               background=background, open_beam_background_shape=open_beam_background_shape,
                open_beam_background_scale=open_beam_background_scale,
                sample_background_shape=sample_background_shape,
                sample_background_scale=sample_background_scale, max_iter=max_iter, progress=progress, threads=threads, **kwargs)
 
 
 def predict_counts(bin_edges_us, expected_open, isotopes=None, *, refinement_level=0,
-                   open_beam_background_shape=None, open_beam_background_scale=_open,
+                   background=None, open_beam_background_shape=None, open_beam_background_scale=_open,
                    sample_background_shape=None, sample_background_scale=_sample, **kwargs):
     """Predict the open and sample count spectra at the supplied beam and geometry.
 
@@ -131,7 +135,7 @@ def predict_counts(bin_edges_us, expected_open, isotopes=None, *, refinement_lev
     bins = np.zeros(len(bin_edges_us) - 1, dtype=np.uint64)
     means = run("predict", "counts", bins, bins, bin_edges_us, isotopes,
                 prediction=(expected_open, refinement_level),
-                open_beam_background_shape=open_beam_background_shape,
+                background=background, open_beam_background_shape=open_beam_background_shape,
                 open_beam_background_scale=open_beam_background_scale,
                 sample_background_shape=sample_background_shape,
                 sample_background_scale=sample_background_scale, **kwargs)

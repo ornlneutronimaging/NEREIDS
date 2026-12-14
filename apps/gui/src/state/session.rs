@@ -63,6 +63,8 @@ pub(crate) struct SessionCache {
     pub(crate) transmission_background: bool,
     #[serde(default)]
     background: Option<[nereids_analysis::Param; 5]>,
+    #[serde(default)]
+    counts_background: Option<[nereids_analysis::Param; 5]>,
     #[serde(default, alias = "kl_background_enabled")]
     pub(crate) counts_fit_anorm: bool,
     /// Vary the multiplicative baseline.
@@ -179,6 +181,7 @@ impl SessionCache {
             rebin_applied: state.rebin_applied,
             transmission_background: false,
             background: Some(state.transmission_settings.background),
+            counts_background: Some(state.counts_settings.background),
             counts_fit_anorm: state.counts_fit_anorm,
             baseline_enabled: state.baseline_enabled,
             counts_charge_ratio_override: state.counts_charge_ratio_override,
@@ -287,6 +290,9 @@ impl SessionCache {
         state.rebin_factor = self.rebin_factor;
         state.rebin_applied = self.rebin_applied;
 
+        if let Some(background) = self.counts_background {
+            state.counts_settings.background = background;
+        }
         if let Some(background) = self.background {
             state.transmission_settings.background = background;
         } else if self.transmission_background {

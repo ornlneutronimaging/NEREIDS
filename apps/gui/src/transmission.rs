@@ -14,23 +14,33 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
             *amplitude = defaults::normalization(vary, false)[0];
             changed = true;
         }
-        for (term, label) in settings.background.iter_mut().zip([
-            "Background term 1",
-            "Background term 2",
-            "Background term 3",
-            "Background term 4",
-            "Background term 5",
-        ]) {
-            let mut vary = matches!(term, Param::Free { .. });
-            if ui.checkbox(&mut vary, label).changed() {
-                *term = defaults::background(term.start(), vary);
-                changed = true;
-            }
-        }
+        changed |= background_controls(ui, &mut settings.background);
     });
     if changed {
         state.settings_changed();
     }
+}
+
+pub(crate) fn background_controls(
+    ui: &mut egui::Ui,
+    terms: &mut [nereids_analysis::Param; 5],
+) -> bool {
+    use nereids_analysis::{Param, defaults};
+    let mut changed = false;
+    for (term, label) in terms.iter_mut().zip([
+        "Background term 1",
+        "Background term 2",
+        "Background term 3",
+        "Background term 4",
+        "Background term 5",
+    ]) {
+        let mut vary = matches!(term, Param::Free { .. });
+        if ui.checkbox(&mut vary, label).changed() {
+            *term = defaults::background(term.start(), vary);
+            changed = true;
+        }
+    }
+    changed
 }
 
 #[cfg(test)]

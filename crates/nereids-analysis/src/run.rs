@@ -145,11 +145,6 @@ impl<'a> Inputs<'a> {
                     "Use the transmission path for a regional nuisance fit.".into(),
                 ));
             }
-            if settings.background != [Param::Fixed(0.); 5] {
-                return Err(AnalysisError::Input(
-                    "Supply detector background shapes and scales for a counts fit.".into(),
-                ));
-            }
             if !calibrating
                 && [settings.time_zero_us, settings.flight_path_m]
                     .iter()

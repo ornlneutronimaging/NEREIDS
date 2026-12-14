@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Counts fits, maps and calibrations estimate the incident beam independently
   in each time bin. Response averages use measured open-beam rates by default.
+  Both fitting paths accept the same beam-proportional background terms.
   Supply expected open-beam counts per bin to `predict_counts`.
 
 ## [0.4.0] - 2026-12-14

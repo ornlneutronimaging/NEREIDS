@@ -268,6 +268,7 @@ def legacy_fit(report, keep=True):
     result.temperature_k = named["Temperature"].value
     result.temperature_uncertainty = named["Temperature"].standard_error
     result.normalization = [named[f"Normalization({i})"].value for i in range(3)]
+    result.background = [named[f"Background({i})"].value for i in range(5)]
     result.covariance = None if report.covariance is None else report.covariance.tolist()
     result.exposure_source = report.exposure_source
     result.detected_count = report.detected_count
@@ -292,7 +293,6 @@ def legacy_fit(report, keep=True):
         result.errors_scaled_by_residual_variance = report.errors_scaled_by_residual_variance
 
         result.values = [e.value for e in estimates]
-        result.background = [named[f"Background({i})"].value for i in range(5)]
         result.chi_square = report.statistic
         result.predicted = report.predicted.tolist()
         result.bin_averaged = report.grid.bin_averaged

@@ -66,6 +66,8 @@ pub struct CountsConfig {
     /// Constant, slope and curvature in ln(E / reference_energy_ev).
     pub normalization: [Parameter; 3],
     pub reference_energy_ev: Option<f64>,
+    /// Additive transmission coefficients in the sample arm.
+    pub background: [Parameter; 5],
     pub background_scales: [Parameter; 2],
     /// Retain both expected detector spectra for each completed map region.
     pub keep_map_spectra: bool,
@@ -88,6 +90,7 @@ impl Default for CountsConfig {
                 Parameter::fixed(0.0),
             ],
             reference_energy_ev: None,
+            background: [Parameter::fixed(0.); 5],
             background_scales: [Parameter::fixed(1.0); 2],
             keep_map_spectra: false,
         }
@@ -124,8 +127,11 @@ pub struct CountsFit {
     pub temperature_error: Option<f64>,
     pub normalization: [f64; 3],
     pub reference_energy_ev: f64,
+    /// Coefficients of the beam-proportional sample background.
+    pub background: [f64; 5],
+    /// Open and sample detector template multipliers.
     pub fitted_background: [Option<f64>; 2],
-    /// Covariance order is densities, temperature, normalization, present backgrounds, then free moderator parameters.
+    /// Covariance order is densities, temperature, normalization, transmission background, present detector scales, then free moderator parameters.
     pub covariance: Vec<Vec<Option<f64>>>,
     pub half_deviance: f64,
     pub degrees_of_freedom: usize,

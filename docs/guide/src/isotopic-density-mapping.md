@@ -30,7 +30,7 @@ Path("calibration.json").write_text(json.dumps(cal.as_dict(), allow_nan=False))
 geometry = nr.Calibration.from_dict(json.loads(Path("calibration.json").read_text()))
 ```
 
-Both fitting paths accept this calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Raw counts remain in increasing detector-time order with shape (bin, row, column). For unequal exposures, set `c` to the sample-to-beam exposure ratio. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
+Both fitting paths accept this calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `background` for beam that bypasses the sample. The five coefficient planes in `counts_map.background_maps` have shape (5, row, column). Raw counts remain in increasing detector-time order with shape (bin, row, column). For unequal exposures, set `c` to the sample-to-beam exposure ratio. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
 
 ```python
 material = [(iron, .00012)]

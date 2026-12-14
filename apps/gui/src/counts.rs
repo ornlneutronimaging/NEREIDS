@@ -10,6 +10,9 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
     {
         state.settings_changed();
     }
+    if crate::transmission::background_controls(ui, &mut state.counts_settings.background) {
+        state.settings_changed();
+    }
     ui.horizontal(|ui| {
         let mut ratio = state.counts_charge_ratio();
         if crate::widgets::design::field(ui, "Exposure ratio", "", "Sample / open beam", |ui| {
@@ -89,6 +92,11 @@ mod tests {
             });
         state.counts_settings.spectrum.excluded = vec![true, false];
         state.counts_settings.spectrum.reference_ev = Some(5.);
+        state.counts_settings.background[0] = Free {
+            start: 0.01,
+            lower: Some(0.),
+            upper: Some(0.2),
+        };
         state.counts_settings.background_scales = [Fixed(1.5), Fixed(2.)];
         state.counts_settings.uniform_flux = true;
         state.counts_settings.nodes_per_bin = 8;
@@ -108,6 +116,7 @@ mod tests {
         assert_eq!(config.nodes_per_bin, 8);
         assert_eq!(config.spectrum.reference_ev, Some(5.));
         assert_eq!(config.spectrum.excluded, [true, false]);
+        assert_eq!(config.background[0], state.counts_settings.background[0]);
         assert_eq!(config.background_scales, [Fixed(1.5), Fixed(2.)]);
         assert_eq!(config.uniform_flux, state.counts_settings.uniform_flux);
     }

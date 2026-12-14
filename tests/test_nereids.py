@@ -127,6 +127,40 @@ def _moderator_counts(slope, intercept, beta, fraction, *, edges=None, rate=1e5,
     return edges, sample.astype("uint64"), beam.astype("uint64")
 
 
+def test_structured_beam_floor(iron):
+    edges = np.linspace(96., 108., 25)
+    t = edges[:-1, None] + np.diff(edges)[:, None]*(np.arange(512) + .5)/512
+    density, floor, c = .00015, .08, 1.3
+    bare = np.exp(-density * slbw(ENERGY_TIME * (10/t)**2)).mean(axis=1)
+    beam = np.full(24, 1e6)
+    beam[[2, 7, 11, 12, 17, 21]] = [50000, 100000, 80000, 50000, 70000, 150000]
+    rng = np.random.default_rng(561)
+    opened = rng.poisson(beam)
+    sample = rng.poisson(c * beam * (bare + floor))
+    options = dict(t0_us=0., flight_path_m=10., temperature_k=0., fit_b0=False, c=c, uniform_flux=True)
+    background = [(.05, 0., .2), 0., 0., 0., 0.]
+    args = edges, [(iron, .00014)]
+    fit = nr.fit_counts(sample, opened, *args, background=background, **options)
+    i = fit.roles.index("background coefficient 1")
+    assert abs(fit.densities[0] - density) < 2 * fit.uncertainties[0]
+    assert abs(fit.background[0] - floor) < 2 * np.sqrt(fit.covariance[i][i])
+    assert fit.degrees_of_freedom == 22
+    mapped = nr.map_counts(sample[:, None, None], opened[:, None, None], *args,
+                           background=background, keep_map_spectra=True, **options)
+    np.testing.assert_allclose(mapped.background_maps[:, 0, 0], fit.background)
+    np.testing.assert_allclose(mapped.fits[0, 0].expected_sample, fit.expected_sample)
+    cal, stats = nr.calibrate_counts(sample, opened, edges, [(iron, density)], background=background,
+                                     **(options | dict(t0_us=(.01, -.2, .2))))
+    assert abs(cal.t0_us) < 3 * np.sqrt(cal.covariance[0][0])
+    assert stats["degrees_of_freedom"] == 22
+    root = np.sqrt(ENERGY_TIME) * 10 / t
+    additive = floor + .02 / root + .003 * root + .04 * np.exp(-.8 / root)
+    _, predicted = nr.predict_counts(edges, beam, [(iron, density)], background=[floor, .02, .003, .04, .8],
+                                     normalization=[.93, 0., 0.], sample_background_shape=np.ones(24),
+                                     sample_background_scale=17., **options)
+    np.testing.assert_allclose(predicted, c * beam * (.93 * bare + additive.mean(axis=1)) + 17., rtol=1.e-6)
+
+
 def test_imperfect_counts_calibration():
     levels = [(47., .5, .12, .40), (53., .5, .10, .35)]
     material = nr.create_resonance_data(26, 56, 55., 1e-5, levels, formalism="slbw")

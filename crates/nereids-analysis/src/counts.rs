@@ -175,6 +175,7 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
         max_iterations: s.max_iterations,
         temperature: parameter(s.spectrum.temperature),
         normalization: s.spectrum.normalization.map(parameter),
+        background: s.background.map(parameter),
         background_scales: s.background_scales.map(parameter),
         uniform_flux: s.uniform_flux,
         incident_flux: input.dataset.incident_flux.as_deref().map(Arc::from),
@@ -242,6 +243,12 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
             .into_iter()
             .enumerate()
             .map(|(i, v)| (EstimateRole::Normalization(i).name(), v)),
+    );
+    values.extend(
+        f.background
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| (EstimateRole::Background(i).name(), v)),
     );
     values.extend(
         ["open background", "sample background"]

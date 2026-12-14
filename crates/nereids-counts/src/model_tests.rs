@@ -164,9 +164,15 @@ fn delta_bins_and_analytic_jacobian() {
         Some(vec![1.0, 2.0, 3.0, 2.0, 1.0].into()),
     ];
     let c = calibration();
-    let cfg = config();
+    let mut cfg = config();
+    cfg.background = [Parameter {
+        initial: 0.,
+        lower: -1.,
+        upper: 1.,
+    }; 5];
     let m = CountsModel::new(&d, &c, &cfg).unwrap();
-    let p = m.fit_start();
+    let mut p = m.fit_start();
+    p[m.norm_start + 3..m.detector_start()].copy_from_slice(&[0.01, 0.02, 0.003, 0.04, 0.8]);
     let means = predict_counts_at_level(&d, &c, &cfg, &[100.; 5], 0).unwrap();
     let (o, s) = means.split_at(5);
     for k in 0..5 {
@@ -187,15 +193,16 @@ fn delta_bins_and_analytic_jacobian() {
     for i in (0..p.len()).filter(|&i| i != cfg.groups.len()) {
         let mut a = p.clone();
         let mut b = p.clone();
-        a[i] -= 1e-5;
-        b[i] += 1e-5;
+        let h = 1e-6;
+        a[i] -= h;
+        b[i] += h;
         let gradient = jac
             .iter()
             .zip(o.iter().chain(&s))
             .zip(d.observed())
             .map(|((row, mu), y)| row[i] * (1. - y.unwrap() as f64 / mu))
             .sum();
-        close(gradient, (loss(&b) - loss(&a)) / 2e-5, 1e-6);
+        close(gradient, (loss(&b) - loss(&a)) / (2. * h), 1e-6);
     }
 }
 

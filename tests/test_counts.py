@@ -105,14 +105,11 @@ def _counts_calibration(t0_us=(0., -.2, .2), **instrument):
     return calibration.as_dict()
 
 
-def test_fixed_moderator_roles():
+def test_moderator_roles():
     moderator = nereids.IkedaCarpenter(
         10., 1., 200., nereids.EnergyLaw.const(1.), .25, nereids.EnergyLaw.const(.25), 2, 400)
     held = _counts_calibration(resolution=moderator, family="fixed")
     assert held["covariance_roles"] == ["TimeZero"] and held["moderator"][1] == .25
-
-
-def test_fitted_moderator_roles():
     fitted = _counts_calibration(
         flight_path_m=10., family="moderator", grid=(1., 200., 2, 400), normalization=(1.,0.,0.),
         shape=[(.2, .1, .3), 1., .25, .25, 0., 0.])

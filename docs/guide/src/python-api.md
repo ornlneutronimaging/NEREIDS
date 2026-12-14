@@ -149,7 +149,7 @@ requires increasing edges and returns expected counts in a `(2, N)` array,
 open beam first and sample second. Supply one nonnegative expected open count per bin before background.
 These expected counts also supply the default response weights. Quadrature levels range from 0 to 3.
 
-The optional `c` is the sample-to-open exposure ratio. Add backgrounds
+The optional `c` is the sample-to-open exposure ratio. Use `background` for a floor proportional to the beam. Add beam-independent backgrounds
 with `open_beam_background_shape` and `sample_background_shape` in counts
 per bin. Their respective multipliers, `open_beam_background_scale` and
 `sample_background_scale`, default to one.
@@ -215,7 +215,7 @@ result = nereids.fit_counts(
 )
 ```
 
-Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Each bin has an independent incident count profiled from both arms. The sample normalization multiplies the attenuated beam before the resolution fold.
+Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Each bin has an independent incident count profiled from both arms. The response average includes the normalized transmission and the additive floor. `CountsFit.background` holds the five floor coefficients and `fitted_background` holds the open and sample count-template multipliers.
 
 `CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. On both paths, sample fit uncertainties exclude uncertainty in the calibration used for the fit. The `roles` field gives the row and column order of the full covariance matrix. Rows and columns without estimated uncertainty contain NaN. Roles use one-based parameter numbers and both fits label bounds as `free`, `fixed`, `lower`, or `upper`. Per-pixel failures are exception objects. Both fits report `statistic` and `degrees_of_freedom`. The statistic is the Poisson deviance (twice `half_deviance`) for counts and raw χ² for transmission. Maps expose `statistic_map` and `degrees_of_freedom_map`. Transmission’s `chi_squared_map` contains raw χ². Configuration and fit failures raise `CountsFitError`.
 
@@ -226,6 +226,7 @@ Provide nonnegative integer counts in increasing detector time and one more meas
 | `fit_temperature` | Fit temperature together with the densities. |
 | `incident_flux` | Optional detector-clock pairs of time in microseconds and nonnegative relative rate. |
 | `uniform_flux=True` | Use a flat rate for the response average. Omit `incident_flux` with this option. |
+| `background` | Five [transmission background coefficients](physics.md#poisson-kl-divergence) in order. Each is a fixed value or (initial, lower, upper). All default to fixed zero. |
 | `open_beam_background_shape`, `sample_background_shape` | Additive background counts per measured bin for each arm. |
 | `open_beam_background_scale`, `sample_background_scale` | A fixed multiplier or (initial, lower, upper) for the corresponding template. Both default to one. |
 | `fit_b0`, `baseline` | Fit sample normalization and configure the quadratic baseline in log energy. |
@@ -277,7 +278,7 @@ result = nereids.map_counts(
 
 `CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. Each pixel profiles its own beam. Response weights use the summed open counts from included pixels at each time, divided by bin width. A single fit or calibration uses its own open counts by default. The rate is interpolated linearly between included bin midpoints on the detector clock and held constant at the ends. The observed beam is already broadened. This weighting is exact when the beam is smooth across a resolution width.
 
-`flux_weighting` reports `open`, `pooled_open`, `explicit` or `uniform`. A bin with zero integrated weight uses a uniform response average and stays in the likelihood. See `uniform_fallback_bins` or `uniform_fallback_bins_map`. Each included bin contributes one signed square root of deviance to `residuals`. Degrees of freedom count included bins with positive combined counts (all included bins with either background) minus all free parameters after profiling. At a few counts per bin, deviance per degree of freedom need not be near one.
+`flux_weighting` reports `open`, `pooled_open`, `explicit` or `uniform`. A bin with zero integrated weight uses a uniform response average and stays in the likelihood. See `uniform_fallback_bins` or `uniform_fallback_bins_map`. Each included bin contributes one signed square root of deviance to `residuals`. Degrees of freedom count included bins with positive combined counts (all included bins with a count template on either arm) minus all free parameters after profiling. At a few counts per bin, deviance per degree of freedom need not be near one.
 
 `max_grid_shift` is `None` when the refinement check had no interior parameter. Map replay without observations returns predicted transmission. Supply the dataset to recover expected counts and residuals.
 
