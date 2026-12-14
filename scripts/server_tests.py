@@ -10,6 +10,7 @@ from pathlib import Path
 
 from branch_tests import MANIFEST, owner, suite_target
 from check_graph import metadata
+from check_gui import check_gui
 from test_tiers import rust_annotations, tier, workspace_files
 
 
@@ -59,6 +60,8 @@ def libtest_suites(scope):
 
 
 def rust_tests(packages, pattern):
+    if not packages or "nereids-gui" in packages:
+        check_gui()
     scope = [arg for p in packages for arg in ("-p", p)] if packages else ["--workspace", "--exclude", "nereids-python"]
     discover = nextest_suites if shutil.which("cargo-nextest") else libtest_suites
     annotations = rust_annotations(workspace_files())

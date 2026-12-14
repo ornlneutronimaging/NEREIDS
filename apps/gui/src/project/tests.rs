@@ -410,6 +410,11 @@ fn independent_panel_settings_and_session_calibration() {
     ] {
         snapshot.transmission.flight_path_m = Some(path_setting);
         snapshot.fit_input = "raw_counts".into();
+        snapshot.single_fit_densities = Some(vec![0.001]);
+        snapshot.single_fit_labels = Some(vec!["Reference".into()]);
+        snapshot.single_fit_chi_squared = Some(1.);
+        snapshot.single_fit_converged = Some(true);
+        snapshot.uncertainty_is_estimated = Some(true);
         nereids_io::project::save_project_with_data(
             &external,
             &snapshot,
@@ -422,6 +427,11 @@ fn independent_panel_settings_and_session_calibration() {
         .unwrap();
         let mut loaded = AppState::default();
         state_from_snapshot(load_project(&external).unwrap(), &mut loaded, &external).unwrap();
+        let summary = &loaded.last_fit_feedback.as_ref().unwrap().summary;
+        assert!(
+            summary.contains("χ²") && summary.contains("Good") && !summary.contains("Unweighted"),
+            "{summary}"
+        );
         assert_eq!(
             (
                 loaded.geometry.time_zero_us.unwrap_or(f64::NAN),

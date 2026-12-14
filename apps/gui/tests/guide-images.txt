@@ -1,0 +1,9 @@
+counts-home-light-1440.png
+counts-load-light-1440.png
+counts-setup-light-1440.png
+counts-preview-light-1440.png
+counts-analyze-light-1440.png
+counts-results-light-1440.png
+counts-map-light-1440.png
+counts-failure-missing-tiff-light-1440.png
+counts-stale-fit-light-1440.png

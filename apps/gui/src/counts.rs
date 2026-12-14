@@ -14,21 +14,21 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
         let mut ratio = state.counts_charge_ratio();
         if crate::widgets::design::field(ui, "Exposure ratio", "", "Sample / open beam", |ui| {
             ui.add(
-                egui::DragValue::new(&mut ratio)
-                    .speed(0.01)
-                    .range(f64::MIN_POSITIVE..=f64::MAX),
+                crate::quantity::NUMBER
+                    .bounded_input(&mut ratio, f64::MIN_POSITIVE..=f64::MAX)
+                    .speed(0.01),
             )
         })
         .changed()
         {
             state.set_counts_charge_ratio_override(Some(ratio));
         }
-        if ui
-            .add_enabled(
-                state.counts_charge_ratio_override.is_some(),
-                egui::Button::new("Use default"),
-            )
-            .clicked()
+        if crate::theme::control(
+            ui,
+            state.counts_charge_ratio_override.is_some(),
+            egui::Button::new("Use default"),
+        )
+        .clicked()
         {
             state.set_counts_charge_ratio_override(None);
         }

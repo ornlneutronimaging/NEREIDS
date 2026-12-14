@@ -12,6 +12,7 @@ mod notice;
 mod panel_settings;
 mod project;
 mod project_calibration;
+mod quantity;
 mod state;
 mod telemetry;
 mod theme;
@@ -37,7 +38,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             egui_extras::install_image_loaders(&cc.egui_ctx);
-            theme::configure_fonts(&cc.egui_ctx);
+
             let mut app = app::NereidsApp::new(&cc.egui_ctx, cc.storage);
             app.state.notices.previous_crash(&logging::log_dir());
             if let Some(ref path) = project_arg {
@@ -47,6 +48,10 @@ fn main() -> eframe::Result {
         }),
     )
 }
+
+#[cfg(test)]
+#[path = "../citation.rs"]
+mod citation;
 
 #[cfg(test)]
 mod startup;

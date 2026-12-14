@@ -254,7 +254,7 @@ fn reports_and_actions() {
     assert!(crate::jobs::cancel(s));
     drop(release);
     settle(&mut gui);
-    failures::check_expiry(&mut gui);
+    check_expiry(&mut gui);
     press(&mut gui, "Dismiss");
     assert!(gui.query_by_label("Check the file picker.").is_none());
 }
@@ -280,7 +280,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration, operations: &[Op
     }];
     s.fm_spectrum = Some(vec![0.5]);
     s.detect_results.push((
-        "Fe-56".into(),
+        crate::theme::Curve::new("Fe-56", 26, 56),
         nereids_analysis::DetectabilityReport {
             energies: vec![1.],
             delta_t_spectrum: vec![0.],
@@ -476,7 +476,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration, operations: &[Op
             timed(gui, op);
         }
         if matches!(op, Save | Map) {
-            failures::check_expiry(gui);
+            check_expiry(gui);
             assert!(gui.state().state.notices.details.is_none());
             assert!(!root.join("other.nrd.h5").exists());
         }
@@ -566,7 +566,7 @@ fn responsive_file_jobs() {
     gui.get_by_label_contains("is still stopping. Wait a moment and try again.");
     tx.send(()).unwrap();
     settle(&mut gui);
-    failures::check_expiry(&mut gui);
+    check_expiry(&mut gui);
     let s = &mut gui.state_mut().state;
     let dir = tempfile::tempdir().unwrap();
     let restore = crate::logging::install_panic_hook(dir.path().to_owned());
@@ -597,12 +597,17 @@ fn physical_jobs() {
     gui.get_by_label("Fit pixel").click_accesskit();
     gui.run_steps(2);
     settle(&mut gui);
-    jobs(
-        &mut gui,
-        dir.path(),
-        Duration::from_secs(20),
-        &[FILE_JOBS, ANALYSIS_JOBS].concat(),
-    );
+    let operations = [FILE_JOBS, ANALYSIS_JOBS].concat();
+    jobs(&mut gui, dir.path(), Duration::from_secs(20), &operations);
+}
+
+fn check_expiry(gui: &mut Gui) {
+    gui.run_steps(2);
+    assert!(gui.query_by_label("Dismiss message").is_none());
+    let notices = &gui.state().state.notices;
+    let retry = Some(crate::notice::Action::Repeat);
+    assert!(notices.latest.action != retry);
+    assert!(notices.active.iter().all(|n| n.action != retry));
 }
 
 #[test]

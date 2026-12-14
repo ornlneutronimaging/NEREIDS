@@ -132,3 +132,8 @@ pub(crate) fn grayscale(t: f64) -> (u8, u8, u8) {
     let v = (t.clamp(0.0, 1.0) * 255.0) as u8;
     (v, v, v)
 }
+
+pub(crate) const FITTED: (u8, u8, u8) = (48, 164, 121);
+pub(crate) const MASKED: (u8, u8, u8) = (146, 146, 146);
+pub(crate) const FAILED: (u8, u8, u8) = (237, 79, 58);
+pub(crate) const UNFITTED: (u8, u8, u8) = (232, 232, 232);

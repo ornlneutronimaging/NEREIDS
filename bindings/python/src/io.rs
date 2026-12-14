@@ -117,6 +117,8 @@ fn normalize<'py>(
     dark_current: Option<PyReadonlyArray2<f64>>,
     dark_scales: (f64, f64),
 ) -> PyResult<CubePair<'py>> {
+    nereids_analysis::resolve_exposure(Some((pc_sample, pc_ob)), None)
+        .map_err(super::analysis::error)?;
     let s = sample.as_array().to_owned();
     let ob = open_beam.as_array().to_owned();
     let dc = dark_current.map(|d| d.as_array().to_owned());

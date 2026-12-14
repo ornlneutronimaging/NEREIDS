@@ -1,3 +1,4 @@
+use crate::quantity as q;
 use crate::state::{AppState, EndfFetchResult, EndfStatus, FetchTarget, IsotopeGroupEntry};
 use crate::widgets::design::{self, EndfWorkItem};
 use nereids_core::types::Isotope;
@@ -20,10 +21,11 @@ pub(super) fn controls(ui: &mut egui::Ui, groups: &mut [IsotopeGroupEntry]) -> b
     for group in groups {
         ui.horizontal(|ui| {
             changed |= ui.checkbox(&mut group.enabled, &group.name).changed();
-            changed |= design::field(ui, "Density", "atoms/barn", "", |ui| {
+            changed |= design::field(ui, q::DENSITY.name, q::DENSITY.unit, "", |ui| {
                 ui.add(design::density_input(&mut group.initial_density))
             })
             .changed();
+            design::fetch_badge(ui, group.overall_status());
             if group.overall_status() == EndfStatus::Failed && ui.button("Retry").clicked() {
                 for m in &mut group.members {
                     if m.endf_status == EndfStatus::Failed {

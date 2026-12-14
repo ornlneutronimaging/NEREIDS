@@ -1,3 +1,4 @@
+use crate::quantity as q;
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
 use crate::widgets::design::{self, ChipAction};
 use nereids_io::endf::EndfLibrary;
@@ -19,17 +20,18 @@ fn geometry_field(
     } else {
         "entered"
     };
-    let length = unit == "m";
+    let length = unit == q::PATH.unit;
     let previous = *value;
     design::field(ui, label, unit, hint, |ui| {
         design::optional_number(
             ui,
             value,
             0.1,
+            q::for_unit(unit),
             if length {
-                f64::MIN_POSITIVE..=f64::MAX
+                q::PATH.range()
             } else {
-                f64::MIN..=f64::MAX
+                q::ORIGIN.range()
             },
         )
     });
@@ -45,16 +47,16 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Geometry", None, |ui| {
         geometry_field(
             ui,
-            "Flight path",
-            "m",
+            q::PATH.name,
+            q::PATH.unit,
             &mut state.geometry.flight_path_m,
             &mut state.file_geometry.flight_path_m,
             state.calibration.is_some(),
         );
         geometry_field(
             ui,
-            "Time origin",
-            "µs",
+            q::ORIGIN.name,
+            q::ORIGIN.unit,
             &mut state.geometry.time_zero_us,
             &mut state.file_geometry.time_zero_us,
             state.calibration.is_some(),
@@ -69,7 +71,8 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
     let prev_lib = state.endf_library;
     design::card(ui, |ui| {
         ui.strong("Isotopes");
-        ui.add_enabled_ui(
+        crate::theme::enabled_ui(
+            ui,
             !state.is_fetching_endf && !state.is_fetching_fm_endf && !state.is_fetching_detect_endf,
             |ui| {
                 design::field(ui, "Nuclear data library", "", "", |ui| {
@@ -152,24 +155,19 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .map(|g| (&g.name, g.initial_density, g.enabled, g.overall_status())),
                 )
                 .map(|(label, density, enabled, status)| {
-                    let state = if !enabled {
-                        "Off"
-                    } else if status == EndfStatus::Loaded {
-                        "✓ ENDF"
-                    } else if status == EndfStatus::Failed {
-                        "Failed"
-                    } else {
-                        "Loading"
-                    };
-                    format!("{label}  {}  {state}", design::density(density))
+                    let state = design::fetch_label(status, enabled);
+                    format!("{label}  {}  {state}", q::DENSITY.value(density))
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            ui.menu_button(format!("Edit isotopes   {names} ▾"), |ui| {
+            let menu = ui.menu_button(format!("Edit isotopes   {names} ▾"), |ui| {
                 isotope_chips_flow(ui, state)
-            })
-            .inner
-            .unwrap_or(ChipFlowResult { changed: false })
+            });
+            ui.ctx().accesskit_node_builder(menu.response.id, |node| {
+                node.set_label("Edit isotopes");
+                node.set_value(names);
+            });
+            menu.inner.unwrap_or(ChipFlowResult { changed: false })
         } else {
             isotope_chips_flow(ui, state)
         };
@@ -181,7 +179,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
 
         let any_fetch_active =
             state.is_fetching_endf || state.is_fetching_fm_endf || state.is_fetching_detect_endf;
-        ui.add_enabled_ui(!state.is_fetching_endf, |ui| {
+        crate::theme::enabled_ui(ui, !state.is_fetching_endf, |ui| {
             let add = |ui: &mut egui::Ui| {
                 if ui.button("Add Isotope...").clicked() {
                     state.periodic_table_open = true;
@@ -195,7 +193,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                     state.periodic_table_selected_z = None;
                     state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
                 }
-                ui.add_enabled_ui(!any_fetch_active, |ui| {
+                crate::theme::enabled_ui(ui, !any_fetch_active, |ui| {
                     if state.expert && ui.button("Load local ENDF file\u{2026}").clicked() {
                         install_local_endf_dialog(state);
                     }
@@ -277,12 +275,8 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.settings_changed();
     }
     ui.collapsing("Calibrate from a reference sample", |ui| {
-        if design::field(ui, "Temperature", "K", "", |ui| {
-            ui.add(
-                egui::DragValue::new(&mut state.temperature_k)
-                    .range(nereids_analysis::defaults::MIN_TEMPERATURE_K..=f64::MAX)
-                    .speed(0.1),
-            )
+        if design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
+            ui.add(q::temperature_input(&mut state.temperature_k))
         })
         .changed()
         {
@@ -307,7 +301,7 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
     let n_cols = ((avail_w / chip_width).floor() as usize).max(1);
 
     if locked {
-        ui.disable();
+        crate::theme::disable(ui);
     }
 
     let n_individual = state.isotope_entries.len();

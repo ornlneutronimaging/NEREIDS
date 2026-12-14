@@ -1,5 +1,6 @@
 //! Application state shared across all GUI panels.
 
+use crate::quantity as q;
 use ndarray::{Array2, Array3};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -144,6 +145,8 @@ pub(crate) struct AppState {
     pub(crate) uncertainties: Option<Arc<Array3<f64>>>,
     pub(crate) guided_step: GuidedStep,
     pub(crate) theme_preference: ThemePreference,
+    pub(crate) display: crate::theme::Display,
+    pub(crate) about: bool,
     /// Cached resolved dark-mode boolean; used to skip redundant `apply_theme`.
     pub(crate) last_applied_dark_mode: Option<bool>,
     pub(crate) notices: crate::notice::Notices,
@@ -208,7 +211,7 @@ pub(crate) struct AppState {
     pub(crate) fm_spectrum: Option<Vec<f64>>,
     pub(crate) fm_stale: bool,
     pub(crate) detect_stale: bool,
-    pub(crate) fm_per_isotope_spectra: Vec<(String, Vec<f64>)>,
+    pub(crate) fm_per_isotope_spectra: Vec<(crate::theme::Curve, Vec<f64>)>,
     pub(crate) fm_energies: Option<Vec<f64>>,
     pub(crate) fm_resolution_enabled: bool,
     pub(crate) fm_resolution_mode: ResolutionMode,
@@ -221,7 +224,7 @@ pub(crate) struct AppState {
     pub(crate) detect_energy_min: f64,
     pub(crate) detect_energy_max: f64,
     pub(crate) detect_n_energy_points: usize,
-    pub(crate) detect_results: Vec<(String, TraceMetrics)>,
+    pub(crate) detect_results: Vec<(crate::theme::Curve, TraceMetrics)>,
     pub(crate) is_fetching_detect_endf: bool,
     pub(crate) detect_temperature_k: f64,
     pub(crate) detect_resolution_enabled: bool,
@@ -281,7 +284,7 @@ impl AppState {
         if path.is_finite() && path > 0. {
             Ok(path)
         } else {
-            Err("A flight path is required. Enter it in Set up.")
+            Err(q::MISSING_PATH)
         }
     }
 
@@ -601,6 +604,8 @@ impl Default for AppState {
             uncertainties: None,
             guided_step: GuidedStep::Landing,
             theme_preference: ThemePreference::Auto,
+            display: Default::default(),
+            about: false,
             last_applied_dark_mode: None,
             notices: Default::default(),
             job: None,

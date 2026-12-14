@@ -28,7 +28,7 @@ fn start() -> Gui {
 }
 fn app(cc: &mut eframe::CreationContext<'_>) -> NereidsApp {
     egui_extras::install_image_loaders(&cc.egui_ctx);
-    crate::theme::configure_fonts(&cc.egui_ctx);
+
     let mut app = NereidsApp::new(&cc.egui_ctx, None);
     app.state.file_dialogs.test_picks = Some(Default::default());
     app
@@ -137,6 +137,7 @@ fn shortcut(gui: &mut Gui, modifier: egui::Modifiers, key: egui::Key) {
 
 #[test]
 fn accessible_workflow_steps() {
+    access::contracts();
     let mut gui = start();
     assert!(!gui.state().state.expert);
     shortcut(&mut gui, egui::Modifiers::COMMAND, egui::Key::S);
@@ -198,7 +199,7 @@ fn accessible_workflow_steps() {
     }
     assert_eq!(s.geometry.flight_path_m.unwrap_or_default(), 20.);
     failures::missing_flight_path(&mut gui);
-    surface::preferences();
+    access::preferences();
 }
 
 mod fixture;
@@ -444,12 +445,12 @@ fn finish_selection(
 fn add_iron(gui: &mut Gui) {
     press(gui, "Add Isotope...");
     press(gui, "Fe");
-    press(gui, "Fe-56 (91.75%)");
+    press(gui, "Fe-56");
     select_material(
         gui,
         26,
         56,
-        "Add Selected (1)",
+        "Add selected",
         crate::state::FetchTarget::Configure,
     );
 }
@@ -485,8 +486,8 @@ fn configure(gui: &mut Gui) {
     }
     press(gui, "Add Isotope...");
     press(gui, "Fe");
-    press(gui, "Fe-56 (91.75%)");
-    select_material(gui, 26, 56, "Add Selected (1)", FetchTarget::Configure);
+    press(gui, "Fe-56");
+    select_material(gui, 26, 56, "Add selected", FetchTarget::Configure);
     press(gui, "Add Element...");
     press(gui, "F");
     select_material(gui, 9, 19, "Add F Group", FetchTarget::Configure);
@@ -524,11 +525,11 @@ fn configured_single_and_natural_group() {
     configure(&mut gui);
     gui.set_size(egui::vec2(1024., 700.));
     activate(&mut gui, Role::CheckBox, "Expert");
-    surface::layout(&gui);
+    access::walk(&mut gui);
     press(&mut gui, "Continue to Normalize");
     press(&mut gui, "Normalize");
     press(&mut gui, "Continue to Analyze");
-    surface::layout(&gui);
+    access::walk(&mut gui);
     experiment::set_temperature(&mut gui, 299.);
     gui.set_size(egui::vec2(1440., 1000.));
     activate(&mut gui, Role::CheckBox, "Expert");
@@ -581,7 +582,7 @@ fn save(gui: &mut Gui, saved: &std::path::Path) {
     press(gui, "Save");
     activate(gui, Role::RadioButton, "Embed all data (for sharing)");
     let label = gui
-        .get(By::new().role(Role::Button).label_contains("Save (~"))
+        .get(By::new().role(Role::Button).label("Save project"))
         .accesskit_node()
         .label()
         .unwrap();
@@ -617,8 +618,8 @@ fn both_panels_fit_and_restore_a_pixel() {
     let path = copy_fixture(data.path(), "single-pixel.h5");
     pick(&mut gui, "Open project", &path);
     step(&mut gui, GuidedStep::Analyze);
-    for panel in ["Normalized transmission", "Raw counts"] {
-        if panel == "Raw counts" {
+    for panel in ["Transmission", "Counts"] {
+        if panel == "Counts" {
             step(&mut gui, GuidedStep::Analyze);
             choose_panel(&mut gui, panel);
         }
@@ -649,6 +650,7 @@ fn both_panels_fit_and_restore_a_pixel() {
         delta_t_us: Some(2.5),
         delta_l_m: Some(0.014),
     };
+    gui.state_mut().state.uncertainty_is_estimated = true;
     save(&mut gui, &saved);
     let before = gui.state().state.pixel_fit_result.as_ref().unwrap().clone();
     if gui.query_by_label("Close window").is_some() {
@@ -669,6 +671,11 @@ fn both_panels_fit_and_restore_a_pixel() {
             delta_l_m: Some(0.014)
         }
     ));
+    gui.get_by_label_contains("deviance per degree of freedom");
+    assert!(
+        gui.query_by_label_contains("Unweighted · not judged")
+            .is_none()
+    );
     let restored = gui.state().state.pixel_fit_result.as_ref().unwrap();
     assert_eq!(restored.densities, before.densities);
     assert_eq!(restored.uncertainties, before.uncertainties);
@@ -762,6 +769,7 @@ fn tool_reports() {
     failures::tool_failures(&mut gui, dir.path(), &mut |_, _| {});
 }
 
+mod access;
 mod experiment;
 mod failures;
 mod feedback;

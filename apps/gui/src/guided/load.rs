@@ -1,3 +1,4 @@
+use crate::quantity as q;
 use crate::state::{DataType, FitInput, FittingType, GuidedStep};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use ndarray::Axis;
 
 const KINDS: [(InputMode, &str); 4] = [
     (InputMode::TiffPair, "Image stack"),
-    (InputMode::TransmissionTiff, "Pre-normalized transmission"),
+    (InputMode::TransmissionTiff, q::PRE_NORMALIZED),
     (InputMode::Hdf5Histogram, "Histogram file"),
     (InputMode::Hdf5Event, "Event file"),
 ];
@@ -278,7 +279,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                 });
                 if state.uncertainties.is_none() && !state.unweighted && state.normalized.is_none()
                 {
-                    ui.label("Supply transmission uncertainties or choose an unweighted fit.");
+                    ui.label(q::SUPPLY_ERRORS);
                 }
             }
         } else {
@@ -359,9 +360,9 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
             ui.radio_value(
                 &mut state.axis.unit,
                 SpectrumUnit::TofMicroseconds,
-                "Time (µs)",
+                q::TIME_AXIS,
             );
-            ui.radio_value(&mut state.axis.unit, SpectrumUnit::EnergyEv, "Energy (eV)");
+            ui.radio_value(&mut state.axis.unit, SpectrumUnit::EnergyEv, q::ENERGY_AXIS);
         });
         if previous != state.axis.unit {
             state.unsaved = true;
@@ -371,8 +372,8 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(vals) = state.spectrum_values() {
         ui.label(
             egui::RichText::new(format!("Parsed: {} values", vals.len()))
-                .size(10.0)
-                .color(ThemeColors::from_ctx(ui.ctx()).fg3),
+                .size(crate::theme::size(ui, 10.0))
+                .color(ThemeColors::from_ctx(ui.ctx()).fg2),
         );
     }
 }
@@ -391,7 +392,7 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
                 "\u{2713} Sample: {} frames, {}×{} px",
                 shape[0], shape[1], shape[2]
             ))
-            .size(11.0)
+            .size(crate::theme::size(ui, 11.0))
             .color(tc.fg2),
         );
     }
@@ -402,7 +403,7 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
                 "\u{2713} Open Beam: {} frames, {}×{} px",
                 shape[0], shape[1], shape[2]
             ))
-            .size(11.0)
+            .size(crate::theme::size(ui, 11.0))
             .color(tc.fg2),
         );
     }
@@ -478,18 +479,22 @@ fn show_nexus_metadata(ui: &mut egui::Ui, state: &AppState) {
             if let Some(shape) = meta.histogram_shape {
                 ui.label(
                     egui::RichText::new(format!(
-                        "Histogram: {}×{}×{} (rot×y×x), {} TOF bins",
-                        shape[0], shape[1], shape[2], shape[3]
+                        "Histogram: {}×{}×{} (rot×y×x), {} {axis} bins",
+                        shape[0],
+                        shape[1],
+                        shape[2],
+                        shape[3],
+                        axis = q::FLIGHT_TIME
                     ))
-                    .size(11.0)
+                    .size(crate::theme::size(ui, 11.0))
                     .color(tc.fg2),
                 );
             }
         } else {
             ui.label(
                 egui::RichText::new("No histogram data.")
-                    .size(11.0)
-                    .color(tc.fg3),
+                    .size(crate::theme::size(ui, 11.0))
+                    .color(tc.fg2),
             );
         }
 
@@ -497,22 +502,22 @@ fn show_nexus_metadata(ui: &mut egui::Ui, state: &AppState) {
             if let Some(n) = meta.n_events {
                 ui.label(
                     egui::RichText::new(format!("Events: {} neutrons", n))
-                        .size(11.0)
+                        .size(crate::theme::size(ui, 11.0))
                         .color(tc.fg2),
                 );
             }
         } else {
             ui.label(
                 egui::RichText::new("No event data.")
-                    .size(11.0)
-                    .color(tc.fg3),
+                    .size(crate::theme::size(ui, 11.0))
+                    .color(tc.fg2),
             );
         }
 
         if let Some(fp) = meta.flight_path_m {
             ui.label(
-                egui::RichText::new(format!("Flight path: {:.2} m", fp))
-                    .size(11.0)
+                egui::RichText::new(format!("{}: {}", q::PATH.name, q::PATH.with_unit(fp)))
+                    .size(crate::theme::size(ui, 11.0))
                     .color(tc.fg2),
             );
         }
@@ -543,10 +548,7 @@ fn show_hdf5_tree(ui: &mut egui::Ui, state: &AppState) {
                             }
                             nereids_io::nexus::Hdf5EntryKind::Dataset => {
                                 if let Some(ref shape) = entry.shape {
-                                    format!(
-                                        "{indent}[D] {name} ({})",
-                                        crate::fit_display::dimensions(shape)
-                                    )
+                                    format!("{indent}[D] {name} ({})", q::dimensions(shape))
                                 } else {
                                     format!("{indent}[D] {name}")
                                 }
@@ -752,8 +754,8 @@ fn validate_open_beam(state: &mut AppState) {
         } else {
             Err(nereids_io::error::IoError::ShapeMismatch(format!(
                 "Open-beam dimensions {} differ from sample dimensions {}",
-                crate::fit_display::dimensions(beam.shape()),
-                crate::fit_display::dimensions(sample.shape())
+                q::dimensions(beam.shape()),
+                q::dimensions(sample.shape())
             )))
         }
     });

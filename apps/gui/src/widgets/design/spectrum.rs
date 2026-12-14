@@ -1,4 +1,5 @@
 use super::*;
+use crate::quantity as q;
 
 /// Parameters for [`build_spectrum_x_axis`].
 pub(crate) struct SpectrumXAxisParams<'a> {
@@ -21,7 +22,7 @@ pub(crate) fn build_spectrum_x_axis(
     p: &SpectrumXAxisParams<'_>,
 ) -> Option<(Vec<f64>, &'static str)> {
     match p.axis {
-        SpectrumAxis::EnergyEv => Some((p.energies?.to_vec(), "Energy (eV)")),
+        SpectrumAxis::EnergyEv => Some((p.energies?.to_vec(), q::ENERGY_AXIS)),
         SpectrumAxis::TofMicroseconds => {
             let v = match p.spectrum_values {
                 Some(v) => v,
@@ -41,9 +42,9 @@ pub(crate) fn build_spectrum_x_axis(
             let scale = nereids_analysis::energy_scale(geometry, false).ok()?;
             let (mut values, label) =
                 if p.spectrum_unit == SpectrumUnit::EnergyEv && geometry.flight_path_m.is_none() {
-                    (axis.energies(scale).ok()?, "Energy (eV)")
+                    (axis.energies(scale).ok()?, q::ENERGY_AXIS)
                 } else {
-                    (axis.detector_times(scale).ok()?, "TOF (μs)")
+                    (axis.detector_times(scale).ok()?, q::TIME_AXIS)
                 };
             values.truncate(p.n_tof);
             Some((values, label))
@@ -57,6 +58,7 @@ pub(crate) fn build_spectrum_x_axis(
 /// for each resonance within the data x-range. The caller is responsible
 /// for collecting resonance data from both individual entries and group members.
 pub(crate) fn draw_resonance_dips(
+    color: Color32,
     plot_ui: &mut egui_plot::PlotUi,
     all_resonance_data: &[&nereids_endf::resonance::ResonanceData],
     x_values: &[f64],
@@ -73,11 +75,7 @@ pub(crate) fn draw_resonance_dips(
             for lg in &range.l_groups {
                 for res in &lg.resonances {
                     if res.energy >= x_min && res.energy <= x_max {
-                        plot_ui.vline(
-                            VLine::new("", res.energy)
-                                .color(RESONANCE_DIP_COLOR)
-                                .width(0.5_f32),
-                        );
+                        plot_ui.vline(VLine::new("", res.energy).color(color).width(1.0_f32));
                     }
                 }
             }
@@ -115,6 +113,7 @@ pub(crate) fn resonance_energy_to_axis(
 }
 
 pub(crate) fn build_fit_line(
+    color: Color32,
     result: &crate::fit_display::SpectrumDisplay,
     x_values: &[f64],
     n_plot: usize,
@@ -127,9 +126,9 @@ pub(crate) fn build_fit_line(
         .filter_map(|(&x, &y)| nereids_analysis::plot_point(x, y))
         .collect::<PlotPoints>();
     Some(
-        Line::new("Fit", fit_points)
+        Line::new(q::Series::Fit.name(), fit_points)
             .width(1.25_f32)
-            .color(egui::Color32::from_rgba_unmultiplied(0, 122, 255, 170)),
+            .color(color),
     )
 }
 

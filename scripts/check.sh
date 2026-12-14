@@ -13,3 +13,4 @@ python3 scripts/check_reachability.py
 python3 scripts/branch_tests.py references
 python3 scripts/check_graph.py
 python3 scripts/check_python_stub.py
+python3 scripts/check_gui.py

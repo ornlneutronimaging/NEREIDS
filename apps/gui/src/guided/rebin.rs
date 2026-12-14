@@ -1,5 +1,6 @@
 //! Count and edge rebinning for the guided workflow.
 
+use crate::quantity as q;
 use std::sync::Arc;
 
 use crate::state::{AppState, InputMode};
@@ -17,7 +18,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
         if let Some(n) = n_bins {
             ui.label(format!("Current bins: {n}"));
         } else {
-            ui.label(egui::RichText::new("No spectrum data available.").color(tc.fg3));
+            ui.label(egui::RichText::new("No spectrum data available.").color(tc.fg2));
             return;
         }
         let n = n_bins.unwrap();
@@ -56,13 +57,14 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 .iter()
                 .any(|n| n.operation == Some(crate::notice::Operation::Rebin))
             {
-                ui.label(egui::RichText::new(message.to_string()).color(tc.fg3));
+                ui.label(egui::RichText::new(message.to_string()).color(tc.fg2));
             }
         } else {
             ui.horizontal(|ui| {
                 design::field(ui, "Factor", "", "", |ui| {
                     ui.add(
-                        egui::DragValue::new(&mut state.rebin_factor)
+                        q::NUMBER
+                            .input(&mut state.rebin_factor)
                             .range(1..=n)
                             .speed(0.2),
                     )
@@ -82,7 +84,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 let n_new = n.div_ceil(state.rebin_factor);
                 ui.label(
                     egui::RichText::new(format!("{n} \u{2192} {n_new} bins"))
-                        .size(12.0)
+                        .size(crate::theme::size(ui, 12.0))
                         .color(tc.fg2),
                 );
             }
@@ -90,17 +92,20 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui.add_space(4.0);
 
             let can_apply = state.rebin_factor > 1 && state.sample_data.is_some();
-            ui.add_enabled_ui(can_apply, |ui| {
+            crate::theme::enabled_ui(ui, can_apply, |ui| {
                 if ui.button("Apply Rebinning").clicked() {
                     start(state);
                 }
             });
+            if !can_apply {
+                ui.label("Select a factor greater than one to combine bins.");
+            }
         }
     });
 
     if let Some(n) = n_bins {
         let label = format!("{n}");
-        design::stat_row(ui, &[(&label, "energy bins")]);
+        design::stat_row(ui, &[(&label, crate::quantity::ENERGY_BINS)]);
     }
 }
 

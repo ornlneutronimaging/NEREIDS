@@ -14,9 +14,9 @@ fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
             suffix.push_str(&format!(", summed {} DAQ chunks ({ids})", info.n_chunks));
         } else {
             suffix.push_str(&format!(
-                ", detected {} DAQ chunks ({ids}) — NOT summed (transmission \
-                 mode); frames are concatenated",
+                ", detected {} DAQ chunks ({ids}) — {} mode, frames concatenated without summing",
                 info.n_chunks,
+                crate::quantity::TRANSMISSION,
             ));
         }
     }
@@ -128,8 +128,8 @@ pub(crate) fn load_all_data(state: &mut AppState) {
             crate::notice::Operation::Beam,
             nereids_io::error::IoError::ShapeMismatch(format!(
                 "Sample dimensions {} differ from open beam {}",
-                crate::fit_display::dimensions(sample.shape()),
-                crate::fit_display::dimensions(ob.shape())
+                q::dimensions(sample.shape()),
+                q::dimensions(ob.shape())
             )),
         );
         state.open_beam_data = None;

@@ -649,18 +649,15 @@ pub(super) fn map(
     Ok(RegionalFit { fit, held })
 }
 
-pub fn detectability(
+pub fn detectability<K>(
     matrix: &[(ResonanceData, f64)],
-    traces: impl IntoIterator<Item = (String, ResonanceData, f64)>,
+    traces: impl IntoIterator<Item = (K, ResonanceData, f64)>,
     energies: &[f64],
     temperature_k: f64,
     resolution: Option<&Resolution>,
     i0: f64,
     snr_threshold: f64,
-) -> (
-    Vec<(String, DetectabilityReport)>,
-    Vec<(String, AnalysisError)>,
-) {
+) -> (Vec<(K, DetectabilityReport)>, Vec<(K, AnalysisError)>) {
     use nereids_transmission::detectability::{TraceConfig, TraceWindow, trace_detectability};
     let members = matrix.iter().map(|(rd, n)| (rd, *n)).collect::<Vec<_>>();
     let window = TraceWindow {
@@ -674,6 +671,19 @@ pub fn detectability(
     let mut results = Vec::new();
     let mut errors = Vec::new();
     for (name, trace, trace_ppm) in traces {
+        let invalid = if !trace_ppm.is_finite() || trace_ppm < 0. {
+            Some("Trace concentration must be finite and nonnegative.")
+        } else if !i0.is_finite() || i0 <= 0. {
+            Some("Incident counts must be finite and positive.")
+        } else if !snr_threshold.is_finite() || snr_threshold < 0. {
+            Some("The signal-to-noise threshold must be finite and nonnegative.")
+        } else {
+            None
+        };
+        if let Some(message) = invalid {
+            errors.push((name, AnalysisError::Input(message.into())));
+            continue;
+        }
         match trace_detectability(&TraceConfig {
             window: &window,
             trace: &trace,

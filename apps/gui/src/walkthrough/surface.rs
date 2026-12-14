@@ -60,14 +60,20 @@ pub(super) fn layout(gui: &Gui) {
     if step == GuidedStep::Analyze {
         for (l, r) in &metrics.fields {
             assert!(
-                (l.center().y - r.center().y).abs() < 1. && (r.height() - 25.).abs() < 1.,
+                (l.center().y - r.center().y).abs() < 1.
+                    && (r.height() - 25. * state.display.size.scale()).abs() < 1.,
                 "{l:?} {r:?}"
             );
         }
+        let ctx = state.egui_ctx.as_ref().unwrap();
+        let status = ctx.data(|d| {
+            d.get_temp::<egui::Rect>(egui::Id::new("status bounds"))
+                .unwrap()
+        });
         let rect = metrics.plot.unwrap();
         eprintln!("Spectrum {rect:?}");
         assert!(
-            rect.height() >= 240. && rect.bottom() <= 672.,
+            rect.height() >= 240. && rect.bottom() <= status.top(),
             "plot {rect:?}"
         );
         let image = gui
@@ -78,7 +84,14 @@ pub(super) fn layout(gui: &Gui) {
             )
             .rect();
         assert!(
-            image.top() > action.bottom() && image.bottom() <= rect.top() && image.height() >= 120.,
+            image.top() > action.bottom()
+                && image.bottom() <= status.top()
+                && if ctx.content_rect().width() < 1100. {
+                    image.bottom() <= rect.top()
+                } else {
+                    image.right() <= rect.left()
+                }
+                && image.height() >= 120.,
             "{image:?}"
         );
     }
@@ -113,7 +126,7 @@ pub(super) fn layout(gui: &Gui) {
             continue;
         }
         let rect = node.rect();
-        let name = n.label().unwrap_or_else(|| format!("{:?}", n.role()));
+        let name = access::name(&node);
         assert!(
             screen.contains_rect(rect) && rect.is_positive(),
             "{step:?}: {name} clipped {rect:?}"
@@ -144,8 +157,14 @@ pub(super) fn layout(gui: &Gui) {
                 rows.push(r.center().y);
             }
         }
+        let wrapped = screen.width() < 1100.
+            && state.display.size.scale() > 1.
+            && gui
+                .query(By::new().role(Role::Button).label("Temperature"))
+                .is_some();
+        let limit = if wrapped { 3 } else { 2 };
         assert!(
-            (1..=2).contains(&rows.len()),
+            (1..=limit).contains(&rows.len()),
             "Analyze rows {rows:?} {controls:?}"
         );
     }
@@ -227,10 +246,15 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     )
     .unwrap();
     gui.run_steps(3);
-    layout(gui);
+    access::walk(gui);
     pick(gui, "Open data", &sample);
     if kind == InputMode::Hdf5Event {
         replace_kind(gui, "Event file");
+        if access::matrix() {
+            number(gui, "Start", 400.123456789);
+            number(gui, "End", 560.987654321);
+            access::focus(gui);
+        }
         number(gui, "Bins", 16.);
         number(gui, "Start", 400.);
         number(gui, "End", 560.);
@@ -274,9 +298,9 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         }
     }
     assert_eq!(gui.state().state.input_mode, kind);
-    layout(gui);
+    access::walk(gui);
     press(gui, "Continue to Set up");
-    layout(gui);
+    access::walk(gui);
     add_iron(gui);
     number(
         gui,
@@ -288,11 +312,15 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         },
     );
     number(gui, "Time origin", 0.);
-    layout(gui);
+    access::walk(gui);
     {
         shortcut(gui, egui::Modifiers::COMMAND, egui::Key::S);
         assert!(gui.state().state.show_save_modal);
         press(gui, "Cancel");
+        if access::matrix() && !is_transmission {
+            let s = &mut gui.state_mut().state;
+            (s.proton_charge_sample, s.proton_charge_ob) = (2e12, 3e12);
+        }
         let saved = root.join("setup.nrd.h5");
         save(gui, &saved);
         pick(gui, "Open project", &saved);
@@ -313,7 +341,10 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         number(gui, "Temperature", 305.);
     }
     press(gui, "Continue to Normalize");
-    layout(gui);
+    if access::matrix() && !is_transmission {
+        access::charges(gui);
+    }
+    access::walk(gui);
     press(
         gui,
         if is_transmission {
@@ -322,7 +353,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
             "Normalize"
         },
     );
-    layout(gui);
+    access::walk(gui);
     press(gui, "Continue to Analyze");
     let expected = if is_transmission {
         FitInput::NormalizedTransmission
@@ -333,7 +364,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     if !set_temperature {
         check_defaults(gui);
     }
-    layout(gui);
+    access::walk(gui);
     let preview = |gui: &Gui| {
         gui.output()
             .shapes
@@ -356,7 +387,10 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         "{}",
         gui.state().state.notices.latest.detail
     );
-    layout(gui);
+    access::walk(gui);
+    if set_temperature && access::matrix() {
+        access::analysis_dialogs(gui);
+    }
     if set_temperature {
         assert_eq!(
             gui.state()
@@ -531,7 +565,7 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
     press(gui, "Export results");
     let file = if let Some(earlier) = earlier {
         gui.get_by_label("Nothing was exported because fit.json already exists.");
-        layout(gui);
+        access::walk(gui);
         assert_eq!(std::fs::read(&original).unwrap(), earlier);
         assert_eq!(count(), before_export);
         let alternate = if root.join("fit-2.json").exists() {
@@ -629,28 +663,37 @@ fn input_round_trips() {
 fn extras(gui: &mut Gui) {
     for name in ["Residuals", "Provenance", "Export"] {
         press(gui, name);
-        layout(gui);
+        access::walk(gui);
     }
     press(gui, "Fit");
     tools::tool_round_trip(gui, |_, _| {});
+    access::opener(gui, "Save");
     press(gui, "Save");
-    press(gui, "Cancel");
+    access::dialog(gui);
+    access::dismiss(gui, "Cancel", "Save");
     let prev = |gui: &mut Gui| shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
     prev(gui);
     activate(gui, Role::CheckBox, "Expert");
+    if access::matrix() {
+        access::exposure(gui);
+    }
     activate(gui, Role::CheckBox, "Expert");
     combo(gui, "Fit target", "Map");
     press(gui, "Fit map");
     feedback::settle(gui);
     gui.run_steps(3);
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
-    layout(gui);
+    access::walk(gui);
     combo(gui, "Map", "Fit quality");
+    if access::matrix() {
+        access::walk(gui);
+    }
     combo(gui, "Map", "Fit status");
-    layout(gui);
+    access::walk(gui);
+    access::pixels(gui);
     for name in ["Residuals", "Provenance", "Export", "Summary"] {
         press(gui, name);
-        layout(gui);
+        access::walk(gui);
     }
     prev(gui);
     number(gui, "Temperature", 315.);
@@ -663,10 +706,10 @@ fn extras(gui: &mut Gui) {
     combo(gui, "Fit target", "Pixel");
     press(gui, "Fit pixel");
     assert!(gui.query_by_label(label).is_none());
-    press(gui, "Inspect map");
+    combo(gui, "View", "Map");
     gui.get_by_label(label);
     assert!(gui.state().state.inspecting_map());
-    press(gui, "Single fit");
+    combo(gui, "View", "Single fit");
     assert!(!gui.state().state.inspecting_map());
     assert!(gui.state().state.pixel_fit_result.is_some());
     if gui.state().state.input_mode == InputMode::TiffPair {
@@ -694,7 +737,7 @@ fn extras(gui: &mut Gui) {
         press(gui, "Export to maps-3/");
         assert!(root.join("maps-3").join(density).is_file());
         assert_eq!(std::fs::read(root.join(density)).unwrap(), b"original");
-        press(gui, "Single fit");
+        combo(gui, "View", "Single fit");
     }
     prev(gui);
     prev(gui);
@@ -709,48 +752,6 @@ fn extras(gui: &mut Gui) {
     press(gui, "Periodic table");
     press(gui, "Close");
     tools::tool_round_trip(gui, |_, _| {});
-}
-
-pub(super) fn preferences() {
-    use crate::state::ThemePreference;
-    struct Storage(std::collections::HashMap<String, String>, bool);
-    impl eframe::Storage for Storage {
-        fn get_string(&self, key: &str) -> Option<String> {
-            self.0.get(key).cloned()
-        }
-        fn set_string(&mut self, key: &str, value: String) {
-            self.0.insert(key.into(), value);
-        }
-        fn flush(&mut self) {
-            self.1 = true;
-        }
-    }
-    let mut storage = Storage(Default::default(), false);
-    let mut gui = start();
-    let dir = tempfile::tempdir().unwrap();
-    gui.state_mut().state.remember(dir.path().join("gone.h5"));
-    gui.run_steps(2);
-    gui.get_by_label("gone.h5 · File missing");
-    press(&mut gui, "Remove");
-    assert!(gui.state().state.recent.is_empty());
-    activate(&mut gui, Role::CheckBox, "Expert");
-    press(&mut gui, "Help");
-    press(&mut gui, "Dark");
-    eframe::App::save(gui.state_mut(), &mut storage);
-    assert!(storage.1);
-    let saved = NereidsApp::new(&egui::Context::default(), Some(&storage));
-    assert!(saved.state.expert);
-    assert_eq!(saved.state.theme_preference, ThemePreference::Dark);
-    let paths = vec![dir.path().join("legacy.h5")];
-    eframe::set_value(
-        &mut storage,
-        "preferences",
-        &(true, ThemePreference::Light, &paths),
-    );
-    let old = NereidsApp::new(&egui::Context::default(), Some(&storage));
-    assert!(old.state.expert);
-    assert_eq!(old.state.theme_preference, ThemePreference::Light);
-    assert_eq!(old.state.recent, paths);
 }
 
 #[derive(Clone, Default)]
