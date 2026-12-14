@@ -45,6 +45,21 @@ impl From<ResolutionError> for ModelError {
     }
 }
 
+impl ModelError {
+    pub(crate) fn infeasible_pulse(&self) -> bool {
+        matches!(
+            self,
+            Self::Resolution(
+                ResolutionError::InvalidRate
+                    | ResolutionError::InvalidWidth(_)
+                    | ResolutionError::InvalidFormat(_)
+                    | ResolutionError::PreOrigin { .. }
+                    | ResolutionError::ResponseSize { .. }
+            )
+        )
+    }
+}
+
 struct Values<'a> {
     densities: &'a [f64],
     temperature: f64,

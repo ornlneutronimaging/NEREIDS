@@ -56,8 +56,11 @@ pub(crate) fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str
             crate::state::ResolutionMode::Gaussian {
                 delta_t_us,
                 delta_l_m,
-            } if delta_t_us.is_none() || delta_l_m.is_none() => {
-                return Some("Enter both timing and path widths in Set up.");
+            } if delta_t_us.is_none()
+                || delta_l_m.is_none()
+                || (*delta_t_us, *delta_l_m) == (Some(0.), Some(0.)) =>
+            {
+                return Some(crate::quantity::MISSING_WIDTHS);
             }
             crate::state::ResolutionMode::Tabulated { data: None, .. } => {
                 return Some("Load a pulse file in Set up.");

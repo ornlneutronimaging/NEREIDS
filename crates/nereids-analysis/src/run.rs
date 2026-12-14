@@ -66,15 +66,7 @@ pub fn flight_path_reason(
 }
 
 pub fn has_broadening(settings: &FitSettings) -> bool {
-    use nereids_io::settings::TransmissionInstrument;
-    !matches!(
-        &settings.instrument,
-        None | Some(TransmissionInstrument::Gaussian([
-            Param::Fixed(0.),
-            Param::Fixed(0.),
-            Param::Fixed(0.)
-        ]))
-    )
+    settings.instrument.is_some()
 }
 
 pub fn requires_flight_path(dataset: &Dataset, settings: &FitSettings) -> Option<FlightPathReason> {
@@ -116,6 +108,7 @@ impl<'a> Inputs<'a> {
         calibration: Option<&'a Calibration>,
         calibrating: bool,
     ) -> Result<Self, AnalysisError> {
+        defaults::validate_pulse(settings)?;
         if !(settings.pre_origin_limit > 0. && settings.pre_origin_limit < 1.) {
             return Err(AnalysisError::Input(
                 "Set pre_origin_limit strictly between zero and one.".into(),

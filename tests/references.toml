@@ -68,6 +68,7 @@
 "tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain. IAEA neutron listings for ENDF/B-VIII.1, JEFF-3.3 and JENDL-5 distinguish Fe-60." }
 "tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12." }
 "tests/test_nereids.py::test_cross_sections" = { kind = "published", source = "ENDF-102 MF2, LRF=1 s-wave Breit-Wigner total cross section with negligible potential scattering." }
+"tests/test_nereids.py::test_joint_moderator_calibration" = { kind = "other-implementation", source = "Single-level Breit-Wigner transmission integrated on a 5 ns midpoint mesh. Each 1.5 µs bin uses the Erlang-3 CDF minus the surviving stored population from exponential decay at 0.2 per µs and storage fraction 0.15. Both detector arms are rounded to integer counts." }
 "tests/test_nereids.py::test_doppler_broaden" = { kind = "published", source = "At zero temperature the Doppler kernel is the identity; ENDF-102 MF2 single-level Breit-Wigner." }
 "tests/test_nereids.py::test_forward_model" = { kind = "closed-form", source = "Beer-Lambert exp(-n sigma) with the independently evaluated ENDF-102 SLBW cross section." }
 "tests/test_nereids.py::test_beer_lambert" = { kind = "closed-form", source = "Beer-Lambert, transmission = exp(-n sigma)." }
@@ -1455,7 +1456,7 @@ version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wign
 
 ["tests/test_counts.py::test_measured_edges_and_reference_only_geometry"]
 kind = "closed-form"
-source = "A histogram with K bins has K+1 measured edges; geometry is fixed in the counts likelihood. Reference geometry and manual instrument parameters are mutually exclusive; reference temperature is known. Held Gaussian widths and tabulated reference energies survive reference calibration."
+source = "A histogram with K bins has K+1 measured edges. Geometry is fixed in the counts likelihood. Zero Gaussian widths yield the identity and a zero prompt rate cannot normalize the Erlang density. Reference geometry and manual instrument parameters are mutually exclusive. Held Gaussian widths and tabulated reference energies survive reference calibration."
 
 ["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
 kind = "closed-form"

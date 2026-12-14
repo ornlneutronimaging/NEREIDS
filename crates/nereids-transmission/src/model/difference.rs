@@ -50,11 +50,15 @@ impl TransmissionModel<'_> {
                 trial[j] = value;
                 let full = self.expand(&trial)?;
                 let v = Values::new(&full, self.plans.len());
-                probes.push(
-                    self.layout
-                        .instrument
-                        .build(v.widths, v.scale.flight_path_m)?,
-                );
+                match self
+                    .layout
+                    .instrument
+                    .build(v.widths, v.scale.flight_path_m)
+                {
+                    Ok(r) => probes.push(r),
+                    Err(e) if e.infeasible_pulse() => continue,
+                    Err(e) => return Err(e),
+                }
             }
             let full = self.expand(p)?;
             match self.geometry(&Values::new(&full, self.plans.len()), None, &probes) {
@@ -78,11 +82,7 @@ impl TransmissionModel<'_> {
         for value in [left, right] {
             match probe(value) {
                 Ok(y) => samples.push((value, y)),
-                Err(
-                    e @ ModelError::Resolution(
-                        ResolutionError::PreOrigin { .. } | ResolutionError::ResponseSize { .. },
-                    ),
-                ) => domain = Some(e),
+                Err(e) if e.infeasible_pulse() => domain = Some(e),
                 Err(e) => return Err(e),
             }
         }

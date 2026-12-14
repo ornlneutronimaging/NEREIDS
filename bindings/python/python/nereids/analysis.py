@@ -31,8 +31,9 @@ def _plain(v):
 
 
 def _json(value):
+    fields = _plain(value)
     try:
-        return json.dumps(_plain(value), default=lambda x: x.tolist(), allow_nan=False)
+        return json.dumps(fields, default=lambda x: x.tolist(), allow_nan=False)
     except (ValueError, TypeError, AttributeError) as exc:
         raise _input("Supply finite numbers and valid analysis fields.") from exc
 
@@ -201,6 +202,19 @@ class FitSettings(_Record):
     @classmethod
     def from_dict(cls, record):
         return cls(**record)
+
+    def as_dict(self):
+        record = super().as_dict()
+        instrument = record.get("instrument") or {}
+        if "Gaussian" in instrument:
+            widths = instrument["Gaussian"] or []
+            if len(widths) != 3 or None in widths:
+                raise _input(_policy["gaussian_input"])
+        if "Moderator" in instrument:
+            shape = (instrument["Moderator"] or {}).get("shape") or []
+            if len(shape) != 6 or None in shape:
+                raise _input(_policy["moderator_input"])
+        return record
 
 
 class _Defaults:
