@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "endf-mat"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "endi"
@@ -2702,7 +2702,7 @@ dependencies = [
 
 [[package]]
 name = "nereids-analysis"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "hdf5-metno",
  "ndarray",
@@ -2719,7 +2719,7 @@ dependencies = [
 
 [[package]]
 name = "nereids-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "endf-mat",
  "ndarray",
@@ -2730,7 +2730,7 @@ dependencies = [
 
 [[package]]
 name = "nereids-counts"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "nereids-core",
@@ -2742,7 +2742,7 @@ dependencies = [
 
 [[package]]
 name = "nereids-endf"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "nereids-core",
  "serde",
@@ -2752,7 +2752,7 @@ dependencies = [
 
 [[package]]
 name = "nereids-gui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "eframe",
@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "nereids-io"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "endf-mat",
@@ -2812,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "nereids-physics"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
  "nereids-core",
@@ -2824,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "nereids-python"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "endf-mat",
  "ndarray",
@@ -2841,7 +2841,7 @@ dependencies = [
 
 [[package]]
 name = "nereids-testref"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "endf-mat",
  "nereids-core",
@@ -2856,7 +2856,7 @@ dependencies = [
 
 [[package]]
 name = "nereids-transmission"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "nereids-core",
  "nereids-endf",

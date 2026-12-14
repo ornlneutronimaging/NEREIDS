@@ -31,7 +31,7 @@ Each public library item needs a production caller in another crate or a
 Keep test-only modules private and omit test-support features.
 
 Give every new test an independent source in `tests/references.toml`. The
-lean run allows 450 cases and two seconds per case. Mark a required server test with a reason starting with `slow` and an unresolved
+lean run allows 475 cases and two seconds per case. Mark a required server test with a reason starting with `slow` and an unresolved
 comparison with `open:` followed by its specific limitation. Record its tier in
 `tests/references.toml` so the server can gate ordinary and slow tests.
 Before each milestone merge and release candidate, attach the open-comparison table
@@ -152,6 +152,7 @@ crates/
   nereids-transmission/    Transmission fitting, calibration and mapping
   nereids-io/         ENDF retrieval and caching, TIFF/NeXus I/O, normalization
   nereids-counts/          Joint sample and open-beam counts fitting, calibration and mapping
+  nereids-analysis/   Shared datasets, selections, fits, calibrations, maps and reports
   nereids-testref/    Unpublished SAMMY readers and fixtures for tests
 bindings/python/      PyO3 Python bindings (excluded from workspace clippy/test)
 apps/gui/             egui desktop application

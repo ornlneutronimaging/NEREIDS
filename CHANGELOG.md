@@ -7,7 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed defaults in 0.4.0
+## [0.4.0] - 2026-12-14
+
+NEREIDS 0.4.0 is a rebuild from 0.3.0. **Both the Python and Rust interfaces
+have changed.** Check call signatures, required geometry and result fields
+when adapting an application.
+
+### Analysis and desktop application
+
+- Use weighted least squares for transmission or fit sample and open-beam
+  counts together with a Poisson model. Both paths share cross sections,
+  Doppler broadening and instrument response.
+- The GUI, Python and MCP use one analysis layer for data selection, fit
+  settings, calibration and reports. Rust callers can use `nereids-analysis`.
+- Reference calibration can fit time origin, flight path and pulse shape
+  jointly. Pulse families include Gaussian, tabulated and Ikeda–Carpenter
+  moderator models.
+- Both paths fit maps in parallel. Changing the worker count preserves
+  numerical results. Map reports include `threads_used`.
+- Each nuclear data library has its own isotope and material-number table.
+- The redesigned desktop application guides users from data loading and
+  normalization to fitting and export. Select a map pixel to inspect its
+  spectrum, residuals and fit status.
+
+### Changed defaults
 
 - Temperature stays constant at 293.6 K unless varied, with a 1 K lower limit. The GUI used 296 K with a 1 K limit, Python and MCP used 293.6 K with a 0 K limit, and MCP forward prediction used 0 K.
 - Normalization amplitude starts at 1 and varies from 0.5 to 1.5. All three held it at 1 or used 0.9 to 1.1 with a baseline. The GUI also offered an amplitude-only fit from zero without an upper limit. Baseline slopes still vary within ±0.05 when enabled.
@@ -293,9 +316,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `TiffLoadInfo::n_clipped_pixels`; NaN still errors) and
   `pixel_policy="allow"` (pre-normalized transmission, used by the MCP
   server and the GUI transmission tab) as explicit escape hatches.
-- **Three real-VENUS defects from post-merge validation** (#676): fixes
-  surfaced validating the merged build against IPTS-37432 data. (#648,
-  fitting) the multiplicative-baseline `E_ref` was placed over the full
+- **Fits to measured VENUS data** (#676, #648). The multiplicative-baseline
+  `E_ref` was placed over the full
   cross-section grid instead of the active `fit_energy_range`, so on a VENUS
   Ta grid (4.5 eV–2.3 MeV) with an 8–45 eV fit window `E_ref` landed at
   ~3211 eV instead of ~19 eV — collapsing the `1, z, z²` basis's
@@ -845,7 +867,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Documentation site: mdBook user guide + rustdoc API reference on GitHub Pages
 - SAMMY validation suite: 43 test cases validated against SAMMY reference code
 
-[Unreleased]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.0...v0.2.1
