@@ -88,11 +88,16 @@ u238 = nereids.load_endf(92, 238, library="endf8.1")
 u238_local = nereids.load_endf_file("examples/data/u238_ex027.endf")
 ```
 
-`load_endf(...)` fetches and caches evaluated nuclear data. Supported library
-names include `endf8.0`, `endf8.1`, `jeff3.3`, `jendl5`, `tendl2023`, and
-`cendl3.2`. First use can require network access; cached files are reused
-afterwards. `load_endf_file(...)` parses a local ENDF file and does not
-download data.
+`load_endf(z, a, library=...)` returns `ResonanceData` for atomic number
+`z` and mass number `a`. Each library has its own table of ground-state
+isotopes and material numbers. For example, Fe-60 is listed in `jeff3.3`,
+`jendl5` and `tendl2023`, but absent from `endf8.1` (the default),
+`endf8.0` and `cendl3.2`.
+
+`load_endf` and `IsotopeGroup.load_endf` check the selected table before
+reading the cache or downloading an evaluation. A missing isotope raises
+`ValueError` with alternative libraries when available. `load_endf_file(...)`
+parses a local ENDF file or ZIP archive offline.
 
 ## Forward Modeling
 
@@ -118,6 +123,33 @@ input energy grid. Pass either `isotopes=[(ResonanceData, density), ...]` or
 `groups=[(IsotopeGroup, density), ...]`, but not both. Gaussian resolution is
 enabled by the `flight_path_m`, `delta_t_us`, and `delta_l_m` parameters.
 Tabulated resolution can be supplied with `resolution=load_resolution(...)`.
+
+### Predictions on measured time bins
+
+Both predictors evaluate the supplied parameters without fitting. For N bins,
+pass N+1 detector times in microseconds as `bin_edges_us`. Supply either
+`isotopes=[(ResonanceData, density), ...]` or `groups=[(IsotopeGroup, density), ...]`.
+Use areal densities in atoms/barn and `temperature_k` in kelvin.
+Pass `t0_us` in microseconds and `flight_path_m` in metres, or supply a
+`calibration` containing the geometry and resolution.
+
+`predict_binned_transmission(bin_edges_us, isotopes, *, refinement_level=0, ...)`
+returns a length-N array of dimensionless mean transmissions in input order.
+Edges may increase or decrease. The default weighting is uniform in time.
+Pass `incident_flux=[(time_us, rate), ...]` for a linearly interpolated
+relative rate on the detector clock. Quadrature levels range from 0 to 5.
+
+`predict_counts(bin_edges_us, beam_coefficients, isotopes, *, refinement_level=0, ...)`
+requires increasing edges and returns expected counts in a `(2, N)` array,
+open beam first and sample second. Supply `interior_knots + 4` cubic spline
+coefficients for the natural log of the open-beam rate in counts per
+microsecond. With `fixed_log_beam`, pass a single log gain in
+`beam_coefficients`. Quadrature levels range from 0 to 3.
+
+The optional `c` is the sample-to-open exposure ratio. Add backgrounds
+with `open_beam_background_shape` and `sample_background_shape` in counts
+per bin. Their respective multipliers, `open_beam_background_scale` and
+`sample_background_scale`, default to one.
 
 ## Shared analysis
 
@@ -194,6 +226,21 @@ Provide nonnegative integer counts in increasing detector time and one more meas
 | `excluded` | One boolean per detector bin. True excludes both arms. |
 | `flight_path_m`, `t0_us`, `resolution` | Fixed instrument calibration. A resolution object supplies its own flight path. |
 
+### Pre-origin limits
+
+For each measured bin, `pre_origin_limit` bounds the fraction of the response
+to a flat beam that comes from negative flight times. It defaults to `1e-6`
+and must lie strictly between zero and one. When this bound prevents a fit
+or calibration from reaching its optimum, the counts solver raises
+`CountsPreOriginLimitError` and the transmission solver raises
+`TransmissionPreOriginLimitError`.
+
+Both exceptions inherit from `AnalysisError`. Compare `fraction` with
+`pre_origin_limit` and inspect `time_us` and `bin_end_us` for the limiting
+bin edges in microseconds after time zero. Narrow the pulse or exclude bins
+starting before `cutoff_us`. Successful fits and calibration statistics
+report `max_pre_origin_fraction`.
+
 ## Spatial Mapping
 
 When pixel uncertainties come from the observed sample and open counts, downward transmission fluctuations receive more weight. The resulting upward density bias can be of order √(bins / open counts per bin) standard errors per pixel. Use `map_counts` on the raw counts to avoid this bias in low-count maps and in averages over many pixels.
@@ -240,7 +287,9 @@ For an iteration budget $M$ and $p$ free parameters, the following bounds includ
 
 Transmission can refine through six grid levels and counts through four. Counts calibration tries up to sixteen trust-region predictions before the line search. For $g$ free instrument parameters, a transmission Jacobian adds at most $3g$ prediction sweeps per included segment and a counts calibration Jacobian adds at most $4g$. The cost of each sweep depends on the material and grid.
 
-Maps and counts calibration use `threads` (`settings.threads` in `nereids.analysis`), then `RAYON_NUM_THREADS`, then one fewer than the available logical CPUs, clamped to 1–4 workers. Counts calibration uses one thread for spectra with fewer than 1,024 bins. Larger calibration spectra use up to four threads, limited by the number of free geometry and pulse parameters. Map and calibration reports record `threads_used`.
+For maps and counts calibration, `threads` (`settings.threads` in `nereids.analysis`) overrides `RAYON_NUM_THREADS`. With both unset, the worker limit is one fewer than the available logical CPUs, clamped to 1–4. Numerical results are identical for any worker count.
+
+Maps use at most one worker per selected pixel and per available logical CPU. Counts calibration uses one worker below 1,024 bins. Larger spectra use up to four workers, limited by the number of free geometry and pulse parameters. Read `threads_used` on map and calibration reports or in the statistics dictionary returned by `calibrate_counts`.
 
 In `nereids.analysis`, set `settings.max_iterations` on the fit settings and pass the callback to `fit` or `calibrate`. Maps apply the budget to each fit. For a failed pixel, `map_counts` and `map_transmission` provide a message in `errors[row, column]`. Call `report.pixel(row, column)` on an analysis map to inspect the exception. For a saved map without the last iterate, a convergence failure raises `FitDidNotConverge` with `statistic=None`.
 

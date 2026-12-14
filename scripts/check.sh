@@ -6,6 +6,7 @@ if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; 
 fi
 cd "$(dirname "$0")/.."
 export RUST_TEST_THREADS=2
+python3 scripts/check_python_api_drift.py
 python3 scripts/check_sources.py
 python3 scripts/check_comments.py
 cargo test --workspace --all-targets --no-run -j 2

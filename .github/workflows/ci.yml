@@ -28,6 +28,7 @@ jobs:
           echo "::error::Target next. The qa and main branches only fast-forward."
           exit 1
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - run: python scripts/check_python_api_drift.py
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
         with:
           cache-on-failure: true
