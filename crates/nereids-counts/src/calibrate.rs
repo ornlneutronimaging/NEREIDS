@@ -179,7 +179,19 @@ impl CalibrationModel<'_> {
     }
     fn column(&self, p: &[f64], i: usize, values: &[f64]) -> Result<Vec<f64>, CountsError> {
         let base = self.cache.borrow().clone();
-        let mut h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
+        // A flight-path displacement of L Δt / t moves a resonance by one detector bin.
+        let scale = if i == 1 {
+            self.data
+                .bin_edges_us
+                .windows(2)
+                .enumerate()
+                .filter(|(j, _)| self.data.included(*j))
+                .map(|(_, e)| p[1] * (e[1] - e[0]) / (e[1] - p[0]))
+                .fold(p[1], f64::min)
+        } else {
+            p[i].abs().max(1.)
+        };
+        let mut h = f64::EPSILON.cbrt() * scale;
         let mut result = None;
         for _ in 0..f64::MANTISSA_DIGITS {
             match self.difference(p, i, h, values) {

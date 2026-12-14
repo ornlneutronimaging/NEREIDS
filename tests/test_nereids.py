@@ -17,11 +17,11 @@ def iron():
     return nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
 
 
-def slbw(energy):
-    neutron = .15 * np.sqrt(energy / 50.)
-    total = neutron + .8
+def slbw(energy, centre=50., gn=.15, gg=.8):
+    neutron = gn * np.sqrt(energy / centre)
+    total = neutron + gg
     k2 = 2 * 939565420.52 * (55 / 56)**2 * energy / 197326980.4**2
-    return np.pi / (100 * k2) * neutron * total / ((energy - 50.)**2 + (total / 2)**2)
+    return np.pi / (100 * k2) * neutron * total / ((energy - centre)**2 + (total / 2)**2)
 
 
 def test_element_name():
@@ -105,8 +105,9 @@ def test_cross_sections(iron):
     np.testing.assert_allclose(nr.cross_sections(E, iron)["total"], slbw(E), rtol=1e-6)
 
 
-def _moderator_counts(slope, intercept, beta, fraction):
-    edges = 16 * 10.22 + 1.5 * np.arange(-4, 6)
+def _moderator_counts(slope, intercept, beta, fraction, *, edges=None, rate=1e5, levels=None):
+    if edges is None:
+        edges = 16 * 10.22 + 1.5 * np.arange(-4, 6)
     flight = np.arange(.0025, edges[-1], .005)
     energy = ENERGY_TIME * (16 / flight)**2
     alpha = slope * np.sqrt(energy.clip(max=1000)) + intercept
@@ -120,9 +121,44 @@ def _moderator_counts(slope, intercept, beta, fraction):
         return prompt - fraction * stored
 
     weights = np.diff([cdf(edge) for edge in edges], axis=0)
-    beam = np.rint(1e5 * .005 * weights.sum(axis=1))
-    sample = np.rint(1e5 * .005 * (weights * np.exp(-.00015 * slbw(energy))).sum(axis=1))
+    xs = slbw(energy) if levels is None else sum(slbw(energy, e, gn, gg) for e, _, gn, gg in levels)
+    beam = np.rint(rate * .005 * weights.sum(axis=1))
+    sample = np.rint(rate * .005 * (weights * np.exp(-.00015 * xs)).sum(axis=1))
     return edges, sample.astype("uint64"), beam.astype("uint64")
+
+
+def test_imperfect_counts_calibration():
+    levels = [(47., .5, .12, .40), (53., .5, .10, .35)]
+    material = nr.create_resonance_data(26, 56, 55., 1e-5, levels, formalism="slbw")
+    edges, sample, beam = _moderator_counts(
+        .48, .27, .1, .13, edges=np.linspace(150., 178., 13), rate=5e8*12/28, levels=levels)
+    isotopes = [(material, .00015)]
+    cal, stats = nr.calibrate_counts(
+        sample, beam, edges, isotopes, temperature_k=0., t0_us=(.9893, -4., 4.),
+        flight_path_m=(15.9153, 15., 17.), family="gaussian",
+        shape=[(.005, 0., 4.), 0., (.868, 0., 10.)], normalization=[(1., .8, 1.2), 0., 0.])
+    t0, path, width, decay = cal.as_dict()["values"]
+    assert width == 0. and stats["degrees_of_freedom"] == 7
+
+    def ratio(length):
+        _, y = nr.predict_counts(
+            edges, np.ones(12), isotopes, fix_densities=True, temperature_k=0., t0_us=t0,
+            flight_path_m=length, delta_e_us=decay, incident_flux=list(zip(
+                (edges[:-1] + edges[1:])/2, beam / np.diff(edges))))
+        return np.asarray(y)
+
+    total = sample + beam
+    y = ratio(path)
+    amplitude = 1.
+    for _ in range(5):
+        p = amplitude*y / (1 + amplitude*y)
+        amplitude *= 1 + (sample - total*p).sum() / (total*p*(1 - p)).sum()
+    h = 1.e-6
+    slope = (ratio(path + h) - ratio(path - h)) / (2*h)
+    score = np.sum((sample - total*p) * slope/y)
+    assert abs(score) * np.sqrt(cal.as_dict()["covariance"][1][1]) < .001
+    deviance = 2*np.sum(sample*np.log(sample/(total*p)) + beam*np.log(beam/(total*(1-p))))
+    assert stats["deviance"] == pytest.approx(deviance, abs=1e-5)
 
 
 def test_counts_moderator_probe_at_rate_boundary(iron):
