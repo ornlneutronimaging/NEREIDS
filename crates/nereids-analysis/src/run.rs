@@ -423,7 +423,13 @@ pub fn calibrate(
     let settings = defaults::reference(settings, dataset.geometry)?;
     let inputs = Inputs::for_operation(dataset, reference, &settings, calibration, true)?;
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
-    let control = parallel_control(&settings, &notify);
+    let control = if settings.path == FitPath::Counts
+        && dataset.shape().0 >= nereids_counts::MIN_PARALLEL_CALIBRATION_BINS
+    {
+        parallel_control(&settings, &notify)
+    } else {
+        settings.control(&notify)
+    };
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
             transmission::calibrate(&inputs, &spectrum(dataset, selection)?, &control)?

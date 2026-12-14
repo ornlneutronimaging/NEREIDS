@@ -1524,9 +1524,57 @@ source = "The fitted constant is sum(w*y)/sum(w), with variance 1/sum(w) and w=1
 kind = "closed-form"
 source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015 at map entry. The two selected pixels have arithmetic mean (0.5+1)/2 = 0.75. Constant live pixels at levels 2 and 3 give those fitted normalizations."
 
+["tests/test_transmission.py::test_moderator_pre_origin_limit"]
+kind = "other-implementation"
+source = "For the six-bin moderator case the first-bin storage tail is 3.762335988756144e-7. Summing the 84 smallest four-point Gauss-Legendre contributions proportional to w exp(0.1 t) gives a total omission of 4.99509934896305e-7."
+
+["tests/test_transmission.py::test_storage_fraction_iteration_limit"]
+kind = "consistency"
+source = "Two and five iterations stop the synthetic storage fit before and after the first omission repeat, respectively."
+
+["tests/test_transmission.py::test_storage_fraction_recovery"]
+kind = "consistency"
+source = "A synthetic Fe-56 count spectrum with storage fraction 0.13 identifies that fraction from a zero start with fixed density."
+
+["tests/test_transmission.py::test_moderator_width_recovery[burst-transmission]"]
+kind = "consistency"
+source = "Synthetic Fe-56 transmission with moderator burst sigma of 0.05 us and zero time origin. Both positive and zero starts recover the input width."
+
+["tests/test_transmission.py::test_moderator_width_recovery[burst-counts]"]
+kind = "consistency"
+source = "Synthetic Fe-56 counts with moderator burst sigma of 0.05 us and zero time origin. At zero start the counts derivative vanishes."
+
+["tests/test_transmission.py::test_moderator_width_recovery[channel-transmission]"]
+kind = "consistency"
+source = "Synthetic Fe-56 transmission with moderator channel FWHM of 0.05 us and zero time origin. Both positive and zero starts recover the input width."
+
+["tests/test_transmission.py::test_moderator_width_recovery[channel-counts]"]
+kind = "consistency"
+source = "Synthetic Fe-56 counts with moderator channel FWHM of 0.05 us and zero time origin. At zero start the counts derivative vanishes."
+
+["tests/test_transmission.py::test_moderator_width_lower_bound[transmission]"]
+kind = "consistency"
+source = "Synthetic Fe-56 transmission at zero time origin with zero burst sigma and channel FWHM places the fitted width at its lower bound."
+
+["tests/test_transmission.py::test_moderator_width_lower_bound[counts]"]
+kind = "consistency"
+source = "Synthetic Fe-56 counts at zero time origin with zero burst sigma and channel FWHM places the fitted width at its lower bound."
+
+["tests/test_transmission.py::test_counts_calibration_defaults"]
+kind = "other-implementation"
+source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us."
+
+["tests/test_counts.py::test_fixed_moderator_roles"]
+kind = "closed-form"
+source = "Only the time origin varies for a held Ikeda-Carpenter pulse with storage rate 0.25 per microsecond."
+
+["tests/test_counts.py::test_fitted_moderator_roles"]
+kind = "closed-form"
+source = "The time origin and square-root energy coefficient are the only free coordinates of the specified Ikeda-Carpenter calibration."
+
 ["tests/test_transmission.py::test_calibration_exchange"]
 kind = "other-implementation"
-source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), summed over detector edges [97, 101, 102, 103, 107] microseconds, and single-level Breit-Wigner transmission at 10 m and zero time offset. For the six-bin moderator case the first-bin storage tail is 3.762335988756144e-7. Summing the 84 smallest four-point Gauss-Legendre contributions proportional to w exp(0.1 t) gives a total omission of 4.99509934896305e-7."
+source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), summed over detector edges [97, 101, 102, 103, 107] microseconds, and single-level Breit-Wigner transmission at 10 m and zero time offset."
 
 ["nereids-gui::bin/nereids-gui::transmission::tests::fit_options_from_settings"]
 kind = "closed-form"

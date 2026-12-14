@@ -276,6 +276,9 @@ def test_calibration_exchange():
                                      normalization=[(1., .01, 3.), 0., 0.])
     assert result.normalization[0] == pytest.approx(.8)
 
+
+def test_moderator_pre_origin_limit():
+    isotope, _, _, _ = _reference()
     edges = 127.8 + .16 * np.arange(7)
     counts = np.full(6, 1000)
     pulse = dict(family="moderator", shape=(.48, .27, .1, .13, 0., 0.), grid=(5., 300., 3, 32))
@@ -296,6 +299,15 @@ def test_calibration_exchange():
     direct = nereids.fit_counts(counts, counts, edges, [], t0_us=0., flight_path_m=25.,
                                 fixed_log_beam={"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}, **pulse)
     assert direct.max_pre_origin_fraction == pytest.approx(stats["max_pre_origin_fraction"])
+    with pytest.raises(ValueError, match="Too much of the pulse") as rejected:
+        nereids.calibrate_counts(counts, counts, edges, [], t0_us=(0., 0., 1.), flight_path_m=25.,
+                                 pre_origin_limit=1e-8, fixed_log_beam={"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}, **pulse)
+    assert "127.800000" in rejected.value.detail and "pre_origin_limit" in rejected.value.detail
+
+
+@pytest.fixture(scope="module")
+def storage_fraction_data():
+    isotope, _, _, _ = _reference()
     e = np.arange(97., 112., .75)
     initial = np.full(len(e) - 1, 3_000_000)
     sample_options = dict(temperature_k=0., t0_us=0., flight_path_m=10., family="moderator",
@@ -303,13 +315,16 @@ def test_calibration_exchange():
                           fixed_log_beam={"knots_us": [e[0], e[-1]], "coefficients": [np.log(4e6)] * 4})
     target = nereids.fit_counts(initial, initial, e, isotope, **sample_options,
                                 shape=(.48, .27, .2, .13, 0., 0.))
-    def recover(max_iter):
-        return nereids.fit_counts(np.rint(target.expected_sample), np.rint(target.expected_open), e,
-                                  isotope, **sample_options, shape=(.48, .27, .2, (0., 0., .3), 0., 0.),
-                                  max_iter=max_iter)
+
+    sample_options["shape"] = (.48, .27, .2, (0., 0., .3), 0., 0.)
+    return np.rint(target.expected_sample), np.rint(target.expected_open), e, isotope, sample_options
+
+
+def test_storage_fraction_iteration_limit(storage_fraction_data):
+    sample, opened, edges, isotope, options = storage_fraction_data
     for budget, repeats in [(2, 0), (5, 1)]:
         with pytest.raises(nereids.CountsDidNotConverge, match="The fit stopped after") as stop:
-            recover(budget)
+            nereids.fit_counts(sample, opened, edges, isotope, **options, max_iter=budget)
         assert str(stop.value) == stop.value.summary
         assert "iteration limit" in stop.value.detail and "flat-flux fraction" in stop.value.detail
         assert stop.value.omission_repeats == repeats
@@ -318,17 +333,16 @@ def test_calibration_exchange():
             assert 0 < stop.value.max_pre_origin_fraction <= 1e-6
         else:
             assert stop.value.max_pre_origin_fraction > .03
-    fitted = recover(200)
+
+
+def test_storage_fraction_recovery(storage_fraction_data):
+    sample, opened, edges, isotope, options = storage_fraction_data
+    fitted = nereids.fit_counts(sample, opened, edges, isotope, **options, max_iter=200)
     assert fitted.roles[-1] == "storage fraction"
     assert fitted.fitted_calibration.as_dict()["values"][0] == pytest.approx(.13, abs=1e-5)
-    cube = initial[:, None, None]
+    cube = np.full((len(edges) - 1, 1, 1), 3_000_000)
     with pytest.raises(nereids.CountsFitError, match="Calibrate the moderator shape first"):
-        nereids.map_counts(cube, cube, e, isotope, **sample_options,
-                           shape=(.48, .27, .2, (0., 0., .3), 0., 0.))
-    with pytest.raises(ValueError, match="Too much of the pulse") as rejected:
-        nereids.calibrate_counts(counts, counts, edges, [], t0_us=(0., 0., 1.), flight_path_m=25.,
-                                 pre_origin_limit=1e-8, fixed_log_beam={"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}, **pulse)
-    assert "127.800000" in rejected.value.detail and "pre_origin_limit" in rejected.value.detail
+        nereids.map_counts(cube, cube, edges, isotope, **options)
 
 
 def test_mcp_reference_calibration(tmp_path):
@@ -363,41 +377,56 @@ def test_mcp_reference_calibration(tmp_path):
     assert fit["results"]["normalization"][0] == pytest.approx(.8)
 
 
-
-def _moderator_width_recovery(isotopes, counts_path):
+def _moderator_calibration(counts_path, index, truth, *, precise=True):
+    isotopes, _, _, _ = _reference()
     edges = np.arange(100., 105.01, .5)
-    dummy = np.full(len(edges)-1, 500_000_000)
-    sigma = np.full(len(dummy), .001)
     common = dict(family="moderator", temperature_k=0., flight_path_m=10., grid=(5., 300., 2, 32))
-    precise = dict(nodes_per_bin=8, pre_origin_limit=1e-10) if counts_path else {}
-    beam = {"knots_us": [edges[0], edges[-1]], "coefficients": [np.log(1e9)] * 4}
-    for index in [4, 5]:
-        cases = [(.05, .2, "free", precise), (0., .2, "lower", precise), (.05, 0., "undetermined", precise)]
-        if counts_path:
-            cases.append((.05, .2, "free", {}))
-        for truth, start, bound, options in cases:
-            if not counts_path and start == 0.:
-                bound = "free"
-            shape = [.48, .27, .2, 0., 0., 0.]
-            origin = (.001, -.1, .1) if truth == 0. else 0.
-            shape[index] = truth
-            if counts_path:
-                opened, sample = nereids.predict_counts(
-                    edges, [0.], isotopes, fix_densities=True, fixed_log_beam=beam, shape=shape, t0_us=0., **common, **options)
-                shape[index] = (start, 0., 1.)
-                cal, _ = nereids.calibrate_counts(
-                    np.floor(sample), np.floor(opened), edges, isotopes,
-                    t0_us=origin, fixed_log_beam=beam, shape=shape, **common, **options)
-            else:
-                data = nereids.fit_transmission(None, dummy, sigma, isotopes, bin_edges_us=edges,
-                                               fix_densities=True, shape=shape, t0_us=0., **common)
-                shape[index] = (start, 0., 1.)
-                cal, _ = nereids.calibrate_transmission(None, data.predicted, sigma, isotopes,
-                                                       bin_edges_us=edges, t0_us=origin, shape=shape, **common)
-            tolerance = 2e-5 if counts_path and not options else 2e-6
-            assert cal.as_dict()["values"][-1] == pytest.approx(truth if bound == "free" else 0., abs=tolerance)
-            assert cal.active_bounds == (["free", bound] if truth == 0. else [bound])
-            assert abs(cal.t0_us) < 1e-6
+    shape = [.48, .27, .2, 0., 0., 0.]
+    shape[index] = truth
+    if counts_path:
+        common["fixed_log_beam"] = {"knots_us": [edges[0], edges[-1]], "coefficients": [np.log(1e9)] * 4}
+        if precise:
+            common.update(nodes_per_bin=8, pre_origin_limit=1e-10)
+        opened, sample = nereids.predict_counts(
+            edges, [0.], isotopes, fix_densities=True, shape=shape, t0_us=0., **common)
+        args = (np.floor(sample), np.floor(opened), edges, isotopes)
+        calibrate = nereids.calibrate_counts
+    else:
+        dummy = np.full(len(edges)-1, 500_000_000)
+        sigma = np.full(len(dummy), .001)
+        common["bin_edges_us"] = edges
+        data = nereids.fit_transmission(None, dummy, sigma, isotopes,
+                                        fix_densities=True, shape=shape, t0_us=0., **common)
+        args = (None, data.predicted, sigma, isotopes)
+        calibrate = nereids.calibrate_transmission
+
+    def recover(start, bound):
+        shape[index] = (start, 0., 1.)
+        origin = (.001, -.1, .1) if truth == 0. else 0.
+        cal, stats = calibrate(*args, t0_us=origin, shape=shape, **common)
+        assert stats["threads_used"] == 1
+        tolerance = 2e-6 if precise else 2e-5
+        assert cal.as_dict()["values"][-1] == pytest.approx(truth if bound == "free" else 0., abs=tolerance)
+        assert cal.active_bounds == (["free", bound] if truth == 0. else [bound])
+        assert abs(cal.t0_us) < 1e-6
+
+    return recover
+
+
+@pytest.mark.parametrize("counts_path", [False, True], ids=["transmission", "counts"])
+@pytest.mark.parametrize("index", [4, 5], ids=["burst", "channel"])
+def test_moderator_width_recovery(index, counts_path):
+    recover = _moderator_calibration(counts_path, index, .05)
+    recover(.2, "free")
+    recover(0., "undetermined" if counts_path else "free")
+    if counts_path:
+        _moderator_calibration(True, index, .05, precise=False)(.2, "free")
+
+
+@pytest.mark.parametrize("counts_path", [False, True], ids=["transmission", "counts"])
+def test_moderator_width_lower_bound(counts_path):
+    for index in (4, 5):
+        _moderator_calibration(counts_path, index, 0.)(.2, "lower")
 
 
 @pytest.mark.parametrize("free_time, free_path", [(True, False), (False, True), (True, True), (False, False)],
@@ -412,18 +441,12 @@ def test_reference_geometry_transmission(free_time, free_path):
     calibration, stats = nereids.calibrate_transmission(times, y, sigma, isotope, temperature_k=0., **geometry)
     assert calibration.t0_us == pytest.approx(0., abs=.002)
     assert calibration.flight_path_m == pytest.approx(10., abs=.0002)
-    if width_only:
-        _moderator_width_recovery(isotope, False)
 
 
 @pytest.mark.parametrize("free_time, free_path", [(True, False), (False, True), (True, True), (False, False)],
                          ids=["time", "path", "time_and_path", "resolution"])
 def test_reference_geometry_counts(free_time, free_path):
-    path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/detector_counts.csv"
-    beam, sample = np.rint(np.loadtxt(path, delimiter=",").T * 1e7).astype(np.uint64)
-    isotope, _, _, _ = _reference()
-    knots = [97 - 7*.6 - 38*.7, 107 + 7*.6 + .7]
-    coeff = {"knots_us": knots, "coefficients": .32 * (np.linspace(*knots, 4) - 102.)}
+    isotope, beam, sample, coeff = _geometry_counts()
     width = .6 if free_time or free_path else (.605, .5, .7)
     result, stats = nereids.calibrate_counts(
         sample, beam, np.arange(97, 108.), isotope, temperature_k=0., shape=(width, 0., .7),
@@ -432,21 +455,34 @@ def test_reference_geometry_counts(free_time, free_path):
     )
     assert result.t0_us == pytest.approx(0., abs=.002)
     assert result.flight_path_m == pytest.approx(10., abs=.0002)
-    if not free_time and not free_path:
-        scalar, _ = nereids.calibrate_counts(
-            sample, beam, np.arange(97, 108.), isotope, temperature_k=0., shape=(.6, 0., .7),
-            fixed_log_beam=coeff, nodes_per_bin=12, c=1.3, t0_us=.00001, flight_path_m=10.000001,
-        )
-        assert scalar.covariance_roles == ["time origin", "flight path", "timing width"]
-        from nereids import analysis as a
-        data = a.Dataset.counts(sample, beam, np.arange(97, 108.), t0_us=.00001, flight_path_m=10.000001)
-        default = a.defaults.calibration(data, isotope)
-        assert (default.time_zero_us.lower, default.time_zero_us.upper) == (.00001 - 10., .00001 + 10.)
-        assert (default.flight_path_m.lower, default.flight_path_m.upper) == (10.000001 * .95, 10.000001 * 1.05)
-        assert default.time_zero_us.lower <= scalar.t0_us <= default.time_zero_us.upper
-        assert default.flight_path_m.lower <= scalar.flight_path_m <= default.flight_path_m.upper
-        assert 0. <= scalar.as_dict()["gaussian"][0] <= 20.
-        _moderator_width_recovery(isotope, True)
+    assert stats["threads_used"] == 1
+
+
+def _geometry_counts():
+    path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/detector_counts.csv"
+    beam, sample = np.rint(np.loadtxt(path, delimiter=",").T * 1e7).astype(np.uint64)
+    isotope, _, _, _ = _reference()
+    knots = [97 - 7*.6 - 38*.7, 107 + 7*.6 + .7]
+    coeff = {"knots_us": knots, "coefficients": .32 * (np.linspace(*knots, 4) - 102.)}
+    return isotope, beam, sample, coeff
+
+
+def test_counts_calibration_defaults():
+    isotope, beam, sample, coeff = _geometry_counts()
+    scalar, stats = nereids.calibrate_counts(
+        sample, beam, np.arange(97, 108.), isotope, temperature_k=0., shape=(.6, 0., .7),
+        fixed_log_beam=coeff, nodes_per_bin=12, c=1.3, t0_us=.00001, flight_path_m=10.000001,
+    )
+    assert stats["threads_used"] == 1
+    assert scalar.covariance_roles == ["time origin", "flight path", "timing width"]
+    from nereids import analysis as a
+    data = a.Dataset.counts(sample, beam, np.arange(97, 108.), t0_us=.00001, flight_path_m=10.000001)
+    default = a.defaults.calibration(data, isotope)
+    assert (default.time_zero_us.lower, default.time_zero_us.upper) == (.00001 - 10., .00001 + 10.)
+    assert (default.flight_path_m.lower, default.flight_path_m.upper) == (10.000001 * .95, 10.000001 * 1.05)
+    assert default.time_zero_us.lower <= scalar.t0_us <= default.time_zero_us.upper
+    assert default.flight_path_m.lower <= scalar.flight_path_m <= default.flight_path_m.upper
+    assert 0. <= scalar.as_dict()["gaussian"][0] <= 20.
 
 
 def test_bin_flux_and_orientation():

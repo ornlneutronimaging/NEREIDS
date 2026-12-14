@@ -358,7 +358,7 @@ pub fn predict_counts_at_level(
 }
 
 pub(crate) fn calibration_workers(limit: Option<usize>, bins: usize, columns: usize) -> usize {
-    if bins < 1024 || columns < 2 {
+    if bins < crate::MIN_PARALLEL_CALIBRATION_BINS || columns < 2 {
         return 1;
     }
     limit
