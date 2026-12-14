@@ -132,9 +132,6 @@ impl eframe::App for NereidsApp {
         theme::register_isotopes(&ctx, &self.state);
         self.state.notices.source = self.state.guided_step;
         self.memory.refresh(ctx.input(|i| i.time));
-        if self.state.job.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(60));
-        }
         let focus = ctx.memory(|m| m.focused());
         if self.dialog_focus.is_some()
             && focus.is_none()
@@ -226,6 +223,9 @@ impl eframe::App for NereidsApp {
                 ctx.memory_mut(|m| m.request_focus(id));
             }
             ctx.request_repaint();
+        }
+        if self.state.job.is_some() || !self.state.retiring.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(60));
         }
         theme::focus_ring(&ctx);
         self.state.text_was_focused = ctx.text_edit_focused();

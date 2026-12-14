@@ -2177,7 +2177,7 @@ source = "egui_kittest 0.34.3 step events with a held worker, unchanged director
 
 ["nereids-gui::bin/nereids-gui::walkthrough::feedback::responsive_jobs"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3 step events with a held worker and identity of the pre-cancel session on 8×8 tiled apps/gui/tests/data/single-pixel.h5 from generate_project.py, h5py 3.16.0."
+source = "egui_kittest 0.34.3 step events with a held worker and identity of the pre-cancel session on 8×8 tiled apps/gui/tests/data/single-pixel.h5 from generate_project.py, h5py 3.16.0. A barrier holds the repaint callback until a poll verifies the pixel job is still pending."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::feedback::physical_jobs"]
 kind = "other-implementation"
