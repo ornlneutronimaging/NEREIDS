@@ -1128,11 +1128,12 @@ source = "Convolution of two exp(-x^2/W^2) Gaussians gives the quadrature width 
 kind = "other-implementation"
 source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and brentq for total survival equal to float epsilon with alpha=1 and R=1e-20, beta=0.001 for the prompt distribution and beta=0.025 with the 0.35-microsecond channel triangle. Direct detector rows for signed input at equal and crossing prompt and storage rates."
 
-["nereids-physics::resolution::tests::moderator_bins_with_equal_widths"]
+["nereids-physics::resolution::tests::nested_moderator_bin_quadrature"]
+tier = "slow"
 kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/moderator_bins.csv"
 generator = "scripts/moderator_bin_reference.py"
-version = "SciPy 1.18.1 hyp1f1 and Gauss-Legendre integration of the Erlang density and its exponential storage convolution for equal burst sigma and channel FWHM, including zero."
+version = "SciPy 1.18.1 hyp1f1 and Gauss-Legendre integration of the Erlang density and its exponential storage convolution for six joint folds at beta = 7 per microsecond and four bins with 2 microsecond burst sigma and 0.35 microsecond channel FWHM."
 
 ["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
 kind = "other-implementation"
@@ -1371,7 +1372,7 @@ source = "Two Gaussian transmission dips under Gaussian convolution with w_total
 
 ["nereids-transmission::model::tests::derivative_consistency"]
 kind = "other-implementation"
-source = "Consistency only: symmetric prediction differences independently assembled in the test, against each observation-major Jacobian column."
+source = "Symmetric prediction differences against each observation-major Jacobian column. At the 195 eV resonance the score at R=0.13 is compared with central differences of the truncated objective at two refinement levels."
 validation = "consistency"
 
 ["nereids-transmission::model::sammy::tr007"]
@@ -1396,7 +1397,7 @@ source = "For a transparent sample and B=sqrt(E), the derivative with respect to
 
 ["nereids-transmission::model::tests::moderator_rates_and_physical_path"]
 kind = "closed-form"
-source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission, giving zero intercept derivative even when the negative probe crosses the rate boundary. Positive neutron flight length is required independently of free shape parameters. At the 195 eV resonance the R column at zero is compared with refined common-grid predictions. The truncated objective is checked at R=0.13."
+source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission, giving zero intercept derivative even when the negative probe crosses the rate boundary. Positive neutron flight length is required independently of free shape parameters. At the 195 eV resonance the R column at zero is compared with refined common-grid predictions."
 
 ["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
 kind = "closed-form"

@@ -1,6 +1,19 @@
 use super::*;
 
-pub(super) fn storage_column(limited: &ResonanceData, mid: &[f64], early: &[f64]) {
+fn fixture() -> (ResonanceData, Vec<f64>, Vec<f64>) {
+    let tungsten = nereids_endf::parser::parse_endf(include_str!(
+        "../../../../../tests/data/rml/W-182-lrf3.endf"
+    ))
+    .unwrap();
+    storage_fixture(tungsten)
+}
+
+fn storage_model<'a>(
+    limited: &'a ResonanceData,
+    mid: &[f64],
+    early: &[f64],
+    level: usize,
+) -> TransmissionModel<'a> {
     let shape = [
         Fixed(0.48),
         Fixed(0.27),
@@ -24,17 +37,13 @@ pub(super) fn storage_column(limited: &ResonanceData, mid: &[f64], early: &[f64]
         },
         shape,
     ));
-    let model_at = |level| {
-        TransmissionModel::at_level(
-            mid,
-            &[vec![(limited, 1.)]],
-            pulse.clone(),
-            level,
-            Some(early),
-            None,
-        )
+    TransmissionModel::at_level(mid, &[vec![(limited, 1.)]], pulse, level, Some(early), None)
         .unwrap()
-    };
+}
+
+pub(super) fn storage_column() {
+    let (limited, mid, early) = fixture();
+    let model_at = |level| storage_model(&limited, &mid, &early, level);
     let response = |level, r: f64| {
         let m = model_at(level);
         let base = m.expand(&[0.]).unwrap();
@@ -73,6 +82,13 @@ pub(super) fn storage_column(limited: &ResonanceData, mid: &[f64], early: &[f64]
             (d - c) / h
         );
     }
+    eprintln!("resonant moderator grid error {grid_error:e}, R column error {column_error:e}");
+}
+
+pub(super) fn storage_objective() {
+    let (limited, mid, early) = fixture();
+    let model_at = |level| storage_model(&limited, &mid, &early, level);
+    let h = 1e-4;
     let target = model_at(2).predict(&[0.]).unwrap();
     let objective = |level, r| {
         model_at(level)
@@ -111,7 +127,5 @@ pub(super) fn storage_column(limited: &ResonanceData, mid: &[f64], early: &[f64]
         .map(|(a, b)| ((a - b) / 0.003).powi(2))
         .sum();
     assert!(delta < 1e-12);
-    eprintln!(
-        "resonant moderator grid error {grid_error:e}, R column error {column_error:e}, pre-origin objective change {delta:e}"
-    );
+    eprintln!("pre-origin objective change {delta:e}");
 }
