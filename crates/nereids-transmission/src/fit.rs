@@ -7,6 +7,7 @@ use nereids_endf::resonance::ResonanceData;
 use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
 #[cfg(test)]
 use nereids_physics::resolution::Resolution;
+use std::sync::{Arc, Mutex};
 
 pub use crate::lm::{ActiveBound, Termination};
 pub use crate::model::ModelError;
@@ -434,26 +435,34 @@ impl crate::lm::Model for Prepared<'_> {
 fn checked_fit<'a>(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'a>,
-    levels: &mut Vec<Prepared<'a>>,
+    levels: &Mutex<Vec<Arc<Prepared<'a>>>>,
     domain_excluded: Option<&[bool]>,
     control: &FitControl,
 ) -> Result<TransmissionFit, TransmissionError> {
-    let mut start = levels[0].start.clone();
+    let mut coarse = levels.lock().unwrap()[0].clone();
+    coarse.validate(data)?;
+    let mut start = coarse.start.clone();
     let mut level = 0;
     let mut offset = 0;
     loop {
-        if levels.len() == level + 1 {
-            levels.push(Prepared::at_level(
-                data.times_us,
-                config,
-                level + 1,
-                data.bin_edges_us,
-                data.incident_flux,
-                domain_excluded,
-                levels.first(),
-            )?);
-        }
-        let fit = levels[level].solve(data, &start, &levels[level + 1], level, control, offset)?;
+        let fine = {
+            let mut levels = levels.lock().unwrap();
+            if levels.len() == level + 1 {
+                let next = Prepared::at_level(
+                    data.times_us,
+                    config,
+                    level + 1,
+                    data.bin_edges_us,
+                    data.incident_flux,
+                    domain_excluded,
+                    Some(&levels[0]),
+                )?;
+                levels.push(Arc::new(next));
+            }
+            levels[level + 1].clone()
+        };
+        let fit = coarse.solve(data, &start, &fine, level, control, offset)?;
+        coarse = fine;
         offset = fit.iterations;
         if fit.max_grid_shift.is_none_or(|shift| shift <= 0.1) {
             return Ok(fit);
@@ -493,13 +502,13 @@ pub fn fit_transmission_with_control(
         return Err(TransmissionError::InvalidInput);
     }
     crate::model::validate_axis(data.times_us, data.bin_edges_us)?;
-    fit_cached(data, config, &mut Vec::new(), None, control)
+    fit_cached(data, config, &Mutex::default(), None, control)
 }
 
 fn fit_cached<'a>(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'a>,
-    levels: &mut Vec<Prepared<'a>>,
+    levels: &Mutex<Vec<Arc<Prepared<'a>>>>,
     shared_domain: Option<&[bool]>,
     control: &FitControl,
 ) -> Result<TransmissionFit, TransmissionError> {
@@ -524,18 +533,20 @@ fn fit_cached<'a>(
         excluded: Some(&mask),
         ..*data
     };
-    if levels.is_empty() {
-        levels.push(Prepared::at_level(
-            data.times_us,
-            config,
-            0,
-            data.bin_edges_us,
-            data.incident_flux,
-            domain_excluded,
-            None,
-        )?);
+    {
+        let mut levels = levels.lock().unwrap();
+        if levels.is_empty() {
+            levels.push(Arc::new(Prepared::at_level(
+                data.times_us,
+                config,
+                0,
+                data.bin_edges_us,
+                data.incident_flux,
+                domain_excluded,
+                None,
+            )?));
+        }
     }
-    levels[0].validate(data)?;
     let mut fit = checked_fit(data, config, levels, domain_excluded, control)?;
     for (prediction, exclude) in fit.predicted.iter_mut().zip(mask) {
         if exclude {

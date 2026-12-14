@@ -38,18 +38,13 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
         with pytest.raises(ValueError, match="known temperature"):
             fit(*args, t0_us=0., flight_path_m=10., fit_temperature=True)
 
-    options = dict(isotopes=[(_isotope(), .00015)], temperature_k=0., t0_us=(0., -.2, .2),
-                   fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4})
-    def calibrate(**instrument):
-        return nereids.calibrate_counts([100, 100], [100, 100], [99., 100., 101.],
-                                        **options, **instrument)[0].as_dict()
-    gaussian = calibrate(flight_path_m=10., delta_t_us=.6, delta_l_m=.01, delta_e_us=.7)
+    gaussian = _counts_calibration(flight_path_m=10., delta_t_us=.6, delta_l_m=.01, delta_e_us=.7)
     assert gaussian["gaussian"] == pytest.approx([.6, .01, .7])
-    path_only = calibrate(flight_path_m=10., delta_t_us=0., delta_l_m=.01)
+    path_only = _counts_calibration(flight_path_m=10., delta_t_us=0., delta_l_m=.01)
     assert path_only["gaussian"] == [0., .01, 0.]
     assert path_only["covariance_roles"] == ["TimeZero"]
     with pytest.raises(nereids.AnalysisError, match="starting Gaussian"):
-        calibrate(flight_path_m=10., delta_t_us=(0., 0., 1.), delta_l_m=.01)
+        _counts_calibration(flight_path_m=10., delta_t_us=(0., 0., 1.), delta_l_m=.01)
     import h5py
     project_path = Path(__file__).resolve().parents[1] / "crates/nereids-io/tests/data/project-v21.h5"
     with h5py.File(project_path) as project:
@@ -57,16 +52,12 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     table = tmp_path / "delay.txt"
     table.write_text("triangular\n-----\n50.0 0\n-1 0\n0 1\n1 0\n\n100.0 0\n-1 0\n0 1\n1 0\n")
     resolution = nereids.load_resolution(str(table), 10.)
-    record = calibrate(resolution=resolution)
-    assert record == calibrate(resolution=resolution, family="fixed")
+    record = _counts_calibration(resolution=resolution)
+    assert record == _counts_calibration(resolution=resolution, family="fixed")
     assert record["covariance_roles"] == ["TimeZero"]
-    moderator = nereids.IkedaCarpenter(
-        10., 1., 200., nereids.EnergyLaw.const(1.), .25, nereids.EnergyLaw.const(.25), 2, 400)
-    held = calibrate(resolution=moderator, family="fixed")
-    assert held["covariance_roles"] == ["TimeZero"] and held["moderator"][1] == .25
     assert record["flight_path_m"] == 10.
     assert record["ref_energies"] == [50., 100.]
-    assert calibrate(resolution=resolution, family="tabulated") == calibrate(
+    assert _counts_calibration(resolution=resolution, family="tabulated") == _counts_calibration(
         resolution=resolution, family="tabulated", shape=(1., 0.))
     material = nereids.create_resonance_data(26, 56, 55., 1e-5,
         [(50., .5, .15, .8), (92., .5, .15, .8)], formalism="slbw")
@@ -81,16 +72,33 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     assert table_fit.covariance_roles == ["time origin", "flight path", "width scale", "width exponent"]
     assert table_fit.as_dict() == explicit.as_dict()
     with pytest.raises(nereids.AnalysisError, match="starting Gaussian"):
-        calibrate(flight_path_m=10., family="gaussian")
-    fitted = calibrate(flight_path_m=10., family="moderator", grid=(1., 200., 2, 400),
-                  shape=[(.2, .1, .3), 1., .25, .25, 0., 0.])
-    assert fitted["covariance_roles"] == ["TimeZero", "AlphaSqrt"]
+        _counts_calibration(flight_path_m=10., family="gaussian")
     with pytest.raises(nereids.AnalysisError, match="Free at least one"):
-        nereids.calibrate_counts([100, 100], [100, 100], [99., 100., 101.],
-                                 flight_path_m=10., **(options | {"t0_us": (0.,)*3}))
+        _counts_calibration(flight_path_m=10., t0_us=(0.,)*3)
 
 
-def test_fixed_transmission_normalization_and_pixel_errors():
+def _counts_calibration(t0_us=(0., -.2, .2), **instrument):
+    calibration, _ = nereids.calibrate_counts(
+        [100, 100], [100, 100], [99., 100., 101.], [(_isotope(), .00015)], temperature_k=0., t0_us=t0_us,
+        fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4}, **instrument)
+    return calibration.as_dict()
+
+
+def test_fixed_moderator_roles():
+    moderator = nereids.IkedaCarpenter(
+        10., 1., 200., nereids.EnergyLaw.const(1.), .25, nereids.EnergyLaw.const(.25), 2, 400)
+    held = _counts_calibration(resolution=moderator, family="fixed")
+    assert held["covariance_roles"] == ["TimeZero"] and held["moderator"][1] == .25
+
+
+def test_fitted_moderator_roles():
+    fitted = _counts_calibration(
+        flight_path_m=10., family="moderator", grid=(1., 200., 2, 400),
+        shape=[(.2, .1, .3), 1., .25, .25, 0., 0.])
+    assert fitted["covariance_roles"] == ["TimeZero", "AlphaSqrt"]
+
+
+def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     edges = [100.0, 101.0]
     kwargs = dict(t0_us=0., flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0), fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.0] * 4})
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
@@ -156,6 +164,18 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert "no included counts" in exc.value.detail
     assert result.errors[0, 1] is None and result.fits[0, 1] is None
     assert result._report.status_counts.masked == 1
+    assert result.threads_used == 1
+    with monkeypatch.context() as env:
+        env.setenv("RAYON_NUM_THREADS", "1")
+        pixels = ([[[80, 81, 82]]], [[[100, 100, 100]]], edges, [])
+        serial = nereids.map_counts(*pixels, **kwargs)
+        assert serial.threads_used == 1
+        parallel = nereids.map_counts(*pixels, threads=3, **kwargs)
+        env.setenv("RAYON_NUM_THREADS", "3")
+        automatic = nereids.map_counts(*pixels, **kwargs)
+        assert automatic.threads_used == parallel.threads_used
+        assert automatic._report.provenance.settings.threads is None
+        assert serial.statistic_map.tobytes() == parallel.statistic_map.tobytes() == automatic.statistic_map.tobytes()
     from nereids import analysis as a
     data = a.Dataset.counts([[[80, 0]]], [[[100, 0]]], edges, exposure_ratio=2., t0_us=0., flight_path_m=10.)
     settings = a.defaults.fit(data)
@@ -209,7 +229,7 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert stopped.value.cancelled and seen == [(0, 9, stopped.value.statistic)]
     cal, statistics = nereids.calibrate_counts(sample, beam, *reference, **calibration, threads=4)
     assert statistics["threads_used"] == 1
-    with pytest.raises(nereids.AnalysisError, match="at least one calibration thread"):
+    with pytest.raises(nereids.AnalysisError, match="at least one worker thread"):
         nereids.calibrate_counts(sample, beam, *reference, **calibration, threads=0)
     single = nereids.fit_counts(sample, beam, *reference, **(options | {"t0_us": cal.t0_us}))
     assert cal.flight_path_m == 10.

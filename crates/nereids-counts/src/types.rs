@@ -195,6 +195,8 @@ impl CountsStop {
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq)]
 pub enum CountsError {
+    #[error(transparent)]
+    WorkerStopped(#[from] nereids_core::solver::PixelWorkerStopped),
     #[error("measured detector time-bin edges in microseconds are required")]
     EdgesRequired,
     #[error("{0}")]

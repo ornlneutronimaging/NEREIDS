@@ -12,6 +12,8 @@ pub struct EstimateMap {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MapReport {
     pub complete: bool,
+    #[serde(default)]
+    pub threads_used: Option<usize>,
     pub provenance: Arc<Provenance>,
     pub names: Vec<String>,
     #[serde(default)]

@@ -15,7 +15,7 @@ pub struct TransmissionCube<'a> {
 }
 
 pub struct Progress<'a> {
-    /// Called with completed and total pixels before each fit; true requests cancellation.
+    /// Receives completed and total pixel counts and returns true to cancel remaining fits.
     pub cancel: &'a dyn Fn(usize, usize) -> bool,
 }
 
@@ -147,13 +147,13 @@ pub struct PixelAxis<'a> {
     pub global: &'a [bool],
 }
 
-pub fn visit_transmission_pixels<V: AsRef<[f64]>, M: AsRef<[bool]>>(
+pub fn visit_transmission_pixels<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send>(
     axis: PixelAxis<'_>,
     config: &TransmissionConfig<'_>,
     progress: &Progress<'_>,
     region: Option<&RegionNuisance<'_>>,
     control: &FitControl,
-    read: impl Fn(usize) -> Result<(V, V, Option<M>), TransmissionError>,
+    read: impl Fn(usize) -> Result<(V, V, Option<M>), TransmissionError> + Sync,
     mut sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
 ) -> Result<RegionalFit, TransmissionError> {
     let n = axis.times.len();
@@ -254,46 +254,63 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]>, M: AsRef<[bool]>>(
         groups: config.groups,
         layout,
     };
-    let mut shared = Vec::new();
-    let mut previous = Vec::new();
-    let mut exceptional = Vec::new();
-    for i in 0..count {
-        if (progress.cancel)(i, count) {
-            break;
-        }
-        let (values, errors, mask) = pixel(i)?;
-        let data = TransmissionData {
+    let shared = Mutex::default();
+    fn data<'a, V: AsRef<[f64]>, M: AsRef<[bool]>>(
+        axis: &'a PixelAxis<'_>,
+        (values, errors, mask): &'a (V, V, Option<M>),
+    ) -> TransmissionData<'a> {
+        TransmissionData {
             times_us: axis.times,
             bin_edges_us: axis.edges,
             incident_flux: axis.flux,
             transmission: values.as_ref(),
             sigma: errors.as_ref(),
             excluded: mask.as_ref().map(AsRef::as_ref),
-        };
-        let domain: Vec<_> = axis
-            .global
-            .iter()
-            .enumerate()
-            .map(|(j, &unused)| {
-                unused
-                    || data.excluded.is_some_and(|m| m[j])
-                    || (data.bin_edges_us.is_some() && data.sigma[j] == f64::INFINITY)
-            })
-            .collect();
-        if domain != previous {
-            exceptional.clear();
         }
-        let levels = if domain == axis.global {
-            &mut shared
-        } else {
-            &mut exceptional
-        };
-        let result = fit_cached(&data, config, levels, Some(&domain), control);
-        previous = domain;
-        if matches!(&result, Err(TransmissionError::IterationLimit(s)) if s.cancelled) {
-            break;
-        }
-        sink(i, &data, result);
     }
+    control.visit_pixels(
+        count,
+        |i| (progress.cancel)(i, count),
+        |i, (previous, exceptional): &mut (Vec<bool>, Mutex<_>), local| {
+            let values = pixel(i)?;
+            let data = data(&axis, &values);
+            let domain: Vec<_> = axis
+                .global
+                .iter()
+                .enumerate()
+                .map(|(j, &unused)| {
+                    unused
+                        || data.excluded.is_some_and(|m| m[j])
+                        || (data.bin_edges_us.is_some() && data.sigma[j] == f64::INFINITY)
+                })
+                .collect();
+            let levels = if domain == axis.global {
+                &shared
+            } else {
+                if domain != *previous {
+                    *exceptional = Mutex::default();
+                    previous.clone_from(&domain);
+                }
+                &*exceptional
+            };
+            let result = fit_cached(&data, config, levels, Some(&domain), local);
+            Ok((values, result))
+        },
+        |i, result: Result<_, TransmissionError>| match result {
+            Ok((values, fit)) => sink(i, &data(&axis, &values), fit),
+            Err(error) => sink(
+                i,
+                &TransmissionData {
+                    times_us: axis.times,
+                    bin_edges_us: axis.edges,
+                    incident_flux: axis.flux,
+                    transmission: &[],
+                    sigma: &[],
+                    excluded: None,
+                },
+                Err(error),
+            ),
+        },
+    );
     Ok((region_fit, held_nuisance))
 }

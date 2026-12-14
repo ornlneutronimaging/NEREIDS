@@ -35,6 +35,9 @@ fn load<T: H5Type>(
 pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
     let g = file.create_group("results/map_report").map_err(error)?;
     super::write_bool_attr(&g, "complete", m.complete)?;
+    if let Some(workers) = m.threads_used {
+        super::write_u64_attr(&g, "threads_used", workers as u64)?;
+    }
     super::write_bool_attr(&g, "unweighted", m.unweighted)?;
     super::fields::write(&g, "provenance", &m.provenance)?;
     let ds = g.new_dataset_builder();
@@ -141,6 +144,10 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
     }
     Ok(Some(MapReport {
         complete: super::read_bool_attr(&g, "complete")?,
+        threads_used: super::optional_attr(&g, "threads_used", super::read_u64_attr)?
+            .map(usize::try_from)
+            .transpose()
+            .map_err(error)?,
         unweighted: super::read_bool_attr(&g, "unweighted")?,
         provenance: provenance.into(),
         names,

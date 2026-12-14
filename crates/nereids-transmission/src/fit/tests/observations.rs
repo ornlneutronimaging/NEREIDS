@@ -53,11 +53,16 @@ pub(super) fn infinite_sigma_per_pixel() {
         sigma: &[inf, 0.1, 0.1, inf, inf, inf],
     };
     let builds = PREPARED_BUILDS.get();
-    let map = map_transmission(
+    let map = map_transmission_with_control(
         &cube,
         &cfg,
         &Progress {
             cancel: &|_, _| false,
+        },
+        None,
+        &FitControl {
+            threads: Some(1),
+            ..FitControl::new(500)
         },
     )
     .unwrap();
@@ -86,11 +91,16 @@ pub(super) fn infinite_sigma_per_pixel() {
         ]),
         ..cube
     };
-    let ranged = map_transmission(
+    let ranged = map_transmission_with_control(
         &ranged,
         &cfg,
         &Progress {
             cancel: &|_, _| false,
+        },
+        None,
+        &FitControl {
+            threads: Some(1),
+            ..FitControl::new(500)
         },
     )
     .unwrap();
@@ -498,4 +508,34 @@ pub(super) fn solver_error_roles(config: &TransmissionConfig, times: &[f64]) {
         (path.value, path.bound, path.standard_error),
         (26., ActiveBound::Upper, None)
     );
+}
+
+pub(super) fn worker_failure() {
+    use nereids_core::solver::PixelWorkerStopped;
+    let control = FitControl {
+        threads: Some(2),
+        ..FitControl::new(10)
+    };
+    let mut results = Vec::new();
+    control.visit_pixels(
+        12,
+        |_| false,
+        |i, _: &mut (), _| {
+            assert_ne!(i, 1, "synthetic worker panic");
+            Ok::<_, PixelWorkerStopped>(i)
+        },
+        |i, result| {
+            assert_eq!(i, results.len());
+            results.push(result);
+        },
+    );
+    assert_eq!(results.len(), 12);
+    let parallel = std::thread::available_parallelism().is_ok_and(|n| n.get() > 1);
+    for (i, result) in results.into_iter().enumerate() {
+        if i == 0 || (parallel && (4..8).contains(&i)) {
+            assert_eq!(result, Ok(i));
+        } else {
+            assert_eq!(result, Err(PixelWorkerStopped { pixel: i }));
+        }
+    }
 }

@@ -1,10 +1,10 @@
 use crate::run::Inputs;
 use crate::*;
 use nereids_counts::{
-    ActiveBound, Beam, BeamShape, Calibration, CalibrationKernel, CountsConfig, CountsCube,
-    CountsData, CountsError, CountsFit, CountsGroup, FitControl, Parameter, Reference,
-    calibrate_counts_with_control, fit_counts, fit_counts_with_control, fit_open_beam_shape,
-    map_counts,
+    ActiveBound, Beam, BeamShape, Calibration, CalibrationKernel, CountsConfig, CountsData,
+    CountsError, CountsFit, CountsGroup, FitControl, Parameter, Reference,
+    calibrate_counts_with_control, fit_counts_with_control, fit_open_beam_shape,
+    visit_counts_pixels,
 };
 use nereids_physics::calibration::CalibrationStatistics;
 use std::sync::Arc;
@@ -60,6 +60,7 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
             )
             .with_remedy(Remedy::WidenFitRange),
         ),
+        CountsError::WorkerStopped(worker) => worker.into(),
         CountsError::FreeModeratorMap => AnalysisError::Input(detail.into()),
         CountsError::InvalidInput(reason) => AnalysisError::Input(Diagnostic::explained(
             "Check the counts and fit settings.",
@@ -638,45 +639,31 @@ pub(super) fn map(
         report(Selection::Pixel(p.0, p.1), input, data, &config, f)
     };
     let mut done = 0;
-    for chunk in coords.chunks(8) {
-        let regions = chunk
-            .iter()
-            .map(|&(y, x)| region(input, &Selection::Pixel(y, x)))
-            .collect::<Vec<_>>();
-        if regions.iter().any(Result::is_err) {
-            for (&(y, x), region) in chunk.iter().zip(regions) {
-                if progress(done, total, None) {
-                    return Ok(());
-                }
-                let result = region.and_then(|d| {
-                    fit_counts(&d, &calibration, &config)
-                        .map(|f| store(out, (y, x), &d, f))
-                        .map_err(error)
-                });
-                crate::report::store_pixel(out, (y, x), result);
-                done += 1;
+    let control = crate::run::parallel_control(input.settings, &|_, _, _| false);
+    visit_counts_pixels(
+        total,
+        &calibration,
+        &config,
+        &control,
+        &|i, n| progress(i, n, None),
+        |i| {
+            let (y, x) = coords[i];
+            region(input, &Selection::Pixel(y, x))
+        },
+        |i, result| {
+            if i == 0 {
+                out.threads_used = Some(control.pixel_workers(total));
             }
-            if done == total {
-                progress(total, total, None);
-            }
-            continue;
-        }
-        let cube = CountsCube {
-            regions: regions.into_iter().collect::<Result<_, _>>()?,
-        };
-        let base = done;
-        let part = map_counts(&cube, &calibration, &config, &|i, n| {
-            (i < n || base + i == total) && progress(base + i, total, None)
-        })
-        .map_err(error)?;
-        for ((f, d), &p) in part.fits.into_iter().zip(&cube.regions).zip(chunk) {
-            let result = f.map(|f| store(out, p, d, f)).map_err(error);
+            let p = coords[i];
+            let result =
+                result.and_then(|(data, fit)| fit.map(|f| store(out, p, &data, f)).map_err(error));
             crate::report::store_pixel(out, p, result);
             done += 1;
-        }
-        if !part.complete {
-            break;
-        }
+        },
+    )
+    .map_err(error)?;
+    if done == total {
+        progress(total, total, None);
     }
     Ok(())
 }

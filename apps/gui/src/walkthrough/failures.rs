@@ -56,7 +56,7 @@ fn check(gui: &mut Gui, visit: &mut Visit<'_>, op: Operation, expected: &str) {
     gui.get_by_label(&n.summary);
     gui.get_by_label("Show log");
     gui.get_by_label("Copy report");
-    assert!(n.summary.matches('.').count() <= 2);
+    assert!(n.summary.trim_end_matches('.').split(". ").count() <= 2);
     for bad in [
         "{",
         "}",
@@ -351,8 +351,7 @@ fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     let groups = s.isotope_groups.clone();
     s.isotope_entries.push(entry.clone());
     gui.run_steps(3);
-    let unavailable =
-        "The selected library has no data for Fe-60. Choose another library or remove the isotope.";
+    let unavailable = "Fe-60 is not available in ENDF/B-VIII.1. Choose a library that lists it (JEFF-3.3, JENDL-5, TENDL-2023).";
     gui.get_by_label(unavailable);
     gui.get_by_label("Load local data");
     assert!(gui.state().state.notices.latest.severity == Severity::Warning);

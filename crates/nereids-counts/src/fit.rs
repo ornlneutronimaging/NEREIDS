@@ -466,43 +466,94 @@ pub fn map_counts(
             Err(e) => pool_error = Some(e),
         }
     }
-    let mut levels = Vec::new();
-    let mut previous_mask = None;
     let mut fits = Vec::with_capacity(cube.regions.len());
-    for (i, region) in cube.regions.iter().enumerate() {
-        if progress(i + usize::from(shared), total) {
-            break;
-        }
-        if region.excluded.as_deref() != previous_mask {
-            levels.clear();
-            previous_mask = region.excluded.as_deref();
-        }
-        let result = if region
-            .excluded
-            .as_ref()
-            .is_some_and(|m| m.iter().all(|&v| v))
-        {
-            Err(CountsError::NoCounts)
-        } else if let Some(e) = &pool_error {
-            Err(e.clone())
-        } else {
-            solve(
-                region,
-                calibration,
-                &regional,
-                &mut levels,
-                &region.observed(),
-                config.keep_map_spectra,
-                &FitControl::new(config.max_iterations),
-            )
-        };
-        fits.push(result);
-    }
+    visit_counts_pixels(
+        cube.regions.len(),
+        calibration,
+        &regional,
+        &FitControl::new(config.max_iterations),
+        &|i, _| progress(i + usize::from(shared), total),
+        |i| match &pool_error {
+            Some(e)
+                if !cube.regions[i]
+                    .excluded
+                    .as_ref()
+                    .is_some_and(|m| m.iter().all(|&v| v)) =>
+            {
+                Err(e.clone())
+            }
+            _ => Ok(&cube.regions[i]),
+        },
+        |_, fit| fits.push(fit.and_then(|(_, fit)| fit)),
+    )?;
     let complete = fits.len() == cube.regions.len();
     if complete {
         progress(total, total);
     }
     Ok(CountsMap { complete, fits })
+}
+
+/// Fit spectra on common bin edges with any shared beam shape already determined.
+pub fn visit_counts_pixels<
+    'a,
+    D: std::borrow::Borrow<CountsData> + Send,
+    E: Send + From<nereids_core::solver::PixelWorkerStopped>,
+>(
+    count: usize,
+    calibration: &Calibration,
+    config: &'a CountsConfig,
+    control: &FitControl,
+    progress: &Progress<'_>,
+    read: impl Fn(usize) -> Result<D, E> + Sync,
+    store: impl FnMut(usize, Result<(D, Result<CountsFit, CountsError>), E>),
+) -> Result<(), CountsError> {
+    if config
+        .moderator
+        .as_ref()
+        .is_some_and(|m| m.shape.iter().any(|p| p.free()))
+    {
+        return Err(CountsError::FreeModeratorMap);
+    }
+    #[derive(Default)]
+    struct Cache<'a> {
+        mask: Option<Arc<[bool]>>,
+        edges: Arc<[f64]>,
+        levels: Vec<Arc<Prepared<'a>>>,
+    }
+    control.visit_pixels(
+        count,
+        |i| progress(i, count),
+        |i, cache: &mut Cache<'a>, local| {
+            let pixel = read(i)?;
+            let region = pixel.borrow();
+            if region.excluded != cache.mask || region.bin_edges_us != cache.edges {
+                cache.levels.clear();
+                cache.mask.clone_from(&region.excluded);
+                cache.edges.clone_from(&region.bin_edges_us);
+            }
+            let result = region.validate().and_then(|()| {
+                if region
+                    .excluded
+                    .as_ref()
+                    .is_some_and(|m| m.iter().all(|&v| v))
+                {
+                    return Err(CountsError::NoCounts);
+                }
+                solve(
+                    region,
+                    calibration,
+                    config,
+                    &mut cache.levels,
+                    &region.observed(),
+                    config.keep_map_spectra,
+                    local,
+                )
+            });
+            Ok((pixel, result))
+        },
+        store,
+    );
+    Ok(())
 }
 
 fn pooled_shape(

@@ -615,7 +615,7 @@ pub(super) fn state_from_snapshot(
             Some(e) => e != *exposure.as_ref().map_err(|e| e.to_string())?,
             None => false,
         };
-        Ok(settings != &source.settings
+        Ok(!crate::edits::same_fit_settings(&source.settings, settings)
             || geometry != source.geometry
             || source.endf_library.as_deref().is_some_and(|s| s != library)
             || detected_count.is_some_and(|count| count != source.detected_count)

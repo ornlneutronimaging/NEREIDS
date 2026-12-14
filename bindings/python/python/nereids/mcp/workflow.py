@@ -407,6 +407,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         "detected_count": result.detected_count,
         "exposure_source": result.exposure_source,
         "complete": result.complete,
+        "threads_used": result.threads_used,
         "errors_scaled_by_residual_variance": result._report.unweighted,
         "status_counts": counts,
         "input_kind": input_kind,

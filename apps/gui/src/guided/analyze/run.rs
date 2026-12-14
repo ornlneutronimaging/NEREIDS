@@ -155,11 +155,7 @@ pub(crate) fn calibrate_pixel(
     let (y, x) = state
         .selected_pixel
         .ok_or_else(crate::notice::operation::missing_reference_pixel)?;
-    let mut p = Panel::new(state)?;
-    if p.settings.path == FitPath::Counts {
-        let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        p.settings.threads = Some(cores.saturating_sub(1).clamp(1, 4));
-    }
+    let p = Panel::new(state)?;
     let r = nereids_analysis::calibrate(
         &p.dataset,
         &Target::Pixel(y, x),

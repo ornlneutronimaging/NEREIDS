@@ -161,6 +161,15 @@ pub(crate) struct Inputs {
     uncertainty: u64,
 }
 
+pub(crate) fn same_fit_settings(a: &FitSettings, b: &FitSettings) -> bool {
+    if a.threads == b.threads {
+        return a == b;
+    }
+    let mut saved = a.clone();
+    saved.threads = b.threads;
+    saved == *b
+}
+
 impl Inputs {
     pub(crate) fn read(s: &AppState) -> Self {
         let settings = match s.fit_input {
@@ -232,7 +241,7 @@ impl Inputs {
             "Isotopes"
         } else if a.groups != c.groups {
             q::DENSITY.name
-        } else if self.settings != b.settings {
+        } else if !same_fit_settings(&self.settings, &b.settings) {
             "Fit settings"
         } else if target != Some(Selection::Pixel) && self.rois != b.rois {
             "Regions"
@@ -554,7 +563,7 @@ pub(crate) fn restored(
             inputs.calibration = p.calibration.clone();
             if changed {
                 inputs.geometry = p.geometry;
-                if settings != Some(&p.settings) {
+                if settings.is_none_or(|s| !same_fit_settings(&p.settings, s)) {
                     inputs.settings = p.settings.clone();
                 }
                 inputs.path = match p.settings.path {

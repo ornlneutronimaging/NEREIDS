@@ -35,6 +35,7 @@ class CountsMap(_Map):
     converged_map: np.ndarray
     exposure_source: str | None = field(init=False, default=None)
     detected_count: int = field(init=False, default=0)
+    threads_used: int | None = field(init=False, default=None)
     fits: np.ndarray = field(repr=False, compare=False)
     errors: np.ndarray = field(repr=False, compare=False)
     complete: bool = True

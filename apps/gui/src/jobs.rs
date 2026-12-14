@@ -710,9 +710,19 @@ pub(crate) fn fetch(
             .any(|g| g.enabled && g.overall_status() == EndfStatus::Loaded);
     missing.sort();
     missing.dedup();
+    let unavailable = missing
+        .iter()
+        .map(|symbol| {
+            nereids_core::types::Isotope::parse(symbol).map_or_else(
+                || format!("Invalid isotope {symbol}."),
+                |iso| nereids_io::endf::unavailable(&iso, s.endf_library).to_string(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     if work.is_empty() {
         if !missing.is_empty() {
-            s.notices.unavailable(&missing.join(", "), loaded, None);
+            s.notices.unavailable(&unavailable, loaded, None);
         }
         return;
     }
@@ -732,11 +742,15 @@ pub(crate) fn fetch(
             receive(w, f);
         }
         if !missing.is_empty() {
-            w.notices.unavailable(
-                &missing.join(", "),
-                partial,
-                (!detail.is_empty()).then(|| detail.join("\n")),
-            );
+            if detail.is_empty() {
+                w.notices.unavailable(&unavailable, partial, None);
+            } else {
+                if !unavailable.is_empty() {
+                    detail.insert(0, unavailable);
+                }
+                w.notices
+                    .unavailable(&missing.join(", "), partial, Some(detail.join("\n")));
+            }
         }
     });
 }

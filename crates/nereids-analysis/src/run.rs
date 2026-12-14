@@ -383,6 +383,24 @@ pub fn fit(
     }
 }
 
+pub(super) fn parallel_control<'a>(
+    settings: &FitSettings,
+    progress: &'a dyn Fn(usize, f64, f64) -> bool,
+) -> nereids_core::solver::FitControl<'a> {
+    let mut control = settings.control(progress);
+    control.threads.get_or_insert_with(|| {
+        std::env::var("RAYON_NUM_THREADS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| {
+                let cores = std::thread::available_parallelism().map_or(1, usize::from);
+                cores.saturating_sub(1).clamp(1, 4)
+            })
+    });
+    control
+}
+
 /// Start from the dataset's time origin and flight path, holding any supplied calibration's
 /// pulse kernel constant and using its energy scale for bin selection.
 pub fn calibrate(
@@ -405,7 +423,13 @@ pub fn calibrate(
     let settings = defaults::reference(settings, dataset.geometry)?;
     let inputs = Inputs::for_operation(dataset, reference, &settings, calibration, true)?;
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
-    let control = settings.control(&notify);
+    let control = if settings.path == FitPath::Counts
+        && dataset.shape().0 >= nereids_counts::MIN_PARALLEL_CALIBRATION_BINS
+    {
+        parallel_control(&settings, &notify)
+    } else {
+        settings.control(&notify)
+    };
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
             transmission::calibrate(&inputs, &spectrum(dataset, selection)?, &control)?

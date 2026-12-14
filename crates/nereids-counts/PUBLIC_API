@@ -111,6 +111,31 @@ let fit = fit_counts(&data, &cal, &config).unwrap();
 assert!(fit.half_deviance < 1e-12);
 ```
 
+## CountsCube
+
+```rust
+use nereids_counts::{CountsCube, CountsData};
+let region = CountsData { bin_edges_us: vec![100., 101.].into(), open: vec![10],
+    sample: vec![8], exposure_ratio: 1., ..Default::default() };
+let cube = CountsCube { regions: vec![region; 2] };
+assert_eq!(cube.regions[1].sample, [8]);
+```
+
+## regions
+
+```rust
+let cube = nereids_counts::CountsCube { regions: Vec::new() };
+assert!(cube.regions.is_empty());
+```
+
+## fits
+
+```rust
+use nereids_counts::{CountsMap, CountsError};
+let report = CountsMap { complete: true, fits: vec![Err(CountsError::NoCounts)] };
+assert_eq!(report.fits[0].as_ref().unwrap_err(), &CountsError::NoCounts);
+```
+
 ## map_counts
 
 ```rust

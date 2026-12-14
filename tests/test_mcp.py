@@ -24,6 +24,9 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         directory.mkdir()
         _check_manifest(directory, case)
 
+    if "bad_mode" in cases:
+        with pytest.raises(ValueError, match=r"Be-10 .*JEFF-3.3.*JENDL-5"):
+            server.load_endf("Be-10", library="jeff3.3")
     if "transmission" in cases:
         _check_cube_mean(tmp_path, monkeypatch)
         _check_tiff_frame_order(tmp_path, monkeypatch)

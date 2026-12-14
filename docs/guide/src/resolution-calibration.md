@@ -125,8 +125,10 @@ calibrant yields a contaminated, non-transferable result:
   choice; **temperature** is sensitive — calibrate carefully before trusting a
   fitted temperature.
 - **The resolution *width* is well-determined; the resolution *family* is not,
-  from a calibrant alone.** The `ic` kernel anchors its *mode* at zero offset, so a
-  right-skewed pulse's centroid lags by ~1/α(E), shifting a broadened dip's
-  apparent energy. For the `a1=0` prompt law that lag is **≈1/√E — the same basis as
-  a flight-path (`L_scale`) error** (leading-order for `a1≠0`) — so absolute dip
-  position cannot distinguish an asymmetric kernel from a small `L` miscalibration. Fit the time offset and flight path within bounds supported by instrument metrology, and inspect their covariance with the fitted resolution parameters.
+  from a calibrant alone.** The moderator kernel is anchored at
+  emission. Its pulse is zero for negative delays. The fit uses the time
+  origin and flight path to place the response on the detector clock.
+  A change in pulse delay can shift a resonance in much the same way as a
+  change in geometry. Fit the time origin and flight path within bounds
+  supported by instrument metrology and inspect their covariance with the
+  fitted resolution parameters.

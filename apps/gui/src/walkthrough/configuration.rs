@@ -1,0 +1,102 @@
+use super::*;
+
+fn select_material(gui: &mut Gui, z: u32, a: u32, submit: &str, target: crate::state::FetchTarget) {
+    finish_selection(gui, submit, target, fixture::material(z, a));
+}
+
+pub(super) fn finish_selection(
+    gui: &mut Gui,
+    submit: &str,
+    target: crate::state::FetchTarget,
+    material: nereids_endf::resonance::ResonanceData,
+) {
+    use crate::state::EndfFetchResult;
+    let (z, a) = (material.isotope.z(), material.isotope.a());
+    gui.get(By::new().role(Role::Button).label(submit))
+        .click_accesskit();
+    gui.step();
+    let state = &mut gui.state_mut().state;
+    crate::jobs::receive(
+        state,
+        EndfFetchResult {
+            z,
+            a,
+            symbol: format!("{}-{a}", endf_mat::element_symbol(z).unwrap()),
+            target,
+            result: Ok(material),
+        },
+    );
+    gui.run_steps(2);
+}
+
+pub(super) fn add_iron(gui: &mut Gui) {
+    press(gui, "Add Isotope...");
+    press(gui, "Fe");
+    press(gui, "Fe-56");
+    select_material(
+        gui,
+        26,
+        56,
+        "Add selected",
+        crate::state::FetchTarget::Configure,
+    );
+}
+
+pub(super) fn configure(gui: &mut Gui) {
+    use crate::state::FetchTarget;
+    step(gui, GuidedStep::Configure);
+    number(gui, "Flight path", fixture::PATH_M);
+    number(gui, "Time origin", fixture::T0_US);
+    combo(gui, "Family", "Gaussian");
+    for name in ["Timing width", "Path width"] {
+        assert_eq!(
+            gui.get(By::new().role(Role::SpinButton).label(name))
+                .value()
+                .as_deref(),
+            Some("Enter value")
+        );
+    }
+    shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowRight);
+    assert!(
+        gui.state()
+            .state
+            .notices
+            .latest
+            .detail
+            .contains("both timing and path widths")
+    );
+    press(gui, "Dismiss message");
+    number(gui, "Timing width", 1.);
+    number(gui, "Path width", 0.01);
+    if !gui.state().state.expert {
+        activate(gui, Role::CheckBox, "Expert");
+    }
+    press(gui, "Add Isotope...");
+    press(gui, "Fe");
+    press(gui, "Fe-56");
+    select_material(gui, 26, 56, "Add selected", FetchTarget::Configure);
+    press(gui, "Add Element...");
+    press(gui, "F");
+    select_material(gui, 9, 19, "Add F Group", FetchTarget::Configure);
+    let s = &gui.state().state;
+    assert_eq!(s.geometry.time_zero_us.unwrap_or(f64::NAN), fixture::T0_US);
+    assert_eq!(
+        s.geometry.flight_path_m.unwrap_or_default(),
+        fixture::PATH_M
+    );
+    assert_eq!(s.isotope_entries[0].symbol, "Fe-56");
+    assert_eq!(s.isotope_groups[0].members[0].ratio, 1.);
+    assert!(
+        s.isotope_entries[0].resonance_data.is_some()
+            && s.isotope_groups[0].members[0].resonance_data.is_some()
+    );
+    assert!(s.resolution_enabled);
+
+    assert!(matches!(
+        s.resolution_mode,
+        crate::state::ResolutionMode::Gaussian {
+            delta_t_us: Some(1.0),
+            delta_l_m: Some(0.01)
+        }
+    ));
+}

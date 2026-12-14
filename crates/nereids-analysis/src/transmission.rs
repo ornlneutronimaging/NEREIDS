@@ -633,6 +633,7 @@ pub(super) fn map(
     });
     let invalid = coords.len() - valid.len();
     let domain = out.domain_excluded.clone();
+    let control = crate::run::parallel_control(input.settings, &|_, _, _| false);
     let (regional, held) = visit_transmission_pixels(
         PixelAxis {
             count: valid.len(),
@@ -646,7 +647,7 @@ pub(super) fn map(
             cancel: &|d, _| progress(invalid + d, coords.len(), None),
         },
         nuisance.as_ref(),
-        &FitControl::new(input.settings.max_iterations),
+        &control,
         |i| {
             let (y, x) = valid[i];
             let data = spectrum(input.dataset, &Selection::Pixel(y, x))
@@ -660,6 +661,9 @@ pub(super) fn map(
             Ok((data.values, data.uncertainty, Some(flags)))
         },
         |i, data, f| {
+            if i == 0 {
+                out.threads_used = Some(control.pixel_workers(valid.len()));
+            }
             let p = valid[i];
             let result = f
                 .map(|f| {

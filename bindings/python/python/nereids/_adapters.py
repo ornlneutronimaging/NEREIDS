@@ -325,6 +325,7 @@ class _Map:
         obj = cls.__new__(cls)
         obj._report, obj._keep = report, keep
         obj.complete = report.complete
+        obj.threads_used = report.threads_used
         obj.exposure_source = report.exposure_source
         obj.detected_count = report.detected_count
         obj._groups = report.provenance.settings.spectrum.groups

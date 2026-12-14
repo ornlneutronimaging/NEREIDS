@@ -279,10 +279,10 @@ fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
                     let known_a: std::collections::HashSet<u32> =
                         retrieval::known_isotopes_for(z, lib).into_iter().collect();
                     let natural = nereids_core::types::Isotope::natural_isotopes(z);
-                    let missing_a: Vec<u32> = natural
+                    let missing: Vec<_> = natural
                         .iter()
-                        .map(|(iso, _)| iso.a())
-                        .filter(|a| !known_a.contains(a))
+                        .filter(|(iso, _)| !known_a.contains(&iso.a()))
+                        .map(|(iso, _)| retrieval::unavailable(iso, lib).to_string())
                         .collect();
                     let lib_label = super::design::library_name(lib);
 
@@ -298,23 +298,12 @@ fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
                             .collect();
                         ui.label(parts.join(", "));
 
-                        if !missing_a.is_empty() {
-                            let missing_list: Vec<String> =
-                                missing_a.iter().map(|a| format!("{sym}-{a}")).collect();
+                        for message in &missing {
                             ui.add_space(2.0);
                             ui.label(
-                                egui::RichText::new(format!(
-                                    "⚠ {lib_label} is missing {}: {}. \
-                                     Switch library or add isotopes individually.",
-                                    if missing_a.len() == 1 {
-                                        "1 natural isotope"
-                                    } else {
-                                        "natural isotopes"
-                                    },
-                                    missing_list.join(", "),
-                                ))
-                                .color(c.warning)
-                                .size(crate::theme::size(ui, 11.0)),
+                                egui::RichText::new(message)
+                                    .color(c.warning)
+                                    .size(crate::theme::size(ui, 11.0)),
                             );
                         }
 
@@ -326,7 +315,7 @@ fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
                             let fetching = state.is_fetching_endf;
                             ui.label(lib_label);
                             let already = state.isotope_groups.iter().any(|g| g.z == z);
-                            let covered = missing_a.is_empty();
+                            let covered = missing.is_empty();
                             if crate::theme::control(
                                 ui,
                                 !fetching && !already && covered,
@@ -451,10 +440,12 @@ fn table_contents(ui: &mut egui::Ui, state: &mut AppState) {
                                     egui::RichText::new(format!("{lib_label} eval available"))
                                         .color(c.success),
                                 );
-                            } else {
+                            } else if let Ok(iso) = nereids_core::types::Isotope::new(cz, ca) {
                                 ui.label(
-                                    egui::RichText::new(format!("No {lib_label} eval"))
-                                        .color(c.warning),
+                                    egui::RichText::new(
+                                        retrieval::unavailable(&iso, lib).to_string(),
+                                    )
+                                    .color(c.warning),
                                 );
                             }
                         });

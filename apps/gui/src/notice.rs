@@ -293,13 +293,13 @@ impl Notices {
     }
 
     pub(crate) fn unavailable(&mut self, symbols: &str, partial: bool, detail: Option<String>) {
-        let error = if detail.is_some() {
-            crate::notice::operation::fetch_failed(symbols)
-        } else {
-            crate::notice::operation::unavailable_isotope(symbols)
+        let (summary, detail) = match detail {
+            Some(detail) => (
+                crate::notice::operation::fetch_failed(symbols).summary(),
+                format!("{symbols}\n{detail}"),
+            ),
+            None => (symbols.to_owned(), symbols.to_owned()),
         };
-        let summary = error.summary();
-        let detail = format!("{symbols}\n{}", detail.unwrap_or_else(|| error.to_string()));
         if partial {
             let action = if self.source == GuidedStep::Configure {
                 Action::LocalData

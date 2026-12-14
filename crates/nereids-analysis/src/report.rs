@@ -85,6 +85,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
     }
     MapReport {
         complete: false,
+        threads_used: Some(0),
         provenance: input.provenance.clone(),
         names: vec![],
         parameter_names: vec![],
