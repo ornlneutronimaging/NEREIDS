@@ -7,8 +7,12 @@ pub fn resolve_exposure(
     charges: Option<(f64, f64)>,
     override_ratio: Option<f64>,
 ) -> Result<Exposure, AnalysisError> {
-    reduce::resolve_exposure(charges, override_ratio)
-        .map_err(|err| AnalysisError::Input(err.to_string()))
+    reduce::resolve_exposure(charges, override_ratio).map_err(|err| match err {
+        nereids_io::error::IoError::InvalidParameter(message) => {
+            AnalysisError::Input(message.into())
+        }
+        _ => err.into(),
+    })
 }
 use std::sync::Arc;
 
@@ -151,16 +155,10 @@ pub fn normalized_spectrum(
     axis: &Axis,
     mask: Option<&Array2<bool>>,
     selection: &Selection,
-    normalized: &reduce::NormalizedData,
-    unweighted: bool,
+    values: &Array3<f64>,
+    uncertainty: Option<&Array3<f64>>,
 ) -> Result<SpectrumData, AnalysisError> {
-    transmission_spectrum(
-        axis,
-        mask,
-        selection,
-        &normalized.transmission,
-        (!unweighted).then_some(&normalized.uncertainty),
-    )
+    transmission_spectrum(axis, mask, selection, values, uncertainty)
 }
 
 fn transmission_spectrum(

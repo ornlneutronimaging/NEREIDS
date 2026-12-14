@@ -386,7 +386,7 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 if let Some(shift) = grid.max_shift {
                     ui.label(format!("Largest grid shift: {shift:.3e} standard errors"));
                 } else {
-                    ui.label("Grid shift unchecked (no interior parameter)");
+                    ui.label("Grid check requires a free parameter away from its bounds");
                 }
             }
             if let Some(reason) = result.termination {

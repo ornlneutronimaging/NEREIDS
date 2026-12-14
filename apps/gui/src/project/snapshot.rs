@@ -84,23 +84,26 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         .filter_map(|e| {
             e.resonance_data
                 .as_ref()
-                .map(|rd| (e.symbol.clone(), rd.clone()))
+                .map(|rd| (e.symbol.clone(), rd.as_ref().clone()))
         })
         .collect();
 
     for group in &state.isotope_groups {
         for member in &group.members {
             if let Some(ref rd) = member.resonance_data {
-                endf_cache.push((member.symbol.clone(), rd.clone()));
+                endf_cache.push((member.symbol.clone(), rd.as_ref().clone()));
             }
         }
     }
 
-    let normalized = state.normalized.as_ref().map(|nd| nd.transmission.clone());
+    let normalized = state
+        .normalized
+        .as_ref()
+        .map(|nd| nd.transmission.as_ref().clone());
     let normalized_uncertainty = state
         .normalized
         .as_ref()
-        .map(|nd| nd.uncertainty.clone())
+        .map(|nd| nd.uncertainty.as_ref().clone())
         .or_else(|| state.uncertainties.as_deref().cloned());
 
     let (
@@ -227,6 +230,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
     let binning = state.active_binning();
     ProjectSnapshot {
         reports: nereids_io::project::ProjectReports {
+            inputs: Some(crate::edits::saved(state)),
             fit: state
                 .pixel_fit_result
                 .as_ref()

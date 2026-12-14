@@ -25,12 +25,14 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
             label,
             super::blocked(state, crate::state::GuidedStep::Normalize),
         ) {
-            state.preparation_error = None;
-            if state.input_mode == InputMode::TiffPair {
-                normalize_data(state);
-            } else {
-                prepare_transmission(state);
-            }
+            crate::jobs::start(state, crate::notice::Operation::Normalize, |state| {
+                state.preparation_error = None;
+                if state.input_mode == InputMode::TiffPair {
+                    normalize_data(state);
+                } else {
+                    prepare_transmission(state);
+                }
+            });
         }
         ui.add_space(12.);
     }
@@ -84,11 +86,7 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
                 charges_changed(state);
             }
         }
-        if state.normalized.is_none() || state.energies.is_none() {
-            if let Some(error) = &state.preparation_error {
-                ui.label(error);
-            }
-        } else {
+        if state.normalized.is_some() && state.energies.is_some() {
             ui.label(format!(
                 "Transmission ready   ·   {} masked pixels",
                 state
@@ -159,7 +157,7 @@ fn preview_image_panel(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 pub(crate) struct PreviewSpectrum {
-    normalized: std::sync::Weak<nereids_io::reduce::NormalizedData>,
+    normalized: std::sync::Weak<crate::state::NormalizedData>,
     sample: std::sync::Weak<ndarray::Array3<f64>>,
     open: std::sync::Weak<ndarray::Array3<f64>>,
     source: SpectrumDataSource,
@@ -360,17 +358,17 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
             if state.show_resonance_dips && state.normalize_spectrum_axis == SpectrumAxis::EnergyEv
             {
-                let mut all_rd: Vec<nereids_endf::resonance::ResonanceData> = state
+                let mut all_rd: Vec<&nereids_endf::resonance::ResonanceData> = state
                     .isotope_entries
                     .iter()
                     .filter(|e| e.enabled && e.resonance_data.is_some())
-                    .filter_map(|e| e.resonance_data.clone())
+                    .filter_map(|e| e.resonance_data.as_deref())
                     .collect();
                 for g in &state.isotope_groups {
                     if g.enabled && g.overall_status() == EndfStatus::Loaded {
                         for m in &g.members {
                             if let Some(rd) = &m.resonance_data {
-                                all_rd.push(rd.clone());
+                                all_rd.push(rd);
                             }
                         }
                     }
@@ -384,13 +382,13 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 pub(crate) fn normalize_data(state: &mut AppState) {
     state.settings_changed();
 
-    let sample = match state.sample_data {
-        Some(ref d) => Arc::clone(d),
-        None => return,
-    };
-    let open_beam = match state.open_beam_data {
-        Some(ref d) => Arc::clone(d),
-        None => return,
+    let (Some(sample), Some(open_beam)) = (state.sample_data.clone(), state.open_beam_data.clone())
+    else {
+        state.notices.analysis(
+            crate::notice::Operation::Normalize,
+            crate::notice::operation::rebin_counts(),
+        );
+        return;
     };
 
     match state.exposure().and_then(|exposure| {
@@ -414,28 +412,30 @@ pub(crate) fn normalize_data(state: &mut AppState) {
                 Err(e) => {
                     state.normalized = None;
                     state.energies = None;
-                    state.status_message = format!("Energy conversion: {}", e);
+                    state
+                        .notices
+                        .analysis(crate::notice::Operation::Normalize, e);
                     return;
                 }
             }
 
-            state.normalized = Some(Arc::new(norm));
+            state.normalized = Some(Arc::new(norm.into()));
             state.uncertainty_is_estimated = false;
-            state.log_provenance(
-                ProvenanceEventKind::Normalized,
-                "Normalization complete (Method 2)",
-            );
-            state.status_message = match mask_err {
-                None => "Normalization complete".into(),
-                Some(e) => format!(
-                    "Normalization complete — pixel-mask detection failed \
-                     ({}), no pixel mask applied",
-                    e
-                ),
-            };
+            state.log_provenance(ProvenanceEventKind::Normalized, "Normalization complete");
+            if let Some(e) = mask_err {
+                state.notices.warn(
+                    "Pixel detection failed. Check the mask before fitting.",
+                    e.to_string(),
+                    crate::notice::Action::Log,
+                );
+            } else {
+                state.notices.info("Normalization complete".into());
+            }
         }
         Err(e) => {
-            state.status_message = format!("Normalization error: {}", e);
+            state
+                .notices
+                .analysis(crate::notice::Operation::Normalize, e);
         }
     }
 }
@@ -445,83 +445,80 @@ pub(crate) fn prepare_transmission(state: &mut AppState) {
     {
         return;
     }
-    if let Err(message) = prepare(state) {
-        state.status_message.clone_from(&message);
-        state.preparation_error = Some(message);
+    if let Err(error) = prepare(state) {
+        state.preparation_error = Some(error.to_string());
+        state
+            .notices
+            .analysis(crate::notice::Operation::Normalize, error);
     }
 }
 
-fn prepare(state: &mut AppState) -> Result<(), String> {
+fn prepare(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> {
     if state.input_mode != InputMode::TransmissionTiff && state.open_beam_data.is_none() {
-        return Err("An open beam is required to normalize and fit counts.".into());
+        return Err(crate::notice::operation::missing_beam());
     }
     let sample = state
         .sample_data
         .as_deref()
-        .ok_or("Load sample data first.")?;
+        .ok_or_else(crate::notice::operation::missing_sample)?;
     let energies = compute_energies(state, sample.dim().0)?;
     if state.input_mode != InputMode::TransmissionTiff {
         return normalize_hdf5_with_ob(state, energies);
     }
 
     let uncertainty =
-        nereids_analysis::transmission_uncertainty(state.uncertainties.clone(), state.unweighted)
-            .map_err(|e| e.to_string())?;
+        nereids_analysis::transmission_uncertainty(state.uncertainties.clone(), state.unweighted)?;
     state.normalized = Some(Arc::new(
-        nereids_analysis::prepare_transmission(&uncertainty, sample).map_err(|e| e.to_string())?,
+        nereids_analysis::prepare_transmission(&uncertainty, sample)?.into(),
     ));
     state.energies = Some(energies);
     if let Some(message) = state.set_detected_dead_pixels(None) {
         state.log_provenance(ProvenanceEventKind::ConfigChanged, message);
     }
     state.uncertainty_is_estimated = state.unweighted;
-    state.status_message = if state.unweighted {
-        "Unweighted transmission ready. Reported errors use the residual variance."
-    } else {
-        "Transmission ready with supplied uncertainties."
-    }
-    .into();
+    state.notices.info(
+        if state.unweighted {
+            "Unweighted transmission ready. Reported errors use the residual variance."
+        } else {
+            "Transmission ready with supplied uncertainties."
+        }
+        .into(),
+    );
     state.log_provenance(
         ProvenanceEventKind::Normalized,
-        state.status_message.clone(),
+        state.notices.latest.detail.clone(),
     );
     Ok(())
 }
 
 /// Normalize sample counts by open-beam counts with Poisson uncertainty.
-fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<(), String> {
+fn normalize_hdf5_with_ob(
+    state: &mut AppState,
+    energies: Vec<f64>,
+) -> Result<(), nereids_analysis::AnalysisError> {
     state.settings_changed();
 
     let sample_arc = state
         .sample_data
         .as_ref()
-        .ok_or("Load sample data first.")?
+        .ok_or_else(crate::notice::operation::missing_sample)?
         .clone();
     let ob_arc = state
         .open_beam_data
         .as_ref()
-        .ok_or("Load open beam data first.")?
+        .ok_or_else(crate::notice::operation::missing_beam)?
         .clone();
 
     if sample_arc.shape() != ob_arc.shape() {
-        let message = format!(
-            "Sample dimensions {} differ from open-beam dimensions {}.",
-            crate::fit_display::dimensions(sample_arc.shape()),
-            crate::fit_display::dimensions(ob_arc.shape())
-        );
+        let message = crate::notice::operation::unmatched_beam(sample_arc.shape(), ob_arc.shape());
         state.open_beam_data = None;
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
         return Err(message);
     }
 
-    let result = nereids_analysis::normalize(
-        &sample_arc,
-        &ob_arc,
-        state.exposure().map_err(|e| e.to_string())?,
-        state.detect_pixels,
-    )
-    .map_err(|e| format!("Normalization failed: {e}"))?;
+    let result =
+        nereids_analysis::normalize(&sample_arc, &ob_arc, state.exposure()?, state.detect_pixels)?;
     let normalized = result.data;
     let (mask_notice, mask_err) = match result.detected {
         Ok(detected) => (state.set_detected_dead_pixels(Some(detected)), None),
@@ -532,24 +529,26 @@ fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<()
     }
 
     state.energies = Some(energies);
-    state.normalized = Some(Arc::new(normalized));
+    state.normalized = Some(Arc::new(normalized.into()));
     state.uncertainty_is_estimated = false;
     state.log_provenance(
         ProvenanceEventKind::Normalized,
         "HDF5 normalized with open beam (T = sample/OB)",
     );
-    state.status_message = match mask_err {
-        None => "Normalized with open beam — counts-domain fitting available".into(),
-        Some(e) => format!(
-            "Normalized with open beam — pixel-mask detection failed ({}), \
-             detected mask not applied",
-            e
-        ),
-    };
+    if let Some(e) = mask_err {
+        state.notices.warn(
+            "Pixel detection failed. Check the mask before fitting.",
+            e.to_string(),
+            crate::notice::Action::Log,
+        );
+    } else {
+        state.notices.info("Normalization complete".into());
+    }
     Ok(())
 }
 
 pub(crate) fn charges_changed(state: &mut AppState) {
+    state.unsaved = true;
     state.preparation_error = None;
     if state.input_mode != InputMode::TransmissionTiff {
         state.normalized = None;
@@ -559,9 +558,8 @@ pub(crate) fn charges_changed(state: &mut AppState) {
 }
 
 pub(crate) fn beamline_changed(state: &mut AppState) {
-    state.fm_spectrum = None;
-    state.fm_per_isotope_spectra.clear();
-    state.detect_results.clear();
+    state.fm_stale = true;
+    state.detect_stale = true;
     state.settings_changed();
     state.mark_dirty(crate::state::GuidedStep::Normalize);
     state.preparation_error = None;
@@ -570,7 +568,9 @@ pub(crate) fn beamline_changed(state: &mut AppState) {
             Ok(energies) => state.energies = Some(energies),
             Err(message) => {
                 state.energies = None;
-                state.status_message = message;
+                state
+                    .notices
+                    .analysis(crate::notice::Operation::Normalize, message);
             }
         }
     } else {
@@ -579,33 +579,29 @@ pub(crate) fn beamline_changed(state: &mut AppState) {
 }
 
 /// Compute energy bin centers using the loaded spectrum and its units.
-pub(crate) fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> {
-    state.spectrum_values().ok_or_else(|| {
-        "No spectrum file loaded — a spectrum file is required to define \
-         the energy axis. Load a spectrum file in the Load step before \
-         proceeding to normalization."
-            .to_string()
-    })?;
-
+pub(crate) fn compute_energies(
+    state: &AppState,
+    n_tof: usize,
+) -> Result<Vec<f64>, nereids_analysis::AnalysisError> {
+    use nereids_analysis::AnalysisError;
+    state
+        .spectrum_values()
+        .ok_or_else(crate::notice::operation::missing_axis)?;
     if state.axis.unit == SpectrumUnit::TofMicroseconds {
-        state
-            .require_flight_path()
-            .map_err(|_| crate::state::MEASURED_TIME_PATH_REQUIRED)?;
+        state.require_flight_path().map_err(|_| {
+            AnalysisError::Geometry(crate::state::MEASURED_TIME_PATH_REQUIRED.into())
+        })?;
     }
     let scale = nereids_analysis::energy_scale(
         state.geometry,
         state.axis.unit == SpectrumUnit::TofMicroseconds,
-    )
-    .map_err(|e| e.to_string())?;
-    let energies = state.axis.energies(scale).map_err(|e| e.to_string())?;
-
+    )?;
+    let energies = state.axis.energies(scale)?;
     if energies.len() != n_tof {
-        return Err(format!(
-            "Energy grid has {} points but data has {} frames — check spectrum unit/kind settings",
+        return Err(crate::notice::operation::invalid_bin_count(
             energies.len(),
-            n_tof
+            n_tof,
         ));
     }
-
     Ok(energies)
 }

@@ -95,7 +95,7 @@ fn test_save_restore_refit_active_mask_without_raw_stacks() {
 
     assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
 
-    assert!(!restored.status_message.contains("WARNING"));
+    assert!(!restored.notices.latest.detail.contains("WARNING"));
     assert!(
         !restored
             .provenance_log
@@ -143,7 +143,7 @@ fn test_save_restore_refit_active_mask_with_raw_stacks() {
     assert!(restored.sample_data.is_some());
     assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
 
-    assert!(!restored.status_message.contains("WARNING"));
+    assert!(!restored.notices.latest.detail.contains("WARNING"));
     assert!(
         !restored
             .provenance_log
@@ -171,8 +171,8 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
             .is_none()
     );
     state.normalized = Some(Arc::new(NormalizedData {
-        transmission: sample.clone(),
-        uncertainty: Array3::ones(sample.dim()),
+        transmission: sample.clone().into(),
+        uncertainty: Array3::ones(sample.dim()).into(),
     }));
     state.uncertainty_is_estimated = true;
     let at_save_mask = refit_active_mask(&state).unwrap();
@@ -190,7 +190,13 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
     state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
 
     assert!(restored.normalized.is_none());
-    assert!(restored.status_message.contains("open beam is required"));
+    assert!(
+        restored
+            .notices
+            .latest
+            .detail
+            .contains("open beam is required")
+    );
     assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
     assert_eq!(
         restored.detected_dead_pixels.as_ref().unwrap(),
@@ -198,11 +204,11 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
     );
 
     assert!(
-        restored.status_message.contains("WARNING"),
+        restored.notices.latest.detail.contains("WARNING"),
         "status must surface the drift: {}",
-        restored.status_message
+        restored.notices.latest.detail
     );
-    assert!(restored.status_message.contains("2 pixel(s)"));
+    assert!(restored.notices.latest.detail.contains("2 pixel(s)"));
     assert!(
         restored
             .provenance_log
@@ -253,11 +259,11 @@ fn test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement
     );
 
     assert!(
-        restored.status_message.contains("WARNING")
-            && restored.status_message.contains("4 × 4")
-            && restored.status_message.contains("2 × 2"),
+        restored.notices.latest.detail.contains("WARNING")
+            && restored.notices.latest.detail.contains("4 × 4")
+            && restored.notices.latest.detail.contains("2 × 2"),
         "status must surface the drop: {}",
-        restored.status_message
+        restored.notices.latest.detail
     );
 }
 
@@ -295,10 +301,10 @@ fn test_restore_drops_wrong_geometry_detected_component_with_notice() {
     }
 
     assert!(
-        restored.status_message.contains("WARNING")
-            && restored.status_message.contains("detected mask"),
+        restored.notices.latest.detail.contains("WARNING")
+            && restored.notices.latest.detail.contains("detected mask"),
         "status must surface the drop: {}",
-        restored.status_message
+        restored.notices.latest.detail
     );
     assert!(
         restored
@@ -328,10 +334,10 @@ fn test_restore_drops_both_wrong_geometry_mask_components() {
     assert!(restored.dead_pixels.is_none());
 
     assert!(
-        restored.status_message.contains("declared mask")
-            && restored.status_message.contains("detected mask"),
+        restored.notices.latest.detail.contains("declared mask")
+            && restored.notices.latest.detail.contains("detected mask"),
         "status must surface both drops: {}",
-        restored.status_message
+        restored.notices.latest.detail
     );
     assert_eq!(
         restored
@@ -435,7 +441,9 @@ fn independent_panel_settings_and_session_calibration() {
         assert_eq!(resumed.resolution_mode, ResolutionMode::default());
         assert_eq!(
             loaded
-                .status_message
+                .notices
+                .latest
+                .detail
                 .contains("Replaced custom flight path fit bounds with 19 to 21 m"),
             fit
         );

@@ -1,6 +1,5 @@
 use crate::state::{AppState, ThemePreference};
 use crate::theme::ThemeColors;
-use crate::widgets::design;
 
 /// Render the top toolbar.
 pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
@@ -55,32 +54,11 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                     }
                     if crate::guided::can_save(state)
                         && ui
-                            .add_enabled(!state.is_saving, egui::Button::new("Save"))
+                            .add_enabled(state.job.is_none(), egui::Button::new("Save"))
+                            .on_disabled_hover_text("Wait for the current job or cancel it.")
                             .clicked()
                     {
                         crate::project::save_project_dialog(state);
-                    }
-                    if state.is_fitting && ui.button("Cancel map").clicked() {
-                        state.cancel_spatial_map();
-                        state.status_message = crate::state::MAP_CANCELLED.into();
-                    }
-                    if state.is_fitting {
-                        if let Some(ref fp) = state.fitting_progress {
-                            let frac = fp.fraction();
-                            let done = fp.done();
-                            let total = fp.total();
-                            design::progress_mini(
-                                ui,
-                                frac,
-                                &format!("{:.0}% \u{2014} {done}/{total}", frac * 100.0),
-                            );
-                        } else {
-                            design::progress_mini(ui, 0.0, "Fitting...");
-                        }
-                    } else if state.is_fetching_endf {
-                        design::progress_mini(ui, 0.0, "Fetching ENDF...");
-                    } else if state.is_saving {
-                        design::progress_mini(ui, 0.0, "Saving...");
                     }
                 });
             });
@@ -92,7 +70,10 @@ fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) {
     ui.menu_button("Help", |ui| {
         ui.strong("Keyboard shortcuts");
         ui.label("Cmd / Ctrl + Enter    Run fit");
-        ui.label("Esc    Cancel map");
+        ui.label("Esc    Cancel job");
+        ui.label("Cmd / Ctrl + Z    Undo");
+        ui.label("Cmd / Ctrl + Shift + Z    Redo");
+        ui.label("Ctrl + Y    Redo");
         ui.label("Alt + ← / →    Previous / next step");
         ui.label("Cmd / Ctrl + S    Save project");
         ui.label("Cmd / Ctrl + O    Open project");

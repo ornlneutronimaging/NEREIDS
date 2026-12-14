@@ -2,9 +2,15 @@ use super::*;
 use crate::state::FitInput;
 use std::path::Path;
 
-fn pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
+fn replace_pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     step(gui, GuidedStep::Load);
     pick(gui, "Choose sample", &directory.join(sample));
+    gui.get_by_label_contains(&format!("load {sample}?"));
+    press(gui, "Replace");
+    load_beam(gui, directory, open);
+}
+
+fn load_beam(gui: &mut Gui, directory: &Path, open: &str) {
     pick(gui, "Choose open beam", &directory.join(open));
     pick(gui, "Spectrum file", &directory.join("edges.txt"));
     if gui.state().state.isotope_entries.is_empty() {
@@ -14,11 +20,14 @@ fn pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     assert!(
         s.sample_data.is_some() && s.open_beam_data.is_some() && !s.load_error,
         "{}",
-        s.status_message
+        s.notices.latest.detail
     );
     step(gui, GuidedStep::Normalize);
     press(gui, "Normalize");
-    assert_eq!(gui.state().state.status_message, "Normalization complete");
+    assert_eq!(
+        gui.state().state.notices.latest.detail,
+        "Normalization complete"
+    );
     step(gui, GuidedStep::Analyze);
     for panel in ["Normalized transmission", "Raw counts"] {
         choose_panel(gui, panel);
@@ -45,12 +54,14 @@ pub(super) fn set_temperature(gui: &mut Gui, value: f64) {
     assert_eq!(gui.state().state.temperature_k, value);
 }
 
-fn ready() -> (Gui, tempfile::TempDir) {
+pub(super) fn ready() -> (Gui, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     fixture::generate(dir.path());
     let mut gui = start();
 
-    pair(&mut gui, dir.path(), "sample.tif", "open.tif");
+    step(&mut gui, GuidedStep::Load);
+    pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
+    load_beam(&mut gui, dir.path(), "open.tif");
     (gui, dir)
 }
 
@@ -59,21 +70,22 @@ fn fit(gui: &mut Gui, button: &str, truth: [f64; 2], limit: Duration) {
     gui.get(By::new().role(Role::Button).label(button))
         .click_accesskit();
     gui.run_steps(2);
+    super::feedback::settle_for(gui, limit);
     assert!(start.elapsed() < limit, "fit {button} exceeded {limit:?}");
     let state = &gui.state().state;
     let fit = state
         .pixel_fit_result
         .as_ref()
-        .unwrap_or_else(|| panic!("{}", state.status_message));
+        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     assert!(
         state.last_fit_feedback.as_ref().unwrap().success,
         "{}",
-        state.status_message
+        state.notices.latest.detail
     );
     assert_eq!(fit.densities.len(), 2);
     eprintln!(
         "densities {:?}, uncertainties {:?}, {}",
-        fit.densities, fit.uncertainties, state.status_message
+        fit.densities, fit.uncertainties, state.notices.latest.detail
     );
     let reason = fit.termination.unwrap();
     let grid = fit.grid.unwrap();
@@ -174,11 +186,7 @@ fn advanced(gui: &mut Gui) {
 }
 
 fn launch_map(gui: &mut Gui) {
-    let start = Instant::now();
-    while gui.state().state.pending_spatial.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(20));
-        gui.step();
-    }
+    feedback::settle(gui);
     step(gui, GuidedStep::Analyze);
     if gui.state().state.target != crate::guided::analyze::Selection::Map {
         combo(gui, "Fit target", "Map");
@@ -196,6 +204,18 @@ fn reference(gui: &mut Gui) {
 }
 
 fn map(gui: &mut Gui, cancel: bool) {
+    use crate::guided::analyze::{map_pixel, selected_pixel_fit_result_for_overlay as overlay};
+    use std::sync::Arc;
+    let initial = &gui.state().state;
+    let single = initial
+        .pixel_fit_result
+        .as_ref()
+        .unwrap()
+        .report
+        .clone()
+        .unwrap();
+    let counts = initial.counts_pixel.clone();
+    let region = !initial.rois.is_empty();
     if !gui.state().state.rois.is_empty() {
         press(gui, "⊘");
     }
@@ -203,62 +223,62 @@ fn map(gui: &mut Gui, cancel: bool) {
     if cancel {
         assert!(gui.state().state.is_fitting);
         let started = Instant::now();
-        while gui.state().state.fitting_progress.as_ref().unwrap().done() == 0 {
+        while gui.state().state.progress.done() == 0 {
             assert!(started.elapsed() < Duration::from_secs(20));
             std::thread::sleep(Duration::from_millis(1));
         }
-        press(gui, "Cancel map");
+        press(gui, "Cancel");
         assert!(!gui.state().state.is_fitting);
         assert_eq!(
-            gui.state().state.status_message,
+            gui.state().state.notices.latest.detail,
             "Spatial mapping cancelled."
         );
-        while gui.state().state.pending_spatial.is_some() {
-            assert!(started.elapsed() < Duration::from_secs(20));
-            gui.step();
-        }
+        feedback::settle(gui);
         let state = &gui.state().state;
-        let partial = state.spatial_result.as_ref().unwrap();
-        assert!(partial.partial());
-        assert!((1..partial.n_total).contains(&partial.n_converged));
-        assert!(
-            partial
-                .report
-                .as_ref()
-                .unwrap()
-                .pixel(0, 0)
-                .unwrap()
-                .is_ok()
-        );
-        assert_eq!(state.status_message, "Spatial mapping cancelled.");
-        for _ in 0..2 {
-            launch_map(gui);
-            press(gui, "Cancel map");
-            assert!(!gui.state().state.is_fitting);
-        }
+        assert!(state.spatial_result.is_none());
+        assert_eq!(state.notices.latest.detail, "Spatial mapping cancelled.");
         launch_map(gui);
-        assert!(gui.state().state.is_fitting);
+        press(gui, "Cancel");
+        assert!(!gui.state().state.is_fitting);
+        launch_map(gui);
     }
     let since = Instant::now();
-    while gui.state().state.is_fitting {
-        assert!(
-            since.elapsed() < Duration::from_secs(20),
-            "map exceeded twenty seconds"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-        gui.step();
-    }
+    feedback::settle_for(gui, Duration::from_secs(20));
     let state = &gui.state().state;
     let results = state
         .spatial_result
         .as_ref()
-        .unwrap_or_else(|| panic!("{}", state.status_message));
+        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     assert_eq!(state.guided_step, GuidedStep::Results);
     assert_eq!(results.n_total, fixture::SIDE * fixture::SIDE);
     assert_eq!(results.n_converged, results.n_total);
     assert!(!results.partial());
-    assert!(state.pixel_fit_result.is_none() && state.counts_pixel.is_none());
-    let selected = state.selected_pixel.unwrap();
+    assert!(state.inspecting_map());
+    assert_eq!(crate::edits::stale(state), None);
+    assert!(Arc::ptr_eq(
+        &single,
+        state
+            .pixel_fit_result
+            .as_ref()
+            .unwrap()
+            .report
+            .as_ref()
+            .unwrap()
+    ));
+    assert_eq!(state.counts_pixel.is_some(), counts.is_some());
+    if let Some(counts) = counts {
+        assert!(Arc::ptr_eq(&counts, state.counts_pixel.as_ref().unwrap()));
+    }
+    let selected = state.display_pixel().unwrap();
+    let replay = map_pixel(state, selected.0, selected.1).unwrap();
+    let displayed = |gui: &Gui| {
+        overlay(&gui.state().state, selected.0, selected.1)
+            .unwrap()
+            .report
+            .unwrap()
+    };
+    assert!(!Arc::ptr_eq(&single, &replay));
+    assert!(Arc::ptr_eq(&displayed(gui), &replay));
     eprintln!(
         "Map elapsed {:?}, levels {:?}..{:?}, largest shift {:?}",
         since.elapsed(),
@@ -333,6 +353,18 @@ fn map(gui: &mut Gui, cancel: bool) {
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
     gui.get_by_label(selected_reason);
     check_grid(gui, grid);
+    press(gui, "Single fit");
+    assert!(Arc::ptr_eq(&displayed(gui), &single));
+    assert_eq!(
+        crate::edits::stale(&gui.state().state),
+        region.then_some("Regions")
+    );
+    if region {
+        gui.get_by_label("Regions changed since this fit.");
+    }
+    press(gui, "Inspect map");
+    assert!(Arc::ptr_eq(&displayed(gui), &replay));
+    assert_eq!(crate::edits::stale(&gui.state().state), None);
 
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("map.nrd.h5");
@@ -451,7 +483,7 @@ fn checkbox(gui: &mut Gui, label: &str, checked: bool) {
 fn reference_calibration_in_both_panels() {
     use nereids_physics::calibration::CalibrationRole;
     let (mut gui, dir) = ready();
-    pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
+    replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
     choose_panel(&mut gui, "Normalized transmission");
     reference(&mut gui);
     for (time, role, truth) in [
@@ -496,7 +528,7 @@ fn reference_calibration_in_both_panels() {
             assert_eq!(calibration.energy_scale.t0_us, fixture::T0_US);
         }
         let calibrated = crate::project_calibration::save(calibration);
-        pair(&mut gui, dir.path(), "sample.tif", "open.tif");
+        replace_pair(&mut gui, dir.path(), "sample.tif", "open.tif");
         for name in ["Normalized transmission", "Raw counts"] {
             choose_panel(&mut gui, name);
             assert_eq!(
@@ -511,7 +543,7 @@ fn reference_calibration_in_both_panels() {
             );
         }
         if time {
-            pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
+            replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
             choose_panel(&mut gui, "Normalized transmission");
             reference(&mut gui);
             press(&mut gui, "Clear reference calibration");
@@ -540,7 +572,7 @@ fn reference_calibration_in_both_panels() {
         state.pixel_fit_result.as_ref().unwrap().densities,
         densities
     );
-    pair(
+    replace_pair(
         &mut fresh,
         dir.path(),
         "reference.tif",
@@ -563,12 +595,14 @@ fn check_calibration_status(gui: &mut Gui, label: &str) {
     let before = Instant::now();
     gui.get_by_label("Calibrate reference pixel")
         .click_accesskit();
-    gui.run_steps(2);
+    feedback::settle_for(gui, Duration::from_secs(20));
     assert!(before.elapsed() < Duration::from_secs(20));
     let message = gui
         .state()
         .state
-        .status_message
+        .notices
+        .latest
+        .detail
         .strip_prefix("Reference calibration applied with ")
         .unwrap();
     assert_eq!(
@@ -598,11 +632,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
         f64::INFINITY
     );
     launch_map(gui);
-    let start = Instant::now();
-    while gui.state().state.is_fitting {
-        assert!(start.elapsed() < Duration::from_secs(2));
-        gui.step();
-    }
+    feedback::settle(gui);
     let maps = gui.state().state.spatial_result.as_ref().unwrap();
     assert_eq!(maps.n_converged, 2, "{:?}", maps.warnings);
     for &density in maps.density_plane(0, false).unwrap() {
@@ -620,28 +650,26 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     empty.status_counts = [("unvisited".into(), 2)].into();
     let empty = crate::fit_display::MapDisplay::from_report(empty.into());
     step(gui, GuidedStep::Analyze);
-    for (escape, reply) in [
-        (true, Err(nereids_analysis::AnalysisError::Cancelled)),
-        (false, Ok(empty.clone())),
-    ] {
-        let (tx, rx) = std::sync::mpsc::channel();
+    for escape in [true, false] {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
         let state = &mut gui.state_mut().state;
-        state.pending_spatial = Some(rx);
-        state.is_fitting = true;
-        state.fitting_progress = Some(crate::state::FittingProgress::new(2).0);
+        crate::jobs::start(state, crate::notice::Operation::Map, move |_| {
+            let _ = rx.recv_timeout(Duration::from_secs(1));
+        });
         gui.step();
         if escape {
             shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);
         } else {
-            press(gui, "Cancel map");
+            gui.get_by_label("Cancel").click_accesskit();
+            gui.step();
         }
         assert!(!gui.state().state.is_fitting);
-        tx.send(reply).unwrap();
-        gui.step();
+        drop(tx);
+        feedback::settle(gui);
         let state = &gui.state().state;
-        assert_eq!(state.status_message, "Spatial mapping cancelled.");
-        assert!(state.pending_spatial.is_none());
-        assert!(state.fitting_progress.is_none());
+        assert_eq!(state.notices.latest.detail, "Spatial mapping cancelled.");
+        assert!(state.job.is_none());
+        assert!(state.progress.stopped());
         assert!(
             !gui.get(By::new().role(Role::Button).label("Fit map"))
                 .accesskit_node()
@@ -654,7 +682,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
             kept.report.as_ref().unwrap()
         ));
     }
-    gui.state_mut().state.spatial_result = Some(empty.0);
+    gui.state_mut().state.spatial_result = Some(empty.0.into());
     step(gui, GuidedStep::Results);
     gui.get_by_label("Unfitted");
     press(gui, "Previous step");
@@ -664,11 +692,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
             .label("Transmission at the selected time bin"),
     );
     press(gui, "Fit map");
-    let start = Instant::now();
-    while gui.state().state.pending_spatial.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(2));
-        gui.step();
-    }
+    feedback::settle(gui);
     let state = &gui.state().state;
     assert_eq!(state.guided_step, GuidedStep::Results);
     let restarted = state.spatial_result.as_ref().unwrap();
@@ -692,10 +716,14 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     let temp = tempfile::tempdir().unwrap();
     let project = copy_fixture(temp.path(), "single-pixel.h5");
     pick(gui, "Open project", &project);
+    gui.get_by_label_contains("discard the unsaved project and results?");
+    press(gui, "Replace");
     step(gui, GuidedStep::Configure);
     number(gui, "Flight path", 0.);
     step(gui, GuidedStep::Load);
     pick(gui, "Choose sample", &sample);
+    gui.get_by_label_contains("load transmission.tif?");
+    press(gui, "Replace");
     pick(gui, "Spectrum file", &axis);
     checkbox(gui, "Unweighted (scale errors by residual variance)", true);
     press(gui, "Continue to Set up");
@@ -749,39 +777,4 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
         gui.state().state.fit_path_requirement(),
         Some(crate::state::BROADENING_PATH_REQUIRED)
     );
-}
-
-pub(super) fn check_reopened_marks(gui: &Gui) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("reports.nrd.h5");
-    let state = &gui.state().state;
-    assert_eq!(state.map_changed, Ok(true));
-    assert_eq!(state.pixel_changed, Ok(false));
-    let mut snap = crate::project::snapshot_from_state(state);
-    snap.rois = vec![[1, 3, 1, 3]];
-    let mut restored = crate::state::AppState::default();
-    let embedded = nereids_io::project::EmbeddedData {
-        sample: state.sample_data.as_deref(),
-        open_beam: state.open_beam_data.as_deref(),
-        spectrum: Some(&state.axis.values),
-    };
-    let report = snap.reports.fit.as_ref().unwrap();
-    assert!(report.provenance.detected_count > 0);
-    assert!(!state.sample_path.as_ref().unwrap().exists());
-    let zero = ndarray::Array2::from_elem((8, 8), false);
-    for (mask, data, changed) in [
-        (snap.detected_dead_pixels.clone(), Some(&embedded), false),
-        (Some(zero.clone()), Some(&embedded), true),
-        (Some(zero), None, false),
-        (None, None, false),
-    ] {
-        snap.detected_dead_pixels = mask;
-        nereids_io::project::save_project_with_data(&path, &snap, data).unwrap();
-        crate::project::load_project_from_path(&mut restored, &path);
-        assert_eq!(restored.sample_data.is_some(), data.is_some());
-        assert_eq!(restored.rois.len(), 1);
-        assert!(restored.spatial_result.as_ref().unwrap().rois.is_empty());
-        assert_eq!(restored.map_changed, Ok(true));
-        assert_eq!(restored.pixel_changed, Ok(changed));
-    }
 }

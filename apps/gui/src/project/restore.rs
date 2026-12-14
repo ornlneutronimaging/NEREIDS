@@ -20,10 +20,7 @@ pub(super) fn state_from_snapshot(
     state.calibration_report = snap.reports.calibration;
     state.unweighted = snap.unweighted;
 
-    state.cancel_pending_tasks();
-
     state.is_saving = false;
-    state.pending_save = None;
 
     state.counts_spatial = None;
     state.counts_pixel = None;
@@ -42,6 +39,7 @@ pub(super) fn state_from_snapshot(
     state.dead_pixels = None;
     state.file_dead_pixels = None;
     state.detected_dead_pixels = None;
+    state.detected_total = None;
     state.fm_spectrum = None;
     state.fm_per_isotope_spectra.clear();
     state.detect_results.clear();
@@ -147,7 +145,7 @@ pub(super) fn state_from_snapshot(
                 a: snap.isotope_a[i],
                 symbol,
                 initial_density: snap.isotope_density.get(i).copied().unwrap_or(0.0),
-                resonance_data: rd,
+                resonance_data: rd.map(Arc::new),
                 enabled: snap.isotope_enabled.get(i).copied().unwrap_or(true),
                 endf_status: status,
             }
@@ -176,7 +174,7 @@ pub(super) fn state_from_snapshot(
                         a,
                         symbol,
                         ratio,
-                        resonance_data: rd,
+                        resonance_data: rd.map(Arc::new),
                         endf_status: status,
                     }
                 },
@@ -201,7 +199,7 @@ pub(super) fn state_from_snapshot(
                 initial_density: 0.,
                 enabled: false,
                 endf_status: EndfStatus::Loaded,
-                resonance_data: Some(data.clone()),
+                resonance_data: Some(Arc::new(data.clone())),
             });
         }
     }
@@ -373,8 +371,8 @@ pub(super) fn state_from_snapshot(
             .normalized_uncertainty
             .unwrap_or_else(|| ndarray::Array3::zeros(shape));
         state.normalized = Some(Arc::new(NormalizedData {
-            transmission,
-            uncertainty,
+            transmission: transmission.into(),
+            uncertainty: uncertainty.into(),
         }));
     }
     state.energies = snap.energies;
@@ -394,7 +392,7 @@ pub(super) fn state_from_snapshot(
             Ok(energies) => state.energies = Some(energies),
             Err(message) => {
                 state.energies = None;
-                geometry_notices.push(message);
+                geometry_notices.push(message.to_string());
             }
         }
     }
@@ -529,7 +527,7 @@ pub(super) fn state_from_snapshot(
             n_failed: snap.n_failed.unwrap_or(0),
         };
         state.init_tile_display(n_maps);
-        state.spatial_result = Some(result);
+        state.spatial_result = Some(Arc::new(result));
     }
 
     if let Some(densities) = snap.single_fit_densities {
@@ -598,7 +596,7 @@ pub(super) fn state_from_snapshot(
     let geometry = state.geometry;
     let library = library_name(state.endf_library);
     let changed = |source: &nereids_analysis::Provenance| -> Result<bool, String> {
-        let settings = settings.as_ref().map_err(Clone::clone)?;
+        let settings = settings.as_ref().map_err(ToString::to_string)?;
         let exposure_changed = match source.exposure {
             Some(e) => e != *exposure.as_ref().map_err(|e| e.to_string())?,
             None => false,
@@ -614,7 +612,7 @@ pub(super) fn state_from_snapshot(
         let (mut view, counts) = MapDisplay::from_report(map);
         view.rois = regions(snap.reports.map_rois.as_deref().unwrap_or(&snap.rois));
         state.init_tile_display(view.density_count());
-        state.spatial_result = Some(view);
+        state.spatial_result = Some(Arc::new(view));
         state.counts_spatial = counts;
     }
     if let Some(fit) = snap.reports.fit {
@@ -639,6 +637,11 @@ pub(super) fn state_from_snapshot(
         state.pixel_fit_result = Some(crate::fit_display::SpectrumDisplay::from_report(fit));
     }
 
+    if let Some(saved) = snap.reports.inputs.as_ref() {
+        state.selected_pixel = saved.selected_pixel;
+        state.uncertainty_revision = saved.uncertainty_revision;
+    }
+    crate::edits::restored(state, snap.reports.inputs.as_ref(), settings.as_ref().ok());
     state.provenance_log = snap
         .provenance
         .iter()
@@ -716,7 +719,22 @@ pub(super) fn state_from_snapshot(
     if let Some(ref msg) = detected_drift {
         status.push_str(&format!(" — WARNING: {msg}"));
     }
-    state.status_message = status;
+    let warning = unnormalized_counts
+        || !geometry_notices.is_empty()
+        || !missing.is_empty()
+        || !mask_notices.is_empty()
+        || !snap.endf_cache_notices.is_empty()
+        || snap.load_notice.is_some()
+        || detected_drift.is_some();
+    if warning {
+        state.notices.warn(
+            crate::notice::operation::PROJECT_WARNING,
+            status,
+            crate::notice::Action::Review,
+        );
+    } else {
+        state.notices.info(status);
+    }
 
     state.cached_session = None;
     state.clear_dirty();

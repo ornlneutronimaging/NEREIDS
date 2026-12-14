@@ -126,10 +126,10 @@ pub(super) fn analysis_error(error: TransmissionError, groups: &[FitGroup]) -> A
             | Model(ModelError::InvalidConfiguration(_))
             | Model(ModelError::OutsideBounds(_))
     ) {
-        return AnalysisError::Input(fit_error(error, groups));
+        return AnalysisError::Input(fit_error(error, groups).into());
     }
     if matches!(error, Model(ModelError::InvalidTimes)) {
-        return AnalysisError::Geometry(fit_error(error, groups));
+        return AnalysisError::Geometry(fit_error(error, groups).into());
     }
     let (bin, role) = match &error {
         InvalidSigma { point } | NonFinitePrediction { point } => (Some(*point), None),
@@ -145,7 +145,16 @@ pub(super) fn analysis_error(error: TransmissionError, groups: &[FitGroup]) -> A
         }
         _ => (None, None),
     };
-    let message = fit_error(error, groups);
+    let message = match error {
+        Model(ModelError::CrossSection(reason)) => {
+            crate::Diagnostic::explained("Check the isotope data.", reason)
+        }
+        GridNotConverged { .. } => crate::Diagnostic::explained(
+            "Narrow the fit window or refine the pulse grid.",
+            fit_error(error, groups),
+        ),
+        _ => fit_error(error, groups).into(),
+    };
     AnalysisError::Model {
         message,
         bin,
@@ -241,6 +250,17 @@ fn observations<'a>(input: &'a Inputs<'_>, data: &'a SpectrumData) -> Transmissi
     }
 }
 
+fn standardized(raw: &Residuals, sigma: &[f64], variance: Option<f64>) -> Option<Residuals> {
+    let scale = variance.filter(|v| v.is_finite() && *v > 0.)?.sqrt();
+    Some(crate::report::residuals(raw.values.iter().zip(sigma).map(
+        |(r, s)| {
+            (s.is_finite() && *s > 0.)
+                .then(|| r.map(|v| v / (s * scale)))
+                .flatten()
+        },
+    )))
+}
+
 fn report(
     input: &Inputs<'_>,
     selection: Selection,
@@ -318,6 +338,7 @@ fn report(
         undetermined: f.undetermined.into_iter().map(name).collect(),
         dropped_bins: f.dropped_infinite_sigma,
         predicted: f.predicted,
+        standardized_residuals: standardized(&residuals, sigma, variance),
         residuals,
         covariance,
         reference_energy_ev: f.reference_energy_ev,
@@ -348,7 +369,9 @@ pub(super) fn replay(
                 .find(|e| e.name == name)
                 .map(|e| Fixed(e.value))
                 .ok_or_else(|| {
-                    AnalysisError::Input(format!("Restore the regional estimate for {name}."))
+                    AnalysisError::Input(
+                        format!("Restore the regional estimate for {name}.").into(),
+                    )
                 })
         };
         use nereids_transmission::Role;
@@ -416,6 +439,12 @@ pub(super) fn replay(
             .enumerate()
             .map(|(i, (v, p))| (!input.excluded[i] && !data.missing[i]).then_some(v - p)),
     );
+    let variance = if map.unweighted {
+        report.statistic.reduced(report.degrees_of_freedom)
+    } else {
+        Some(1.)
+    };
+    report.standardized_residuals = standardized(&report.residuals, &data.uncertainty, variance);
     Ok(())
 }
 

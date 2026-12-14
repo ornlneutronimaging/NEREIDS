@@ -20,7 +20,7 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
                     Some(s) if s > idx => Some(s - 1),
                     other => other,
                 };
-                state.clear_analyze_downstream();
+                state.settings_changed();
             }
 
             if ui
@@ -35,7 +35,7 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
                 );
                 state.rois.clear();
                 state.selected_roi = None;
-                state.clear_analyze_downstream();
+                state.settings_changed();
             }
 
             ui.separator();
@@ -222,7 +222,7 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
             }
             state.rois.push(roi);
             state.selected_roi = Some(state.rois.len() - 1);
-            state.clear_analyze_downstream();
+            state.settings_changed();
             state.log_provenance(
                 crate::state::ProvenanceEventKind::ConfigChanged,
                 format!(
@@ -238,7 +238,7 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
         RoiEditorResult::Moved { index, new_roi } => {
             if index < state.rois.len() {
                 state.rois[index] = new_roi;
-                state.clear_analyze_downstream();
+                state.settings_changed();
                 state.selected_roi = Some(index);
                 state.log_provenance(
                     crate::state::ProvenanceEventKind::ConfigChanged,
@@ -257,21 +257,21 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
             if index < state.rois.len() {
                 state.rois[index] = new_roi;
                 state.selected_roi = Some(index);
-                state.clear_spectrum_fit();
+                state.settings_changed();
             }
         }
         RoiEditorResult::Selected(idx) => {
             state.selected_roi = Some(idx);
-            state.clear_spectrum_fit();
+            state.settings_changed();
         }
         RoiEditorResult::Deselected => {
             state.selected_roi = None;
-            state.clear_spectrum_fit();
+            state.settings_changed();
         }
         RoiEditorResult::ClickedPixel(y, x) => {
             state.selected_pixel = Some((y, x));
             state.selected_roi = None;
-            state.clear_spectrum_fit();
+            state.settings_changed();
         }
         RoiEditorResult::None => {}
     }

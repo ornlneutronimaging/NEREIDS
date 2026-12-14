@@ -151,7 +151,9 @@ pub fn load(cal: SavedCalibration) -> Result<Calibration, AnalysisError> {
                 .copied()
                 .find(|r| format!("{r:?}") == *s)
                 .ok_or_else(|| {
-                    AnalysisError::Input(format!("Check the unknown calibration parameter {s}."))
+                    AnalysisError::Input(
+                        format!("Check the unknown calibration parameter {s}.").into(),
+                    )
                 })
         })
         .collect::<Result<_, _>>()?;
@@ -162,9 +164,9 @@ pub fn load(cal: SavedCalibration) -> Result<Calibration, AnalysisError> {
             None => Ok(None),
             Some("Lower") => Ok(Some(CalibrationBound::Lower)),
             Some("Upper") => Ok(Some(CalibrationBound::Upper)),
-            Some(s) => Err(AnalysisError::Input(format!(
-                "Check the unknown calibration bound {s}."
-            ))),
+            Some(s) => Err(AnalysisError::Input(
+                format!("Check the unknown calibration bound {s}.").into(),
+            )),
         })
         .collect::<Result<_, _>>()?;
     if !(cal.flight_path_m.is_finite() && cal.flight_path_m > 0.) {

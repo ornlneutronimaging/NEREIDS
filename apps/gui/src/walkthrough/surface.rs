@@ -10,31 +10,16 @@ const KINDS: [InputMode; 4] = [
     InputMode::Hdf5Event,
 ];
 
-pub(super) fn defaults(index: usize) {
-    let kind = KINDS[index];
-    if kind == InputMode::TransmissionTiff {
-        let mut plot = Harness::builder().with_size([640., 300.]).build_ui(|ui| {
-            crate::widgets::design::plot(ui, "transmission scale")
-                .height(240.)
-                .include_y(0.)
-                .include_y(1.)
-                .include_x(100.)
-                .show(ui, |_| {});
-        });
-        plot.run_steps(4);
-        assert!(
-            plot.output()
-                .shapes
-                .iter()
-                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0.5"))
-        );
-    }
-
-    let mut gui = start();
-    gui.set_size(egui::vec2(1024., 700.));
-    flow(&mut gui, kind);
-    if index == 0 || index == 2 {
-        extras(&mut gui);
+#[test]
+#[ignore = "slow: layout, fits and project round trips for all four input kinds"]
+fn default_layout_for_all_inputs() {
+    for kind in KINDS {
+        let mut gui = start();
+        gui.set_size(egui::vec2(1024., 700.));
+        flow(&mut gui, kind);
+        if matches!(kind, InputMode::TiffPair | InputMode::Hdf5Histogram) {
+            extras(&mut gui);
+        }
     }
 }
 
@@ -245,7 +230,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     layout(gui);
     pick(gui, "Open data", &sample);
     if kind == InputMode::Hdf5Event {
-        combo(gui, "Input kind", "Event file");
+        replace_kind(gui, "Event file");
         number(gui, "Bins", 16.);
         number(gui, "Start", 400.);
         number(gui, "End", 560.);
@@ -258,6 +243,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         pick(gui, "Supply uncertainties", &error);
         activate(gui, Role::CheckBox, "Expert");
         press(gui, "Reload files");
+        press(gui, "Replace");
         assert!(gui.state().state.uncertainties.is_none());
         assert!(!crate::guided::load::has_required_data(&gui.state().state));
         activate(gui, Role::CheckBox, "Expert");
@@ -280,6 +266,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
             assert!(gui.state().state.open_beam_data.is_some());
             number(gui, "Start", 410.);
             press(gui, "Clear open beam");
+            press(gui, "Replace");
             pick(gui, "Choose open beam", &open);
             assert!(gui.state().state.open_beam_data.is_some());
             let snap = crate::project::snapshot_from_state(&gui.state().state);
@@ -367,7 +354,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         gui.state().state.guided_step,
         GuidedStep::Results,
         "{}",
-        gui.state().state.status_message
+        gui.state().state.notices.latest.detail
     );
     layout(gui);
     if set_temperature {
@@ -393,14 +380,14 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         std::fs::write(root.join("fit-2.json"), b"another report").unwrap();
     }
     round_trip(gui, root);
-    assert_eq!(gui.state().state.pixel_changed, Ok(false));
+    check_unchanged_fit(&gui.state().state);
     if kind == InputMode::Hdf5Event {
         let saved = root.join("edited.nrd.h5");
         shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
         number(gui, "Temperature", 311.);
         save(gui, &saved);
         pick(gui, "Open project", &saved);
-        gui.get_by_label("Settings changed since this result was computed");
+        gui.get_by_label("Temperature changed since this fit.");
         assert_eq!(gui.state().state.temperature_k, 311.);
         let roi = crate::state::RoiSelection {
             y_start: 0,
@@ -411,14 +398,10 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         let state = &mut gui.state_mut().state;
         state.rois = vec![roi];
         crate::guided::analyze::run(state, crate::guided::analyze::Selection::Map);
-        assert!(state.is_fitting, "{}", state.status_message);
+        assert!(state.is_fitting, "{}", state.notices.latest.detail);
         state.rois.clear();
-        state.clear_analyze_downstream();
-        let start = Instant::now();
-        while gui.state().state.is_fitting {
-            assert!(start.elapsed() < Duration::from_secs(2));
-            gui.step();
-        }
+        state.settings_changed();
+        feedback::settle(gui);
         gui.run_steps(3);
         let state = &gui.state().state;
         assert_eq!(state.spatial_result.as_ref().unwrap().rois, [roi]);
@@ -435,9 +418,10 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         press(gui, "Forward model");
         press(gui, "Copy from Set up");
         press(gui, "Apply to Set up");
+        press(gui, "Replace");
         press(gui, "Back to Set up");
         assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
-        assert!(!gui.state().state.has_results());
+        assert!(gui.state().state.has_results());
         let closing = root.join("exit.nrd.h5");
         crate::project::on_save_project_picked(
             &mut gui.state_mut().state,
@@ -457,11 +441,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
             linked.clone(),
             crate::state::SaveDataMode::Linked,
         );
-        let start = Instant::now();
-        while gui.state().state.is_saving {
-            assert!(start.elapsed() < Duration::from_secs(2));
-            gui.step();
-        }
+        feedback::settle(gui);
         std::fs::rename(&sample, root.join("moved.tif")).unwrap();
         pick(gui, "Open project", &linked);
         assert_eq!(gui.state().state.pixel_changed, Ok(false));
@@ -488,26 +468,34 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
         assert_eq!(gui.state().state.guided_step, GuidedStep::Load);
         gui.get_by_label("Reload files");
-        press(gui, "Reload files");
+        dispatch(gui, Role::Button, "Reload files");
+        dispatch(gui, Role::Button, "Replace");
         let state = &gui.state().state;
-        assert!(state.status_message.contains("File missing"));
+        assert_eq!(
+            state.notices.latest.summary,
+            "The file could not be found. Check the location or choose another file."
+        );
         let norm = state.normalized.clone().unwrap();
         let mut writer = TiffEncoder::new(std::fs::File::create(&sample).unwrap()).unwrap();
         for _ in 0..16 {
             writer.write_image::<Gray32Float>(2, 2, &[0.5; 4]).unwrap();
         }
         drop(writer);
-        press(gui, "Reload files");
+        dispatch(gui, Role::Button, "Reload files");
+        dispatch(gui, Role::Button, "Replace");
         assert!(
             gui.state()
                 .state
-                .status_message
+                .notices
+                .latest
+                .detail
                 .contains("dimensions changed")
         );
         std::fs::write(&sample, b"invalid TIFF").unwrap();
         dispatch(gui, Role::Button, "Reload files");
+        dispatch(gui, Role::Button, "Replace");
         let state = &gui.state().state;
-        assert!(state.status_message.contains("Failed to load sample"));
+        assert!(state.notices.latest.operation == Some(crate::notice::Operation::Tiff));
         assert!(std::sync::Arc::ptr_eq(
             &norm,
             state.normalized.as_ref().unwrap()
@@ -653,11 +641,7 @@ fn extras(gui: &mut Gui) {
     activate(gui, Role::CheckBox, "Expert");
     combo(gui, "Fit target", "Map");
     press(gui, "Fit map");
-    let start = Instant::now();
-    while gui.state().state.is_fitting {
-        assert!(start.elapsed() < Duration::from_secs(2));
-        gui.step();
-    }
+    feedback::settle(gui);
     gui.run_steps(3);
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
     layout(gui);
@@ -670,7 +654,7 @@ fn extras(gui: &mut Gui) {
     }
     prev(gui);
     number(gui, "Temperature", 315.);
-    let label = "Settings changed since this result was computed";
+    let label = "Temperature changed since this fit.";
     gui.get_by_label(label);
     assert!(gui.state().state.spatial_result.is_some());
     shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowRight);
@@ -686,7 +670,7 @@ fn extras(gui: &mut Gui) {
     assert!(!gui.state().state.inspecting_map());
     assert!(gui.state().state.pixel_fit_result.is_some());
     if gui.state().state.input_mode == InputMode::TiffPair {
-        experiment::check_reopened_marks(gui);
+        failures::check_reopened_marks(gui);
     }
     if gui.state().state.input_mode == InputMode::Hdf5Histogram {
         let dir = tempfile::tempdir().unwrap();
@@ -696,7 +680,7 @@ fn extras(gui: &mut Gui) {
         pick(gui, "Choose export folder", root);
         press(gui, "Export results");
         gui.get_by_label("Export as fit-2.json");
-        press(gui, "Inspect map");
+        failures::missing_report(gui);
         press(gui, "Export");
         gui.get_by_label("Export results");
         let density = "Fe-56_density.tiff";

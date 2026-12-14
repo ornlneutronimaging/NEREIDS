@@ -72,7 +72,7 @@ pub(crate) struct FitFeedback {
 }
 
 /// A single provenance event in the session audit trail.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ProvenanceEvent {
     pub(crate) timestamp: std::time::SystemTime,
     pub(crate) kind: ProvenanceEventKind,
@@ -174,11 +174,6 @@ pub(crate) enum ExportFormat {
     Tiff,
     Hdf5,
     Markdown,
-}
-
-pub(crate) struct ExportSuggestion {
-    pub(crate) format: Option<ExportFormat>,
-    pub(crate) name: String,
 }
 
 impl ExportFormat {
@@ -289,48 +284,12 @@ impl Default for ResolutionMode {
 }
 
 /// A trace isotope entry for detectability analysis.
+#[derive(Clone)]
 pub(crate) struct DetectTraceEntry {
     pub(crate) z: u32,
     pub(crate) a: u32,
     pub(crate) symbol: String,
     pub(crate) concentration_ppm: f64,
-    pub(crate) resonance_data: Option<ResonanceData>,
+    pub(crate) resonance_data: Option<Arc<ResonanceData>>,
     pub(crate) endf_status: EndfStatus,
-}
-
-/// Progress state for spatial mapping.
-///
-/// The counter and cancellation token are shared with the mapping worker.
-pub(crate) struct FittingProgress {
-    pub(crate) cancel: Arc<AtomicBool>,
-    counter: Arc<AtomicUsize>,
-    total: usize,
-}
-
-impl FittingProgress {
-    pub(crate) fn new(total: usize) -> (Self, Arc<AtomicUsize>) {
-        let counter = Arc::new(AtomicUsize::new(0));
-        let handle = Arc::clone(&counter);
-        (
-            Self {
-                counter,
-                total,
-                cancel: Arc::new(AtomicBool::new(false)),
-            },
-            handle,
-        )
-    }
-
-    /// Current number of completed pixels (reads atomic).
-    pub(crate) fn done(&self) -> usize {
-        self.counter.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    pub(crate) fn total(&self) -> usize {
-        self.total
-    }
-
-    pub(crate) fn fraction(&self) -> f32 {
-        self.done() as f32 / self.total.max(1) as f32
-    }
 }

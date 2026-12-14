@@ -39,7 +39,9 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
             let valid_range = state.event_tof_min_us < state.event_tof_max_us;
             ui.add_enabled_ui(valid_range, |ui| {
                 if ui.button("Bin events").clicked() {
-                    histogram_events(state);
+                    crate::edits::replace(state, "bin the events".into(), |s| {
+                        crate::jobs::start(s, crate::notice::Operation::Events, histogram_events)
+                    });
                 }
                 if !valid_range {
                     ui.label(
@@ -54,7 +56,7 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 /// Histogram raw events from HDF5 file using configured bin parameters.
-fn histogram_events(state: &mut AppState) {
+pub(crate) fn histogram_events(state: &mut AppState) {
     let path = match state.hdf5_path {
         Some(ref p) => p.clone(),
         None => return,
@@ -76,7 +78,7 @@ fn histogram_events(state: &mut AppState) {
                 dropped_non_finite,
             }) = &data.event_stats
             {
-                state.status_message = format!(
+                state.notices.info(format!(
                     "Histogrammed {}/{} events ({} bins, {}×{} px) — dropped: {} TOF range, {} spatial, {} non-finite",
                     kept,
                     total,
@@ -86,12 +88,12 @@ fn histogram_events(state: &mut AppState) {
                     dropped_tof_range,
                     dropped_spatial,
                     dropped_non_finite,
-                );
+                ));
             } else {
-                state.status_message = format!(
+                state.notices.info(format!(
                     "Events histogrammed: {} bins, {}×{} px",
                     shape[0], shape[1], shape[2]
-                );
+                ));
             }
 
             state.axis.values = data.tof_edges_us.clone();
@@ -114,6 +116,7 @@ fn histogram_events(state: &mut AppState) {
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
+            state.detected_total = None;
 
             state.log_provenance(
                 ProvenanceEventKind::DataLoaded,
@@ -127,7 +130,7 @@ fn histogram_events(state: &mut AppState) {
             state.applied_event_params = Some(params);
         }
         Err(e) => {
-            state.status_message = format!("Event histogramming failed: {e}");
+            state.notices.io(crate::notice::Operation::Events, e);
         }
     }
 }

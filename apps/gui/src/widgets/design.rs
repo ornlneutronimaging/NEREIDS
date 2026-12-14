@@ -1,12 +1,12 @@
 use crate::state::{EndfFetchResult, EndfStatus, FetchTarget, ResolutionMode, SpectrumAxis};
 use crate::theme::{ThemeColors, semantic};
-use egui::{Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Shadow, Stroke, Ui};
+use egui::{Color32, CornerRadius, Margin, Response, RichText, Shadow, Stroke, Ui};
 use egui_plot::{Line, PlotPoints, VLine};
 use nereids_core::types::Isotope;
 use nereids_io::endf::EndfLibrary;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_physics::resolution::{Resolution, TabulatedResolution};
-use std::sync::atomic::{AtomicBool, Ordering};
+
 use std::sync::{Arc, mpsc};
 
 /// Premultiplied color for resonance energy markers.
@@ -94,6 +94,17 @@ pub(crate) fn optional_number(
         *value = Some(0.);
     }
     r
+}
+
+pub(crate) fn number(value: f64) -> String {
+    if !value.is_finite() {
+        return "—".into();
+    }
+    if value != 0. && !(0.01..10000.).contains(&value.abs()) {
+        format!("{value:.2e}")
+    } else {
+        format!("{value:.2}")
+    }
 }
 
 pub(crate) fn density(value: f64) -> String {
@@ -236,29 +247,6 @@ pub(crate) fn btn_primary(ui: &mut Ui, text: &str) -> Response {
         .fill(tc.accent)
         .corner_radius(CornerRadius::same(6)),
     )
-}
-
-/// Compact progress bar (80×3px) + text label for toolbar display.
-pub(crate) fn progress_mini(ui: &mut Ui, fraction: f32, text: &str) {
-    let tc = ThemeColors::from_ctx(ui.ctx());
-    let bar_width = 80.0_f32;
-    let bar_height = 3.0_f32;
-
-    ui.horizontal(|ui| {
-        let (rect, _) =
-            ui.allocate_exact_size(egui::Vec2::new(bar_width, bar_height), Sense::hover());
-        let painter = ui.painter();
-
-        painter.rect_filled(rect, CornerRadius::same(2), tc.bg3);
-
-        let fill_width = bar_width * fraction.clamp(0.0, 1.0);
-        if fill_width > 0.0 {
-            let fill_rect = Rect::from_min_size(rect.min, egui::Vec2::new(fill_width, bar_height));
-            painter.rect_filled(fill_rect, CornerRadius::same(2), tc.accent);
-        }
-
-        ui.label(RichText::new(text).size(10.0).color(tc.fg3));
-    });
 }
 
 /// Horizontal row of summary stat boxes: bold value + small label.
@@ -445,7 +433,7 @@ pub(crate) fn resolution_card(
                     changed |= *width != previous;
                 }
             }
-            ResolutionMode::Tabulated { path, data, error } => {
+            ResolutionMode::Tabulated { path, data, .. } => {
                 ui.horizontal(|ui| {
                     if ui.button("Load resolution file\u{2026}").clicked() {
                         dialogs.pick_file(
@@ -475,8 +463,6 @@ pub(crate) fn resolution_card(
                         .size(11.0)
                         .color(crate::theme::semantic::GREEN),
                     );
-                } else if let Some(err) = error {
-                    ui.colored_label(crate::theme::semantic::RED, format!("Parse error: {err}"));
                 } else if !path.as_os_str().is_empty() {
                     ui.colored_label(
                         crate::theme::semantic::RED,
@@ -533,11 +519,12 @@ pub(crate) struct EndfWorkItem {
 /// Fetch requested isotope data and send each result to the caller.
 pub(crate) fn endf_fetch_worker(
     work: Vec<EndfWorkItem>,
-    cancel: Arc<AtomicBool>,
+    progress: crate::jobs::Progress,
     tx: mpsc::Sender<EndfFetchResult>,
 ) {
     for (idx, item) in work.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+        progress.update(idx, work.len());
+        if progress.stopped() {
             break;
         }
         let result = match nereids_io::endf::load_endf(&item.isotope, item.library) {
@@ -554,7 +541,7 @@ pub(crate) fn endf_fetch_worker(
                         result: Err(msg.clone()),
                     });
                     for skipped in &work[idx + 1..] {
-                        if cancel.load(Ordering::Relaxed) {
+                        if progress.stopped() {
                             break;
                         }
                         let _ = tx.send(EndfFetchResult {
@@ -573,7 +560,7 @@ pub(crate) fn endf_fetch_worker(
                 Err(msg)
             }
         };
-        if cancel.load(Ordering::Relaxed) {
+        if progress.stopped() {
             break;
         }
         let _ = tx.send(EndfFetchResult {

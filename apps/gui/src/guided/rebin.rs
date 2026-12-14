@@ -32,23 +32,32 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                     design::BadgeVariant::Green,
                 );
                 if ui.button("Undo").clicked() {
-                    state.sample_data = None;
-                    state.open_beam_data = None;
-                    state.open_beam_tof_axis = None;
-                    state.axis.values.clear();
-                    state.rebin_applied = false;
-                    state.rebin_factor = 1;
-                    state.load_error = false;
-                    state.invalidate_results();
-                    state.log_provenance(
-                        crate::state::ProvenanceEventKind::ConfigChanged,
-                        "Rebin undone — reloading original data",
-                    );
-                    state.guided_step = crate::state::GuidedStep::Load;
+                    crate::edits::replace(state, "reload the original bins".into(), |state| {
+                        state.sample_data = None;
+                        state.open_beam_data = None;
+                        state.open_beam_tof_axis = None;
+                        state.axis.values.clear();
+                        state.rebin_applied = false;
+                        state.rebin_factor = 1;
+                        state.load_error = false;
+                        state.invalidate_results();
+                        state.log_provenance(
+                            crate::state::ProvenanceEventKind::ConfigChanged,
+                            "Rebin undone — reloading original data",
+                        );
+                        state.guided_step = crate::state::GuidedStep::Load;
+                    });
                 }
             });
         } else if let Err(message) = rebin_inputs(state) {
-            ui.label(egui::RichText::new(message).color(tc.fg3));
+            if !state
+                .notices
+                .active
+                .iter()
+                .any(|n| n.operation == Some(crate::notice::Operation::Rebin))
+            {
+                ui.label(egui::RichText::new(message.to_string()).color(tc.fg3));
+            }
         } else {
             ui.horizontal(|ui| {
                 design::field(ui, "Factor", "", "", |ui| {
@@ -82,10 +91,8 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
 
             let can_apply = state.rebin_factor > 1 && state.sample_data.is_some();
             ui.add_enabled_ui(can_apply, |ui| {
-                if ui.button("Apply Rebinning").clicked()
-                    && let Err(message) = apply_rebin(state)
-                {
-                    state.status_message = message;
+                if ui.button("Apply Rebinning").clicked() {
+                    start(state);
                 }
             });
         }
@@ -106,34 +113,43 @@ fn current_bin_count(state: &AppState) -> Option<usize> {
     })
 }
 
-fn rebin_inputs(state: &AppState) -> Result<(), String> {
+pub(crate) fn start(state: &mut AppState) {
+    let op = crate::notice::Operation::Rebin;
+    crate::jobs::start(state, op, move |s| {
+        if let Err(error) = apply_rebin(s) {
+            s.notices.analysis(op, error);
+        }
+    });
+}
+
+fn rebin_inputs(state: &AppState) -> Result<(), nereids_analysis::AnalysisError> {
     if state.input_mode == InputMode::TransmissionTiff
         || (state.input_mode == InputMode::TiffPair && state.open_beam_data.is_none())
     {
-        return Err("Rebinning requires sample and open-beam counts.".into());
+        return Err(crate::notice::operation::rebin_counts());
     }
     if state.axis.kind != SpectrumValueKind::BinEdges {
-        return Err("Rebinning requires bin edges.".into());
+        return Err(crate::notice::operation::missing_edges());
     }
     let sample = state
         .sample_data
         .as_ref()
-        .ok_or("Load sample counts to rebin.")?;
-    let edges = state.spectrum_values().ok_or("Load bin edges to rebin.")?;
+        .ok_or_else(crate::notice::operation::missing_sample)?;
+    let edges = state
+        .spectrum_values()
+        .ok_or_else(crate::notice::operation::missing_edges)?;
     if edges.len().checked_sub(1) != Some(sample.shape()[0])
         || state
             .open_beam_data
             .as_ref()
             .is_some_and(|ob| ob.shape() != sample.shape())
     {
-        return Err(
-            "Rebinning requires matching sample, open-beam and bin-edge dimensions.".into(),
-        );
+        return Err(crate::notice::operation::rebin_shape());
     }
     Ok(())
 }
 
-pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), String> {
+pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> {
     rebin_inputs(state)?;
     state.invalidate_fit_results();
     let factor = state.rebin_factor;
@@ -153,7 +169,7 @@ pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), String> {
 
     state.rebin_applied = true;
     state.energies = None;
-    state.status_message = format!("Rebinned by factor {factor}");
+    state.notices.info(format!("Rebinned by factor {factor}"));
     state.log_provenance(
         crate::state::ProvenanceEventKind::ConfigChanged,
         format!("Rebinned by factor {factor}"),

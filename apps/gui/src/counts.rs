@@ -62,13 +62,13 @@ mod tests {
                 initial_density: 0.125,
                 enabled: true,
                 endf_status: EndfStatus::Loaded,
-                resonance_data: Some(ResonanceData {
+                resonance_data: Some(std::sync::Arc::new(ResonanceData {
                     isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
                     za: 26056,
                     awr: 55.,
                     ranges: vec![],
                     smooth: Default::default(),
-                }),
+                })),
             }],
             ..Default::default()
         };

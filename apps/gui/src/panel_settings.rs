@@ -226,7 +226,8 @@ pub(crate) fn member(
     state: &AppState,
     z: u32,
     a: u32,
-) -> Result<&nereids_endf::resonance::ResonanceData, String> {
+) -> Result<&std::sync::Arc<nereids_endf::resonance::ResonanceData>, nereids_analysis::AnalysisError>
+{
     state
         .isotope_entries
         .iter()
@@ -240,13 +241,13 @@ pub(crate) fn member(
                 .filter(|m| (m.z, m.a) == (z, a))
                 .find_map(|m| m.resonance_data.as_ref())
         })
-        .ok_or_else(|| nereids_analysis::AnalysisError::missing_isotope(z, a).to_string())
+        .ok_or_else(|| nereids_analysis::AnalysisError::missing_isotope(z, a))
 }
 
 pub(crate) fn settings(
     state: &AppState,
     path: nereids_analysis::FitPath,
-) -> Result<nereids_analysis::FitSettings, String> {
+) -> Result<nereids_analysis::FitSettings, nereids_analysis::AnalysisError> {
     let mut settings = match path {
         nereids_analysis::FitPath::Transmission => transmission(state),
         nereids_analysis::FitPath::Counts
@@ -265,21 +266,19 @@ pub(crate) fn settings(
                 &state.resolution_mode,
                 state.geometry.flight_path_m.unwrap_or_default(),
             )
-            .map_err(nereids_analysis::AnalysisError::Input)
         },
-    )
-    .map_err(|e| e.to_string())?;
+    )?;
     Ok(settings)
 }
 
 pub(crate) fn isotopes(
     state: &AppState,
     s: &nereids_analysis::FitSettings,
-) -> Result<nereids_analysis::Isotopes, String> {
+) -> Result<nereids_analysis::Isotopes, nereids_analysis::AnalysisError> {
     s.spectrum
         .groups
         .iter()
         .flat_map(|g| g.members.iter())
-        .map(|&(z, a, _)| Ok(((z, a), std::sync::Arc::new(member(state, z, a)?.clone()))))
+        .map(|&(z, a, _)| Ok(((z, a), member(state, z, a)?.clone())))
         .collect()
 }
