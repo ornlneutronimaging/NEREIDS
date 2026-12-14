@@ -93,7 +93,7 @@ For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isot
 | `burst_sigma_us` | Gaussian burst standard deviation (start above zero to fit) | µs |
 | `channel_fwhm_us` | Triangular channel FWHM (start above zero to fit) | µs |
 
-The prompt rate must stay positive on the synthesis grid. By default, the slope and intercept have nonnegative lower bounds. If one starts negative, its start becomes its lower bound and the other coefficient must keep the rate positive at the limiting grid endpoint. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
+The prompt rate must stay positive on the synthesis grid. For nonnegative starts, the default bounds keep the slope positive unless it starts at zero, in which case the intercept stays positive. If one coefficient starts negative, its start becomes its lower bound and the other coefficient must keep the rate positive at the limiting grid endpoint. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
 
 A symmetric fold changes the response quadratically near zero width. Counts reports a free width started at zero as undetermined. Transmission probes inside the bound and can recover a positive width from zero. Positive starts are fitted in squared width and returned in microseconds. Counts maps take a fixed moderator calibration shared by all pixels. Calibrate a representative spectrum first when the shape is unknown.
 

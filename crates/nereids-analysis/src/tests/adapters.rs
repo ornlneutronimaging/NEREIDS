@@ -47,7 +47,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         assert_eq!(
             shape,
             [
-                defaults::free(0.48, Some(0.), None),
+                defaults::free(0.48, Some(f64::MIN_POSITIVE), None),
                 defaults::free(0.27, Some(0.), None),
                 defaults::free(0.1, Some(f64::MIN_POSITIVE), None),
                 defaults::free(0.13, Some(0.), Some(1.)),
@@ -55,7 +55,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
                 defaults::free(0.3, Some(0.), None),
             ]
         );
-        for (a, b) in [(-0.01, 0.2), (0.3, -0.2)] {
+        for (a, b) in [(-0.01, 0.2), (0.3, -0.2), (0., 0.2), (0.3, 0.)] {
             base.instrument = Some(TransmissionInstrument::Moderator {
                 energy_bounds: [1., 100.],
                 grid_shape: [2, 400],

@@ -210,6 +210,10 @@ pub fn reference(
                 } else if b < 0. {
                     bounds[0].0 = Some((-b / low.sqrt()).next_up().min(a));
                     bounds[1].0 = Some(b);
+                } else if a > 0. {
+                    bounds[0].0 = Some(f64::MIN_POSITIVE.min(a));
+                } else {
+                    bounds[1].0 = Some(f64::MIN_POSITIVE.min(b));
                 }
                 for (p, (lo, hi)) in shape.iter_mut().zip(bounds) {
                     *p = free(p.start(), lo, hi);
