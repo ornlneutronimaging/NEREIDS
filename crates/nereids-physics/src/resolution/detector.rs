@@ -417,13 +417,16 @@ impl DetectorQuadrature {
                 }
                 let start = SOURCE_ORDER * cell;
                 let nodes = &source.nodes()[start..start + SOURCE_ORDER];
-                let coefficients = std::array::from_fn(|i| {
-                    nodes
-                        .iter()
-                        .enumerate()
-                        .filter(|&(j, _)| j != i)
-                        .fold(1., |w, (_, &x)| w * (t - x) / (nodes[i] - x))
-                });
+                let mut coefficients = [1.; SOURCE_ORDER];
+                for i in 0..SOURCE_ORDER {
+                    let mut w = 1.;
+                    for j in 0..SOURCE_ORDER {
+                        if i != j {
+                            w = w * (t - nodes[j]) / (nodes[i] - nodes[j]);
+                        }
+                    }
+                    coefficients[i] = w;
+                }
                 interpolation.push((start, coefficients));
             }
         }
