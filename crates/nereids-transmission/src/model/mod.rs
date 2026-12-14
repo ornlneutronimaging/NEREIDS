@@ -46,17 +46,25 @@ impl From<ResolutionError> for ModelError {
 }
 
 impl ModelError {
-    pub(crate) fn infeasible_pulse(&self) -> bool {
+    fn invalid_shape(&self) -> bool {
         matches!(
             self,
             Self::Resolution(
                 ResolutionError::InvalidRate
                     | ResolutionError::InvalidWidth(_)
                     | ResolutionError::InvalidFormat(_)
-                    | ResolutionError::PreOrigin { .. }
-                    | ResolutionError::ResponseSize { .. }
             )
         )
+    }
+
+    pub(crate) fn infeasible_pulse(&self) -> bool {
+        self.invalid_shape()
+            || matches!(
+                self,
+                Self::Resolution(
+                    ResolutionError::PreOrigin { .. } | ResolutionError::ResponseSize { .. }
+                )
+            )
     }
 }
 

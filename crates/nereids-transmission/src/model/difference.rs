@@ -20,7 +20,25 @@ impl TransmissionModel<'_> {
         } else {
             x.abs().max(1.0)
         };
-        let nominal = f64::EPSILON.cbrt() * scale;
+        let mut nominal = f64::EPSILON.cbrt() * scale;
+        for _ in 0..f64::MANTISSA_DIGITS {
+            match self.difference_at(p, j, base, nominal) {
+                Err(e) if e.invalid_shape() => nominal *= 0.5,
+                result => return result,
+            }
+        }
+        Err(ModelError::DifferenceStep(c.name.clone()))
+    }
+
+    fn difference_at(
+        &self,
+        p: &[f64],
+        j: usize,
+        base: &Geometry,
+        nominal: f64,
+    ) -> Result<Vec<f64>, ModelError> {
+        let c = &self.columns[j];
+        let x = p[j];
         let lower = x - c.lower;
         let upper = c.upper - x;
         let central = lower >= nominal && upper >= nominal;
