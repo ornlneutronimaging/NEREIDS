@@ -73,7 +73,7 @@ Maximum-likelihood fitting for low-count data where Gaussian statistics break do
 Resonance parameters are sourced from evaluated nuclear data libraries
 (ENDF/B from NNDC with IAEA fallback; the other libraries from IAEA):
 
-- Module: [`retrieval`](api/nereids_endf/retrieval/) -- download and cache
+- [ENDF retrieval](api/nereids_io/endf/) downloads and caches evaluations.
 - Module: [`parser`](api/nereids_endf/parser/) -- parse ENDF-6 File 2
 - Module: [`resonance`](api/nereids_endf/resonance/) -- data structures
 
