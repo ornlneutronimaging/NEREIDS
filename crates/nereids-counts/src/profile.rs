@@ -88,17 +88,17 @@ pub(crate) fn beam(o: f64, s: f64, r: f64, a: f64, d: f64) -> f64 {
 }
 
 pub(crate) struct Pair {
-    pub b: f64,
-    pub r: f64,
-    pub a: f64,
-    pub d: f64,
+    pub(crate) b: f64,
+    pub(crate) r: f64,
+    pub(crate) a: f64,
+    pub(crate) d: f64,
 }
 
 impl Pair {
-    pub fn means(&self) -> (f64, f64) {
+    pub(crate) fn means(&self) -> (f64, f64) {
         (self.b + self.a, self.b * self.r + self.d)
     }
-    pub fn residual(&self, o: f64, s: f64) -> f64 {
+    pub(crate) fn residual(&self, o: f64, s: f64) -> f64 {
         let (u, v) = self.means();
         let magnitude =
             (2. * (crate::poisson::bin_deviance(o, u) + crate::poisson::bin_deviance(s, v))).sqrt();
@@ -108,7 +108,7 @@ impl Pair {
             magnitude
         }
     }
-    pub fn project(&self, da: f64, ds: f64) -> (f64, f64) {
+    pub(crate) fn project(&self, da: f64, ds: f64) -> (f64, f64) {
         if self.b == 0. {
             return (da, ds);
         }

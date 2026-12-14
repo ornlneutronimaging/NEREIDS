@@ -30,7 +30,7 @@ def _counts_reference():
 
 
 def _flux():
-    t = np.arange(550, 1240) / 10.
+    t = np.arange(55., 124., .25)
     return list(zip(t, np.exp(.32 * (t - 102.))))
 
 
@@ -256,13 +256,13 @@ def test_calibration_exchange():
     edges, beam, sample, flux = _counts_reference()
     c, stats = nereids.calibrate_counts(sample, beam, edges, isotope, temperature_k=0.,
                                 t0_us=(.04, -.3, .3), flight_path_m=10., shape=(.6, 0., .7),
-                                nodes_per_bin=12, incident_flux=flux, c=1.3)
+                                nodes_per_bin=4, incident_flux=flux, c=1.3)
     data = a.Dataset.counts(sample, beam, edges, exposure_ratio=1.3, t0_us=.04, flight_path_m=10., incident_flux=flux)
     settings = a.defaults.calibration(data, isotope)
     settings.spectrum.temperature = a.Param.fixed(0.)
     settings.time_zero_us = a.Param.free(.04, -.3, .3)
     settings.flight_path_m = a.Param.fixed(10.)
-    settings.nodes_per_bin = 12
+    settings.nodes_per_bin = 4
     settings.instrument = {"Gaussian": [a.Param.fixed(v) for v in (.6, 0., .7)]}
     direct = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
     assert direct.calibration.as_dict() == c.as_dict()
@@ -363,7 +363,7 @@ def test_mcp_reference_calibration(tmp_path):
     c = server.calibrate_counts(sample.tolist(), beam.tolist(), edges.tolist(), [entry],
                                 dict(temperature_k=0., t0_us=(.04,-.3,.3), resolution=dict(kind="gaussian",
                                      flight_path_m=10., delta_t_us=.6, delta_l_m=0., delta_e_us=.7),
-                                     incident_flux=flux, nodes_per_bin=12, c=1.3))
+                                     incident_flux=flux, nodes_per_bin=4, c=1.3))
     assert c["calibration"]["t0_us"] == pytest.approx(0., abs=2e-6)
     (tmp_path / "instrument.json").write_text(json.dumps(c["calibration"], allow_nan=False))
     entry["initial_density"] = 0.
@@ -451,7 +451,7 @@ def test_reference_geometry_counts(free_time, free_path):
     width = .6 if free_time or free_path else (.605, .5, .7)
     result, stats = nereids.calibrate_counts(
         sample, beam, np.arange(97, 108.), isotope, temperature_k=0., shape=(width, 0., .7),
-        incident_flux=flux, nodes_per_bin=12, c=1.3, t0_us=(.00001, -.2, .2) if free_time else 0.,
+        incident_flux=flux, nodes_per_bin=4, c=1.3, t0_us=(.00001, -.2, .2) if free_time else 0.,
         flight_path_m=(10.000001, 9.9, 10.1) if free_path else 10.,
     )
     assert result.t0_us == pytest.approx(0., abs=.002)
@@ -470,7 +470,7 @@ def test_counts_calibration_defaults():
     isotope, beam, sample, flux = _geometry_counts()
     scalar, stats = nereids.calibrate_counts(
         sample, beam, np.arange(97, 108.), isotope, temperature_k=0., shape=(.6, 0., .7),
-        incident_flux=flux, nodes_per_bin=12, c=1.3, t0_us=.00001, flight_path_m=10.000001,
+        incident_flux=flux, nodes_per_bin=4, c=1.3, t0_us=.00001, flight_path_m=10.000001,
     )
     assert stats["threads_used"] == 1
     assert scalar.covariance_roles == ["time origin", "flight path", "timing width"]
