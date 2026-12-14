@@ -70,9 +70,12 @@ fn settings_calibration_and_edges() {
         }
         if version == "v2" {
             assert_eq!(old.transmission.spectrum.reference_ev, Some(4.));
-            assert_eq!(
-                old.counts.beam_shape.as_ref().unwrap().coefficients,
-                [1., 2.]
+            assert!(old.counts.beam_shape.is_none());
+            assert!(
+                old.load_notice
+                    .as_deref()
+                    .unwrap()
+                    .contains("no flight-time knots")
             );
             assert_eq!(
                 old.calibration.as_ref().unwrap().covariance,

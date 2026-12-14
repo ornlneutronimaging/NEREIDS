@@ -79,6 +79,8 @@ pub struct Residuals {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FitReport {
     #[serde(default)]
+    pub fitted_calibration: Option<SavedCalibration>,
+    #[serde(default)]
     pub parameter_names: Vec<String>,
     pub selection: Selection,
     pub provenance: Arc<Provenance>,

@@ -165,6 +165,46 @@ fn nonfinite_model_outputs() {
             Ok(())
         }
     }
+    struct Oversized;
+    impl Model for Oversized {
+        fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] > 1.5 {
+                return Err(ModelError::Resolution(ResolutionError::ResponseSize {
+                    needed: 2,
+                    limit: 1,
+                }));
+            }
+            out[0] = p[0] * p[0];
+            Ok(())
+        }
+        fn jacobian(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] > 1.1 {
+                return Err(ModelError::Resolution(ResolutionError::ResponseSize {
+                    needed: 2,
+                    limit: 1,
+                }));
+            }
+            out[0] = 2. * p[0];
+            Ok(())
+        }
+    }
+    let limited = |p| least_squares(&Oversized, &[Some(1.)], &[1.], &[p], &[OPEN]);
+    close(limited(0.1).unwrap().state.parameters[0], 1.);
+    let Err(LmError::IterationLimit(last)) =
+        solve(&Oversized, &[Some(1.)], &[1.], &[0.1], &[OPEN], 1)
+    else {
+        panic!()
+    };
+    assert!(matches!(
+        last.response_error.as_deref(),
+        Some(ResolutionError::ResponseSize { .. })
+    ));
+    assert!(matches!(
+        limited(2.),
+        Err(LmError::Model(ModelError::Resolution(
+            ResolutionError::ResponseSize { .. }
+        )))
+    ));
     let fit = |maximum| least_squares(&Width(maximum), &[Some(1.)], &[1.], &[0.1], &[OPEN]);
     close(fit(1.5).unwrap().state.parameters[0], 1.);
     assert!(matches!(
@@ -443,6 +483,22 @@ fn discontinuous_prediction_at_the_mean() {
 
 #[test]
 fn uphill_jump_rejects_small_predicted_gain() {
+    struct Weak;
+    impl Model for Weak {
+        fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            out[0] = p[0] * 0.01;
+            Ok(())
+        }
+        fn jacobian(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            assert_eq!(p, [0.]);
+            out[0] = 1.;
+            Ok(())
+        }
+    }
+    assert!(matches!(
+        solve(&Weak, &[Some(1.)], &[1.], &[0.], &[OPEN], 1),
+        Err(LmError::IterationLimit(_))
+    ));
     let model = Curve {
         x: vec![0.; 2],
         equation: |_, p: &[f64]| {
@@ -466,6 +522,53 @@ fn uphill_jump_rejects_small_predicted_gain() {
     assert_eq!(last.active_bounds[1], ActiveBound::Lower);
     assert_eq!(insensitive, [2]);
     assert!(last.iterations < 20);
+    struct Barrier {
+        crossing: f64,
+        binding: bool,
+    }
+    impl Model for Barrier {
+        fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] > self.crossing {
+                return Err(ModelError::Resolution(
+                    nereids_physics::resolution::ResolutionError::PreOrigin {
+                        low: 100.,
+                        high: 101.,
+                        energy: 50.,
+                        fraction: p[0],
+                        limit: self.crossing,
+                        cutoff: 101.,
+                        remedy: "Narrow the pulse",
+                    },
+                ));
+            }
+            out[0] = if p[0] == 1. { 1. } else { 5. };
+            Ok(())
+        }
+        fn pre_origin_binding(&self, _: &[f64], _: f64) -> Result<bool, ModelError> {
+            Ok(self.binding)
+        }
+        fn jacobian(&self, _: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+            out[0] = 1.;
+            Ok(())
+        }
+    }
+    for (crossing, binding) in [(1., false), (1.1, true), (1., true)] {
+        let result = least_squares(
+            &Barrier { crossing, binding },
+            &[Some(2.)],
+            &[1.],
+            &[1.],
+            &[OPEN],
+        );
+        if binding && crossing == 1. {
+            assert!(
+                matches!(result, Err(LmError::PreOriginLimit(_))),
+                "{result:?}"
+            );
+        } else {
+            assert!(matches!(result, Err(LmError::NoProgress(..))), "{result:?}");
+        }
+    }
 }
 
 #[test]

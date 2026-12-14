@@ -1,0 +1,115 @@
+use super::*;
+
+impl Prepared<'_> {
+    pub(super) fn estimates(
+        &self,
+        state: &LmState,
+        covariance: &[Vec<f64>],
+        undetermined: &[usize],
+    ) -> Vec<Estimate> {
+        let mut fitted = state
+            .parameters
+            .iter()
+            .copied()
+            .zip(state.active_bounds.iter().copied())
+            .enumerate();
+        let mut errors = covariance.iter().enumerate().map(|(i, row)| row[i].sqrt());
+        self.entries
+            .iter()
+            .zip(&self.names)
+            .map(|(&(role, parameter), name)| {
+                let (value, bound, identified) = match parameter {
+                    Parameter::Fixed(x) => (x, ActiveBound::Fixed, false),
+                    Parameter::Free { .. } => {
+                        let (j, (x, b)) = fitted.next().unwrap();
+                        (
+                            if self.variance.contains(&j) {
+                                x.sqrt()
+                            } else {
+                                x
+                            },
+                            b,
+                            !undetermined.contains(&j),
+                        )
+                    }
+                };
+                let standard_error = if identified && bound == ActiveBound::Free {
+                    errors.next()
+                } else {
+                    None
+                };
+                Estimate {
+                    role,
+                    name: name.clone(),
+                    value,
+                    bound,
+                    standard_error,
+                }
+            })
+            .collect()
+    }
+}
+
+pub(super) fn line_coverage(
+    times: &[f64],
+    edges: Option<&[f64]>,
+    config: &TransmissionConfig<'_>,
+) -> Option<Vec<LineCoverage>> {
+    let layout = &config.layout;
+    if matches!(layout.temperature_k, Parameter::Fixed(_)) {
+        return None;
+    }
+    let scale = EnergyScale {
+        t0_us: layout.time_zero_us.value(),
+        flight_path_m: layout.path_m.value(),
+    };
+    let mut centers = Vec::new();
+    for (group, density) in config.groups.iter().zip(&layout.densities) {
+        if matches!(density, Parameter::Fixed(0.0)) {
+            continue;
+        }
+        for (isotope, fraction) in group {
+            if *fraction == 0.0 {
+                continue;
+            }
+            for range in &isotope.ranges {
+                let ordinary = range
+                    .l_groups
+                    .iter()
+                    .flat_map(|g| g.resonances.iter().map(|r| r.energy));
+                let limited = range
+                    .rml
+                    .iter()
+                    .flat_map(|r| &r.spin_groups)
+                    .flat_map(|g| g.resonances.iter().map(|r| r.energy));
+                centers.extend(
+                    ordinary
+                        .chain(limited)
+                        .filter(|&e| {
+                            e > 0.0
+                                && e >= range.energy_low
+                                && e <= range.energy_high
+                                && range.is_evaluable(e)
+                        })
+                        .map(|e| scale.tof_us(e)),
+                );
+            }
+        }
+    }
+    centers.sort_by(f64::total_cmp);
+
+    let contains = |a: f64, b: f64| {
+        let i = centers.partition_point(|&c| c < a.min(b));
+        centers.get(i).is_some_and(|&c| c <= a.max(b))
+    };
+    Some(
+        times
+            .iter()
+            .enumerate()
+            .map(|(i, &time)| LineCoverage {
+                at_point: edges.map_or_else(|| contains(time, time), |e| contains(e[i], e[i + 1])),
+                from_previous: i > 0 && contains(times[i - 1], time),
+            })
+            .collect(),
+    )
+}

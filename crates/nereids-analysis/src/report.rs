@@ -236,7 +236,7 @@ pub(crate) fn calibration_report(
             bin_averaged,
             level: s.refinement_level,
             max_shift: s.max_grid_shift,
-            max_pre_origin_fraction: None,
+            max_pre_origin_fraction: Some(s.max_pre_origin_fraction),
         },
         reference_energy_ev: s.reference_energy_ev,
     }

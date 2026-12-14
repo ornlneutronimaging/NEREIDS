@@ -191,6 +191,8 @@ pub(crate) fn missing_edges() -> AnalysisError {
     )
 }
 
+pub(crate) const MISSING_MODERATOR: &str =
+    "Enter all six moderator parameters in Set up to calculate the pulse response.";
 pub(crate) fn missing_widths() -> AnalysisError {
     AnalysisError::Input(q::MISSING_WIDTHS.into())
 }

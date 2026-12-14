@@ -66,14 +66,7 @@ T = nereids.forward_model(energies, [(hf, 5e-5)], temperature_k=300.0, resolutio
 `ic.kernel_at(energy_ev)` returns the `(tof_offsets_us, weights)` kernel at one
 energy for inspection.
 
-> **Performance note.** An `IkedaCarpenter` synthesizes its kernel table **once**
-> at construction and caches it (`as_tabulated()` just clones it). The cost to know
-> about is that IC is **not plan-cached** when fitting the `t0`/`L` energy-scale at
-> run time: unlike a loaded `TabulatedResolution`, its broadening plan is rebuilt
-> each energy-scale evaluation, so an IC run-time fit over a large grid is slower
-> than the tabulated path. Resolution *calibration* is once-per-experiment, so the
-> calibrate → pin → fit workflow is unaffected; for production spatial maps, pin
-> the calibrated kernel via `as_tabulated()` (which is plan-cached).
+A moderator calibration shares its pulse parameters and delay bounds across geometry probes, refinement levels and map pixels with the same shape and synthesis grid. Sampled tables are constructed on request. Pass the returned calibration object to either fitter to retain the moderator law.
 
 ## Calibrate on a reference
 
@@ -89,7 +82,29 @@ sample = nereids.fit_transmission(times_us, transmission, sigma, [(hf, 5e-5)],
                                  fit_temperature=True, calibration=calibration)
 ```
 
-For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. Transmission moderator parameters are the two prompt rate coefficients, storage rate, storage fraction, burst sigma and channel FWHM. Counts use constant prompt and storage rates and a constant storage fraction.
+For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. A fit holds scalar entries fixed. Calibration fits scalar starts within the [default bounds](defaults.md). Supply `grid` to override the default synthesis grid. Any explicit geometry or pulse triple `(initial, lower, upper)` uses inclusive bounds and holds the remaining scalars fixed. Three equal entries pin a parameter.
+
+| Entry | Meaning | Unit |
+|---|---|---|
+| `alpha_sqrt` | Slope of α(E) in √E | µs⁻¹ eV⁻½ |
+| `alpha_constant` | Intercept of α(E) | µs⁻¹ |
+| `beta` | Inverse storage lifetime | µs⁻¹ |
+| `storage_fraction` | Stored fraction | dimensionless |
+| `burst_sigma_us` | Gaussian burst standard deviation (start above zero to fit) | µs |
+| `channel_fwhm_us` | Triangular channel FWHM (start above zero to fit) | µs |
+
+The prompt rate must stay positive on the synthesis grid. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
+
+A symmetric fold changes the response quadratically near zero width. Counts reports a free width started at zero as undetermined. Transmission probes inside the bound and can recover a positive width from zero. Positive starts are fitted in squared width and returned in microseconds. Counts maps take a fixed moderator calibration shared by all pixels. Calibrate a representative spectrum first when the shape is unknown.
+
+For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from negative flight times. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. The fraction measures truncation of the incident-time domain and uses the moderator shape at the upper reference energy below the origin.
+
+Moderator counts use the included detector bins to place the free beam knots and set the default normalization reference energy. A held beam retains its own knots. Beyond the end knots, log flux continues along the end tangents.
+
+At the start of each solve, nodes are ranked by their mass across each run of included bins. The smallest are omitted while the total lost flat-flux response in every bin fits half the limit. The layout stays fixed for all trials and derivative probes, including parallel probes. Only true pre-origin survival can reject a step for exceeding the limit.
+
+The reported fraction includes pre-origin mass, masked nodes and mass beyond the held grid at the final point. If it exceeds the limit, the fit rebuilds the layout there and repeats up to three times. A convergence error carries the last fraction and repeat count. An invalid beam flux at a retained node reports the receiving bin and incident flight time.
+
 
 ## Choosing a calibrant (important)
 

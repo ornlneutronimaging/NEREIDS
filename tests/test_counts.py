@@ -82,9 +82,9 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     assert table_fit.as_dict() == explicit.as_dict()
     with pytest.raises(nereids.AnalysisError, match="starting Gaussian"):
         calibrate(flight_path_m=10., family="gaussian")
-    with pytest.raises(nereids.AnalysisError, match="moderator family.*counts"):
-        calibrate(flight_path_m=10., family="moderator", grid=(1., 200., 2, 400),
+    fitted = calibrate(flight_path_m=10., family="moderator", grid=(1., 200., 2, 400),
                   shape=[(.2, .1, .3), 1., .25, .25, 0., 0.])
+    assert fitted["covariance_roles"] == ["TimeZero", "AlphaSqrt"]
     with pytest.raises(nereids.AnalysisError, match="Free at least one"):
         nereids.calibrate_counts([100, 100], [100, 100], [99., 100., 101.],
                                  flight_path_m=10., **(options | {"t0_us": (0.,)*3}))

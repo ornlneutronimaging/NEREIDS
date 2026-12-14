@@ -44,13 +44,16 @@ pub enum PulseFamily {
     None,
     Gaussian,
     Tabulated,
+    Moderator,
 }
 
-pub const PULSE_FAMILIES: [PulseFamily; 3] = [
+pub const PULSE_FAMILIES: [PulseFamily; 4] = [
     PulseFamily::None,
     PulseFamily::Gaussian,
     PulseFamily::Tabulated,
+    PulseFamily::Moderator,
 ];
+pub const MODERATOR_GRID: (f64, f64, usize, usize) = (0.001, 1000., 64, 600);
 pub const MIN_TEMPERATURE_K: f64 = 1.;
 pub const DETECT_PIXELS: bool = true;
 pub const TEMPERATURE_K: f64 = policy().temperature;
@@ -139,6 +142,18 @@ pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
     settings
 }
 
+type Bounds = (Option<f64>, Option<f64>);
+const GAUSSIAN_TIME: Bounds = (Some(0.), Some(20.));
+const TABLE_BOUNDS: [Bounds; 2] = [(Some(0.1), Some(10.)), (Some(-1.), Some(1.))];
+const MODERATOR_BOUNDS: [Bounds; 6] = [
+    (None, None),
+    (None, None),
+    (Some(f64::MIN_POSITIVE), None),
+    (Some(0.), Some(1.)),
+    (Some(0.), None),
+    (Some(0.), None),
+];
+
 pub fn reference(
     mut settings: FitSettings,
     geometry: crate::Geometry,
@@ -153,25 +168,26 @@ pub fn reference(
         Some(Gaussian(p)) => {
             explicit |= p.iter().any(is_free);
             if !explicit {
-                p[0] = free(p[0].start(), Some(0.), Some(20.));
+                p[0] = free(p[0].start(), GAUSSIAN_TIME.0, GAUSSIAN_TIME.1);
             }
             p
         }
         Some(Tabulated { width, .. }) => {
             explicit |= width.iter().any(is_free);
             if !explicit {
-                width[0] = free(width[0].start(), Some(0.1), Some(10.));
-                width[1] = free(width[1].start(), Some(-1.), Some(1.));
+                for (p, (lo, hi)) in width.iter_mut().zip(TABLE_BOUNDS) {
+                    *p = free(p.start(), lo, hi);
+                }
             }
             width
         }
         Some(Moderator { shape, .. }) => {
-            if settings.path == FitPath::Counts {
-                return Err(Input(
-                    "The moderator family is not available for counts calibration.".into(),
-                ));
-            }
             explicit |= shape.iter().any(is_free);
+            if !explicit {
+                for (p, (lo, hi)) in shape.iter_mut().zip(MODERATOR_BOUNDS) {
+                    *p = free(p.start(), lo, hi);
+                }
+            }
             shape
         }
         _ => &mut [],
@@ -308,6 +324,14 @@ pub fn markdown() -> String {
     } else {
         "must be supplied"
     };
+    let range = |(lo, hi): Bounds| match (lo, hi) {
+        (None, None) => "unbounded".to_owned(),
+        (Some(x), None) if x == f64::MIN_POSITIVE => "positive".to_owned(),
+        (Some(x), None) => format!("≥ {x}"),
+        (lo, hi) => format!("[{}, {}]", bound(lo), bound(hi)),
+    };
+    let [scale, exponent] = TABLE_BOUNDS.map(range);
+    let [slope_rate, intercept, beta, fraction, burst, channel] = MODERATOR_BOUNDS.map(range);
     let rows = [
         (
             "Iteration limit",
@@ -369,6 +393,38 @@ pub fn markdown() -> String {
                 status(time)
             ),
             "GUI only",
+        ),
+        (
+            "Gaussian calibration",
+            format!(
+                "timing width {} µs, path width and decay time held",
+                range(GAUSSIAN_TIME)
+            ),
+            "—",
+        ),
+        (
+            "Tabulated calibration",
+            format!("scale {scale}, exponent {exponent}"),
+            "—",
+        ),
+        (
+            "Moderator calibration",
+            format!(
+                "prompt slope {slope_rate}, intercept {intercept}, positive prompt rate throughout the grid, storage rate {beta}, fraction {fraction}, burst σ {burst} µs, channel FWHM {channel} µs"
+            ),
+            "—",
+        ),
+        (
+            "Moderator grid",
+            format!(
+                "{} to {} eV, {} energies, {} delay samples, omission limit {:e}",
+                MODERATOR_GRID.0,
+                MODERATOR_GRID.1,
+                MODERATOR_GRID.2,
+                MODERATOR_GRID.3,
+                PRE_ORIGIN_LIMIT
+            ),
+            "—",
         ),
         (
             "Resolution",

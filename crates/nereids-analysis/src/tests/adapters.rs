@@ -35,6 +35,26 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
                 defaults::free(-0.4, Some(-1.), Some(1.))
             ]
         );
+        base.instrument = Some(TransmissionInstrument::Moderator {
+            energy_bounds: [1., 100.],
+            grid_shape: [2, 400],
+            shape: [0.48, 0.27, 0.1, 0.13, 0.2, 0.3].map(Param::Fixed),
+        });
+        let params = defaults::reference(base.clone(), d.geometry).unwrap();
+        let Some(TransmissionInstrument::Moderator { shape, .. }) = params.instrument else {
+            panic!()
+        };
+        assert_eq!(
+            shape,
+            [
+                defaults::free(0.48, None, None),
+                defaults::free(0.27, None, None),
+                defaults::free(0.1, Some(f64::MIN_POSITIVE), None),
+                defaults::free(0.13, Some(0.), Some(1.)),
+                defaults::free(0.2, Some(0.), None),
+                defaults::free(0.3, Some(0.), None),
+            ]
+        );
         let mut shape = [Param::Fixed(1.); 6];
         shape[0] = defaults::free(1., Some(0.), Some(2.));
         base.instrument = Some(TransmissionInstrument::Moderator {
@@ -43,11 +63,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
             shape,
         });
         let result = defaults::reference(base, d.geometry);
-        if path == FitPath::Counts {
-            assert!(
-                matches!(result, Err(AnalysisError::Input(s)) if s.to_string().contains("moderator"))
-            );
-        } else {
+        {
             let result = result.unwrap();
             assert_eq!(
                 result.time_zero_us,
@@ -303,6 +319,7 @@ pub(super) fn descending_spectra(
                 excluded: Some(&excluded),
             },
             &TransmissionConfig {
+                pre_origin_limit: defaults::PRE_ORIGIN_LIMIT,
                 groups: &materials,
                 layout,
             },
@@ -405,6 +422,7 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
         cases.push(r.into());
     }
     let last = |iterations| LastIterate {
+        response_error: None,
         parameters: vec![],
         refinement_level: 0,
         cancelled: false,
@@ -464,6 +482,9 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
         }),
     );
     let last = |iterations| nereids_counts::CountsStop {
+        response_error: None,
+        last_invalid: None,
+        omission: None,
         refinement_level: 0,
         parameter_names: vec![],
         moving: vec![],

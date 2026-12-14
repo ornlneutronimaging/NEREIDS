@@ -116,13 +116,9 @@ impl<'a> Inputs<'a> {
         calibration: Option<&'a Calibration>,
         calibrating: bool,
     ) -> Result<Self, AnalysisError> {
-        if settings.pre_origin_limit != defaults::PRE_ORIGIN_LIMIT {
+        if !(settings.pre_origin_limit > 0. && settings.pre_origin_limit < 1.) {
             return Err(AnalysisError::Input(
-                format!(
-                    "Use the supported pulse omission limit of {:e}.",
-                    defaults::PRE_ORIGIN_LIMIT
-                )
-                .into(),
+                "Set pre_origin_limit strictly between zero and one.".into(),
             ));
         }
         for (param, measured, name) in [
@@ -175,7 +171,7 @@ impl<'a> Inputs<'a> {
             let instrument: &[Param] = match &settings.instrument {
                 Some(Gaussian(p)) => p,
                 Some(Tabulated { width, .. }) => width,
-                Some(Moderator { shape, .. }) => shape,
+                Some(Moderator { .. }) => &[],
                 _ => &[],
             };
             if !calibrating && instrument.iter().any(|p| matches!(p, Param::Free { .. })) {
@@ -340,25 +336,7 @@ impl<'a> Inputs<'a> {
                 grid_shape,
                 shape,
             }) => {
-                use nereids_io::settings::{SavedLaw, SavedResolution};
-                let [a, b, beta, storage, burst, channel] = shape.map(Param::start);
-                if burst < 0. || channel < 0. {
-                    return Err(AnalysisError::Input(
-                        "Choose nonnegative moderator widths.".into(),
-                    ));
-                }
-                calibration::resolution(
-                    SavedResolution::Moderator {
-                        alpha: SavedLaw::SqrtE(a, b),
-                        beta,
-                        storage: SavedLaw::Constant(storage),
-                        burst_sigma_us: (burst > 0.).then_some(burst),
-                        channel_fwhm_us: (channel > 0.).then_some(channel),
-                        energy_bounds: *energy_bounds,
-                        grid_shape: *grid_shape,
-                    },
-                    path,
-                )?
+                calibration::moderator(path, shape.map(Param::start), *energy_bounds, *grid_shape)?
             }
         };
         Ok(Calibration::new(self.scale, resolution))
@@ -642,6 +620,7 @@ pub fn predict_pixel_with_exclusions(
         }
     }
     let mut report = FitReport {
+        fitted_calibration: None,
         parameter_names: map.parameter_names.clone(),
         selection: Selection::Pixel(row, column),
         provenance: provenance.clone(),

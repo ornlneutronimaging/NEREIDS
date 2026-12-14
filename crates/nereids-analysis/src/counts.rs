@@ -12,8 +12,13 @@ use std::sync::Arc;
 pub(super) fn error(e: CountsError) -> AnalysisError {
     let no_progress = matches!(e, CountsError::NoProgress(_));
     let detail = e.to_string();
+    let exhausted = matches!(e, CountsError::OmissionLimit { .. });
     match e {
-        CountsError::IterationLimit(last) | CountsError::NoProgress(last) => {
+        CountsError::Resolution(e) => return e.into(),
+        CountsError::PreOriginLimit(e) => return crate::error::pre_origin(e, FitPath::Counts),
+        CountsError::IterationLimit(last)
+        | CountsError::NoProgress(last)
+        | CountsError::OmissionLimit { state: last, .. } => {
             let names = |indices: &[usize]| {
                 indices
                     .iter()
@@ -23,6 +28,15 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
             AnalysisError::Convergence {
                 message: detail,
                 last: Box::new(FitStop {
+                    max_pre_origin_fraction: last.omission.map(|o| o.0),
+                    pre_origin_limit: last.omission.map(|o| o.1),
+                    omission_repeats: last.omission.map(|o| o.2),
+                    omission_limit_reached: exhausted,
+                    cause: last
+                        .last_invalid
+                        .as_ref()
+                        .map(|e| e.to_string())
+                        .or_else(|| last.response_error.as_ref().map(|e| e.to_string())),
                     moving: names(&last.moving),
                     insensitive: names(&last.insensitive),
                     parameters: last.parameters,
@@ -46,6 +60,7 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
             )
             .with_remedy(Remedy::WidenFitRange),
         ),
+        CountsError::FreeModeratorMap => AnalysisError::Input(detail.into()),
         CountsError::InvalidInput(reason) => AnalysisError::Input(Diagnostic::explained(
             "Check the counts and fit settings.",
             reason,
@@ -144,7 +159,25 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
             })
         })
         .collect::<Result<_, AnalysisError>>()?;
+    let moderator = match &s.instrument {
+        Some(TransmissionInstrument::Moderator {
+            energy_bounds: [lo, hi],
+            grid_shape: [ne, nt],
+            shape,
+        }) if input.calibration.is_none() => Some(nereids_physics::resolution::Moderator::new(
+            nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
+                e_min_ev: *lo,
+                e_max_ev: *hi,
+                n_energies: *ne,
+                n_tau: *nt,
+            },
+            shape.map(parameter),
+        )),
+        _ => None,
+    };
     Ok(CountsConfig {
+        moderator,
+        pre_origin_limit: s.pre_origin_limit,
         groups,
         reference_energy_ev: s.spectrum.reference_ev,
         max_iterations: s.max_iterations,
@@ -241,6 +274,14 @@ fn report(
             .zip(f.fitted_background)
             .filter_map(|(name, v)| v.map(|v| (name.into(), v))),
     );
+    if let Some(cal) = &f.fitted_calibration {
+        values.extend(
+            cal.covariance_roles
+                .iter()
+                .zip(&cal.values)
+                .map(|(role, &value)| (role.to_string(), value)),
+        );
+    }
     let estimates: Vec<_> = values
         .into_iter()
         .enumerate()
@@ -256,6 +297,7 @@ fn report(
         })
         .collect();
     let mut report = FitReport {
+        fitted_calibration: f.fitted_calibration.as_ref().map(calibration::save),
         parameter_names: f.parameter_names,
         selection,
         provenance: input.provenance.clone(),
@@ -269,7 +311,7 @@ fn report(
             bin_averaged: true,
             level: f.refinement_level,
             max_shift: f.max_grid_shift,
-            max_pre_origin_fraction: None,
+            max_pre_origin_fraction: Some(f.max_pre_origin_fraction),
         },
         undetermined: vec![],
         dropped_bins: 0,
@@ -474,7 +516,7 @@ pub(super) fn calibrate(
     control: &FitControl,
 ) -> Result<(Calibration, CalibrationStatistics), AnalysisError> {
     let c = input.counts_calibration()?;
-    let config = config(input)?;
+    let mut config = config(input)?;
     let explicit = input
         .settings
         .instrument
@@ -503,6 +545,9 @@ pub(super) fn calibrate(
             reference_ev: *reference_ev,
             widths: width.map(parameter),
         },
+        (Some(TransmissionInstrument::Moderator { .. }), _) => {
+            CalibrationKernel::Moderator(config.moderator.take().unwrap())
+        }
         _ => CalibrationKernel::Fixed(c.resolution.clone()),
     };
     let mut composition = config.groups.clone();

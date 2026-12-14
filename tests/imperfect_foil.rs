@@ -436,6 +436,7 @@ fn imperfect_foil_solver_recovery() {
             upper,
         };
         let config = TransmissionConfig {
+            pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: &groups,
             layout: Layout {
                 densities: vec![fixed(DENSITY)],

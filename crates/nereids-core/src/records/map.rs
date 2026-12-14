@@ -50,6 +50,13 @@ pub enum SolverFailure {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelContext {
+    pub pre_origin_stop: Option<super::FitPath>,
+    pub pre_origin_limit: Option<f64>,
+    pub fraction: Option<f64>,
+    pub bin_end_us: Option<f64>,
+    pub cutoff_us: Option<f64>,
+    pub needed: Option<usize>,
+    pub limit: Option<usize>,
     pub bin: Option<usize>,
     pub time_us: Option<f64>,
     pub energy_ev: Option<f64>,
@@ -65,6 +72,12 @@ pub struct ModelContext {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FitStop {
+    pub max_pre_origin_fraction: Option<f64>,
+    pub pre_origin_limit: Option<f64>,
+    pub omission_repeats: Option<usize>,
+    #[serde(default)]
+    pub omission_limit_reached: bool,
+    pub cause: Option<String>,
     pub parameters: Vec<f64>,
     pub parameter_names: Vec<String>,
     pub active_bounds: Vec<Bound>,

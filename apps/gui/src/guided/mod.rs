@@ -50,6 +50,9 @@ pub(crate) fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str
     }
     if state.resolution_enabled {
         match &state.resolution_mode {
+            crate::state::ResolutionMode::Moderator { shape, .. } if shape.contains(&None) => {
+                return Some(crate::notice::operation::MISSING_MODERATOR);
+            }
             crate::state::ResolutionMode::Gaussian {
                 delta_t_us,
                 delta_l_m,

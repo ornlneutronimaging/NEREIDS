@@ -204,6 +204,7 @@ class FitSettings(_Record):
 
 
 class _Defaults:
+    moderator_grid = _policy["moderator_grid"]
     temperature_k = _policy["transmission"]["spectrum"]["temperature"]["Fixed"]
     density = _wrap(_policy["density"]).start
     energy_min, energy_max = _policy["range"]
@@ -271,6 +272,8 @@ class _Result(_Record):
 
 class FitReport(_Result):
     def __init__(self, **fields):
+        saved = fields.pop("fitted_calibration", None)
+        self.fitted_calibration = Calibration.from_dict(saved) if saved else None
         self.statistic_kind, value = next(iter(fields.pop("statistic").items()))
         super().__init__(**fields, statistic=value)
         self.predicted = np.asarray(self.predicted, dtype=float)

@@ -69,8 +69,11 @@ class Calibration:
 
 class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
+    fitted_calibration: Calibration | None
     detected_count: int
     exposure_source: str | None
+    @property
+    def max_pre_origin_fraction(self) -> float: ...
     @property
     def refinement_level(self) -> int: ...
     @property
@@ -119,6 +122,8 @@ class CountsFit:
 class AnalysisError(ValueError): ...
 
 CountsFitError = AnalysisError
+class CountsPreOriginLimitError(AnalysisError): ...
+class TransmissionPreOriginLimitError(AnalysisError): ...
 class FitDidNotConverge(AnalysisError):
     no_progress: bool
     refinement_level: int
@@ -130,7 +135,11 @@ class FitDidNotConverge(AnalysisError):
     statistic: float | None
     iterations: int
     cancelled: bool
-class CountsDidNotConverge(FitDidNotConverge): ...
+class CountsDidNotConverge(FitDidNotConverge):
+    max_pre_origin_fraction: float | None
+    pre_origin_limit: float | None
+    omission_repeats: int | None
+    omission_limit_reached: bool
 class TransmissionDidNotConverge(FitDidNotConverge): ...
 
 
@@ -470,6 +479,8 @@ class TransmissionFit:
     @property
     def bin_averaged(self) -> bool: ...
     @property
+    def max_pre_origin_fraction(self) -> float: ...
+    @property
     def refinement_level(self) -> int: ...
     @property
     def max_grid_shift(self) -> float | None: ...
@@ -634,7 +645,7 @@ def predict_binned_transmission(bin_edges_us, isotopes=None, *, refinement_level
 def fit_open_beam_shape(open_beam_counts: ArrayLike, bin_edges_us: ArrayLike, *, flight_path_m=None,
                         t0_us=None, calibration=None, resolution=None, delta_t_us=None,
                         delta_l_m=None, delta_e_us=None, interior_knots=0, nodes_per_bin=4,
-                        max_iter=200, progress: Callable[[int, int, float], bool] | None=None, excluded=None, open_beam_background_shape=None,
+                        max_iter=200, pre_origin_limit=1e-6, progress: Callable[[int, int, float], bool] | None=None, excluded=None, open_beam_background_shape=None,
                         open_beam_background_scale=1.) -> dict[str, list[float]]:
     """Estimate flight-time knots and log-flux coefficients from one open-beam spectrum."""
     ...

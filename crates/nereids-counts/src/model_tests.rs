@@ -187,6 +187,7 @@ fn sample_normalization_and_group_density() {
 
 #[test]
 fn delta_bins_and_analytic_jacobian() {
+    grid::moderator_zero_weight_nodes();
     beam::edges_and_mask();
     beam::refinement_budget();
     let mut d = data(5);
@@ -413,6 +414,7 @@ fn scipy_sloped_beam_and_reference_calibration() {
 
 #[test]
 fn thermal_jacobian_and_resonance_window() {
+    grid::moderator_columns();
     let mut d = data(8);
     d.bin_edges_us = (98..=106).map(f64::from).collect();
     let mut cfg = config();

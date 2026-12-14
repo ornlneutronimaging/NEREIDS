@@ -14,14 +14,30 @@ pyo3::create_exception!(nereids, AnalysisError, PyValueError);
 pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
     Python::attach(|py| -> PyResult<PyErr> {
         let summary = e.summary();
-        let exc = if let analysis::AnalysisError::Convergence { last, .. } = &e {
+        let special = match &e {
+            analysis::AnalysisError::Model { context, .. } => {
+                context.pre_origin_stop.map(|p| match p {
+                    analysis::FitPath::Counts => "CountsPreOriginLimitError",
+                    analysis::FitPath::Transmission => "TransmissionPreOriginLimitError",
+                })
+            }
+            _ => None,
+        };
+        let exc = if let Some(class) = special {
+            let ty = py.import("nereids.solver_errors")?.getattr(class)?;
+            PyErr::from_value(ty.call1((summary.clone(),))?)
+        } else if let analysis::AnalysisError::Convergence { last, .. } = &e {
             let class = match last.statistic {
                 Some(analysis::Statistic::Deviance(_)) => "CountsDidNotConverge",
                 Some(analysis::Statistic::ChiSquare(_)) => "TransmissionDidNotConverge",
                 None => "FitDidNotConverge",
             };
             let ty = py.import("nereids.solver_errors")?.getattr(class)?;
-            PyErr::from_value(ty.call1((&summary,))?)
+            let err = PyErr::from_value(ty.call1((summary.clone(),))?);
+            if let Some(cause) = &last.cause {
+                err.set_cause(py, Some(AnalysisError::new_err(cause.clone())));
+            }
+            err
         } else {
             AnalysisError::new_err(summary.clone())
         };
@@ -122,6 +138,7 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
             .map(|p| record(py, p))
             .collect::<PyResult<Vec<_>>>()?,
     )?;
+    d.set_item("moderator_grid", defaults::MODERATOR_GRID)?;
     d.set_item("table", defaults::TABLE_WIDTHS)?;
     d.set_item("gaussian", defaults::GAUSSIAN_WIDTHS)?;
     d.set_item("detect_pixels", defaults::DETECT_PIXELS)?;

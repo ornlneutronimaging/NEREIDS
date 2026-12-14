@@ -13,6 +13,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         None => "unknown",
     };
     let (resolution_kind, delta_t_us, delta_l_m, tabulated_path) = match &state.resolution_mode {
+        ResolutionMode::Moderator { .. } => ("moderator", None, None, None),
         ResolutionMode::Gaussian {
             delta_t_us: dt,
             delta_l_m: dl,

@@ -263,16 +263,22 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
         .pixel_fit_result
         .as_ref()
         .filter(|_| !state.inspecting_map())
-        .and_then(|r| r.report.as_ref().map(|f| &f.provenance))
-        .or_else(|| {
-            state
-                .spatial_result
-                .as_ref()?
-                .report
+        .and_then(|r| {
+            r.report
                 .as_ref()
-                .map(|m| &m.provenance)
+                .map(|f| (&f.provenance, f.grid.max_pre_origin_fraction))
+        })
+        .or_else(|| {
+            state.spatial_result.as_ref()?.report.as_ref().map(|m| {
+                (
+                    &m.provenance,
+                    m.max_pre_origin_fraction
+                        .as_ref()
+                        .and_then(|a| a.iter().copied().filter(|v| v.is_finite()).reduce(f64::max)),
+                )
+            })
         });
-    let Some(p) = provenance else {
+    let Some((p, omitted)) = provenance else {
         ui.label("This project has no recorded fit settings.");
         return;
     };
@@ -284,6 +290,9 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
             nereids_analysis::FitPath::Transmission => q::TRANSMISSION,
         }
     ));
+    if let Some(v) = omitted {
+        ui.label(format!("Maximum omitted pulse fraction   {v:.6e}"));
+    }
     for (quantity, value) in [
         (q::PATH, p.geometry.flight_path_m),
         (q::ORIGIN, p.geometry.time_zero_us),

@@ -265,13 +265,19 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::Configure,
+        state.expert,
     );
     if res.changed {
         state.before_calibration = None;
         state.calibration = None;
         state.calibration_report = None;
-        state.transmission_settings.instrument = None;
-        state.counts_settings.instrument = None;
+        let instrument = if state.resolution_enabled {
+            state.resolution_mode.instrument()
+        } else {
+            None
+        };
+        state.transmission_settings.instrument = instrument.clone();
+        state.counts_settings.instrument = instrument;
         state.settings_changed();
     }
     ui.collapsing("Calibrate from a reference sample", |ui| {

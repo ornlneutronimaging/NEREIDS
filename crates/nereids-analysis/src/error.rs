@@ -180,10 +180,60 @@ impl From<AnalysisError> for PixelFailure {
     }
 }
 
+pub(crate) fn pre_origin(
+    e: nereids_physics::resolution::ResolutionError,
+    path: crate::FitPath,
+) -> AnalysisError {
+    let mut err = AnalysisError::from(e);
+    if let AnalysisError::Model { message, context } = &mut err {
+        context.pre_origin_stop = Some(path);
+        message.message = "The fit is pressing against the pre-origin limit. Narrow the pulse or change the fit window.".into();
+        message.detail = message
+            .detail
+            .as_ref()
+            .map(|s| format!("The fit is pressing against the pre-origin limit. {s}"));
+    }
+    err
+}
+
 impl From<nereids_physics::resolution::ResolutionError> for AnalysisError {
     fn from(error: nereids_physics::resolution::ResolutionError) -> Self {
         use nereids_physics::resolution::ResolutionError::*;
         match error {
+            PreOrigin {
+                low,
+                high,
+                energy,
+                fraction,
+                limit,
+                cutoff,
+                ..
+            } => Self::Model {
+                message: Diagnostic::explained(
+                    "Too much of the pulse arrives before the time origin. Narrow the pulse or change the fit window.",
+                    error,
+                ),
+                context: Box::new(ModelContext {
+                    time_us: Some(low),
+                    bin_end_us: Some(high),
+                    energy_ev: Some(energy),
+                    fraction: Some(fraction),
+                    pre_origin_limit: Some(limit),
+                    cutoff_us: Some(cutoff),
+                    ..Default::default()
+                }),
+            },
+            ResponseSize { needed, limit } => Self::Model {
+                message: Diagnostic::explained(
+                    "The detector response is too large. Narrow the time window or use a coarser grid.",
+                    error,
+                ),
+                context: Box::new(ModelContext {
+                    needed: Some(needed),
+                    limit: Some(limit),
+                    ..Default::default()
+                }),
+            },
             InvalidFlightPath => {
                 AnalysisError::Geometry("Supply a finite positive flight path.".into())
             }
@@ -202,6 +252,9 @@ impl From<nereids_physics::resolution::ResolutionError> for AnalysisError {
 fn stop_summary(last: &FitStop) -> String {
     if last.cancelled {
         return "Analysis cancelled. Run again to finish.".into();
+    }
+    if last.omission_limit_reached {
+        return "The omitted pulse fraction still exceeds the limit after three grid reselections. Refine the grid or narrow the pulse.".into();
     }
     if last.no_progress {
         return "The fit stopped improving. Adjust the starting values or bounds.".into();

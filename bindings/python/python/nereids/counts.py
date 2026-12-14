@@ -11,7 +11,7 @@ from .analysis import defaults, _policy
 class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
     __slots__ = (
-        "_report", "detected_count", "exposure_source", "refinement_level", "max_grid_shift", "beam_shape_held",
+        "max_pre_origin_fraction", "fitted_calibration", "_report", "detected_count", "exposure_source", "refinement_level", "max_grid_shift", "beam_shape_held",
         "active_bounds", "beam_knots_us", "beam_coefficients", "covariance", "roles",
         "statistic", "degrees_of_freedom", "densities", "expected_open",
         "expected_sample", "fitted_background", "half_deviance", "iterations",
@@ -127,13 +127,13 @@ def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t
                         calibration=None, resolution=None, delta_t_us=None, delta_l_m=None,
                         delta_e_us=None, interior_knots=_counts["interior_knots"], nodes_per_bin=_counts["nodes_per_bin"],
                         max_iter=_counts["max_iterations"],
-                        progress=None, excluded=None, open_beam_background_shape=None, open_beam_background_scale=_open):
+                        pre_origin_limit=_counts["pre_origin_limit"], progress=None, excluded=None, open_beam_background_shape=None, open_beam_background_scale=_open):
     """Estimate flight-time knots and log-flux coefficients from one open-beam spectrum."""
     return run("open", "counts", open_beam_counts, open_beam_counts, bin_edges_us, [],
                flight_path_m=flight_path_m, t0_us=t0_us, calibration=calibration, resolution=resolution,
                delta_t_us=delta_t_us, delta_l_m=delta_l_m, delta_e_us=delta_e_us,
                interior_knots=interior_knots, nodes_per_bin=nodes_per_bin, max_iter=max_iter, progress=progress,
-               excluded=excluded, open_beam_background_shape=open_beam_background_shape,
+               pre_origin_limit=pre_origin_limit, excluded=excluded, open_beam_background_shape=open_beam_background_shape,
                open_beam_background_scale=open_beam_background_scale)
 
 

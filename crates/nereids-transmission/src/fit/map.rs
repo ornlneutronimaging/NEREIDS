@@ -30,7 +30,7 @@ pub struct TransmissionMap {
     pub held_nuisance: Vec<(Role, ActiveBound, bool)>,
 }
 
-/// Fit each pixel, excluding bins with infinite uncertainty throughout the cube from the model domain.
+/// Fit each pixel, omitting its infinite-uncertainty detector bins from the integration domain.
 pub fn map_transmission(
     cube: &TransmissionCube<'_>,
     config: &TransmissionConfig<'_>,
@@ -49,7 +49,7 @@ pub struct RegionNuisance<'a> {
     pub temperature: bool,
 }
 
-/// Fit each pixel with regional nuisance estimates, excluding globally infinite-uncertainty bins from the model domain.
+/// Fit each pixel with regional nuisance estimates and its own detector-bin exclusions.
 pub fn map_transmission_with_region(
     cube: &TransmissionCube<'_>,
     config: &TransmissionConfig<'_>,
@@ -107,9 +107,9 @@ pub fn visit_transmission_map(
     }
     crate::model::validate_axis(cube.times_us, cube.bin_edges_us)?;
     let mut global = vec![true; n];
-    for spectrum in cube.sigma.chunks(n) {
-        for (excluded, &sigma) in global.iter_mut().zip(spectrum) {
-            *excluded &= sigma == f64::INFINITY;
+    for (i, spectrum) in cube.sigma.chunks(n).enumerate() {
+        for (j, (excluded, &sigma)) in global.iter_mut().zip(spectrum).enumerate() {
+            *excluded &= sigma == f64::INFINITY || cube.excluded.is_some_and(|m| m[i * n + j]);
         }
     }
     let mut sink = sink;
@@ -250,11 +250,13 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]>, M: AsRef<[bool]>>(
         region_fit = Some(fit);
     }
     let config = &TransmissionConfig {
+        pre_origin_limit: config.pre_origin_limit,
         groups: config.groups,
         layout,
     };
-    let mut domain = Vec::new();
-    let mut levels = Vec::new();
+    let mut shared = Vec::new();
+    let mut previous = Vec::new();
+    let mut exceptional = Vec::new();
     for i in 0..count {
         if (progress.cancel)(i, count) {
             break;
@@ -268,17 +270,26 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]>, M: AsRef<[bool]>>(
             sigma: errors.as_ref(),
             excluded: mask.as_ref().map(AsRef::as_ref),
         };
-        let next: Vec<_> = axis
+        let domain: Vec<_> = axis
             .global
             .iter()
             .enumerate()
-            .map(|(j, &flag)| flag || data.excluded.is_some_and(|m| m[j]))
+            .map(|(j, &unused)| {
+                unused
+                    || data.excluded.is_some_and(|m| m[j])
+                    || (data.bin_edges_us.is_some() && data.sigma[j] == f64::INFINITY)
+            })
             .collect();
-        if domain != next {
-            levels.clear();
-            domain = next;
+        if domain != previous {
+            exceptional.clear();
         }
-        let result = fit_cached(&data, config, &mut levels, Some(&domain), control);
+        let levels = if domain == axis.global {
+            &mut shared
+        } else {
+            &mut exceptional
+        };
+        let result = fit_cached(&data, config, levels, Some(&domain), control);
+        previous = domain;
         if matches!(&result, Err(TransmissionError::IterationLimit(s)) if s.cancelled) {
             break;
         }

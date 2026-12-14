@@ -224,9 +224,13 @@ pub(crate) enum PeriodicTableTarget {
     DetectTrace,
 }
 
-/// Resolution broadening mode: parametric Gaussian or tabulated from file.
+/// Pulse family and its input values.
 #[derive(Clone, Debug)]
 pub(crate) enum ResolutionMode {
+    Moderator {
+        shape: [Option<f64>; 6],
+        grid: (f64, f64, usize, usize),
+    },
     /// Analytical Gaussian: Δt (μs) and ΔL (m).
     Gaussian {
         delta_t_us: Option<f64>,
@@ -240,9 +244,37 @@ pub(crate) enum ResolutionMode {
     },
 }
 
+impl ResolutionMode {
+    pub(crate) fn moderator() -> Self {
+        Self::Moderator {
+            shape: [None; 6],
+            grid: nereids_analysis::defaults::MODERATOR_GRID,
+        }
+    }
+    pub(crate) fn instrument(&self) -> Option<nereids_analysis::TransmissionInstrument> {
+        let Self::Moderator {
+            shape,
+            grid: (lo, hi, ne, nt),
+        } = self
+        else {
+            return None;
+        };
+        if shape.contains(&None) {
+            return None;
+        }
+        Some(nereids_analysis::TransmissionInstrument::Moderator {
+            shape: shape.map(|v| nereids_analysis::Param::Fixed(v.unwrap())),
+            energy_bounds: [*lo, *hi],
+            grid_shape: [*ne, *nt],
+        })
+    }
+}
 impl PartialEq for ResolutionMode {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Moderator { shape: a, grid: x }, Self::Moderator { shape: b, grid: y }) => {
+                a == b && x == y
+            }
             (
                 Self::Gaussian {
                     delta_t_us: dt1,

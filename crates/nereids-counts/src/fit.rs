@@ -25,6 +25,9 @@ impl From<PoissonError> for CountsError {
             }
             PoissonError::NoProgress(f) | PoissonError::IterationLimit(f) => {
                 let state = crate::CountsStop {
+                    omission: None,
+                    last_invalid: f.last_invalid,
+                    response_error: f.response_error,
                     refinement_level: 0,
                     cancelled: f.cancelled,
                     insensitive: f.insensitive,
@@ -219,6 +222,21 @@ pub(crate) fn grid_shift(
     Ok(Some(largest))
 }
 
+pub(crate) fn initial_moderator(
+    config: &CountsConfig,
+    calibration: &Calibration,
+) -> Result<Option<Calibration>, CountsError> {
+    let Some(m) = &config.moderator else {
+        return Ok(None);
+    };
+    for p in &m.shape {
+        p.validate()?;
+    }
+    let scale = calibration.energy_scale;
+    let resolution = m.resolution(&m.shape.map(|p| p.initial), scale.flight_path_m)?;
+    Ok(Some(Calibration::new(scale, resolution)))
+}
+
 fn solve<'a>(
     data: &CountsData,
     calibration: &Calibration,
@@ -228,6 +246,20 @@ fn solve<'a>(
     keep_spectra: bool,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
+    if let Some(m) = &config.moderator
+        && m.shape.iter().any(|p| p.free())
+    {
+        return crate::calibrate::fit_moderator(
+            data,
+            calibration.energy_scale,
+            config,
+            m,
+            keep_spectra,
+            control,
+        );
+    }
+    let resolved = initial_moderator(config, calibration)?;
+    let calibration = resolved.as_ref().unwrap_or(calibration);
     if levels.is_empty() {
         levels.push(Arc::new(Prepared::new(data, calibration, config, 0)?));
     }
@@ -243,9 +275,19 @@ fn solve<'a>(
     let (model, fit, max_grid_shift) = loop {
         let model = CountsModel::for_region(data, config, levels[level].clone())?;
         let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {
-            named_error(e, data, level, || {
+            let mut error = named_error(e, data, level, || {
                 counts_parameter_names(config, data, model.norm_start - model.beam_start)
-            })
+            });
+            if matches!(
+                calibration.resolution,
+                nereids_physics::resolution::Resolution::IkedaCarpenter(_)
+            ) && let CountsError::IterationLimit(state) | CountsError::NoProgress(state) =
+                &mut error
+            {
+                state.omission =
+                    Some((model.max_pre_origin_fraction(), config.pre_origin_limit, 0));
+            }
+            error
         })?;
         offset = fit.iterations;
         if levels.len() == level + 1 {
@@ -274,6 +316,26 @@ fn solve<'a>(
         level += 1;
         start = fit.parameters;
     };
+    summarize(
+        &model,
+        data,
+        config,
+        fit,
+        level,
+        max_grid_shift,
+        keep_spectra,
+    )
+}
+
+pub(crate) fn summarize(
+    model: &CountsModel<'_>,
+    data: &CountsData,
+    config: &CountsConfig,
+    fit: PoissonFit,
+    level: usize,
+    max_grid_shift: Option<f64>,
+    keep_spectra: bool,
+) -> Result<CountsFit, CountsError> {
     let p = &fit.parameters;
     let ng = config.groups.len();
     let errors: Vec<_> = fit
@@ -299,6 +361,8 @@ fn solve<'a>(
         Default::default()
     };
     Ok(CountsFit {
+        fitted_calibration: None,
+        max_pre_origin_fraction: model.max_pre_origin_fraction(),
         parameter_names: counts_parameter_names(config, data, coefficients.len()),
         beam_gain: matches!(config.beam, Beam::FixedShape(_)).then(|| p[model.beam_start]),
         beam_shape_held: matches!(config.beam, Beam::FixedShape(_)),
@@ -369,6 +433,13 @@ pub fn map_counts(
     config: &CountsConfig,
     progress: &Progress<'_>,
 ) -> Result<CountsMap, CountsError> {
+    if config
+        .moderator
+        .as_ref()
+        .is_some_and(|m| m.shape.iter().any(|p| p.free()))
+    {
+        return Err(CountsError::FreeModeratorMap);
+    }
     let first = cube
         .regions
         .first()
@@ -504,6 +575,11 @@ pub fn fit_open_beam_shape_with_control(
     total.exposure_ratio = 1.;
     total.validate()?;
     let open_config = CountsConfig {
+        moderator: config.moderator.clone().map(|mut m| {
+            m.shape = m.shape.map(|p| crate::Parameter::fixed(p.initial));
+            m
+        }),
+        pre_origin_limit: config.pre_origin_limit,
         interior_knots: config.interior_knots,
         nodes_per_bin: config.nodes_per_bin,
         max_iterations: config.max_iterations,

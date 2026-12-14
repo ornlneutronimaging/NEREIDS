@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub enum PulseInput {
+    Moderator([Option<f64>; 6], (f64, f64, usize, usize)),
     Gaussian(Option<f64>, Option<f64>),
     Tabulated(String),
 }

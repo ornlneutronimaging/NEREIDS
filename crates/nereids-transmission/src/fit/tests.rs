@@ -60,10 +60,8 @@ fn density_variance_and_weighted_normalization() {
     geometry::refinement_budget();
     observations::unidentified_exponent_keeps_initial_value();
     let m = flat(2.5);
-    let mut cfg = TransmissionConfig {
-        groups: &[vec![(&m, 1.)]],
-        layout: layout(),
-    };
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
     let t = [400., 410., 420., 430.];
     let attenuation = (-2.5_f64 * 0.4).exp();
     let s = [0.02, 0.04, 0.01, 0.];
@@ -105,10 +103,8 @@ fn mapped_spectra_and_cancellation() {
     observations::infinite_sigma_per_pixel();
     observations::region_mean_normalization();
     let m = flat(1.);
-    let cfg = TransmissionConfig {
-        groups: &[vec![(&m, 1.)]],
-        layout: layout(),
-    };
+    let groups = [vec![(&m, 1.)]];
+    let cfg = TransmissionConfig::new(&groups, layout());
     let t = [400., 410., 420.];
     let y = [0.8, 0.8, 0.8, 0.7, 0.7, 0.7, 0.5, 0.5, 0.5, 1.2, 1.2, 1.2];
     let mut s = [0.03; 12];
@@ -195,10 +191,8 @@ fn mapped_spectra_and_cancellation() {
 fn configuration_and_observation_errors() {
     observations::excluded_times_and_bin_edges();
     let m = flat(1.);
-    let mut cfg = TransmissionConfig {
-        groups: &[vec![(&m, 1.)]],
-        layout: layout(),
-    };
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
     let mut data = spectrum(&[400., 410.], &[1., 0.9], &[0.1, 0.1]);
     let reference = Reference {
         densities: &[1.],
@@ -295,10 +289,8 @@ fn gaussian_calibration() {
             signal(e, 2. * e * width / (t - scale.t0_us)) + 1e-4 * (1.2 * i as f64).sin()
         })
         .collect();
-    let mut cfg = TransmissionConfig {
-        groups: &[vec![(&m, 1.)]],
-        layout: layout(),
-    };
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
     cfg.layout.time_zero_us = Free {
         start: 0.5,
         lower: -10.,
@@ -482,6 +474,7 @@ fn thermometry() -> Layout {
 fn excluded_resonance_is_unidentifiable() {
     let m = resonance();
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: thermometry(),
     };
@@ -499,6 +492,7 @@ fn excluded_resonance_is_unidentifiable() {
 fn sample_thermometry(draws: usize, mut check: impl FnMut(TransmissionFit, [f64; 2])) {
     let m = resonance();
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: thermometry(),
     };
@@ -564,10 +558,8 @@ fn density_temperature_coverage() {
 fn errors_identify_physical_inputs() {
     observations::difference_failure_keeps_its_role();
     let m = flat(1.);
-    let mut cfg = TransmissionConfig {
-        groups: &[vec![(&m, 1.)]],
-        layout: layout(),
-    };
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
     cfg.layout.densities[0] = Fixed(1.);
     cfg.layout.path_m = Free {
         start: 25.,
@@ -659,14 +651,14 @@ fn prompt_moderator_reference() {
         lower: 24.,
         upper: 26.,
     };
-    l.instrument = Instrument::Moderator {
-        grid: SynthesisGrid {
+    l.instrument = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
+        SynthesisGrid {
             e_min_ev: scale.energy_ev(160.),
             e_max_ev: scale.energy_ev(65.),
             n_energies: 2,
             n_tau: 32,
         },
-        shape: [
+        [
             Fixed(0.),
             Fixed(1.5),
             Fixed(0.35),
@@ -678,19 +670,30 @@ fn prompt_moderator_reference() {
             Fixed(0.),
             Fixed(0.),
         ],
+    ));
+    let reference = Reference {
+        densities: &[1.],
+        temperature_k: 0.,
     };
-    let (cal, _) = calibrate_transmission(
-        &spectrum(&t, &y, &vec![0.002; t.len()]),
-        &Reference {
-            densities: &[1.],
-            temperature_k: 0.,
-        },
-        &TransmissionConfig {
-            groups: &[vec![(&foil, 1.)]],
-            layout: l,
-        },
-    )
-    .unwrap();
+    let sigma = vec![0.002; t.len()];
+    let observed = spectrum(&t, &y, &sigma);
+    let mut config = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
+        groups: &[vec![(&foil, 1.)]],
+        layout: l,
+    };
+    let Instrument::Moderator(m) = &config.layout.instrument else {
+        unreachable!()
+    };
+    let mut fixed = m.clone();
+    fixed.shape[3] = Fixed(0.);
+    let free = config.layout.instrument.clone();
+    config.layout.instrument = Instrument::Moderator(fixed.clone());
+    let (_, stats) = calibrate_transmission(&observed, &reference, &config).unwrap();
+    assert!(stats.iterations > 0);
+    assert_eq!(fixed.synthesis_count(), 1);
+    config.layout.instrument = free;
+    let (cal, _) = calibrate_transmission(&observed, &reference, &config).unwrap();
     let i = cal
         .covariance_roles
         .iter()
@@ -752,6 +755,7 @@ fn independent_geometry_calibration() {
                 temperature_k: 0.,
             },
             &TransmissionConfig {
+                pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
                 groups: &[vec![(&m, 1.)]],
                 layout,
             },
@@ -770,6 +774,7 @@ fn exact_two_group_densities() {
     let mut l = layout();
     l.densities = vec![Parameter::density(0.00008), Parameter::density(0.00006)];
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&uniform, 1.)], vec![(&ramp, 1.)]],
         layout: l,
     };

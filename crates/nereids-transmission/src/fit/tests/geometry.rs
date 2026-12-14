@@ -39,6 +39,7 @@ fn reference_geometry_termination() {
         upper: 10.1,
     };
     let mut cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&iron, 1.)]],
         layout: l,
     };
@@ -75,6 +76,7 @@ fn reference_geometry_termination() {
 pub(super) fn refinement_budget() {
     let m = material(vec![(0.01, 0.01), (500., 500.)]);
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
     };

@@ -69,6 +69,7 @@ pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::ForwardModel,
+        state.expert,
     );
     if res.changed {
         state.fm_stale = true;

@@ -518,6 +518,27 @@ fn configured_single_and_natural_group() {
     pick(&mut gui, "Open data", &dir.path().join("sample.tif"));
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     pick(&mut gui, "Spectrum file", &path);
+    step(&mut gui, GuidedStep::Configure);
+    combo(&mut gui, "Family", "Moderator");
+    assert_eq!(
+        gui.state().state.resolution_mode,
+        crate::state::ResolutionMode::moderator()
+    );
+    for label in [
+        "Prompt slope",
+        "Prompt intercept",
+        "Storage rate",
+        "Storage fraction",
+        "Burst σ",
+        "Channel FWHM",
+    ] {
+        assert_eq!(
+            gui.get(By::new().role(Role::SpinButton).label(label))
+                .value()
+                .as_deref(),
+            Some("Enter value")
+        );
+    }
     configure(&mut gui);
     gui.set_size(egui::vec2(1024., 700.));
     activate(&mut gui, Role::CheckBox, "Expert");

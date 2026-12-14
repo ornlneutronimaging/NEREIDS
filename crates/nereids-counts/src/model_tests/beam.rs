@@ -79,7 +79,11 @@ pub(super) fn edges_and_mask() {
         let (open, _) = m.predict(&p).unwrap();
         let prepared = Arc::get_mut(&mut m.prepared).unwrap();
         // An unused source node may lie outside the representable range of the incident flux.
-        let j = prepared.response.iter().position(Vec::is_empty).unwrap();
+        let j = prepared
+            .first_bins
+            .iter()
+            .position(Option::is_none)
+            .unwrap();
         prepared.basis[j].fill(f64::NAN);
         assert_eq!(m.predict(&p).unwrap().0, open);
         m.jacobian(&p).unwrap();

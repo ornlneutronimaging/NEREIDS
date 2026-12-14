@@ -52,6 +52,7 @@ impl CountsGroup {
 }
 
 #[derive(Clone, Debug)]
+/// Log flux continues along the end-knot tangents in flight time, giving exponential beam tails.
 pub enum Beam {
     Free,
     FixedShape(crate::BeamShape),
@@ -59,6 +60,9 @@ pub enum Beam {
 
 #[derive(Clone, Debug)]
 pub struct CountsConfig {
+    pub moderator: Option<nereids_physics::resolution::Moderator<Parameter>>,
+    /// Maximum flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
+    pub pre_origin_limit: f64,
     pub groups: Vec<CountsGroup>,
     pub temperature: Parameter,
     pub beam: Beam,
@@ -78,6 +82,8 @@ pub struct CountsConfig {
 impl Default for CountsConfig {
     fn default() -> Self {
         Self {
+            moderator: None,
+            pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: vec![],
             temperature: Parameter::fixed(293.6),
             beam: Beam::Free,
@@ -109,6 +115,9 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub fitted_calibration: Option<crate::Calibration>,
+    /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
+    pub max_pre_origin_fraction: f64,
     pub parameter_names: Vec<String>,
     /// Regional covariance is conditional on the supplied or pooled beam shape.
     pub beam_gain: Option<f64>,
@@ -126,7 +135,7 @@ pub struct CountsFit {
     pub normalization: [f64; 3],
     pub reference_energy_ev: f64,
     pub fitted_background: [Option<f64>; 2],
-    /// Covariance order is densities, temperature, beam coefficients or gain, normalization, then present backgrounds.
+    /// Covariance order is densities, temperature, beam coefficients or gain, normalization, present backgrounds, then free moderator parameters.
     pub covariance: Vec<Vec<Option<f64>>>,
     pub half_deviance: f64,
     pub degrees_of_freedom: usize,
@@ -136,6 +145,10 @@ pub struct CountsFit {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CountsStop {
+    /// Final omitted flat-flux fraction, limit and grid reselections at this level.
+    pub omission: Option<(f64, f64, usize)>,
+    pub response_error: Option<Box<nereids_physics::resolution::ResolutionError>>,
+    pub last_invalid: Option<Box<CountsError>>,
     pub refinement_level: usize,
     pub parameter_names: Vec<String>,
     pub moving: Vec<usize>,
@@ -148,6 +161,21 @@ pub struct CountsStop {
 }
 
 impl CountsStop {
+    fn diagnostic(&self) -> String {
+        let mut detail = self
+            .last_invalid
+            .as_ref()
+            .map(|e| format!(" {e}"))
+            .unwrap_or_default();
+        if let Some(e) = &self.response_error {
+            detail.push_str(&format!(" {e}"));
+        }
+        if let Some((fraction, limit, repeats)) = self.omission {
+            detail.push_str(&format!(" Omitted flat-flux fraction {fraction:.16e}, pre_origin_limit {limit:.16e}, grid reselections {repeats}."));
+        }
+        detail
+    }
+
     fn names(&self, indices: impl Iterator<Item = usize>) -> String {
         let names = indices
             .map(|i| {
@@ -171,6 +199,10 @@ pub enum CountsError {
     EdgesRequired,
     #[error("{0}")]
     InvalidInput(&'static str),
+    #[error(
+        "Calibrate the moderator shape first and pass the fixed calibration to the counts map."
+    )]
+    FreeModeratorMap,
     #[error("fit cannot identify {0}")]
     Unidentifiable(&'static str),
     #[error("fit cannot identify {0}")]
@@ -194,9 +226,21 @@ pub enum CountsError {
     NumericalRange,
     #[error("grid refinement shifts a parameter by {max_grid_shift} standard errors")]
     GridNotConverged { max_grid_shift: f64 },
-    #[error("Fit {} after {} iterations at deviance {:.6}. Inspect the last parameters and active bounds before restarting.", if .0.cancelled { "cancelled" } else { "reached the iteration limit" }, .0.iterations, .0.deviance)]
+    #[error(transparent)]
+    Resolution(nereids_physics::resolution::ResolutionError),
+    #[error("The fit is pressing against the pre-origin limit. {0}")]
+    PreOriginLimit(nereids_physics::resolution::ResolutionError),
+    #[error("Fit {} after {} iterations at deviance {:.6}. Inspect the last parameters and active bounds before restarting.{}", if .0.cancelled { "cancelled" } else { "reached the iteration limit" }, .0.iterations, .0.deviance, .0.diagnostic())]
     IterationLimit(CountsStop),
-    #[error("No feasible step reduced deviance {:.6} after {} iterations. Active bounds ({}), insensitive parameters ({}).", .0.deviance, .0.iterations, .0.names(.0.active_bounds.iter().enumerate().filter_map(|(i,b)| matches!(b,Some(crate::ActiveBound::Upper | crate::ActiveBound::Lower)).then_some(i))), .0.names(.0.insensitive.iter().copied()))]
+    #[error(
+        "After three grid reselections the omitted flat-flux fraction {fraction:.16e} exceeds pre_origin_limit {limit:.16e}."
+    )]
+    OmissionLimit {
+        state: CountsStop,
+        fraction: f64,
+        limit: f64,
+    },
+    #[error("No feasible step reduced deviance {:.6} after {} iterations. Active bounds ({}), insensitive parameters ({}).{}", .0.deviance, .0.iterations, .0.names(.0.active_bounds.iter().enumerate().filter_map(|(i,b)| matches!(b,Some(crate::ActiveBound::Upper | crate::ActiveBound::Lower)).then_some(i))), .0.names(.0.insensitive.iter().copied()), .0.diagnostic())]
     NoProgress(CountsStop),
     #[error("{0}")]
     Physics(String),
@@ -213,7 +257,7 @@ impl From<nereids_physics::xs::CrossSectionError> for CountsError {
 }
 impl From<nereids_physics::resolution::ResolutionError> for CountsError {
     fn from(e: nereids_physics::resolution::ResolutionError) -> Self {
-        Self::Physics(e.to_string())
+        Self::Resolution(e)
     }
 }
 

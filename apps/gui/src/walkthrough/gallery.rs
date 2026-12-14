@@ -69,6 +69,16 @@ pub(super) fn capture() {
         visit(&mut gui, "setup-empty");
         configure(&mut gui);
         visit(&mut gui, "setup-expert");
+        let mode = gui.state().state.resolution_mode.clone();
+        let enabled = gui.state().state.resolution_enabled;
+        combo(&mut gui, "Family", "Moderator");
+        assert_eq!(
+            gui.state().state.resolution_mode,
+            crate::state::ResolutionMode::moderator()
+        );
+        visit(&mut gui, "setup-moderator");
+        gui.state_mut().state.resolution_mode = mode;
+        gui.state_mut().state.resolution_enabled = enabled;
         activate(&mut gui, Role::CheckBox, "Expert");
         visit(&mut gui, "setup");
         press(&mut gui, "Continue to Normalize");

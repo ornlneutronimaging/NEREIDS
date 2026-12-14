@@ -204,10 +204,14 @@ impl PyIkedaCarpenter {
 
     /// The synthesized tabulated kernel — pass this anywhere a loaded
     /// resolution file (`TabulatedResolution`) is accepted.
-    fn as_tabulated(&self) -> PyTabulatedResolution {
-        PyTabulatedResolution {
-            inner: Arc::new(self.inner.tabulated().clone()),
-        }
+    fn as_tabulated(&self) -> PyResult<PyTabulatedResolution> {
+        Ok(PyTabulatedResolution {
+            inner: Arc::new(
+                self.inner
+                    .tabulated()
+                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?,
+            ),
+        })
     }
 
     /// Sample emission delays in microseconds and densities in inverse microseconds.

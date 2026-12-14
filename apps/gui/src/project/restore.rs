@@ -268,6 +268,17 @@ pub(super) fn state_from_snapshot(
 
     state.resolution_enabled = snap.resolution_enabled;
     state.resolution_mode = match (snap.resolution_kind.as_str(), snap.tabulated_path) {
+        ("moderator", _) => match &state.transmission_settings.instrument {
+            Some(nereids_analysis::TransmissionInstrument::Moderator {
+                shape,
+                energy_bounds: [lo, hi],
+                grid_shape: [ne, nt],
+            }) => ResolutionMode::Moderator {
+                shape: shape.map(|p| Some(p.start())),
+                grid: (*lo, *hi, *ne, *nt),
+            },
+            _ => ResolutionMode::moderator(),
+        },
         ("none", _) => ResolutionMode::default(),
         ("tabulated", Some(path)) => {
             let mut mode = ResolutionMode::default();

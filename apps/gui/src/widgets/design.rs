@@ -419,6 +419,7 @@ pub(crate) fn resolution_card(
     flight_path_m: f64,
     dialogs: &mut crate::file_dialog::FileDialogs,
     target: crate::file_dialog::ResolutionTarget,
+    expert: bool,
 ) -> ResolutionCardResult {
     let mut changed = false;
 
@@ -426,11 +427,14 @@ pub(crate) fn resolution_card(
         use nereids_analysis::defaults::{PULSE_FAMILIES, PulseFamily as Family};
         let name = |f| match f {
             Family::None => "None",
+            Family::Moderator => "Moderator",
             Family::Gaussian => "Gaussian",
             Family::Tabulated => "From file",
         };
         let mut choice = if !*enabled {
             Family::None
+        } else if matches!(mode, ResolutionMode::Moderator { .. }) {
+            Family::Moderator
         } else if matches!(mode, ResolutionMode::Gaussian { .. }) {
             Family::Gaussian
         } else {
@@ -442,6 +446,11 @@ pub(crate) fn resolution_card(
                 .selected_text(name(choice))
                 .show_ui(ui, |ui| {
                     for item in PULSE_FAMILIES {
+                        if item == Family::Moderator
+                            && !matches!(target, crate::file_dialog::ResolutionTarget::Configure)
+                        {
+                            continue;
+                        }
                         ui.selectable_value(&mut choice, item, name(item));
                     }
                 })
@@ -449,6 +458,9 @@ pub(crate) fn resolution_card(
         });
         if choice != previous {
             *enabled = choice != Family::None;
+            if choice == Family::Moderator {
+                *mode = ResolutionMode::moderator();
+            }
             if choice == Family::Gaussian {
                 *mode = ResolutionMode::default();
             }
@@ -468,6 +480,48 @@ pub(crate) fn resolution_card(
             ui.label(crate::state::BROADENING_PATH_REQUIRED);
         }
         match mode {
+            ResolutionMode::Moderator { shape, grid } => {
+                let before = (*shape, *grid);
+                for (value, (label, unit, lower, upper)) in shape.iter_mut().zip([
+                    ("Prompt slope", "µs⁻¹ eV⁻½", f64::MIN, f64::MAX),
+                    ("Prompt intercept", "µs⁻¹", f64::MIN, f64::MAX),
+                    ("Storage rate", "µs⁻¹", f64::MIN_POSITIVE, f64::MAX),
+                    ("Storage fraction", "", 0., 1.),
+                    ("Burst σ", "µs", 0., f64::MAX),
+                    ("Channel FWHM", "µs", 0., f64::MAX),
+                ]) {
+                    field(ui, label, unit, "", |ui| {
+                        optional_number(ui, value, 0.001, q::NUMBER, lower..=upper)
+                    });
+                }
+                if shape.contains(&None) {
+                    ui.label(crate::notice::operation::MISSING_MODERATOR);
+                }
+                if expert {
+                    ui.label("Synthesis grid");
+                    for (label, value) in [
+                        ("Minimum energy", &mut grid.0),
+                        ("Maximum energy", &mut grid.1),
+                    ] {
+                        field(ui, label, "eV", "", |ui| {
+                            ui.add(
+                                egui::DragValue::new(value)
+                                    .speed(0.001)
+                                    .range(f64::MIN_POSITIVE..=f64::MAX),
+                            )
+                        });
+                    }
+                    for (label, value) in [
+                        ("Reference energies", &mut grid.2),
+                        ("Delay samples", &mut grid.3),
+                    ] {
+                        field(ui, label, "", "", |ui| {
+                            ui.add(egui::DragValue::new(value).range(2..=50000))
+                        });
+                    }
+                }
+                changed |= before != (*shape, *grid);
+            }
             ResolutionMode::Gaussian {
                 delta_t_us,
                 delta_l_m,

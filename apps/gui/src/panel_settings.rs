@@ -257,6 +257,9 @@ pub(crate) fn settings(
         }
         nereids_analysis::FitPath::Counts => counts(state),
     };
+    if state.resolution_enabled && settings.instrument.is_none() && state.calibration.is_none() {
+        settings.instrument = state.resolution_mode.instrument();
+    }
     nereids_analysis::calibration::select_instrument(
         &mut settings,
         state.calibration.as_ref(),

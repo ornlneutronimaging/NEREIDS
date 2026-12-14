@@ -54,7 +54,7 @@ pub(super) fn fit_error(error: TransmissionError) -> String {
         TransmissionError::LostSensitivity { role } => format!("Fix {role} or extend the fit window."),
         TransmissionError::SingularNormalMatrix => "Fix one of the correlated parameters or include more data.".into(),
         TransmissionError::ArithmeticOverflow => "Reduce the parameter starts or narrow the energy range.".into(),
-        TransmissionError::IterationLimit(_) | TransmissionError::NoProgress(_) => error.to_string(),
+        TransmissionError::PreOriginLimit(_) | TransmissionError::IterationLimit(_) | TransmissionError::NoProgress(_) => error.to_string(),
         TransmissionError::GridNotConverged { level, max_grid_shift } => {
             let mut message = format!("Narrow the fit window or refine the pulse grid beyond level {level}.");
             if let Some(shift) = max_grid_shift {

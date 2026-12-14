@@ -162,6 +162,7 @@ pub fn load(cal: SavedCalibration) -> Result<Calibration, AnalysisError> {
         .into_iter()
         .map(|s| match s.as_deref() {
             None | Some("free") => Ok(None),
+            Some("Undetermined" | "undetermined") => Ok(Some(CalibrationBound::Undetermined)),
             Some("Lower" | "lower") => Ok(Some(CalibrationBound::Lower)),
             Some("Upper" | "upper") => Ok(Some(CalibrationBound::Upper)),
             Some(s) => Err(AnalysisError::Input(
@@ -200,6 +201,32 @@ pub fn standard_errors(calibration: &Calibration) -> Vec<Option<f64>> {
                 .map(f64::sqrt)
         })
         .collect()
+}
+
+pub fn moderator(
+    path: f64,
+    values: [f64; 6],
+    energy_bounds: [f64; 2],
+    grid_shape: [usize; 2],
+) -> Result<Resolution, AnalysisError> {
+    let [a, b, beta, storage, burst, channel] = values;
+    if burst < 0. || channel < 0. {
+        return Err(AnalysisError::Input(
+            "Choose nonnegative moderator widths.".into(),
+        ));
+    }
+    resolution(
+        SavedResolution::Moderator {
+            alpha: SavedLaw::SqrtE(a, b),
+            beta,
+            storage: SavedLaw::Constant(storage),
+            burst_sigma_us: (burst > 0.).then_some(burst),
+            channel_fwhm_us: (channel > 0.).then_some(channel),
+            energy_bounds,
+            grid_shape,
+        },
+        path,
+    )
 }
 
 pub fn gaussian(path: f64, time: f64, length: f64) -> Result<Resolution, AnalysisError> {

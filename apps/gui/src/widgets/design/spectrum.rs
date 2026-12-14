@@ -150,6 +150,19 @@ pub(crate) fn build_resolution_function(
         ));
     }
     match mode {
+        ResolutionMode::Moderator {
+            shape,
+            grid: (lo, hi, ne, nt),
+        } if shape.iter().all(Option::is_some) => nereids_analysis::calibration::moderator(
+            flight_path_m,
+            shape.map(Option::unwrap),
+            [*lo, *hi],
+            [*ne, *nt],
+        )
+        .map(Some),
+        ResolutionMode::Moderator { .. } => Err(nereids_analysis::AnalysisError::Input(
+            crate::notice::operation::MISSING_MODERATOR.into(),
+        )),
         ResolutionMode::Gaussian {
             delta_t_us: Some(t),
             delta_l_m: Some(l),

@@ -59,7 +59,11 @@ def _instrument(settings, time, path, resolution, family, shape, grid, reference
             settings.instrument = {"Measured": saved}
         else:
             raise _input("Specify a resolution object or a parametric resolution family.")
-    elif family == "moderator" and shape is not None and grid is not None:
+    elif family == "moderator" and shape is not None:
+        if grid is None:
+            grid = defaults.moderator_grid
+        if len(shape) != 6 or len(grid) != 4:
+            raise _input("Supply six moderator parameters and four synthesis grid entries.")
         settings.instrument = {"Moderator": dict(energy_bounds=grid[:2], grid_shape=grid[2:],
                                                  shape=parameters(shape))}
     elif family == "moderator":
@@ -104,7 +108,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             density_bounds=None, density_free=None, fix_densities=False, temperature_k=None,
             fit_temperature=False, temperature_bounds=None, normalization=None, reference_energy_ev=None,
             background=None, t0_us=None, flight_path_m=None, resolution=None, family=None, shape=None,
-            grid=None, width_reference_ev=defaults.reference_ev, delta_t_us=None, delta_l_m=None,
+            grid=None, pre_origin_limit=None, width_reference_ev=defaults.reference_ev, delta_t_us=None, delta_l_m=None,
             delta_e_us=None, calibration=None, excluded=None, fit_energy_range=None, dead_pixels=None, detected_pixels=None,
             bin_edges_us=None, incident_flux=None, region_mask=None, region_parameters=None,
             baseline=False, fit_b0=True, fit_b1=True, fit_b2=True, b0_init=None, b1_init=None, b2_init=None,
@@ -188,7 +192,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
     for i, scale in enumerate((open_beam_background_scale, sample_background_scale)):
         if scale is not None:
             settings.background_scales[i] = _parameter(scale)
-    for field, value in dict(beam_shape=fixed_log_beam, interior_knots=interior_knots, max_iterations=max_iter, threads=threads,
+    for field, value in dict(pre_origin_limit=pre_origin_limit, beam_shape=fixed_log_beam, interior_knots=interior_knots, max_iterations=max_iter, threads=threads,
                              nodes_per_bin=nodes_per_bin, shared_beam_shape=shared_beam_shape).items():
         if value is not None:
             setattr(settings, field, value)
@@ -223,6 +227,7 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
         return report.calibration, {key: report.statistic, "degrees_of_freedom": report.degrees_of_freedom,
             "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
+            "max_pre_origin_fraction": report.grid.max_pre_origin_fraction,
             "refinement_level": report.grid.level, "max_grid_shift": report.grid.max_shift,
             "reference_energy_ev": report.reference_energy_ev,
             "errors_scaled_by_residual_variance": report.errors_scaled_by_residual_variance,
@@ -265,11 +270,13 @@ def legacy_fit(report, keep=True):
     result.detected_count = report.detected_count
     result.refinement_level = report.grid.level
     result.max_grid_shift = report.grid.max_shift
+    result.max_pre_origin_fraction = report.grid.max_pre_origin_fraction
     result.statistic = report.statistic
     result.degrees_of_freedom = report.degrees_of_freedom
     result.iterations = report.iterations
     result.reference_energy_ev = report.reference_energy_ev
     if counts:
+        result.fitted_calibration = report.fitted_calibration
         result.half_deviance = counts.half_deviance
         result.beam_shape_held = counts.beam_shape_held
         result.beam_coefficients = counts.beam_coefficients.tolist()

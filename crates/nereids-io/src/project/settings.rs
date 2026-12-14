@@ -95,6 +95,19 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
                 .any(|p| matches!(p, FitParameter::Free { .. })),
         );
     }
+    if snap
+        .counts
+        .beam_shape
+        .as_ref()
+        .is_some_and(|shape| shape.knots_us.is_empty())
+    {
+        snap.counts.beam_shape = None;
+        let notice = snap.load_notice.get_or_insert_with(String::new);
+        if !notice.is_empty() {
+            notice.push(' ');
+        }
+        notice.push_str("The saved beam has no flight-time knots. Run the counts fit to estimate a new beam shape.");
+    }
     if file.link_exists("calibration") {
         let cal: SavedCalibration = if snap.schema_version == "2.0" {
             #[derive(serde::Deserialize)]

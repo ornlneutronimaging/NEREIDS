@@ -55,15 +55,15 @@ fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, An
             energy_bounds: [e_min_ev, e_max_ev],
             grid_shape: [n_energies, n_tau],
             shape,
-        } => Instrument::Moderator {
-            grid: SynthesisGrid {
+        } => Instrument::Moderator(nereids_physics::resolution::Moderator::new(
+            SynthesisGrid {
                 e_min_ev,
                 e_max_ev,
                 n_energies,
                 n_tau,
             },
-            shape: shape.map(parameter),
-        },
+            shape.map(parameter),
+        )),
     })
 }
 
@@ -114,6 +114,7 @@ pub fn predict(
     predict_transmission(
         &times,
         &TransmissionConfig {
+            pre_origin_limit: defaults::PRE_ORIGIN_LIMIT,
             groups: &groups,
             layout,
         },
@@ -124,6 +125,9 @@ pub fn predict(
 
 pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
     use TransmissionError::*;
+    if let PreOriginLimit(e) = error {
+        return crate::error::pre_origin(e, FitPath::Transmission);
+    }
     if let Model(ModelError::Resolution(e)) = error {
         return e.into();
     }
@@ -172,6 +176,8 @@ pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
                     refinement_level: last.refinement_level,
                     statistic: Some(Statistic::ChiSquare(last.chi_square)),
                     iterations: last.iterations,
+                    cause: last.response_error.as_ref().map(|e| e.to_string()),
+                    ..Default::default()
                 }),
             };
         }
@@ -345,6 +351,7 @@ fn report(
         }
     }
     FitReport {
+        fitted_calibration: None,
         parameter_names: f.parameters.iter().map(|p| p.name.clone()).collect(),
         selection,
         provenance: input.provenance.clone(),
@@ -362,7 +369,7 @@ fn report(
             bin_averaged: f.bin_averaged,
             level: f.refinement_level,
             max_shift: f.max_grid_shift,
-            max_pre_origin_fraction: None,
+            max_pre_origin_fraction: Some(f.max_pre_origin_fraction),
         },
         undetermined: f.undetermined.into_iter().map(name).collect(),
         dropped_bins: f.dropped_infinite_sigma,
@@ -419,6 +426,7 @@ pub(super) fn replay(
         }
     }
     let config = TransmissionConfig {
+        pre_origin_limit: input.settings.pre_origin_limit,
         groups: &groups,
         layout,
     };
@@ -428,12 +436,6 @@ pub(super) fn replay(
         .filter(|e| e.bound != Bound::Fixed)
         .map(|e| e.value)
         .collect();
-    let domain = input
-        .excluded
-        .iter()
-        .zip(&map.domain_excluded)
-        .map(|(&a, &b)| a || b)
-        .collect::<Vec<_>>();
     let sigma;
     let data = if let Some(data) = &measured {
         observations(input, data)
@@ -456,6 +458,16 @@ pub(super) fn replay(
             excluded: Some(&input.excluded),
         }
     };
+    let domain = map
+        .domain_excluded
+        .iter()
+        .enumerate()
+        .map(|(i, &global)| {
+            global
+                || input.excluded[i]
+                || (data.bin_edges_us.is_some() && data.sigma[i] == f64::INFINITY)
+        })
+        .collect::<Vec<_>>();
     report.predicted = predict_at_level(&data, &config, report.grid.level, &domain, &parameters)
         .map_err(|e| fit_failure(input, e))?;
     let Some(data) = measured else {
@@ -484,6 +496,7 @@ pub(super) fn fit(
 ) -> Result<FitReport, AnalysisError> {
     let groups = groups(input)?;
     let config = TransmissionConfig {
+        pre_origin_limit: input.settings.pre_origin_limit,
         groups: &groups,
         layout: layout(input, &data.missing)?,
     };
@@ -518,6 +531,7 @@ pub(super) fn calibrate(
         &observations(input, data),
         &reference,
         &TransmissionConfig {
+            pre_origin_limit: input.settings.pre_origin_limit,
             groups: &groups,
             layout: l,
         },
@@ -536,6 +550,7 @@ pub(super) fn map(
     let bins = input.times.len();
     let mut valid = coords.to_vec();
     let mut all_missing = vec![false; bins];
+    let omitted = |i, (r, c)| excluded.is_some_and(|m| m[[i, r, c]]);
     match &input.dataset.measurement {
         Measurement::Transmission {
             uncertainty: Uncertainty::Supplied(sigma),
@@ -546,11 +561,18 @@ pub(super) fn map(
                     "Supply one uncertainty for each transmission observation.".into(),
                 ));
             }
-            for (missing, frame) in all_missing.iter_mut().zip(sigma.outer_iter()) {
-                *missing = valid.iter().all(|&p| frame[p] == f64::INFINITY);
+            for (i, (missing, frame)) in all_missing.iter_mut().zip(sigma.outer_iter()).enumerate()
+            {
+                *missing = valid
+                    .iter()
+                    .all(|&p| omitted(i, p) || frame[p] == f64::INFINITY);
             }
         }
-        Measurement::Transmission { .. } => {}
+        Measurement::Transmission { .. } => {
+            for (i, m) in all_missing.iter_mut().enumerate() {
+                *m = valid.iter().all(|&p| omitted(i, p));
+            }
+        }
         Measurement::Counts {
             sample, open_beam, ..
         } => {
@@ -568,8 +590,12 @@ pub(super) fn map(
                     true
                 });
             }
-            for (missing, frame) in all_missing.iter_mut().zip(open_beam.outer_iter()) {
-                *missing = valid.iter().all(|&p| frame[p] == 0.);
+            for (i, (missing, frame)) in all_missing
+                .iter_mut()
+                .zip(open_beam.outer_iter())
+                .enumerate()
+            {
+                *missing = valid.iter().all(|&p| omitted(i, p) || frame[p] == 0.);
             }
         }
     }
@@ -584,6 +610,7 @@ pub(super) fn map(
         .collect();
     let groups = groups(input)?;
     let config = TransmissionConfig {
+        pre_origin_limit: input.settings.pre_origin_limit,
         groups: &groups,
         layout: layout(input, &out.domain_excluded)?,
     };
@@ -749,6 +776,7 @@ pub fn detectability<K>(
 pub(super) fn predict_bins(input: &Inputs<'_>, level: usize) -> Result<Vec<f64>, AnalysisError> {
     let groups = groups(input)?;
     let config = TransmissionConfig {
+        pre_origin_limit: input.settings.pre_origin_limit,
         groups: &groups,
         layout: layout(input, &[])?,
     };
