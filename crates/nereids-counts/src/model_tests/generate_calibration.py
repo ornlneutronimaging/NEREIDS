@@ -32,30 +32,29 @@ def calibration():
     def transmission(t):
         return math.exp(-depth(t))
 
-    information = [[0.] * 3 for _ in range(3)]
+    def flux(t):
+        lines = (62., 78., 98., 114., 138., 158.)
+        return rate * math.exp(-sum(2.5 / (1 + ((t - line) / 0.65) ** 2) for line in lines))
+
+    information = [[0.] * 2 for _ in range(2)]
     counts = []
     for a in range(50, 170, 4):
         def integral(f):
-            return rate * integrate(f, a, a + 4, 512)
+            return integrate(lambda t: flux(t)*f(t), a, a + 4, 512)
 
         sample = integral(transmission)
-        beam = 4 * rate
+        beam = integral(lambda t: 1.)
         counts.append((poisson(beam), poisson(sample)))
         gradient = (
             integral(lambda t: -2 * depth(t) * transmission(t) / (t - t0)),
             integral(lambda t: -2 * depth(t) * transmission(t) / path),
-            sample,
         )
-        for i in range(3):
-            for j in range(3):
-                information[i][j] += gradient[i] * gradient[j] / sample
-        information[2][2] += beam
+        for i in range(2):
+            for j in range(2):
+                information[i][j] += gradient[i] * gradient[j] / (sample * (1 + sample/beam))
 
-    # Profile the common log beam gain using the Schur complement.
-    profiled = [[information[i][j] - information[i][2] * information[j][2] / information[2][2]
-                 for j in range(2)] for i in range(2)]
-    a, b = profiled[0]
-    c = profiled[1][1]
+    a, b = information[0]
+    c = information[1][1]
     determinant = a * c - b * b
     se_t0 = math.sqrt(c / determinant)
     se_path = math.sqrt(a / determinant)

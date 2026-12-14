@@ -1,6 +1,13 @@
 use crate::resolution::Resolution;
 use nereids_core::units::EnergyScale;
 
+/// Returns the additive transmission background and its coefficient derivatives at √E in eV½.
+pub fn transmission_background(root: f64, a: &[f64; 5]) -> (f64, [f64; 5]) {
+    let tail = (-a[4] / root).exp();
+    let value = a[0] + a[1] / root + a[2] * root + a[3] * tail;
+    (value, [1., 1. / root, root, tail, -a[3] * tail / root])
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalibrationRole {
     TimeZero,
@@ -78,6 +85,7 @@ pub enum FitStatistic {
 
 #[derive(Clone, Debug)]
 pub struct CalibrationStatistics {
+    pub uniform_fallback_bins: usize,
     /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
     pub max_pre_origin_fraction: f64,
     pub threads_used: usize,

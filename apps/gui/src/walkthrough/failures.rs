@@ -377,7 +377,7 @@ fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
         gui,
         visit,
         Forward,
-        "The Gaussian pulse widths are incomplete. Enter both timing and path widths.",
+        "Enter both timing and path widths (µs and m) in Set up. At least one must be positive.",
     );
     let s = &mut gui.state_mut().state;
     s.guided_step = GuidedStep::Detectability;

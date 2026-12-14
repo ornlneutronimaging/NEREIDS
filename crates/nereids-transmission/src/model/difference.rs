@@ -20,7 +20,25 @@ impl TransmissionModel<'_> {
         } else {
             x.abs().max(1.0)
         };
-        let nominal = f64::EPSILON.cbrt() * scale;
+        let mut nominal = f64::EPSILON.cbrt() * scale;
+        for _ in 0..f64::MANTISSA_DIGITS {
+            match self.difference_at(p, j, base, nominal) {
+                Err(e) if e.invalid_shape() => nominal *= 0.5,
+                result => return result,
+            }
+        }
+        Err(ModelError::DifferenceStep(c.name.clone()))
+    }
+
+    fn difference_at(
+        &self,
+        p: &[f64],
+        j: usize,
+        base: &Geometry,
+        nominal: f64,
+    ) -> Result<Vec<f64>, ModelError> {
+        let c = &self.columns[j];
+        let x = p[j];
         let lower = x - c.lower;
         let upper = c.upper - x;
         let central = lower >= nominal && upper >= nominal;
@@ -50,11 +68,15 @@ impl TransmissionModel<'_> {
                 trial[j] = value;
                 let full = self.expand(&trial)?;
                 let v = Values::new(&full, self.plans.len());
-                probes.push(
-                    self.layout
-                        .instrument
-                        .build(v.widths, v.scale.flight_path_m)?,
-                );
+                match self
+                    .layout
+                    .instrument
+                    .build(v.widths, v.scale.flight_path_m)
+                {
+                    Ok(r) => probes.push(r),
+                    Err(e) if e.infeasible_pulse() => continue,
+                    Err(e) => return Err(e),
+                }
             }
             let full = self.expand(p)?;
             match self.geometry(&Values::new(&full, self.plans.len()), None, &probes) {
@@ -78,11 +100,7 @@ impl TransmissionModel<'_> {
         for value in [left, right] {
             match probe(value) {
                 Ok(y) => samples.push((value, y)),
-                Err(
-                    e @ ModelError::Resolution(
-                        ResolutionError::PreOrigin { .. } | ResolutionError::ResponseSize { .. },
-                    ),
-                ) => domain = Some(e),
+                Err(e) if e.infeasible_pulse() => domain = Some(e),
                 Err(e) => return Err(e),
             }
         }

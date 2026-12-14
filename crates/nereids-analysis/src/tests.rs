@@ -260,7 +260,7 @@ fn actionable_messages() {
 
 #[test]
 fn embedded_project_matches_library_calls() {
-    use nereids_counts::{Beam, CountsConfig, CountsData, CountsGroup, Parameter as C, fit_counts};
+    use nereids_counts::{CountsConfig, CountsData, CountsGroup, Parameter as C, fit_counts};
     use nereids_io::project::save_project;
     use nereids_physics::{
         calibration::Calibration,
@@ -423,13 +423,14 @@ fn embedded_project_matches_library_calls() {
         assert_eq!(*v, tf.residuals.values[i].map(|r| r / sigma[i]));
     }
     let spectra = cf.counts.as_ref().unwrap();
-    let points = &cf.standardized_residuals.as_ref().unwrap().values;
-    for (i, v) in points.iter().enumerate() {
-        assert_eq!(
-            *v,
-            spectra.sample_residuals.values[i].map(|r| r / spectra.expected_sample[i].sqrt())
-        );
-    }
+    let sum = cf
+        .residuals
+        .values
+        .iter()
+        .flatten()
+        .map(|x| x * x)
+        .sum::<f64>();
+    assert!((sum - 2. * spectra.half_deviance).abs() < 1e-10);
     assert!(
         matches!(tf.statistic,Statistic::ChiSquare(v) if v.to_bits()==direct.chi_square.to_bits())
     );
@@ -498,7 +499,6 @@ fn embedded_project_matches_library_calls() {
             },
         }],
         temperature: C::fixed(0.),
-        beam: Beam::FixedShape(c.beam_shape.clone().unwrap()),
         reference_energy_ev: c.spectrum.reference_ev,
         ..Default::default()
     };
@@ -580,6 +580,7 @@ fn embedded_project_matches_library_calls() {
     saved_cal.active_bounds = vec![None];
     saved_cal.covariance = vec![vec![Some(0.25)]];
     project.reports.calibration = Some(CalibrationReport {
+        flux_weighting: "uniform".into(),
         threads_used: Some(1),
         calibration: crate::calibration::save(&saved_cal),
         standard_errors: crate::calibration::standard_errors(&saved_cal),
@@ -646,10 +647,9 @@ fn embedded_project_matches_library_calls() {
             .collect::<Vec<_>>()
     );
     let mut map_config = c.clone();
-    map_config.beam_shape = None;
     map_config.spectrum.groups[0].density = Param::Fixed(0.4);
-    for shared in [false, true] {
-        map_config.shared_beam_shape = shared;
+    for uniform in [true, false] {
+        map_config.uniform_flux = uniform;
         let calls = std::cell::RefCell::new(Vec::new());
         let map = map(
             &tiled,
@@ -666,11 +666,7 @@ fn embedded_project_matches_library_calls() {
         assert_eq!(map.status_counts["fitted"], 9);
         assert_eq!(
             calls.into_inner(),
-            shared
-                .then_some((0, 9))
-                .into_iter()
-                .chain((0..=9).map(|i| (i, 9)))
-                .collect::<Vec<_>>()
+            (0..=9).map(|i| (i, 9)).collect::<Vec<_>>()
         );
     }
     let mut corrupt = tiled.clone();

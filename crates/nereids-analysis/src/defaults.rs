@@ -144,15 +144,27 @@ pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
 
 type Bounds = (Option<f64>, Option<f64>);
 const GAUSSIAN_TIME: Bounds = (Some(0.), Some(20.));
+pub const GAUSSIAN_INPUT: &str = "Supply starting Gaussian widths using delta_t_us (µs), delta_l_m (m) or delta_e_us (µs). At least one must be positive.";
+pub const MODERATOR_INPUT: &str = "Supply moderator shape as alpha_sqrt (µs⁻¹ eV⁻½), alpha_constant (µs⁻¹), beta (µs⁻¹), storage_fraction (dimensionless), burst_sigma_us (µs) and channel_fwhm_us (µs), in that order.";
 const TABLE_BOUNDS: [Bounds; 2] = [(Some(0.1), Some(10.)), (Some(-1.), Some(1.))];
 const MODERATOR_BOUNDS: [Bounds; 6] = [
-    (None, None),
-    (None, None),
+    (Some(0.), None),
+    (Some(0.), None),
     (Some(f64::MIN_POSITIVE), None),
     (Some(0.), Some(1.)),
     (Some(0.), None),
     (Some(0.), None),
 ];
+
+pub(crate) fn validate_pulse(settings: &FitSettings) -> Result<(), crate::AnalysisError> {
+    use crate::TransmissionInstrument::{Gaussian, Moderator};
+    let message = match &settings.instrument {
+        Some(Gaussian(p)) if p.iter().all(|v| v.start() == 0.) => GAUSSIAN_INPUT,
+        Some(Moderator { shape, .. }) if shape.iter().all(|v| v.start() == 0.) => MODERATOR_INPUT,
+        _ => return Ok(()),
+    };
+    Err(crate::AnalysisError::Input(message.into()))
+}
 
 pub fn reference(
     mut settings: FitSettings,
@@ -160,6 +172,7 @@ pub fn reference(
 ) -> Result<FitSettings, crate::AnalysisError> {
     use crate::AnalysisError::Input;
     use crate::TransmissionInstrument::{Gaussian, Moderator, Tabulated};
+    validate_pulse(&settings)?;
     let scale = crate::energy_scale(geometry, true)?;
     let (time, path) = calibration(scale.t0_us, scale.flight_path_m);
     let is_free = |p: &Param| matches!(p, Param::Free { .. });
@@ -181,10 +194,28 @@ pub fn reference(
             }
             width
         }
-        Some(Moderator { shape, .. }) => {
+        Some(Moderator {
+            shape,
+            energy_bounds: [low, high],
+            ..
+        }) => {
             explicit |= shape.iter().any(is_free);
             if !explicit {
-                for (p, (lo, hi)) in shape.iter_mut().zip(MODERATOR_BOUNDS) {
+                let mut bounds = MODERATOR_BOUNDS;
+                let [a, b, ..] = shape.map(Param::start);
+                // A signed start constrains the opposite coefficient at the limiting grid endpoint.
+                if a < 0. {
+                    bounds[0].0 = Some(a);
+                    bounds[1].0 = Some((-a * high.sqrt()).next_up().min(b));
+                } else if b < 0. {
+                    bounds[0].0 = Some((-b / low.sqrt()).next_up().min(a));
+                    bounds[1].0 = Some(b);
+                } else if a > 0. {
+                    bounds[0].0 = Some(f64::MIN_POSITIVE.min(a));
+                } else {
+                    bounds[1].0 = Some(f64::MIN_POSITIVE.min(b));
+                }
+                for (p, (lo, hi)) in shape.iter_mut().zip(bounds) {
                     *p = free(p.start(), lo, hi);
                 }
             }
@@ -205,7 +236,8 @@ pub fn reference(
     }
     let mut varied = widths.iter().any(is_free);
     if let Some(Gaussian(p)) = &settings.instrument
-        && ((is_free(&p[0]) && p[0].start() <= 0.) || p.iter().all(|v| v.start() == 0.))
+        && is_free(&p[0])
+        && p[0].start() <= 0.
     {
         return Err(Input(
             "Supply a positive starting Gaussian time width in microseconds.".into(),
@@ -333,6 +365,11 @@ pub fn markdown() -> String {
     let [scale, exponent] = TABLE_BOUNDS.map(range);
     let [slope_rate, intercept, beta, fraction, burst, channel] = MODERATOR_BOUNDS.map(range);
     let rows = [
+        (
+            "Counts response weighting",
+            "Measured open rate, pooled across mapped pixels".into(),
+            "—",
+        ),
         (
             "Iteration limit",
             format!("Transmission {TRANSMISSION_ITERATIONS}, counts {COUNTS_ITERATIONS}"),

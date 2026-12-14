@@ -293,8 +293,6 @@ fn compare(
             assert_eq!(report.densities, expected.densities);
             assert_eq!(report.expected_open, expected.expected_open);
             assert_eq!(report.expected_sample, expected.expected_sample);
-            assert_eq!(report.beam_coefficients, expected.beam_shape.coefficients);
-            assert_eq!(report.beam_knots_us, expected.beam_shape.knots_us);
             assert_eq!(actual.covariance, expected.covariance);
             assert_eq!(actual.degrees_of_freedom, expected.degrees_of_freedom);
             assert!(

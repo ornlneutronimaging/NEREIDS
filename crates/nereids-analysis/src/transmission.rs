@@ -366,6 +366,7 @@ fn report(
         .into(),
         iterations: f.iterations,
         grid: GridDiagnostics {
+            uniform_fallback_bins: 0,
             bin_averaged: f.bin_averaged,
             level: f.refinement_level,
             max_shift: f.max_grid_shift,

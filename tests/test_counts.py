@@ -25,6 +25,27 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     calibration = nereids.Calibration.from_dict(dict(t0_us=0., flight_path_m=10., gaussian=[0., 0., 0.], covariance_roles=[], values=[], active_bounds=[], covariance=[]))
     spectrum = np.array([100])
     cube = spectrum[:, None, None]
+    for path, args, data, functions in [
+        ("counts", (spectrum, spectrum, [100., 101.], []),
+         nereids.analysis.Dataset.counts(spectrum, spectrum, [100., 101.]),
+         (nereids.fit_counts, nereids.calibrate_counts)),
+        ("transmission", ([100.], [1.], [.01], []),
+         nereids.analysis.Dataset.transmission([1.], [.01], times_us=[100.]),
+         (nereids.fit_transmission, nereids.calibrate_transmission)),
+    ]:
+        for family, units, empty, n in [
+            ("gaussian", r"delta_t_us .*µs.*delta_l_m .*m.*delta_e_us .*µs", [], 3),
+            ("moderator", r"alpha_sqrt .*eV⁻½.*alpha_constant .*µs⁻¹.*beta .*µs⁻¹.*storage_fraction .*dimensionless.*burst_sigma_us .*µs.*channel_fwhm_us .*µs", {}, 6),
+        ]:
+            for function in functions:
+                with pytest.raises(nereids.AnalysisError, match=units):
+                    function(*args, family=family, t0_us=0., flight_path_m=10.)
+            settings = nereids.analysis.FitSettings(path)
+            zeros = [nereids.analysis.Param.fixed(0.)] * n
+            for params in [empty, zeros if n == 3 else dict(shape=zeros, energy_bounds=[1., 10.], grid_shape=[2, 32])]:
+                settings.instrument = {family.title(): params}
+                with pytest.raises(nereids.AnalysisError, match=units):
+                    nereids.analysis.fit(data, nereids.analysis.Selection.pixel(0, 0), [], settings)
     for fit, args in [(nereids.fit_counts, (spectrum, spectrum, [100., 101.], [])),
                       (nereids.map_counts, (cube, cube, [100., 101.], [])),
                       (nereids.fit_transmission, ([100.], [1.], [.01], [])),
@@ -80,44 +101,39 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
 def _counts_calibration(t0_us=(0., -.2, .2), **instrument):
     calibration, _ = nereids.calibrate_counts(
         [100, 100], [100, 100], [99., 100., 101.], [(_isotope(), .00015)], temperature_k=0., t0_us=t0_us,
-        fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4}, **instrument)
+        **instrument)
     return calibration.as_dict()
 
 
-def test_fixed_moderator_roles():
+def test_moderator_roles():
     moderator = nereids.IkedaCarpenter(
         10., 1., 200., nereids.EnergyLaw.const(1.), .25, nereids.EnergyLaw.const(.25), 2, 400)
     held = _counts_calibration(resolution=moderator, family="fixed")
     assert held["covariance_roles"] == ["TimeZero"] and held["moderator"][1] == .25
-
-
-def test_fitted_moderator_roles():
     fitted = _counts_calibration(
-        flight_path_m=10., family="moderator", grid=(1., 200., 2, 400),
+        flight_path_m=10., family="moderator", grid=(1., 200., 2, 400), normalization=(1.,0.,0.),
         shape=[(.2, .1, .3), 1., .25, .25, 0., 0.])
     assert fitted["covariance_roles"] == ["TimeZero", "AlphaSqrt"]
 
 
 def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     edges = [100.0, 101.0]
-    kwargs = dict(t0_us=0., flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0), fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.0] * 4})
+    kwargs = dict(t0_us=0., flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0))
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
     assert fit.normalization[0] == pytest.approx(0.4)
     assert fit.termination == "stationary"
     assert fit.half_deviance == pytest.approx(0.0, abs=1e-11)
     assert fit.degrees_of_freedom == 0
-    expected = nereids.predict_counts(edges, [np.log(100.)], [], t0_us=0., flight_path_m=10.,
-                                      c=2, normalization=(.4,0.,0.), fixed_log_beam=kwargs["fixed_log_beam"])
+    expected = nereids.predict_counts(edges, [100.], [], t0_us=0., flight_path_m=10.,
+                                      c=2, normalization=(.4,0.,0.))
     np.testing.assert_allclose(expected, [[100.], [80.]])
     with pytest.raises(nereids.AnalysisError):
         nereids.calibrate_counts([80], [100], edges, [], **kwargs)
-    # An active lower bound requires a gain update before convergence.
-    options = dict(kwargs, b0_bounds=(.6, 2.))
+    options = dict(kwargs, b0_bounds=(.01, 2.))
     with pytest.raises(nereids.CountsDidNotConverge) as initial:
         nereids.fit_counts([80], [100], edges, [], **options, b0_init=1.17, progress=lambda *_: True)
     start = dict(zip(initial.value.parameter_names, initial.value.parameters))
     assert start["normalization coefficient 1"] == 1.17
-    assert start["beam gain"] == pytest.approx(np.log(100.))
     for cancelled, limit in ((False, 1), (True, 10)):
         history = []
         def report(iteration, total, statistic):
@@ -134,7 +150,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
         assert err.moving and len(err.parameters) == len(err.parameter_names) == len(err.active_bounds)
     with pytest.raises(nereids.CountsFitError) as invalid:
         nereids.fit_counts([80], [100], edges, [], t0_us=0., flight_path_m=10.,
-                          normalization=[-1., 0., 0.], fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4})
+                          normalization=[-1., 0., 0.])
     assert (invalid.value.arm, invalid.value.time_us, invalid.value.value) == ("sample", 100.5, -1.)
     limited = nereids.map_counts([[[80]]], [[[100]]], edges, [], max_iter=0, **kwargs)
     with pytest.raises(nereids.CountsDidNotConverge) as stopped:
@@ -180,7 +196,6 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     data = a.Dataset.counts([[[80, 0]]], [[[100, 0]]], edges, exposure_ratio=2., t0_us=0., flight_path_m=10.)
     settings = a.defaults.fit(data)
     settings.spectrum.normalization[0] = a.Param.free(1., .01, 2.)
-    settings.beam_shape = kwargs["fixed_log_beam"]
     direct = a.map(data, [[True, True]], [], settings)
     np.testing.assert_equal(result._report.as_dict(), direct.as_dict())
     np.testing.assert_equal(result.fits[0, 0]._report.as_dict(), direct.pixel(0, 0).as_dict())
@@ -189,8 +204,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     replay = direct.pixel(0, 0)
     np.testing.assert_equal(observed.counts.sample, [80])
     np.testing.assert_equal(observed.predicted, replay.predicted)
-    np.testing.assert_equal(observed.counts.expected_sample, replay.counts.expected_sample)
-    np.testing.assert_equal(observed.counts.expected_open, replay.counts.expected_open)
+    assert not replay.counts.expected_sample.size and not replay.counts.expected_open.size
     assert result.fits[0, 0].normalization[0] == pytest.approx(0.4)
 
     for charge in (0., -1., np.nan):
@@ -201,7 +215,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
         assert exc.value.kind == "Input"
         assert f"{charge:g}" in str(exc.value).lower()
     sample, beam = np.array([115, 103, 106]), np.array([102, 104, 108])
-    options = dict(t0_us=0., flight_path_m=10., fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4}, fix_densities=True,
+    options = dict(t0_us=0., flight_path_m=10., fix_densities=True,
                    temperature_k=0., open_beam_background_shape=[1., 2., 4.],
                    open_beam_background_scale=2., sample_background_shape=[5., 1., 2.],
                    sample_background_scale=3.)
@@ -240,7 +254,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     def stop(done, total):
         seen.append((done, total))
         return done == 1
-    options = dict(t0_us=0., flight_path_m=10., fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4})
+    options = dict(t0_us=0., flight_path_m=10.)
     result = nereids.map_counts(beam, beam, [100., 101.], [], progress=stop, **options)
     assert seen == [(0, 3), (1, 3)]
     assert not result.complete and result.n_converged == 1 and result.n_failed == 0
@@ -270,8 +284,7 @@ def test_joint_density_temperature_coverage():
     for _ in range(160):
         open_beam, sample = rng.poisson(means).T
         fit = nereids.fit_counts(sample, open_beam, edges, [(isotope, 0.00014)],
-                                 temperature_k=350, fit_temperature=True, t0_us=0., flight_path_m=10,
-                                 fixed_log_beam={"knots_us": [99., 108.], "coefficients": [np.log(2e6)] * 4})
+                                 temperature_k=350, fit_temperature=True, t0_us=0., flight_path_m=10)
         covered += [abs(fit.densities[0] - 0.00015) <= fit.uncertainties[0],
                     abs(fit.temperature_k - 400) <= fit.temperature_uncertainty]
     assert np.all((covered >= 88) & (covered <= 129)), covered
@@ -307,7 +320,7 @@ def test_grouped_fixed_density_has_held_covariance():
     group = nereids.IsotopeGroup.from_data("mixture", [(_isotope(), 0.25), (_isotope(), 0.75)])
     result = nereids.fit_counts([100], [100], [100, 101], groups=[group],
                                 initial_densities=[0.0], fix_densities=True,
-                                temperature_k=0, t0_us=0., flight_path_m=10, fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.0] * 4})
+                                temperature_k=0, t0_us=0., flight_path_m=10)
     different = nereids.create_resonance_data(26, 56, 55, 1e-5, [(51., .5, .15, .8)], formalism="slbw")
     with pytest.raises(nereids.AnalysisError, match="Z=26, A=56"):
         nereids.fit_counts([100], [100], [100, 101], [(_isotope(), .1), (different, .1)],
@@ -321,17 +334,24 @@ def test_grouped_fixed_density_has_held_covariance():
     assert np.isnan(result.covariance[0]).all()
     assert result.statistic == pytest.approx(2 * result.half_deviance)
     assert result.expected_sample == pytest.approx([100])
-    assert result.beam_shape_held
-    assert result.max_grid_shift == pytest.approx(0.)
-    with pytest.raises(nereids.CountsDidNotConverge) as stop:
-        nereids.fit_open_beam_shape(np.full(8, 100), np.arange(99., 108.), t0_us=0.,
-                                    flight_path_m=10., progress=lambda *_: True)
-    assert stop.value.cancelled and stop.value.iterations == 0
-    coeff = nereids.fit_open_beam_shape(np.full(8, 100), np.arange(99., 108.), t0_us=0., flight_path_m=10.)
-    assert coeff["knots_us"] == [99., 107.]
-    with pytest.raises(nereids.CountsFitError, match="Refit the open-beam shape"):
-        nereids.fit_counts([1]*8, [1]*8, np.arange(99., 108.), [], t0_us=0., flight_path_m=10., fixed_log_beam=coeff["coefficients"])
-    np.testing.assert_allclose(np.exp(coeff["coefficients"]), np.full(4, 100.), rtol=1e-7)
+    assert result.flux_weighting == "open"
+    assert result.uniform_fallback_bins == 0
+
+    edges = np.array([97., 99., 102., 103., 107.])
+    beam = np.array([10, 500, 6, 900])
+    geometry = dict(isotopes=[(_isotope(), .00015)], temperature_k=0., t0_us=.4, flight_path_m=10., delta_t_us=.1)
+    flux = list(zip((edges[1:] + edges[:-1]) / 2, beam / np.diff(edges)))
+    expected = nereids.predict_binned_transmission(edges, incident_flux=flux, **geometry)
+    fixed = dict(fix_densities=True, normalization=[1., 0., 0.], **geometry)
+    for options in ({}, {"incident_flux": flux}):
+        fit = nereids.fit_counts([5, 200, 3, 800], beam, edges, **fixed, **options)
+        np.testing.assert_allclose(fit._report.predicted, expected, rtol=1e-7)
+        assert np.dot(fit.residuals, fit.residuals) == pytest.approx(fit.statistic)
+    uniform = nereids.predict_binned_transmission(edges, **geometry)
+    for background, dof in [(None, 1), ([1] * 4, 4)]:
+        fit = nereids.fit_counts([0, 0, 4, 0], [0] * 4, edges, sample_background_shape=background, **fixed)
+        np.testing.assert_allclose(fit._report.predicted, uniform, rtol=1e-7)
+        assert fit.uniform_fallback_bins == 4 and fit.degrees_of_freedom == dof
 
     edges = np.arange(99., 108.)
     energy = lambda t: .5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * t**2)
@@ -343,18 +363,18 @@ def test_grouped_fixed_density_has_held_covariance():
     fit = nereids.fit_counts(sample, np.full(8, 100), edges, **settings,
                              excluded=[False, False, True, False, False, False, False, False],
                              fit_energy_range=(energy(106.), energy(100.)),
-                             fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4}, normalization=[(1., .1, 2.), 0., 0.])
+                             normalization=[(1., .1, 2.), 0., 0.])
     assert fit.normalization[0] == pytest.approx(.8)
     assert fit.statistic == pytest.approx(0., abs=1e-10)
     trend = np.arange(-7, 8, 2)
     beam = np.stack((100 + trend, 50 - trend), axis=-1)[:, None, :]
-    mapped = nereids.map_counts(beam, beam, edges, **settings, interior_knots=2, shared_beam_shape=True, keep_map_spectra=True)
+    mapped = nereids.map_counts(beam, beam, edges, **settings, keep_map_spectra=True)
     np.testing.assert_array_equal(mapped.converged_map, [[True, True]])
-    for pixel, level in enumerate([100., 50.]):
+    for pixel in range(2):
         fit = mapped.fits[0, pixel]
         assert fit.densities == [0.]
-        assert len(fit.beam_coefficients) == 6
-        np.testing.assert_allclose(fit.expected_open, np.full(8, level), rtol=1e-6)
+        assert fit.flux_weighting == "pooled_open"
+        np.testing.assert_allclose(fit.expected_open, beam[:, 0, pixel], rtol=1e-6)
 
 
 def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
@@ -370,7 +390,7 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
 
     monkeypatch.setattr(analysis._native, "_Dataset", capture)
     y = np.arange(1, 7, dtype=np.uint64)[::2]
-    options = dict(t0_us=0., flight_path_m=10., fixed_log_beam={"knots_us": [99.,108.], "coefficients": [0.]*4})
+    options = dict(t0_us=0., flight_path_m=10.)
     edges = range(100, 104)
     nereids.fit_counts(y, y, edges, [], **options)
     with pytest.raises(nereids.AnalysisError, match="Free at least one"):
@@ -415,7 +435,7 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
                        reference_energy_ev=spec.reference_ev)
         if path == "counts":
             wrapped = nereids.fit_counts(project["sample"][:, 0, 0], project["open"][:, 0, 0],
-                                         project["edges"], fixed_log_beam=settings.beam_shape,
+                                         project["edges"],
                                          proton_charges=project["charges"], **options)
             np.testing.assert_equal(wrapped.expected_sample, result.counts.expected_sample)
             np.testing.assert_equal(wrapped.expected_open, result.counts.expected_open)

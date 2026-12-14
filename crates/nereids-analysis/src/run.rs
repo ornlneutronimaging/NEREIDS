@@ -66,15 +66,7 @@ pub fn flight_path_reason(
 }
 
 pub fn has_broadening(settings: &FitSettings) -> bool {
-    use nereids_io::settings::TransmissionInstrument;
-    !matches!(
-        &settings.instrument,
-        None | Some(TransmissionInstrument::Gaussian([
-            Param::Fixed(0.),
-            Param::Fixed(0.),
-            Param::Fixed(0.)
-        ]))
-    )
+    settings.instrument.is_some()
 }
 
 pub fn requires_flight_path(dataset: &Dataset, settings: &FitSettings) -> Option<FlightPathReason> {
@@ -116,6 +108,7 @@ impl<'a> Inputs<'a> {
         calibration: Option<&'a Calibration>,
         calibrating: bool,
     ) -> Result<Self, AnalysisError> {
+        defaults::validate_pulse(settings)?;
         if !(settings.pre_origin_limit > 0. && settings.pre_origin_limit < 1.) {
             return Err(AnalysisError::Input(
                 "Set pre_origin_limit strictly between zero and one.".into(),
@@ -142,20 +135,14 @@ impl<'a> Inputs<'a> {
             }
         }
         if settings.path == FitPath::Counts {
-            if dataset.incident_flux.is_some() {
+            if settings.uniform_flux && dataset.incident_flux.is_some() {
                 return Err(AnalysisError::Input(
-                    "Use the counts beam model or fit the incident flux on the transmission path."
-                        .into(),
+                    "Choose uniform weighting or incident rates.".into(),
                 ));
             }
             if settings.region_nuisance.is_some() {
                 return Err(AnalysisError::Input(
                     "Use the transmission path for a regional nuisance fit.".into(),
-                ));
-            }
-            if settings.background != [Param::Fixed(0.); 5] {
-                return Err(AnalysisError::Input(
-                    "Supply detector background shapes and scales for a counts fit.".into(),
                 ));
             }
             if !calibrating
@@ -194,13 +181,9 @@ impl<'a> Inputs<'a> {
                     "Use the counts path for detector background shapes and scales.".into(),
                 ));
             }
-            if settings.beam_shape.is_some()
-                || settings.shared_beam_shape
-                || settings.interior_knots != counts.interior_knots
-                || settings.nodes_per_bin != counts.nodes_per_bin
-            {
+            if settings.uniform_flux || settings.nodes_per_bin != counts.nodes_per_bin {
                 return Err(AnalysisError::Input(
-                    "Use the counts path for beam spline and count quadrature settings.".into(),
+                    "Use the counts path for count quadrature settings.".into(),
                 ));
             }
         }
@@ -266,6 +249,14 @@ impl<'a> Inputs<'a> {
         }
         settings.validate()?;
         let provenance = Arc::new(Provenance {
+            flux_weighting: if dataset.incident_flux.is_some() {
+                "explicit"
+            } else if settings.path == FitPath::Counts && !settings.uniform_flux {
+                "open"
+            } else {
+                "uniform"
+            }
+            .into(),
             endf_library: dataset.endf_library.clone(),
             detected_count: dataset.detected_count,
             axis: dataset.axis.clone(),
@@ -455,6 +446,7 @@ pub fn calibrate(
         (cal, stats),
         inputs.edges.is_some(),
         unweighted,
+        inputs.provenance.flux_weighting.clone(),
     ))
 }
 
@@ -667,6 +659,7 @@ pub fn predict_pixel_with_exclusions(
         .into(),
         iterations: map.iterations[p],
         grid: GridDiagnostics {
+            uniform_fallback_bins: map.uniform_fallback_bins[p],
             bin_averaged: inputs.edges.is_some(),
             level: usize::from(map.refinement_level[p]),
             max_shift: map.max_shift[p].is_finite().then_some(map.max_shift[p]),
@@ -688,7 +681,7 @@ pub fn predict_pixel_with_exclusions(
         FitPath::Transmission => {
             transmission::replay(&inputs, map, &mut report, observed, missing)?
         }
-        FitPath::Counts => counts::replay(&inputs, map, &mut report, observed)?,
+        FitPath::Counts => counts::replay(&inputs, &mut report, observed)?,
     }
     Ok(report)
 }

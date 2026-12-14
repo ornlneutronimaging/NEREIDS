@@ -1,5 +1,3 @@
-#[path = "support/beam_reference.rs"]
-mod beam_reference;
 #[path = "support/seeded_material.rs"]
 mod material;
 
@@ -113,10 +111,18 @@ fn calibration_checks(
     }
 }
 
-fn counts_point(p: &[f64]) -> Vec<f64> {
-    let mut point = vec![p[0], p[1], p[2], p[4]];
-    point.extend_from_slice(&p[7..p.len() - 2]);
-    point
+fn counts_point(stop: &counts::CountsStop) -> [f64; 5] {
+    [
+        "time origin",
+        "flight path",
+        "timing width",
+        "decay time",
+        "normalization coefficient 1",
+    ]
+    .map(|name| {
+        let i = stop.parameter_names.iter().position(|n| n == name).unwrap();
+        stop.parameters[i]
+    })
 }
 
 fn fit_start() -> [f64; 4] {
@@ -131,7 +137,7 @@ fn fit_start() -> [f64; 4] {
 fn scipy(
     data: &counts::CountsData,
     material: &ResonanceData,
-    knots: usize,
+    paired: bool,
     bounds: &[[f64; 4]; 2],
     options: serde_json::Value,
 ) {
@@ -153,7 +159,7 @@ fn scipy(
         .unwrap();
     let mut input = serde_json::json!({
         "levels": levels, "edges": &*data.bin_edges_us, "open": data.open, "sample": data.sample,
-        "start": fit_start(), "bounds": bounds, "knots": knots
+        "start": fit_start(), "bounds": bounds, "paired": paired
     });
     input
         .as_object_mut()
@@ -162,7 +168,7 @@ fn scipy(
     serde_json::to_writer(child.stdin.take().unwrap(), &input).unwrap();
     assert!(
         child.wait().unwrap().success(),
-        "SciPy comparison for {knots} knots"
+        "SciPy comparison for paired={paired}"
     );
 }
 
@@ -172,25 +178,6 @@ fn imperfect_foil_solver_recovery() {
     let reduced = std::env::var("NEREIDS_REDUCED_FOIL").is_ok_and(|v| v == "1");
     let bins = if reduced { 240 } else { 2773 };
     let selected = std::env::var("NEREIDS_FOIL_CASE").unwrap_or_else(|_| "all".into());
-    const BEAM_KNOTS: &[usize] = &[2, 6, 12, 24, 48];
-    const CALIBRATION_KNOTS: &[usize] = &[6, 12, 24];
-    let allowed_knots: &[usize] = match selected.as_str() {
-        "all" | "beam" => BEAM_KNOTS,
-        "calibration" => CALIBRATION_KNOTS,
-        "profile-counts" => &[6],
-        "matched" => &[24],
-        "transmission" | "profile-transmission" => &[],
-        _ => panic!("Unknown foil case {selected}"),
-    };
-    let selected_knots = std::env::var("NEREIDS_FOIL_KNOTS")
-        .ok()
-        .map(|s| s.parse::<usize>().expect("Expected an integer knot count"));
-    if let Some(k) = selected_knots {
-        assert!(
-            allowed_knots.contains(&k),
-            "Unsupported knot count {k} for foil case {selected}"
-        );
-    }
     let material = Arc::new(material::seeded_material());
     let data = observations(&material, bins, false);
     let fixed = counts::Parameter::fixed;
@@ -204,12 +191,12 @@ fn imperfect_foil_solver_recovery() {
     let bounds = [[-4., 24., 0., 0.], [4., 26., 4., 10.]];
     let start = fit_start();
     if ["profile-counts", "profile-transmission"].contains(&selected.as_str()) {
-        let knots = if selected == "profile-counts" { 6 } else { 0 };
+        let paired = selected == "profile-counts";
         let paths: Vec<_> = (0..=20).map(|i| 24.8 + 0.02 * f64::from(i)).collect();
         scipy(
             &data,
             &material,
-            knots,
+            paired,
             &bounds,
             serde_json::json!({"paths":paths,"start":[2.95,24.8,0.20,1.06]}),
         );
@@ -230,7 +217,7 @@ fn imperfect_foil_solver_recovery() {
         EnergyScale::nominal(25.),
         counts::Resolution::Gaussian(counts::GaussianParams::new(25., 0.7, 0., 1.8).unwrap()),
     );
-    let mut cfg = counts::CountsConfig {
+    let cfg = counts::CountsConfig {
         groups: vec![group],
         temperature: fixed(296.),
         normalization: [free(1., 0.8, 1.2), fixed(0.), fixed(0.)],
@@ -260,173 +247,82 @@ fn imperfect_foil_solver_recovery() {
     };
     let mut failures = Vec::new();
     let mut cases_run = 0;
-    for &knots in BEAM_KNOTS {
-        if selected_knots.is_some_and(|k| k != knots) {
-            continue;
-        }
-        cfg.interior_knots = knots;
-        if run("beam") {
-            eprintln!("Starting beam fit with {knots} interior knots");
-            let start = Instant::now();
-            for joint in [true, false] {
-                cases_run += 1;
-                initial.set(f64::NAN);
-                let result = if joint {
-                    counts::fit_counts_with_control(&data, &instrument, &cfg, &control)
-                } else {
-                    counts::fit_open_beam_shape_with_control(
-                        data.clone(),
-                        &instrument,
-                        &cfg,
-                        &control,
-                    )
-                };
-                let level = result.as_ref().map_or(0, |fit| fit.refinement_level);
-                let (reference, coefficients) = beam_reference::regression(
-                    &data,
-                    &instrument.resolution,
-                    joint.then_some((&material, DENSITY)),
-                    knots,
-                    level,
+    if run("beam") {
+        cases_run += 1;
+        let fit = counts::fit_counts_with_control(&data, &instrument, &cfg, &control).unwrap();
+        assert!(fit.half_deviance.is_finite());
+        assert_eq!(fit.degrees_of_freedom, bins - 1);
+        assert!(2. * fit.half_deviance <= initial.get());
+    }
+    if run("calibration") {
+        cases_run += 1;
+        let start = Instant::now();
+        initial.set(f64::NAN);
+        calls.set(0);
+        match counts::calibrate_counts_with_control(&data, &reference, &cfg, &calibration_control) {
+            Ok((cal, stats)) => {
+                eprintln!(
+                    "Native calibration iterations={} time={:?}",
+                    stats.iterations,
+                    start.elapsed()
                 );
-                match result {
-                    Ok(fit) => {
-                        let mut params = fit.beam_shape.coefficients;
-                        if joint {
-                            params.push(fit.normalization[0].ln());
-                        }
-                        let difference = params
-                            .iter()
-                            .zip(&coefficients)
-                            .map(|(a, b)| (a - b).abs())
-                            .fold(0., f64::max);
-                        let deviance = 2. * fit.half_deviance;
-                        eprintln!(
-                            "joint={joint} knots={knots} iterations={} deviance={deviance} scipy={reference} max_coefficient_difference={difference} time={:?}",
-                            fit.iterations,
-                            start.elapsed()
-                        );
-                        let reduced = deviance / fit.degrees_of_freedom as f64;
-                        let initial_reduced = initial.get() / fit.degrees_of_freedom as f64;
-                        let poisson_ceiling = 1. + 5. * (2. / fit.degrees_of_freedom as f64).sqrt();
-                        eprintln!(
-                            "joint={joint} knots={knots} deviance/dof={reduced} poisson_ceiling={poisson_ceiling}"
-                        );
-                        let case = format!("joint={joint} knots={knots}");
-                        let tolerance = 1e-6 + 1e-8 * deviance;
-                        let delta = deviance - reference;
-                        if !delta.is_finite() || delta.abs() > tolerance {
-                            failures.push(format!(
-                                "{case}: deviance difference {delta} outside ±{tolerance}"
-                            ));
-                        }
-                        if difference > 1e-5 {
-                            failures.push(format!(
-                                "{case}: maximum coefficient difference {difference} exceeds 1e-5"
-                            ));
-                        }
-                        if !(0. < reduced && reduced < initial_reduced) {
-                            failures.push(format!("{case}: deviance/dof {reduced} did not improve on {initial_reduced}"));
-                        }
-                        // The full window needs a denser spline to resolve the incident spectrum.
-                        let resolved = if bins == 2773 { 24 } else { 12 };
-                        if !joint && knots >= resolved && reduced > poisson_ceiling {
-                            failures.push(format!(
-                                "{case}: deviance/dof {reduced} exceeds {poisson_ceiling}"
-                            ));
-                        }
-                        if fit.iterations > 28 {
-                            failures
-                                .push(format!("{case}: {} iterations exceed 28", fit.iterations));
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "joint={joint} knots={knots} {e} SciPy deviance={reference}, coefficients={coefficients:?}"
-                        );
-                        failures.push(format!("joint={joint} knots={knots}: {e}"));
+                let nereids_physics::calibration::FitStatistic::Deviance(value) = stats.statistic
+                else {
+                    unreachable!()
+                };
+                for (i, row) in cal.covariance.iter().enumerate() {
+                    match cal.active_bounds[i] {
+                        None => assert!(row[i].is_some_and(|v| v.is_finite() && v > 0.)),
+                        Some(_) => assert!(row[i].is_none()),
                     }
                 }
+                calibration_checks(
+                    "counts",
+                    &cal.values,
+                    &cal.active_bounds,
+                    value,
+                    stats.iterations,
+                    initial.get(),
+                    &bounds,
+                );
+                let reports = std::cell::Cell::new(0);
+                let cancel = |_, _, _| {
+                    reports.set(reports.get() + 1);
+                    reports.get() == calls.get()
+                };
+                let replay = FitControl {
+                    threads: None,
+                    max_iterations: calibration_control.max_iterations,
+                    progress: &cancel,
+                };
+                let Err(counts::CountsError::IterationLimit(stop)) =
+                    counts::calibrate_counts_with_control(&data, &reference, &cfg, &replay)
+                else {
+                    panic!("failed to recover the accepted joint iterate")
+                };
+                assert!(stop.cancelled);
+                assert_eq!(
+                    (stop.deviance, stop.refinement_level),
+                    (value, stats.refinement_level)
+                );
+                scipy(
+                    &data,
+                    &material,
+                    true,
+                    &bounds,
+                    serde_json::json!({"point":counts_point(&stop),"statistic":value,"level":stats.refinement_level}),
+                );
+                eprintln!(
+                    "calibration {stats:?} values={:?} bounds={:?} time={:?}",
+                    cal.values,
+                    cal.active_bounds,
+                    start.elapsed()
+                )
             }
-        }
-        if run("calibration") && CALIBRATION_KNOTS.contains(&knots) {
-            cases_run += 1;
-            eprintln!("Starting counts calibration with {knots} interior knots");
-            let start = Instant::now();
-            initial.set(f64::NAN);
-            calls.set(0);
-            match counts::calibrate_counts_with_control(
-                &data,
-                &reference,
-                &cfg,
-                &calibration_control,
-            ) {
-                Ok((cal, stats)) => {
-                    eprintln!(
-                        "Native calibration knots={knots} iterations={} time={:?}",
-                        stats.iterations,
-                        start.elapsed()
-                    );
-                    let nereids_physics::calibration::FitStatistic::Deviance(value) =
-                        stats.statistic
-                    else {
-                        unreachable!()
-                    };
-                    for (i, row) in cal.covariance.iter().enumerate() {
-                        match cal.active_bounds[i] {
-                            None => assert!(row[i].is_some_and(|v| v.is_finite() && v > 0.)),
-                            Some(_) => assert!(row[i].is_none()),
-                        }
-                    }
-                    calibration_checks(
-                        "counts",
-                        &cal.values,
-                        &cal.active_bounds,
-                        value,
-                        stats.iterations,
-                        initial.get(),
-                        &bounds,
-                    );
-                    // Calibration stores geometry alone; the last callback exposes the joint beam iterate.
-                    let reports = std::cell::Cell::new(0);
-                    let cancel = |_, _, _| {
-                        reports.set(reports.get() + 1);
-                        reports.get() == calls.get()
-                    };
-                    let replay = FitControl {
-                        threads: None,
-                        max_iterations: calibration_control.max_iterations,
-                        progress: &cancel,
-                    };
-                    let Err(counts::CountsError::IterationLimit(stop)) =
-                        counts::calibrate_counts_with_control(&data, &reference, &cfg, &replay)
-                    else {
-                        panic!("failed to recover the accepted joint iterate")
-                    };
-                    assert!(stop.cancelled);
-                    assert_eq!(
-                        (stop.deviance, stop.refinement_level),
-                        (value, stats.refinement_level)
-                    );
-                    scipy(
-                        &data,
-                        &material,
-                        knots,
-                        &bounds,
-                        serde_json::json!({"point":counts_point(&stop.parameters),"statistic":value,"level":stats.refinement_level}),
-                    );
-                    eprintln!(
-                        "calibration {knots} {stats:?} values={:?} bounds={:?} time={:?}",
-                        cal.values,
-                        cal.active_bounds,
-                        start.elapsed()
-                    )
-                }
-                Err(e) => failures.push(format!("calibration {knots}: {e}")),
-            }
+            Err(e) => failures.push(format!("calibration: {e}")),
         }
     }
-    if run("transmission") && selected_knots.is_none() {
+    if run("transmission") {
         cases_run += 1;
         let groups = [vec![(material.as_ref(), 1.)]];
         let fixed = Parameter::Fixed;
@@ -505,7 +401,7 @@ fn imperfect_foil_solver_recovery() {
                 scipy(
                     &data,
                     &material,
-                    0,
+                    false,
                     &bounds,
                     serde_json::json!({"point":c.values,"statistic":value,"level":s.refinement_level}),
                 );
@@ -513,10 +409,9 @@ fn imperfect_foil_solver_recovery() {
             Err(e) => failures.push(format!("transmission: {e}")),
         }
     }
-    if run("matched") && selected_knots.is_none_or(|k| k == 24) {
+    if run("matched") {
         cases_run += 1;
         let data = observations(&material, bins, true);
-        cfg.interior_knots = 24;
         let mut reference = reference.clone();
         reference.t0_us.initial = 0.1;
         reference.flight_path_m.initial = 25.005;
@@ -529,7 +424,15 @@ fn imperfect_foil_solver_recovery() {
         assert!(stats.iterations <= 90);
         let dof = stats.degrees_of_freedom as f64;
         assert!((deviance - dof).abs() <= 5. * (2. * dof).sqrt());
-        for (i, truth) in [0., 25.].into_iter().enumerate() {
+        for (role, truth) in [
+            (counts::CalibrationRole::TimeZero, 0.),
+            (counts::CalibrationRole::FlightPath, 25.),
+        ] {
+            let i = cal
+                .covariance_roles
+                .iter()
+                .position(|r| *r == role)
+                .unwrap();
             let se = cal.covariance[i][i].unwrap().sqrt();
             eprintln!(
                 "matched {}={} truth={truth} se={se} iterations={}",
@@ -538,9 +441,6 @@ fn imperfect_foil_solver_recovery() {
             assert!(se.is_finite() && se > 0. && (cal.values[i] - truth).abs() <= 3. * se);
         }
     }
-    assert!(
-        cases_run > 0,
-        "No solver ran for foil case {selected} with knots {selected_knots:?}"
-    );
+    assert!(cases_run > 0, "No solver ran for foil case {selected}");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -20,10 +20,7 @@ fn main() {
     ]));
     source.counts.spectrum.temperature = FitParameter::Fixed(315.);
     source.counts.spectrum.excluded = vec![false, true];
-    source.counts.beam_shape = Some(nereids_core::types::BeamShape {
-        knots_us: vec![1., 7.],
-        coefficients: vec![1., 2., 2., 1.],
-    });
+    source.counts.uniform_flux = true;
     source.measured_edges_us = Some(vec![1., 3., 7.]);
     source.calibration = Some(SavedCalibration {
         time_zero_us: 2.,

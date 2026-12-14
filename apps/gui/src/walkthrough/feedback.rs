@@ -6,7 +6,6 @@ pub(super) fn export(s: &mut crate::state::AppState) {
 pub(super) fn settle(gui: &mut Gui) {
     settle_for(gui, None);
 }
-
 pub(super) fn settle_for(gui: &mut Gui, limit: impl Into<Option<Duration>>) {
     let limit = limit.into();
     let start = Instant::now();
@@ -531,6 +530,7 @@ fn job_fixture() -> (Gui, tempfile::TempDir) {
 
 #[test]
 fn responsive_jobs() {
+    super::check_job_wake();
     let (mut gui, dir) = job_fixture();
     jobs(&mut gui, dir.path(), None, ANALYSIS_JOBS);
 }

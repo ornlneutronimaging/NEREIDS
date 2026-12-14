@@ -59,24 +59,26 @@ def _instrument(settings, time, path, resolution, family, shape, grid, reference
             settings.instrument = {"Measured": saved}
         else:
             raise _input("Specify a resolution object or a parametric resolution family.")
-    elif family == "moderator" and shape is not None:
+    elif family == "moderator":
+        if shape is None or len(shape) != 6 or any(v is None for v in shape):
+            raise _input(_policy["moderator_input"])
         if grid is None:
             grid = defaults.moderator_grid
-        if len(shape) != 6 or len(grid) != 4:
-            raise _input("Supply six moderator parameters and four synthesis grid entries.")
+        if len(grid) != 4:
+            raise _input("Supply minimum and maximum energy (eV), energy count and delay sample count.")
         settings.instrument = {"Moderator": dict(energy_bounds=grid[:2], grid_shape=grid[2:],
                                                  shape=parameters(shape))}
-    elif family == "moderator":
-        raise _input("Supply starting moderator parameters and a synthesis grid.")
     elif family == "tabulated":
         raise _input("Supply a table for the tabulated family.")
     elif family not in (None, "gaussian"):
         raise _input("Supply a resolution object or a complete pulse family.")
     elif specified or shape is not None or family is not None:
         if shape is None:
+            if not specified:
+                raise _input(_policy["gaussian_input"])
             shape = [d if w is None else w for d, w in zip(_policy["gaussian"], widths)]
-        if len(shape) != 3:
-            raise _input("Supply starting Gaussian time, path and decay widths.")
+        if len(shape) != 3 or any(v is None for v in shape):
+            raise _input(_policy["gaussian_input"])
         settings.instrument = {"Gaussian": parameters(shape)}
 
 
@@ -113,7 +115,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             bin_edges_us=None, incident_flux=None, region_mask=None, region_parameters=None,
             baseline=False, fit_b0=True, fit_b1=True, fit_b2=True, b0_init=None, b1_init=None, b2_init=None,
             b0_bounds=None, b1_bounds=None, b2_bounds=None, fit_energy_scale=False, c=None,
-            fixed_log_beam=None, interior_knots=None, max_iter=None, threads=None, nodes_per_bin=None, shared_beam_shape=None,
+            uniform_flux=None, max_iter=None, threads=None, nodes_per_bin=None,
             open_beam_background_shape=None, open_beam_background_scale=None, sample_background_shape=None,
             sample_background_scale=None, unweighted=False, energies_ev=None, proton_charges=None,
             detect_pixels=_policy["detect_pixels"], selection=None, nominal_time=None, nominal_path=None, endf_library=None):
@@ -192,8 +194,8 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
     for i, scale in enumerate((open_beam_background_scale, sample_background_scale)):
         if scale is not None:
             settings.background_scales[i] = _parameter(scale)
-    for field, value in dict(pre_origin_limit=pre_origin_limit, beam_shape=fixed_log_beam, interior_knots=interior_knots, max_iterations=max_iter, threads=threads,
-                             nodes_per_bin=nodes_per_bin, shared_beam_shape=shared_beam_shape).items():
+    for field, value in dict(pre_origin_limit=pre_origin_limit, uniform_flux=uniform_flux, max_iterations=max_iter, threads=threads,
+                             nodes_per_bin=nodes_per_bin).items():
         if value is not None:
             setattr(settings, field, value)
     _instrument(settings, t0_us, flight_path_m, resolution, family, shape, grid,
@@ -220,13 +222,14 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
             inspect.signature(progress).bind(0, 0, None)
         except (TypeError, ValueError):
             callback = lambda done, total, statistic: progress(done, total)
-    if mode in ("open", "predict"):
+    if mode == "predict":
         return a._run(mode, data, selection, items, settings, calibration, callback, prediction)
     if mode == "calibrate":
         report = a.calibrate(data, selection, items, settings, callback, calibration=calibration)
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
         return report.calibration, {key: report.statistic, "degrees_of_freedom": report.degrees_of_freedom,
             "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
+            "flux_weighting": report.flux_weighting, "uniform_fallback_bins": report.grid.uniform_fallback_bins,
             "max_pre_origin_fraction": report.grid.max_pre_origin_fraction,
             "refinement_level": report.grid.level, "max_grid_shift": report.grid.max_shift,
             "reference_energy_ev": report.reference_energy_ev,
@@ -234,7 +237,7 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
             "exposure_source": report.exposure_source, "detected_count": report.detected_count}
     if mode == "map":
         report = a.map(data, selection, items, settings, calibration, callback)
-        return legacy_map(report, keep_map_spectra)
+        return legacy_map(report, keep_map_spectra, data)
     return legacy_fit(a.fit(data, selection, items, settings, calibration, callback))
 
 
@@ -243,7 +246,7 @@ def _role(name, groups):
         if name == "density of " + group.name:
             return f"Density({i})"
     for prefix, role in (("normalization coefficient", "Normalization"), ("background coefficient", "Background"),
-                         ("resolution parameter", "Resolution"), ("beam coefficient", "BeamCoefficient")):
+                         ("resolution parameter", "Resolution")):
         if name.startswith(prefix):
             return f"{role}({int(name.split()[-1]) - 1})"
     return {"time origin": "TimeZero", "flight path": "FlightPath"}.get(name, name.title().replace(" ", ""))
@@ -265,6 +268,7 @@ def legacy_fit(report, keep=True):
     result.temperature_k = named["Temperature"].value
     result.temperature_uncertainty = named["Temperature"].standard_error
     result.normalization = [named[f"Normalization({i})"].value for i in range(3)]
+    result.background = [named[f"Background({i})"].value for i in range(5)]
     result.covariance = None if report.covariance is None else report.covariance.tolist()
     result.exposure_source = report.exposure_source
     result.detected_count = report.detected_count
@@ -278,9 +282,9 @@ def legacy_fit(report, keep=True):
     if counts:
         result.fitted_calibration = report.fitted_calibration
         result.half_deviance = counts.half_deviance
-        result.beam_shape_held = counts.beam_shape_held
-        result.beam_coefficients = counts.beam_coefficients.tolist()
-        result.beam_knots_us = counts.beam_knots_us.tolist()
+        result.flux_weighting = report.provenance.flux_weighting
+        result.uniform_fallback_bins = report.grid.uniform_fallback_bins
+        result.residuals = report.residuals.values.tolist() if keep else []
         result.expected_open = counts.expected_open.tolist() if keep else []
         result.expected_sample = counts.expected_sample.tolist() if keep else []
         result.fitted_background = [named[k].value if k in named else None for k in ("OpenBackground", "SampleBackground")]
@@ -289,7 +293,6 @@ def legacy_fit(report, keep=True):
         result.errors_scaled_by_residual_variance = report.errors_scaled_by_residual_variance
 
         result.values = [e.value for e in estimates]
-        result.background = [named[f"Background({i})"].value for i in range(5)]
         result.chi_square = report.statistic
         result.predicted = report.predicted.tolist()
         result.bin_averaged = report.grid.bin_averaged
@@ -302,12 +305,15 @@ def legacy_fit(report, keep=True):
     return result
 
 
-def legacy_map(report, keep):
+def legacy_map(report, keep, data):
     from .counts import CountsMap
     from .transmission import TransmissionMap
 
     cls = CountsMap if hasattr(report, "half_deviance") else TransmissionMap
-    return cls._from_report(report, keep)
+    result = cls._from_report(report, keep)
+    if cls is CountsMap and keep:
+        result._dataset = data
+    return result
 
 
 class _Map:
@@ -349,7 +355,7 @@ class _Map:
         values = np.full(status.shape, None, dtype=object)
         if name == "fits":
             for p in zip(*np.nonzero(self._report.fitted)):
-                values[p] = legacy_fit(self._report.pixel(*p), self._keep)
+                values[p] = legacy_fit(self._report.pixel(*p, dataset=vars(self).get("_dataset")), self._keep)
         else:
             for p in zip(*np.nonzero(self._report.failed)):
                 try:

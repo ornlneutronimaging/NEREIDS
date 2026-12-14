@@ -131,6 +131,31 @@ fn shortcut(gui: &mut Gui, modifier: egui::Modifiers, key: egui::Key) {
     }
 }
 
+fn check_job_wake() {
+    let ctx = egui::Context::default();
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let worker = gate.clone();
+    ctx.set_request_repaint_callback(move |_| {
+        worker.wait();
+        worker.wait();
+    });
+    let mut state = crate::state::AppState {
+        egui_ctx: Some(ctx),
+        guided_step: GuidedStep::Analyze,
+        ..Default::default()
+    };
+    crate::jobs::start(&mut state, crate::notice::Operation::Pixel, |s| {
+        s.guided_step = GuidedStep::Results;
+    });
+    gate.wait();
+    crate::jobs::poll(&mut state);
+    let pending = state.job.is_some();
+    gate.wait();
+    assert!(pending);
+    crate::jobs::wait(&mut state);
+    assert_eq!(state.guided_step, GuidedStep::Results);
+}
+
 #[test]
 fn accessible_workflow_steps() {
     access::contracts();

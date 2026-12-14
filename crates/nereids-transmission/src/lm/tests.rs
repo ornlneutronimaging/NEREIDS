@@ -154,6 +154,9 @@ fn nonfinite_model_outputs() {
     struct Width(f64);
     impl Model for Width {
         fn predict(&self, p: &[f64], values: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] < 0. {
+                return Err(ResolutionError::InvalidRate.into());
+            }
             if p[0] > self.0 {
                 return Err(ModelError::InvalidTimes);
             }
@@ -206,6 +209,14 @@ fn nonfinite_model_outputs() {
         )))
     ));
     let fit = |maximum| least_squares(&Width(maximum), &[Some(1.)], &[1.], &[0.1], &[OPEN]);
+    let rate = |p| least_squares(&Width(2.), &[Some(-1.)], &[1.], &[p], &[OPEN]);
+    assert!(matches!(
+        rate(-1.),
+        Err(LmError::Model(ModelError::Resolution(
+            ResolutionError::InvalidRate
+        )))
+    ));
+    assert!(matches!(rate(0.1), Err(LmError::NoProgress(..))));
     close(fit(1.5).unwrap().state.parameters[0], 1.);
     assert!(matches!(
         fit(0.1),

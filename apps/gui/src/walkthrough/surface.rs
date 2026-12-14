@@ -619,10 +619,17 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
             .find(|e| e["name"] == density.name)
             .unwrap();
         assert_eq!(row["value"].as_f64(), Some(density.value));
-        assert_eq!(
-            row["standard_error"].as_f64().unwrap(),
-            density.standard_error.unwrap()
-        );
+        assert_eq!(row["bound"], serde_json::to_value(density.bound).unwrap());
+        if density.bound == nereids_analysis::Bound::Lower {
+            assert_eq!(density.value, 0.);
+            assert_eq!(density.standard_error, None);
+            assert!(row["standard_error"].is_null());
+        } else {
+            assert_eq!(
+                row["standard_error"].as_f64().unwrap(),
+                density.standard_error.unwrap()
+            );
+        }
     }
     let saved = root.join("fit.nrd.h5");
     save(gui, &saved);

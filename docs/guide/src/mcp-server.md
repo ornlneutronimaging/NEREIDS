@@ -154,8 +154,7 @@ file; real experiments normally do.
 
 ## Supported Workflow Inputs
 
-The `fit_open_beam_shape` tool estimates log-spline coefficients from open counts, measured time edges in microseconds, and instrument settings.
-Counts fits report `beam_shape_held` and a nullable `max_grid_shift`. Transmission fits report
+Counts fits report `flux_weighting`, `uniform_fallback_bins` and a nullable `max_grid_shift`. Transmission fits report
 `undetermined` parameter roles and `dropped_infinite_sigma`. Map archives store per-pixel diagnostics
 under the corresponding `_map` names and encode each list in `undetermined_map` as JSON.
 With `fit.keep_map_spectra` enabled, counts archives include `expected_open` and `expected_sample` in frame order.

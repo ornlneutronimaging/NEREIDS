@@ -1,6 +1,6 @@
 use crate::model::{CountsModel, Prepared};
 use crate::poisson::{PoissonError, PoissonFit, PoissonModel, fit_poisson};
-use crate::{Beam, Calibration, CountsConfig, CountsData, CountsError, CountsFit};
+use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsFit};
 use nereids_core::solver::FitControl;
 use std::sync::Arc;
 
@@ -71,11 +71,7 @@ pub(crate) fn named_error(
     err
 }
 
-pub(crate) fn counts_parameter_names(
-    config: &CountsConfig,
-    data: &CountsData,
-    beam_count: usize,
-) -> Vec<String> {
+pub(crate) fn counts_parameter_names(config: &CountsConfig, data: &CountsData) -> Vec<String> {
     let mut names: Vec<_> = config
         .groups
         .iter()
@@ -91,10 +87,6 @@ pub(crate) fn counts_parameter_names(
         })
         .collect();
     names.push("temperature".into());
-    match config.beam {
-        Beam::Free => names.extend((0..beam_count).map(|i| format!("beam coefficient {}", i + 1))),
-        Beam::FixedShape(_) => names.push("beam gain".into()),
-    }
     names.extend(
         [
             "normalization coefficient 1",
@@ -103,6 +95,7 @@ pub(crate) fn counts_parameter_names(
         ]
         .map(String::from),
     );
+    names.extend((1..=5).map(|i| format!("background coefficient {i}")));
     for (shape, name) in data.background.iter().zip([
         "background coefficient 1 (open arm)",
         "background coefficient 2 (sample arm)",
@@ -164,10 +157,11 @@ pub fn fit_counts_with_control(
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
     data.validate()?;
+    let config = config.with_rates(data)?;
     solve(
         data,
         calibration,
-        config,
+        &config,
         &mut Vec::new(),
         &data.observed(),
         true,
@@ -264,6 +258,7 @@ fn solve<'a>(
         levels.push(Arc::new(Prepared::new(data, calibration, config, 0)?));
     }
     let first = CountsModel::for_region(data, config, levels[0].clone())?;
+    crate::profile::check(data, &first.parameters, config)?;
     let mut start = first.fit_start();
     let bounds: Vec<_> = first
         .parameters
@@ -275,9 +270,7 @@ fn solve<'a>(
     let (model, fit, max_grid_shift) = loop {
         let model = CountsModel::for_region(data, config, levels[level].clone())?;
         let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {
-            let mut error = named_error(e, data, level, || {
-                counts_parameter_names(config, data, model.norm_start - model.beam_start)
-            });
+            let mut error = named_error(e, data, level, || counts_parameter_names(config, data));
             if matches!(
                 calibration.resolution,
                 nereids_physics::resolution::Resolution::IkedaCarpenter(_)
@@ -344,42 +337,32 @@ pub(crate) fn summarize(
         .enumerate()
         .map(|(i, row)| row[i].map(f64::sqrt))
         .collect();
-    let coefficients = match &config.beam {
-        Beam::Free => p[model.beam_start..model.norm_start].to_vec(),
-        Beam::FixedShape(shape) => shape
-            .coefficients
-            .iter()
-            .map(|s| s + p[model.beam_start])
-            .collect(),
-    };
-    let mut scales = p[model.norm_start + 3..].iter().copied();
+    let mut scales = p[model.detector_start()..].iter().copied();
     let fitted_background =
         std::array::from_fn(|i| data.background[i].as_ref().and_then(|_| scales.next()));
-    let (expected_open, expected_sample) = if keep_spectra {
-        model.predict(p)?
+    let spectra = if keep_spectra {
+        model.spectra(p)?
     } else {
         Default::default()
     };
     Ok(CountsFit {
         fitted_calibration: None,
         max_pre_origin_fraction: model.max_pre_origin_fraction(),
-        parameter_names: counts_parameter_names(config, data, coefficients.len()),
-        beam_gain: matches!(config.beam, Beam::FixedShape(_)).then(|| p[model.beam_start]),
-        beam_shape_held: matches!(config.beam, Beam::FixedShape(_)),
+        parameter_names: counts_parameter_names(config, data),
+        uniform_fallback_bins: model.prepared.fallback,
+        residuals: spectra.residuals,
+        transmission: spectra.transmission,
         refinement_level: level,
         max_grid_shift,
-        expected_open,
-        expected_sample,
+        expected_open: spectra.open,
+        expected_sample: spectra.sample,
         densities: p[..ng].to_vec(),
         density_errors: errors[..ng].to_vec(),
         temperature_k: p[ng],
         temperature_error: errors[ng],
-        beam_shape: crate::BeamShape {
-            knots_us: model.prepared.knots_us.clone(),
-            coefficients,
-        },
         normalization: std::array::from_fn(|i| p[model.norm_start + i]),
         reference_energy_ev: model.reference_energy,
+        background: *model.background(p),
         fitted_background,
         covariance: fit.covariance,
         half_deviance: fit.half_deviance,
@@ -395,11 +378,13 @@ pub fn replay_counts_at_level(
     config: &CountsConfig,
     level: usize,
     parameters: &[f64],
-) -> Result<(Vec<f64>, Vec<f64>), CountsError> {
+) -> Result<crate::CountPrediction, CountsError> {
     data.validate()?;
     if level > 3 {
         return Err(CountsError::InvalidInput("invalid fitted grid level"));
     }
+    let weighted = config.with_rates(data)?;
+    let config = &weighted;
     let coarse = Prepared::new(data, calibration, config, 0)?;
     let prepared = if level == 0 {
         coarse
@@ -410,7 +395,7 @@ pub fn replay_counts_at_level(
     if parameters.len() != model.parameters.len() {
         return Err(CountsError::InvalidInput("invalid fitted parameter count"));
     }
-    model.predict(parameters)
+    model.spectra(parameters)
 }
 
 #[derive(Clone, Debug)]
@@ -424,7 +409,7 @@ pub struct CountsMap {
     pub fits: Vec<Result<CountsFit, CountsError>>,
 }
 
-/// Reports completed and total fits including pooling, with a true return requesting cancellation while work remains.
+/// Reports completed and total fits with a true return requesting cancellation while work remains.
 pub type Progress<'a> = dyn Fn(usize, usize) -> bool + 'a;
 
 pub fn map_counts(
@@ -450,21 +435,25 @@ pub fn map_counts(
             return Err(CountsError::InvalidInput("region detector edges differ"));
         }
     }
-    let shared = config.shared_beam_shape && matches!(config.beam, Beam::Free);
-    let total = cube.regions.len() + usize::from(shared);
+    let total = cube.regions.len();
     let mut regional = config.clone();
-    let mut pool_error = None;
-    if shared {
-        if progress(0, total) {
-            return Ok(CountsMap {
-                fits: vec![],
-                complete: false,
-            });
+    if !regional.uniform_flux && regional.incident_flux.is_none() {
+        let mut sum = vec![0.; first.open.len()];
+        let mut included = vec![false; first.open.len()];
+        for region in &cube.regions {
+            for (i, &v) in region
+                .open
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| region.included(*i))
+            {
+                sum[i] += v as f64;
+                included[i] = true;
+            }
         }
-        match pooled_shape(cube, calibration, config) {
-            Ok(coefficients) => regional.beam = Beam::FixedShape(coefficients),
-            Err(e) => pool_error = Some(e),
-        }
+        regional.incident_flux = Some(crate::profile::rates(&first.bin_edges_us, &sum, |i| {
+            included[i]
+        }));
     }
     let mut fits = Vec::with_capacity(cube.regions.len());
     visit_counts_pixels(
@@ -472,18 +461,8 @@ pub fn map_counts(
         calibration,
         &regional,
         &FitControl::new(config.max_iterations),
-        &|i, _| progress(i + usize::from(shared), total),
-        |i| match &pool_error {
-            Some(e)
-                if !cube.regions[i]
-                    .excluded
-                    .as_ref()
-                    .is_some_and(|m| m.iter().all(|&v| v)) =>
-            {
-                Err(e.clone())
-            }
-            _ => Ok(&cube.regions[i]),
-        },
+        progress,
+        |i| Ok(&cube.regions[i]),
         |_, fit| fits.push(fit.and_then(|(_, fit)| fit)),
     )?;
     let complete = fits.len() == cube.regions.len();
@@ -493,7 +472,7 @@ pub fn map_counts(
     Ok(CountsMap { complete, fits })
 }
 
-/// Fit spectra on common bin edges with any shared beam shape already determined.
+/// Fit spectra on common bin edges with precomputed incident rates.
 pub fn visit_counts_pixels<
     'a,
     D: std::borrow::Borrow<CountsData> + Send,
@@ -513,6 +492,11 @@ pub fn visit_counts_pixels<
         .is_some_and(|m| m.shape.iter().any(|p| p.free()))
     {
         return Err(CountsError::FreeModeratorMap);
+    }
+    if !config.uniform_flux && config.incident_flux.is_none() {
+        return Err(CountsError::InvalidInput(
+            "supply pooled incident rates for the pixel visitor",
+        ));
     }
     #[derive(Default)]
     struct Cache<'a> {
@@ -554,98 +538,4 @@ pub fn visit_counts_pixels<
         store,
     );
     Ok(())
-}
-
-fn pooled_shape(
-    cube: &CountsCube,
-    calibration: &Calibration,
-    config: &CountsConfig,
-) -> Result<crate::BeamShape, CountsError> {
-    let mut regions = cube
-        .regions
-        .iter()
-        .filter(|r| r.excluded.as_ref().is_none_or(|m| m.iter().any(|&v| !v)));
-    let first = regions.next().ok_or(CountsError::NoCounts)?;
-    let mut total = first.clone();
-    for region in regions {
-        if region.excluded != total.excluded {
-            total.excluded = Some(
-                (0..total.open.len())
-                    .map(|i| !total.included(i) || !region.included(i))
-                    .collect(),
-            );
-        }
-        for (i, (sum, add)) in total.open.iter_mut().zip(&region.open).enumerate() {
-            if total.excluded.as_ref().is_some_and(|mask| mask[i]) {
-                continue;
-            }
-            *sum = sum
-                .checked_add(*add)
-                .ok_or(CountsError::InvalidInput("pooled count overflow"))?;
-        }
-        match (&mut total.background[0], &region.background[0]) {
-            (Some(sum), Some(add)) => {
-                for (v, a) in Arc::make_mut(sum).iter_mut().zip(add.iter()) {
-                    *v += *a;
-                }
-            }
-            (None, None) => {}
-            _ => {
-                return Err(CountsError::InvalidInput(
-                    "pooled open background shapes differ",
-                ));
-            }
-        }
-    }
-    fit_open_beam_shape(total, calibration, config)
-}
-
-/// Estimate log-beam coefficients from an aggregate open spectrum and its detector background.
-pub fn fit_open_beam_shape(
-    total: CountsData,
-    calibration: &Calibration,
-    config: &CountsConfig,
-) -> Result<crate::BeamShape, CountsError> {
-    fit_open_beam_shape_with_control(
-        total,
-        calibration,
-        config,
-        &FitControl::new(config.max_iterations),
-    )
-    .map(|fit| fit.beam_shape)
-}
-
-pub fn fit_open_beam_shape_with_control(
-    mut total: CountsData,
-    calibration: &Calibration,
-    config: &CountsConfig,
-    control: &FitControl,
-) -> Result<CountsFit, CountsError> {
-    total.sample.resize(total.open.len(), 0);
-    total.background[1] = None;
-    total.exposure_ratio = 1.;
-    total.validate()?;
-    let open_config = CountsConfig {
-        moderator: config.moderator.clone().map(|mut m| {
-            m.shape = m.shape.map(|p| crate::Parameter::fixed(p.initial));
-            m
-        }),
-        pre_origin_limit: config.pre_origin_limit,
-        interior_knots: config.interior_knots,
-        nodes_per_bin: config.nodes_per_bin,
-        max_iterations: config.max_iterations,
-        background_scales: config.background_scales,
-        ..Default::default()
-    };
-    let mut observed = total.observed();
-    observed[total.open.len()..].fill(None);
-    solve(
-        &total,
-        calibration,
-        &open_config,
-        &mut Vec::new(),
-        &observed,
-        false,
-        control,
-    )
 }

@@ -11,6 +11,8 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
     #[serde(default)]
+    pub flux_weighting: String,
+    #[serde(default)]
     pub incident_flux: Option<Vec<(f64, f64)>>,
     #[serde(default)]
     pub detected_count: usize,
@@ -62,6 +64,8 @@ pub enum Bound {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct GridDiagnostics {
+    #[serde(default)]
+    pub uniform_fallback_bins: usize,
     pub bin_averaged: bool,
     pub level: usize,
     pub max_shift: Option<f64>,
@@ -116,12 +120,6 @@ pub struct CountSpectra {
     pub iterations: usize,
     pub observed_transmission: Vec<f64>,
     pub scaled_open: Vec<f64>,
-    pub open_residuals: Residuals,
-    pub sample_residuals: Residuals,
-    #[serde(default)]
-    pub beam_knots_us: Vec<f64>,
-    pub beam_coefficients: Vec<f64>,
-    pub beam_shape_held: bool,
 }
 
 mod map;
@@ -129,6 +127,8 @@ pub use map::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationReport {
+    #[serde(default)]
+    pub flux_weighting: String,
     #[serde(default)]
     pub threads_used: Option<usize>,
     pub errors_scaled_by_residual_variance: bool,

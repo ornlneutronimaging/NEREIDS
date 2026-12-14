@@ -20,7 +20,6 @@ pub use dataset::{
 pub use nereids_io::settings::{FitGroup, FitParameter as Param};
 pub use nereids_io::settings::{FitPath, FitSettings};
 mod counts;
-pub use counts::open_beam_shape;
 mod report;
 mod run;
 mod transmission;

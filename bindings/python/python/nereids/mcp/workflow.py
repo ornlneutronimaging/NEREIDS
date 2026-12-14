@@ -188,14 +188,16 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     summary.update(exposure_source=result.exposure_source, detected_count=result.detected_count,
                    errors_scaled_by_residual_variance=getattr(result, "errors_scaled_by_residual_variance", False),
                    statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
-                   reference_energy_ev=result.reference_energy_ev)
+                   reference_energy_ev=result.reference_energy_ev, background=result.background)
     if hasattr(result, "half_deviance"):
-        summary.update(beam_shape_held=result.beam_shape_held, half_deviance=result.half_deviance, fitted_background=result.fitted_background)
+        summary["provenance"]["flux_weighting"] = result.flux_weighting
+        summary.update(flux_weighting=result.flux_weighting, uniform_fallback_bins=result.uniform_fallback_bins,
+                       half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
         summary.update(undetermined=result.undetermined, dropped_infinite_sigma=result.dropped_infinite_sigma,
                        bin_averaged=result.bin_averaged, chi_square=result.chi_square,
                        reduced_chi_squared=result._report._reduced,
-                       background=result.background, t0_us=result.t0_us, flight_path_m=result.flight_path_m)
+                       t0_us=result.t0_us, flight_path_m=result.flight_path_m)
     return summary
 
 
@@ -326,7 +328,7 @@ def _process_single_spectrum(base, manifest, output_dir):
 def _process_density_map(base, manifest, output_dir, max_pixels):
     args, names, path, input_kind, edges, fit_config, keep, crop = _inputs(base, manifest, True, max_pixels)
     data = args[0]
-    result = legacy_map(fit_map(*args), keep)
+    result = legacy_map(fit_map(*args), keep, data)
     if output_dir is None:
         return {}
     energies = data.energies_ev
@@ -349,7 +351,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
             arrays_to_save["bin_edges_us"] = edges
     if input_kind == "counts":
         arrays_to_save.update(bin_edges_us=edges, half_deviance_map=result.half_deviance_map,
-                              beam_shape_held_map=result.beam_shape_held_map)
+                              uniform_fallback_bins_map=result.uniform_fallback_bins_map, flux_weighting=result.flux_weighting)
         if keep:
             for field in ("expected_open", "expected_sample"):
                 cube = np.full(data.values.shape, np.nan)
@@ -388,6 +390,9 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         )
 
     fit_param_stats = {}
+    if input_kind == "counts" and "background" in fit_config:
+        arrays_to_save["background_map"] = crop_plane(result.background_maps)
+        fit_param_stats["background"] = _array_stats(arrays_to_save["background_map"])
     if input_kind == "transmission":
         for key in ("background", "normalization", "temperature_k", "t0_us", "flight_path_m"):
             if key not in fit_config and not (key == "temperature_k" and fit_config.get("fit_temperature")) and not (key in ("t0_us", "flight_path_m") and fit_config.get("fit_energy_scale")):
@@ -422,6 +427,9 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         "density_maps": density_stats,
         "crop": crop,
     }
+    if input_kind == "counts":
+        summary["provenance"]["flux_weighting"] = result.flux_weighting
+        summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins_map))
     if fit_param_stats:
         summary["fit_param_stats"] = fit_param_stats
     return summary

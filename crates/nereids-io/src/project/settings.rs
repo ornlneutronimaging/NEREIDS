@@ -64,9 +64,6 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
         panel.spectrum = c.spectrum;
         panel.background_shapes = c.background;
         panel.background_scales = c.background_scales;
-        panel.beam_shape = c.beam_shape;
-        panel.shared_beam_shape = c.shared_beam_shape;
-        panel.interior_knots = c.interior_knots;
         panel.nodes_per_bin = c.nodes_per_bin;
         panel.max_iterations = c.max_iterations;
     } else {
@@ -94,19 +91,6 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
                 .iter()
                 .any(|p| matches!(p, FitParameter::Free { .. })),
         );
-    }
-    if snap
-        .counts
-        .beam_shape
-        .as_ref()
-        .is_some_and(|shape| shape.knots_us.is_empty())
-    {
-        snap.counts.beam_shape = None;
-        let notice = snap.load_notice.get_or_insert_with(String::new);
-        if !notice.is_empty() {
-            notice.push(' ');
-        }
-        notice.push_str("The saved beam has no flight-time knots. Run the counts fit to estimate a new beam shape.");
     }
     if file.link_exists("calibration") {
         let cal: SavedCalibration = if snap.schema_version == "2.0" {
@@ -262,10 +246,6 @@ struct CountsSettings {
     spectrum: SpectrumSettings,
     background_scales: [FitParameter; 2],
     background: [Option<Vec<f64>>; 2],
-    #[serde(default)]
-    beam_shape: Option<nereids_core::types::BeamShape>,
-    shared_beam_shape: bool,
-    interior_knots: usize,
     nodes_per_bin: usize,
     max_iterations: usize,
 }

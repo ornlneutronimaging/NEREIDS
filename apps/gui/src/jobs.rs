@@ -66,6 +66,7 @@ pub(crate) struct Job {
     pub(crate) op: Operation,
     pub(crate) source: GuidedStep,
     started: Instant,
+    elapsed: std::time::Duration,
     rx: mpsc::Receiver<Apply>,
     progress: Progress,
 }
@@ -81,7 +82,7 @@ impl Job {
         if n > 0 && total > 0 {
             format!("{name} · {n} of {total}")
         } else {
-            format!("{name} · {:.1} s", self.started.elapsed().as_secs_f32())
+            format!("{name} · {:.1} s", self.elapsed.as_secs_f32())
         }
     }
     pub(crate) fn indicator(&self, ui: &mut egui::Ui) {
@@ -550,6 +551,7 @@ pub(crate) fn start(
         op,
         source,
         started: Instant::now(),
+        elapsed: std::time::Duration::ZERO,
         rx,
         progress: progress.clone(),
     });
@@ -572,11 +574,13 @@ pub(crate) fn start(
             #[cfg(test)]
             w.progress.rendezvous();
         }
-        if !w.progress.stopped() {
-            let _ = tx.send(commit(w, op, source, log_len, initial_view));
-        }
+        let result = (!w.progress.stopped()).then(|| commit(w, op, source, log_len, initial_view));
+        // Receiving the result must imply that the worker has finished requesting repaints.
         if let Some(ctx) = ctx {
             ctx.request_repaint();
+        }
+        if let Some(apply) = result {
+            let _ = tx.send(apply);
         }
     });
     if op == Save {
@@ -601,7 +605,7 @@ fn reset(s: &mut AppState) {
 
 pub(crate) fn poll(s: &mut AppState) {
     reap(s);
-    let Some(job) = &s.job else {
+    let Some(job) = &mut s.job else {
         return;
     };
     let source = job.source;
@@ -611,7 +615,7 @@ pub(crate) fn poll(s: &mut AppState) {
             reset(s);
             apply(s);
         }
-        Err(mpsc::TryRecvError::Empty) => {}
+        Err(mpsc::TryRecvError::Empty) => job.elapsed = job.started.elapsed(),
         Err(mpsc::TryRecvError::Disconnected) => {
             reset(s);
             s.paused = Some(op);

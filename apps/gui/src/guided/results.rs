@@ -156,18 +156,18 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 analyze::map_pixel(state, y, x)
             });
         if let Some(report) = report {
-            let raw = report
-                .counts
-                .as_ref()
-                .map_or(&report.residuals, |c| &c.sample_residuals);
+            let raw = &report.residuals;
             let mut show_raw = ui.data(|d| {
                 d.get_temp::<bool>(egui::Id::new("raw residuals"))
                     .unwrap_or_default()
             });
-            if state.expert && ui.checkbox(&mut show_raw, "Raw residuals").changed() {
+            if report.counts.is_none()
+                && state.expert
+                && ui.checkbox(&mut show_raw, "Raw residuals").changed()
+            {
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("raw residuals"), show_raw));
             }
-            let standardized = !(state.expert && show_raw);
+            let standardized = report.counts.is_none() && !(state.expert && show_raw);
             let residuals = if standardized {
                 let Some(r) = &report.standardized_residuals else {
                     ui.label("Residual uncertainty is unavailable. Fit again or view raw residuals in Expert.");

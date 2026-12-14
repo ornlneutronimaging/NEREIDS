@@ -206,8 +206,6 @@ fn advanced_count(state: &AppState) -> usize {
                 + if counts {
                     count(&[
                         !state.counts_fit_anorm,
-                        s.interior_knots != default.interior_knots,
-                        s.shared_beam_shape != default.shared_beam_shape,
                         state.counts_max_iterations != default.max_iterations,
                         state.counts_charge_ratio_override.is_some(),
                     ])

@@ -78,16 +78,13 @@ class CountsFit:
     def refinement_level(self) -> int: ...
     @property
     def max_grid_shift(self) -> float | None: ...
-    @property
-    def beam_shape_held(self) -> bool: ...
+    flux_weighting: str
     @property
     def termination(self) -> str: ...
     @property
     def active_bounds(self) -> list[str]: ...
-    @property
-    def beam_knots_us(self) -> list[float]: ...
-    @property
-    def beam_coefficients(self) -> list[float]: ...
+    uniform_fallback_bins: int
+    residuals: list[float]
     @property
     def covariance(self) -> list[list[float]] | None: ...
     @property
@@ -104,6 +101,8 @@ class CountsFit:
     def expected_sample(self) -> list[float]: ...
     @property
     def fitted_background(self) -> list[float | None]: ...
+    @property
+    def background(self) -> list[float]: ...
     @property
     def half_deviance(self) -> float: ...
     @property
@@ -166,8 +165,10 @@ class CountsMap:
     errors: np.ndarray
     complete: bool
     threads_used: int | None
+    flux_weighting: str
+    uniform_fallback_bins_map: np.ndarray
     @property
-    def beam_shape_held_map(self) -> np.ndarray: ...
+    def background_maps(self) -> np.ndarray: ...
     @property
     def statistic_map(self) -> np.ndarray: ...
     @property
@@ -586,7 +587,8 @@ def calibrate_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, t0_us: float | tuple[float, float, float],
     flight_path_m: float | tuple[float, float, float] | None=None, family: str | None=None, shape=None,
-    grid: tuple[float, float, int, int] | None=None, width_reference_ev: float=1.0, open_beam_background_shape: ArrayLike | None=None,
+    grid: tuple[float, float, int, int] | None=None, width_reference_ev: float=1.0, background: list[float | tuple[float, float, float]] | None=None,
+    open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
     sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, int, float], bool] | None=None, threads: int | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
@@ -636,24 +638,18 @@ def element_symbol(z: int) -> str | None:
 def energy_to_tof(energy_ev: float, flight_path_m: float) -> float:
     """Convert energy (eV) to time-of-flight (μs)."""
     ...
-def predict_counts(bin_edges_us, beam_coefficients, isotopes=None, *, refinement_level=0,
-                   open_beam_background_shape=None, open_beam_background_scale=1.,
+def predict_counts(bin_edges_us, expected_open, isotopes=None, *, refinement_level=0,
+                   background=None, open_beam_background_shape=None, open_beam_background_scale=1.,
                    sample_background_shape=None, sample_background_scale=1., **kwargs) -> np.ndarray:
     """Predict the open and sample count spectra at the supplied beam and geometry."""
     ...
 def predict_binned_transmission(bin_edges_us, isotopes=None, *, refinement_level=0, **kwargs) -> np.ndarray:
     """Predict the mean transmission in each detector bin at the supplied geometry."""
     ...
-def fit_open_beam_shape(open_beam_counts: ArrayLike, bin_edges_us: ArrayLike, *, flight_path_m=None,
-                        t0_us=None, calibration=None, resolution=None, delta_t_us=None,
-                        delta_l_m=None, delta_e_us=None, interior_knots=0, nodes_per_bin=4,
-                        max_iter=200, pre_origin_limit=1e-6, progress: Callable[[int, int, float], bool] | None=None, excluded=None, open_beam_background_shape=None,
-                        open_beam_background_scale=1.) -> dict[str, list[float]]:
-    """Estimate flight-time knots and log-flux coefficients from one open-beam spectrum."""
-    ...
 def fit_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, *, open_beam_background_shape: ArrayLike | None=None,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, background: list[float | tuple[float, float, float]] | None=None,
+    open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
     sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
 ) -> CountsFit:
@@ -717,6 +713,7 @@ def load_tiff_stack(path: str, pixel_policy: str = 'reject') -> NDArray[np.float
 def map_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, dead_pixels: ArrayLike | None=None, progress: Callable[[int, int, None], bool] | Callable[[int, int], bool] | None=None, keep_map_spectra: bool=False,
+    background: list[float | tuple[float, float, float]] | None=None,
     open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
     sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, **kwargs: Any,

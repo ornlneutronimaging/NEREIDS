@@ -1,10 +1,9 @@
 use crate::run::Inputs;
 use crate::*;
 use nereids_counts::{
-    ActiveBound, Beam, BeamShape, Calibration, CalibrationKernel, CountsConfig, CountsData,
-    CountsError, CountsFit, CountsGroup, FitControl, Parameter, Reference,
-    calibrate_counts_with_control, fit_counts_with_control, fit_open_beam_shape,
-    visit_counts_pixels,
+    ActiveBound, Calibration, CalibrationKernel, CountsConfig, CountsData, CountsError, CountsFit,
+    CountsGroup, FitControl, Parameter, Reference, calibrate_counts_with_control,
+    fit_counts_with_control, visit_counts_pixels,
 };
 use nereids_physics::calibration::CalibrationStatistics;
 use std::sync::Arc;
@@ -136,14 +135,6 @@ fn parameter(p: Param) -> Parameter {
 
 pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> {
     let s = input.settings;
-    if s.beam_shape
-        .as_ref()
-        .is_some_and(|shape| shape.knots_us.is_empty())
-    {
-        return Err(AnalysisError::Input(
-            "Fixed beam shape has no knots. Refit the open-beam shape.".into(),
-        ));
-    }
     let groups = s
         .spectrum
         .groups
@@ -184,10 +175,10 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
         max_iterations: s.max_iterations,
         temperature: parameter(s.spectrum.temperature),
         normalization: s.spectrum.normalization.map(parameter),
+        background: s.background.map(parameter),
         background_scales: s.background_scales.map(parameter),
-        beam: s.beam_shape.clone().map_or(Beam::Free, Beam::FixedShape),
-        shared_beam_shape: s.shared_beam_shape,
-        interior_knots: s.interior_knots,
+        uniform_flux: s.uniform_flux,
+        incident_flux: input.dataset.incident_flux.as_deref().map(Arc::from),
         nodes_per_bin: s.nodes_per_bin,
         keep_map_spectra: false,
     })
@@ -237,13 +228,7 @@ fn ratio(sample: f64, open: f64, exposure: f64) -> f64 {
     }
 }
 
-fn report(
-    selection: Selection,
-    input: &Inputs<'_>,
-    data: &CountsData,
-    config: &CountsConfig,
-    f: CountsFit,
-) -> FitReport {
+fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: CountsFit) -> FitReport {
     let mut values = input
         .settings
         .spectrum
@@ -253,21 +238,17 @@ fn report(
         .map(|(g, v)| (g.density_name(), v))
         .collect::<Vec<_>>();
     values.push((EstimateRole::Temperature.name(), f.temperature_k));
-    match &config.beam {
-        Beam::FixedShape(_) => values.push(("beam gain".into(), f.beam_gain.unwrap())),
-        Beam::Free => values.extend(
-            f.beam_shape
-                .coefficients
-                .iter()
-                .enumerate()
-                .map(|(i, &v)| (format!("beam coefficient {}", i + 1), v)),
-        ),
-    }
     values.extend(
         f.normalization
             .into_iter()
             .enumerate()
             .map(|(i, v)| (EstimateRole::Normalization(i).name(), v)),
+    );
+    values.extend(
+        f.background
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| (EstimateRole::Background(i).name(), v)),
     );
     values.extend(
         ["open background", "sample background"]
@@ -309,6 +290,7 @@ fn report(
         termination: STATIONARY.into(),
         iterations: f.iterations,
         grid: GridDiagnostics {
+            uniform_fallback_bins: f.uniform_fallback_bins,
             bin_averaged: true,
             level: f.refinement_level,
             max_shift: f.max_grid_shift,
@@ -329,10 +311,12 @@ fn report(
             input,
             data,
             &mut report,
-            f.expected_open,
-            f.expected_sample,
-            f.beam_shape,
-            f.beam_shape_held,
+            nereids_counts::CountPrediction {
+                open: f.expected_open,
+                sample: f.expected_sample,
+                transmission: f.transmission,
+                residuals: f.residuals,
+            },
         );
     }
     report
@@ -342,45 +326,16 @@ fn attach_spectra(
     input: &Inputs<'_>,
     data: &CountsData,
     report: &mut FitReport,
-    open: Vec<f64>,
-    sample: Vec<f64>,
-    beam_shape: BeamShape,
-    beam_shape_held: bool,
+    spectra: nereids_counts::CountPrediction,
 ) {
-    let residual = |values: &[u64], expected: &[f64]| {
-        crate::report::residuals(
-            values
-                .iter()
-                .zip(expected)
-                .enumerate()
-                .map(|(i, (&v, &e))| (!input.excluded[i]).then_some(v as f64 - e)),
-        )
-    };
-    let predicted = sample
-        .iter()
-        .zip(&open)
-        .map(|(&s, &o)| ratio(s, o, data.exposure_ratio))
-        .collect::<Vec<_>>();
-    let residuals = crate::report::residuals(
-        data.sample
-            .iter()
-            .zip(&data.open)
-            .zip(&predicted)
+    report.predicted = spectra.transmission;
+    report.residuals = crate::report::residuals(
+        spectra
+            .residuals
+            .into_iter()
             .enumerate()
-            .map(|(i, ((&s, &o), &p))| {
-                (!input.excluded[i] && o > 0)
-                    .then(|| ratio(s as f64, o as f64, data.exposure_ratio) - p)
-            }),
+            .map(|(i, r)| (!input.excluded[i]).then_some(r)),
     );
-    report.predicted = predicted;
-    report.residuals = residuals;
-    report.standardized_residuals = Some(crate::report::residuals(
-        data.sample
-            .iter()
-            .zip(&sample)
-            .enumerate()
-            .map(|(i, (&v, &e))| (!input.excluded[i] && e > 0.).then(|| (v as f64 - e) / e.sqrt())),
-    ));
     report.counts = Some(Arc::new(CountSpectra {
         densities: report.estimates[..input.settings.spectrum.groups.len()]
             .iter()
@@ -403,21 +358,15 @@ fn attach_spectra(
             .iter()
             .map(|&v| data.exposure_ratio * v as f64)
             .collect(),
-        open_residuals: residual(&data.open, &open),
-        sample_residuals: residual(&data.sample, &sample),
-        expected_open: open,
-        expected_sample: sample,
+        expected_open: spectra.open,
+        expected_sample: spectra.sample,
         open: data.open.clone(),
         sample: data.sample.clone(),
-        beam_coefficients: beam_shape.coefficients,
-        beam_knots_us: beam_shape.knots_us,
-        beam_shape_held,
     }));
 }
 
 pub(super) fn replay(
     input: &Inputs<'_>,
-    map: &MapReport,
     report: &mut FitReport,
     observed: bool,
 ) -> Result<(), AnalysisError> {
@@ -445,15 +394,9 @@ pub(super) fn replay(
                 .map(|v| v.clone().map(Into::into)),
         }
     };
-    let mut config = config(input)?;
-    if let Some(shape) = &map.shared_beam {
-        config.beam = Beam::FixedShape(BeamShape {
-            knots_us: map.beam_knots_us.clone(),
-            coefficients: shape.clone(),
-        });
-    }
+    let config = config(input)?;
     let parameters: Vec<_> = report.estimates.iter().map(|v| v.value).collect();
-    let (open, sample) = nereids_counts::replay_counts_at_level(
+    let mut result = nereids_counts::replay_counts_at_level(
         &data,
         &input.counts_calibration()?,
         &config,
@@ -461,42 +404,14 @@ pub(super) fn replay(
         &parameters,
     )
     .map_err(error)?;
-    let beam_start = config.groups.len() + 1;
-    let (coefficients, held) = match &config.beam {
-        Beam::FixedShape(shape) => (
-            shape
-                .coefficients
-                .iter()
-                .map(|s| s + parameters[beam_start])
-                .collect(),
-            true,
-        ),
-        Beam::Free => (
-            parameters[beam_start..]
-                .iter()
-                .zip(&report.estimates[beam_start..])
-                .take_while(|(_, e)| e.name.starts_with("beam coefficient "))
-                .map(|(&v, _)| v)
-                .collect(),
-            false,
-        ),
-    };
     if !observed {
-        data.open = Vec::new();
-        data.sample = Vec::new();
+        data.open.clear();
+        data.sample.clear();
+        result.open.clear();
+        result.sample.clear();
+        result.residuals.clear();
     }
-    attach_spectra(
-        input,
-        &data,
-        report,
-        open,
-        sample,
-        BeamShape {
-            knots_us: map.beam_knots_us.clone(),
-            coefficients,
-        },
-        held,
-    );
+    attach_spectra(input, &data, report, result);
     Ok(())
 }
 pub(super) fn fit(
@@ -508,7 +423,7 @@ pub(super) fn fit(
     let config = config(input)?;
     let f = fit_counts_with_control(&data, &input.counts_calibration()?, &config, control)
         .map_err(error)?;
-    Ok(report(selection.clone(), input, &data, &config, f))
+    Ok(report(selection.clone(), input, &data, f))
 }
 
 pub(super) fn calibrate(
@@ -575,10 +490,7 @@ pub(super) fn map(
     let calibration = input.counts_calibration()?;
     let mut config = config(input)?;
     let total = coords.len();
-    if config.shared_beam_shape && matches!(config.beam, Beam::Free) {
-        if progress(0, total, None) {
-            return Ok(());
-        }
+    if !config.uniform_flux && config.incident_flux.is_none() {
         let Measurement::Counts { open_beam, .. } = &input.dataset.measurement else {
             return Err(AnalysisError::Input(
                 "Supply sample and open-beam counts.".into(),
@@ -589,8 +501,8 @@ pub(super) fn map(
         })?;
         let pool =
             |pixels: &[(usize, usize)]| nereids_io::reduce::pool_counts(open_beam.view(), pixels);
-        let (open, contributors) = match pool(coords) {
-            Ok(open) => (open, total),
+        let open = match pool(coords) {
+            Ok(open) => open,
             Err(_) => {
                 let valid: Vec<_> = coords
                     .iter()
@@ -609,35 +521,21 @@ pub(super) fn map(
                     }
                     return Ok(());
                 }
-                (pool(&valid)?, valid.len())
+                pool(&valid)?
             }
         };
-        let pooled = CountsData {
-            open,
-            sample: vec![],
-            bin_edges_us: edges.clone().into(),
-            exposure_ratio: 1.,
-            excluded: Some(input.excluded.clone().into()),
-            background: [
-                input.settings.background_shapes[0]
-                    .as_ref()
-                    .map(|b| b.iter().map(|v| v * contributors as f64).collect()),
-                None,
-            ],
-        };
-        config.beam =
-            Beam::FixedShape(fit_open_beam_shape(pooled, &calibration, &config).map_err(error)?);
+        let rates: Vec<_> = edges
+            .windows(2)
+            .zip(open)
+            .enumerate()
+            .filter(|(i, _)| !input.excluded[*i])
+            .map(|(_, (w, v))| (w[0].midpoint(w[1]), v as f64 / (w[1] - w[0])))
+            .collect();
+        let provenance = Arc::make_mut(&mut out.provenance);
+        provenance.flux_weighting = "pooled_open".into();
+        config.incident_flux = Some(Arc::from(rates.as_slice()));
+        provenance.incident_flux = Some(rates);
     }
-    if let Beam::FixedShape(shape) = &config.beam {
-        out.shared_beam = Some(shape.coefficients.clone());
-        out.beam_knots_us = shape.knots_us.clone();
-    }
-    let store = |out: &mut MapReport, p: (usize, usize), data: &CountsData, f: CountsFit| {
-        if out.beam_knots_us.is_empty() {
-            out.beam_knots_us.clone_from(&f.beam_shape.knots_us);
-        }
-        report(Selection::Pixel(p.0, p.1), input, data, &config, f)
-    };
     let mut done = 0;
     let control = crate::run::parallel_control(input.settings, &|_, _, _| false);
     visit_counts_pixels(
@@ -655,8 +553,10 @@ pub(super) fn map(
                 out.threads_used = Some(control.pixel_workers(total));
             }
             let p = coords[i];
-            let result =
-                result.and_then(|(data, fit)| fit.map(|f| store(out, p, &data, f)).map_err(error));
+            let result = result.and_then(|(data, fit)| {
+                fit.map(|f| report(Selection::Pixel(p.0, p.1), input, &data, f))
+                    .map_err(error)
+            });
             crate::report::store_pixel(out, p, result);
             done += 1;
         },
@@ -666,27 +566,6 @@ pub(super) fn map(
         progress(total, total, None);
     }
     Ok(())
-}
-
-pub fn open_beam_shape(
-    dataset: &Dataset,
-    selection: &Selection,
-    settings: &FitSettings,
-    calibration: Option<&Calibration>,
-    progress: &Progress<'_>,
-) -> Result<BeamShape, AnalysisError> {
-    let isotopes = Isotopes::new();
-    let input = Inputs::new(dataset, &isotopes, settings, calibration)?;
-    let mut data = region(&input, selection)?;
-    data.sample.clear();
-    nereids_counts::fit_open_beam_shape_with_control(
-        data,
-        &input.counts_calibration()?,
-        &config(&input)?,
-        &settings.control(&|done, value, _| progress(done, settings.max_iterations, Some(value))),
-    )
-    .map(|fit| fit.beam_shape)
-    .map_err(error)
 }
 
 pub(super) fn predict(

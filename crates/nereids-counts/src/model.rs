@@ -1,6 +1,7 @@
 use crate::poisson::{PoissonError, PoissonModel};
-use crate::{Beam, BeamSpline, Calibration, CountsConfig, CountsData, CountsError, Parameter};
+use crate::{Calibration, CountsConfig, CountsData, CountsError, Parameter};
 use nereids_core::units::EnergyScale;
+use nereids_physics::calibration::transmission_background;
 use nereids_physics::resolution::{DetectorQuadrature, Resolution};
 use nereids_physics::{doppler, xs::CrossSectionPlan};
 
@@ -16,7 +17,7 @@ pub(crate) struct Prepared<'a> {
     edges: Vec<f64>,
     nominal: EnergyScale,
     peaks: Vec<f64>,
-    pub(crate) knots_us: Vec<f64>,
+    pub(crate) fallback: usize,
     pub(crate) plans: Vec<GroupPlan<'a>>,
     cached_spectra: Mutex<Option<(f64, Arc<Spectra>)>>,
     energies: Vec<f64>,
@@ -24,7 +25,7 @@ pub(crate) struct Prepared<'a> {
     quadratures: Vec<DetectorQuadrature>,
     run_starts: Vec<usize>,
     pub(super) first_bins: Vec<Option<usize>>,
-    pub(super) basis: Vec<Vec<f64>>,
+    flux: Vec<f64>,
     fixed_spectra: Option<Spectra>,
 }
 
@@ -33,7 +34,6 @@ pub(crate) struct CountsModel<'a> {
     config: &'a CountsConfig,
     pub(crate) prepared: Arc<Prepared<'a>>,
     pub(crate) parameters: Vec<Parameter>,
-    pub(crate) beam_start: usize,
     pub(crate) norm_start: usize,
     pub(crate) reference_energy: f64,
 }
@@ -202,67 +202,23 @@ impl<'a> Prepared<'a> {
         if features.is_empty() {
             source_knots.clear();
         }
-        let knots = if let Beam::FixedShape(shape) = &config.beam {
-            if shape.knots_us.is_empty() {
+        if let Some(f) = &config.incident_flux {
+            if config.uniform_flux
+                || f.is_empty()
+                || f.iter()
+                    .any(|(t, r)| !t.is_finite() || !r.is_finite() || *r < 0.)
+                || f.windows(2).any(|w| w[0].0 >= w[1].0)
+            {
                 return Err(CountsError::InvalidInput(
-                    "Fixed beam shape has no knots. Refit the open-beam shape.",
+                    "supply increasing detector times and finite nonnegative incident rates",
                 ));
             }
-            shape.knots_us.clone()
-        } else {
-            let included: Vec<_> = runs.iter().flat_map(|&(lo, hi)| lo..hi).collect();
-            let n = config
-                .interior_knots
-                .checked_add(4)
-                .ok_or(crate::SplineError::UnrepresentableSpline)?;
-            if n > included.len() {
-                return Err(CountsError::UnidentifiableParameters(format!(
-                    "{n} beam coefficients from {} included time bins. Reduce the interior knot count",
-                    included.len()
-                )));
+            if f.windows(2).any(|w| w[0].1 != w[1].1) {
+                source_knots.extend(f.iter().map(|(t, _)| t - scale.t0_us));
             }
-            let first = edges[included[0]];
-            let last = edges[included[included.len() - 1] + 1];
-            let mut knots = vec![first];
-            knots
-                .try_reserve(n - 3)
-                .map_err(|_| crate::SplineError::UnrepresentableSpline)?;
-            let mut exposure = vec![0.];
-            for &i in &included {
-                exposure.push(
-                    exposure.last().unwrap() + ((edges[i + 1] - edges[i]) / edges[i]).ln_1p(),
-                );
-            }
-            let mut previous_rank = 0.;
-            for k in 1..=config.interior_knots {
-                let target =
-                    exposure[included.len()] * (k as f64 / (config.interior_knots + 1) as f64);
-                let pos = exposure
-                    .partition_point(|v| *v <= target)
-                    .saturating_sub(1)
-                    .min(included.len() - 1);
-                let fraction = (target - exposure[pos]) / (exposure[pos + 1] - exposure[pos]);
-                let mut rank = pos as f64 + fraction;
-                if n <= included.len() {
-                    rank = rank.clamp(
-                        previous_rank + 1.,
-                        (included.len() - (config.interior_knots + 1 - k)) as f64,
-                    );
-                }
-                previous_rank = rank;
-                let cell = included[(rank as usize).min(included.len() - 1)];
-                let width = ((edges[cell + 1] - edges[cell]) / edges[cell]).ln_1p();
-                knots.push(
-                    (rank.fract() * width)
-                        .exp_m1()
-                        .mul_add(edges[cell], edges[cell]),
-                );
-            }
-            knots.push(last);
-            knots
-        };
-        let spline = BeamSpline::new(&knots)?;
-        source_knots.extend(&knots);
+        }
+        let mut flux = Vec::new();
+        let mut fallback = 0;
         let mut quadratures = Vec::new();
         let mut source_energies = Vec::new();
         let mut nodes = Vec::new();
@@ -285,6 +241,23 @@ impl<'a> Prepared<'a> {
                     config.pre_origin_limit,
                 )?
             };
+            let local: Vec<_> = quadrature
+                .grid
+                .nodes()
+                .iter()
+                .map(|&t| {
+                    config
+                        .incident_flux
+                        .as_ref()
+                        .map_or(1., |f| crate::profile::interpolate(f, t + scale.t0_us))
+                })
+                .collect();
+            fallback += quadrature
+                .integrate(&local)?
+                .iter()
+                .filter(|&&m| m == 0.)
+                .count();
+            flux.extend(local);
             nodes.extend_from_slice(quadrature.grid.nodes());
             source_energies.extend(
                 quadrature
@@ -300,16 +273,6 @@ impl<'a> Prepared<'a> {
             quadratures.push(quadrature);
         }
         let energies: Vec<_> = nodes.iter().map(|&u| nominal.energy_ev(u)).collect();
-        let beam_nodes: Vec<_> = nodes
-            .iter()
-            .zip(&first_bins)
-            .filter_map(|(&t, bin)| bin.map(|_| t))
-            .collect();
-        let mut rows = spline.extended_design(&beam_nodes)?.into_iter();
-        let basis = first_bins
-            .iter()
-            .map(|bin| bin.map(|_| rows.next().unwrap()).unwrap_or_default())
-            .collect();
         let moderator_sources = if sources.is_none()
             && !config.temperature.free()
             && matches!(calibration.resolution, Resolution::IkedaCarpenter(_))
@@ -335,14 +298,14 @@ impl<'a> Prepared<'a> {
             nominal,
             edges,
             peaks,
-            knots_us: knots,
+            fallback,
             plans,
             energies,
             quadratures,
             run_starts,
             first_bins,
             source_energies,
-            basis,
+            flux,
             fixed_spectra,
             cached_spectra: Mutex::default(),
         })
@@ -408,27 +371,6 @@ impl<'a> CountsModel<'a> {
             ));
         }
         parameters.push(config.temperature);
-        let beam_start = parameters.len();
-        let n = prepared.knots_us.len() + 2;
-        let count = match &config.beam {
-            Beam::Free => n,
-            Beam::FixedShape(c) => {
-                if c.coefficients.len() != n || c.coefficients.iter().any(|v| !v.is_finite()) {
-                    return Err(CountsError::InvalidInput(
-                        "invalid fixed log-beam coefficients",
-                    ));
-                }
-                1
-            }
-        };
-        parameters.extend(vec![
-            Parameter {
-                initial: 0.,
-                lower: f64::NEG_INFINITY,
-                upper: f64::INFINITY
-            };
-            count
-        ]);
         let reference_energy = config
             .reference_energy_ev
             .unwrap_or_else(|| min.sqrt() * max.sqrt());
@@ -438,7 +380,7 @@ impl<'a> CountsModel<'a> {
             ));
         }
         let norm_start = parameters.len();
-        for p in config.normalization {
+        for p in config.normalization.into_iter().chain(config.background) {
             p.validate()?;
             parameters.push(p);
         }
@@ -451,93 +393,28 @@ impl<'a> CountsModel<'a> {
                 parameters.push(p);
             }
         }
-        let bins = 2 * data
-            .open
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| data.included(*i))
-            .count();
-        crate::fit::check_observations(parameters.iter().map(|p| p.free()), bins, || {
-            crate::fit::counts_parameter_names(config, data, count)
-        })?;
         Ok(Self {
             data,
             config,
             prepared,
             parameters,
-            beam_start,
             norm_start,
             reference_energy,
         })
     }
 
-    pub(crate) fn fit_start(&self) -> Vec<f64> {
-        let mut start: Vec<_> = self.parameters.iter().map(|p| p.initial).collect();
-        let mut total = 0.;
-        let mut background = 0.;
-        for (i, &y) in self.data.open.iter().enumerate() {
-            if self.data.included(i) {
-                total += y as f64;
-                if let Some(shape) = &self.data.background[0] {
-                    background += self.config.background_scales[0].initial * shape[i];
-                }
-            }
-        }
-        let gain = self
-            .open_gain(total - background)
-            .unwrap_or_else(|| match self.config.beam {
-                Beam::Free => {
-                    let width: f64 = self
-                        .prepared
-                        .edges
-                        .windows(2)
-                        .enumerate()
-                        .filter(|(i, _)| self.data.included(*i))
-                        .map(|(_, cell)| cell[1] - cell[0])
-                        .sum();
-                    (total.max(1.) / width).ln()
-                }
-                Beam::FixedShape(_) => 0.,
-            });
-        start[self.log_intensities()].fill(gain);
-        start
+    pub(crate) fn detector_start(&self) -> usize {
+        self.norm_start + self.config.normalization.len() + self.config.background.len()
     }
 
-    fn open_gain(&self, signal: f64) -> Option<f64> {
-        if signal <= 0. {
-            return None;
-        }
-        // Centering the held shape keeps its arbitrary log offset out of the exponential.
-        let offset = match &self.config.beam {
-            Beam::Free => 0.,
-            Beam::FixedShape(shape) => shape.coefficients[0],
-        };
-        let mut expected = 0.;
-        let mut basis = self.prepared.basis.iter();
-        for q in &self.prepared.quadratures {
-            let mut values = Vec::with_capacity(q.grid.nodes().len());
-            for basis in basis.by_ref().take(q.grid.nodes().len()) {
-                if basis.is_empty() {
-                    values.push(0.);
-                    continue;
-                }
-                let flux = match &self.config.beam {
-                    Beam::Free => 1.,
-                    Beam::FixedShape(shape) => {
-                        let log_flux = basis
-                            .iter()
-                            .zip(&shape.coefficients)
-                            .map(|(b, c)| b * c)
-                            .sum::<f64>();
-                        (log_flux - offset).exp()
-                    }
-                };
-                values.push(flux);
-            }
-            expected += q.integrate(&values).ok()?.iter().sum::<f64>();
-        }
-        let gain = signal.ln() - expected.ln() - offset;
-        gain.is_finite().then_some(gain)
+    pub(crate) fn background<'p>(&self, p: &'p [f64]) -> &'p [f64; 5] {
+        p[self.norm_start + 3..self.detector_start()]
+            .try_into()
+            .unwrap()
+    }
+
+    pub(crate) fn fit_start(&self) -> Vec<f64> {
+        self.parameters.iter().map(|p| p.initial).collect()
     }
 
     fn runs(&self) -> impl Iterator<Item = (&DetectorQuadrature, &[f64])> {
@@ -582,9 +459,8 @@ impl<'a> CountsModel<'a> {
             return Err(CountsError::InvalidInput("incorrect parameter count"));
         }
         let bins = self.data.open.len();
-        let mut means = vec![0.0; 2 * bins];
         let mut jac = if derivatives {
-            vec![vec![0.0; p.len()]; 2 * bins]
+            vec![vec![0.; p.len()]; bins]
         } else {
             vec![]
         };
@@ -610,41 +486,32 @@ impl<'a> CountsModel<'a> {
             owned = cache.as_ref().unwrap().1.clone();
             &owned
         };
-        let beam = &p[self.beam_start..self.norm_start];
         let norm = &p[self.norm_start..self.norm_start + 3];
-        let mut flux = Vec::with_capacity(self.prepared.energies.len());
-        let mut sample = Vec::with_capacity(flux.capacity());
-        let mut transmitted = Vec::with_capacity(flux.capacity());
-        let mut log_energy = Vec::with_capacity(flux.capacity());
-        let (coeff, gain) = match &self.config.beam {
-            Beam::Free => (beam, 0.),
-            Beam::FixedShape(c) => (c.coefficients.as_slice(), beam[0]),
-        };
+        let background = self.background(p);
+        let mut sample = Vec::with_capacity(self.prepared.energies.len());
+        let mut direct = Vec::with_capacity(sample.capacity());
+        let mut transmitted = Vec::with_capacity(sample.capacity());
+        let mut log_energy = Vec::with_capacity(sample.capacity());
         for (j, &energy) in self.prepared.energies.iter().enumerate() {
             let Some(bin) = self.prepared.first_bins[j] else {
-                flux.push(0.);
                 sample.push(0.);
+                direct.push(0.);
                 transmitted.push(0.);
                 log_energy.push(0.);
                 continue;
             };
-            let basis = &self.prepared.basis[j];
-            let incident = (gain + basis.iter().zip(coeff).map(|(b, c)| b * c).sum::<f64>()).exp();
             let tau: f64 = sigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
             let z = (energy / self.reference_energy).ln();
             let baseline = norm[0] + z * (norm[1] + z * norm[2]);
-            let attenuated = self.data.exposure_ratio * incident * (-tau).exp();
-            let expected = attenuated * baseline;
-            if !incident.is_finite() || incident <= 0. {
-                return Err(self.data.invalid_bin(
-                    bin,
-                    format!(
-                        "beam flux at incident flight time {:.6} µs",
-                        self.prepared.nominal.tof_us(energy)
-                    ),
-                    incident,
-                ));
-            }
+            let attenuated = self.data.exposure_ratio * (-tau).exp();
+            let signal = attenuated * baseline;
+            let expected = if background[..4] == [0.; 4] {
+                signal
+            } else {
+                signal
+                    + self.data.exposure_ratio
+                        * transmission_background(energy.sqrt(), background).0
+            };
             if !baseline.is_finite() || baseline <= 0. {
                 return Err(self.data.invalid_bin(bins + bin, "normalization", baseline));
             }
@@ -653,136 +520,224 @@ impl<'a> CountsModel<'a> {
                     .data
                     .invalid_bin(bins + bin, "attenuated rate", expected));
             }
-            flux.push(incident);
             sample.push(expected);
+            direct.push(signal);
             transmitted.push(attenuated);
             log_energy.push(z);
+        }
+        let mut masses = Vec::new();
+        let mut start = 0;
+        for q in quadratures {
+            let end = start + q.grid.nodes().len();
+            let mass = q.integrate(&self.prepared.flux[start..end])?;
+            let flat = if mass.contains(&0.) {
+                Some(q.integrate(&vec![1.; end - start])?)
+            } else {
+                None
+            };
+            masses.push((mass, flat));
+            start = end;
         }
         let project = |values: &[f64]| -> Result<Vec<f64>, CountsError> {
             let mut out = vec![0.; bins];
             let mut start = 0;
-            for (&bin, q) in self.prepared.run_starts.iter().zip(quadratures) {
+            for ((&bin, q), (mass, flat)) in self
+                .prepared
+                .run_starts
+                .iter()
+                .zip(quadratures)
+                .zip(&masses)
+            {
                 let end = start + q.grid.nodes().len();
-                let local = q.integrate(&values[start..end])?;
-                out[bin..bin + local.len()].copy_from_slice(&local);
+                let weighted: Vec<_> = values[start..end]
+                    .iter()
+                    .zip(&self.prepared.flux[start..end])
+                    .map(|(v, w)| v * w)
+                    .collect();
+                let local = q.integrate(&weighted)?;
+                let uniform = flat
+                    .as_ref()
+                    .map(|_| q.integrate(&values[start..end]))
+                    .transpose()?;
+                for (i, &m) in mass.iter().enumerate() {
+                    out[bin + i] = if m == 0. {
+                        uniform.as_ref().unwrap()[i] / flat.as_ref().unwrap()[i]
+                    } else {
+                        local[i] / m
+                    };
+                    if !out[bin + i].is_finite() {
+                        return Err(CountsError::NumericalRange);
+                    }
+                }
                 start = end;
             }
             Ok(out)
         };
-        means[..bins].copy_from_slice(&project(&flux)?);
-        means[bins..].copy_from_slice(&project(&sample)?);
-        if derivatives {
-            let mut column =
-                |arm: usize, i: usize, value: &dyn Fn(usize) -> f64| -> Result<(), CountsError> {
-                    let values: Vec<_> = self
-                        .prepared
-                        .first_bins
-                        .iter()
-                        .enumerate()
-                        .map(|(j, bin)| if bin.is_some() { value(j) } else { 0. })
-                        .collect();
-                    for (row, v) in jac[arm * bins..].iter_mut().zip(project(&values)?) {
-                        row[i] = v;
-                    }
-                    Ok(())
-                };
-            for (i, xs) in sigma.iter().enumerate() {
-                column(1, i, &|j| -sample[j] * xs[j])?;
+        let ratios = project(&sample)?;
+        for (i, &r) in ratios.iter().enumerate() {
+            if r < 0. {
+                return Err(self.data.invalid_bin(bins + i, "sample to open ratio", r));
             }
-            column(1, groups, &|j| {
-                -sample[j] * dsigma.iter().zip(p).map(|(s, n)| s[j] * n).sum::<f64>()
+        }
+        if derivatives {
+            let mut column = |i: usize, value: &dyn Fn(usize) -> f64| -> Result<(), CountsError> {
+                let values: Vec<_> = self
+                    .prepared
+                    .first_bins
+                    .iter()
+                    .enumerate()
+                    .map(|(j, bin)| if bin.is_some() { value(j) } else { 0. })
+                    .collect();
+                for (row, v) in jac.iter_mut().zip(project(&values)?) {
+                    row[i] = v;
+                }
+                Ok(())
+            };
+            for (i, xs) in sigma.iter().enumerate() {
+                column(i, &|j| -direct[j] * xs[j])?;
+            }
+            column(groups, &|j| {
+                -direct[j] * dsigma.iter().zip(p).map(|(s, n)| s[j] * n).sum::<f64>()
             })?;
             for i in 0..3 {
-                column(1, self.norm_start + i, &|j| {
+                column(self.norm_start + i, &|j| {
                     transmitted[j] * log_energy[j].powi(i as i32)
                 })?;
             }
-            for i in 0..beam.len() {
-                let basis = |j: usize| {
-                    if matches!(self.config.beam, Beam::Free) {
-                        self.prepared.basis[j][i]
-                    } else {
-                        1.
-                    }
-                };
-                column(0, self.beam_start + i, &|j| flux[j] * basis(j))?;
-                column(1, self.beam_start + i, &|j| sample[j] * basis(j))?;
-            }
-        }
-        let mut i = self.norm_start + 3;
-        for (arm, shape) in self.data.background.iter().enumerate() {
-            if let Some(shape) = shape {
-                for (k, &v) in shape
-                    .iter()
-                    .enumerate()
-                    .filter(|(k, _)| self.data.included(*k))
-                {
-                    means[arm * bins + k] += p[i] * v;
-                    if derivatives {
-                        jac[arm * bins + k][i] = v;
-                    }
+            for (i, term) in self.config.background.iter().enumerate() {
+                if term.free() {
+                    column(self.norm_start + 3 + i, &|j| {
+                        let root = self.prepared.energies[j].sqrt();
+                        self.data.exposure_ratio * transmission_background(root, background).1[i]
+                    })?;
                 }
-                i += 1;
             }
         }
-        for (row, (&mu, &y)) in means
-            .iter()
-            .zip(self.data.open.iter().chain(&self.data.sample))
-            .enumerate()
-        {
-            if !self.data.included(row % bins) {
+        Ok((ratios, jac))
+    }
+
+    pub(crate) fn pairs(
+        &self,
+        p: &[f64],
+        ratios: &[f64],
+        beam: Option<&[f64]>,
+    ) -> Result<Vec<crate::profile::Pair>, CountsError> {
+        let mut pairs = Vec::with_capacity(ratios.len());
+        for (i, &r) in ratios.iter().enumerate() {
+            let mut scales = p[self.detector_start()..].iter();
+            let [a, d] = self.data.background.each_ref().map(|shape| {
+                shape
+                    .as_ref()
+                    .filter(|_| self.data.included(i))
+                    .map_or(0., |v| v[i] * scales.next().unwrap())
+            });
+            let b = if !self.data.included(i) {
+                0.
+            } else if let Some(open) = beam {
+                open[i]
+            } else {
+                crate::profile::beam(
+                    self.data.open[i] as f64,
+                    self.data.sample[i] as f64,
+                    r,
+                    a,
+                    d,
+                )
+            };
+            let pair = crate::profile::Pair { b, r, a, d };
+            let (u, v) = pair.means();
+            for (row, mu, y) in [
+                (i, u, self.data.open[i]),
+                (i + ratios.len(), v, self.data.sample[i]),
+            ] {
+                if !mu.is_finite()
+                    || mu < 0.
+                    || (beam.is_none() && self.data.included(i) && mu == 0. && y > 0)
+                {
+                    return Err(self.data.invalid_bin(row, "expected count", mu));
+                }
+            }
+            pairs.push(pair);
+        }
+        Ok(pairs)
+    }
+
+    pub(crate) fn spectra(&self, p: &[f64]) -> Result<crate::CountPrediction, CountsError> {
+        let (ratios, _) = self.evaluate(p, false)?;
+        let mut out = crate::CountPrediction::default();
+        for (i, pair) in self.pairs(p, &ratios, None)?.iter().enumerate() {
+            let (o, s) = pair.means();
+            out.open.push(o);
+            out.sample.push(s);
+            out.transmission.push(pair.r / self.data.exposure_ratio);
+            out.residuals.push(if self.data.included(i) {
+                pair.residual(self.data.open[i] as f64, self.data.sample[i] as f64)
+            } else {
+                0.
+            });
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn projected(
+        &self,
+        p: &[f64],
+        ratios: &[f64],
+        rows: Vec<Vec<f64>>,
+        offset: usize,
+    ) -> Result<Vec<Vec<f64>>, CountsError> {
+        let mut jac = vec![vec![0.; offset + p.len()]; 2 * ratios.len()];
+        for (i, (pair, row)) in self.pairs(p, ratios, None)?.iter().zip(rows).enumerate() {
+            if !self.data.included(i) {
                 continue;
             }
-            if !mu.is_finite() || mu < 0. || (mu == 0. && y > 0) {
-                return Err(self.data.invalid_bin(row, "expected count", mu));
-            }
-            if derivatives
-                && let Some((j, &value)) = jac[row].iter().enumerate().find(|(_, x)| !x.is_finite())
-            {
-                let names = crate::fit::counts_parameter_names(
-                    self.config,
-                    self.data,
-                    self.norm_start - self.beam_start,
-                );
-                return Err(self.data.invalid_bin(
-                    row,
-                    format!("derivative for {}", names[j]),
-                    value,
-                ));
+            for (j, v) in row.iter().enumerate() {
+                let mut da = 0.;
+                let mut ds = pair.b * v;
+                let mut k = offset + self.detector_start();
+                for (arm, shape) in self.data.background.iter().enumerate() {
+                    if let Some(shape) = shape {
+                        if j == k {
+                            if arm == 0 {
+                                da = shape[i];
+                            } else {
+                                ds = shape[i];
+                            }
+                        }
+                        k += 1;
+                    }
+                }
+                let (o, s) = pair.project(da, ds);
+                jac[i][j] = o;
+                jac[i + ratios.len()][j] = s;
             }
         }
-        Ok((means, jac))
+        Ok(jac)
     }
 
     pub(crate) fn predict(&self, p: &[f64]) -> Result<(Vec<f64>, Vec<f64>), CountsError> {
-        let mut open = self.evaluate(p, false)?.0;
-        let sample = open.split_off(self.data.open.len());
-        Ok((open, sample))
+        let (ratios, _) = self.evaluate(p, false)?;
+        Ok(self
+            .pairs(p, &ratios, None)?
+            .iter()
+            .map(|pair| pair.means())
+            .unzip())
     }
     pub(crate) fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, CountsError> {
-        Ok(self.evaluate(p, true)?.1)
+        let (ratios, jac) = self.evaluate(p, true)?;
+        self.projected(p, &ratios, jac, 0)
     }
 }
 
 impl PoissonModel for CountsModel<'_> {
-    fn log_intensities(&self) -> std::ops::Range<usize> {
-        self.beam_start..self.norm_start
+    fn has_background(&self) -> bool {
+        self.data.background.iter().any(Option::is_some)
     }
-    fn integrated_beam_only(&self) -> bool {
-        self.config.interior_knots > 0
-            && matches!(self.config.beam, Beam::Free)
-            && self
-                .parameters
-                .iter()
-                .enumerate()
-                .all(|(i, p)| !p.free() || (self.beam_start..=self.norm_start).contains(&i))
+    fn bins(&self, _: &[Option<u64>]) -> usize {
+        self.data.informative_bins()
     }
     fn singular_information(&self, columns: &[usize]) -> PoissonError {
-        let names = crate::fit::counts_parameter_names(
-            self.config,
-            self.data,
-            self.norm_start - self.beam_start,
-        );
+        let names = crate::fit::counts_parameter_names(self.config, self.data);
         crate::fit::singular_parameters(&names, columns)
     }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {

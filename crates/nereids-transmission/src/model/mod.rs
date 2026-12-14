@@ -45,11 +45,34 @@ impl From<ResolutionError> for ModelError {
     }
 }
 
+impl ModelError {
+    fn invalid_shape(&self) -> bool {
+        matches!(
+            self,
+            Self::Resolution(
+                ResolutionError::InvalidRate
+                    | ResolutionError::InvalidWidth(_)
+                    | ResolutionError::InvalidFormat(_)
+            )
+        )
+    }
+
+    pub(crate) fn infeasible_pulse(&self) -> bool {
+        self.invalid_shape()
+            || matches!(
+                self,
+                Self::Resolution(
+                    ResolutionError::PreOrigin { .. } | ResolutionError::ResponseSize { .. }
+                )
+            )
+    }
+}
+
 struct Values<'a> {
     densities: &'a [f64],
     temperature: f64,
     norm: &'a [f64],
-    background: &'a [f64],
+    background: &'a [f64; 5],
     scale: EnergyScale,
     widths: &'a [f64],
 }
@@ -61,7 +84,7 @@ impl<'a> Values<'a> {
             densities,
             temperature: rest[0],
             norm: &rest[1..4],
-            background: &rest[4..9],
+            background: rest[4..9].try_into().unwrap(),
             scale: EnergyScale {
                 t0_us: rest[9],
                 flight_path_m: rest[10],
@@ -556,7 +579,7 @@ impl<'a> TransmissionModel<'a> {
             .iter()
             .map(|&(z, root)| {
                 let norm = v.norm[0] + z * (v.norm[1] + z * v.norm[2]);
-                let background = a[0] + a[1] / root + a[2] * root + a[3] * (-a[4] / root).exp();
+                let background = nereids_physics::calibration::transmission_background(root, a).0;
                 (norm, background)
             })
             .collect()
@@ -675,8 +698,11 @@ impl<'a> TransmissionModel<'a> {
                     .map(|(i, &(z, root))| match c.role {
                         Role::Normalization(k) => [1.0, z, z * z][k] * convolved[i],
                         Role::Background(k) => {
-                            let tail = (-v.background[4] / root).exp();
-                            [1.0, 1.0 / root, root, tail, -v.background[3] * tail / root][k]
+                            nereids_physics::calibration::transmission_background(
+                                root,
+                                v.background,
+                            )
+                            .1[k]
                         }
                         _ => unreachable!(),
                     })

@@ -17,11 +17,11 @@ def iron():
     return nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
 
 
-def slbw(energy):
-    neutron = .15 * np.sqrt(energy / 50.)
-    total = neutron + .8
+def slbw(energy, centre=50., gn=.15, gg=.8):
+    neutron = gn * np.sqrt(energy / centre)
+    total = neutron + gg
     k2 = 2 * 939565420.52 * (55 / 56)**2 * energy / 197326980.4**2
-    return np.pi / (100 * k2) * neutron * total / ((energy - 50.)**2 + (total / 2)**2)
+    return np.pi / (100 * k2) * neutron * total / ((energy - centre)**2 + (total / 2)**2)
 
 
 def test_element_name():
@@ -62,9 +62,17 @@ def test_create_resonance_data(iron):
     assert (iron.z, iron.a, iron.awr, iron.n_resonances, iron.l_values) == (26, 56, 55., 1, [0])
 
 
-def test_load_endf_file():
+def test_load_endf_file(tmp_path):
     data = nr.load_endf_file(str(DATA / "endf/parameters/Fe-56.endf"))
     assert (data.z, data.a, data.awr) == (26, 56, 55.45443)
+    source = DATA / "synthetic/mf3_mt91_decreasing.endf"
+    with pytest.warns(UserWarning, match=r"MF=3 MT=91.*1800000 eV.*1700000 eV"):
+        data = nr.load_endf_file(str(source))
+    assert (data.z, data.a, data.n_resonances) == (72, 178, 1)
+    required = tmp_path / "capture.endf"
+    required.write_text(source.read_text().replace("7237 3 91", "7237 3102"))
+    with pytest.raises(ValueError, match=r"capture\.endf.*MF=3 MT=102.*1800000 eV.*1700000 eV"):
+        nr.load_endf_file(str(required))
 
 
 def test_load_endf(monkeypatch, tmp_path):
@@ -95,6 +103,145 @@ def test_load_endf(monkeypatch, tmp_path):
 
 def test_cross_sections(iron):
     np.testing.assert_allclose(nr.cross_sections(E, iron)["total"], slbw(E), rtol=1e-6)
+
+
+def _moderator_counts(slope, intercept, beta, fraction, *, edges=None, rate=1e5, levels=None):
+    if edges is None:
+        edges = 16 * 10.22 + 1.5 * np.arange(-4, 6)
+    flight = np.arange(.0025, edges[-1], .005)
+    energy = ENERGY_TIME * (16 / flight)**2
+    alpha = slope * np.sqrt(energy.clip(max=1000)) + intercept
+
+    def cdf(edge):
+        delay = np.maximum(edge - flight, 0.)
+        x = alpha * delay
+        z = (alpha - beta) * delay
+        prompt = 1 - np.exp(-x) * (1 + x + x*x/2)
+        stored = (alpha / (alpha - beta))**3 * (np.exp(-beta*delay) - np.exp(-x) * (1 + z + z*z/2))
+        return prompt - fraction * stored
+
+    weights = np.diff([cdf(edge) for edge in edges], axis=0)
+    xs = slbw(energy) if levels is None else sum(slbw(energy, e, gn, gg) for e, _, gn, gg in levels)
+    beam = np.rint(rate * .005 * weights.sum(axis=1))
+    sample = np.rint(rate * .005 * (weights * np.exp(-.00015 * xs)).sum(axis=1))
+    return edges, sample.astype("uint64"), beam.astype("uint64")
+
+
+def test_structured_beam_floor(iron):
+    edges = np.linspace(96., 108., 25)
+    t = edges[:-1, None] + np.diff(edges)[:, None]*(np.arange(512) + .5)/512
+    density, floor, c = .00015, .08, 1.3
+    bare = np.exp(-density * slbw(ENERGY_TIME * (10/t)**2)).mean(axis=1)
+    beam = np.full(24, 1e6)
+    beam[[2, 7, 11, 12, 17, 21]] = [50000, 100000, 80000, 50000, 70000, 150000]
+    rng = np.random.default_rng(561)
+    opened = rng.poisson(beam)
+    sample = rng.poisson(c * beam * (bare + floor))
+    options = dict(t0_us=0., flight_path_m=10., temperature_k=0., fit_b0=False, c=c, uniform_flux=True)
+    background = [(.05, 0., .2), 0., 0., 0., 0.]
+    args = edges, [(iron, .00014)]
+    fit = nr.fit_counts(sample, opened, *args, background=background, **options)
+    i = fit.roles.index("background coefficient 1")
+    assert abs(fit.densities[0] - density) < 2 * fit.uncertainties[0]
+    assert abs(fit.background[0] - floor) < 2 * np.sqrt(fit.covariance[i][i])
+    assert fit.degrees_of_freedom == 22
+    mapped = nr.map_counts(sample[:, None, None], opened[:, None, None], *args,
+                           background=background, keep_map_spectra=True, **options)
+    np.testing.assert_allclose(mapped.background_maps[:, 0, 0], fit.background)
+    np.testing.assert_allclose(mapped.fits[0, 0].expected_sample, fit.expected_sample)
+    cal, stats = nr.calibrate_counts(sample, opened, edges, [(iron, density)], background=background,
+                                     **(options | dict(t0_us=(.01, -.2, .2))))
+    assert abs(cal.t0_us) < 3 * np.sqrt(cal.covariance[0][0])
+    assert stats["degrees_of_freedom"] == 22
+    root = np.sqrt(ENERGY_TIME) * 10 / t
+    additive = floor + .02 / root + .003 * root + .04 * np.exp(-.8 / root)
+    _, predicted = nr.predict_counts(edges, beam, [(iron, density)], background=[floor, .02, .003, .04, .8],
+                                     normalization=[.93, 0., 0.], sample_background_shape=np.ones(24),
+                                     sample_background_scale=17., **options)
+    np.testing.assert_allclose(predicted, c * beam * (.93 * bare + additive.mean(axis=1)) + 17., rtol=1.e-6)
+
+
+def test_imperfect_counts_calibration():
+    levels = [(47., .5, .12, .40), (53., .5, .10, .35)]
+    material = nr.create_resonance_data(26, 56, 55., 1e-5, levels, formalism="slbw")
+    edges, sample, beam = _moderator_counts(
+        .48, .27, .1, .13, edges=np.linspace(150., 178., 13), rate=5e8*12/28, levels=levels)
+    isotopes = [(material, .00015)]
+    cal, stats = nr.calibrate_counts(
+        sample, beam, edges, isotopes, temperature_k=0., t0_us=(.9893, -4., 4.),
+        flight_path_m=(15.9153, 15., 17.), family="gaussian",
+        shape=[(.005, 0., 4.), 0., (.868, 0., 10.)], normalization=[(1., .8, 1.2), 0., 0.])
+    t0, path, width, decay = cal.as_dict()["values"]
+    assert width == 0. and stats["degrees_of_freedom"] == 7
+
+    def ratio(length):
+        _, y = nr.predict_counts(
+            edges, np.ones(12), isotopes, fix_densities=True, temperature_k=0., t0_us=t0,
+            flight_path_m=length, delta_e_us=decay, incident_flux=list(zip(
+                (edges[:-1] + edges[1:])/2, beam / np.diff(edges))))
+        return np.asarray(y)
+
+    total = sample + beam
+    y = ratio(path)
+    amplitude = 1.
+    for _ in range(5):
+        p = amplitude*y / (1 + amplitude*y)
+        amplitude *= 1 + (sample - total*p).sum() / (total*p*(1 - p)).sum()
+    h = 1.e-6
+    slope = (ratio(path + h) - ratio(path - h)) / (2*h)
+    score = np.sum((sample - total*p) * slope/y)
+    assert abs(score) * np.sqrt(cal.as_dict()["covariance"][1][1]) < .001
+    deviance = 2*np.sum(sample*np.log(sample/(total*p)) + beam*np.log(beam/(total*(1-p))))
+    assert stats["deviance"] == pytest.approx(deviance, abs=1e-5)
+
+
+def test_counts_moderator_probe_at_rate_boundary(iron):
+    boundary = -.48 * np.sqrt(.001)
+    b = boundary + 1e-6
+    truth = b + .0001
+    edges, sample, beam = _moderator_counts(.48, truth, .1, .13)
+
+    def fit(initial, upper, low=.001, lower=-.1, iterations=5):
+        return nr.calibrate_counts(
+            sample, beam, edges, [(iron, .00015)], temperature_k=0., t0_us=0., flight_path_m=16.,
+            family="moderator", shape=(.48, (initial, lower, upper), .1, .13, 0., 0.),
+            grid=(low, 1000., 4, 32), normalization=[1., 0., 0.], max_iter=iterations)
+
+    cal, stats = fit(b, .2)
+    assert cal.as_dict()["values"] == pytest.approx([truth], abs=.00003)
+    assert stats["deviance"] < .001
+    capped, _ = fit(b, b)
+    assert capped.as_dict()["values"] == [b]
+    with pytest.raises(nr.AnalysisError, match="pulse shape"):
+        fit(-.05, .2)
+    edge = np.nextafter(-.48, np.inf)
+    with pytest.raises(nr.AnalysisError, match="cannot distinguish"):
+        fit(edge, edge, low=1., lower=-1.)
+
+    sample = np.array([147598, 145677, 140390, 118917, 74210, 104209, 132814, 141102, 144101])
+    beam = np.full(9, 150000)
+    for upper in (.2, b):
+        with pytest.raises(nr.CountsDidNotConverge) as stopped:
+            fit(b, upper, iterations=1)
+        assert stopped.value.iterations == 1 and not stopped.value.no_progress
+        i = stopped.value.parameter_names.index("slowing-down rate intercept")
+        assert boundary < stopped.value.parameters[i] < b
+
+
+def test_joint_moderator_calibration(iron):
+    beta, fraction = .2, .15
+    edges, sample, beam = _moderator_counts(.35, .1, beta, fraction)
+    sigma = np.sqrt(sample * (1 + sample/beam)) / beam
+    cal, stats = nr.calibrate_transmission(
+        None, sample/beam, sigma, [(iron, .00015)], bin_edges_us=edges, temperature_k=0.,
+        t0_us=0., flight_path_m=16., family="moderator", shape=(.48, .27, .1, .13, 0., 0.),
+        grid=(.001, 1000., 4, 32))
+    t0, path, slope, intercept, rate, storage, *_ = cal.as_dict()["values"]
+    assert stats["chi_square"] < .001
+    assert abs(t0) < .1 and abs(path - 16) < .01
+    assert slope >= 0 and intercept >= 0
+    assert slope*np.sqrt(50) + intercept == pytest.approx(.35*np.sqrt(50) + .1, abs=.01)
+    np.testing.assert_allclose([rate, storage], [beta, fraction], atol=.001)
 
 
 def test_doppler_broaden(iron):

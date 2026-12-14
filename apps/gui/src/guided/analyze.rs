@@ -371,15 +371,6 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 })
                 .changed();
             }
-            if counts {
-                changed |= ui
-                    .checkbox(&mut settings.shared_beam_shape, "Share beam shape")
-                    .changed();
-                changed |= design::field(ui, "Beam knots", "", "", |ui| {
-                    ui.add(q::NUMBER.input(&mut settings.interior_knots))
-                })
-                .changed();
-            }
             if ui.available_size_before_wrap().x < crate::theme::size(ui, 202.) {
                 ui.end_row();
             }

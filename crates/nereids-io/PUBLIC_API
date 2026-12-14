@@ -4,3 +4,10 @@
 use nereids_io::endf::EndfRetriever;
 let _retrieve_text = EndfRetriever::get;
 ```
+
+## load_endf_with_mat
+
+```rust
+use nereids_io::endf::load_endf_with_mat;
+let _load_with_archive_number = load_endf_with_mat;
+```

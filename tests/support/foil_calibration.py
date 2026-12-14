@@ -11,7 +11,7 @@ from scipy.optimize import least_squares
 
 class Objective:
     def __init__(self, data):
-        self.knots = data["knots"]
+        self.paired = data["paired"]
         self.level = data.get("level", 0)
         self.edges = np.asarray(data["edges"])
         self.sample, self.open = (np.asarray(data[k], dtype=np.uint64) for k in ("sample", "open"))
@@ -23,24 +23,25 @@ class Objective:
         self.observed = np.r_[self.open, self.sample].astype(float)
         self.start = np.array(data["start"], dtype=float)
         self.lower, self.upper = map(np.array, data["bounds"])
-        if self.knots:
-            size = self.knots + 4
-            log_rate = np.log(self.open.sum() / np.ptp(self.edges))
-            self.start = np.r_[self.start, np.full(size, log_rate), 1.]
-            self.lower = np.r_[self.lower, np.full(size, -np.inf), .8]
-            self.upper = np.r_[self.upper, np.full(size, np.inf), 1.2]
+        if self.paired:
+            self.start = np.r_[self.start, 1.]
+            self.lower = np.r_[self.lower, .8]
+            self.upper = np.r_[self.upper, 1.2]
 
     @lru_cache(maxsize=8)
     def evaluate(self, point):
         t0, path, width, decay = point[:4]
         geometry = dict(t0_us=t0, flight_path_m=path, delta_t_us=width, delta_e_us=decay)
-        if self.knots == 0:
+        if not self.paired:
             mu = nereids.predict_binned_transmission(self.edges, refinement_level=self.level,
                                                     **self.common, **geometry)
             return (self.ratio - mu) / self.sigma
-        mu = nereids.predict_counts(self.edges, point[4:-1], refinement_level=self.level,
-                                   interior_knots=self.knots, normalization=(point[-1], 0., 0.),
-                                   **self.common, **geometry).ravel()
+        _, r = nereids.predict_counts(self.edges, np.ones_like(self.open), refinement_level=self.level,
+                                      incident_flux=list(zip((self.edges[1:] + self.edges[:-1]) / 2,
+                                                             self.open / np.diff(self.edges))),
+                                      normalization=(point[-1], 0., 0.), **self.common, **geometry)
+        beam = (self.open + self.sample) / (1 + r)
+        mu = np.r_[beam, r * beam]
         occupied = self.observed > 0
         z = (mu[occupied] - self.observed[occupied]) / self.observed[occupied]
         loss = z - np.log1p(z)
@@ -49,8 +50,7 @@ class Objective:
         loss[near] = x*x*(.5 + x*(-1/3 + x*(.25 - x/5)))
         term = mu.copy()
         term[occupied] = self.observed[occupied] * loss
-        residual = np.sign(mu - self.observed) * np.sqrt(2 * term)
-        return residual
+        return np.where(self.sample >= r*self.open, 1., -1.) * np.sqrt(2 * term.reshape(2, -1).sum(axis=0))
 
     def fit(self, seed, free):
         point = np.array(seed, dtype=float)

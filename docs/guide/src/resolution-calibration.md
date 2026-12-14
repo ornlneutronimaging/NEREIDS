@@ -93,13 +93,13 @@ For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isot
 | `burst_sigma_us` | Gaussian burst standard deviation (start above zero to fit) | µs |
 | `channel_fwhm_us` | Triangular channel FWHM (start above zero to fit) | µs |
 
-The prompt rate must stay positive on the synthesis grid. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
+The prompt rate must stay positive on the synthesis grid. For nonnegative starts, the default bounds keep the slope positive unless it starts at zero, in which case the intercept stays positive. If one coefficient starts negative, its start becomes its lower bound and the other coefficient must keep the rate positive at the limiting grid endpoint. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
 
 A symmetric fold changes the response quadratically near zero width. Counts reports a free width started at zero as undetermined. Transmission probes inside the bound and can recover a positive width from zero. Positive starts are fitted in squared width and returned in microseconds. Counts maps take a fixed moderator calibration shared by all pixels. Calibrate a representative spectrum first when the shape is unknown.
 
 For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from negative flight times. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. The fraction measures truncation of the incident-time domain and uses the moderator shape at the upper reference energy below the origin.
 
-Moderator counts use the included detector bins to place the free beam knots and set the default normalization reference energy. A held beam retains its own knots. Beyond the end knots, log flux continues along the end tangents.
+Counts calibration profiles an independent beam count in each included bin. Geometry and pulse parameters act through the response-averaged sample transmission. The response average uses measured open rates by default and includes the same five additive transmission background terms as the transmission fit. Use count templates for detector backgrounds independent of the beam. The default normalization reference energy depends on the included detector bins.
 
 At the start of each solve, nodes are ranked by their mass across each run of included bins. The smallest are omitted while the total lost flat-flux response in every bin fits half the limit. The layout stays fixed for all trials and derivative probes, including parallel probes. Only true pre-origin survival can reject a step for exceeding the limit.
 

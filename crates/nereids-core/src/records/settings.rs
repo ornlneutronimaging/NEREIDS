@@ -156,9 +156,7 @@ pub struct FitSettings {
     pub background: [FitParameter; 5],
     pub background_scales: [FitParameter; 2],
     #[serde(default)]
-    pub beam_shape: Option<crate::types::BeamShape>,
-    pub shared_beam_shape: bool,
-    pub interior_knots: usize,
+    pub uniform_flux: bool,
     pub nodes_per_bin: usize,
     pub max_iterations: usize,
     #[serde(default)]
@@ -268,9 +266,7 @@ impl FitSettings {
             flight_path_m: None,
             background: [FitParameter::Fixed(0.); 5],
             background_scales: [FitParameter::Fixed(0.); 2],
-            beam_shape: None,
-            shared_beam_shape: false,
-            interior_knots: 0,
+            uniform_flux: false,
             nodes_per_bin: 0,
             max_iterations: 0,
             threads: None,

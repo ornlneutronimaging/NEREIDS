@@ -62,8 +62,6 @@ def generate():
             )
             if panel == "transmission":
                 settings["instrument"] = None
-            else:
-                settings["beam_shape"] = {"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}
             attrs["settings"] = json.dumps(settings)
 
 

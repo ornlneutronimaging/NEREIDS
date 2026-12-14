@@ -141,6 +141,8 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     d.set_item("moderator_grid", defaults::MODERATOR_GRID)?;
     d.set_item("table", defaults::TABLE_WIDTHS)?;
     d.set_item("gaussian", defaults::GAUSSIAN_WIDTHS)?;
+    d.set_item("gaussian_input", defaults::GAUSSIAN_INPUT)?;
+    d.set_item("moderator_input", defaults::MODERATOR_INPUT)?;
     d.set_item("detect_pixels", defaults::DETECT_PIXELS)?;
     d.set_item("fitted", analysis::FITTED)?;
     d.set_item("unvisited", analysis::UNVISITED)?;
@@ -440,16 +442,6 @@ impl _Dataset {
                     .map_err(error)?;
                 record(py, &result)?.into_py_any(py)
             }
-            "open" => {
-                let shape = py
-                    .detach(|| {
-                        super::core::with_progress(progress.as_ref(), |cb| {
-                            analysis::open_beam_shape(dataset, &selection, &settings, cal, cb)
-                        })
-                    })?
-                    .map_err(error)?;
-                record(py, &shape)?.into_py_any(py)
-            }
             "predict" => {
                 let (beam, level) =
                     prediction.ok_or_else(|| input("Supply a beam and refinement level."))?;
@@ -522,8 +514,10 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     d.set_item("names", &map.names)?;
     d.set_item("status_counts", &map.status_counts)?;
     d.set_item("domain_excluded", &map.domain_excluded)?;
-    d.set_item("shared_beam", &map.shared_beam)?;
-    d.set_item("beam_knots_us", &map.beam_knots_us)?;
+    d.set_item(
+        "uniform_fallback_bins",
+        map.uniform_fallback_bins.to_pyarray(py),
+    )?;
     d.set_item(
         "max_pre_origin_fraction",
         map.max_pre_origin_fraction

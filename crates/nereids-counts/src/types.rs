@@ -1,4 +1,4 @@
-use crate::{GridError, SplineError};
+use crate::GridError;
 use nereids_endf::resonance::ResonanceData;
 use std::sync::Arc;
 
@@ -52,29 +52,23 @@ impl CountsGroup {
 }
 
 #[derive(Clone, Debug)]
-/// Log flux continues along the end-knot tangents in flight time, giving exponential beam tails.
-pub enum Beam {
-    Free,
-    FixedShape(crate::BeamShape),
-}
-
-#[derive(Clone, Debug)]
 pub struct CountsConfig {
     pub moderator: Option<nereids_physics::resolution::Moderator<Parameter>>,
     /// Maximum flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
     pub pre_origin_limit: f64,
     pub groups: Vec<CountsGroup>,
     pub temperature: Parameter,
-    pub beam: Beam,
-    pub interior_knots: usize,
+    pub uniform_flux: bool,
+    /// Incident rates at detector times in microseconds.
+    pub incident_flux: Option<Arc<[(f64, f64)]>>,
     pub nodes_per_bin: usize,
     pub max_iterations: usize,
     /// Constant, slope and curvature in ln(E / reference_energy_ev).
     pub normalization: [Parameter; 3],
     pub reference_energy_ev: Option<f64>,
+    /// Additive transmission coefficients in the sample arm.
+    pub background: [Parameter; 5],
     pub background_scales: [Parameter; 2],
-    /// Holding the pooled open-beam shape omits about T/R of the per-bin variance of ln T for R comparable regions at transmission T.
-    pub shared_beam_shape: bool,
     /// Retain both expected detector spectra for each completed map region.
     pub keep_map_spectra: bool,
 }
@@ -86,8 +80,8 @@ impl Default for CountsConfig {
             pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: vec![],
             temperature: Parameter::fixed(293.6),
-            beam: Beam::Free,
-            interior_knots: 0,
+            uniform_flux: false,
+            incident_flux: None,
             nodes_per_bin: 4,
             max_iterations: 200,
             normalization: [
@@ -96,8 +90,8 @@ impl Default for CountsConfig {
                 Parameter::fixed(0.0),
             ],
             reference_energy_ev: None,
+            background: [Parameter::fixed(0.); 5],
             background_scales: [Parameter::fixed(1.0); 2],
-            shared_beam_shape: false,
             keep_map_spectra: false,
         }
     }
@@ -119,9 +113,9 @@ pub struct CountsFit {
     /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
     pub max_pre_origin_fraction: f64,
     pub parameter_names: Vec<String>,
-    /// Regional covariance is conditional on the supplied or pooled beam shape.
-    pub beam_gain: Option<f64>,
-    pub beam_shape_held: bool,
+    pub uniform_fallback_bins: usize,
+    pub residuals: Vec<f64>,
+    pub transmission: Vec<f64>,
     pub refinement_level: usize,
     /// Maximum shift in standard errors, or None in the absence of an interior parameter.
     pub max_grid_shift: Option<f64>,
@@ -131,11 +125,13 @@ pub struct CountsFit {
     pub density_errors: Vec<Option<f64>>,
     pub temperature_k: f64,
     pub temperature_error: Option<f64>,
-    pub beam_shape: crate::BeamShape,
     pub normalization: [f64; 3],
     pub reference_energy_ev: f64,
+    /// Coefficients of the beam-proportional sample background.
+    pub background: [f64; 5],
+    /// Open and sample detector template multipliers.
     pub fitted_background: [Option<f64>; 2],
-    /// Covariance order is densities, temperature, beam coefficients or gain, normalization, present backgrounds, then free moderator parameters.
+    /// Covariance order is densities, temperature, normalization, transmission background, present detector scales, then free moderator parameters.
     pub covariance: Vec<Vec<Option<f64>>>,
     pub half_deviance: f64,
     pub degrees_of_freedom: usize,
@@ -248,8 +244,6 @@ pub enum CountsError {
     Physics(String),
     #[error(transparent)]
     Grid(#[from] GridError),
-    #[error(transparent)]
-    Spline(#[from] SplineError),
 }
 
 impl From<nereids_physics::xs::CrossSectionError> for CountsError {
@@ -257,6 +251,20 @@ impl From<nereids_physics::xs::CrossSectionError> for CountsError {
         Self::Physics(e.to_string())
     }
 }
+impl CountsError {
+    pub(crate) fn invalid_shape(&self) -> bool {
+        use nereids_physics::resolution::ResolutionError;
+        matches!(
+            self,
+            Self::Resolution(
+                ResolutionError::InvalidRate
+                    | ResolutionError::InvalidWidth(_)
+                    | ResolutionError::InvalidFormat(_)
+            )
+        )
+    }
+}
+
 impl From<nereids_physics::resolution::ResolutionError> for CountsError {
     fn from(e: nereids_physics::resolution::ResolutionError) -> Self {
         Self::Resolution(e)
@@ -318,6 +326,12 @@ impl CountsData {
     pub(crate) fn included(&self, i: usize) -> bool {
         self.excluded.as_ref().is_none_or(|m| !m[i])
     }
+    pub(crate) fn informative_bins(&self) -> usize {
+        let background = self.background.iter().any(Option::is_some);
+        (0..self.open.len())
+            .filter(|&i| self.included(i) && (background || self.open[i] > 0 || self.sample[i] > 0))
+            .count()
+    }
     pub(crate) fn observed(&self) -> Vec<Option<u64>> {
         [&self.open, &self.sample]
             .into_iter()
@@ -328,4 +342,12 @@ impl CountsData {
             })
             .collect()
     }
+}
+
+#[derive(Default, Debug)]
+pub struct CountPrediction {
+    pub open: Vec<f64>,
+    pub sample: Vec<f64>,
+    pub transmission: Vec<f64>,
+    pub residuals: Vec<f64>,
 }
