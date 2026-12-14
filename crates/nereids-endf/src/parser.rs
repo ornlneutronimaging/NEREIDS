@@ -19,6 +19,14 @@ fn invalid(message: &str) -> EndfParseError {
 
 /// Read one material's resonance parameters and smooth cross sections.
 pub fn parse_endf(text: &str) -> Result<ResonanceData, EndfParseError> {
+    parse_endf_with_warnings(text, |message| eprintln!("Warning: {message}"))
+}
+
+/// Read one material and report each omitted File 3 section outside resonance reconstruction.
+pub fn parse_endf_with_warnings(
+    text: &str,
+    mut warn: impl FnMut(String),
+) -> Result<ResonanceData, EndfParseError> {
     let mut sections: BTreeMap<(i32, i32), Vec<&str>> = BTreeMap::new();
     let mut material = None;
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
@@ -82,13 +90,22 @@ pub fn parse_endf(text: &str) -> Result<ResonanceData, EndfParseError> {
     let isotope = Isotope::from_za(za)?;
     let mut smooth = SmoothCrossSections::new();
     for ((_, mt), rows) in sections {
-        let mut pos = 0;
-        if parse_cont(&rows, &mut pos)?.c1 != head.c1 {
-            return Err(invalid("File 3 ZA differs from material ZA"));
-        }
-        smooth.insert(mt as u32, parse_tab1(&rows, &mut pos)?);
-        if pos != rows.len() {
-            return Err(invalid("unconsumed File 3 records"));
+        let mt = mt as u32;
+        match read_cross_section(&rows, head.c1) {
+            Ok(table) => {
+                smooth.insert(mt, table);
+            }
+            Err(source) => {
+                let error = EndfParseError::FileThree {
+                    isotope,
+                    mt,
+                    source: Box::new(source),
+                };
+                if RECONSTRUCTION_MTS.contains(&mt) {
+                    return Err(error);
+                }
+                warn(format!("Omitted unused section {error}"));
+            }
         }
     }
     Ok(ResonanceData {
@@ -98,6 +115,21 @@ pub fn parse_endf(text: &str) -> Result<ResonanceData, EndfParseError> {
         ranges,
         smooth,
     })
+}
+
+/// File 3 reactions used for total, elastic, nonelastic, fission and capture cross sections.
+pub const RECONSTRUCTION_MTS: [u32; 5] = [1, 2, 3, 18, 102];
+
+fn read_cross_section(rows: &[&str], za: f64) -> Result<Tab1, EndfParseError> {
+    let mut pos = 0;
+    if parse_cont(rows, &mut pos)?.c1 != za {
+        return Err(invalid("File 3 ZA differs from material ZA"));
+    }
+    let table = parse_tab1(rows, &mut pos)?;
+    if pos != rows.len() {
+        return Err(invalid("unconsumed File 3 records"));
+    }
+    Ok(table)
 }
 
 fn read_range(
@@ -219,6 +251,13 @@ struct RangeParseContext<'a> {
 /// Errors in ENDF structure, numeric fields, or isotope identity.
 #[derive(Debug, thiserror::Error)]
 pub enum EndfParseError {
+    #[error("{isotope} MF=3 MT={mt}: {source}")]
+    FileThree {
+        isotope: Isotope,
+        mt: u32,
+        source: Box<Self>,
+    },
+
     #[error("Missing section: {0}")]
     MissingSection(String),
 

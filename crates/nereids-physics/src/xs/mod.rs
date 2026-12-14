@@ -183,7 +183,7 @@ impl<'a> CrossSectionPlan<'a> {
                     ResonanceFormalism::SLBW | ResonanceFormalism::MLBW => next.resolved,
                     _ => next.is_evaluable(next.energy_low),
                 },
-                _ => [1, 2, 3, 18, 102]
+                _ => nereids_endf::parser::RECONSTRUCTION_MTS
                     .iter()
                     .filter_map(|mt| data.smooth.get(mt))
                     .any(|t| {

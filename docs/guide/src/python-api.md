@@ -99,6 +99,11 @@ reading the cache or downloading an evaluation. A missing isotope raises
 `ValueError` with alternative libraries when available. `load_endf_file(...)`
 parses a local ENDF file or ZIP archive offline.
 
+The loaders require valid File 3 tables for total, elastic, nonelastic, fission
+and capture cross sections when present (MT 1, 2, 3, 18 and 102). They omit
+malformed tables for other reactions with a `UserWarning` identifying the
+isotope and section. They never reorder energy points.
+
 ## Forward Modeling
 
 ```python
@@ -177,6 +182,8 @@ For hand-built parameters or a local file, pass `endf_library="ENDF/B-VIII.1"` t
 For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length)`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance. Compatibility maps materialize pixel fits on access. Their `errors` entries contain strings for failed pixels.
 
 Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. The resulting calibration dictionary uses the project record keys.
+
+Omit the pulse family and widths to fit without instrument broadening. Selecting `family="gaussian"` requires at least one positive width among `delta_t_us` (µs), `delta_l_m` (m) and `delta_e_us` (µs), or the equivalent three entries in `shape`.
 
 During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. To fit Gaussian timing, supply a positive starting width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. A held time width may be zero when another Gaussian width is positive. For `family="tabulated"`, supply a table. The default `shape=(1, 0)` starts from the measured table. Scale varies from 0.1 to 10 and exponent from −1 to 1.
 

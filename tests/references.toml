@@ -66,7 +66,7 @@
 "tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "m_n L^2 / (2(t-t0)^2) at detector midpoints, ascending in eV." }
 "tests/test_nereids.py::test_create_resonance_data" = { kind = "closed-form", source = "One supplied Fe-56 s-wave level has L=0, isotope (26,56), and AWR=55." }
 "tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain. IAEA neutron listings for ENDF/B-VIII.1, JEFF-3.3 and JENDL-5 distinguish Fe-60." }
-"tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12." }
+"tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12. ENDF-102 §0.5.2.1 and §3.1 require ordered points in each reaction table. The synthetic Hf-178 fragment has one resonance and a decrease from 1.8 to 1.7 MeV." }
 "tests/test_nereids.py::test_cross_sections" = { kind = "published", source = "ENDF-102 MF2, LRF=1 s-wave Breit-Wigner total cross section with negligible potential scattering." }
 "tests/test_nereids.py::test_joint_moderator_calibration" = { kind = "other-implementation", source = "Single-level Breit-Wigner transmission integrated on a 5 ns midpoint mesh. Each 1.5 µs bin uses the Erlang-3 CDF minus the surviving stored population from exponential decay at 0.2 per µs and storage fraction 0.15. Both detector arms are rounded to integer counts." }
 "tests/test_nereids.py::test_doppler_broaden" = { kind = "published", source = "At zero temperature the Doppler kernel is the identity; ENDF-102 MF2 single-level Breit-Wigner." }
@@ -742,6 +742,10 @@ source = "ORNL/TM-9179/R8 Table VI B.2 and Fortran formatted numeric input, appl
 ["nereids-endf::parser::parameters::independent_rml_section"]
 kind = "published"
 source = "ENDF-102 Section 2.2.1.6; W-182 ENDF/B-VIII.0, MAT 7431, first positive s-wave resonance."
+
+["nereids-endf::parser::parameters::file_three_energy_order"]
+kind = "published"
+source = "ENDF-102 §0.5.2.1 and §3.1. Equal energies encode a discontinuity in MT4. MT91 descends from 1.8 MeV to 1.7 MeV. Reconstruction uses total, elastic, nonelastic, fission and capture reactions."
 
 ["nereids-endf::parser::parameters::single_material_cardinality"]
 kind = "published"

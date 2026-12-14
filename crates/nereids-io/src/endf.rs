@@ -1,5 +1,8 @@
 use nereids_core::types::Isotope;
-use nereids_endf::{parser::parse_endf, resonance::ResonanceData};
+use nereids_endf::{
+    parser::{parse_endf, parse_endf_with_warnings},
+    resonance::ResonanceData,
+};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -245,6 +248,14 @@ impl EndfRetriever {
 
     /// Read an ENDF text file or ZIP archive and return its evaluation and decoded text.
     pub fn read_local(source: &Path) -> Result<(ResonanceData, String), EndfRetrievalError> {
+        Self::read_local_with_warnings(source, |message| eprintln!("Warning: {message}"))
+    }
+
+    /// Read a local evaluation and report omitted reaction sections.
+    pub fn read_local_with_warnings(
+        source: &Path,
+        warn: impl FnMut(String),
+    ) -> Result<(ResonanceData, String), EndfRetrievalError> {
         let raw = fs::read(source).map_err(|err| io_at(source, err))?;
         let endf_text = if looks_like_zip(source, &raw) {
             extract_endf_from_zip(&raw)?
@@ -253,8 +264,22 @@ impl EndfRetriever {
                 EndfRetrievalError::Parse(format!("ENDF file is not valid UTF-8: {e}"))
             })?
         };
-        let parsed = parse_endf(&endf_text)?;
+        let parsed = parse_endf_with_warnings(&endf_text, warn)
+            .map_err(|e| EndfRetrievalError::Parse(format!("{}: {e}", source.display())))?;
         Ok((parsed, endf_text))
+    }
+
+    /// Load a library evaluation and report omitted reaction sections.
+    pub fn load_with_warnings(
+        &self,
+        isotope: &Isotope,
+        library: EndfLibrary,
+        mat: Option<u32>,
+        warn: impl FnMut(String),
+    ) -> Result<ResonanceData, EndfRetrievalError> {
+        self.with_text(isotope, library, mat, |text| {
+            verify_isotope(parse_endf_with_warnings(text, warn)?, isotope)
+        })
     }
 
     /// Verify the isotope, install the evaluation in the library cache, and return its path.
@@ -308,7 +333,13 @@ pub fn load_endf_with_mat(
 }
 
 fn parse_for_isotope(text: &str, isotope: &Isotope) -> Result<ResonanceData, EndfRetrievalError> {
-    let data = parse_endf(text)?;
+    verify_isotope(parse_endf(text)?, isotope)
+}
+
+fn verify_isotope(
+    data: ResonanceData,
+    isotope: &Isotope,
+) -> Result<ResonanceData, EndfRetrievalError> {
     if data.isotope != *isotope {
         return Err(EndfRetrievalError::IsotopeMismatch {
             expected: isotope_label(isotope),

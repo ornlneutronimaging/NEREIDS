@@ -165,6 +165,27 @@ fn independent_rml_section() {
 }
 
 #[test]
+fn file_three_energy_order() {
+    let text = include_str!("../../../../tests/data/synthetic/mf3_mt91_decreasing.endf");
+    let mut warnings = Vec::new();
+    let data = super::parse_endf_with_warnings(text, |w| warnings.push(w)).unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("MF=3 MT=91"));
+    assert_eq!(data.total_resonance_count(), 1);
+    assert_eq!(data.smooth.len(), 1);
+    assert_eq!(
+        data.smooth[&4].points,
+        [(1.5e6, 0.), (1.8e6, 1.), (1.8e6, 2.)]
+    );
+    for mt in [1, 2, 3, 18, 102] {
+        let required = text.replace("7237 3 91", &format!("7237 3{mt:3}"));
+        let error = parse_endf(&required).unwrap_err().to_string();
+        assert!(error.contains(&format!("MF=3 MT={mt}:")));
+        assert!(error.contains("1800000 eV") && error.contains("1700000 eV"));
+    }
+}
+
+#[test]
 fn single_material_cardinality() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/synthetic");
     for (name, reason) in [

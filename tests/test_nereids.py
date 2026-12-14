@@ -62,9 +62,17 @@ def test_create_resonance_data(iron):
     assert (iron.z, iron.a, iron.awr, iron.n_resonances, iron.l_values) == (26, 56, 55., 1, [0])
 
 
-def test_load_endf_file():
+def test_load_endf_file(tmp_path):
     data = nr.load_endf_file(str(DATA / "endf/parameters/Fe-56.endf"))
     assert (data.z, data.a, data.awr) == (26, 56, 55.45443)
+    source = DATA / "synthetic/mf3_mt91_decreasing.endf"
+    with pytest.warns(UserWarning, match=r"MF=3 MT=91.*1800000 eV.*1700000 eV"):
+        data = nr.load_endf_file(str(source))
+    assert (data.z, data.a, data.n_resonances) == (72, 178, 1)
+    required = tmp_path / "capture.endf"
+    required.write_text(source.read_text().replace("7237 3 91", "7237 3102"))
+    with pytest.raises(ValueError, match=r"capture\.endf.*MF=3 MT=102.*1800000 eV.*1700000 eV"):
+        nr.load_endf_file(str(required))
 
 
 def test_load_endf(monkeypatch, tmp_path):
