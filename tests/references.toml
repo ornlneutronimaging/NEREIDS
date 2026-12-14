@@ -1128,6 +1128,12 @@ source = "Convolution of two exp(-x^2/W^2) Gaussians gives the quadrature width 
 kind = "other-implementation"
 source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and brentq for total survival equal to float epsilon with alpha=1 and R=1e-20, beta=0.001 for the prompt distribution and beta=0.025 with the 0.35-microsecond channel triangle. Direct detector rows for signed input at equal and crossing prompt and storage rates."
 
+["nereids-physics::resolution::tests::moderator_bins_with_equal_widths"]
+kind = "other-implementation"
+fixture = "crates/nereids-physics/tests/data/moderator_bins.csv"
+generator = "scripts/moderator_bin_reference.py"
+version = "SciPy 1.18.1 hyp1f1 and Gauss-Legendre integration of the Erlang density and its exponential storage convolution for equal burst sigma and channel FWHM, including zero."
+
 ["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
 kind = "other-implementation"
 source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2. scripts/moderator_bin_reference.py generates crates/nereids-physics/tests/data/moderator_bins.csv by Gauss-Legendre integration over incident time and emission delay with the Erlang density and its exponential storage convolution (SciPy 1.18.1 hyp1f1), including multiple source energies, unequal folds, and consecutive and deep-tail bins."

@@ -423,6 +423,67 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
     );
 }
 
+fn moderator(r: f64, beta: f64, burst: f64, channel: f64) -> IkedaCarpenter {
+    let grid = SynthesisGrid {
+        e_min_ev: 5.,
+        e_max_ev: 300.,
+        n_energies: 3,
+        n_tau: 129,
+    };
+    let p = IkedaCarpenterParams {
+        alpha: EnergyLaw::SqrtE { a0: 0.48, a1: 0.27 },
+        burst_sigma_us: Some(burst),
+        channel_fwhm_us: Some(channel),
+        ..IkedaCarpenterParams::constant(1., beta, r)
+    };
+    IkedaCarpenter::new(p, 25., &grid).unwrap()
+}
+
+fn check_moderator_bins(equal_widths: bool) {
+    let mut largest = 0.0_f64;
+    let mut checked = 0;
+    for row in include_str!("../../tests/data/moderator_bins.csv")
+        .lines()
+        .skip(1)
+    {
+        let v: Vec<f64> = row.split(',').map(|x| x.parse().unwrap()).collect();
+        let (burst, channel) = (v[2], v[3]);
+        if (burst == channel) != equal_widths {
+            continue;
+        }
+        let res = Resolution::IkedaCarpenter(Arc::new(moderator(v[0], v[1], burst, channel)));
+        let source = v[4];
+        let k = v[6] as usize;
+        let edges: Vec<_> = (0..=k + 1)
+            .filter(|&j| j < 4 || j >= k)
+            .map(|j| v[5] + 0.16 * j as f64)
+            .collect();
+        let grid = FlightTimeGrid::on_boundaries(
+            (0..=8)
+                .map(|i| source - 0.1 + 0.025 * f64::from(i))
+                .collect(),
+            8,
+        )
+        .unwrap();
+        let q = DetectorQuadrature::on_grid(&res, &edges, grid, None, 0., 1e-6, true).unwrap();
+        let mass = *q
+            .integrate(&vec![1.; q.grid.nodes().len()])
+            .unwrap()
+            .last()
+            .unwrap();
+        largest = largest.max((mass - v[7]).abs() / v[7]);
+        assert!((mass - v[7]).abs() < 1e-8 * v[7], "{row}: {mass}");
+        checked += 1;
+    }
+    assert!(checked > 0);
+    eprintln!("{checked} independent bin integrals, largest relative error {largest:e}");
+}
+
+#[test]
+fn moderator_bins_with_equal_widths() {
+    check_moderator_bins(true);
+}
+
 #[test]
 fn folded_moderator_quadrature_between_references() {
     let params = IkedaCarpenterParams {
@@ -447,24 +508,9 @@ fn folded_moderator_quadrature_between_references() {
     {
         assert!((p - expected).abs() < 0.001);
     }
-    let grid = SynthesisGrid {
-        e_min_ev: 5.,
-        e_max_ev: 300.,
-        n_energies: 3,
-        n_tau: 129,
-    };
-    let make = |r, beta, burst, channel| {
-        let p = IkedaCarpenterParams {
-            alpha: EnergyLaw::SqrtE { a0: 0.48, a1: 0.27 },
-            burst_sigma_us: Some(burst),
-            channel_fwhm_us: Some(channel),
-            ..IkedaCarpenterParams::constant(1., beta, r)
-        };
-        IkedaCarpenter::new(p, 25., &grid).unwrap()
-    };
     for (burst, channel) in [(true, false), (false, true), (true, true)] {
         let bin = |width| {
-            let ic = make(
+            let ic = moderator(
                 0.13,
                 0.1,
                 if burst { width } else { 0. },
@@ -478,35 +524,7 @@ fn folded_moderator_quadrature_between_references() {
         assert!(((bin(0.002) - zero) / change - 4.).abs() < 0.001);
         assert!((bin(6e-6) - zero).abs() < 1e-10);
     }
-    let mut largest = 0.0_f64;
-    for row in include_str!("../../tests/data/moderator_bins.csv")
-        .lines()
-        .skip(1)
-    {
-        let v: Vec<f64> = row.split(',').map(|x| x.parse().unwrap()).collect();
-        let res = Resolution::IkedaCarpenter(Arc::new(make(v[0], v[1], v[2], v[3])));
-        let source = v[4];
-        let k = v[6] as usize;
-        let edges: Vec<_> = (0..=k + 1)
-            .filter(|&j| j < 4 || j >= k)
-            .map(|j| v[5] + 0.16 * j as f64)
-            .collect();
-        let grid = FlightTimeGrid::on_boundaries(
-            (0..=8)
-                .map(|i| source - 0.1 + 0.025 * f64::from(i))
-                .collect(),
-            8,
-        )
-        .unwrap();
-        let q = DetectorQuadrature::on_grid(&res, &edges, grid, None, 0., 1e-6, true).unwrap();
-        let mass = *q
-            .integrate(&vec![1.; q.grid.nodes().len()])
-            .unwrap()
-            .last()
-            .unwrap();
-        largest = largest.max((mass - v[7]).abs() / v[7]);
-        assert!((mass - v[7]).abs() < 1e-8 * v[7], "{row}: {mass}");
-    }
+    check_moderator_bins(false);
     for (burst, channel) in [
         (0., 0.1),
         (0., 1.),
@@ -516,7 +534,7 @@ fn folded_moderator_quadrature_between_references() {
         (0.8, 0.),
         (2., 0.),
     ] {
-        let res = Resolution::IkedaCarpenter(Arc::new(make(0.13, 0.1, burst, channel)));
+        let res = Resolution::IkedaCarpenter(Arc::new(moderator(0.13, 0.1, burst, channel)));
         let edges = [127.8, 127.96, 128.12, 128.28, 133.8, 133.96, 180., 180.16];
         let project = |compact| {
             let grid =
@@ -534,13 +552,12 @@ fn folded_moderator_quadrature_between_references() {
             );
         }
     }
-    eprintln!("largest relative error in independent bin integral {largest:e}");
     let edges: Vec<_> = (0..=91).map(|i| 127.8 + f64::from(i) * 0.16).collect();
     for (fraction, beta, expected) in [
         (0.13, 0.1, 3.7623359887561433e-7),
         (0.134, 0.1286, 1.0107573280931877e-8),
     ] {
-        let res = Resolution::IkedaCarpenter(Arc::new(make(fraction, beta, 0., 0.)));
+        let res = Resolution::IkedaCarpenter(Arc::new(moderator(fraction, beta, 0., 0.)));
         let window = res.detector_window(&edges, 1e-6).unwrap();
         assert!((window.max_pre_origin_fraction - expected).abs() < 1e-16);
         let refusal = res.detector_window(&edges, 1e-8).unwrap_err().to_string();
@@ -570,7 +587,7 @@ fn folded_moderator_quadrature_between_references() {
         }
     }
     let response = |fraction| {
-        let pulse = Resolution::IkedaCarpenter(Arc::new(make(fraction, 0.1, 0., 0.)));
+        let pulse = Resolution::IkedaCarpenter(Arc::new(moderator(fraction, 0.1, 0., 0.)));
         let q = pulse
             .detector_quadrature_with_limit(&edges[..5], &[], &[], 0, 4, 1e-6)
             .unwrap();
@@ -597,13 +614,13 @@ fn folded_moderator_quadrature_between_references() {
         eprintln!("R={r:.3e}, delta chi-square={cost:.6e}");
         assert!(cost < 1e-12);
     }
-    let prompt = Resolution::IkedaCarpenter(Arc::new(make(0., 0.1, 0., 0.)));
+    let prompt = Resolution::IkedaCarpenter(Arc::new(moderator(0., 0.1, 0., 0.)));
     let message = prompt
         .detector_window(&[0.5, 0.66], 1e-6)
         .unwrap_err()
         .to_string();
     assert!(message.contains("slowing-down rate") && !message.contains("storage lifetime"));
-    let truth = Resolution::IkedaCarpenter(Arc::new(make(0.13, 0.1, 0., 0.)));
+    let truth = Resolution::IkedaCarpenter(Arc::new(moderator(0.13, 0.1, 0., 0.)));
     let refusal = truth
         .detector_window(&[110., 110.16], 1e-6)
         .unwrap_err()
