@@ -42,10 +42,6 @@ fn config() -> CountsConfig {
     CountsConfig {
         groups: vec![group(2.0)],
         temperature: Parameter::fixed(0.0),
-        beam: Beam::FixedShape(nereids_core::types::BeamShape {
-            knots_us: vec![100., 110.],
-            coefficients: vec![0.0; 4],
-        }),
         ..CountsConfig::default()
     }
 }
@@ -62,16 +58,24 @@ fn density_gain_and_log_transmission_variance() {
         1.0 / 80.0 + 1.0 / 100.0,
         1e-9,
     );
-    close(f.beam_shape.coefficients[0], 100.0_f64.ln(), 1e-8);
+    close(f.expected_open[0], 100., 1e-5);
     assert_eq!(f.degrees_of_freedom, 0);
-    let mut free = config();
-    free.beam = Beam::Free;
-    let f = fit_counts(&data(5), &calibration(), &free).unwrap();
-    close(f.densities[0], -(0.4_f64).ln() / 2.0, 2e-8);
-    for c in f.beam_shape.coefficients {
-        close(c, 100.0_f64.ln(), 2e-8);
-    }
-
+    let mut sparse = data(5);
+    sparse.open.fill(0);
+    sparse.sample[1] = 0;
+    let mut cfg = config();
+    cfg.groups[0].density = Parameter::fixed(0.);
+    let f = fit_counts(&sparse, &calibration(), &cfg).unwrap();
+    assert_eq!(f.uniform_fallback_bins, 5);
+    assert_eq!(f.degrees_of_freedom, 4);
+    assert_eq!(f.residuals[1], 0.);
+    sparse.background[0] = Some(vec![1.; 5].into());
+    assert_eq!(
+        fit_counts(&sparse, &calibration(), &cfg)
+            .unwrap()
+            .degrees_of_freedom,
+        5
+    );
     let d = data(4);
     let mut c = calibration();
     c.resolution = Resolution::Gaussian(GaussianParams::new(10., 14.27, 0.01, 0.).unwrap());
@@ -140,71 +144,31 @@ fn sample_normalization_and_group_density() {
     let (o, s) = m.predict(&p).unwrap();
     p[m.norm_start] = 1.5;
     let (o2, s2) = m.predict(&p).unwrap();
-    assert_eq!(o, o2);
-    close(s2[0], 1.5 * s[0], 1e-13);
+    close(s2[0] / o2[0], 1.5 * s[0] / o[0], 1e-13);
 
     let mut d = data(200);
     d.excluded = Some((0..200).map(|i| !(110..130).contains(&i)).collect());
     let mut cfg = config();
-    cfg.beam = Beam::Free;
-    cfg.interior_knots = 5;
     cfg.reference_energy_ev = Some(c.energy_scale.energy_ev(220.));
     cfg.normalization[2] = Parameter::fixed(-1.);
     let f = fit_counts(&d, &c, &cfg).unwrap();
-    assert_eq!(f.beam_shape.coefficients.len(), 9);
-    assert!(
-        f.covariance[2..11]
-            .iter()
-            .enumerate()
-            .all(|(i, r)| r[2 + i].unwrap() > 0.)
-    );
-    let resolution = Resolution::Gaussian(GaussianParams::new(25., 1., 0., 3.).unwrap());
-    let edges: Vec<_> = (83..=180).map(f64::from).collect();
-    let q = resolution
-        .detector_quadrature(&edges, &[], &[], 0, 4)
-        .unwrap();
-    let spline = BeamSpline::log_uniform(&q.grid, 8).unwrap();
-    assert!((25. ..35.).contains(&q.grid.cell_boundaries()[0]));
-    assert!(
-        spline
-            .interior_knots()
-            .iter()
-            .filter(|&&u| (83. ..180.).contains(&u))
-            .count()
-            >= 3
-    );
-    let mut cfg = config();
-    cfg.beam = Beam::Free;
-    cfg.interior_knots = 8;
-    let d = CountsData {
-        bin_edges_us: edges.into(),
-        ..data(97)
-    };
-    let c = Calibration::new(EnergyScale::nominal(25.), resolution);
-    let model = CountsModel::new(&d, &c, &cfg).unwrap();
-    assert_eq!(model.norm_start - model.beam_start, 12);
+    assert_eq!(f.degrees_of_freedom, 19);
 }
 
 #[test]
 fn delta_bins_and_analytic_jacobian() {
     grid::moderator_zero_weight_nodes();
-    beam::edges_and_mask();
-    beam::refinement_budget();
     let mut d = data(5);
     d.background = [
         Some(vec![0.0, 1.0, 2.0, 3.0, 1.0].into()),
         Some(vec![1.0, 2.0, 3.0, 2.0, 1.0].into()),
     ];
     let c = calibration();
-    let mut cfg = config();
-    cfg.beam = Beam::Free;
+    let cfg = config();
     let m = CountsModel::new(&d, &c, &cfg).unwrap();
-    let mut p = m.fit_start();
-    for &coefficient in &p[m.beam_start..m.norm_start] {
-        close(coefficient, (493_f64 / 5.).ln(), 1e-12);
-    }
-    p[m.beam_start..m.norm_start].fill(100_f64.ln());
-    let (o, s) = m.predict(&p).unwrap();
+    let p = m.fit_start();
+    let means = predict_counts_at_level(&d, &c, &cfg, &[100.; 5], 0).unwrap();
+    let (o, s) = means.split_at(5);
     for k in 0..5 {
         close(o[k], 100.0 + d.background[0].as_ref().unwrap()[k], 1e-10);
         close(
@@ -213,26 +177,25 @@ fn delta_bins_and_analytic_jacobian() {
             1e-10,
         );
     }
-    let mut high = d.clone();
-    high.background[0] = Some(vec![101.; 5].into());
-    let high_model = CountsModel::new(&high, &c, &cfg).unwrap();
-    for &coefficient in &high_model.fit_start()[m.beam_start..m.norm_start] {
-        close(coefficient, 100_f64.ln(), 1e-12);
-    }
     let jac = m.jacobian(&p).unwrap();
+    let (o, s) = m.predict(&p).unwrap();
+    let loss = |v: &[f64]| {
+        let (mut open, sample) = m.predict(v).unwrap();
+        open.extend(sample);
+        crate::poisson::half_deviance(&d.observed(), &open).unwrap()
+    };
     for i in (0..p.len()).filter(|&i| i != cfg.groups.len()) {
         let mut a = p.clone();
         let mut b = p.clone();
         a[i] -= 1e-5;
         b[i] += 1e-5;
-        let (ao, as_) = m.predict(&a).unwrap();
-        let (bo, bs) = m.predict(&b).unwrap();
-        for (row, (x, y)) in jac
+        let gradient = jac
             .iter()
-            .zip(ao.into_iter().chain(as_).zip(bo.into_iter().chain(bs)))
-        {
-            close(row[i], (y - x) / 2e-5, 1e-6);
-        }
+            .zip(o.iter().chain(&s))
+            .zip(d.observed())
+            .map(|((row, mu), y)| row[i] * (1. - y.unwrap() as f64 / mu))
+            .sum();
+        close(gradient, (loss(&b) - loss(&a)) / 2e-5, 1e-6);
     }
 }
 
@@ -293,12 +256,16 @@ fn map_and_invalid_acquisitions() {
     pixels[4].sample.fill(0);
     pixels[4].open.fill(0);
     let selected = [0, 2, 3, 4, 5, 6, 7];
+    let visitor = CountsConfig {
+        uniform_flux: true,
+        ..cfg.clone()
+    };
     let run = |threads, stop| {
         let mut results = Vec::new();
         visit_counts_pixels(
             selected.len(),
             &c,
-            &cfg,
+            &visitor,
             &FitControl {
                 threads: Some(threads),
                 ..FitControl::new(cfg.max_iterations)
@@ -330,20 +297,18 @@ fn map_and_invalid_acquisitions() {
         assert!(serial.iter().all(|(pixel, _)| *pixel != 1));
         assert_eq!(serial[3], (4, Err(CountsError::NoCounts)));
         assert_eq!(
-            serial[1].1.as_ref().unwrap().3 + 2,
+            serial[1].1.as_ref().unwrap().3 + 1,
             serial[0].1.as_ref().unwrap().3
         );
     }
-    cfg.beam = Beam::Free;
-    cfg.shared_beam_shape = true;
     let calls = std::cell::RefCell::new(vec![]);
     cfg.keep_map_spectra = true;
     let partial = map_counts(&cube, &c, &cfg, &|done, total| {
         calls.borrow_mut().push((done, total));
-        done == 3
+        done == 2
     })
     .unwrap();
-    assert_eq!(calls.into_inner(), [(0, 4), (1, 4), (2, 4), (3, 4)]);
+    assert_eq!(calls.into_inner(), [(0, 3), (1, 3), (2, 3)]);
     assert!(!partial.complete);
     assert_eq!(partial.fits.len(), 2);
     assert_eq!(partial.fits[1].as_ref().unwrap().expected_sample.len(), 8);
@@ -408,18 +373,15 @@ fn scipy_sloped_beam_and_reference_calibration() {
     c.resolution = Resolution::Gaussian(GaussianParams::new(10.0, 0.6, 0.0, 0.7).unwrap());
     let mut cfg = config();
     cfg.groups = vec![resonance()];
-    let (first, last) = c.resolution.detector_flight_bounds(97.0, 107.0).unwrap();
-    let coeff: Vec<_> = (0..4)
-        .map(|i| 0.32 * (first + (last - first) * f64::from(i) / 3.0 - 102.0))
-        .collect();
-    cfg.beam = Beam::FixedShape(BeamShape {
-        knots_us: vec![first, last],
-        coefficients: coeff,
-    });
-    cfg.nodes_per_bin = 12;
-    let model = CountsModel::new(&d, &c, &cfg).unwrap();
-    let params: Vec<_> = model.parameters.iter().map(|p| p.initial).collect();
-    let (open, sample) = model.predict(&params).unwrap();
+    cfg.incident_flux = Some(
+        (0..=680)
+            .map(|i| {
+                let t = 55. + 0.1 * f64::from(i);
+                (t, (0.32 * (t - 102.)).exp())
+            })
+            .collect(),
+    );
+    cfg.nodes_per_bin = 4;
     let reference: Vec<(f64, f64)> = include_str!("model_tests/detector_counts.csv")
         .lines()
         .map(|line| {
@@ -427,9 +389,11 @@ fn scipy_sloped_beam_and_reference_calibration() {
             (a.parse().unwrap(), b.parse().unwrap())
         })
         .collect();
+    let open: Vec<_> = reference.iter().map(|x| x.0).collect();
+    let means = predict_counts_at_level(&d, &c, &cfg, &open, 0).unwrap();
     for (k, &(o, s)) in reference.iter().enumerate() {
-        close(open[k], o, 2e-7);
-        close(sample[k], s, 2e-7);
+        close(means[k], o, 2e-7);
+        close(means[k + 10], s, 2e-7);
         d.open[k] = (o * 1e7).round() as u64;
         d.sample[k] = (s * 1e7).round() as u64;
     }
@@ -521,10 +485,6 @@ fn thermal_jacobian_and_resonance_window() {
         lower: 250.,
         upper: 500.,
     };
-    cfg.beam = Beam::FixedShape(nereids_core::types::BeamShape {
-        knots_us: vec![100., 110.],
-        coefficients: vec![2e6_f64.ln(); 4],
-    });
     c.resolution = Resolution::Gaussian(GaussianParams::new(10., 0.04, 0., 0.).unwrap());
     let fit = fit_counts(&d, &c, &cfg).unwrap();
     close(fit.temperature_k, 400., 0.1);
@@ -532,10 +492,8 @@ fn thermal_jacobian_and_resonance_window() {
 }
 
 #[test]
-fn pooled_shape_and_model_domains() {
+fn pooled_rates_and_model_domains() {
     let mut cfg = config();
-    cfg.beam = Beam::Free;
-    cfg.shared_beam_shape = true;
     let c = calibration();
     let mut isotope = group(0.);
     let table = Arc::make_mut(&mut isotope.members[0].0)
@@ -567,15 +525,9 @@ fn pooled_shape_and_model_domains() {
     let first = regions[0].clone();
     regions[1].excluded = Some((0..40).map(|i| i == 0 || i == 17).collect());
     let map = map_counts(&CountsCube { regions }, &c, &cfg, &|_, _| false).unwrap();
-    for (fit, (gain, density)) in map.fits.into_iter().zip(truth) {
+    for (fit, (_, density)) in map.fits.into_iter().zip(truth) {
         let fit = fit.unwrap();
-        assert!(fit.beam_shape_held);
-        close(fit.densities[0], density, 2e-6);
-        assert_eq!(fit.beam_shape.coefficients.len(), 4);
-        for (i, value) in fit.beam_shape.coefficients.iter().enumerate() {
-            assert_eq!(fit.beam_shape.knots_us, [101., 140.]);
-            close(*value, gain.ln() + 0.02 * (1. + 39. * i as f64 / 3.), 2e-6);
-        }
+        close(fit.densities[0], density, fit.density_errors[0].unwrap());
     }
     cfg.nodes_per_bin = 0;
     assert!(matches!(
@@ -583,12 +535,6 @@ fn pooled_shape_and_model_domains() {
         Err(CountsError::Grid(GridError::ZeroNodes))
     ));
     cfg.nodes_per_bin = 1;
-    cfg.interior_knots = usize::MAX;
-    assert!(matches!(
-        fit_counts(&first, &c, &cfg),
-        Err(CountsError::Spline(_))
-    ));
-    cfg.interior_knots = 0;
     cfg.normalization[0] = Parameter::fixed(-1.0);
     assert!(matches!(
         fit_counts(&first, &c, &cfg),
@@ -612,7 +558,6 @@ fn pooled_shape_and_model_domains() {
     ));
 }
 
-mod beam;
 mod grid;
 
 #[test]
@@ -737,6 +682,24 @@ fn poisson_joint_geometry_calibration() {
         },
         kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.); 3]),
     };
+    let mut cfg = config();
+    cfg.groups = r.composition.clone();
+    cfg.groups[0].density = Parameter {
+        initial: 0.017,
+        lower: 0.,
+        upper: 1.,
+    };
+    let known = Calibration::new(
+        EnergyScale {
+            t0_us: 1.7,
+            flight_path_m: 9.75,
+        },
+        Resolution::Gaussian(GaussianParams::new(9.75, 0., 0., 0.).unwrap()),
+    );
+    let fit = fit_counts(&d, &known, &cfg).unwrap();
+    let dof = fit.degrees_of_freedom as f64;
+    close(fit.densities[0], 0.02, fit.density_errors[0].unwrap());
+    close(2. * fit.half_deviance, dof, 3. * (2. * dof).sqrt());
     let built = crate::model::SPECTRUM_BUILDS.get();
     let (fitted, stats) = calibrate_counts(&d, &r, &config()).unwrap();
     assert_eq!(stats.threads_used, 1);
@@ -764,4 +727,47 @@ fn poisson_joint_geometry_calibration() {
     close(fitted.energy_scale.t0_us, 1.7, 3. * st);
     close(fitted.energy_scale.flight_path_m, 9.75, 3. * sl);
     close(cov[0][1].unwrap() / (st * sl), -0.97, 0.04);
+}
+
+#[test]
+fn sparse_pixel_density() {
+    let pmf = |mean: f64, k: u64| (1..=k).fold((-mean).exp(), |mass, i| mass * mean / i as f64);
+    let mut open = Vec::new();
+    let mut sample = Vec::new();
+    let (mut total, mut weight) = (0., 0.);
+    for o in 0..=12 {
+        for s in 0..=9 {
+            let n = (512. * pmf(3., o) * pmf(1.5, s)).round() as usize;
+            open.extend(std::iter::repeat_n(o, n));
+            sample.extend(std::iter::repeat_n(s, n));
+            if o * s > 0 {
+                let t = s as f64 / o as f64;
+                let w = n as f64 / (t * t * (1. / s as f64 + 1. / o as f64));
+                total += w * t;
+                weight += w;
+            }
+        }
+    }
+    let variance = |v: &[u64]| 0.25 / v.iter().sum::<u64>() as f64;
+    let expected_se = (variance(&sample) + variance(&open)).sqrt();
+    let d = CountsData {
+        exposure_ratio: 1.,
+        bin_edges_us: (0..=open.len()).map(|k| 100. + k as f64).collect(),
+        open,
+        sample,
+        ..Default::default()
+    };
+    let map = map_counts(
+        &CountsCube { regions: vec![d] },
+        &calibration(),
+        &config(),
+        &|_, _| false,
+    )
+    .unwrap();
+    let fit = map.fits[0].as_ref().unwrap();
+    let truth = 0.5 * 2_f64.ln();
+    let se = fit.density_errors[0].unwrap();
+    close(fit.densities[0], truth, se);
+    close(se, expected_se, 1e-8);
+    assert!(-0.5 * (total / weight).ln() - truth > 5. * se);
 }

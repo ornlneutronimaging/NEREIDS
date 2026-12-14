@@ -96,7 +96,6 @@ struct CalibrationModel<'a> {
     reference: &'a Reference,
     geometry: Vec<Parameter>,
     parameter_names: &'a [String],
-    log_intensities: std::ops::Range<usize>,
 }
 
 impl CalibrationModel<'_> {
@@ -125,15 +124,13 @@ impl CalibrationModel<'_> {
 
     fn predict(&self, p: &[f64]) -> Result<Vec<f64>, CountsError> {
         let model = self.prepare(p)?;
-        let (mut open, sample) = model.predict(&p[self.geometry.len()..])?;
-        open.extend(sample);
-        Ok(open)
+        Ok(model.evaluate(&p[self.geometry.len()..], false)?.0)
     }
     fn derivatives(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, CountsError> {
         let model = self.prepare(p)?;
         let n = self.geometry.len();
-        let mut rows = model
-            .jacobian(&p[n..])?
+        let (ratios, jac) = model.evaluate(&p[n..], true)?;
+        let mut rows = jac
             .into_iter()
             .map(|row| {
                 let mut r = vec![0.0; n];
@@ -176,7 +173,7 @@ impl CalibrationModel<'_> {
                 }
             }
         }
-        Ok(rows)
+        model.projected(&p[n..], &ratios, rows, n)
     }
     fn column(&self, p: &[f64], i: usize) -> Result<Vec<f64>, CountsError> {
         let base = self.cache.borrow().clone();
@@ -200,7 +197,7 @@ impl CalibrationModel<'_> {
         }
         let is_shape = i >= 2 && matches!(self.reference.kernel, CalibrationKernel::Moderator(_));
         if is_shape && i >= 6 && !self.reference.variance(i) && p[i] == 0. {
-            return Ok(vec![0.; self.data.open.len() * 2]);
+            return Ok(vec![0.; self.data.open.len()]);
         }
 
         let feasible = |v: &mut [f64]| {
@@ -284,16 +281,21 @@ impl CalibrationModel<'_> {
 }
 impl PoissonModel for CalibrationModel<'_> {
     fn trust_region(&self) -> bool {
-        true
+        self.data.background.iter().all(Option::is_none)
     }
-    fn log_intensities(&self) -> std::ops::Range<usize> {
-        self.log_intensities.clone()
+    fn has_background(&self) -> bool {
+        self.data.background.iter().any(Option::is_some)
+    }
+    fn bins(&self, _: &[Option<u64>]) -> usize {
+        self.data.informative_bins()
     }
     fn singular_information(&self, columns: &[usize]) -> PoissonError {
         crate::fit::singular_parameters(self.parameter_names, columns)
     }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
-        self.predict(p).map_err(PoissonError::Model)
+        self.prepare(p)
+            .map_err(PoissonError::Model)?
+            .expected(&p[self.geometry.len()..])
     }
     fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
         self.derivatives(p).map_err(PoissonError::Model)
@@ -320,7 +322,7 @@ fn group_plans(config: &CountsConfig) -> Result<Vec<GroupPlan<'_>>, CountsError>
 
 /// Computes the paired count means for a calibration grid level.
 ///
-/// Supply free-beam coefficients or the held shape's log gain. Other parameters use their configured initial values. Open bins precede sample bins.
+/// Supply expected open counts before background in detector order. Open bins precede sample bins.
 pub fn predict_counts_at_level(
     data: &CountsData,
     calibration: &Calibration,
@@ -334,6 +336,23 @@ pub fn predict_counts_at_level(
             "count predictions need a fixed temperature and a grid level from 0 to 3",
         ));
     }
+    if beam.len() != data.open.len()
+        || beam
+            .iter()
+            .enumerate()
+            .any(|(i, &b)| data.included(i) && (!b.is_finite() || b < 0.))
+    {
+        return Err(CountsError::InvalidInput(
+            "supply nonnegative expected open counts per bin",
+        ));
+    }
+    let mut weighted = config.clone();
+    if !config.uniform_flux && config.incident_flux.is_none() {
+        weighted.incident_flux = Some(crate::profile::rates(&data.bin_edges_us, beam, |i| {
+            data.included(i)
+        }));
+    }
+    let config = &weighted;
     let resolved = crate::fit::initial_moderator(config, calibration)?;
     let calibration = resolved.as_ref().unwrap_or(calibration);
     let plans = group_plans(config)?;
@@ -347,14 +366,15 @@ pub fn predict_counts_at_level(
         Some(&sources),
     )?;
     let model = CountsModel::for_region(data, config, Arc::new(prepared))?;
-    if model.norm_start - model.beam_start != beam.len() {
-        return Err(CountsError::InvalidInput(
-            "incorrect number of beam coefficients",
-        ));
-    }
-    let mut p: Vec<_> = model.parameters.iter().map(|v| v.initial).collect();
-    p[model.beam_start..model.norm_start].copy_from_slice(beam);
-    model.expected(&p).map_err(CountsError::from)
+    let p = model.fit_start();
+    let (ratios, _) = model.evaluate(&p, false)?;
+    let (mut open, sample): (Vec<_>, Vec<_>) = model
+        .pairs(&p, &ratios, Some(beam))?
+        .iter()
+        .map(|pair| pair.means())
+        .unzip();
+    open.extend(sample);
+    Ok(open)
 }
 
 pub(crate) fn calibration_workers(limit: Option<usize>, bins: usize, columns: usize) -> usize {
@@ -387,7 +407,7 @@ pub fn calibrate_counts_with_control(
     control: &FitControl,
 ) -> Result<(Calibration, CalibrationStatistics), CountsError> {
     data.validate()?;
-    let mut config = config.clone();
+    let mut config = config.with_rates(data)?;
     config.groups = reference.composition.clone();
     config.temperature = Parameter::fixed(reference.temperature_k);
     if reference
@@ -438,7 +458,6 @@ fn fit_reference(
             p.upper = p.upper.powi(2);
         }
     }
-    let n = geometry.len();
     let mut start: Vec<_> = geometry.iter().map(|p| p.initial).collect();
     let mut bounds: Vec<_> = geometry.iter().map(|p| (p.lower, p.upper)).collect();
 
@@ -461,10 +480,8 @@ fn fit_reference(
         reference,
         geometry,
         parameter_names: &[],
-        log_intensities: 0..0,
     };
     let counts_model = model.prepare(&start)?;
-    let log_intensities = n + counts_model.beam_start..n + counts_model.norm_start;
     start.extend(counts_model.fit_start());
     for p in &counts_model.parameters {
         bounds.push((p.lower, p.upper));
@@ -481,19 +498,14 @@ fn fit_reference(
         .chain(widths.iter().copied())
         .collect();
     let mut parameter_names: Vec<_> = roles.iter().map(ToString::to_string).collect();
-    parameter_names.extend(crate::fit::counts_parameter_names(
-        config,
-        data,
-        counts_model.norm_start - counts_model.beam_start,
-    ));
+    parameter_names.extend(crate::fit::counts_parameter_names(config, data));
     let observed = data.observed();
     crate::fit::check_observations(
         bounds.iter().map(|(lo, hi)| lo < hi),
-        observed.iter().flatten().count(),
+        data.informative_bins(),
         || parameter_names.clone(),
     )?;
     model.parameter_names = &parameter_names;
-    model.log_intensities = log_intensities;
     let mut offset = 0;
     let mut repeats = 0;
     let (mut fit, max_grid_shift, fraction) = loop {
@@ -623,6 +635,7 @@ fn fit_reference(
         .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
     let stats = CalibrationStatistics {
+        uniform_fallback_bins: fitted.prepared.fallback,
         threads_used: model.workers,
         statistic: FitStatistic::Deviance(2. * fit.half_deviance),
         degrees_of_freedom: fit.degrees_of_freedom,
@@ -671,7 +684,6 @@ pub(crate) fn moderator_columns(
     data: &CountsData,
     config: &CountsConfig,
     reference: &Reference,
-    beam: &[f64],
     level: usize,
     columns: bool,
 ) -> (Vec<Vec<f64>>, [[Vec<f64>; 2]; 3]) {
@@ -693,12 +705,9 @@ pub(crate) fn moderator_columns(
         cache: Default::default(),
         layout: Default::default(),
         parameter_names: &[],
-        log_intensities: 0..0,
     };
     let base = model.prepare(&point).unwrap();
-    let mut params: Vec<_> = base.parameters.iter().map(|x| x.initial).collect();
-    params[base.beam_start..base.norm_start].copy_from_slice(beam);
-    point.extend(params);
+    point.extend(base.fit_start());
     assert!(Arc::ptr_eq(
         model.layout.get().unwrap(),
         model.clone().layout.get().unwrap()

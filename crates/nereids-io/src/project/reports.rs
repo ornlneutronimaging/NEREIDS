@@ -49,8 +49,6 @@ fn valid_fit(f: &FitReport) -> bool {
                 c.expected_sample.len(),
                 c.scaled_open.len(),
                 c.observed_transmission.len(),
-                c.open_residuals.values.len(),
-                c.sample_residuals.values.len(),
             ]
             .into_iter()
             .all(|len| len == bins),
@@ -76,6 +74,7 @@ fn validate(reports: &ProjectReports) -> Result<(), IoError> {
                 m.iterations.dim(),
                 m.termination.dim(),
                 m.dropped_bins.dim(),
+                m.uniform_fallback_bins.dim(),
                 m.reference_ev.dim(),
                 m.max_shift.dim(),
                 m.refinement_level.dim(),

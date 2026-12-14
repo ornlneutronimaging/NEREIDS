@@ -1,7 +1,4 @@
-use super::{
-    Bounds, MAX_LOG_INTENSITY_STEP, PoissonError, PoissonModel, Scoring, Step, active_bounds,
-    half_deviance,
-};
+use super::{Bounds, PoissonError, PoissonModel, Scoring, Step, active_bounds, half_deviance};
 use crate::CountsError;
 use nereids_physics::resolution::ResolutionError;
 
@@ -88,22 +85,7 @@ impl Region {
         truncated: bool,
     ) -> Option<Result<Step, PoissonError>> {
         let local: Vec<_> = fisher.free.iter().map(|&j| p[j]).collect();
-        let logs = model.log_intensities();
-        let limits: Vec<_> = fisher
-            .free
-            .iter()
-            .map(|&j| {
-                let (lo, hi) = bounds[j];
-                if logs.contains(&j) {
-                    (
-                        lo.max(p[j] - MAX_LOG_INTENSITY_STEP),
-                        hi.min(p[j] + MAX_LOG_INTENSITY_STEP),
-                    )
-                } else {
-                    (lo, hi)
-                }
-            })
-            .collect();
+        let limits: Vec<_> = fisher.free.iter().map(|&j| bounds[j]).collect();
         let indices: Vec<_> = (0..local.len()).collect();
         let full = fisher
             .direction(&fisher.information, &local, &limits, &indices, 0.)
@@ -192,7 +174,7 @@ impl Region {
                     mu,
                     &jac,
                     &active_bounds(&trial, bounds),
-                    counts.iter().flatten().count(),
+                    model.bins(counts),
                 )?;
                 Ok((gain, Some((value, scoring))))
             };

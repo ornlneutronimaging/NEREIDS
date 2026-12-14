@@ -33,9 +33,7 @@ pub struct MapReport {
     #[serde(default)]
     pub failure_messages: BTreeMap<usize, String>,
     pub status_counts: BTreeMap<String, usize>,
-    pub shared_beam: Option<Vec<f64>>,
-    #[serde(default)]
-    pub beam_knots_us: Vec<f64>,
+    pub uniform_fallback_bins: Array2<usize>,
     #[serde(default)]
     pub solver_failures: BTreeMap<usize, SolverFailure>,
     pub domain_excluded: Vec<bool>,

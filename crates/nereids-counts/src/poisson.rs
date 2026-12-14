@@ -11,11 +11,11 @@ pub(crate) trait PoissonModel {
     fn trust_region(&self) -> bool {
         false
     }
-    fn log_intensities(&self) -> std::ops::Range<usize> {
-        0..0
-    }
-    fn integrated_beam_only(&self) -> bool {
+    fn has_background(&self) -> bool {
         false
+    }
+    fn bins(&self, counts: &[Option<u64>]) -> usize {
+        counts.iter().flatten().count()
     }
     fn singular_information(&self, _columns: &[usize]) -> PoissonError {
         PoissonError::SingularInformation
@@ -113,7 +113,7 @@ impl std::fmt::Display for PoissonError {
 
 impl std::error::Error for PoissonError {}
 
-fn bin_deviance(y: f64, mu: f64) -> f64 {
+pub(crate) fn bin_deviance(y: f64, mu: f64) -> f64 {
     if y == 0.0 {
         return mu;
     }
@@ -155,7 +155,6 @@ pub(crate) fn half_deviance(
 
 type Bounds = [(f64, f64)];
 
-const MAX_LOG_INTENSITY_STEP: f64 = 10.;
 const SCORE_TOLERANCE: f64 = 1e-4;
 const GAIN_ROUNDOFF: f64 = 64. * f64::EPSILON;
 
@@ -498,10 +497,10 @@ pub(crate) fn fit_poisson(
     if start.len() != bounds.len() {
         return Err(PoissonError::InvalidDimensions);
     }
-    if !counts.iter().flatten().any(|&y| y > 0) {
+    if !model.has_background() && !counts.iter().flatten().any(|&y| y > 0) {
         return Err(PoissonError::NoCounts);
     }
-    let included = counts.iter().flatten().count();
+    let included = model.bins(counts);
     let mut parameters = Vec::with_capacity(start.len());
     for (i, (&x, &(lo, hi))) in start.iter().zip(bounds).enumerate() {
         if !x.is_finite()
@@ -636,7 +635,8 @@ pub(crate) fn fit_poisson(
                 }
             }
         }
-        let degrees_of_freedom = included - active.iter().filter(|b| b.is_none()).count();
+        let degrees_of_freedom =
+            included.saturating_sub(bounds.iter().filter(|(l, h)| l < h).count());
         let mut fit = PoissonFit {
             response_error,
             last_invalid,

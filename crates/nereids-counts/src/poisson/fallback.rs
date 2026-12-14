@@ -1,32 +1,5 @@
 use super::*;
 impl Scoring {
-    fn interpolate_step(
-        &self,
-        p: &[f64],
-        trial: &[f64],
-        bounds: &Bounds,
-        reduction: f64,
-        max_multiplier: f64,
-    ) -> Option<Vec<f64>> {
-        let slope = self
-            .free
-            .iter()
-            .zip(&self.score)
-            .map(|(&i, g)| g * (trial[i] - p[i]))
-            .sum::<f64>();
-        let curvature = 2. * (slope - reduction);
-        if !(slope > 0. && curvature > 0.) {
-            return None;
-        }
-        let multiplier = (slope / curvature).min(32.).min(max_multiplier);
-        let mut candidate = p.to_vec();
-        for &i in &self.free {
-            candidate[i] =
-                nereids_core::solver::project_step(p[i], multiplier * (trial[i] - p[i]), bounds[i]);
-        }
-        Some(candidate)
-    }
-
     pub(super) fn step(
         &self,
         model: &impl PoissonModel,
@@ -57,16 +30,7 @@ impl Scoring {
         let mut valid_trial = false;
         let mut search =
             |direction: &[f64], small_gain: Option<f64>| -> Result<Option<Step>, PoissonError> {
-                let logs = model.log_intensities();
-                let largest = self
-                    .free
-                    .iter()
-                    .zip(direction)
-                    .filter(|(i, _)| logs.contains(i))
-                    .map(|(_, d)| d.abs())
-                    .fold(0., f64::max);
-                let limit = MAX_LOG_INTENSITY_STEP / largest;
-                let mut fraction = limit.min(1.);
+                let mut fraction = 1.;
                 for _ in 0..=HALVINGS {
                     let mut trial = parameters.to_vec();
                     for (&i, &delta) in self.free.iter().zip(direction) {
@@ -125,21 +89,7 @@ impl Scoring {
                             {
                                 return Ok(Some(Step::Stationary));
                             }
-                            Ok((mut value, mut mu, gain, _)) if gain > 0. => {
-                                if model.integrated_beam_only()
-                                    && let Some(candidate) = self.interpolate_step(
-                                        parameters,
-                                        &trial,
-                                        bounds,
-                                        gain,
-                                        limit / fraction,
-                                    )
-                                    && let Ok((v, m, improved, _)) =
-                                        model.expected(&candidate).and_then(evaluate)
-                                    && improved > gain
-                                {
-                                    (trial, value, mu) = (candidate, v, m);
-                                }
+                            Ok((value, mu, gain, _)) if gain > 0. => {
                                 let linear = model.jacobian(&trial).and_then(|jac| {
                                     Self::evaluate(
                                         counts,

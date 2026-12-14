@@ -1,17 +1,15 @@
-mod beam_spline;
 mod fit;
 mod flight_time;
 mod model;
 mod poisson;
+mod profile;
 mod types;
 
-pub use beam_spline::{BeamSpline, SplineError};
 pub use fit::{
-    CountsCube, CountsMap, Progress, fit_counts, fit_counts_with_control, fit_open_beam_shape,
-    fit_open_beam_shape_with_control, map_counts, replay_counts_at_level, visit_counts_pixels,
+    CountsCube, CountsMap, Progress, fit_counts, fit_counts_with_control, map_counts,
+    replay_counts_at_level, visit_counts_pixels,
 };
 pub use flight_time::{FlightTimeGrid, GridError};
-pub use nereids_core::types::BeamShape;
 pub use poisson::ActiveBound;
 pub use types::*;
 mod calibrate;

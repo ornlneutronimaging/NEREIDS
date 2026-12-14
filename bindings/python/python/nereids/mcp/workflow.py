@@ -190,7 +190,9 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
                    statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
                    reference_energy_ev=result.reference_energy_ev)
     if hasattr(result, "half_deviance"):
-        summary.update(beam_shape_held=result.beam_shape_held, half_deviance=result.half_deviance, fitted_background=result.fitted_background)
+        summary["provenance"]["flux_weighting"] = result.flux_weighting
+        summary.update(flux_weighting=result.flux_weighting, uniform_fallback_bins=result.uniform_fallback_bins,
+                       half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
         summary.update(undetermined=result.undetermined, dropped_infinite_sigma=result.dropped_infinite_sigma,
                        bin_averaged=result.bin_averaged, chi_square=result.chi_square,
@@ -326,7 +328,7 @@ def _process_single_spectrum(base, manifest, output_dir):
 def _process_density_map(base, manifest, output_dir, max_pixels):
     args, names, path, input_kind, edges, fit_config, keep, crop = _inputs(base, manifest, True, max_pixels)
     data = args[0]
-    result = legacy_map(fit_map(*args), keep)
+    result = legacy_map(fit_map(*args), keep, data)
     if output_dir is None:
         return {}
     energies = data.energies_ev
@@ -349,7 +351,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
             arrays_to_save["bin_edges_us"] = edges
     if input_kind == "counts":
         arrays_to_save.update(bin_edges_us=edges, half_deviance_map=result.half_deviance_map,
-                              beam_shape_held_map=result.beam_shape_held_map)
+                              uniform_fallback_bins_map=result.uniform_fallback_bins_map, flux_weighting=result.flux_weighting)
         if keep:
             for field in ("expected_open", "expected_sample"):
                 cube = np.full(data.values.shape, np.nan)
@@ -422,6 +424,9 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         "density_maps": density_stats,
         "crop": crop,
     }
+    if input_kind == "counts":
+        summary["provenance"]["flux_weighting"] = result.flux_weighting
+        summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins_map))
     if fit_param_stats:
         summary["fit_param_stats"] = fit_param_stats
     return summary

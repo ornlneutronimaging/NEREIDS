@@ -1,5 +1,6 @@
 | Quantity | Default from 0.4.0 | Was |
 |---|---|---|
+| Counts response weighting | Measured open rate, pooled across mapped pixels | — |
 | Iteration limit | Transmission 500, counts 200 | — |
 | Temperature | 293.6 K fixed; when free, bounds [1 K, none] | GUI 296 K; Python lower bound 0 |
 | Density | free, start 1e-3 atoms/barn, lower 0, no upper | same |

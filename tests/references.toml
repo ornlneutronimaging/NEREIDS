@@ -995,7 +995,7 @@ source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x)
 
 ["nereids-counts::poisson::tests::open_and_sample"]
 kind = "closed-form"
-source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher variance of log(T) = 1/S + 1/O. Four unit exposures of 100 counts at log flux -30 give log gain 30 + ln(100) and variance 1/400."
+source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher variance of log(T) = 1/S + 1/O."
 
 ["nereids-counts::poisson::tests::held_transmission"]
 kind = "closed-form"
@@ -1324,27 +1324,17 @@ source = "An m-node Gauss-Legendre rule is exact through degree 2m-1. On [a,b] t
 kind = "closed-form"
 source = "Finite strictly increasing edges, positive lower support, nonnegative finite margins and positive order define the integration cells. Adjacent floating-point times have no representable interior node."
 
-["nereids-counts::beam_spline::tests::partition_and_polynomial_reproduction"]
+["nereids-counts::profile::tests::binomial_limits"]
 kind = "closed-form"
-source = "Cubic B-splines form a partition of unity. For knots t, the linear precision coefficients are the means of consecutive triples t[i+1..i+4], and the cubic monomial blossom is their product."
+source = "Binomial deviance for p=r/(1+r) and half-deviance derivative (Np-S)/r, including zero totals and both one-arm limits."
 
-["nereids-counts::beam_spline::tests::geometric_knot_spacing_and_flux"]
-kind = "closed-form"
-source = "Three equally spaced interior log-time knots on [1,16] are 2,4,8. The Greville coefficients reproduce u there and the corresponding flux is exp(u)."
-
-["nereids-counts::beam_spline::tests::scipy_nonuniform_basis"]
+["nereids-counts::profile::tests::constrained_background"]
 kind = "other-implementation"
-fixture = "crates/nereids-counts/src/beam_spline/scipy_basis.csv"
-generator = "crates/nereids-counts/src/beam_spline/generate.py"
-version = "SciPy 1.18.1, scipy.interpolate.BSpline"
+source = "Direct ternary minimization of joint Poisson loss for b >= 0 and centered differences of the minimum in each parameter across the b=0 boundary."
 
-["nereids-counts::beam_spline::tests::spline_domains"]
+["nereids-counts::model_tests::sparse_pixel_density"]
 kind = "closed-form"
-source = "A clamped cubic over d distinct breakpoints needs d+2 finite coefficients. A basis evaluation requires a node in the closed knot range, and finite positive f64 flux excludes exp(1000) and exp(-1000)."
-
-["nereids-counts::beam_spline::tests::nonfinite_log_flux"]
-kind = "closed-form"
-source = "IEEE 754 binary64 overflow in the computed basis-weighted sum makes log intensity non-finite."
+source = "Rounded joint frequencies of independent Poisson means 3 and 1.5 give O=1505 and S=743. With sigma=2 barns, density is ln(2)/2 and standard error is sqrt(1/O+1/S)/2. A ratio fit weights positive bins by inverse propagated variance."
 
 ["nereids-transmission::model::tests::beer_lambert_group_and_baseline"]
 kind = "closed-form"
@@ -1393,18 +1383,15 @@ source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T
 
 ["nereids-counts::model_tests::sample_normalization_and_group_density"]
 kind = "closed-form"
-source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, N=S/(c O T)=0.8. At z=1 and coefficients (c0,0.12,-0.02), c0=0.7. Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed. Eight interior knots are log-uniform between the retained flight bounds."
+source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, N=S/(c O T)=0.8. At z=1 and coefficients (c0,0.12,-0.02), c0=0.7."
 
 ["nereids-counts::model_tests::delta_bins_and_analytic_jacobian"]
 kind = "other-implementation"
-fixture = "tests/support/beam_edges.json"
-generator = "tests/support/beam_edges.py"
-version = "SciPy 1.18.1 BSpline and adaptive quadrature with analytic constant transmission, masked rank-constrained knots, tangent extrapolation, and exponential detector delay."
-source = "A prompt pulse has no storage tail. An inward storage probe uses the same retained nodes. A positive beam is required at retained nodes only."
+source = "Constant attenuation exp(-0.2) with exposure ratio two and per-arm additive templates. Central differences of the profiled paired Poisson loss check the analytic gradient."
 
 ["nereids-counts::model_tests::map_and_invalid_acquisitions"]
 kind = "closed-form"
-source = "Poisson log likelihood with zero total has no identifiable finite beam gain. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. Two completed fits report (2, 2). With one pooled fit and three regions, cancellation before the last region retains two regional outcomes, including the masked region error."
+source = "A zero total provides no binomial information. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. Two completed fits report (2, 2). With three regions, cancellation before the last region retains two regional outcomes, including the masked region error."
 
 ["nereids-physics::resolution::tests::prepared_rows_match_plain_at_window_edges"]
 kind = "consistency"
@@ -1459,7 +1446,7 @@ source = "A histogram with K bins has K+1 measured edges; geometry is fixed in t
 
 ["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
 kind = "closed-form"
-source = "For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region cannot estimate a beam gain. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains one pixel. Completion reports (3, 3) and callback exceptions propagate to the caller."
+source = "For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region has no transmission information. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains one pixel. Completion reports (3, 3) and callback exceptions propagate to the caller."
 
 ["tests/test_counts.py::test_joint_density_temperature_coverage"]
 tier = "slow"
@@ -1480,9 +1467,9 @@ generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, sing
 version = "CPython 3.15, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization."
 source = "Central differences of resonant bin means and Poisson half deviance on two grid levels check storage fraction, storage rate and burst width on 1.92 and 20 microsecond windows. Summed bin probabilities check the fixed omission set across a threshold on one and eleven bins."
 
-["nereids-counts::model_tests::pooled_shape_and_model_domains"]
+["nereids-counts::model_tests::pooled_rates_and_model_domains"]
 kind = "closed-form"
-source = "A linear log-beam has Bernstein coefficients ln(gain) + 0.8 i/3. Independent midpoint integration of exp(-0.1 E n) gives sample counts for densities 0.03 and 0.55. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."
+source = "Independent midpoint integration of exp(-0.1 E n) gives sample counts for densities 0.03 and 0.55. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."
 
 ["nereids-counts::poisson::tests::cutoff_rate_converges"]
 kind = "closed-form"
@@ -1494,7 +1481,7 @@ source = "A histogram with K counts and K energy centers supplies no measured ti
 
 ["tests/test_counts.py::test_grouped_fixed_density_has_held_covariance"]
 kind = "closed-form"
-source = "At fixed zero group density the transmission is unity and the held parameter has no estimated variance. Included S/O = 0.8; opposing pixel trends cancel in the pooled beam, giving per-pixel means 100 and 50 and six cubic spline coefficients for two interior knots."
+source = "At fixed zero group density the transmission is unity and the held parameter has no estimated variance. Included S/O = 0.8; opposing pixel trends cancel in the pooled beam, and each pixel retains its own observed counts at unit transmission."
 
 ["nereids-transmission::lm::tests::discontinuous_prediction_at_the_mean"]
 kind = "closed-form"
@@ -1618,7 +1605,7 @@ source = "Observations 0 and 1 with errors 1 and 2 have mean 1/2 and propagated 
 
 ["nereids-gui::bin/nereids-gui::counts::tests::counts_configuration_from_panel"]
 kind = "closed-form"
-source = "Counts input has fixed Fe density 1/8, temperature 350 K bounded by [200,500], reference energy 5 eV and beam coefficients [1,2]. An acquisition rebuilt at 17 m and time zero 4 microseconds carries that geometry. Nine pixels across two chunks report completion once, including with a pooled beam."
+source = "Counts input has fixed Fe density 1/8, temperature 350 K bounded by [200,500], reference energy 5 eV and uniform flux weighting. An acquisition rebuilt at 17 m and time zero 4 microseconds carries that geometry. Nine pixels across two chunks report completion once, including with a pooled beam."
 
 ["nereids-io::project::tests::test_save_minimal"]
 kind = "closed-form"
@@ -2049,7 +2036,7 @@ version = "GUI harness 87ecb94d with bin-integrated Gaussian source"
 
 ["nereids-counts::model_tests::indistinguishable_densities_are_named"]
 kind = "closed-form"
-source = "For identical cross sections, transmission depends only on the sum of the two densities. Their Fisher columns are equal. The gain is independently determined by the open beam."
+source = "For identical cross sections, transmission depends only on the sum of the two densities. Their Fisher columns are equal."
 
 ["nereids-counts::poisson::tests::transient_zero_column"]
 kind = "closed-form"
@@ -2093,7 +2080,7 @@ version = "SciPy 1.18.1 independent free-gas and detector quadrature, 32 indepen
 ["nereids-counts::model_tests::poisson_joint_geometry_calibration"]
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/geometry_counts.csv"
-generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling the shared log beam gain."
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us with six Lorentzian absorber lines and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling a rate in each bin."
 version = "CPython 3.15, 512 midpoint panels per detector bin"
 
 
@@ -2122,12 +2109,12 @@ source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 636413
 ["nereids-gui::doppler_speed::moderator_window_calibration"]
 tier = "slow"
 kind = "consistency"
-source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows fit two and twelve interior beam knots from R=0. Both 2773-bin paths fit R and a free burst width starting at 0.2 µs with bounds [0,2] µs. The narrow-window reference uses a curved log beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1. The 2773-bin prompt-only cases use R=0, a fixed beam and either a free slope starting at 0.504 or a free flight path starting at 25.003 m."
+source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows use measured and uniform weighting from R=0. Both 2773-bin paths fit R and a free burst width starting at 0.2 µs with bounds [0,2] µs. The narrow-window reference uses a sinusoidal beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1. The 2773-bin prompt-only cases use R=0, either a free slope starting at 0.504 or a free flight path starting at 25.003 m."
 
 ["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
 tier = "slow"
 kind = "consistency"
-source = "Independent spline and optimizer on the Rust detector response for joint and open-only fits. tests/support/foil_calibration.py uses bounded SciPy least_squares with independent three-point differences for every column on the native detector model from the calibration start and returned iterate. Matched Gaussian data use bin-probability integration with seeded Poisson sampling."
+source = "tests/support/foil_calibration.py uses bounded SciPy least_squares with independent three-point differences for every column on the native detector model from the calibration start and returned iterate. Matched Gaussian data use bin-probability integration with seeded Poisson sampling."
 generator = "tests/support/beam_reference.py"
 version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squares applied to signed deviance residuals using the fixed detector response and Beer-Lambert attenuation."
 

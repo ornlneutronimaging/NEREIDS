@@ -102,9 +102,8 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         dropped_bins: Array2::zeros(shape),
         failure_messages: BTreeMap::new(),
         solver_failures: BTreeMap::new(),
-        beam_knots_us: vec![],
+        uniform_fallback_bins: Array2::zeros(shape),
         status_counts: BTreeMap::from([("masked".into(), h * w - coords.len())]),
-        shared_beam: None,
         domain_excluded: vec![],
         unweighted: matches!(
             input.dataset.measurement,
@@ -192,6 +191,7 @@ pub(crate) fn store_pixel(
                 STEP_SIZE => 2,
                 _ => 3,
             };
+            out.uniform_fallback_bins[p] = f.grid.uniform_fallback_bins;
             out.dropped_bins[p] = f.dropped_bins;
             if let Some(omitted) = f.grid.max_pre_origin_fraction {
                 out.max_pre_origin_fraction
@@ -219,9 +219,11 @@ pub(crate) fn calibration_report(
     ),
     bin_averaged: bool,
     errors_scaled_by_residual_variance: bool,
+    flux_weighting: String,
 ) -> CalibrationReport {
     use nereids_physics::calibration::FitStatistic;
     CalibrationReport {
+        flux_weighting,
         threads_used: Some(s.threads_used),
         errors_scaled_by_residual_variance,
         standard_errors: crate::calibration::standard_errors(&c),
@@ -234,6 +236,7 @@ pub(crate) fn calibration_report(
         termination: s.termination.into(),
         iterations: s.iterations,
         grid: GridDiagnostics {
+            uniform_fallback_bins: s.uniform_fallback_bins,
             bin_averaged,
             level: s.refinement_level,
             max_shift: s.max_grid_shift,

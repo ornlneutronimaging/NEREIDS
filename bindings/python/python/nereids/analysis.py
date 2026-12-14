@@ -284,8 +284,6 @@ class FitReport(_Result):
             for name, values in vars(self.counts).items():
                 if isinstance(values, list):
                     setattr(self.counts, name, np.asarray(values, dtype=np.uint64 if name in ("open", "sample") else float))
-            for r in (self.counts.open_residuals, self.counts.sample_residuals):
-                r.values = np.asarray(r.values, dtype=float)
 
 
 class MapReport(_Result):
@@ -298,8 +296,6 @@ class MapReport(_Result):
         super().__init__(**fields)
         self.provenance.axis.values = np.asarray(self.provenance.axis.values)
         self.domain_excluded = np.asarray(self.domain_excluded, dtype=bool)
-        if self.shared_beam is not None:
-            self.shared_beam = np.asarray(self.shared_beam)
 
     @property
     def fitted(self):

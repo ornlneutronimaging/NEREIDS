@@ -139,12 +139,10 @@ Edges may increase or decrease. The default weighting is uniform in time.
 Pass `incident_flux=[(time_us, rate), ...]` for a linearly interpolated
 relative rate on the detector clock. Quadrature levels range from 0 to 5.
 
-`predict_counts(bin_edges_us, beam_coefficients, isotopes, *, refinement_level=0, ...)`
+`predict_counts(bin_edges_us, expected_open, isotopes, *, refinement_level=0, ...)`
 requires increasing edges and returns expected counts in a `(2, N)` array,
-open beam first and sample second. Supply `interior_knots + 4` cubic spline
-coefficients for the natural log of the open-beam rate in counts per
-microsecond. With `fixed_log_beam`, pass a single log gain in
-`beam_coefficients`. Quadrature levels range from 0 to 3.
+open beam first and sample second. Supply one nonnegative expected open count per bin before background.
+These expected counts also supply the default response weights. Quadrature levels range from 0 to 3.
 
 The optional `c` is the sample-to-open exposure ratio. Add backgrounds
 with `open_beam_background_shape` and `sample_background_shape` in counts
@@ -210,7 +208,7 @@ result = nereids.fit_counts(
 )
 ```
 
-Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Both arms share a fitted incident beam. The sample normalization multiplies the attenuated beam before the resolution fold.
+Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Each bin has an independent incident count profiled from both arms. The sample normalization multiplies the attenuated beam before the resolution fold.
 
 `CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. On both paths, sample fit uncertainties exclude uncertainty in the calibration used for the fit. The `roles` field gives the row and column order of the full covariance matrix. Rows and columns without estimated uncertainty contain NaN. Roles use one-based parameter numbers and both fits label bounds as `free`, `fixed`, `lower`, or `upper`. Per-pixel failures are exception objects. Both fits report `statistic` and `degrees_of_freedom`. The statistic is the Poisson deviance (twice `half_deviance`) for counts and raw χ² for transmission. Maps expose `statistic_map` and `degrees_of_freedom_map`. Transmission’s `chi_squared_map` contains raw χ². Configuration and fit failures raise `CountsFitError`.
 
@@ -219,7 +217,8 @@ Provide nonnegative integer counts in increasing detector time and one more meas
 | `groups`, `initial_densities` | Fit one density per isotope group with fixed member fractions. |
 | `density_bounds`, `density_free` | Bounds and fit flags in component order. |
 | `fit_temperature` | Fit temperature together with the densities. |
-| `fixed_log_beam` | Supply a record with `knots_us` and `coefficients` for a fixed shape with a free gain. |
+| `incident_flux` | Optional detector-clock pairs of time in microseconds and nonnegative relative rate. |
+| `uniform_flux=True` | Use a flat rate for the response average. Omit `incident_flux` with this option. |
 | `open_beam_background_shape`, `sample_background_shape` | Additive background counts per measured bin for each arm. |
 | `open_beam_background_scale`, `sample_background_scale` | A fixed multiplier or (initial, lower, upper) for the corresponding template. Both default to one. |
 | `fit_b0`, `baseline` | Fit sample normalization and configure the quadratic baseline in log energy. |
@@ -269,11 +268,13 @@ result = nereids.map_counts(
 )
 ```
 
-`CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. `beam_shape_held` records whether a fit held the spectral shape fixed.
-`max_grid_shift` is `None` when the refinement check had no interior parameter.
-`fit_open_beam_shape(open_beam_counts, bin_edges_us, flight_path_m=..., t0_us=...)` returns a record with distinct flight-time knots in microseconds and cubic log-flux coefficients for `fixed_log_beam`. Free splines place knots across included bins. Outside the fitted interval, log flux continues along the endpoint tangent. This ties each tail to the two nearest coefficients with weights that grow linearly with distance. A fixed shape uses its saved knots with any mask. Refit an earlier coefficient-only shape with `fit_open_beam_shape`.
+`CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. Each pixel profiles its own beam. Response weights use the summed open counts from included pixels at each time, divided by bin width. A single fit or calibration uses its own open counts by default. The rate is interpolated linearly between included bin midpoints on the detector clock and held constant at the ends. The observed beam is already broadened. This weighting is exact when the beam is smooth across a resolution width.
 
-Single fits, open-beam fits and calibrations accept `max_iter` and `progress(done, total, statistic)`. The [defaults table](defaults.md) gives the iteration limits. The budget covers all grid levels. At the initial estimate, `done` is zero. Each subsequent report gives the cumulative iteration count, the iteration limit and the current chi-square or Poisson deviance. Returning true cancels the fit. Callback exceptions propagate to the caller.
+`flux_weighting` reports `open`, `pooled_open`, `explicit` or `uniform`. A bin with zero integrated weight uses a uniform response average and stays in the likelihood. See `uniform_fallback_bins` or `uniform_fallback_bins_map`. Each included bin contributes one signed square root of deviance to `residuals`. Degrees of freedom count included bins with positive combined counts (all included bins with either background) minus all free parameters after profiling. At a few counts per bin, deviance per degree of freedom need not be near one.
+
+`max_grid_shift` is `None` when the refinement check had no interior parameter. Map replay without observations returns predicted transmission. Supply the dataset to recover expected counts and residuals.
+
+Single fits and calibrations accept `max_iter` and `progress(done, total, statistic)`. The [defaults table](defaults.md) gives the iteration limits. The budget covers all grid levels. At the initial estimate, `done` is zero. Each subsequent report gives the cumulative iteration count, the iteration limit and the current chi-square or Poisson deviance. Returning true cancels the fit. Callback exceptions propagate to the caller.
 
 Catch `FitDidNotConverge` to inspect a stopped fit. Its subclasses `CountsDidNotConverge` and `TransmissionDidNotConverge` inherit `summary` and `detail` from `AnalysisError`. Its `parameters`, `parameter_names`, and `active_bounds` use the same parameter order. The exception also carries `statistic`, `iterations`, `moving` (names of parameters that changed in the last accepted step), and `cancelled`. A true `no_progress` means the solver exhausted its feasible descent steps. The `refinement_level` identifies the quadrature at the returned point. Transmission stops also list parameters with zero sensitivity in `insensitive` when descent fails. A counts error involving an invalid bin carries `arm`, `bin` (zero-based), `time_us` (measured midpoint), `quantity`, and `value`.
 
@@ -294,7 +295,7 @@ Maps use at most one worker per selected pixel and per available logical CPU. Co
 In `nereids.analysis`, set `settings.max_iterations` on the fit settings and pass the callback to `fit` or `calibrate`. Maps apply the budget to each fit. For a failed pixel, `map_counts` and `map_transmission` provide a message in `errors[row, column]`. Call `report.pixel(row, column)` on an analysis map to inspect the exception. For a saved map without the last iterate, a convergence failure raises `FitDidNotConverge` with `statistic=None`.
 
 Map fits have empty predicted spectra by default. Pass `keep_map_spectra=True` to retain `expected_open` and `expected_sample` per pixel.
-For maps, `progress(done, total, statistic)` receives completed and total pixels with `statistic=None`. Returning true cancels before the next pixel. The convenience map functions also accept two-argument callbacks. Partial maps have `complete=False` and retain completed pixels. With `shared_beam_shape=True`, a pooled fit estimates the spectral shape and each region fits its own gain. Spectral shape variation across the detector can bias those fits.
+For maps, `progress(done, total, statistic)` receives completed and total pixels with `statistic=None`. Returning true cancels before the next pixel. The convenience map functions also accept two-argument callbacks. Partial maps have `complete=False` and retain completed pixels.
 
 Shape contract:
 

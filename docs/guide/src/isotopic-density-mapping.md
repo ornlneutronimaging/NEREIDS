@@ -22,22 +22,20 @@ The model below defines the synthetic iron line in the example files. For measur
 ```python
 iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
 reference = [(iron, .00015)]
-flat_beam = {"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}
 cal, statistics = nr.calibrate_counts(
     ref.counts.sum(axis=(1, 2)), beam.counts.sum(axis=(1, 2)), edges, reference,
     flight_path_m=beam.flight_path_m, t0_us=(.02, -.25, .25), temperature_k=0.,
-    fixed_log_beam=flat_beam,
 )
 Path("calibration.json").write_text(json.dumps(cal.as_dict(), allow_nan=False))
 geometry = nr.Calibration.from_dict(json.loads(Path("calibration.json").read_text()))
 ```
 
-Both fitting paths accept this calibration. Raw counts remain in increasing detector-time order with shape (bin, row, column). For unequal exposures, set `c` to the sample-to-beam exposure ratio. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
+Both fitting paths accept this calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Raw counts remain in increasing detector-time order with shape (bin, row, column). For unequal exposures, set `c` to the sample-to-beam exposure ratio. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
 
 ```python
 material = [(iron, .00012)]
 counts_map = nr.map_counts(sample.counts, beam.counts, edges, material, calibration=geometry,
-                           temperature_k=0., fixed_log_beam=flat_beam)
+                           temperature_k=0.)
 ```
 
 For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use the bin-center times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `calibrate_transmission`.

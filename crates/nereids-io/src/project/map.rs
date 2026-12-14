@@ -40,10 +40,7 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
     }
     super::write_bool_attr(&g, "unweighted", m.unweighted)?;
     super::fields::write(&g, "provenance", &m.provenance)?;
-    let ds = g.new_dataset_builder();
-    if let Some(beam) = &m.shared_beam {
-        ds.with_data(beam).create("shared_beam").map_err(error)?;
-    }
+    store(&g, "uniform_fallback_bins", &m.uniform_fallback_bins)?;
     g.new_dataset_builder()
         .with_data(
             &m.domain_excluded
@@ -59,12 +56,6 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
         g.new_dataset_builder()
             .with_data(&data)
             .create("parameter_names")
-            .map_err(error)?;
-    }
-    if !m.beam_knots_us.is_empty() {
-        g.new_dataset_builder()
-            .with_data(&m.beam_knots_us)
-            .create("beam_knots_us")
             .map_err(error)?;
     }
     if !m.solver_failures.is_empty() {
@@ -163,12 +154,10 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
         } else {
             vec![]
         },
-        beam_knots_us: if g.link_exists("beam_knots_us") {
-            g.dataset("beam_knots_us")
-                .and_then(|ds| ds.read_raw())
-                .map_err(error)?
+        uniform_fallback_bins: if g.link_exists("uniform_fallback_bins") {
+            load(&g, "uniform_fallback_bins", dim)?
         } else {
-            vec![]
+            Array2::zeros(dim.unwrap())
         },
         solver_failures: if g.link_exists("solver_failures") {
             let data = g
@@ -208,14 +197,5 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
             .into_iter()
             .map(|v| v != 0)
             .collect(),
-        shared_beam: if g.link_exists("shared_beam") {
-            Some(
-                g.dataset("shared_beam")
-                    .and_then(|ds| ds.read_raw())
-                    .map_err(error)?,
-            )
-        } else {
-            None
-        },
     }))
 }

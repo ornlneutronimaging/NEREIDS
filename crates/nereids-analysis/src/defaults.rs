@@ -334,6 +334,11 @@ pub fn markdown() -> String {
     let [slope_rate, intercept, beta, fraction, burst, channel] = MODERATOR_BOUNDS.map(range);
     let rows = [
         (
+            "Counts response weighting",
+            "Measured open rate, pooled across mapped pixels".into(),
+            "—",
+        ),
+        (
             "Iteration limit",
             format!("Transmission {TRANSMISSION_ITERATIONS}, counts {COUNTS_ITERATIONS}"),
             "—",

@@ -99,7 +99,7 @@ A symmetric fold changes the response quadratically near zero width. Counts repo
 
 For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from negative flight times. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. The fraction measures truncation of the incident-time domain and uses the moderator shape at the upper reference energy below the origin.
 
-Moderator counts use the included detector bins to place the free beam knots and set the default normalization reference energy. A held beam retains its own knots. Beyond the end knots, log flux continues along the end tangents.
+Counts calibration profiles an independent beam count in each included bin. Geometry and pulse parameters act through the response-averaged sample transmission. The response average uses measured open rates by default. The default normalization reference energy depends on the included detector bins.
 
 At the start of each solve, nodes are ranked by their mass across each run of included bins. The smallest are omitted while the total lost flat-flux response in every bin fits half the limit. The layout stays fixed for all trials and derivative probes, including parallel probes. Only true pre-origin survival can reject a step for exceeding the limit.
 

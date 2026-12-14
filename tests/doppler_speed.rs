@@ -176,10 +176,6 @@ fn seeded_multilevel_detector_timing() {
     let calibration = counts::Calibration::new(scale, resolution);
     let mut cfg = counts::CountsConfig {
         groups: vec![group.clone()],
-        beam: counts::Beam::FixedShape(nereids_core::types::BeamShape {
-            knots_us: vec![100., 110.],
-            coefficients: vec![(1e6_f64 / 0.16).ln(); 4],
-        }),
         temperature: fixed(296.),
         normalization: [bound(1.01, 0.8, 1.2), fixed(0.), fixed(0.)],
         ..Default::default()
@@ -360,10 +356,6 @@ fn moderator_window_calibration() {
                 members: vec![(material.clone(), 1.)],
                 density: counts::Parameter::fixed(density),
             }],
-            beam: counts::Beam::FixedShape(counts::BeamShape {
-                knots_us: vec![edges[0], edges[size]],
-                coefficients: vec![(1e6_f64 / 0.16).ln(); 4],
-            }),
             ..Default::default()
         };
         let free = |start, lower, upper| Free {
@@ -394,7 +386,7 @@ fn moderator_window_calibration() {
                 &data,
                 &counts::Calibration::new(scale, resolver.resolution(&slow, 25.).unwrap()),
                 &generator,
-                &[0.],
+                &vec![1e6; size],
                 0,
             )
             .unwrap();
@@ -450,7 +442,7 @@ fn moderator_window_calibration() {
                 &data,
                 &counts::Calibration::new(scale, pulse),
                 &generator,
-                &[0.],
+                &vec![1e6; size],
                 0,
             )
             .unwrap();
@@ -585,11 +577,7 @@ fn moderator_window_calibration() {
                 }
             }
             if stage == 2 {
-                let mut cfg = counts::CountsConfig {
-                    interior_knots: 2,
-                    beam: counts::Beam::Free,
-                    ..cfg.clone()
-                };
+                let mut cfg = cfg.clone();
                 let mut reference = reference.clone();
                 let mut data = data.clone();
                 if size == 1974 {
@@ -600,26 +588,15 @@ fn moderator_window_calibration() {
                     };
                     let mut generator = cfg.clone();
                     generator.temperature = counts::Parameter::fixed(296.);
-                    generator.beam = counts::Beam::FixedShape(counts::BeamShape {
-                        knots_us: (0..=3)
-                            .map(|i| edges[0] * (edges[size] / edges[0]).powf(i as f64 / 3.))
-                            .collect(),
-                        coefficients: [-0.9, -0.35, 0.15, 0.5, 0.25, -0.4]
-                            .map(|x| (1e6_f64 / 0.16).ln() + x)
-                            .to_vec(),
-                    });
                     let calibration = counts::Calibration::new(scale, resolution.clone());
-                    let target = counts::fit_counts(&data, &calibration, &generator).unwrap();
-                    data.open = target
-                        .expected_open
-                        .iter()
-                        .map(|x| x.round() as u64)
+                    let open: Vec<_> = (0..size)
+                        .map(|i| 1e6 * (1. + 0.4 * (i as f64 * 0.01).sin()))
                         .collect();
-                    data.sample = target
-                        .expected_sample
-                        .iter()
-                        .map(|x| x.round() as u64)
-                        .collect();
+                    let means =
+                        counts::predict_counts_at_level(&data, &calibration, &generator, &open, 0)
+                            .unwrap();
+                    data.open = means[..size].iter().map(|x| x.round() as u64).collect();
+                    data.sample = means[size..].iter().map(|x| x.round() as u64).collect();
                     cfg.normalization[0] = bound(1., 0.5, 1.5);
                     reference.t0_us = bound(0.872, -5., 5.);
                     reference.flight_path_m = bound(25.052, 24., 26.);
@@ -637,13 +614,13 @@ fn moderator_window_calibration() {
                     ));
                 }
                 let limits = if size == 1974 {
-                    [(2, 10.5), (12, 11.)]
+                    [(true, 10.5), (false, 11.)]
                 } else {
-                    [(2, 28.), (12, 28.25)]
+                    [(true, 28.), (false, 28.25)]
                 };
-                for (knots, seconds) in limits {
-                    cfg.interior_knots = knots;
-                    let name = format!("counts {size} bins, {knots} free beam knots");
+                for (uniform, seconds) in limits {
+                    cfg.uniform_flux = uniform;
+                    let name = format!("counts {size} bins, uniform flux {uniform}");
                     let started = Instant::now();
                     let first = std::cell::OnceCell::new();
                     let last = std::cell::Cell::new(0.);

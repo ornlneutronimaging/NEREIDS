@@ -67,7 +67,6 @@ impl PoissonModel for Arms {
 
 #[test]
 fn open_and_sample() {
-    faint_fixed_beam();
     let counts = [Some(20), Some(30)];
     let start = [8., 0.4];
     let limits = [(1., 100.), (0.01, 2.)];
@@ -102,8 +101,6 @@ fn open_and_sample() {
     close(released.parameters[1], 0.75, 1e-8);
 }
 
-mod beam;
-use beam::faint_fixed_beam;
 #[test]
 fn held_transmission() {
     let fit = fit_poisson(
@@ -119,7 +116,7 @@ fn held_transmission() {
     close(fit.covariance[0][0].unwrap(), 12.5, 1e-8);
     assert_eq!(fit.covariance[0][1], None);
     assert_eq!(fit.covariance[1], [None, None]);
-    assert_eq!(fit.degrees_of_freedom, 1);
+    assert_eq!(fit.degrees_of_freedom, 0);
 }
 
 #[test]
@@ -425,13 +422,13 @@ fn no_admissible_descent() {
         PoissonError::NoProgress(last),
         &crate::CountsData::default(),
         2,
-        || vec!["beam gain".into()],
+        || vec!["normalization".into()],
     );
     let crate::CountsError::NoProgress(state) = err else {
         panic!("{err}")
     };
     assert_eq!(state.refinement_level, 2);
-    assert_eq!(state.parameter_names, ["beam gain"]);
+    assert_eq!(state.parameter_names, ["normalization"]);
     assert!(state.insensitive.is_empty());
 
     struct RoundedMeans(std::cell::Cell<usize>);
@@ -562,12 +559,7 @@ fn reference(csv: &str) {
         close(fit.half_deviance, rows[4][0], 2e-11);
         assert_eq!(
             fit.degrees_of_freedom,
-            counts.len()
-                - rows[5..]
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, r)| r[*i].is_finite())
-                    .count()
+            counts.len() - bounds.iter().filter(|(lo, hi)| lo < hi).count()
         );
     }
 }
@@ -666,7 +658,6 @@ fn equal_deviance_overshoot() {
     for error in [
         crate::CountsError::InvalidInput("outside time domain"),
         crate::CountsError::Physics("nonpositive flight time".into()),
-        crate::CountsError::Spline(crate::SplineError::NonFiniteKnot),
     ] {
         let model = Restricted(error.clone());
         let fit = fit_poisson(&model, &[Some(4)], &[0.], &bounds).unwrap();

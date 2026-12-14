@@ -186,10 +186,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         Some(vec![2.; data.shape().0]),
     ];
     settings.nodes_per_bin = 8;
-    settings.beam_shape = Some(nereids_core::types::BeamShape {
-        knots_us: vec![1., 7.],
-        coefficients: vec![1., 2., 2., 1.],
-    });
+    settings.uniform_flux = true;
     let input = Inputs::new(&data, isotopes, &settings, None).unwrap();
     assert!(input.excluded[0] && input.excluded[1..].iter().all(|v| !*v));
     let cal = input.counts_calibration().unwrap();
@@ -208,9 +205,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
     assert_eq!(config.nodes_per_bin, 8);
     assert_eq!(config.reference_energy_ev, Some(5.));
     assert_eq!(config.background_scales.map(|p| p.initial), [1.5, 2.]);
-    assert!(
-        matches!(config.beam,nereids_counts::Beam::FixedShape(ref b) if Some(b)==settings.beam_shape.as_ref())
-    );
+    assert!(config.uniform_flux);
 }
 
 pub(super) fn descending_spectra(
@@ -395,7 +390,7 @@ pub(super) fn error_details() {
 }
 
 pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
-    use nereids_counts::{CountsError as C, GridError, SplineError};
+    use nereids_counts::{CountsError as C, GridError};
     use nereids_physics::resolution::ResolutionError as R;
     use nereids_transmission::{
         Role,
@@ -516,7 +511,6 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
             C::NoProgress(last(2)),
             C::Physics("invalid neutron energy".into()),
             C::Grid(GridError::TooFewEdges),
-            C::Spline(SplineError::TooFewKnots),
         ]
         .into_iter()
         .map(crate::counts::error),
@@ -598,15 +592,11 @@ fn same_map(serial: &MapReport, parallel: &MapReport) {
         serial.max_pre_origin_fraction.as_ref().map(bits),
         parallel.max_pre_origin_fraction.as_ref().map(bits)
     );
-    let values = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(
-        serial.shared_beam.as_deref().map(values),
-        parallel.shared_beam.as_deref().map(values)
+        serial.provenance.incident_flux,
+        parallel.provenance.incident_flux
     );
-    assert_eq!(
-        values(&serial.beam_knots_us),
-        values(&parallel.beam_knots_us)
-    );
+    assert_eq!(serial.uniform_fallback_bins, parallel.uniform_fallback_bins);
     assert_eq!(serial.names, parallel.names);
     assert_eq!(serial.parameter_names, parallel.parameter_names);
     assert_eq!(serial.estimates.len(), parallel.estimates.len());
