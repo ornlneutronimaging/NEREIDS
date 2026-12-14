@@ -204,11 +204,16 @@ fn seeded_multilevel_detector_timing() {
         fit.density_errors[0],
         0.01,
     );
+    let amplitude = fit
+        .parameter_names
+        .iter()
+        .position(|name| name == "normalization coefficient 1")
+        .unwrap();
     recovery(
         "counts normalization",
         fit.normalization[0],
         1.,
-        fit.covariance[3][3].map(f64::sqrt),
+        fit.covariance[amplitude][amplitude].map(f64::sqrt),
         0.01,
     );
     cfg.normalization[0] = fixed(1.);

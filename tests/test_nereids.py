@@ -154,7 +154,8 @@ def test_counts_moderator_probe_at_rate_boundary(iron):
         with pytest.raises(nr.CountsDidNotConverge) as stopped:
             fit(b, upper, iterations=1)
         assert stopped.value.iterations == 1 and not stopped.value.no_progress
-        assert boundary < stopped.value.parameters[3] < b
+        i = stopped.value.parameter_names.index("slowing-down rate intercept")
+        assert boundary < stopped.value.parameters[i] < b
 
 
 def test_joint_moderator_calibration(iron):

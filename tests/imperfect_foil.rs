@@ -111,10 +111,18 @@ fn calibration_checks(
     }
 }
 
-fn counts_point(p: &[f64]) -> Vec<f64> {
-    let mut point = vec![p[0], p[1], p[2], p[4]];
-    point.extend_from_slice(&p[7..p.len() - 2]);
-    point
+fn counts_point(stop: &counts::CountsStop) -> [f64; 5] {
+    [
+        "time origin",
+        "flight path",
+        "timing width",
+        "decay time",
+        "normalization coefficient 1",
+    ]
+    .map(|name| {
+        let i = stop.parameter_names.iter().position(|n| n == name).unwrap();
+        stop.parameters[i]
+    })
 }
 
 fn fit_start() -> [f64; 4] {
@@ -302,7 +310,7 @@ fn imperfect_foil_solver_recovery() {
                     &material,
                     true,
                     &bounds,
-                    serde_json::json!({"point":counts_point(&stop.parameters),"statistic":value,"level":stats.refinement_level}),
+                    serde_json::json!({"point":counts_point(&stop),"statistic":value,"level":stats.refinement_level}),
                 );
                 eprintln!(
                     "calibration {stats:?} values={:?} bounds={:?} time={:?}",
@@ -416,7 +424,15 @@ fn imperfect_foil_solver_recovery() {
         assert!(stats.iterations <= 90);
         let dof = stats.degrees_of_freedom as f64;
         assert!((deviance - dof).abs() <= 5. * (2. * dof).sqrt());
-        for (i, truth) in [0., 25.].into_iter().enumerate() {
+        for (role, truth) in [
+            (counts::CalibrationRole::TimeZero, 0.),
+            (counts::CalibrationRole::FlightPath, 25.),
+        ] {
+            let i = cal
+                .covariance_roles
+                .iter()
+                .position(|r| *r == role)
+                .unwrap();
             let se = cal.covariance[i][i].unwrap().sqrt();
             eprintln!(
                 "matched {}={} truth={truth} se={se} iterations={}",
