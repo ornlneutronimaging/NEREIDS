@@ -91,7 +91,7 @@ impl Region {
             .direction(&fisher.information, &local, &limits, &indices, 0.)
             .ok()?;
         if fisher
-            .roundoff_gain(&local, &full, fisher.fitted_deviance)
+            .roundoff_gain(&local, &full, &fisher.information)
             .is_some()
         {
             return None;
@@ -110,6 +110,25 @@ impl Region {
             .copied()
             .filter(|&i| local[i] > limits[i].0 && local[i] < limits[i].1)
             .collect();
+        // Only the full step can establish stationarity, before damping or restricting to a face.
+        if corrected.is_some()
+            && !truncated
+            && let Some(pred) = fisher.roundoff_gain(&local, &d, h)
+        {
+            let mut trial = p.to_vec();
+            for (&j, &v) in fisher.free.iter().zip(&d) {
+                trial[j] = nereids_core::solver::project_step(p[j], v, bounds[j]);
+            }
+            if let Ok(mu) = model.expected(&trial)
+                && half_deviance(counts, &mu).is_ok()
+            {
+                let gain = fisher.reduction(counts, &mu).0;
+                let limit = super::GAIN_ROUNDOFF * fisher.fitted_deviance;
+                if gain.abs() <= limit && (gain - pred).abs() <= limit {
+                    return Some(Ok(Step::Stationary));
+                }
+            }
+        }
         let mut set = &indices;
         // Stay on the face only while it supplies most of the joint predicted gain.
         if interior.len() < indices.len()

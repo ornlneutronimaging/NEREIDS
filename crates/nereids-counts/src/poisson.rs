@@ -424,23 +424,21 @@ impl Scoring {
         (total, magnitude)
     }
 
-    /// Tests the gain and relative size of the full projected Fisher step.
+    /// Tests the gain and relative size of a full projected quadratic step.
     ///
-    /// For half deviance D in bins sensitive to the free parameters, the projected score bound is √(128 ε D) Fisher standard errors.
-    fn roundoff_gain(&self, point: &[f64], step: &[f64], deviance: f64) -> Option<f64> {
-        let mut gain = 0.;
+    /// For half deviance D in sensitive bins, the model bounds the projected score norm by √(128 ε D).
+    fn roundoff_gain(&self, point: &[f64], step: &[f64], h: &[Vec<f64>]) -> Option<f64> {
+        let gain = trust::predicted(&self.score, h, step);
         let mut scaled_step = 0_f64;
         let mut scaled_point = 0_f64;
         for (i, row) in self.information.iter().enumerate() {
-            let curvature = row.iter().zip(step).map(|(h, d)| h * d).sum::<f64>();
-            gain += step[i] * (self.score[i] - 0.5 * curvature);
             let scale = row[i].sqrt();
             scaled_step = scaled_step.hypot(scale * step[i]);
             scaled_point = scaled_point.hypot(scale * point[i]);
         }
         (scaled_point.is_finite()
             && scaled_step <= f64::EPSILON.sqrt() * scaled_point
-            && gain.abs() <= GAIN_ROUNDOFF * deviance)
+            && gain.abs() <= GAIN_ROUNDOFF * self.fitted_deviance)
             .then_some(gain)
     }
 
@@ -616,7 +614,7 @@ pub(crate) fn fit_poisson(
                     let score_bound = (2. * GAIN_ROUNDOFF * scoring.fitted_deviance).sqrt();
                     if !stationary && score_bound > SCORE_TOLERANCE {
                         log::warn!(
-                            "Poisson fit stopped at deviance round-off. The projected score bound is {score_bound:.3e} Fisher standard errors (score tolerance {SCORE_TOLERANCE:.1e})."
+                            "Poisson fit stopped at deviance round-off. The local quadratic model gives a projected score bound of {score_bound:.3e} (score tolerance {SCORE_TOLERANCE:.1e})."
                         );
                     }
                     converged = true;
