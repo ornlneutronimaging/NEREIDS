@@ -66,7 +66,22 @@ Standard nonlinear least-squares minimization for Gaussian-distributed data.
 
 Maximum-likelihood fitting for low-count data where Gaussian statistics break down.
 
-- [Counts fitting](api/nereids_counts/) estimates the beam and sample parameters from paired Poisson observations.
+[Counts fitting](api/nereids_counts/) profiles an independent incident count
+\(b\geq0\) in each time bin of each spectrum. Open and sample counts are
+independent Poisson observations with means \(b+\beta_o\) and
+\(cTb+\beta_s\), where \(c\) is the exposure ratio and \(T\) includes
+the sample normalization inside the response average. With zero backgrounds,
+\(\hat b=(S+O)/(1+cT)\) and \(S\mid S+O\) is binomial with probability
+\(cT/(1+cT)\). With backgrounds the beam estimate is the larger root of
+the likelihood score equation or zero at the boundary.
+
+The response average uses the observed, already broadened open-beam rate.
+This weighting is exact when the beam is smooth across a resolution width.
+Each bin contributes one signed square root of the paired Poisson deviance.
+Degrees of freedom equal the number of included bins with positive total
+counts (all included bins when either background is supplied) minus the
+number of free fit parameters after profiling. At a few counts per bin,
+deviance per degree of freedom need not be close to one.
 
 ## ENDF Nuclear Data
 
