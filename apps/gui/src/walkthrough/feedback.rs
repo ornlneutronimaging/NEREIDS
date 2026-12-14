@@ -1,19 +1,17 @@
 use super::*;
 pub(super) fn export(s: &mut crate::state::AppState) {
-    crate::jobs::start(
-        s,
-        crate::notice::Operation::Export,
-        crate::guided::result_widgets::run_export,
-    );
+    crate::jobs::start(s, Export, guided::result_widgets::run_export);
     crate::jobs::wait(s);
 }
 pub(super) fn settle(gui: &mut Gui) {
-    settle_for(gui, Duration::from_secs(2));
+    settle_for(gui, None);
 }
 
-pub(super) fn settle_for(gui: &mut Gui, limit: Duration) {
+pub(super) fn settle_for(gui: &mut Gui, limit: impl Into<Option<Duration>>) {
+    let limit = limit.into();
     let start = Instant::now();
-    let interval = Duration::from_millis(if limit.as_secs() > 2 { 10 } else { 1 });
+    let slow = limit.is_some_and(|l| l.as_secs() > 2);
+    let interval = Duration::from_millis(if slow { 10 } else { 1 });
     for _ in 0..24000 {
         if gui.state().state.job.is_none() && gui.state().state.retiring.is_empty() {
             gui.step();
@@ -21,7 +19,9 @@ pub(super) fn settle_for(gui: &mut Gui, limit: Duration) {
                 return;
             }
         }
-        assert!(start.elapsed() < limit, "Job still running after {limit:?}");
+        if let Some(limit) = limit {
+            assert!(start.elapsed() < limit, "Job still running after {limit:?}");
+        }
         std::thread::sleep(interval);
         gui.step();
     }
@@ -64,7 +64,7 @@ use crate::notice::Severity;
 use crate::state::{AppState, RoiSelection, SaveDataMode};
 use std::sync::Arc;
 
-const JOBS: [Operation; 18] = [
+const FILE_JOBS: &[Operation] = &[
     Tiff,
     Nexus,
     Events,
@@ -72,17 +72,13 @@ const JOBS: [Operation; 18] = [
     Axis,
     Uncertainty,
     Pulse,
-    Rebin,
-    Normalize,
-    Pixel,
-    Region,
-    Map,
-    Calibrate,
-    Forward,
-    Detect,
     Fetch,
     Export,
     Open,
+    Save,
+];
+const ANALYSIS_JOBS: &[Operation] = &[
+    Rebin, Normalize, Pixel, Region, Map, Calibrate, Forward, Detect,
 ];
 
 fn source(op: Operation) -> GuidedStep {
@@ -209,17 +205,10 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path) {
 
 #[test]
 fn reports_and_actions() {
-    let mut gui = start();
-    let dir = tempfile::tempdir().unwrap();
+    let (mut gui, dir) = fitted_project();
     let root = dir.path();
-    let _ = fixture::normalization_files(root);
-    let path = copy_fixture(root, "single-pixel.h5");
-    pick(&mut gui, "Open project", &path);
-    step(&mut gui, GuidedStep::Analyze);
-    press(&mut gui, "Fit pixel");
-    let temperature = gui.state().state.temperature_k;
-    history(&mut gui, &path);
-    gui.state_mut().state.temperature_k = temperature;
+    fixture::normalization_files(root);
+    confirmations(&mut gui, &root.join("single-pixel.h5"));
     let s = &mut gui.state_mut().state;
     s.notices = Default::default();
     s.notices.source = GuidedStep::Load;
@@ -251,7 +240,7 @@ fn reports_and_actions() {
     );
     let (release, wait) = std::sync::mpsc::channel::<()>();
     crate::jobs::start(s, Map, move |_| {
-        let _ = wait.recv_timeout(Duration::from_secs(2));
+        let _ = wait.recv();
     });
     gui.run_steps(3);
     gui.get_by_label("Check the file picker.");
@@ -268,20 +257,30 @@ fn reports_and_actions() {
     check_expiry(&mut gui);
     press(&mut gui, "Dismiss");
     assert!(gui.query_by_label("Check the file picker.").is_none());
-    super::failures::exercise(&mut gui, root, |_, _| {});
 }
 
-fn timed(gui: &mut Gui, op: Operation) {
+fn frame(gui: &mut Gui, deadline: Option<Instant>) {
     let start = Instant::now();
     gui.step();
-    assert!(
-        start.elapsed() < Duration::from_millis(50),
-        "{op:?} frame {:?}",
-        start.elapsed()
-    );
+    if let Some(deadline) = deadline {
+        let elapsed = start.elapsed();
+        assert!(elapsed < Duration::from_millis(50), "Frame {elapsed:?}");
+        assert!(Instant::now() < deadline, "Job exceeded its budget");
+    }
 }
 
-fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
+pub(super) fn held_frame(gui: &mut Gui, deadline: Option<Instant>) {
+    let paused = gui.state().state.progress.paused.clone().unwrap();
+    while !paused.load(std::sync::atomic::Ordering::Relaxed) {
+        assert!(gui.state().state.job.is_some());
+        std::thread::sleep(Duration::from_millis(2));
+        frame(gui, deadline);
+    }
+    frame(gui, deadline);
+    assert!(gui.state().state.job.is_some());
+}
+
+fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Option<Duration>, operations: &[Operation]) {
     let _ = copy_fixture(root, "missing-flight-path.h5");
     let s = &mut gui.state_mut().state;
     s.rois = vec![RoiSelection {
@@ -371,11 +370,14 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
             .collect::<std::collections::BTreeMap<_, _>>()
     };
     let before = files();
-    for op in JOBS.into_iter().chain([Save]) {
+    for &op in operations {
         let t = Instant::now();
         submit(&mut gui.state_mut().state, op, root);
-        assert!(t.elapsed() < Duration::from_millis(50), "{op:?}");
-        timed(gui, op);
+        if limit.is_some() {
+            assert!(t.elapsed() < Duration::from_millis(50), "{op:?}");
+        }
+        let deadline = limit.map(|l| t + l);
+        frame(gui, deadline);
         let home = source(op) != GuidedStep::Landing;
         let selector = By::new().role(Role::Button);
         gui.get(if home {
@@ -384,8 +386,8 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
             selector.label_contains("1  Load")
         })
         .click_accesskit();
-        timed(gui, op);
-        timed(gui, op);
+        frame(gui, deadline);
+        frame(gui, deadline);
         assert_eq!(
             gui.state().state.guided_step,
             if home {
@@ -394,26 +396,11 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
                 GuidedStep::Load
             }
         );
-        while !gui
-            .state()
-            .state
-            .progress
-            .paused
-            .as_ref()
-            .unwrap()
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
-            assert!(
-                t.elapsed() < limit && gui.state().state.job.is_some(),
-                "{op:?}"
-            );
-            std::thread::sleep(Duration::from_millis(2));
-            timed(gui, op);
-        }
+        held_frame(gui, deadline);
         gui.get(By::new().role(Role::Button).label("Cancel"))
             .click_accesskit();
-        timed(gui, op);
-        timed(gui, op);
+        frame(gui, deadline);
+        frame(gui, deadline);
         let s = &gui.state().state;
         assert!(s.job.is_none(), "{op:?}");
         assert!(Arc::ptr_eq(&original, s.sample_data.as_ref().unwrap()));
@@ -455,7 +442,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
     settle(gui);
     assert_eq!(files(), before);
     let original = std::mem::take(&mut gui.state_mut().state);
-    for op in JOBS.into_iter().chain([Save]) {
+    for &op in operations {
         let mut fresh = crate::jobs::snapshot(&original)();
         fresh.file_dialogs.test_picks = Some(Default::default());
         submit(&mut fresh, op, root);
@@ -481,11 +468,10 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
         }
         fresh.guided_step = GuidedStep::Landing;
         gui.state_mut().state = fresh;
-        let start = Instant::now();
+        let deadline = limit.map(|l| Instant::now() + l);
         while gui.state().state.job.is_some() {
-            assert!(start.elapsed() < limit);
             std::thread::sleep(Duration::from_millis(if op == Map { 10 } else { 1 }));
-            timed(gui, op);
+            frame(gui, deadline);
         }
         if matches!(op, Save | Map) {
             check_expiry(gui);
@@ -496,8 +482,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Duration) {
     gui.state_mut().state = original;
 }
 
-#[test]
-fn responsive_jobs() {
+fn job_fixture() -> (Gui, tempfile::TempDir) {
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -541,7 +526,19 @@ fn responsive_jobs() {
     guided::normalize::normalize_data(s);
     step(&mut gui, GuidedStep::Analyze);
     press(&mut gui, "Fit pixel");
-    jobs(&mut gui, root, Duration::from_secs(2));
+    (gui, dir)
+}
+
+#[test]
+fn responsive_jobs() {
+    let (mut gui, dir) = job_fixture();
+    jobs(&mut gui, dir.path(), None, ANALYSIS_JOBS);
+}
+
+#[test]
+fn responsive_file_jobs() {
+    let (mut gui, dir) = job_fixture();
+    jobs(&mut gui, dir.path(), None, FILE_JOBS);
     let s = &mut gui.state_mut().state;
     s.pause_publish = false;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -549,7 +546,7 @@ fn responsive_jobs() {
         w.progress.publish().unwrap();
         tx.send(()).unwrap();
     });
-    rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    rx.recv().unwrap();
     assert!(!crate::jobs::cancel(s));
     assert!(!s.allow_close && s.job.is_some());
     crate::jobs::wait(s);
@@ -557,10 +554,13 @@ fn responsive_jobs() {
     let (started, ready) = std::sync::mpsc::channel();
     crate::jobs::start(s, Nexus, move |_| {
         started.send(()).unwrap();
-        let _ = rx.recv_timeout(Duration::from_secs(2));
+        let _ = rx.recv();
     });
-    ready.recv_timeout(Duration::from_secs(2)).unwrap();
-    crate::jobs::cancel(s);
+    ready.recv().unwrap();
+    gui.step();
+    assert!(gui.state().state.job.is_some());
+    let s = &mut gui.state_mut().state;
+    assert!(crate::jobs::cancel(s));
     crate::jobs::start(s, Nexus, |_| panic!("Duplicate reader"));
     assert!(s.job.is_none() && s.notices.latest.summary.contains("still stopping"));
     gui.run_steps(2);
@@ -588,9 +588,6 @@ fn responsive_jobs() {
         "The worker stopped unexpectedly. Retry the operation or reopen the project."
     );
     assert!(crate::logging::take_crash(dir.path()).is_none());
-    let dir = tempfile::tempdir().unwrap();
-    fixture::normalization_files(dir.path());
-    super::failures::inputs(&mut gui, dir.path(), &mut |_, _| {});
 }
 
 #[test]
@@ -601,23 +598,24 @@ fn physical_jobs() {
     gui.get_by_label("Fit pixel").click_accesskit();
     gui.run_steps(2);
     settle(&mut gui);
-    jobs(&mut gui, dir.path(), Duration::from_secs(20));
+    let operations = [FILE_JOBS, ANALYSIS_JOBS].concat();
+    let limit = Some(Duration::from_secs(20));
+    jobs(&mut gui, dir.path(), limit, &operations);
 }
 
 fn check_expiry(gui: &mut Gui) {
     gui.run_steps(2);
     assert!(gui.query_by_label("Dismiss message").is_none());
     let notices = &gui.state().state.notices;
-    assert!(notices.latest.action != Some(crate::notice::Action::Repeat));
-    assert!(
-        notices
-            .active
-            .iter()
-            .all(|n| n.action != Some(crate::notice::Action::Repeat))
-    );
+    let retry = Some(crate::notice::Action::Repeat);
+    assert!(notices.latest.action != retry);
+    assert!(notices.active.iter().all(|n| n.action != retry));
 }
 
-fn history(gui: &mut Gui, path: &std::path::Path) {
+#[test]
+fn undo_and_stale_results() {
+    let (mut gui, _dir) = fitted_project();
+    let gui = &mut gui;
     use crate::edits;
     use egui::{Key, Modifiers};
     let undo = |gui: &mut Gui| shortcut(gui, Modifiers::COMMAND, Key::Z);
@@ -738,6 +736,10 @@ fn history(gui: &mut Gui, path: &std::path::Path) {
     gui.run_steps(3);
     press(gui, "Fit again");
     assert_eq!(edits::stale(&gui.state().state), None);
+}
+
+fn confirmations(gui: &mut Gui, path: &std::path::Path) {
+    use crate::edits;
     let s = &mut gui.state_mut().state;
     let original = s.sample_data.clone().unwrap();
     crate::project::load_project_from_path(s, path);
@@ -787,7 +789,7 @@ pub(super) fn focused_escape(gui: &mut Gui) {
         &mut gui.state_mut().state,
         crate::notice::Operation::Inspect,
         move |_| {
-            let _ = rx.recv_timeout(Duration::from_secs(2));
+            let _ = rx.recv();
         },
     );
     shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);

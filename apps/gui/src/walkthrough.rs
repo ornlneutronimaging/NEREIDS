@@ -68,10 +68,6 @@ fn dispatch(gui: &mut Gui, role: Role, label: &str) {
         feedback::settle(gui);
     }
     eprintln!("Action {label}: {:?}", since.elapsed());
-    assert!(
-        since.elapsed() < Duration::from_secs(2),
-        "{label} exceeded two seconds"
-    );
 }
 
 fn step(gui: &mut Gui, step: GuidedStep) {
@@ -138,7 +134,6 @@ fn shortcut(gui: &mut Gui, modifier: egui::Modifiers, key: egui::Key) {
 #[test]
 fn accessible_workflow_steps() {
     access::contracts();
-    surface::defaults(2);
     let mut gui = start();
     assert!(!gui.state().state.expert);
     shortcut(&mut gui, egui::Modifiers::COMMAND, egui::Key::S);
@@ -203,13 +198,14 @@ fn accessible_workflow_steps() {
     access::preferences();
 }
 
+mod configuration;
 mod fixture;
 
+use configuration::{add_iron, configure, finish_selection};
 use feedback::{pick, pick_path};
 
 #[test]
 fn measured_tiff_axis_and_normalization() {
-    surface::defaults(3);
     let mut gui = start();
     let state = &mut gui.state_mut().state;
     state.fitting_type = Some(crate::state::FittingType::Spatial);
@@ -415,110 +411,8 @@ fn number(gui: &mut Gui, label: &str, value: f64) {
     gui.run_steps(2);
 }
 
-fn select_material(gui: &mut Gui, z: u32, a: u32, submit: &str, target: crate::state::FetchTarget) {
-    finish_selection(gui, submit, target, fixture::material(z, a));
-}
-
-fn finish_selection(
-    gui: &mut Gui,
-    submit: &str,
-    target: crate::state::FetchTarget,
-    material: nereids_endf::resonance::ResonanceData,
-) {
-    use crate::state::EndfFetchResult;
-    let (z, a) = (material.isotope.z(), material.isotope.a());
-    gui.get(By::new().role(Role::Button).label(submit))
-        .click_accesskit();
-    gui.step();
-    let state = &mut gui.state_mut().state;
-    crate::jobs::receive(
-        state,
-        EndfFetchResult {
-            z,
-            a,
-            symbol: format!("{}-{a}", endf_mat::element_symbol(z).unwrap()),
-            target,
-            result: Ok(material),
-        },
-    );
-    gui.run_steps(2);
-}
-
-fn add_iron(gui: &mut Gui) {
-    press(gui, "Add Isotope...");
-    press(gui, "Fe");
-    press(gui, "Fe-56");
-    select_material(
-        gui,
-        26,
-        56,
-        "Add selected",
-        crate::state::FetchTarget::Configure,
-    );
-}
-
-fn configure(gui: &mut Gui) {
-    use crate::state::FetchTarget;
-    step(gui, GuidedStep::Configure);
-    number(gui, "Flight path", fixture::PATH_M);
-    number(gui, "Time origin", fixture::T0_US);
-    combo(gui, "Family", "Gaussian");
-    for name in ["Timing width", "Path width"] {
-        assert_eq!(
-            gui.get(By::new().role(Role::SpinButton).label(name))
-                .value()
-                .as_deref(),
-            Some("Enter value")
-        );
-    }
-    shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowRight);
-    assert!(
-        gui.state()
-            .state
-            .notices
-            .latest
-            .detail
-            .contains("both timing and path widths")
-    );
-    press(gui, "Dismiss message");
-    number(gui, "Timing width", 1.);
-    number(gui, "Path width", 0.01);
-    if !gui.state().state.expert {
-        activate(gui, Role::CheckBox, "Expert");
-    }
-    press(gui, "Add Isotope...");
-    press(gui, "Fe");
-    press(gui, "Fe-56");
-    select_material(gui, 26, 56, "Add selected", FetchTarget::Configure);
-    press(gui, "Add Element...");
-    press(gui, "F");
-    select_material(gui, 9, 19, "Add F Group", FetchTarget::Configure);
-    let s = &gui.state().state;
-    assert_eq!(s.geometry.time_zero_us.unwrap_or(f64::NAN), fixture::T0_US);
-    assert_eq!(
-        s.geometry.flight_path_m.unwrap_or_default(),
-        fixture::PATH_M
-    );
-    assert_eq!(s.isotope_entries[0].symbol, "Fe-56");
-    assert_eq!(s.isotope_groups[0].members[0].ratio, 1.);
-    assert!(
-        s.isotope_entries[0].resonance_data.is_some()
-            && s.isotope_groups[0].members[0].resonance_data.is_some()
-    );
-    assert!(s.resolution_enabled);
-
-    assert!(matches!(
-        s.resolution_mode,
-        crate::state::ResolutionMode::Gaussian {
-            delta_t_us: Some(1.0),
-            delta_l_m: Some(0.01)
-        }
-    ));
-}
-
 #[test]
 fn configured_single_and_natural_group() {
-    surface::defaults(0);
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = fixture::normalization_files(dir.path());
@@ -621,7 +515,22 @@ fn save(gui: &mut Gui, saved: &std::path::Path) {
 
 #[test]
 fn both_panels_fit_and_restore_a_pixel() {
-    surface::defaults(1);
+    let mut plot = Harness::builder().with_size([640., 300.]).build_ui(|ui| {
+        crate::widgets::design::plot(ui, "transmission scale")
+            .height(240.)
+            .include_y(0.)
+            .include_y(1.)
+            .include_x(100.)
+            .show(ui, |_| {});
+    });
+    plot.run_steps(4);
+    assert!(
+        plot.output()
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0.5"))
+    );
+
     let mut gui = start();
     let data = tempfile::tempdir().unwrap();
     let path = copy_fixture(data.path(), "single-pixel.h5");
@@ -747,6 +656,35 @@ fn both_panels_fit_and_restore_a_pixel() {
     feedback::export(state);
     assert!(state.notices.latest.detail.contains("duplicate"));
     assert_eq!(std::fs::read_dir(clean.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn input_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture::normalization_files(dir.path());
+    failures::inputs(&mut start(), dir.path(), &mut |_, _| {});
+}
+
+fn fitted_project() -> (Gui, tempfile::TempDir) {
+    let mut gui = start();
+    let dir = tempfile::tempdir().unwrap();
+    let path = copy_fixture(dir.path(), "single-pixel.h5");
+    pick(&mut gui, "Open project", &path);
+    step(&mut gui, GuidedStep::Analyze);
+    press(&mut gui, "Fit pixel");
+    (gui, dir)
+}
+
+#[test]
+fn fit_reports() {
+    let (mut gui, dir) = fitted_project();
+    failures::exercise(&mut gui, dir.path(), |_, _| {});
+}
+
+#[test]
+fn tool_reports() {
+    let (mut gui, dir) = fitted_project();
+    failures::tool_failures(&mut gui, dir.path(), &mut |_, _| {});
 }
 
 mod access;

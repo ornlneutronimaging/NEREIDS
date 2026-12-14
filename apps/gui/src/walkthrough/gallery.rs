@@ -169,6 +169,7 @@ pub(super) fn capture() {
             visit(&mut gui, "load-expert");
             activate(&mut gui, Role::CheckBox, "Expert");
             failures::exercise(&mut gui, root, &mut visit);
+            failures::tool_failures(&mut gui, root, &mut visit);
             failures::inputs(&mut gui, root, &mut visit);
         }
     }

@@ -9,6 +9,18 @@ use std::sync::Arc;
 
 type Visit<'a> = dyn FnMut(&mut Gui, &str) + 'a;
 
+fn capture_log() {
+    // Parallel tests can register a shared notice callsite before the reporting thread.
+    static CAPTURE: std::sync::Once = std::sync::Once::new();
+    CAPTURE.call_once(|| {
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(|| crate::logging::Recent)
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+    });
+}
+
 fn check(gui: &mut Gui, visit: &mut Visit<'_>, op: Operation, expected: &str) {
     gui.run_steps(2);
     let n = gui
@@ -106,12 +118,7 @@ fn check(gui: &mut Gui, visit: &mut Visit<'_>, op: Operation, expected: &str) {
 }
 
 pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gui, &str)) {
-    let _log = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_writer(|| crate::logging::Recent)
-            .with_ansi(false)
-            .finish(),
-    );
+    capture_log();
     let s = &mut gui.state_mut().state;
     s.notices = Default::default();
     s.target = Selection::Pixel;
@@ -160,8 +167,12 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     access::dismiss(gui, "Cancel", "Expert");
     output(gui, root, &mut visit);
     fits(gui, &mut visit);
-    tools(gui, root, &mut visit);
-    normalization(gui, &mut visit);
+}
+
+pub(super) fn tool_failures(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
+    capture_log();
+    tools(gui, root, visit);
+    normalization(gui, visit);
 }
 
 fn running(gui: &mut Gui, button: &str, visit: &mut Visit<'_>) {
@@ -169,35 +180,14 @@ fn running(gui: &mut Gui, button: &str, visit: &mut Visit<'_>) {
     gui.get(By::new().role(Role::Button).label(button))
         .click_accesskit();
     gui.run_steps(3);
-    let start = Instant::now();
-    while !gui
-        .state()
-        .state
-        .progress
-        .paused
-        .as_ref()
-        .unwrap()
-        .load(std::sync::atomic::Ordering::Relaxed)
-    {
-        assert!(start.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_millis(2));
-        gui.step();
-    }
+    feedback::held_frame(gui, None);
     gui.run_steps(2);
     if access::matrix() {
         access::running(gui);
     }
     let text = gui.state().state.job.as_ref().unwrap().text();
-    if gui
-        .state()
-        .state
-        .egui_ctx
-        .as_ref()
-        .unwrap()
-        .content_rect()
-        .width()
-        >= 1440.
-    {
+    let ctx = gui.state().state.egui_ctx.as_ref().unwrap();
+    if ctx.content_rect().width() >= 1440. {
         for (i, step) in GuidedStep::STEPS.into_iter().enumerate().skip(1) {
             let name = format!("{i}  {}", step.label());
             assert!(
@@ -485,12 +475,7 @@ fn normalization(gui: &mut Gui, visit: &mut Visit<'_>) {
 }
 
 pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
-    let _log = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_writer(|| crate::logging::Recent)
-            .with_ansi(false)
-            .finish(),
-    );
+    capture_log();
     let fresh = |gui: &mut Gui, step| {
         let s = &mut gui.state_mut().state;
         *s = AppState::default();
