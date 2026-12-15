@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Transmission reports disclose unchecked weights and residual scaling. Regional fits reject invalid uncertainties in included bins.
+
 - Fits, maps and calibration reject transmission settings for paired count data.
 
 - The GUI fits paired data with the counts likelihood and shows the estimator before fitting.
