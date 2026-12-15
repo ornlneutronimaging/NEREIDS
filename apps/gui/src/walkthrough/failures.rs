@@ -304,7 +304,7 @@ fn fits(gui: &mut Gui, visit: &mut Visit<'_>) {
     crate::jobs::wait(s);
     let map = s.spatial_result.as_ref().unwrap();
     assert!(map.has_fit((0, 0)));
-    assert_eq!((map.n_converged, map.n_failed), (0, 1));
+    assert_eq!((map.n_converged, map.n_failed), (0, Some(1)));
     s.sample_data = sample;
     s.open_beam_data = beam;
     s.dead_pixels = mask;
