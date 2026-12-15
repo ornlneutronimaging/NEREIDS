@@ -1333,7 +1333,7 @@ source = "T = (1+81)/(10+90) = 0.82; sigma = 0.82 sqrt(1/82 + 1/100) = 0.1221638
 
 ["nereids-gui::bin/nereids-gui::guided::load::tests::open_beam_grid_in_either_load_order"]
 kind = "closed-form"
-source = "The two first-bin counts are 1 and 9, with sum 10. Replacing the sum by angle 1 gives T=10/9 for a summed sample at equal exposure. After ns-to-us conversion the fixture axis is [1,3,9]. The next binary64 value above 3 first differs at index 1 in either load order."
+source = "The two first-bin counts are 1 and 9, with sum 10. Replacing the sum by angle 1 gives T=10/9 for a summed sample at equal exposure. After ns-to-us conversion the fixture axis is [1,3,9]. The next binary64 value above 3 first differs at index 1 in either load order. Unlabelled 1000, 2000, 3000 ns give 1, 2, 3 µs."
 
 ["nereids-counts::flight_time::tests::composite_polynomial_moments"]
 kind = "closed-form"
@@ -2185,7 +2185,7 @@ source = "Region snapshots and the original flight path in the exported report f
 
 ["nereids-gui::bin/nereids-gui::walkthrough::input_reports"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3 accessibility tree and filesystem errors for absent inputs, a truncated single-pixel.h5 project and mismatched TIFF frames of 1 by 1 and 2 by 2 pixels. Transmission and uncertainty frames concatenate in acquisition order [2, 3, 4, 5]. The two open-beam chunks sum matching frames. For a 25 m path the event preview uses 400 to 560 µs with origin 5 µs and 398 to 558 µs with origin −5 µs."
+source = "egui_kittest 0.34.3 accessibility tree and filesystem errors for absent inputs, a truncated single-pixel.h5 project and mismatched TIFF frames of 1 by 1 and 2 by 2 pixels. Transmission and uncertainty frames concatenate in acquisition order [2, 3, 4, 5]. The two open-beam chunks sum matching frames. For a 25 m path the event preview uses 400 to 560 µs with origin 5 µs and 398 to 558 µs with origin −5 µs. Three unlabelled events per arm at 405, 415 and 425 µs have beam times in ns and sample times in µs."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::fit_reports"]
 kind = "other-implementation"
