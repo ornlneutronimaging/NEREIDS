@@ -135,6 +135,14 @@ Choose **Export**, select a folder and choose **Export results**. Use
 **Save** to keep the project. Embed the data if the original files will
 be unavailable when you reopen it.
 
+When a declared two-dimensional pixel mask has the wrong shape, the GUI shows both
+dimensions and opens a read-only view. Expand **Fit settings**, **Fit
+report**, **Map report** or **Calibration report** to inspect the saved
+records. No mask is applied. You cannot fit or save from this view.
+This view cannot display legacy result arrays in version 1.0 or 2.0 projects.
+Choose **Close read-only project** to return to your session, then reload
+the measurement with a matching mask.
+
 A project with a map stored as text opens with a warning. The reader skips
 the text map and keeps readable fit and calibration reports. Run the map
 again and save it under a new name to keep the original file.
