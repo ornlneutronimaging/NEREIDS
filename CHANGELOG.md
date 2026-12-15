@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Prediction and cross section records follow the array values, shape
+  and data type. Restoring the original array restores the record.
+
 - Projects and sessions keep the prompts for unconfirmed temperature and
   charge presets and missing reference inputs across repeated saves.
 

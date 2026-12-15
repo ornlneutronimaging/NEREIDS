@@ -121,14 +121,16 @@ isotope and section. They never reorder energy points.
 Forward models and detectability calculations require an instrument response.
 Pass `resolution="none"` to omit instrument broadening explicitly. A Gaussian needs all three of `flight_path_m`, `delta_t_us` and `delta_l_m` even when `delta_e_us` is supplied. Prediction arrays and detectability reports record the response in `.provenance`.
 
-Copies and full reshapes of predictions and cross sections retain provenance.
-A shorter slice has no record for its reduced energy range. Arithmetic, stacking,
-concatenation, index results, byte-swapped copies and dtype-changing views
-produce plain arrays. Assignments, including through `.flat`, in-place arithmetic,
-`fill`, `sort`, `partition`, `put`, `setfield`, in-place `byteswap` and
-`np.put_along_axis` invalidate the record on prediction views sharing storage.
-Treat these arrays as immutable. Writes through raw buffers or plain NumPy
-views bypass tracking.
+For predictions and cross sections, `.provenance` checks the array's data
+type, shape and bytes in row order. It returns `None` if any differ.
+Restoring the original values, shape and type restores the record.
+Reading the record scans the array once.
+
+Use `a.copy()`, `copy.copy(a)`, `copy.deepcopy(a)`, `np.copy(a, subok=True)`
+or pickle to keep the record. NumPy operations follow the usual subclass
+rules. A derived array that keeps the subclass shows the record only for
+identical data. Plain arrays such as `np.asarray(a)` and the default
+`np.copy(a)` have no record.
 
 ```python
 import numpy as np
