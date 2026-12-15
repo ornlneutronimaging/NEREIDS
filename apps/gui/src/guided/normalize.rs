@@ -389,6 +389,18 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     });
 }
 
+fn apply_detection(
+    state: &mut AppState,
+    detected: Result<ndarray::Array2<bool>, nereids_analysis::AnalysisError>,
+) -> Result<Option<nereids_analysis::AnalysisError>, nereids_analysis::AnalysisError> {
+    let (mask, warning) = match detected {
+        Ok(mask) => (Some(mask), None),
+        Err(e) => (None, Some(e)),
+    };
+    state.set_detected_dead_pixels(mask)?;
+    Ok(warning)
+}
+
 /// Standard normalization: sample + open beam → transmission.
 pub(crate) fn normalize_data(state: &mut AppState) {
     state.settings_changed();
@@ -409,13 +421,16 @@ pub(crate) fn normalize_data(state: &mut AppState) {
             data: norm,
             detected,
         }) => {
-            let (mask_notice, mask_err) = match detected {
-                Ok(mask) => (state.set_detected_dead_pixels(Some(mask)), None),
-                Err(e) => (state.set_detected_dead_pixels(None), Some(e)),
+            let mask_err = match apply_detection(state, detected) {
+                Ok(warning) => warning,
+                Err(e) => {
+                    state.normalized = None;
+                    state
+                        .notices
+                        .analysis(crate::notice::Operation::Normalize, e);
+                    return;
+                }
             };
-            if let Some(notice) = mask_notice {
-                state.log_provenance(ProvenanceEventKind::ConfigChanged, notice);
-            }
 
             let n_tof = sample.shape()[0];
             match compute_energies(state, n_tof) {
@@ -479,13 +494,10 @@ fn prepare(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> 
 
     let uncertainty =
         nereids_analysis::transmission_uncertainty(state.uncertainties.clone(), state.unweighted)?;
-    state.normalized = Some(Arc::new(
-        nereids_analysis::prepare_transmission(&uncertainty, sample)?.into(),
-    ));
+    let norm = nereids_analysis::prepare_transmission(&uncertainty, sample)?;
+    state.set_detected_dead_pixels(None)?;
+    state.normalized = Some(Arc::new(norm.into()));
     state.energies = Some(energies);
-    if let Some(message) = state.set_detected_dead_pixels(None) {
-        state.log_provenance(ProvenanceEventKind::ConfigChanged, message);
-    }
     state.uncertainty_is_estimated = state.unweighted;
     state.notices.info(
         if state.unweighted {
@@ -531,13 +543,7 @@ fn normalize_hdf5_with_ob(
     let result =
         nereids_analysis::normalize(&sample_arc, &ob_arc, state.exposure()?, state.detect_pixels)?;
     let normalized = result.data;
-    let (mask_notice, mask_err) = match result.detected {
-        Ok(detected) => (state.set_detected_dead_pixels(Some(detected)), None),
-        Err(e) => (state.set_detected_dead_pixels(None), Some(e)),
-    };
-    if let Some(notice) = mask_notice {
-        state.log_provenance(ProvenanceEventKind::ConfigChanged, notice);
-    }
+    let mask_err = apply_detection(state, result.detected)?;
 
     state.energies = Some(energies);
     state.normalized = Some(Arc::new(normalized.into()));

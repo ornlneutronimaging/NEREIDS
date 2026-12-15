@@ -2,6 +2,20 @@ use ndarray::{Array2, Array3, Axis, Zip, s};
 
 use crate::error::{IoError, format_shape};
 
+pub fn check_declared_mask(mask: Option<&Array2<bool>>, data: &Array3<f64>) -> Result<(), IoError> {
+    let (_, h, w) = data.dim();
+    if let Some(m) = mask
+        && m.dim() != (h, w)
+    {
+        return Err(IoError::PixelMask(format!(
+            "The declared pixel mask is {} × {}, but the detector is {h} × {w}.",
+            m.nrows(),
+            m.ncols()
+        )));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct NormalizationParams {
     /// Integrated sample proton charge in the same units as the open beam.

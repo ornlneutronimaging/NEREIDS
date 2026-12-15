@@ -86,7 +86,9 @@ def _instrument(settings, time, path, resolution, family, shape, grid, reference
         settings.instrument = {"Gaussian": parameters(shape)}
 
 
-def detector_selection(shape, roi, max_pixels):
+def detector_selection(shape, roi, max_pixels, *, crop_to_max_pixels=False):
+    if max_pixels is not None and max_pixels < 1:
+        raise ValueError("max_pixels must be positive")
     if len(shape) == 1:
         if roi:
             raise ValueError("A region requires a detector cube.")
@@ -101,8 +103,9 @@ def detector_selection(shape, roi, max_pixels):
         raise ValueError("Select a region within the detector.")
     crop = None
     if max_pixels is not None and w * h > max_pixels:
-        if max_pixels < 1:
-            raise ValueError("max_pixels must be positive")
+        if not crop_to_max_pixels:
+            raise ValueError(f"The selected region has {w * h} pixels. Increase max_pixels={max_pixels} "
+                             "or request crop_to_max_pixels=True to crop at the region origin.")
         original = [bins, h, w]
         h = min(h, math.isqrt(max_pixels))
         w = min(w, max_pixels // h)
@@ -123,7 +126,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             uniform_flux=None, max_iter=None, threads=None, nodes_per_bin=None,
             open_beam_background_shape=None, open_beam_background_scale=None, sample_background_shape=None,
             sample_background_scale=None, unweighted=False, energies_ev=None, proton_charges=None,
-            detect_pixels=_policy["detect_pixels"], selection=None, nominal_time=None, nominal_path=None, endf_library=None):
+            detect_pixels=None, selection=None, nominal_time=None, nominal_path=None, endf_library=None):
     counts = path == "counts"
     calibrating = mode == "calibrate"
     if counts and other is None:

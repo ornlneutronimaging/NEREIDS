@@ -312,8 +312,10 @@ impl _Dataset {
         if saved.as_ref().is_some_and(|m| m.dim() != (h, w)) {
             return Err(input("Check the detected mask dimensions."));
         }
-        let (detected, _) = analysis::effective_pixel_mask(saved.as_ref(), detected.as_ref());
-        let (pixel_mask, _) = analysis::effective_pixel_mask(declared.as_ref(), detected.as_ref());
+        let detected = analysis::effective_pixel_mask(saved.as_ref(), detected.as_ref())
+            .map_err(|e| error(e.into()))?;
+        let pixel_mask = analysis::effective_pixel_mask(declared.as_ref(), detected.as_ref())
+            .map_err(|e| error(e.into()))?;
         let measurement = match open {
             Some(open) => Measurement::Counts {
                 sample: values.into(),

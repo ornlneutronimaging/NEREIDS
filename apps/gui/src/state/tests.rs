@@ -11,14 +11,14 @@ fn test_set_detected_dead_pixels_no_accumulation_across_runs() {
 
     let mut det1 = Array2::from_elem((3, 3), false);
     det1[[1, 1]] = true;
-    assert!(state.set_detected_dead_pixels(Some(det1)).is_none());
+    assert!(state.set_detected_dead_pixels(Some(det1)).is_ok());
     let mask = state.dead_pixels.as_ref().unwrap();
     assert!(mask[[0, 0]] && mask[[1, 1]]);
     assert_eq!(mask.iter().filter(|&&m| m).count(), 2);
 
     let mut det2 = Array2::from_elem((3, 3), false);
     det2[[2, 2]] = true;
-    assert!(state.set_detected_dead_pixels(Some(det2)).is_none());
+    assert!(state.set_detected_dead_pixels(Some(det2)).is_ok());
     let mask = state.dead_pixels.as_ref().unwrap();
     assert!(mask[[0, 0]], "file-declared flag must persist");
     assert!(!mask[[1, 1]], "stale detection must not accumulate");
@@ -37,7 +37,7 @@ fn test_set_detected_dead_pixels_failure_keeps_declared_only() {
 
     let mut det = Array2::from_elem((2, 2), false);
     det[[1, 0]] = true;
-    assert!(state.set_detected_dead_pixels(Some(det)).is_none());
+    assert!(state.set_detected_dead_pixels(Some(det)).is_ok());
     assert_eq!(
         state
             .dead_pixels
@@ -49,32 +49,28 @@ fn test_set_detected_dead_pixels_failure_keeps_declared_only() {
         2
     );
 
-    assert!(state.set_detected_dead_pixels(None).is_none());
+    assert!(state.set_detected_dead_pixels(None).is_ok());
     assert_eq!(state.dead_pixels.as_ref().unwrap(), &declared);
 
     state.file_dead_pixels = None;
-    assert!(state.set_detected_dead_pixels(None).is_none());
+    assert!(state.set_detected_dead_pixels(None).is_ok());
     assert!(state.dead_pixels.is_none());
 }
 
 #[test]
-fn test_set_detected_dead_pixels_dim_mismatch_uses_detected_and_returns_notice() {
+fn test_mask_mismatch_keeps_the_active_mask() {
     let mut state = AppState {
         file_dead_pixels: Some(Array2::from_elem((4, 4), true)),
         ..AppState::default()
     };
-    let provenance_len_before = state.provenance_log.len();
-
-    let mut det = Array2::from_elem((2, 2), false);
-    det[[0, 0]] = true;
-    let notice = state.set_detected_dead_pixels(Some(det.clone()));
-    assert_eq!(state.dead_pixels.as_ref().unwrap(), &det);
-    let msg = notice.expect("dim mismatch must return a drop notice");
-    assert!(msg.contains("4 × 4") && msg.contains("2 × 2"), "{msg}");
-    assert_eq!(state.provenance_log.len(), provenance_len_before);
+    state.set_detected_dead_pixels(None).unwrap();
+    let det = Array2::from_elem((2, 2), false);
+    assert!(state.set_detected_dead_pixels(Some(det.clone())).is_err());
+    assert_eq!(state.dead_pixels, state.file_dead_pixels);
+    assert!(state.detected_dead_pixels.is_none());
 
     state.file_dead_pixels = Some(Array2::from_elem((2, 2), false));
-    assert!(state.set_detected_dead_pixels(Some(det)).is_none());
+    assert!(state.set_detected_dead_pixels(Some(det)).is_ok());
 }
 
 #[test]

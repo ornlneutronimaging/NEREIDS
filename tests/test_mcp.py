@@ -198,7 +198,11 @@ def _check_cube_mean(tmp_path, monkeypatch):
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2
     assert mapped["n_converged"] == 1 and mapped["errors_scaled_by_residual_variance"]
-    cropped = workflow._process_density_map(tmp_path, manifest, tmp_path, 1)
+    for process in (workflow._process_density_map, workflow._process_single_spectrum):
+        with pytest.raises(ValueError, match="crop_to_max_pixels"):
+            process(tmp_path, manifest, tmp_path, max_pixels=1)
+    cropped = workflow._process_density_map(tmp_path, manifest, tmp_path, 1, crop_to_max_pixels=True)
+    assert cropped["crop"]["original_shape"] == [3, 1, 3]
     assert cropped["density_maps"][0]["density_atoms_per_barn"]["shape"] == [1, 1]
     assert cropped["map_shape"] == [1, 1] and cropped["status_counts"]["masked"] == 0
     with np.load(cropped["output_npz"]) as out:
@@ -210,6 +214,28 @@ def _check_cube_mean(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="proton charges.*exposure ratio"):
         workflow._process_single_spectrum(tmp_path, manifest, None)
     config["data"].update(proton_charge_sample=2., proton_charge_ob=2.)
+    config["mode"] = "single_spectrum"
+    path = tmp_path / "nereids_mcp.json"
+    for detect in (1, True):
+        config["data"]["detect_pixels"] = detect
+        path.write_text(json.dumps(dict(manifest["frontmatter"], tool="nereids")))
+        for dry in (True, False):
+            refused = server.process_resonance_dataset(str(path), dry_run=dry, max_pixels=1)
+            assert not refused["success"]
+            error = refused["validation"]["errors"][0] if dry else refused["error"]
+            assert "crop_to_max_pixels" in error
+            result = server.process_resonance_dataset(str(path), dry_run=dry, max_pixels=1,
+                                                      crop_to_max_pixels=True)
+            if detect is not True:
+                assert not result["success"]
+                error = result["validation"]["errors"][0] if dry else result["error"]
+                assert "detect_pixels" in error and "Boolean" in error
+                continue
+            assert result["success"], result
+            if not dry:
+                crop = result["results"]["crop"]
+                assert crop["original_shape"] == [3, 1, 3] and crop["cropped_shape"] == [3, 1, 1]
+    del config["data"]["detect_pixels"]
     fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
     assert fit["exposure_source"] == "charges" and fit["detected_count"] == 1
     assert fit["normalization"][0] == pytest.approx(.8)

@@ -438,21 +438,21 @@ impl AppState {
         self.settings_changed();
     }
 
-    /// Replace the detection component and merge it with the file mask when shapes agree.
-    #[must_use = "declared-mask-drop notice: surface it (provenance/status), never drop it (#646 F1)"]
     pub(crate) fn set_detected_dead_pixels(
         &mut self,
         detected: Option<Array2<bool>>,
-    ) -> Option<String> {
+    ) -> Result<(), nereids_io::error::IoError> {
+        if let Some(data) = self.sample_data.as_deref() {
+            nereids_io::reduce::check_declared_mask(self.file_dead_pixels.as_ref(), data)?;
+        }
+        self.dead_pixels = nereids_analysis::effective_pixel_mask(
+            self.file_dead_pixels.as_ref(),
+            detected.as_ref(),
+        )?;
         self.preview_spectrum = None;
         self.detected_total = detected.as_ref().map(|m| m.iter().filter(|&&v| v).count());
         self.detected_dead_pixels = detected;
-        let (mask, notice) = nereids_analysis::effective_pixel_mask(
-            self.file_dead_pixels.as_ref(),
-            self.detected_dead_pixels.as_ref(),
-        );
-        self.dead_pixels = mask;
-        notice
+        Ok(())
     }
 
     /// Cancel pending work and clear selections, normalization and results.
