@@ -343,6 +343,8 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     press(gui, "Continue to Normalize");
     if access::matrix() && !is_transmission {
         access::charges(gui);
+    } else if !is_transmission {
+        number(gui, "Exposure ratio", 1.);
     }
     access::walk(gui);
     press(

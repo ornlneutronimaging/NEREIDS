@@ -373,6 +373,8 @@ fn measured_tiff_axis_and_normalization() {
     number(&mut gui, "Time origin", 0.);
     add_iron(&mut gui);
     step(&mut gui, GuidedStep::Normalize);
+    number(&mut gui, "Sample charge", 1.);
+    number(&mut gui, "Open beam charge", 1.);
     press(&mut gui, "Normalize");
     let data = gui.state().state.normalized.clone().unwrap();
     let events = gui.state().state.provenance_log.len();
@@ -483,6 +485,7 @@ fn configured_single_and_natural_group() {
     activate(&mut gui, Role::CheckBox, "Expert");
     access::walk(&mut gui);
     press(&mut gui, "Continue to Normalize");
+    number(&mut gui, "Exposure ratio", 1.);
     press(&mut gui, "Normalize");
     press(&mut gui, "Continue to Analyze");
     access::walk(&mut gui);
@@ -573,6 +576,9 @@ fn both_panels_fit_and_restore_a_pixel() {
     let data = tempfile::tempdir().unwrap();
     let path = copy_fixture(data.path(), "single-pixel.h5");
     pick(&mut gui, "Open project", &path);
+    step(&mut gui, GuidedStep::Normalize);
+    number(&mut gui, "Exposure ratio", 1.);
+    press(&mut gui, "Normalize");
     step(&mut gui, GuidedStep::Analyze);
     for panel in ["Transmission", "Counts"] {
         if panel == "Counts" {
@@ -708,6 +714,9 @@ fn fitted_project() -> (Gui, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = copy_fixture(dir.path(), "single-pixel.h5");
     pick(&mut gui, "Open project", &path);
+    step(&mut gui, GuidedStep::Normalize);
+    number(&mut gui, "Exposure ratio", 1.);
+    press(&mut gui, "Normalize");
     step(&mut gui, GuidedStep::Analyze);
     press(&mut gui, "Fit pixel");
     (gui, dir)

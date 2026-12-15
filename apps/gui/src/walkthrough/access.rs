@@ -244,8 +244,8 @@ pub(super) fn charges(gui: &mut Gui) {
     number(gui, "Sample charge", 2. / 3.);
     number(gui, "Open beam charge", 5. / 7.);
     focus(gui);
-    number(gui, "Sample charge", 1.);
-    number(gui, "Open beam charge", 1.);
+    number(gui, "Sample charge", 2.);
+    number(gui, "Open beam charge", 2.);
 }
 
 pub(super) fn exposure(gui: &mut Gui) {

@@ -47,6 +47,7 @@ fn raw_counts_and_bin_edges() {
     state.axis.unit = SpectrumUnit::EnergyEv;
     assert!(apply_rebin(&mut state).is_err());
     state.input_mode = InputMode::Hdf5Histogram;
+    state.set_counts_charge_ratio_override(Some(1.));
     state.axis.kind = SpectrumValueKind::BinCenters;
     assert!(apply_rebin(&mut state).is_err());
     assert!(!state.rebin_applied);

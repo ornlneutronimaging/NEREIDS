@@ -149,7 +149,7 @@ requires increasing edges and returns expected counts in a `(2, N)` array,
 open beam first and sample second. Supply one nonnegative expected open count per bin before background.
 These expected counts also supply the default response weights. Quadrature levels range from 0 to 3.
 
-The optional `c` is the sample-to-open exposure ratio. Use `background` for a floor proportional to the beam. Add beam-independent backgrounds
+Supply the sample-to-open exposure ratio `c` or both `proton_charges=(sample_charge, open_beam_charge)`. Use `background` for a floor proportional to the beam. Add beam-independent backgrounds
 with `open_beam_background_shape` and `sample_background_shape` in counts
 per bin. Their respective multipliers, `open_beam_background_scale` and
 `sample_background_scale`, default to one.
@@ -177,7 +177,7 @@ record = report.as_dict()
 
 For hand-built parameters or a local file, pass `endf_library="ENDF/B-VIII.1"` to `Dataset`, `Dataset.counts` or `Dataset.transmission` when you know the source. A loaded evaluation keeps its own library. Reports list distinct known libraries in sorted order, separated by commas, and use `None` when the source is unknown.
 
-For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length)`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance. Compatibility maps materialize pixel fits on access. Their `errors` entries contain strings for failed pixels.
+For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length, exposure_ratio=ratio)` or supply `proton_charges=(sample_charge, open_beam_charge)` instead of `exposure_ratio`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance. Compatibility maps materialize pixel fits on access. Their `errors` entries contain strings for failed pixels.
 
 Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. The resulting calibration dictionary uses the project record keys.
 
@@ -187,7 +187,7 @@ During reference calibration, scalar values are starting points. Time origin var
 
 A bare `resolution=` object or `family="fixed"` holds the kernel. In `a.calibrate`, an existing calibration supplies the held kernel and the energy selection scale. Time origin and flight path start from the dataset. Any explicit geometry or pulse triple `(start, lower, upper)` holds all companion scalars. Three equal values pin that parameter. At least one geometry or pulse parameter must vary. Both paths accept `family="moderator"` with six starting values for the [moderator pulse](resolution-calibration.md#ikeda-carpenter-analytical-moderator-model). Optional `grid` sets the energy bounds and synthesis counts.
 
-`map_counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset or map call to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source` (explicit, charges or equal). An explicit exposure ratio overrides proton charges. When used, invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
+`map_counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset or map call to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source` (`explicit` or `charges`). Counts fits, calibrations and maps require both proton charges or an explicit `c` ratio, which takes precedence. Use `c=1.` for equal exposures. Pre-normalized transmission requires neither. When used, invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
 
 The module also exposes `predict`, `detectability` and `energy_grid`.
 

@@ -366,6 +366,11 @@ pub fn markdown() -> String {
     let [slope_rate, intercept, beta, fraction, burst, channel] = MODERATOR_BOUNDS.map(range);
     let rows = [
         (
+            "Counts exposure",
+            "Supply both proton charges or the sample-to-open-beam ratio, including 1 for equal exposures".into(),
+            "Equal if omitted",
+        ),
+        (
             "Counts response weighting",
             "Measured open rate, pooled across mapped pixels".into(),
             "—",

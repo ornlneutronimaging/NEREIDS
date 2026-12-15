@@ -462,6 +462,7 @@ fn normalization(gui: &mut Gui, visit: &mut Visit<'_>) {
     s.expert = false;
     s.normalized = None;
     s.counts_charge_ratio_override = None;
+    (s.proton_charge_sample, s.proton_charge_ob) = (Some(2.), Some(2.));
     gui.run_steps(3);
     running(gui, "Normalize", visit);
     gui.state_mut().state.proton_charge_sample = Some(0.);
@@ -679,6 +680,7 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
         assert!(gui.state().state.geometry.time_zero_us.is_none());
         number(gui, "Time origin", 0.);
         press(gui, "Continue to Normalize");
+        number(gui, "Exposure ratio", 1.);
         press(gui, "Normalize");
         let s = &gui.state().state;
         assert!(s.normalized.is_some());

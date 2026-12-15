@@ -47,6 +47,8 @@ def _check_manifest(tmp_path, case):
                   uncertainty=np.full(shape, .01), sample_counts=np.full(shape, 80),
                   open_beam_counts=np.full(shape, 100), tof_edges_us=edges_us)
     fit = dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.)
+    if not is_transmission:
+        arrays["pc_ratio"] = 1.
     if case == "counts_map":
         fit["keep_map_spectra"] = True
     if case == "transmission_map":

@@ -47,6 +47,12 @@ instrument. Continue to **Normalize**.
 
 ## Normalize
 
+New projects and sessions preserve charges entered as 1 and 1. Older files
+cannot distinguish this pair from untouched fields. The GUI clears both legacy
+charges and keeps any explicit ratio. Without a ratio it asks for exposure.
+
+Enter both proton charges or the sample-to-open-beam **Exposure ratio**.
+The ratio takes precedence. Enter **1** for this equal-exposure example.
 Choose **Normalize**. Inspect the transmission preview and move the time-bin
 slider to check another frame. If you supplied transmission directly, use
 **Prepare transmission**. Check the masked-pixel count before continuing.

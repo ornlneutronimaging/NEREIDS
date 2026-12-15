@@ -522,6 +522,7 @@ fn job_fixture() -> (Gui, tempfile::TempDir) {
     )
     .unwrap();
     s.file_dead_pixels = None;
+    s.counts_charge_ratio_override = Some(1.);
     guided::normalize::normalize_data(s);
     step(&mut gui, GuidedStep::Analyze);
     press(&mut gui, "Fit pixel");

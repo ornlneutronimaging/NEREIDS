@@ -168,7 +168,7 @@ def test_imperfect_counts_calibration():
         .48, .27, .1, .13, edges=np.linspace(150., 178., 13), rate=5e8*12/28, levels=levels)
     isotopes = [(material, .00015)]
     cal, stats = nr.calibrate_counts(
-        sample, beam, edges, isotopes, temperature_k=0., t0_us=(.9893, -4., 4.),
+        sample, beam, edges, isotopes, c=1., temperature_k=0., t0_us=(.9893, -4., 4.),
         flight_path_m=(15.9153, 15., 17.), family="gaussian",
         shape=[(.005, 0., 4.), 0., (.868, 0., 10.)], normalization=[(1., .8, 1.2), 0., 0.])
     t0, path, width, decay = cal.as_dict()["values"]
@@ -176,7 +176,7 @@ def test_imperfect_counts_calibration():
 
     def ratio(length):
         _, y = nr.predict_counts(
-            edges, np.ones(12), isotopes, fix_densities=True, temperature_k=0., t0_us=t0,
+            edges, np.ones(12), isotopes, c=1., fix_densities=True, temperature_k=0., t0_us=t0,
             flight_path_m=length, delta_e_us=decay, incident_flux=list(zip(
                 (edges[:-1] + edges[1:])/2, beam / np.diff(edges))))
         return np.asarray(y)
@@ -203,7 +203,7 @@ def test_counts_moderator_probe_at_rate_boundary(iron):
 
     def fit(initial, upper, low=.001, lower=-.1, iterations=5):
         return nr.calibrate_counts(
-            sample, beam, edges, [(iron, .00015)], temperature_k=0., t0_us=0., flight_path_m=16.,
+            sample, beam, edges, [(iron, .00015)], c=1., temperature_k=0., t0_us=0., flight_path_m=16.,
             family="moderator", shape=(.48, (initial, lower, upper), .1, .13, 0., 0.),
             grid=(low, 1000., 4, 32), normalization=[1., 0., 0.], max_iter=iterations)
 

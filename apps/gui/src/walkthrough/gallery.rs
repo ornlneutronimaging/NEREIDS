@@ -82,6 +82,9 @@ pub(super) fn capture() {
         activate(&mut gui, Role::CheckBox, "Expert");
         visit(&mut gui, "setup");
         press(&mut gui, "Continue to Normalize");
+        if counts {
+            number(&mut gui, "Exposure ratio", 1.);
+        }
         visit(&mut gui, "normalize");
         press(
             &mut gui,
