@@ -696,6 +696,7 @@ impl PoissonModel for Correlated {
 #[test]
 fn correlated_score() {
     curvature::observed_curvature();
+    curvature::offset();
     let fit = fit_poisson(
         &Correlated,
         &[Some(10000), Some(10001)],

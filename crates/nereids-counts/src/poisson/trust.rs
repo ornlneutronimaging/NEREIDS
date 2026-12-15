@@ -91,7 +91,7 @@ impl Region {
             .direction(&fisher.information, &local, &limits, &indices, 0.)
             .ok()?;
         if fisher
-            .roundoff_gain(&local, &full, &fisher.information)
+            .roundoff_gain(&local, &full, &limits, &fisher.information)
             .is_some()
         {
             return None;
@@ -113,7 +113,7 @@ impl Region {
         // Only the full step can establish stationarity, before damping or restricting to a face.
         if corrected.is_some()
             && !truncated
-            && let Some(pred) = fisher.roundoff_gain(&local, &d, h)
+            && let Some(pred) = fisher.roundoff_gain(&local, &d, &limits, h)
         {
             let mut trial = p.to_vec();
             for (&j, &v) in fisher.free.iter().zip(&d) {
