@@ -5,6 +5,7 @@
 
 mod controls;
 mod fields;
+mod fingerprint;
 mod map;
 mod reports;
 pub use reports::{FitContext, ProjectReports, PulseInput, ResultInputs};
@@ -42,6 +43,8 @@ const DETECTED_DEAD_PIXELS_FORMAT_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SuppliedUnit {
+    #[serde(default)]
+    pub sha256: Option<String>,
     pub path: std::path::PathBuf,
     pub events: bool,
     pub unit: String,

@@ -205,7 +205,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
         );
         return;
     };
-    let result = match state.units.answer(&path, false, true) {
+    let result = match state.units.verified(&path, false, true) {
         None => nereids_io::nexus::load_nexus_events(&path, &params),
         unit => nereids_io::nexus::load_nexus_events_with_unit(&path, &params, unit),
     };

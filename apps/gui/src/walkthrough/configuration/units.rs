@@ -51,6 +51,17 @@ pub(in crate::walkthrough) fn event_units() {
                 .any(|e| e.message.contains(name) && e.message.contains(unit))
         );
     }
+    let saved = crate::state::SessionCache::from_state(state).unwrap();
+    let mut resumed = crate::state::resume_session(&saved);
+    crate::guided::load::recognize(&mut resumed, sample.clone());
+    resumed.hdf5_ob_path = Some(beam.clone());
+    resumed.event_height = 1;
+    resumed.event_width = 1;
+    resumed.event_n_bins = Some(16.);
+    resumed.event_tof_min_us = Some(400.);
+    resumed.event_tof_max_us = Some(560.);
+    crate::guided::bin::histogram_events(&mut resumed);
+    validate(&resumed);
     let project = dir.path().join("linked.nrd.h5");
     nereids_io::project::save_project(&project, &crate::project::snapshot_from_state(state))
         .unwrap();
@@ -70,6 +81,13 @@ pub(in crate::walkthrough) fn event_units() {
     );
     assert!(restored.notices.latest.summary.contains("No sample events"));
 
+    gui.get_by_label_contains("Sample unit: µs")
+        .click_accesskit();
+    gui.run_steps(3);
+    press(&mut gui, "Replace");
+    gui.get_by_label("Entered unit: µs");
+    press(&mut gui, "Cancel");
+    validate(&gui.state().state);
     let state = &mut gui.state_mut().state;
     let params = state.active_binning().unwrap();
     crate::jobs::start(state, crate::notice::Operation::Beam, move |s| {

@@ -31,6 +31,8 @@ pub(crate) struct SessionCache {
     pub(crate) delay_us: Option<f64>,
     #[serde(default)]
     offset_subtracted: Option<bool>,
+    #[serde(default)]
+    supplied_units: [Option<nereids_io::project::SuppliedUnit>; 2],
     /// Temperature (K).
     #[serde(default, deserialize_with = "read_temperature")]
     pub(crate) temperature_k: Option<f64>,
@@ -190,6 +192,7 @@ impl SessionCache {
             flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
             delay_us: state.geometry.time_zero_us,
             offset_subtracted: state.offset_subtracted,
+            supplied_units: crate::guided::load::units::Choices::linked(state),
             temperature_k: state.temperature_k,
             temperature_entered: Some(state.temperature_k.is_some()),
             reference_source: state.reference_source.clone(),
@@ -305,6 +308,7 @@ impl SessionCache {
         state.kind_override = None;
         state.angles = Default::default();
         state.units = Default::default();
+        state.units.answers = self.supplied_units.clone();
         state.tiff = Default::default();
         state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
         state.geometry.time_zero_us = self.delay_us;

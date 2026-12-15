@@ -17,6 +17,7 @@ fn open_beam_grid_in_either_load_order() {
     validate_open_beam(&mut events);
     assert!(events.open_beam_data.is_none());
     assert!(events.notices.latest.summary.contains("offset"));
+    units::histogram_units(dir.path());
     let path = dir.path().join("angles.h5");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),
