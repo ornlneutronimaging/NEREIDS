@@ -105,9 +105,9 @@ Workflow tools operate on a dataset directory or a manifest path:
 
 - `extract_resonance_manifest(dataset_path)` reads the manifest and returns
   parsed metadata.
-- `validate_resonance_dataset(dataset_path)` loads the data and runs the configured fit without writing results.
+- `validate_resonance_dataset(dataset_path, details=False)` loads the data and runs the configured fit without writing results.
 - `process_resonance_dataset(dataset_path, output_dir=None, max_pixels=None,
-  dry_run=False, crop_to_max_pixels=False)` runs the analysis and writes compact result artifacts.
+  dry_run=False, crop_to_max_pixels=False, details=False)` runs the analysis and writes compact result artifacts.
   The `max_pixels` limit applies to maps and to regions pooled into a
   single spectrum, including the full detector if no region is specified.
   Set `detect_pixels` to a Boolean when supplied.
@@ -143,6 +143,28 @@ energy, transmission and an optional standard error column. A text spectrum
 without a declared kind uses that format. Counts use Poisson statistics.
 Remove `uncertainty` and `unweighted` from counts inputs and calibration.
 Data fields that do not apply to the selected source raise an error.
+
+Dry runs execute the fit without writing artifacts. Compare `validation` in a
+dry run with `results` after writing. Both include the energy range, bin count
+and any crop. `inputs_used` records the detector selection, mask and detection
+counts, exposure source, weighting choice and map spectrum retention.
+Use a Boolean for `keep_map_spectra`. Only count maps store expected spectra.
+For each NeXus arm, `*_tof_unit` gives the unit read, `*_offset_us` the
+subtracted offset and `*_tof_unit_override` the requested unit, if any.
+The map archive stores `pixel_exclusions` in original bin, row, column order.
+The summary gives the full detector shape, number excluded and SHA-256
+of those Boolean bytes in C order. Common exclusions remain in `spectrum`.
+`provenance` records the axis, geometry, exposure and calibration.
+`provenance.settings` includes the response, solver settings, background
+and integration policy. Its `spectrum` section gives temperature, normalization,
+energy limits, excluded bins and group densities with their bounds.
+The resolved output directory is `validation.output_dir` for a dry run
+and `output_dir` for a completed run.
+
+For completed runs, `validation_warnings` is an alias for `warnings` in both
+the response and saved summary. If the summary cannot be written after
+the fit archive is saved, the tool reports `success: false`, the error,
+`dataset_path`, `output_npz` and the warnings from the run.
 
 ## Dataset Manifests
 
@@ -318,3 +340,8 @@ Divide by `degrees_of_freedom_map` where it is positive to obtain the reduced st
 
 The JSON summary is strict JSON: non-finite fit values are represented as
 `null`, not `NaN` or `Infinity`.
+
+For validation and dry runs, set `details=true` to include long numeric arrays.
+By default, `omitted_arrays` lists the paths and lengths of numeric arrays with
+more than 128 entries in `inputs_used` and `provenance`. Their values appear as
+`null` in the compact reply. Execution keeps the complete arrays.
