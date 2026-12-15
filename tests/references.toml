@@ -1499,7 +1499,7 @@ source = "A histogram with K counts and K energy centers supplies no measured ti
 
 ["tests/test_counts.py::test_grouped_fixed_density_has_held_covariance"]
 kind = "closed-form"
-source = "At fixed zero group density the transmission is unity and the held parameter has no estimated variance. Included S/O = 0.8; opposing pixel trends cancel in the pooled beam, and each pixel retains its own observed counts at unit transmission. For two pixels, pooled continuum counts give amplitude 1/2. The line ratios give densities ln(2) and ln(4). Direct inversion of the three-parameter information gives the variance of the contrast."
+source = "At fixed zero group density the transmission is unity and the held parameter has no estimated variance. Included S/O = 0.8; opposing pixel trends cancel in the pooled beam, and each pixel retains its own observed counts at unit transmission. For two pixels, pooled continuum counts give amplitude 1/2. The line ratios give densities ln(2) and ln(4). Direct inversion of the three-parameter information gives the variance of the contrast. ENDF-102 Appendix D.1.1 and Cullen SIGMA1 give the single-resonance and free-gas integrals. The two synthetic lines use 244 K and 353 K in the temperature recovery check."
 
 ["nereids-transmission::lm::tests::discontinuous_prediction_at_the_mean"]
 kind = "closed-form"

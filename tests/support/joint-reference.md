@@ -32,3 +32,31 @@ equals (80 + 120)/(2 × 200). For unit line depth the densities are
 −log(50/100) and −log(25/100). Freeing both amplitudes gives log(80/50)
 and log(120/25). The dense check uses the four binomial variances
 45, 100/3, 55 and 20 in log-odds coordinates.
+
+## Independent line inputs
+
+Run `PYTHONPATH=tests python -c 'from _joint_lines import check_line; check_line(False); check_line(True)'`.
+The target has spin zero, mass ratio 55 and scattering radius 10⁻⁵ fm.
+At 50 eV a spin-½ s-wave line has neutron width 0.15 eV and capture
+width 0.8 or 0.45 eV. At zero radius and zero temperature the resonance
+peak is (4π/k²)Γₙ/(Γₙ + Γγ), or 8524.601940426 and 13497.286405675 barns.
+Here k is the center-of-mass wave number in inverse units of 10 fm.
+The [single-level equations](https://www.nndc.bnl.gov/endfdocs/ENDF-367.pdf#page=56)
+include potential scattering. Times use [CODATA 2018](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=931443)
+and a 10 m path with zero delay.
+
+The [free-gas integral](https://digital.library.unt.edu/ark:/67531/metadc1066152/m1/8/)
+uses the incident speed y in target thermal units. For y ≥ 12 the
+reflected Gaussian and negative-speed tail are negligible for these lines.
+A 1/v law gives the same cross section after averaging. Compare 128 and
+204 Hermite nodes and 6 and 12 Legendre nodes per time bin for uniform
+flux. The model has no instrumental broadening. The linear and quadratic
+coefficients multiply powers of log(E/50 eV) before adding the floor.
+
+The two-pixel fixture uses PCG64 seed 20261215, 30 expected open counts
+per bin, exposure ratio 6, density spread ±30%, amplitude spread ±3% and
+temperature 300 ±60 K. SHA-256 covers sample then beam and, separately,
+transmission rounded in units of 10⁻⁸. The recovery check uses rounded
+expectations with two local temperatures and all other nuisance terms
+shared except a fixed zero floor on the shallower line. This checks the
+optimum. Coverage requires repeated random maps.
