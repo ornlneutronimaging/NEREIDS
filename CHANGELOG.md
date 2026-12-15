@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Normalization and project loading reject a declared mask with incompatible
+  dimensions. Python rejects explicit pixel detection without paired count
+  cubes and requires a Boolean for `detect_pixels`. MCP applies `max_pixels`
+  to maps and single-spectrum pooling. Oversized regions require
+  `crop_to_max_pixels=True` to crop.
+
 - Compare cached library cross sections for the isotopes and retained
   energies of a fit with `nereids.analysis.compare_libraries(fit)`.
 
