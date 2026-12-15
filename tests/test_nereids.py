@@ -494,7 +494,7 @@ def test_resolution_broaden():
 def tabulated(tmp_path):
     table = tmp_path / "delay.txt"
     table.write_text("triangular\n-----\n50.0 0\n-1 0\n0 1\n1 0\n\n100.0 0\n-1 0\n0 1\n1 0\n")
-    return nr.load_resolution(str(table), 10.)
+    return nr.load_resolution(str(table), 10., extend_response_nearest=True)
 
 
 def test_load_resolution(tabulated):

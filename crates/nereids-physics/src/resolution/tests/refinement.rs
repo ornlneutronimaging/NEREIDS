@@ -223,7 +223,7 @@ fn moderator_and_tabulated_cutoffs() {
             vec![0., 1., 0., 0., late, 0., 0.],
         )
     };
-    let tab = Resolution::Tabulated(Arc::new(
+    let mut tab = Resolution::Tabulated(Arc::new(
         TabulatedResolution::from_kernels(
             vec![scale.energy_ev(100.), scale.energy_ev(60.)],
             vec![kernel(0.0001), kernel(1e-16)],
@@ -286,6 +286,7 @@ fn moderator_and_tabulated_cutoffs() {
         assert_eq!(source.sample_count().unwrap(), samples);
     };
     count_samples(&triangle(25.), false);
+    tab.set_coverage(KernelCoverage::nearest());
     count_samples(&tab, true);
     count_samples(
         &Resolution::Gaussian(GaussianParams::new(25., 0.12, 0., 2.4).unwrap()),

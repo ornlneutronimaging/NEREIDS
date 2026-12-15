@@ -132,6 +132,10 @@ a different sample clears them, including a file replaced at the same
 path. An earlier session can establish a fingerprint only where it
 stored a readable path. Changing components requires new densities.
 
+A response loaded from a file must cover the energies contributing to
+the spectrum. To allow an extension, select **Use nearest kernel outside
+the table**. The result lists the affected energy ranges.
+
 The simulated pulse uses the **Gaussian** family, a timing width of 1 µs
 and a path width of 0.01 m. Choose the pulse model appropriate to your
 instrument. Continue to **Normalize**.

@@ -755,3 +755,9 @@ pub(super) use units::event_units;
 
 mod statistics;
 pub(super) use statistics::{check_statistics, map_outcomes};
+
+pub(super) fn pulse_table(gui: &mut Gui, pulse: &std::path::Path) {
+    combo(gui, "Family", "From file");
+    pick(gui, "Load resolution file…", pulse);
+    activate(gui, Role::CheckBox, "Use nearest kernel outside the table");
+}
