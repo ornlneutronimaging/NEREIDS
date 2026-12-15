@@ -315,6 +315,7 @@ pub(super) fn state_from_snapshot(
             }) => ResolutionMode::Moderator {
                 shape: shape.map(|p| Some(p.start())),
                 grid: (*lo, *hi, *ne, *nt),
+                nearest: state.transmission_settings.extend_response_nearest,
             },
             _ => ResolutionMode::moderator(),
         },

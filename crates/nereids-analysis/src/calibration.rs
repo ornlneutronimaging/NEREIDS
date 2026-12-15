@@ -272,6 +272,7 @@ impl crate::run::Inputs<'_> {
         use nereids_transmission::Instrument;
         match instrument {
             Instrument::Fixed(r) => r.set_coverage(self.coverage.clone()),
+            Instrument::Moderator(m) => m.coverage = self.coverage.clone(),
             Instrument::Tabulated { base, .. } => {
                 std::sync::Arc::make_mut(base).coverage = self.coverage.clone()
             }
