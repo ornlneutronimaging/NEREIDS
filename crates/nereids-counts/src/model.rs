@@ -30,7 +30,7 @@ pub(crate) struct Prepared<'a> {
 }
 
 pub(crate) struct CountsModel<'a> {
-    data: &'a CountsData,
+    pub(crate) data: &'a CountsData,
     config: &'a CountsConfig,
     pub(crate) prepared: Arc<Prepared<'a>>,
     pub(crate) parameters: Vec<Parameter>,
