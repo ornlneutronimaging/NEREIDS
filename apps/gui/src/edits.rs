@@ -153,7 +153,7 @@ pub(crate) struct Inputs {
     context: Option<FitContext>,
     path: FitInput,
     settings: FitSettings,
-    exposure: Option<nereids_analysis::Exposure>,
+    exposure: Option<nereids_analysis::RecordedExposure>,
     rois: Vec<RoiSelection>,
     pixel: Option<(usize, usize)>,
     axis: nereids_analysis::Axis,
@@ -197,7 +197,7 @@ impl Inputs {
             }),
             path: s.fit_input,
             settings,
-            exposure: s.exposure().ok(),
+            exposure: s.exposure().ok().map(Into::into),
             rois: s.rois.clone(),
             pixel: s.selected_pixel,
             axis: s.axis.clone(),
@@ -209,7 +209,7 @@ impl Inputs {
         } else {
             self.exposure
                 .zip(b.exposure)
-                .is_some_and(|(a, b)| a.ratio() != b.ratio())
+                .is_some_and(|(a, b)| a.for_replay().ratio() != b.for_replay().ratio())
         };
         let known = self.context.as_ref().zip(b.context.as_ref());
         let a = &self.settings.spectrum;
