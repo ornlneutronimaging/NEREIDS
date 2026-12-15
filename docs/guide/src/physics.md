@@ -99,6 +99,14 @@ Resonance parameters are sourced from evaluated nuclear data libraries
 Supported libraries: ENDF/B-VIII.0, ENDF/B-VIII.1, JEFF-3.3, JENDL-5,
 TENDL-2023, CENDL-3.2.
 
+File 2 must describe one isotope with ZAI=ZA and ABN=1.
+The parser warns about two exceptions to ENDF-102. A single
+radius-only range with LRP=0 can have EL=EH=0 (§2.1).
+The MT1 header can give ZA + 0.001 when File 1 and File 2 agree
+and the material number matches. File 3 supplies all scattering
+for a radius-only material (§3.3.3). The GUI shows the isotope
+and section in a warning. Python emits a `UserWarning`.
+
 ## Further Reading
 
 - SAMMY User's Guide (ORNL/TM-9179/R8)

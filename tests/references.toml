@@ -66,7 +66,7 @@
 "tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "m_n L^2 / (2(t-t0)^2) at detector midpoints, ascending in eV." }
 "tests/test_nereids.py::test_create_resonance_data" = { kind = "closed-form", source = "One supplied Fe-56 s-wave level has L=0, isotope (26,56), and AWR=55." }
 "tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain. IAEA neutron listings for ENDF/B-VIII.1, JEFF-3.3 and JENDL-5 distinguish Fe-60." }
-"tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12. ENDF-102 §0.5.2.1 and §3.1 require ordered points in each reaction table. The synthetic Hf-178 fragment has one resonance and a decrease from 1.8 to 1.7 MeV." }
+"tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12. ENDF-102 §0.5.2.1 and §3.1 require ordered points in each reaction table. The synthetic Hf-178 fragment has one resonance and a decrease from 1.8 to 1.7 MeV. ENDF/B-VIII.1 K-40 and S-36 zero bounds and N-14 MT1 ZA=7014.001." }
 "tests/test_nereids.py::test_cross_sections" = { kind = "published", source = "ENDF-102 MF2, LRF=1 s-wave Breit-Wigner total cross section with negligible potential scattering." }
 "tests/test_nereids.py::test_imperfect_counts_calibration" = { kind = "other-implementation", source = "Two independent SLBW levels at 47 and 53 eV integrated with an Erlang-3 moderator on a 5 ns mesh. Check the Gaussian fit with a scalar Newton solve for amplitude and the conditional binomial score at a 1 µm flight-path displacement." }
 "tests/test_nereids.py::test_counts_moderator_probe_at_rate_boundary" = { kind = "other-implementation", source = "Independent 5 ns Erlang-3 integration of a single Breit-Wigner line. At the lowest energy 0.001 eV, alpha = 0.48 sqrt(E) + b is positive by 1e-6 per µs. A step of 6e-6 crosses zero. At 1 eV the first representable intercept above -0.48 has no feasible downward displacement. The nine integer pairs with 150000 incident counts have a negative intercept score at the start, so an improving step must remain between b and the root." }
@@ -98,7 +98,7 @@
 "tests/test_nereids.py::test_intervals_intersect" = { kind = "closed-form", source = "Intersection of [0,2) union [4,5) with [1,4) equals [1,2)." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[accepted]" = { kind = "closed-form", source = "S/O = 0.8 for zero density and free normalization. At unit fitted transmission, expected open and sample counts both equal (S + O)/2 even at a round-off stop. Energy centres follow E = m_n L²/(2t²) for the measured time bins. Independent errors give sigma(mean) = sqrt(sum(sigma_i^2))/N over valid pixels. For positive energies detector flight time decreases with energy. Converting time of flight to energy requires a known positive flight path. Reference transmission calibration requires known areal density for each component. Three transmission residuals of -2, 0, and 2 standard deviations give chi-square 8 with 2 degrees of freedom." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_data]" = { kind = "closed-form", source = "Poisson observations require ordered time bins and nonnegative integral counts with positive exposure. Each energy centre must lie in its bin and Gaussian errors must be positive." }
-"tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_manifest]" = { kind = "closed-form", source = "The manifest schema requires recognized modes and fit options, a readable input file and a directory for output. The IAEA JENDL-5 neutron listing includes Be-10 and JEFF-3.3 omits it." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_manifest]" = { kind = "closed-form", source = "The manifest schema requires recognized modes and fit options, a readable input file and a directory for output. The IAEA JENDL-5 neutron listing includes Be-10 and JEFF-3.3 omits it. ENDF/B-VIII.1 K-40 has EL=EH=0 in MF=2 MT=151." }
 "tests/test_transmission.py::test_reference_geometry_transmission[time]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
 "tests/test_transmission.py::test_reference_geometry_counts[time]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
 "tests/test_transmission.py::test_reference_geometry_transmission[path]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
@@ -751,7 +751,7 @@ source = "ENDF-102 §0.5.2.1 and §3.1. Equal energies encode a discontinuity in
 
 ["nereids-endf::parser::parameters::single_material_cardinality"]
 kind = "published"
-source = "ENDF-102 File 2 section 2.1, isotope count and scattering-radius-only CONT layout; this parser accepts one material and one isotope."
+source = "ENDF-102 sections 2.1 and 3.3.3, radius-only CONT records and File 3 scattering. ENDF/B-VIII.1 K-40, S-36 and N-14 MT1 totals at three consecutive knots including 0.0253 eV."
 
 ["nereids-endf::resonance::tests::tab1_interpolation_laws"]
 kind = "published"
@@ -1978,7 +1978,7 @@ source = "Four 4-by-4 TIFF frames start at S=50 and O=100, increasing by one cou
 
 ["nereids-gui::bin/nereids-gui::walkthrough::configured_single_and_natural_group"]
 kind = "closed-form"
-source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 25 m flight path and 2 μs time zero. GUI fixture uses 48 and 58 eV single-level resonances. Normalized natural abundances sum to one for every tabulated element."
+source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 25 m flight path and 2 μs time zero. GUI fixture uses 48 and 58 eV single-level resonances. Normalized natural abundances sum to one for every tabulated element. ENDF/B-VIII.1 K-40 has EL=EH=0 in MF=2 MT=151."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::both_panels_fit_and_restore_a_pixel"]
 kind = "closed-form"
