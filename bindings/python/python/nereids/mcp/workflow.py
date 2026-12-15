@@ -237,6 +237,16 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
     if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
         input_kind = "counts"
         if kind.startswith("nexus"):
+            for key, unit in meta.items():
+                if isinstance(key, str) and key.endswith(("tof_unit", "tof_units")):
+                    if key not in {"sample_tof_unit", "open_beam_tof_unit"}:
+                        raise ValueError(f"Unknown {key}. Use sample_tof_unit or open_beam_tof_unit.")
+                    if not isinstance(unit, str) or unit.strip().lower() not in {
+                        "ns", "nanosecond", "nanoseconds", "us", "µs", "μs", "microsecond",
+                        "microseconds", "ms", "millisecond", "milliseconds", "s", "sec",
+                        "second", "seconds",
+                    }:
+                        raise ValueError(f"Invalid {key}. Choose ns, us, ms or s.")
             sample, beam = [
                 nereids.load_nexus_histogram(
                     str(_resolve_path(base, meta[f"{key}_path"])),

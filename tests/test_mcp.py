@@ -286,6 +286,13 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="flight_path_m"):
         workflow._process_density_map(tmp_path, manifest, None, None)
     assert units == [("sample.h5", "ns"), ("beam.h5", "us")]
+    meta = manifest["frontmatter"]["analysis"]["data"]
+    for key, value in [("beam_tof_unit", "ns"), ("sample_tof_unit", "ticks")]:
+        meta[key] = value
+        with pytest.raises(ValueError, match=key):
+            workflow._process_density_map(tmp_path, manifest, None, None)
+        del meta[key]
+    assert len(units) == 2
 
 
 def _check_reference_density():
