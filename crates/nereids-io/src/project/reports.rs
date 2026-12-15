@@ -72,6 +72,16 @@ fn validate_fit(fit: Option<&FitReport>) -> Result<(), IoError> {
 
 fn validate_map(map: Option<&MapReport>) -> Result<(), IoError> {
     if let Some(m) = map {
+        if let Some(crate::records::JointArchive::V1(j)) = &m.joint {
+            j.validate()
+                .map_err(|e| hdf5_err("results/map_report/joint", e))?;
+            if m.status.len() != j.pixel_count || !m.complete {
+                return Err(hdf5_err(
+                    "results/map_report/joint",
+                    "inconsistent map size or status",
+                ));
+            }
+        }
         let shape = m.status.dim();
         if m.estimates.len() != m.names.len()
             || m.names.iter().any(|name| !m.estimates.contains_key(name))

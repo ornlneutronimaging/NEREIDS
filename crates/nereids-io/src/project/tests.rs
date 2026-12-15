@@ -145,6 +145,7 @@ fn test_save_minimal() {
 
 #[test]
 fn test_save_with_results() {
+    joint::round_trip();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("results.nrd.h5");
     let mut snap = minimal_snapshot();
@@ -680,3 +681,4 @@ fn test_roundtrip_empty_isotopes() {
 }
 
 mod data;
+mod joint;

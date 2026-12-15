@@ -1,9 +1,12 @@
+mod plane;
 use super::*;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EstimateMap {
+    #[serde(with = "plane")]
     pub value: Array2<f64>,
+    #[serde(with = "plane")]
     pub standard_error: Array2<f64>,
     pub bound: Array2<u8>,
     pub determined: Array2<u8>,
@@ -11,6 +14,8 @@ pub struct EstimateMap {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MapReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joint: Option<JointArchive>,
     #[serde(default)]
     pub region_warning: Option<String>,
     pub complete: bool,
@@ -22,14 +27,18 @@ pub struct MapReport {
     pub parameter_names: Vec<String>,
     pub estimates: BTreeMap<String, EstimateMap>,
     pub status: Array2<u8>,
+    #[serde(with = "plane")]
     pub statistic: Array2<f64>,
     pub degrees_of_freedom: Array2<usize>,
     pub iterations: Array2<usize>,
     pub refinement_level: Array2<u8>,
     pub termination: Array2<u8>,
+    #[serde(with = "plane")]
     pub max_shift: Array2<f64>,
     #[serde(default)]
+    #[serde(with = "plane::optional")]
     pub max_pre_origin_fraction: Option<Array2<f64>>,
+    #[serde(with = "plane")]
     pub reference_ev: Array2<f64>,
     pub dropped_bins: Array2<usize>,
     #[serde(default)]
