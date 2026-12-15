@@ -117,6 +117,44 @@ pub(crate) fn standardized(
     })))
 }
 
+pub struct CountRatios {
+    pub predicted: Vec<Option<f64>>,
+    pub differences: Residuals,
+}
+
+/// Compare raw and expected arm ratios using the recorded exposure.
+pub fn count_ratios(report: &FitReport) -> Option<CountRatios> {
+    let arms = report.counts.as_ref()?;
+    let c = report.provenance.exposure?.for_replay().ratio();
+    let n = arms.open.len();
+    if n == 0
+        || arms.sample.len() != n
+        || arms.expected_open.len() != n
+        || arms.expected_sample.len() != n
+        || report.residuals.values.len() != n
+    {
+        return None;
+    }
+    let ratio = |s: f64, o: f64| {
+        let value = s / (c * o);
+        (o > 0. && value.is_finite()).then_some(value)
+    };
+    let predicted: Vec<_> = (0..n)
+        .map(|i| {
+            report.residuals.values[i]?;
+            ratio(arms.expected_sample[i], arms.expected_open[i])
+        })
+        .collect();
+    let differences = residuals((0..n).map(|i| {
+        let expected = predicted[i]?;
+        Some(ratio(arms.sample[i] as f64, arms.open[i] as f64)? - expected)
+    }));
+    Some(CountRatios {
+        predicted,
+        differences,
+    })
+}
+
 pub(crate) fn residuals(values: impl Iterator<Item = Option<f64>>) -> Residuals {
     let values: Vec<_> = values.map(|v| v.filter(|x| x.is_finite())).collect();
     let n = values.iter().flatten().count();

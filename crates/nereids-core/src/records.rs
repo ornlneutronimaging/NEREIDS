@@ -247,6 +247,16 @@ pub struct CountSpectra {
     pub scaled_open: Vec<f64>,
 }
 
+impl CountSpectra {
+    /// Empty observed arrays indicate unavailable counts, including in excluded bins.
+    pub fn clear_observations(&mut self) {
+        self.sample.clear();
+        self.open.clear();
+        self.observed_transmission.clear();
+        self.scaled_open.clear();
+    }
+}
+
 mod limits;
 pub use limits::*;
 mod shape;

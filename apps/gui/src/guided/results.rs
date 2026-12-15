@@ -151,7 +151,28 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 analyze::map_pixel(state, y, x)
             });
         if let Some(report) = report {
-            let raw = &report.residuals;
+            let mut ratio = ui.data(|d| {
+                d.get_temp(egui::Id::new("ratio residuals"))
+                    .unwrap_or(false)
+            });
+            if state.expert
+                && report.counts.is_some()
+                && ui
+                    .checkbox(&mut ratio, "Show transmission differences")
+                    .changed()
+            {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("ratio residuals"), ratio));
+            }
+            let view = if state.expert && ratio && report.counts.is_some() {
+                let Some(view) = nereids_analysis::count_ratios(&report) else {
+                    ui.label("Recorded counts or exposure unavailable.");
+                    return;
+                };
+                Some(view)
+            } else {
+                None
+            };
+            let raw = view.as_ref().map_or(&report.residuals, |v| &v.differences);
             let mut show_raw = ui.data(|d| {
                 d.get_temp::<bool>(egui::Id::new("raw residuals"))
                     .unwrap_or_default()
@@ -206,7 +227,9 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 graph
                     .height(height)
                     .x_axis_label(q::ENERGY_AXIS)
-                    .y_axis_label(if standardized {
+                    .y_axis_label(if view.is_some() {
+                        "Observed − fitted transmission ratio"
+                    } else if standardized {
                         "Standardized residual"
                     } else {
                         "Residual"

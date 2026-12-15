@@ -260,7 +260,27 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    let observed = report.and_then(|r| r.counts.as_ref());
+    let arms = report.and_then(|r| r.counts.as_ref());
+    let mut ratios = false;
+    if state.expert && show_counts && arms.is_some() {
+        ratios = ui.data(|d| d.get_temp(egui::Id::new("ratio view")).unwrap_or_default());
+        if ui
+            .checkbox(&mut ratios, "Show transmission ratios from count fit")
+            .changed()
+        {
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("ratio view"), ratios));
+        }
+    }
+    let view: Option<nereids_analysis::CountRatios> = if ratios {
+        let Some(view) = report.and_then(nereids_analysis::count_ratios) else {
+            ui.label("Recorded counts or exposure unavailable.");
+            return;
+        };
+        Some(view)
+    } else {
+        None
+    };
+    let show_counts = show_counts && !ratios;
     let data = if let Some(r) = report {
         super::run::result_spectrum(state, r)
     } else {
@@ -287,11 +307,6 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .and_then(|p| p.exposure)
                     .map_or_else(|| state.counts_charge_ratio(), |e| e.for_replay().ratio()),
             ),
-        )
-    } else if show_counts && let Some(f) = observed {
-        (
-            f.sample.iter().map(|&v| v as f64).collect(),
-            f.scaled_open.clone(),
         )
     } else if show_counts {
         ui.label(q::RELOAD_COUNTS);
@@ -325,22 +340,32 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     };
 
     let fit_line = if show_counts {
-        let fitted = fit_result_for_overlay
-            .as_ref()
-            .and_then(|s| s.report.as_ref()?.counts.as_ref())
-            .or(observed);
-        fitted.map(|fit| {
-            Line::new(
-                q::Series::Fit.name(),
-                x_values
-                    .iter()
-                    .zip(&fit.expected_sample)
-                    .map(|(&x, &s)| [x, s])
-                    .collect::<PlotPoints>(),
-            )
-            .color(palette.fit)
-            .width(1.8_f32)
-        })
+        report
+            .and_then(|r| r.counts.as_ref().map(|fit| (r, fit)))
+            .map(|(r, fit)| {
+                Line::new(
+                    q::Series::Fit.name(),
+                    x_values
+                        .iter()
+                        .zip(&fit.expected_sample)
+                        .zip(&r.residuals.values)
+                        .filter_map(|((&x, &s), r)| nereids_analysis::plot_point(x, r.map(|_| s)?))
+                        .collect::<PlotPoints>(),
+                )
+                .color(palette.fit)
+                .width(1.8_f32)
+            })
+    } else if let Some(view) = &view {
+        let points = x_values
+            .iter()
+            .zip(&view.predicted)
+            .filter_map(|(&x, &v)| nereids_analysis::plot_point(x, v?))
+            .collect::<PlotPoints>();
+        Some(
+            Line::new(q::Series::Fit.name(), points)
+                .color(palette.fit)
+                .width(1.8_f32),
+        )
     } else {
         fit_result_for_overlay
             .as_ref()

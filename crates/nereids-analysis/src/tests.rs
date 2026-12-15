@@ -380,6 +380,17 @@ fn embedded_project_matches_library_calls() {
     for (i, v) in points.iter().enumerate() {
         assert_eq!(*v, tf.residuals.values[i].map(|r| r / sigma[i]));
     }
+    adapters::ratio_plot(&cf);
+    let mut masked = c.clone();
+    masked.spectrum.excluded = vec![false; sample.len()];
+    for i in [0, 5, sample.len() - 1] {
+        masked.spectrum.excluded[i] = true;
+    }
+    let partial = fit(&d, &selection, &isotopes, &masked, None, &no_progress).unwrap();
+    let arms = partial.counts.unwrap();
+    assert_eq!(arms.sample, sample);
+    assert_eq!(arms.open, open);
+    assert!(partial.residuals.values[5].is_none());
     let spectra = cf.counts.as_ref().unwrap();
     let sum = cf
         .residuals

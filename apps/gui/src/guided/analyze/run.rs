@@ -216,6 +216,22 @@ pub(super) fn selected_region(state: &AppState) -> Target {
     )
 }
 
+pub(crate) fn export_observations(
+    state: &AppState,
+    report: &mut nereids_analysis::FitReport,
+) -> std::io::Result<()> {
+    if report.counts.is_some() {
+        let data = dataset(
+            state,
+            state.normalized.as_deref(),
+            Some((&report.provenance, false)),
+        )
+        .map_err(std::io::Error::other)?;
+        nereids_analysis::restore_observations(&data, report).map_err(std::io::Error::other)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn result_spectrum(
     state: &AppState,
     report: &nereids_analysis::FitReport,

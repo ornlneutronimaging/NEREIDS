@@ -223,6 +223,29 @@ pub(crate) fn on_save_project_picked(state: &mut AppState, path: PathBuf, mode: 
     execute_save(state, &path, mode);
 }
 
+fn saved_observations(state: &AppState, snap: &mut ProjectSnapshot) -> Option<String> {
+    let report = snap.reports.fit.as_mut()?;
+    let arms = report.counts.as_ref()?;
+    // An excluded zero pair can be a placeholder in a saved report.
+    let incomplete = arms.sample.is_empty()
+        || report
+            .residuals
+            .values
+            .iter()
+            .zip(&arms.sample)
+            .zip(&arms.open)
+            .any(|((r, &s), &o)| r.is_none() && s == 0 && o == 0);
+    if !incomplete {
+        return None;
+    }
+    let fit = Arc::make_mut(report);
+    let error = crate::guided::analyze::run::export_observations(state, fit).err()?;
+    Arc::make_mut(fit.counts.as_mut()?).clear_observations();
+    Some(format!(
+        "Project saved. Measured counts for the saved fit are unavailable. {error}"
+    ))
+}
+
 /// Write the project on a background thread.
 fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
     if state.is_saving {
@@ -249,8 +272,9 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
     crate::jobs::start(state, crate::notice::Operation::Save, move |state| {
         use crate::notice::operation::FileError;
         use nereids_io::error::IoError;
+        let mut snap = snapshot_from_state(state);
+        let notice = saved_observations(state, &mut snap);
         let save = || -> Result<(), FileError> {
-            let snap = snapshot_from_state(state);
             let dir = path.parent().unwrap_or_else(|| Path::new("."));
             let stage = tempfile::tempdir_in(dir).map_err(FileError::Destination)?;
             let file = stage.path().join("project.nrd.h5");
@@ -278,7 +302,9 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
             Ok(()) => {
                 state.project_file_path = Some(path);
                 state.last_save_mode = mode;
-                state.notices.info("Project saved".into());
+                state
+                    .notices
+                    .info(notice.unwrap_or_else(|| "Project saved".into()));
                 state.log_provenance(ProvenanceEventKind::ProjectSaved, "Project saved");
             }
             Err(e) => state.notices.io(crate::notice::Operation::Save, e),
