@@ -45,7 +45,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                 if let Some(fit) = &reports.fit {
                     ui.collapsing("Fit report", |ui| {
                         ui.label(&fit.termination);
-                        if let Some(warning) = &fit.weight_warning {
+                        if let Some(warning) = &fit.low_count_warning {
                             ui.label(warning);
                         }
                         if let Some(warning) = &fit.region_warning {
@@ -67,7 +67,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                 if let Some(map) = &reports.map {
                     ui.collapsing("Map report", |ui| {
                         if let Some(warning) =
-                            nereids_analysis::map_error_summary(map).weight_warning
+                            nereids_analysis::map_error_summary(map).low_count_warning
                         {
                             ui.label(warning);
                         }

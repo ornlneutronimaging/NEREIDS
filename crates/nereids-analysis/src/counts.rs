@@ -299,6 +299,7 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
         pixel_checks: PixelChecks::from_fit(f.shape, f.bound_effects, retry, &f.covariance),
         region_warning: None,
         weight_warning: None,
+        low_count_warning: None,
         fitted_calibration: f.fitted_calibration.as_ref().map(calibration::save),
         parameter_names: f.parameter_names,
         selection,

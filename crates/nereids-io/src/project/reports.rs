@@ -168,6 +168,8 @@ struct TextFields {
     #[serde(default)]
     weight_warning: Option<String>,
     #[serde(default)]
+    low_count_warning: Option<String>,
+    #[serde(default)]
     fitted_calibration: Option<SavedCalibration>,
     #[serde(default)]
     parameter_names: Vec<String>,

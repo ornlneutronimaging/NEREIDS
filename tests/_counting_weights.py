@@ -13,8 +13,8 @@ def check(isotope, times, y):
     with pytest.warns(UserWarning, match="30 effective open counts") as caught:
         fit = nereids.fit_transmission(times, y, sigma, isotope, **options)
     assert len(caught) == 1
-    assert fit.weight_warning == str(caught[0].message) == _fit_result_summary(fit, ["Fe"])["weight_warning"]
-    assert "biased upward" in fit.weight_warning and "smooth or independent" in fit.weight_warning
+    assert fit.low_count_warning == str(caught[0].message) == _fit_result_summary(fit, ["Fe"])["low_count_warning"]
+    assert "biased upward" in fit.low_count_warning and "smooth or independent" in fit.low_count_warning
     cube = np.broadcast_to(y[:, None, None], (len(y), 1, 4))
     errors = np.stack([sigma, sigma * np.sqrt(.003), np.full_like(y, .15), sigma], axis=-1)[:, None]
     excluded = np.zeros(cube.shape, dtype=bool)
@@ -22,12 +22,12 @@ def check(isotope, times, y):
     with pytest.warns(UserWarning, match="1 fitted pixel") as caught:
         mapped = nereids.map_transmission(times, cube, errors, isotope, excluded=excluded, **options)
     assert len(caught) == 1 and mapped.n_converged == 4
-    assert mapped._report.pixel(0, 3).weight_warning is None
+    assert mapped._report.pixel(0, 3).low_count_warning is None
     summary = mapped.error_summary
-    assert summary["weight_warning"] == str(caught[0].message) == summary["lines"][0]
-    assert mapped._report.pixel(0, 0).weight_warning == fit.weight_warning
+    assert summary["low_count_warning"] == str(caught[0].message) == summary["lines"][0]
+    assert mapped._report.pixel(0, 0).low_count_warning == fit.low_count_warning
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         for i in (1, 2):
-            assert mapped._report.pixel(0, i).weight_warning is None
-            assert nereids.fit_transmission(times, y, errors[:, 0, i], isotope, **options).weight_warning is None
+            assert mapped._report.pixel(0, i).low_count_warning is None
+            assert nereids.fit_transmission(times, y, errors[:, 0, i], isotope, **options).low_count_warning is None

@@ -216,8 +216,9 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         summary.update(flux_weighting=result.flux_weighting, uniform_fallback_bins=result.uniform_fallback_bins,
                        half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
-        if result.weight_warning:
-            summary["weight_warning"] = result.weight_warning
+        if result.low_count_warning:
+            summary["low_count_warning"] = result.low_count_warning
+        summary["weight_warning"] = result.weight_warning
         if result.region_warning:
             summary["region_warning"] = result.region_warning
         summary.update(undetermined=result.undetermined, dropped_infinite_sigma=result.dropped_infinite_sigma,
@@ -601,6 +602,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         "complete": result.complete,
         "pixels_with_conditional_errors": int(arrays_to_save["errors_conditional"].sum()),
         "default_bound_parameters": result.default_bound_parameters,
+        "weight_warning": result._report.weight_warning,
         "errors_scaled_by_residual_variance": result._report.unweighted,
         "status_counts": counts,
         "error_summary": result.error_summary,

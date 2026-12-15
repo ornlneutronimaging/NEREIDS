@@ -509,7 +509,7 @@ When pixel uncertainties come from the observed sample and open counts, downward
 For pre-normalized transmission, Python emits a warning for a spectrum
 or once per map when the supplied errors resemble counting errors and
 the estimated upward bias reaches half a standard error. Read
-`fit.weight_warning` or `mapped.error_summary["weight_warning"]`.
+`fit.low_count_warning` or `mapped.error_summary["low_count_warning"]`.
 The map reports the number of affected pixels and their median implied
 count. A replayed pixel has its own warning. The GUI and MCP use the
 same text. The separate region warning concerns averaging transmissions.

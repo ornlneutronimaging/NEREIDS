@@ -462,8 +462,8 @@ def _run(mode, dataset, selection, isotopes, settings, calibration, progress, pr
 
 def fit(dataset, selection, isotopes, settings=None, calibration=None, progress=None):
     report = FitReport(**_run("fit", dataset, selection, isotopes, settings, calibration, progress))
-    if report.weight_warning:
-        warnings.warn(report.weight_warning, stacklevel=2)
+    if report.low_count_warning:
+        warnings.warn(report.low_count_warning, stacklevel=2)
     return report
 
 
@@ -471,8 +471,8 @@ def map(dataset, mask, isotopes, settings=None, calibration=None, progress=None)
     if not isinstance(mask, Selection):
         mask = Selection.map(mask)
     report = MapReport(**_run("map", dataset, mask, isotopes, settings, calibration, progress))
-    if report.error_summary.weight_warning:
-        warnings.warn(report.error_summary.weight_warning, stacklevel=2)
+    if report.error_summary.low_count_warning:
+        warnings.warn(report.error_summary.low_count_warning, stacklevel=2)
     return report
 
 
