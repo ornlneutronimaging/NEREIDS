@@ -236,7 +236,7 @@ pub(crate) fn snapshot(s: &AppState) -> impl FnOnce() -> AppState + Send + 'stat
             let AppState {
                 $($field: _,)*
                 $($tool: _,)*
-                pending_changed: _, preview_spectrum: _, show_history_window: _,
+                recovery: _, pending_changed: _, preview_spectrum: _, show_history_window: _,
                 show_analyze_fit_info: _, show_isotope_track_picker: _,
                 hidden_isotope_tracks: _, map_pixel_cache: _, expert: _, recent: _,
                 tool_origin: _, theme_preference: _, display: _, about: _,
@@ -271,6 +271,9 @@ fn commit(
     log_len: usize,
     initial_view: (usize, Option<(usize, usize)>),
 ) -> Apply {
+    if let Some(recovery) = w.recovery.take() {
+        return Box::new(move |s| s.recovery = Some(recovery));
+    }
     let added = if matches!(
         op,
         Pixel | Region | Map | Normalize | Calibrate | Export | Fetch | Save
@@ -492,6 +495,9 @@ fn commit(
 }
 
 pub(crate) fn busy(s: &mut AppState) -> bool {
+    if s.recovery.is_some() {
+        return true;
+    }
     if let Some(job) = &s.job {
         s.notices.refuse(
             s.guided_step,
