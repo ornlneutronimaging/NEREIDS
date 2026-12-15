@@ -180,6 +180,7 @@ macro_rules! session {
             rebin_applied,
             hdf5_path,
             hdf5_ob_path,
+            angles,
             nexus_metadata,
             nexus_probe_error,
             applied_event_params,

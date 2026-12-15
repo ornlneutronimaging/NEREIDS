@@ -17,7 +17,16 @@ fn open_beam_grid_in_either_load_order() {
         ..Default::default()
     };
     tiff::reload(&mut session);
+    assert!(session.sample_data.is_none() && session.angles.prompt.is_some());
+    session.angles = angles::Choices {
+        sample: nereids_io::nexus::MultiAngleMode::SelectAngle(0),
+        beam: nereids_io::nexus::MultiAngleMode::Sum,
+        ..Default::default()
+    };
+    tiff::reload(&mut session);
     let sample = session.sample_data.clone().unwrap();
+    assert_eq!(sample[[0, 0, 0]], 1.);
+    assert_eq!(session.open_beam_data.as_ref().unwrap()[[0, 0, 0]], 10.);
     session.sample_data = Some(Arc::new(ndarray::Array3::zeros((sample.dim().0 + 1, 1, 1))));
     tiff::reload(&mut session);
     assert_eq!(session.sample_data.as_ref().unwrap().dim(), sample.dim());
@@ -43,6 +52,7 @@ fn open_beam_grid_in_either_load_order() {
     assert_eq!((session.rebin_factor, session.rois.len()), (2, 1));
     for beam_first in [true, false] {
         let mut state = AppState::default();
+        state.angles.beam = nereids_io::nexus::MultiAngleMode::Sum;
         if beam_first {
             on_hdf5_ob_picked(&mut state, path.clone(), None);
             assert!(state.open_beam_data.is_some());
