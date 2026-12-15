@@ -520,6 +520,7 @@ pub fn map_counts(
                 included[i] = true;
             }
         }
+        regional.extend_flux_nearest = true;
         regional.incident_flux = Some(crate::profile::rates(&first.bin_edges_us, &sum, |i| {
             included[i]
         }));
