@@ -12,6 +12,12 @@ Energies are in eV and cross sections are in barns. See the [cross-section API](
 | R-matrix limited | LRF=7 | Section II |
 | Unresolved average | LRU=2 | Section VIII.A |
 
+The limited R-matrix calculation accepts one real logarithmic background
+per spin group (KBK=1, LBK=2, ENDF-102 D.76–D.77). Its channel must be
+a particle channel. Plan construction requires finite coefficients and
+finite limits strictly enclosing the resonance interval. Other background options and
+tabulated phase shifts are unsupported.
+
 The plan adds File 3 backgrounds to resolved and unresolved cross sections.
 In an unresolved range with LSSF=1, File 3 supplies the full cross section.
 Unresolved averages with LSSF=0 omit the width-fluctuation correction.
