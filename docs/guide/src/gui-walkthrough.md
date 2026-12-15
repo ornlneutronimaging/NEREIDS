@@ -192,9 +192,11 @@ and **Map**. In the map view, select an isotope in **Map** to inspect its densit
 Choose **Fit status** and select a pixel to read its status. **Summary**
 counts converged fits, stops at round-off, failures, masked pixels and
 cancelled or unvisited pixels separately. Older maps without detailed
-outcomes show the available totals and mark missing details as unavailable. Among
-fitted pixels, a pixel may have both a parameter on a bound and one that
-cannot be estimated. A pixel counts once in each applicable category.
+outcomes show the available totals and mark missing details as unavailable. The bound
+and undetermined counts include both converged fits and stops at round-off.
+A pixel counts once in each applicable category. A transmission fit may
+have undetermined parameters. A singular information matrix in a counts
+fit instead counts as a failed pixel.
 
 The summary and its Markdown export use finite values at converged pixels,
 including those on a bound and excluding stops at round-off. Each pixel
