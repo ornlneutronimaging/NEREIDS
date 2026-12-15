@@ -4,6 +4,7 @@ use crate::state::FitInput;
 
 #[test]
 fn fits_embedded_project_in_both_panels() {
+    implicit_exposure();
     let mut app = NereidsApp::new(&egui::Context::default(), None);
     let state = &mut app.state;
     let temp = tempfile::tempdir().unwrap();
@@ -289,4 +290,52 @@ fn damaged_inputs(path: &std::path::Path) {
     assert!(reports.fit.is_some() && reports.map.is_some());
     let saved = reports.inputs.unwrap();
     assert!(saved.single.is_none() && saved.map.is_none());
+}
+
+fn implicit_exposure() {
+    let temp = tempfile::tempdir().unwrap();
+    let original = crate::walkthrough::copy_fixture(temp.path(), "implicit-counts.nrd.h5");
+    let saved = temp.path().join("saved.nrd.h5");
+    for path in [&original, &saved] {
+        let state = &mut crate::state::AppState::default();
+        crate::project::load_project_from_path(state, path);
+        crate::jobs::wait(state);
+        let notice = &state.notices.latest;
+        assert!(
+            notice.detail.contains("assumed equal exposure"),
+            "{}",
+            notice.detail
+        );
+        assert!(state.exposure().is_err());
+        let fit = state
+            .pixel_fit_result
+            .as_ref()
+            .unwrap()
+            .report
+            .as_ref()
+            .unwrap();
+        let map = state
+            .spatial_result
+            .as_ref()
+            .unwrap()
+            .report
+            .as_ref()
+            .unwrap();
+        for provenance in [&fit.provenance, &map.provenance] {
+            assert_eq!(
+                serde_json::to_value(provenance).unwrap()["exposure"],
+                "Equal"
+            );
+        }
+        assert!((fit.estimates[0].value - std::f64::consts::LN_2).abs() < 1e-5);
+        assert!((map.estimates[&map.names[0]].value[[0, 0]] - std::f64::consts::LN_2).abs() < 1e-5);
+        if path == &original {
+            crate::project::on_save_project_picked(
+                state,
+                saved.clone(),
+                crate::state::SaveDataMode::Embedded,
+            );
+            crate::jobs::wait(state);
+        }
+    }
 }
