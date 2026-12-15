@@ -31,6 +31,7 @@ fn empty_spin_channels_scatter() {
 
 #[test]
 fn file_three_background_in_its_energy_interval() {
+    file_two_table_limits();
     let mut data = synthetic_swave_slbw(4.0, 4.0, 0.12, 0.08, 5.0);
     data.ranges.clear();
     for (mt, y) in [(1, 11.0), (2, 4.0), (102, 7.0)] {
@@ -67,6 +68,212 @@ fn file_three_background_in_its_energy_interval() {
             .total,
         0.0
     );
+}
+
+mod coverage;
+
+fn file_two_table_limits() {
+    for lrf in 1..=3 {
+        let mut file = String::new();
+        for fields in [
+            "72178 176.4151 0 0 1 0".to_string(),
+            "72178 1 0 0 1 0".into(),
+            format!("1 1000 1 {lrf} 1 2"),
+            "0 0 0 0 1 2".into(),
+            "2 2".into(),
+            "25 0.6 1000 0.5".into(),
+            "0 0.78 0 0 1 1".into(),
+            "176.4151 0 0 0 6 1".into(),
+            if lrf == 3 {
+                "100 0.5 0.15 0.8 0 0"
+            } else {
+                "100 0.5 0.95 0.15 0.8 0"
+            }
+            .into(),
+        ] {
+            let row: String = fields
+                .split_whitespace()
+                .map(|v| format!("{v:>11}"))
+                .collect();
+            file.push_str(&format!("{row:<66}7228 2151\n"));
+        }
+        for (nro, naps) in [(1, -1), (1, 3), (0, 2), (2, 0)] {
+            let invalid = file.replacen(
+                &format!("{lrf:>11}{:>11}{:>11}7228", 1, 2),
+                &format!("{lrf:>11}{nro:>11}{naps:>11}7228"),
+                1,
+            );
+            let error = parse_endf(&invalid).unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("NRO={nro}, NAPS={naps}")),
+                "{error}"
+            );
+        }
+        let mut data = parse_endf(&file).unwrap();
+        let plan = CrossSectionPlan::new(&data).unwrap();
+        for e in [25., 1000.] {
+            plan.evaluate_one(e).unwrap();
+        }
+        // ENDF-102 D.2, D.4, D.10–D.14.
+        let k = (2. * 939.565_420_52e6_f64 * 50.).sqrt() * (176.4151 / 177.4151)
+            / (6.582_119_569e-16 * 299_792_458. * 1e15);
+        let n = 0.15 * (50.0_f64 / 100.).sqrt();
+        let phi = k * (6. - 25. / 975.);
+        let scale = PI / (100. * k * k);
+        let line = scale * n / (2500. + ((n + 0.8) / 2.).powi(2));
+        let elastic = 4. * scale * phi.sin().powi(2)
+            + line * (n - 2. * (n + 0.8) * phi.sin().powi(2) - 100. * (2. * phi).sin());
+        let xs = plan.evaluate_one(50.).unwrap();
+        assert!(
+            (xs.capture / (0.8 * line) - 1.).abs() < 1e-11,
+            "{lrf}: {xs:?}"
+        );
+        assert!((xs.elastic / elastic - 1.).abs() < 1e-11);
+        if lrf == 1 {
+            coverage::endpoints(data.clone());
+            coverage::radii(&file, data.clone());
+        }
+        let prefix = "Hf-178 File 2 range [1, 1000] eV: AP(E) does not cover";
+        let direct = format!("{prefix} 1 eV (table [25, 1000] eV)");
+        assert_eq!(plan.evaluate_one(1.).unwrap_err().to_string(), direct);
+        let failure = |e, t| {
+            crate::doppler::broaden(&plan, &[e], t)
+                .err()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            failure(26., 300.),
+            format!(
+                "{prefix} 24.769308141738183 eV (table [25, 1000] eV) (broadening node for 26 eV at 300 K)"
+            )
+        );
+        for t in [0., 300.] {
+            assert_eq!(failure(1., t), direct);
+            let source = crate::doppler::SourceSpectrum::new(
+                CrossSectionPlan::new(&data).unwrap().into(),
+                t,
+                0,
+                [t, t],
+            )
+            .unwrap();
+            assert_eq!(source.at(1.).unwrap_err().to_string(), direct);
+        }
+        if lrf == 3 {
+            for (record, name) in [(6, "AP radius"), (5, "AP(E)"), (7, "APL")] {
+                let mut rows: Vec<_> = file.lines().map(String::from).collect();
+                rows[record].replace_range(11..22, "       -0.1");
+                let error = parse_endf(&rows.join("\n")).unwrap_err().to_string();
+                assert!(
+                    error.contains(name) && error.contains("[1, 1000]"),
+                    "{error}"
+                );
+                let mut decoded = data.clone();
+                let r = &mut decoded.ranges[0];
+                match name {
+                    "AP radius" => r.scattering_radius = -1.,
+                    "AP(E)" => r.ap_table.as_mut().unwrap().points[0].1 = -1.,
+                    _ => {
+                        r.naps = 1;
+                        r.l_groups[0].apl = -1.;
+                    }
+                }
+                let error = CrossSectionPlan::new(&decoded).err().unwrap().to_string();
+                assert!(
+                    error.contains(name) && error.contains("[1, 1000]"),
+                    "{error}"
+                );
+            }
+        }
+        data.ranges[0].l_groups[0].l = 1;
+        data.ranges[0].scattering_radius = 0.;
+        let error = CrossSectionPlan::new(&data).err().unwrap().to_string();
+        assert!(error.contains("channel radius"), "{error}");
+        for naps in [0, 1] {
+            data.ranges[0].naps = naps;
+            let plan = CrossSectionPlan::new(&data).unwrap();
+            assert!(plan.evaluate_one(50.).unwrap().capture > 0.);
+        }
+        data.ranges[0].ap_table.as_mut().unwrap().points[0].1 = 0.;
+        let error = CrossSectionPlan::new(&data).err().unwrap().to_string();
+        assert!(error.contains("channel radius AP(E)"), "{error}");
+        data = parse_endf(&file).unwrap();
+        if lrf == 3 {
+            data.ranges[0].l_groups[0].l = 1;
+            let p = |rho: f64| rho.powi(3) / (1. + rho * rho);
+            let n = 0.15 * p(7.8 * k) / p(7.8 * k * 2.0_f64.sqrt());
+            let capture = scale * n * 0.8 / (2500. + ((n + 0.8) / 2.).powi(2));
+            let xs = CrossSectionPlan::new(&data)
+                .unwrap()
+                .evaluate_one(50.)
+                .unwrap();
+            assert!((xs.capture / capture - 1.).abs() < 1e-11);
+            data.ranges[0].l_groups[0].apl = 9.;
+            let xs = CrossSectionPlan::new(&data)
+                .unwrap()
+                .evaluate_one(50.)
+                .unwrap();
+            let rho = 9. * k;
+            let phi = rho - rho.atan();
+            let elastic = 12. * scale * phi.sin().powi(2)
+                + capture / 0.8
+                    * (n - 2. * (n + 0.8) * phi.sin().powi(2) - 100. * (2. * phi).sin());
+            assert!((xs.capture / capture - 1.).abs() < 1e-11);
+            assert!(
+                (xs.elastic / elastic - 1.).abs() < 1e-9,
+                "{xs:?} vs {elastic}"
+            );
+            data.ranges[0].l_groups[0].apl = 0.;
+        }
+        for pole in [-10.0_f64, 1500.] {
+            data.ranges[0].l_groups[0].resonances[0].energy = pole;
+            for naps in [2, 0, 1] {
+                data.ranges[0].naps = naps;
+                let result = CrossSectionPlan::new(&data);
+                if naps == 1 {
+                    let error = result.err().unwrap().to_string();
+                    assert!(error.contains(&format!("AP(E) does not cover {} eV", pole.abs())));
+                } else {
+                    result.unwrap().evaluate_one(50.).unwrap();
+                }
+            }
+        }
+    }
+
+    let file = include_str!("../../../../tests/data/synthetic/lrf2_urr_int3_roundtrip.endf");
+    let error = parse_endf(&file.replace(" 9.428000-1", "-9.428000-1"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("unresolved AP") && error.contains("[1000, 100000]"),
+        "{error}"
+    );
+    let mut data = parse_endf(file).unwrap();
+    let mut decoded = data.clone();
+    decoded.ranges[0].urr.as_mut().unwrap().ap = -1.;
+    let error = CrossSectionPlan::new(&decoded).err().unwrap().to_string();
+    assert!(
+        error.contains("unresolved AP") && error.contains("[1000, 100000]"),
+        "{error}"
+    );
+    data.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups[0].energies[0] = 1500.0;
+    let error = CrossSectionPlan::new(&data)
+        .unwrap()
+        .evaluate_one(1000.0)
+        .unwrap_err();
+    assert!(error.to_string().contains("D does not cover 1000 eV"));
+
+    let mut data = parse_endf(include_str!(
+        "../../../../tests/data/synthetic/lfw1_urr_gracefully_skipped.endf"
+    ))
+    .unwrap();
+    let group = &mut data.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups[0];
+    group.energies.truncate(1);
+    group.gf.truncate(1);
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    assert!(plan.evaluate_one(600.0).is_ok());
+    let error = plan.evaluate_one(601.0).unwrap_err();
+    assert!(error.to_string().contains("GF does not cover 601 eV"));
 }
 
 #[test]

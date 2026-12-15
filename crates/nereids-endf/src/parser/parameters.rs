@@ -285,7 +285,7 @@ fn single_material_cardinality() {
         let label = format!("{}-{}", isotope.element_symbol().unwrap(), isotope.a());
         assert!(warnings[0].contains(&label));
         for (energy, total) in points {
-            assert_eq!(data.smooth[&1].evaluate(energy), total);
+            assert_eq!(data.smooth[&1].evaluate(energy).unwrap(), total);
         }
     }
     for (invalid, field) in [

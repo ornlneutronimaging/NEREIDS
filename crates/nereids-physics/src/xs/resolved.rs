@@ -1,6 +1,9 @@
-use super::{Components, SpinGroup, breit_wigner as bw, channel, penetrability, reich};
+use super::{
+    Components, CrossSectionError, ResonanceData, SpinGroup, breit_wigner as bw, channel,
+    penetrability, reich,
+};
 use nereids_core::constants::{PIVOT_FLOOR, QUANTUM_NUMBER_EPS};
-use nereids_endf::resonance::{LGroup, ResonanceFormalism, ResonanceRange};
+use nereids_endf::resonance::{LGroup, ResonanceFormalism, ResonanceRange, TableRangeError};
 
 enum Groups {
     SingleLevel(Vec<bw::PrecomputedSlbwJGroup>),
@@ -14,7 +17,7 @@ pub(super) struct Orbital {
     l: u32,
     awr: f64,
     apl: f64,
-    penetration_radius: f64,
+    penetration_radius: Option<f64>,
     uncovered: f64,
     groups: Groups,
 }
@@ -24,36 +27,54 @@ fn covered<R>(groups: &[SpinGroup<R>]) -> f64 {
 }
 
 impl Orbital {
-    pub(super) fn new(range: &ResonanceRange, group: &LGroup, material_awr: f64) -> Self {
-        let awr = if group.awr > 0.0 {
-            group.awr
-        } else {
-            material_awr
-        };
+    pub(super) fn new(
+        range: &ResonanceRange,
+        group: &LGroup,
+        data: &ResonanceData,
+    ) -> Result<Self, CrossSectionError> {
+        let awr = if group.awr > 0.0 { group.awr } else { data.awr };
         let l = group.l;
         let apl = group.apl;
-        let penetration_radius = if apl > 0.0 {
+        // ENDF-102 §2.1, D.14.
+        let radius = if range.naps == 2 {
+            range.scattering_radius
+        } else if apl > 0. {
             apl
         } else if range.naps == 0 {
             channel::endf_channel_radius_fm(awr)
         } else {
-            0.0
-        };
-        let radius = if penetration_radius > 0.0 {
-            penetration_radius
-        } else {
             range.scattering_radius
         };
-        let table = if apl > 0.0 || range.naps == 0 {
-            None
-        } else {
+        let table = if range.naps == 1 && apl == 0. {
             range.ap_table.as_ref()
+        } else {
+            None
         };
+        if !(matches!(range.naps, 0 | 1) || range.naps == 2 && range.ap_table.is_some()) {
+            return Err(CrossSectionError::InvalidData(
+                "unsupported resolved NRO and NAPS combination",
+            ));
+        }
+        if !group.resonances.is_empty() {
+            if let Some(t) = table {
+                if t.points.iter().any(|&(_, r)| r <= 0.) {
+                    return Err(CrossSectionError::InvalidData(
+                        "resolved channel radius AP(E) must be positive",
+                    ));
+                }
+            } else if radius <= 0. {
+                return Err(CrossSectionError::InvalidData(
+                    "resolved channel radius must be positive",
+                ));
+            }
+        }
+        let context = super::table_error(data, range);
         let spin = range.target_spin;
         let rs = &group.resonances;
         let (groups, weight) = match range.formalism {
             ResonanceFormalism::SLBW | ResonanceFormalism::MLBW => {
-                let gs = bw::precompute_slbw_jgroups(rs, l, awr, range, group, spin);
+                let gs = bw::precompute_slbw_jgroups(rs, l, awr, radius, table, spin)
+                    .map_err(context)?;
                 let weight = covered(&gs);
                 (
                     if range.formalism == ResonanceFormalism::SLBW {
@@ -65,44 +86,47 @@ impl Orbital {
                 )
             }
             _ if rs.iter().any(|r| r.gfb.abs() > PIVOT_FLOOR) => {
-                let gs = reich::precompute_jgroups_3ch(rs, l, awr, radius, table, spin);
+                let gs = reich::precompute_jgroups_3ch(rs, l, awr, radius, table, spin)
+                    .map_err(context)?;
                 let weight = covered(&gs);
                 (Groups::Three(gs), weight)
             }
             _ if rs.iter().any(|r| r.gfa.abs() > PIVOT_FLOOR) => {
-                let gs = reich::precompute_jgroups_2ch(rs, l, awr, radius, table, spin);
+                let gs = reich::precompute_jgroups_2ch(rs, l, awr, radius, table, spin)
+                    .map_err(context)?;
                 let weight = covered(&gs);
                 (Groups::Two(gs), weight)
             }
             _ => {
-                let gs = reich::precompute_jgroups_single(rs, l, awr, radius, table, spin);
+                let gs = reich::precompute_jgroups_single(rs, l, awr, radius, table, spin)
+                    .map_err(context)?;
                 let weight = covered(&gs);
                 (Groups::Single(gs), weight)
             }
         };
         // ENDF-102 §2.4.20, Eq. (2.9), includes both channel spins in 2l+1.
         let uncovered = 2.0 * f64::from(l) + 1.0 - weight;
-        Self {
+        Ok(Self {
             l,
             awr,
             apl,
-            penetration_radius,
+            penetration_radius: table.is_none().then_some(radius),
             uncovered,
             groups,
-        }
+        })
     }
 
-    pub(super) fn evaluate(&self, range: &ResonanceRange, energy: f64) -> Components {
+    pub(super) fn evaluate(
+        &self,
+        range: &ResonanceRange,
+        energy: f64,
+    ) -> Result<Components, TableRangeError> {
         let scattering = if self.apl > 0.0 {
             self.apl
         } else {
-            range.scattering_radius_at(energy)
+            range.scattering_radius_at(energy)?
         };
-        let radius = if self.penetration_radius > 0.0 {
-            self.penetration_radius
-        } else {
-            scattering
-        };
+        let radius = self.penetration_radius.unwrap_or(scattering);
         let rho = channel::rho(energy, self.awr, radius);
         let p = penetrability::penetrability(self.l, rho);
         let phi = penetrability::phase_shift(self.l, channel::rho(energy, self.awr, scattering));
@@ -169,7 +193,7 @@ impl Orbital {
                 }
             }
         };
-        (t + hard_sphere, e + hard_sphere, c, f)
+        Ok((t + hard_sphere, e + hard_sphere, c, f))
     }
 }
 fn sum_groups<R>(

@@ -1,6 +1,6 @@
-use super::{SpinGroup, channel, group_resonances, penetrability};
+use super::{SpinGroup, channel, group_resonances, penetrability_at_resonance};
 use nereids_core::constants::{DIVISION_FLOOR, LOG_FLOOR, PIVOT_FLOOR};
-use nereids_endf::resonance::Tab1;
+use nereids_endf::resonance::{Tab1, TableRangeError};
 use num_complex::Complex64;
 pub(super) struct PrecomputedResonanceSingle {
     energy: f64,
@@ -20,21 +20,6 @@ pub(super) struct PrecomputedResonance3ch {
     beta_fa: f64,
     beta_fb: f64,
 }
-fn penetrability_at_resonance(
-    e_r: f64,
-    l: u32,
-    awr: f64,
-    channel_radius: f64,
-    ap_table: Option<&Tab1>,
-) -> f64 {
-    if e_r.abs() > PIVOT_FLOOR {
-        let radius_at_er = ap_table.map_or(channel_radius, |t| t.evaluate(e_r.abs()));
-        let rho_r = channel::rho(e_r.abs(), awr, radius_at_er);
-        penetrability::penetrability(l, rho_r)
-    } else {
-        0.0
-    }
-}
 pub(super) fn precompute_jgroups_single(
     resonances: &[nereids_endf::resonance::Resonance],
     l: u32,
@@ -42,19 +27,19 @@ pub(super) fn precompute_jgroups_single(
     channel_radius: f64,
     ap_table: Option<&Tab1>,
     target_spin: f64,
-) -> Vec<SpinGroup<PrecomputedResonanceSingle>> {
+) -> Result<Vec<SpinGroup<PrecomputedResonanceSingle>>, TableRangeError> {
     group_resonances(resonances, target_spin, |res| {
-        let p_at_er = penetrability_at_resonance(res.energy, l, awr, channel_radius, ap_table);
+        let p_at_er = penetrability_at_resonance(res.energy, l, awr, channel_radius, ap_table)?;
         let gamma_n_reduced_sq = if p_at_er > PIVOT_FLOOR {
             res.gn.abs() / (2.0 * p_at_er)
         } else {
             0.0
         };
-        PrecomputedResonanceSingle {
+        Ok(PrecomputedResonanceSingle {
             energy: res.energy,
             gamma_g: res.gg,
             gamma_n_reduced_sq,
-        }
+        })
     })
 }
 pub(super) fn precompute_jgroups_2ch(
@@ -64,9 +49,9 @@ pub(super) fn precompute_jgroups_2ch(
     channel_radius: f64,
     ap_table: Option<&Tab1>,
     target_spin: f64,
-) -> Vec<SpinGroup<PrecomputedResonance2ch>> {
+) -> Result<Vec<SpinGroup<PrecomputedResonance2ch>>, TableRangeError> {
     group_resonances(resonances, target_spin, |res| {
-        let p_at_er = penetrability_at_resonance(res.energy, l, awr, channel_radius, ap_table);
+        let p_at_er = penetrability_at_resonance(res.energy, l, awr, channel_radius, ap_table)?;
 
         let beta_n = if p_at_er > PIVOT_FLOOR {
             let sign = if res.gn >= 0.0 { 1.0 } else { -1.0 };
@@ -80,12 +65,12 @@ pub(super) fn precompute_jgroups_2ch(
             sign * (res.gfa.abs() / 2.0).sqrt()
         };
 
-        PrecomputedResonance2ch {
+        Ok(PrecomputedResonance2ch {
             energy: res.energy,
             gamma_g: res.gg,
             beta_n,
             beta_f,
-        }
+        })
     })
 }
 pub(super) fn precompute_jgroups_3ch(
@@ -95,9 +80,9 @@ pub(super) fn precompute_jgroups_3ch(
     channel_radius: f64,
     ap_table: Option<&Tab1>,
     target_spin: f64,
-) -> Vec<SpinGroup<PrecomputedResonance3ch>> {
+) -> Result<Vec<SpinGroup<PrecomputedResonance3ch>>, TableRangeError> {
     group_resonances(resonances, target_spin, |res| {
-        let p_at_er = penetrability_at_resonance(res.energy, l, awr, channel_radius, ap_table);
+        let p_at_er = penetrability_at_resonance(res.energy, l, awr, channel_radius, ap_table)?;
 
         let beta_n = if p_at_er > PIVOT_FLOOR {
             let sign = if res.gn >= 0.0 { 1.0 } else { -1.0 };
@@ -116,13 +101,13 @@ pub(super) fn precompute_jgroups_3ch(
             sign * (res.gfb.abs() / 2.0).sqrt()
         };
 
-        PrecomputedResonance3ch {
+        Ok(PrecomputedResonance3ch {
             energy: res.energy,
             gamma_g: res.gg,
             beta_n,
             beta_fa,
             beta_fb,
-        }
+        })
     })
 }
 #[allow(clippy::too_many_arguments)]

@@ -1,8 +1,6 @@
 use nereids_core::constants::{DIVISION_FLOOR, PIVOT_FLOOR};
 
-use super::channel;
-use super::penetrability;
-use super::{SpinGroup, group_resonances};
+use super::{SpinGroup, TableRangeError, group_resonances};
 pub(super) struct PrecomputedSlbwResonance {
     pub(super) energy: f64,
     pub(super) gamma_g: f64,
@@ -15,33 +13,20 @@ pub(super) fn precompute_slbw_jgroups(
     resonances: &[nereids_endf::resonance::Resonance],
     l: u32,
     awr_l: f64,
-    range: &nereids_endf::resonance::ResonanceRange,
-    l_group: &nereids_endf::resonance::LGroup,
+    channel_radius: f64,
+    ap_table: Option<&nereids_endf::resonance::Tab1>,
     target_spin: f64,
-) -> Vec<PrecomputedSlbwJGroup> {
+) -> Result<Vec<PrecomputedSlbwJGroup>, TableRangeError> {
     group_resonances(resonances, target_spin, |res| {
         let e_r = res.energy;
-        let p_at_er = if e_r.abs() > PIVOT_FLOOR {
-            let radius_at_er = if l_group.apl > 0.0 {
-                l_group.apl
-            } else if range.naps == 0 {
-                channel::endf_channel_radius_fm(awr_l)
-            } else {
-                range.scattering_radius_at(e_r.abs())
-            };
-            let rho_r = channel::rho(e_r.abs(), awr_l, radius_at_er);
-            penetrability::penetrability(l, rho_r)
-        } else {
-            0.0
-        };
-
-        PrecomputedSlbwResonance {
+        let p_at_er = super::penetrability_at_resonance(e_r, l, awr_l, channel_radius, ap_table)?;
+        Ok(PrecomputedSlbwResonance {
             energy: e_r,
             gamma_g: res.gg,
             gamma_f: res.gfa.abs() + res.gfb.abs(),
             gn_abs: res.gn.abs(),
             p_at_er,
-        }
+        })
     })
 }
 #[allow(clippy::too_many_arguments)]
