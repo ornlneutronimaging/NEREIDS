@@ -69,6 +69,11 @@ If both histogram units are wrong, choose **Clear open beam**. This forgets
 the beam unit. Change the sample unit first, then choose the beam again
 and enter its unit. Follow the same order after reopening a linked project.
 
+After loading, compare the time units and the number of events kept for
+each file. Different units are allowed. If the window keeps no sample or open-beam
+events, check both time units, the binning window and the detector dimensions
+before trying again.
+
 **File offset subtracted** beside a zero
 origin means the reader subtracted the recorded offset from the axis.
 The origin was not measured. Earlier NeXus projects and sessions keep a saved
