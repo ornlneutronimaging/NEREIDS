@@ -1192,7 +1192,7 @@ source = "An empty entry has no histogram shape or event count."
 
 ["nereids-io::nexus::event_tests::test_histogram_known_events"]
 kind = "closed-form"
-source = "Half-open time intervals [1000,2000), [2000,3000) contain two and one events respectively. Detector row = height-1-round(y). 1.25 and 1.75 ms fall on opposite sides of the 1500 us bin boundary."
+source = "Half-open time intervals [1000,2000), [2000,3000) contain two and one events respectively. Detector row = height-1-round(y). 1.25 and 1.75 ms fall on opposite sides of the 1500 us bin boundary. An unlabelled axis requires a unit. For a file recording seconds, ns conflicts and seconds agrees."
 
 ["nereids-io::nexus::event_tests::test_filter_out_of_range_events"]
 kind = "closed-form"

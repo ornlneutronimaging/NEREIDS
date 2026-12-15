@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- NeXus histogram and imaging-event readers treat blank time units as
+  missing and reject supplied units that conflict with the file.
+
 - NeXus histogram and imaging event times require units in the file or
   from the user. The GUI identifies a subtracted file offset at zero origin.
   Probing omits histogram time edges if the units are missing.
