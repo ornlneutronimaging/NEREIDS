@@ -525,7 +525,7 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
         "The project archive could not be read. Choose an intact project file.",
     );
     fresh(gui, GuidedStep::Load);
-    pick_path(gui, "Choose sample", &root.join("missing.tif"));
+    configuration::counts(gui, "Choose sample", &root.join("missing.tif"));
     check(
         gui,
         visit,
@@ -546,7 +546,7 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
             )
             .unwrap();
     }
-    pick_path(gui, "Sample folder", &folder);
+    configuration::counts(gui, "Sample folder", &folder);
     check(
         gui,
         visit,
@@ -577,8 +577,8 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
         "The event file is missing. Choose the event file again before binning.",
     );
     fresh(gui, GuidedStep::Load);
-    pick_path(gui, "Choose sample", &root.join("sample.tif"));
-    pick_path(gui, "Spectrum file", &root.join("edges.txt"));
+    configuration::counts(gui, "Choose sample", &root.join("sample.tif"));
+    configuration::axis(gui, &root.join("edges.txt"));
     pick_path(gui, "Choose open beam", &wrong);
     check(
         gui,
@@ -591,6 +591,7 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     std::fs::write(&short, "1\n2\n3\n").unwrap();
     pick_path(gui, "Spectrum file", &short);
     dispatch(gui, Role::Button, "Replace");
+    dispatch(gui, Role::Button, "Axis values");
     check(
         gui,
         visit,
@@ -606,6 +607,7 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     .unwrap();
     pick_path(gui, "Choose another spectrum", &centers);
     dispatch(gui, Role::Button, "Replace");
+    dispatch(gui, Role::Button, "Axis values");
     let s = &mut gui.state_mut().state;
     s.expert = true;
     s.rebin_factor = 2;
@@ -620,7 +622,7 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     fresh(gui, GuidedStep::Load);
     combo(gui, "Input kind", "Pre-normalized transmission");
     pick_path(gui, "Choose sample", &root.join("sample.tif"));
-    pick_path(gui, "Spectrum file", &root.join("edges.txt"));
+    configuration::axis(gui, &root.join("edges.txt"));
     pick_path(gui, "Supply uncertainties", &wrong);
     check(
         gui,

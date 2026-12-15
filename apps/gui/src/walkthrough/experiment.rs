@@ -8,12 +8,13 @@ fn replace_pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     pick(gui, "Choose sample", &directory.join(sample));
     gui.get_by_label_contains(&format!("load {sample}?"));
     press(gui, "Replace");
+    press(gui, "Sample counts");
     load_beam(gui, directory, open);
 }
 
 fn load_beam(gui: &mut Gui, directory: &Path, open: &str) {
     pick(gui, "Choose open beam", &directory.join(open));
-    pick(gui, "Spectrum file", &directory.join("edges.txt"));
+    configuration::axis(gui, &directory.join("edges.txt"));
     if gui.state().state.isotope_entries.is_empty() {
         configure(gui);
     }
@@ -62,7 +63,7 @@ pub(super) fn ready() -> (Gui, tempfile::TempDir) {
     let mut gui = start();
 
     step(&mut gui, GuidedStep::Load);
-    pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
+    configuration::counts(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
     load_beam(&mut gui, dir.path(), "open.tif");
     (gui, dir)
 }
@@ -740,7 +741,8 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     pick(gui, "Choose sample", &sample);
     gui.get_by_label_contains("load transmission.tif?");
     press(gui, "Replace");
-    pick(gui, "Spectrum file", &axis);
+    configuration::tiff_kind(gui, false);
+    configuration::axis(gui, &axis);
     checkbox(gui, "Unweighted (scale errors by residual variance)", true);
     press(gui, "Continue to Set up");
     assert!(

@@ -110,6 +110,7 @@ fn dispatch_without_pending_is_noop() {
 #[test]
 fn dispatch_tiff_sample_sets_path_and_invalidates() {
     let mut state = AppState {
+        kind_override: Some(InputMode::TiffPair),
         load_error: true,
         ..Default::default()
     };
@@ -141,6 +142,12 @@ fn dispatch_spectrum_clears_derived_data() {
         .file_dialogs
         .inject(DialogIntent::SpectrumFile, PathBuf::from("/data/spec.csv"));
     dispatch_results(&mut state);
+    crate::jobs::wait(&mut state);
+    assert!(state.spectrum_path.is_none());
+    crate::guided::load::tiff::confirm_format(
+        &mut state,
+        nereids_io::spectrum::SpectrumFormat::AxisValues,
+    );
     crate::jobs::wait(&mut state);
     assert_eq!(state.spectrum_path, Some(PathBuf::from("/data/spec.csv")));
     assert!(state.spectrum_values().is_none());

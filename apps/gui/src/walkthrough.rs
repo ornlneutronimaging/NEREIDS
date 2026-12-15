@@ -330,12 +330,12 @@ fn measured_tiff_axis_and_normalization() {
     replace_kind(&mut gui, "Image stack");
     pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
-    pick_path(&mut gui, "Spectrum file", &wrong);
+    configuration::axis(&mut gui, &wrong);
     assert!(gui.state().state.load_error);
     let rejection = "Shape mismatch: Spectrum has 3 rows for 4 frames";
     assert_eq!(gui.state().state.notices.latest.detail, rejection);
     gui.get_by_label("Show log");
-    pick(&mut gui, "Spectrum file", &edges);
+    configuration::axis(&mut gui, &edges);
     assert!(!gui.state().state.load_error);
     let sample = gui.state().state.sample_data.clone().unwrap();
     pick_path(
@@ -461,9 +461,9 @@ fn configured_single_and_natural_group() {
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = fixture::normalization_files(dir.path());
-    pick(&mut gui, "Open data", &dir.path().join("sample.tif"));
+    configuration::counts(&mut gui, "Open data", &dir.path().join("sample.tif"));
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
-    pick(&mut gui, "Spectrum file", &path);
+    configuration::axis(&mut gui, &path);
     step(&mut gui, GuidedStep::Configure);
     combo(&mut gui, "Family", "Moderator");
     assert_eq!(

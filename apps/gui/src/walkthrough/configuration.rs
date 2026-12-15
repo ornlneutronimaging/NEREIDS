@@ -437,6 +437,27 @@ pub(super) fn tiff_choices() {
     gui.get_by_label_contains("internally inconsistent");
 }
 
+pub(super) fn counts(gui: &mut Gui, button: &str, path: &std::path::Path) {
+    pick_path(gui, button, path);
+    dispatch(gui, Role::Button, "Sample counts");
+}
+
+pub(super) fn axis(gui: &mut Gui, path: &std::path::Path) {
+    pick_path(gui, "Spectrum file", path);
+    dispatch(gui, Role::Button, "Axis values");
+}
+
+pub(super) fn tiff_kind(gui: &mut Gui, counts: bool) {
+    press(
+        gui,
+        if counts {
+            "Sample counts"
+        } else {
+            "Pre-normalized transmission"
+        },
+    );
+}
+
 pub(super) fn linked_axis(result: Option<crate::fit_display::SpectrumDisplay>) {
     let counts = result.is_none();
     let dir = tempfile::tempdir().unwrap();
