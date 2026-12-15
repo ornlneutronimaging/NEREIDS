@@ -588,6 +588,57 @@ fn optional_attr<T>(
     }
 }
 
+pub struct ProjectReview {
+    pub settings: serde_json::Value,
+    pub reports: ProjectReports,
+    pub notice: Option<String>,
+}
+
+/// Read saved settings and reports without loading detector data or masks.
+///
+/// # Errors
+/// Returns an error if the file or its settings cannot be read.
+pub fn read_project_review(
+    path: &Path,
+    migration_settings: impl Fn(FitPath) -> FitSettings,
+) -> Result<ProjectReview, IoError> {
+    let file = hdf5::File::open(path).map_err(|e| hdf5_err("open", e))?;
+    let mut snap = read_header(&file, migration_settings, false)?;
+    let reports = if snap.schema_version == PROJECT_SCHEMA_VERSION {
+        reports::load(&file, &mut snap.load_notice)
+    } else {
+        ProjectReports::default()
+    };
+    let mut settings = serde_json::json!({
+        "schema_version":snap.schema_version,
+        "fit_input": snap.fit_input,
+        "flight_path_m": snap.flight_path_m, "time_zero_us": snap.delay_us,
+        "sample_charge": snap.proton_charge_sample, "open_beam_charge": snap.proton_charge_ob,
+        "exposure_ratio": snap.counts_charge_ratio_override,
+        "unweighted": snap.unweighted, "library": snap.endf_library,
+        "calibration": snap.calibration,
+    });
+    if snap.schema_version == "1.0" {
+        if snap.proton_charge_sample == 1. && snap.proton_charge_ob == 1. {
+            settings["sample_charge"] = serde_json::Value::Null;
+            settings["open_beam_charge"] = serde_json::Value::Null;
+        }
+        settings["solver"] = serde_json::json!({
+            "temperature_k": snap.temperature_k, "fit_temperature": snap.fit_temperature,
+            "isotopes": snap.isotope_symbol, "densities": snap.isotope_density,
+            "max_iterations": snap.max_iter, "energy_range_ev": snap.fit_energy_range
+        });
+    } else {
+        settings["transmission"] = serde_json::json!(snap.transmission);
+        settings["counts"] = serde_json::json!(snap.counts);
+    }
+    Ok(ProjectReview {
+        settings,
+        reports,
+        notice: snap.load_notice,
+    })
+}
+
 /// Load a project snapshot from an HDF5 file at `path`.
 pub fn read_project(
     path: &Path,
@@ -596,32 +647,7 @@ pub fn read_project(
     std::fs::File::open(path).map_err(|e| IoError::FileNotFound(path.display().to_string(), e))?;
     let file = hdf5::File::open(path).map_err(|e| IoError::Hdf5Error(format!("open: {e}")))?;
 
-    let mut snap = read_meta(&file)?;
-    if !matches!(
-        snap.schema_version.as_str(),
-        "1.0" | "2.0" | PROJECT_SCHEMA_VERSION
-    ) {
-        return Err(hdf5_err("unsupported project schema", &snap.schema_version));
-    }
-    if snap.schema_version != PROJECT_SCHEMA_VERSION {
-        snap.transmission = migration_settings(FitPath::Transmission);
-        snap.counts = migration_settings(FitPath::Counts);
-    }
-    read_config(&file, &mut snap)?;
-    snap.isotope_compositions()?;
-    read_data_links(&file, &mut snap)?;
-    if snap.schema_version == "1.0" {
-        settings::migrate(&file, &mut snap)?;
-    } else {
-        settings::read_analysis(&file, &mut snap)?;
-        if file.link_exists("config/view") {
-            controls::read_controls(
-                &file.group("config").map_err(|e| hdf5_err("config", e))?,
-                &mut snap,
-            )?;
-        }
-    }
-    settings::restore_temperature(&file, &mut snap)?;
+    let mut snap = read_header(&file, migration_settings, true)?;
     read_intermediate(&file, &mut snap)?;
     for data in snap.sample_data.iter().chain(&snap.normalized) {
         crate::reduce::check_declared_mask(snap.dead_pixels.as_ref(), data)?;
@@ -685,6 +711,42 @@ pub fn read_project(
     read_endf_cache_into(&file, &mut snap)?;
     read_provenance_into(&file, &mut snap)?;
 
+    Ok(snap)
+}
+
+fn read_header(
+    file: &hdf5::File,
+    migration_settings: impl Fn(FitPath) -> FitSettings,
+    with_data: bool,
+) -> Result<ProjectSnapshot, IoError> {
+    let mut snap = read_meta(file)?;
+    if !matches!(
+        snap.schema_version.as_str(),
+        "1.0" | "2.0" | PROJECT_SCHEMA_VERSION
+    ) {
+        return Err(hdf5_err("unsupported project schema", &snap.schema_version));
+    }
+    if snap.schema_version != PROJECT_SCHEMA_VERSION {
+        snap.transmission = migration_settings(FitPath::Transmission);
+        snap.counts = migration_settings(FitPath::Counts);
+    }
+    read_config(file, &mut snap)?;
+    snap.isotope_compositions()?;
+    if with_data {
+        read_data_links(file, &mut snap)?;
+    }
+    if snap.schema_version == "1.0" {
+        settings::migrate(file, &mut snap)?;
+    } else {
+        settings::read_analysis(file, &mut snap)?;
+        if file.link_exists("config/view") {
+            controls::read_controls(
+                &file.group("config").map_err(|e| hdf5_err("config", e))?,
+                &mut snap,
+            )?;
+        }
+    }
+    settings::restore_temperature(file, &mut snap)?;
     Ok(snap)
 }
 

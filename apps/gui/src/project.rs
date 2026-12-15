@@ -1,5 +1,6 @@
 //! Project file save and load — AppState ↔ ProjectSnapshot conversion and dialogs.
 
+pub(crate) mod recovery;
 mod restore;
 mod snapshot;
 use restore::state_from_snapshot;
@@ -349,6 +350,14 @@ pub(crate) fn load_project_from_path(state: &mut AppState, path: &Path) {
                         tracing::info!(path = %path.display(), "project loaded");
                     }
                     Err(e) => {
+                        if let nereids_analysis::AnalysisError::Io(failure) = &e
+                            && let Some(error @ nereids_io::error::IoError::PixelMask(_)) =
+                                failure.source.as_deref()
+                            && let Ok(review) = recovery::Recovery::read(path, error.to_string())
+                        {
+                            state.recovery = Some(Box::new(review));
+                            return;
+                        }
                         tracing::error!(path = %path.display(), error = %e, "project load failed");
                         state.notices.analysis(crate::notice::Operation::Open, e);
                     }

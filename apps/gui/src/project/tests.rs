@@ -324,6 +324,49 @@ fn test_declared_mask_must_match_data() {
         state.notices.latest.detail
     );
     assert!(state.normalized.is_none() && state.detected_dead_pixels.is_none());
+    use egui_kittest::{Harness, kittest::Queryable};
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/nereids-io/tests/data/project-v21.h5");
+    let mut project = load_project(&source).unwrap();
+    project.dead_pixels = Some(Array2::from_elem((2, 3), true));
+    let path = dir.path().join("review.nrd.h5");
+    save_project(&path, &project).unwrap();
+    assert!(load_project(&path).is_err());
+    let bytes = std::fs::read(&path).unwrap();
+    let mut gui = Harness::builder()
+        .with_size([1024., 700.])
+        .build_eframe(|cc| crate::app::NereidsApp::new(&cc.egui_ctx, None));
+    let s = &mut gui.state_mut().state;
+    s.temperature_k = Some(342.);
+    load_project_from_path(s, &path);
+    crate::jobs::wait(s);
+    gui.run_steps(2);
+    gui.get_by_label("Read-only project");
+    gui.get_by_label_contains("No mask was applied");
+    gui.get_by_label_contains("2 × 3");
+    gui.get_by_label_contains("1 × 1");
+    gui.get_by_label("Fit settings");
+    gui.get_by_label("Fit report");
+    gui.get_by_label("Map report");
+    gui.get_by_label("Calibration report");
+    let s = &mut gui.state_mut().state;
+    assert!(s.project_file_path.is_none() && s.file_dead_pixels.is_none());
+    assert!(!s.has_results() && s.sample_data.is_none() && s.normalized.is_none());
+    assert!(crate::jobs::busy(s));
+    on_save_project_picked(s, path.clone(), SaveDataMode::Embedded);
+    crate::jobs::wait(s);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    gui.get_by_label("Close read-only project")
+        .click_accesskit();
+    gui.run_steps(2);
+    assert_eq!(gui.state().state.temperature_k, Some(342.));
+    assert!(!crate::jobs::busy(&mut gui.state_mut().state));
+    let old = source.with_file_name("project-v1.h5");
+    gui.state_mut().state.recovery = Some(Box::new(
+        super::recovery::Recovery::read(&old, error).unwrap(),
+    ));
+    gui.run_steps(2);
+    gui.get_by_label_contains("cannot show results from older projects");
 }
 
 #[test]

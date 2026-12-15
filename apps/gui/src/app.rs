@@ -112,7 +112,9 @@ impl eframe::App for NereidsApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.save_session_cache(storage);
+        if self.state.recovery.is_none() {
+            self.save_session_cache(storage);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -129,6 +131,9 @@ impl eframe::App for NereidsApp {
         self.state.egui_ctx = Some(ctx.clone());
 
         crate::jobs::poll(&mut self.state);
+        if crate::project::recovery::show(ui, &mut self.state) {
+            return;
+        }
         theme::register_isotopes(&ctx, &self.state);
         self.state.notices.source = self.state.guided_step;
         self.memory.refresh(ctx.input(|i| i.time));
