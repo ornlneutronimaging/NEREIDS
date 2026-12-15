@@ -264,6 +264,8 @@ fn embedded_project_matches_library_calls() {
     let copy = dir.path().join("single-pixel.h5");
     std::fs::copy(fixture, &copy).unwrap();
     let mut project = load_project(&copy).unwrap();
+    project.transmission.instrument = Some(TransmissionInstrument::NoBroadening);
+    project.counts.instrument = Some(TransmissionInstrument::NoBroadening);
     let sample = Arc::new(project.sample_data.clone().unwrap());
     let open = Arc::new(project.open_beam_data.clone().unwrap());
     let edges = project.measured_edges_us.clone().unwrap();

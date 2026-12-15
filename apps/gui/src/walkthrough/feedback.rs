@@ -480,7 +480,6 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Option<Duration>, operatio
     }
     gui.state_mut().state = original;
 }
-
 fn job_fixture() -> (Gui, tempfile::TempDir) {
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
@@ -524,6 +523,7 @@ fn job_fixture() -> (Gui, tempfile::TempDir) {
     s.file_dead_pixels = None;
     s.counts_charge_ratio_override = Some(1.);
     guided::normalize::normalize_data(s);
+    select_no_broadening(&mut gui);
     step(&mut gui, GuidedStep::Analyze);
     press(&mut gui, "Fit pixel");
     (gui, dir)

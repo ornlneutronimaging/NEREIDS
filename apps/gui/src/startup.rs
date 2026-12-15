@@ -17,6 +17,9 @@ fn fits_embedded_project_in_both_panels() {
     assert!(state.proton_charge_sample.is_none() && state.proton_charge_ob.is_none());
     assert!(state.notices.latest.detail.contains("no exposure"));
     state.set_counts_charge_ratio_override(Some(1.));
+    state.transmission_settings.instrument =
+        Some(nereids_analysis::TransmissionInstrument::NoBroadening);
+    state.counts_settings.instrument = state.transmission_settings.instrument.clone();
     state.selected_pixel = Some((0, 0));
     run(state, Selection::Pixel);
     crate::jobs::wait(state);

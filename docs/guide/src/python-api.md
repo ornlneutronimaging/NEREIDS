@@ -165,6 +165,7 @@ data = a.Dataset.transmission(transmission, sigma, times_us=times_us,
                               t0_us=0., flight_path_m=25.)
 materials = [(isotope, 0.001)]
 settings = a.defaults.fit(data, materials)
+settings.instrument = "None"
 settings.spectrum.temperature = a.Param.fixed(300.)
 pixel = a.Selection.pixel(0, 0)
 observed = a.spectrum(data, pixel)
@@ -181,7 +182,7 @@ For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_pa
 
 Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. The resulting calibration dictionary uses the project record keys.
 
-Omit the pulse family and widths to fit without instrument broadening. Selecting `family="gaussian"` requires at least one positive width among `delta_t_us` (µs), `delta_l_m` (m) and `delta_e_us` (µs), or the equivalent three entries in `shape`.
+Every fit, map and calibration requires an instrument response. Supply a calibration for a sample fit or map, specify a pulse, or choose `family="none"` for no broadening. In `nereids.analysis`, set `settings.instrument = "None"` for this choice. The report records it in `provenance.settings.instrument`. Selecting `family="gaussian"` requires at least one positive width among `delta_t_us` (µs), `delta_l_m` (m) and `delta_e_us` (µs), or the equivalent three entries in `shape`.
 
 During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. To fit Gaussian timing, supply a positive starting width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. A held time width may be zero when another Gaussian width is positive. For `family="tabulated"`, supply a table. The default `shape=(1, 0)` starts from the measured table. Scale varies from 0.1 to 10 and exponent from −1 to 1.
 
@@ -201,7 +202,7 @@ Regenerate the defaults page from an installed build with `python -c 'from nerei
 
 ```python
 fit = nereids.fit_transmission(times_us, transmission, sigma, [(isotope, 0.001)],
-                              t0_us=0., flight_path_m=25., temperature_k=300.)
+                              family="none", t0_us=0., flight_path_m=25., temperature_k=300.)
 ```
 
 `times_us` contains measured detector times. Supply a positive finite standard deviation for every included observation. Pass `excluded` to mask observations. For ordinary fits scalar parameters are fixed. A triple gives the initial value, lower bound and upper bound for a varied coefficient.
@@ -211,7 +212,7 @@ fit = nereids.fit_transmission(times_us, transmission, sigma, [(isotope, 0.001)]
 ```python
 result = nereids.fit_counts(
     sample_counts, open_beam_counts, bin_edges_us, [(u238, 0.0005)],
-    flight_path_m=flight_path_m, t0_us=t0_us, c=sample_charge / open_beam_charge,
+    family="none", flight_path_m=flight_path_m, t0_us=t0_us, c=sample_charge / open_beam_charge,
 )
 ```
 
@@ -264,7 +265,7 @@ Mean density pull (sample SD) across 256 pixels, with 240 bins, seed 1947 and bo
 
 ```python
 result = nereids.map_transmission(times_us, transmission_cube, sigma_cube, [(isotope, 0.001)],
-                                 t0_us=0., flight_path_m=25., dead_pixels=dead)
+                                 family="none", t0_us=0., flight_path_m=25., dead_pixels=dead)
 ```
 
 ### Raw Count Cubes
@@ -272,7 +273,7 @@ result = nereids.map_transmission(times_us, transmission_cube, sigma_cube, [(iso
 ```python
 result = nereids.map_counts(
     sample_counts_3d, open_beam_counts_3d, bin_edges_us,
-    [(u238, 0.0005)], flight_path_m=flight_path_m, t0_us=t0_us, c=charge_ratio,
+    [(u238, 0.0005)], family="none", flight_path_m=flight_path_m, t0_us=t0_us, c=charge_ratio,
 )
 ```
 

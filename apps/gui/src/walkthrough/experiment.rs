@@ -743,6 +743,7 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     step(gui, GuidedStep::Load);
     activate(gui, Role::RadioButton, "Energy (eV)");
     press(gui, "Continue to Set up");
+    combo(gui, "Family", "None");
     press(gui, "Continue to Normalize");
     press(gui, "Prepare transmission");
     let s = &gui.state().state;

@@ -70,7 +70,7 @@ def _check_manifest(tmp_path, case):
         fit["unknown_option"] = True
     if case != "missing_file":
         np.savez(tmp_path / "measurement.npz", **arrays)
-    config = dict(mode=("typo" if case == "bad_mode" else mode), isotopes=[IRON], fit=fit,
+    config = dict(mode=("typo" if case == "bad_mode" else mode), isotopes=[IRON], fit=fit, resolution="none",
                   data=dict(kind=kind, path="measurement.npz", flight_path_m=flight_path_m, delay_us=delay_us))
     if is_transmission:
         config["library"] = "jeff3.3"

@@ -27,6 +27,7 @@ def main():
     dataset = analysis.Dataset.transmission(cube, np.full(cube.shape, .001),
                                             times_us=times, t0_us=0., flight_path_m=10.)
     settings = analysis.defaults.fit(dataset, items)
+    settings.instrument = "None"
     settings.spectrum.temperature = analysis.Param.fixed(0.)
     for threads in args.threads:
         settings.threads = threads

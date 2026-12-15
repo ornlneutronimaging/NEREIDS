@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 - Paired counts require both proton charges or an explicit sample-to-open-beam exposure ratio. Enter 1 for equal exposures. Pre-normalized transmission needs neither.
+- Fits, maps and calibrations require an instrument response. The GUI starts
+  with no selection. Choose **None** or pass `family="none"` in Python to
+  record an explicit choice of no broadening.
 
 - Counts fits, maps and calibrations estimate the incident beam independently
   in each time bin. Response averages use measured open-beam rates by default.

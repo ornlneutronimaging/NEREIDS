@@ -118,7 +118,7 @@ def test_moderator_roles():
 
 def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     edges = [100.0, 101.0]
-    kwargs = dict(t0_us=0., flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0))
+    kwargs = dict(family="none", t0_us=0., flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0))
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
     assert fit.normalization[0] == pytest.approx(0.4)
     assert fit.termination == "stationary"
@@ -150,7 +150,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
         assert err.moving and len(err.parameters) == len(err.parameter_names) == len(err.active_bounds)
     with pytest.raises(nereids.CountsFitError) as invalid:
         nereids.fit_counts([80], [100], edges, [], t0_us=0., flight_path_m=10.,
-                          c=1., normalization=[-1., 0., 0.])
+                          c=1., family="none", normalization=[-1., 0., 0.])
     assert (invalid.value.arm, invalid.value.time_us, invalid.value.value) == ("sample", 100.5, -1.)
     limited = nereids.map_counts([[[80]]], [[[100]]], edges, [], max_iter=0, **kwargs)
     with pytest.raises(nereids.CountsDidNotConverge) as stopped:
@@ -195,6 +195,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     from nereids import analysis as a
     data = a.Dataset.counts([[[80, 0]]], [[[100, 0]]], edges, exposure_ratio=2., t0_us=0., flight_path_m=10.)
     settings = a.defaults.fit(data)
+    settings.instrument = "None"
     settings.spectrum.normalization[0] = a.Param.free(1., .01, 2.)
     direct = a.map(data, [[True, True]], [], settings)
     np.testing.assert_equal(result._report.as_dict(), direct.as_dict())
@@ -217,7 +218,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
         assert exc.value.kind == "Input"
         assert f"{charge:g}" in str(exc.value).lower()
     sample, beam = np.array([115, 103, 106]), np.array([102, 104, 108])
-    options = dict(c=1., t0_us=0., flight_path_m=10., fix_densities=True,
+    options = dict(c=1., family="none", t0_us=0., flight_path_m=10., fix_densities=True,
                    temperature_k=0., open_beam_background_shape=[1., 2., 4.],
                    open_beam_background_scale=2., sample_background_shape=[5., 1., 2.],
                    sample_background_scale=3.)
@@ -256,7 +257,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     def stop(done, total):
         seen.append((done, total))
         return done == 1
-    options = dict(c=1., t0_us=0., flight_path_m=10.)
+    options = dict(c=1., family="none", t0_us=0., flight_path_m=10.)
     result = nereids.map_counts(beam, beam, [100., 101.], [], progress=stop, **options)
     assert seen == [(0, 3), (1, 3)]
     assert not result.complete and result.n_converged == 1 and result.n_failed == 0
@@ -286,7 +287,7 @@ def test_joint_density_temperature_coverage():
     for _ in range(160):
         open_beam, sample = rng.poisson(means).T
         fit = nereids.fit_counts(sample, open_beam, edges, [(isotope, 0.00014)],
-                                 c=1., temperature_k=350, fit_temperature=True, t0_us=0., flight_path_m=10)
+                                 c=1., family="none", temperature_k=350, fit_temperature=True, t0_us=0., flight_path_m=10)
         covered += [abs(fit.densities[0] - 0.00015) <= fit.uncertainties[0],
                     abs(fit.temperature_k - 400) <= fit.temperature_uncertainty]
     assert np.all((covered >= 88) & (covered <= 129)), covered
@@ -298,7 +299,7 @@ def test_measured_counts_cube():
         isotope = nereids.load_endf_file(str(cube["endf_file"].item()))
         result = nereids.map_counts(cube["sample_counts"], cube["open_beam_counts"],
                                     cube["tof_edges_us"], [(isotope, float(cube["density_start"]))],
-                                    c=float(cube["exposure_ratio"]), t0_us=0., flight_path_m=float(cube["flight_path_m"]))
+                                    family="none", c=float(cube["exposure_ratio"]), t0_us=0., flight_path_m=float(cube["flight_path_m"]))
     assert result.n_converged > 0
     assert np.all(result.half_deviance_map[result.converged_map] >= 0)
 
@@ -320,16 +321,16 @@ def test_measured_histogram_requires_recorded_edges():
 
 def test_grouped_fixed_density_has_held_covariance():
     group = nereids.IsotopeGroup.from_data("mixture", [(_isotope(), 0.25), (_isotope(), 0.75)])
-    result = nereids.fit_counts([100], [100], [100, 101], groups=[group],
+    result = nereids.fit_counts([100], [100], [100, 101], family="none", groups=[group],
                                 initial_densities=[0.0], fix_densities=True,
                                 c=1., temperature_k=0, t0_us=0., flight_path_m=10)
     different = nereids.create_resonance_data(26, 56, 55, 1e-5, [(51., .5, .15, .8)], formalism="slbw")
     with pytest.raises(nereids.AnalysisError, match="Z=26, A=56"):
         nereids.fit_counts([100], [100], [100, 101], [(_isotope(), .1), (different, .1)],
-                           c=1., flight_path_m=10., t0_us=0.)
+                           c=1., family="none", flight_path_m=10., t0_us=0.)
     with pytest.raises(nereids.AnalysisError, match="mixture"):
         nereids.map_counts([[[100]]], [[[100]]], [100, 101], groups=[group, group],
-                           c=1., flight_path_m=10., t0_us=0.)
+                           c=1., family="none", flight_path_m=10., t0_us=0.)
     assert result.densities == [0.0]
     assert result.roles[0] == "density group 1 (Z=26, A=56 + Z=26, A=56)"
     assert np.asarray(result.covariance).shape == (len(result.roles), len(result.roles))
@@ -358,7 +359,7 @@ def test_grouped_fixed_density_has_held_covariance():
     edges = np.arange(99., 108.)
     energy = lambda t: .5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * t**2)
     group = nereids.IsotopeGroup.from_data("Fe", [(_isotope(), 1.)])
-    settings = dict(c=1., groups=[group], initial_densities=[0.], fix_densities=True,
+    settings = dict(c=1., family="none", groups=[group], initial_densities=[0.], fix_densities=True,
                     temperature_k=0., t0_us=0., flight_path_m=10.)
     sample = np.full(8, 80)
     sample[[0, 2, 7]] = 999
@@ -392,7 +393,7 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
 
     monkeypatch.setattr(analysis._native, "_Dataset", capture)
     y = np.arange(1, 7, dtype=np.uint64)[::2]
-    options = dict(c=1., t0_us=0., flight_path_m=10.)
+    options = dict(c=1., family="none", t0_us=0., flight_path_m=10.)
     edges = range(100, 104)
     nereids.fit_counts(y, y, edges, [], **options)
     with pytest.raises(nereids.AnalysisError, match="Free at least one"):
@@ -425,13 +426,14 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
     gui = json.loads(Path(reports).read_text()) if reports else None
     for i, path in enumerate(("transmission", "counts")):
         settings = analysis.FitSettings.from_dict(project[path])
+        settings.instrument = "None"
         result = analysis.fit(dataset, pixel, project["isotopes"], settings)
         assert result.provenance.endf_library == project["endf_library"]
         if gui is not None:
             np.testing.assert_equal(result.as_dict(), analysis.FitReport(**gui[i]).as_dict())
         spec = settings.spectrum
         density = spec.groups[0].density
-        options = dict(isotopes=[(project["isotopes"][0], density.start)], t0_us=project["time"],
+        options = dict(family="none", isotopes=[(project["isotopes"][0], density.start)], t0_us=project["time"],
                        flight_path_m=project["path"], density_bounds=[(density.lower, density.upper)],
                        normalization=[v.start for v in spec.normalization], temperature_k=spec.temperature.start,
                        reference_energy_ev=spec.reference_ev)

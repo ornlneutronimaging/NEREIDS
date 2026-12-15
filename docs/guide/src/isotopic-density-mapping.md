@@ -17,14 +17,14 @@ for run in [ref, sample]:
     nr.require_matching_edges(edges, run.tof_edges_us)
 ```
 
-The model below defines the synthetic iron line in the example files. For measured data, load the material evaluation with `nr.load_endf_file` or `nr.load_endf`. Supply the reference density in atoms/barn and temperature in kelvin. Scalar geometry starts a calibration with the [shared bounds](defaults.md). An explicit triple sets a start, lower bound and upper bound and holds companion scalars constant.
+Every fit, map and calibration needs a response. This synthetic iron example explicitly chooses no broadening for the reference and uses the resulting calibration for both maps. For measured data, load the material evaluation with `nr.load_endf_file` or `nr.load_endf`. Supply the reference density in atoms/barn and temperature in kelvin. Scalar geometry starts a calibration with the [shared bounds](defaults.md). An explicit triple sets a start, lower bound and upper bound and holds companion scalars constant.
 
 ```python
 iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
 reference = [(iron, .00015)]
 cal, statistics = nr.calibrate_counts(
     ref.counts.sum(axis=(1, 2)), beam.counts.sum(axis=(1, 2)), edges, reference,
-    flight_path_m=beam.flight_path_m, t0_us=(.02, -.25, .25), temperature_k=0., c=1.,
+    flight_path_m=beam.flight_path_m, t0_us=(.02, -.25, .25), temperature_k=0., c=1., family="none",
 )
 Path("calibration.json").write_text(json.dumps(cal.as_dict(), allow_nan=False))
 geometry = nr.Calibration.from_dict(json.loads(Path("calibration.json").read_text()))

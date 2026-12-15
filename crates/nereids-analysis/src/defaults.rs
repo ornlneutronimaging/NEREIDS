@@ -345,7 +345,7 @@ pub fn markdown() -> String {
         "preset"
     };
     let resolution = if fit.instrument.is_none() {
-        "none unless chosen; no family or width is preset"
+        "required for fits, maps and calibration. Select None for no broadening"
     } else {
         "preset instrument"
     };
@@ -471,7 +471,7 @@ pub fn markdown() -> String {
         (
             "Resolution",
             resolution.into(),
-            "GUI preset 1 µs and 0.01 m",
+            "GUI starts with no selection",
         ),
         (
             "Flight path, time origin",

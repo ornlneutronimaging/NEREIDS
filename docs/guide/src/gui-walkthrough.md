@@ -39,6 +39,10 @@ Fe-56, then choose **Add selected**. Open **Add isotope or element** and choose
 **Add Element...** for natural fluorine. Select F and choose **Add F Group**.
 Wait for both entries to say **Loaded**.
 
+**Family** starts blank. Choose a response to continue. Select **None**
+only when you intend to fit without broadening. If a project or session has
+no recorded response, choose one again when reopening it.
+
 The simulated pulse uses the **Gaussian** family, a timing width of 1 µs
 and a path width of 0.01 m. Choose the pulse model appropriate to your
 instrument. Continue to **Normalize**.

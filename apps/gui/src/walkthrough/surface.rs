@@ -332,6 +332,8 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         std::fs::write(&pulse, "delay\n----\n1 0\n-1 0\n1 1\n3 0").unwrap();
         combo(gui, "Family", "From file");
         pick(gui, "Load resolution file…", &pulse);
+    } else {
+        combo(gui, "Family", "None");
     }
     let set_temperature = kind == InputMode::Hdf5Histogram;
     if set_temperature {
