@@ -165,8 +165,9 @@ impl Resolution {
             for t in [lo, hi] {
                 let e = scale.energy_ev(t);
                 let (a, b) = g.kernel(t).support();
-                let low = e + a * (2.0 * e / t);
-                let high = e + b * (2.0 * e / t);
+                let slope = scale.energy_slope(e);
+                let low = e - a * slope;
+                let high = e - b * slope;
                 let start = scale.tof_us(high);
                 minimum = minimum.min(if start.is_finite() {
                     start
@@ -535,7 +536,7 @@ impl Resolution {
                     let mut mass = 0.0;
                     g.kernel(t).energy_intervals(
                         e,
-                        2.0 * e / t,
+                        -scale.energy_slope(e),
                         &grid.energies,
                         grid.quadratic && grid.energies.len() >= 3,
                         |j, p, upper, curvature| {

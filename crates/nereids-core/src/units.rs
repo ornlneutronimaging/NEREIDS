@@ -1,5 +1,8 @@
 use crate::constants::SPEED_OF_LIGHT;
 
+/// Neutron rest energy in eV.
+pub const REST_ENERGY_EV: f64 = NEUTRON_MASS_KG * SPEED_OF_LIGHT * SPEED_OF_LIGHT / EV_TO_JOULES;
+
 /// Neutron mass in unified atomic mass units (CODATA 2018).
 pub const NEUTRON_MASS_AMU: f64 = 1.008_664_915_95;
 
@@ -35,16 +38,25 @@ impl EnergyScale {
     /// Kinetic energy in eV, or NaN for invalid geometry or flight time.
     pub fn energy_ev(self, detector_time_us: f64) -> f64 {
         let time = detector_time_us - self.t0_us;
+        let light = self.light_time_us();
         if !time.is_finite()
-            || time <= self.light_time_us()
-            || detector_time_us <= self.t0_us + self.light_time_us()
+            || time <= light
+            || detector_time_us <= self.t0_us + light
             || !self.flight_path_m.is_finite()
             || self.flight_path_m <= 0.0
         {
             return f64::NAN;
         }
-        let velocity = (self.flight_path_m / time) * 1e6;
-        (0.5 * NEUTRON_MASS_KG / EV_TO_JOULES) * velocity * velocity
+        let beta = light / time;
+        let u = (((time - light) / time) * (1. + beta)).sqrt();
+        REST_ENERGY_EV * beta * beta / (u * (1. + u))
+    }
+
+    /// Energy derivative with respect to flight time in eV per microsecond.
+    pub fn energy_slope(self, energy_ev: f64) -> f64 {
+        let x = energy_ev / REST_ENERGY_EV;
+        let flight = Self::nominal(self.flight_path_m).tof_us(energy_ev);
+        -energy_ev * (1. + x) * (2. + x) / flight
     }
 
     /// Detector time in microseconds, or NaN for invalid geometry or energy.
@@ -57,9 +69,9 @@ impl EnergyScale {
         {
             return f64::NAN;
         }
-        let detector = self.t0_us
-            + (self.flight_path_m / energy_ev.sqrt())
-                * ((0.5 * NEUTRON_MASS_KG / EV_TO_JOULES).sqrt() * 1e6);
+        let x = energy_ev / REST_ENERGY_EV;
+        let beta = x.sqrt() * ((2. + x).sqrt() / (1. + x));
+        let detector = self.t0_us + self.light_time_us() / beta;
         if detector.is_finite()
             && detector - self.t0_us > self.light_time_us()
             && detector > self.t0_us + self.light_time_us()
@@ -119,6 +131,23 @@ mod tests {
 
     #[test]
     fn thermal_neutron_with_time_offset() {
+        let axis = EnergyScale::nominal(25.);
+        let boundary = axis.light_time_us();
+        assert!(axis.energy_ev(boundary).is_nan());
+        assert!(axis.energy_ev(boundary.next_down()).is_nan());
+        assert!(axis.energy_ev(boundary.next_up()).is_finite());
+        // (γ−1)mc² and −mc²γ³β²/t at 70 decimal digits.
+        for (t, e, slope) in [
+            (0.1, 762853964.5636183, -38867287208.48868),
+            (1., 3284036.5007781405, -6602548.922710473),
+            (10., 32670.68889655611, -6534.478592072511),
+            (100., 326.6900197017459, -6.533803801771485),
+            (10000., 0.0326689849332055, -6.533796986981872e-6),
+        ] {
+            assert!((axis.energy_ev(t) / e - 1.).abs() < 2e-15);
+            assert!((axis.tof_us(e) / t - 1.).abs() < 2e-15);
+            assert!((axis.energy_slope(e) / slope - 1.).abs() < 2e-15);
+        }
         let scale = EnergyScale {
             flight_path_m: 22.0,
             t0_us: 137.0,

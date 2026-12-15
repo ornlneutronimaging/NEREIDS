@@ -13,6 +13,8 @@ This page covers (1) the three resolution models NEREIDS provides and (2) the
 **calibrate → pin → fit** procedure that determines the resolution from a known
 standard.
 
+For a flight path L and a flight time τ after subtracting the time origin, β = L/(cτ) and γ = 1/√(1−β²). Neutron kinetic energy is (γ−1)mc². At a fixed detector time, steep resonance slopes can amplify a small change in the energy coordinate.
+
 ## The three resolution models
 
 All three are passed to [`forward_model`](./python-api.md) and the fitters the

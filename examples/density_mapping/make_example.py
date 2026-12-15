@@ -11,7 +11,8 @@ def write_acquisitions(folder):
     nodes, weights = np.polynomial.legendre.leggauss(32)
     width = np.diff(edges)
     time = (edges[1:, None] + edges[:-1, None] + width[:, None] * nodes) / 2
-    energy = .5 * 1.67492749804e-27 * (1e7 / time)**2 / 1.602176634e-19
+    beta = 1e7 / 299_792_458 / time
+    energy = 939565420.5203887 * np.expm1(-.5 * np.log1p(-beta**2))
     k2 = 2 * 939565420.52 * (55 / 56)**2 * energy / 197326980.4**2
     neutron = .15 * np.sqrt(energy / 50.)
     total = neutron + .8

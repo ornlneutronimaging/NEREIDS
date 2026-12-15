@@ -1,6 +1,6 @@
 use super::table::{X, weights};
 use super::{CrossSectionError, CrossSectionPlan, broaden, doppler_width, integration_knots};
-use nereids_core::units::EnergyScale;
+use nereids_core::units::{EnergyScale, REST_ENERGY_EV};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -188,7 +188,7 @@ impl<'a> SourceSpectrum<'a> {
 
     /// Interpolate the total and temperature slope at a detector time in microseconds.
     pub fn at_time(&self, scale: EnergyScale, time: f64) -> Result<[f64; 2], CrossSectionError> {
-        let numerator = EnergyScale::nominal(scale.flight_path_m).tof_us(1.);
+        let energy = scale.energy_ev(time);
         let flight = time - scale.t0_us;
         // Residual of the rounded flight time, in microseconds (FastTwoSum).
         let residual = if time.abs() >= scale.t0_us.abs() {
@@ -196,8 +196,14 @@ impl<'a> SourceSpectrum<'a> {
         } else {
             time - (flight + scale.t0_us)
         };
-        self.interpolate(scale.energy_ev(time), |mid, _| {
-            (-mid).mul_add(residual, (-mid).mul_add(flight, numerator)) / flight
+        self.interpolate(energy, |mid, w| {
+            let slope = scale.energy_slope(energy) / (2. * w);
+            // Form t√E before subtracting the panel midpoint to retain sub-ulp time shifts.
+            let x = energy / REST_ENERGY_EV;
+            let numerator = scale.light_time_us() * (REST_ENERGY_EV / 2.).sqrt() * (1. + x)
+                / (1. + x / 2.).sqrt();
+            let offset = (-mid).mul_add(flight, numerator) / flight;
+            slope.mul_add(residual, offset)
         })
     }
 
