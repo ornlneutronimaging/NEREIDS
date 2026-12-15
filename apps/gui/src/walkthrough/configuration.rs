@@ -611,3 +611,76 @@ pub(super) fn tiff_prompts(root: &std::path::Path) {
             .is_none()
     );
 }
+
+pub(super) fn event_window(gui: &mut Gui) {
+    let s = &gui.state().state;
+    assert!(
+        s.event_n_bins.is_none() && s.event_tof_min_us.is_none() && s.event_tof_max_us.is_none()
+    );
+    let disabled = |gui: &Gui| {
+        gui.get_by_label("Bin events")
+            .accesskit_node()
+            .is_disabled()
+    };
+    assert!(disabled(gui));
+    number(gui, "Start", 1000.);
+    number(gui, "End", 20000.);
+    number(gui, "Flight path", 25.);
+    gui.get_by_label("Energy range 8.1672e-3 to 3.2669 eV (nominal time origin 0 µs)");
+    assert!(disabled(gui));
+    number(gui, "Bins", 1.5);
+    assert!(disabled(gui));
+    number(gui, "Bins", 500.);
+    assert!(!disabled(gui));
+    number(gui, "End", 1000.);
+    assert!(disabled(gui));
+    number(gui, "Flight path", 0.);
+}
+
+pub(super) fn bin_window(gui: &mut Gui) {
+    number(gui, "Bins", 16.);
+    number(gui, "Start", 400.);
+    number(gui, "End", 560.);
+}
+
+pub(super) fn event_origins(gui: &mut Gui, root: &std::path::Path) {
+    let path = copy_fixture(root, "missing-flight-path.h5");
+    for (offset, origin, label) in [
+        (0., 5., "Energy range 10.606 to 20.938 eV"),
+        (2., -5., "Energy range 10.307 to 20.115 eV"),
+    ] {
+        if offset != 0. {
+            let entry = hdf5::File::open_rw(&path).unwrap().group("entry").unwrap();
+            for (name, value) in [("tof_offset_ns", 2000.), ("flight_path_m", 21.)] {
+                entry
+                    .new_attr::<f64>()
+                    .create(name)
+                    .unwrap()
+                    .write_scalar(&value)
+                    .unwrap();
+            }
+        }
+        let state = &mut gui.state_mut().state;
+        state.input_mode = crate::state::InputMode::Hdf5Event;
+        state.guided_step = GuidedStep::Load;
+        crate::guided::load::on_hdf5_sample_picked(state, path.clone());
+        assert!(state.event_n_bins.is_none());
+        gui.run_steps(3);
+        if offset == 0. {
+            event_window(gui);
+        }
+        bin_window(gui);
+        let state = &mut gui.state_mut().state;
+        state.geometry.flight_path_m = Some(25.);
+        state.geometry.time_zero_us = Some(origin);
+        gui.run_steps(3);
+        gui.get_by_label(label);
+        press(gui, "Bin events");
+        let state = &gui.state().state;
+        assert_eq!(state.geometry.flight_path_m, Some(25.));
+        assert_eq!(state.geometry.time_zero_us, Some(origin));
+        assert_eq!(state.axis.values[0], 400. - offset);
+        assert_eq!(state.axis.values[16], 560. - offset);
+        gui.get_by_label(label);
+    }
+}

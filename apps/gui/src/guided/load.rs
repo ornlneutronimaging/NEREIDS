@@ -40,7 +40,7 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     state.cached_session = None;
     state.angles = Default::default();
     state.tiff = Default::default();
-    state.applied_event_params = None;
+    state.clear_event_window();
     state.invalidate_results();
     state.target = super::analyze::Selection::Pixel;
     state.input_mode = kind;
@@ -447,11 +447,19 @@ pub(crate) fn choose_beam(state: &mut AppState) {
 
 /// Select an open beam for normalization and counts fitting.
 fn hdf5_ob_picker(state: &mut AppState) {
+    if state.applied_event_params.is_some() && !state.applied_window_entered {
+        state
+            .notices
+            .info("Enter the event window and bin the sample before adding an open beam.".into());
+        return;
+    }
+    let event_params = state.active_binning();
+    if state.input_mode == InputMode::Hdf5Event && event_params.is_none() {
+        state.notices.info(q::INVALID_TIME.into());
+        return;
+    }
     state.file_dialogs.pick_file(
-        DialogIntent::Hdf5OpenBeam {
-            mode: state.input_mode,
-            event_params: state.active_binning(),
-        },
+        DialogIntent::Hdf5OpenBeam { event_params },
         DialogOptions {
             filters: vec![("HDF5", &["h5", "hdf5", "nxs", "nx5"])],
             ..Default::default()
@@ -646,7 +654,7 @@ fn reset_nexus_flight_path(state: &mut AppState) {
 /// Sample NeXus/HDF5 file picked: reset derived state, probe the file,
 /// and build the tree view.
 pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathBuf) {
-    state.applied_event_params = None;
+    state.clear_event_window();
     state.hdf5_path = Some(file.clone());
     state.invalidate_results();
     state.sample_data = None;
