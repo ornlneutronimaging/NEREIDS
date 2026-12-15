@@ -34,6 +34,13 @@ pub(crate) struct SessionCache {
     pub(crate) temperature_k: Option<f64>,
     #[serde(default)]
     temperature_entered: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reference_source: Option<(InputMode, PathBuf)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reference: Option<(
+        nereids_analysis::ReferenceValues,
+        Vec<nereids_analysis::FitGroup>,
+    )>,
     /// Proton charge sample.
     pub(crate) proton_charge_sample: f64,
     /// Proton charge open beam.
@@ -145,6 +152,8 @@ impl SessionCache {
             delay_us: state.geometry.time_zero_us,
             temperature_k: state.temperature_k,
             temperature_entered: Some(state.temperature_k.is_some()),
+            reference_source: state.reference_source.clone(),
+            reference: Some((state.reference.clone(), state.reference_groups.clone())),
             proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
             proton_charge_ob: state.proton_charge_ob.unwrap_or_default(),
             exposure_entered: Some(state.exposure_entered()),
@@ -232,6 +241,11 @@ impl SessionCache {
 
     /// Apply cached settings to app state (restores pipeline + config).
     pub(crate) fn apply_to(&self, state: &mut AppState) {
+        state.reference_source = self.reference_source.clone();
+        (state.reference, state.reference_groups) = self.reference.clone().unwrap_or_default();
+        let reference = (self.reference.is_none()
+            && (!self.isotopes.is_empty() || !self.isotope_groups.is_empty()))
+        .then_some(AppState::REFERENCE_REQUIRED);
         state.fitting_type = self.fitting_type;
         state.data_type = self.data_type;
         state.preparation_error = None;
@@ -345,8 +359,8 @@ impl SessionCache {
         let response = state
             .response_missing()
             .then_some(AppState::RESPONSE_REQUIRED);
-        if let Some(summary) = response.or(exposure).or(temperature) {
-            let detail = [exposure, response, temperature]
+        if let Some(summary) = response.or(exposure).or(temperature).or(reference) {
+            let detail = [exposure, response, temperature, reference]
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
@@ -377,23 +391,36 @@ impl SessionCache {
 }
 
 #[cfg(test)]
-pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
-    struct Storage(String);
-    impl eframe::Storage for Storage {
-        fn get_string(&self, _: &str) -> Option<String> {
-            Some(self.0.clone())
-        }
-        fn set_string(&mut self, _: &str, value: String) {
-            self.0 = value;
-        }
-        fn flush(&mut self) {}
+pub(crate) fn resume_session(cache: &SessionCache) -> AppState {
+    let mut storage = SessionStorage(String::new());
+    eframe::set_value(&mut storage, "session", cache);
+    let mut resumed = AppState::default();
+    eframe::get_value::<SessionCache>(&storage, "session")
+        .unwrap()
+        .apply_to(&mut resumed);
+    resumed
+}
+
+#[cfg(test)]
+struct SessionStorage(String);
+#[cfg(test)]
+impl eframe::Storage for SessionStorage {
+    fn get_string(&self, _: &str) -> Option<String> {
+        Some(self.0.clone())
     }
-    let mut storage = Storage(String::new());
+    fn set_string(&mut self, _: &str, value: String) {
+        self.0 = value;
+    }
+    fn flush(&mut self) {}
+}
+#[cfg(test)]
+pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
+    let mut storage = SessionStorage(String::new());
     for value in [None, Some(293.6), Some(296.), Some(307.5)] {
         state.temperature_k = value;
         let cache = SessionCache::from_state(state).unwrap();
         eframe::set_value(&mut storage, "session", &cache);
-        let resume = |storage: &Storage| {
+        let resume = |storage: &SessionStorage| {
             let mut resumed = AppState::default();
             eframe::get_value::<SessionCache>(storage, "session")
                 .unwrap()

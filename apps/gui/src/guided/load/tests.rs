@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn open_beam_grid_in_either_load_order() {
     let dir = tempfile::tempdir().unwrap();
+    reference_measurement(dir.path());
     let path = dir.path().join("angles.h5");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),
@@ -63,4 +64,60 @@ fn open_beam_grid_in_either_load_order() {
                 .contains("TOF bin edges must match at index 1")
         );
     }
+}
+
+fn reference_measurement(dir: &std::path::Path) {
+    use crate::state::SessionCache;
+    let original = crate::walkthrough::copy_fixture(dir, "offset-histogram.h5");
+    let other = crate::walkthrough::copy_fixture(dir, "missing-flight-path.h5");
+    let mut state = AppState {
+        fitting_type: Some(FittingType::Single),
+        data_type: Some(DataType::PreNormalized),
+        input_mode: InputMode::Hdf5Histogram,
+        hdf5_path: Some(original.clone()),
+        ..Default::default()
+    };
+    load_hdf5_histogram(&mut state);
+    assert!(state.sample_data.is_some());
+    state.isotope_entries.push(crate::state::IsotopeEntry {
+        z: 26,
+        a: 56,
+        symbol: "Fe-56".into(),
+        initial_density: 0.1,
+        resonance_data: None,
+        enabled: true,
+        endf_status: crate::state::EndfStatus::Pending,
+    });
+    state.reference_groups = crate::panel_settings::transmission(&state).spectrum.groups;
+    state.reference.temperature_k = Some(312.);
+    state.reference.densities = vec![Some(0.08)];
+    let saved = SessionCache::from_state(&state).unwrap();
+    let mut resumed = crate::state::resume_session(&saved);
+    assert!(
+        resumed.reference_matches(
+            &crate::panel_settings::transmission(&resumed)
+                .spectrum
+                .groups
+        )
+    );
+    assert_eq!(resumed.reference, state.reference);
+    resumed.hdf5_path = Some(dir.join("absent.h5"));
+    load_hdf5_histogram(&mut resumed);
+    assert!(resumed.load_error);
+    assert_eq!(resumed.reference, state.reference);
+    on_hdf5_sample_picked(&mut resumed, original);
+    load_hdf5_histogram(&mut resumed);
+    assert!(resumed.sample_data.is_some());
+    assert_eq!(resumed.reference, state.reference);
+    resumed.rebin_factor = 2;
+    crate::guided::rebin::apply_rebin(&mut resumed).unwrap();
+    assert_eq!(resumed.reference, state.reference);
+    tiff::reload(&mut resumed);
+    assert!(!resumed.rebin_applied);
+    assert_eq!(resumed.reference, state.reference);
+    let mut resumed = crate::state::resume_session(&saved);
+    on_hdf5_sample_picked(&mut resumed, other);
+    load_hdf5_histogram(&mut resumed);
+    assert_eq!(resumed.sample_data.as_ref().unwrap().dim().0, 16);
+    assert_eq!(resumed.reference, Default::default());
 }

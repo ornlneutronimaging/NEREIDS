@@ -623,6 +623,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
                 ),
             );
             state.sample_data = Some(Arc::new(data.counts));
+            state.sample_loaded();
             pair_open_beam(state, None);
         }
         Err(e) => {

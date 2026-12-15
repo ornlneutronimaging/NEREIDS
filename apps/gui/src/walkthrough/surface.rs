@@ -337,10 +337,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     }
     let set_temperature = kind == InputMode::Hdf5Histogram;
     if set_temperature {
-        gui.get_by_label("Calibrate from a reference sample")
-            .click_accesskit();
-        gui.run_steps(12);
-        number(gui, "Temperature", 305.);
+        configuration::reference_inputs(gui);
     }
     press(gui, "Continue to Normalize");
     if access::matrix() && !is_transmission {
@@ -767,9 +764,9 @@ fn extras(gui: &mut Gui) {
 }
 
 #[derive(Clone, Default)]
-struct Layout {
+pub(super) struct Layout {
     title: Option<(egui::Rect, egui::Rect)>,
-    fields: Vec<(egui::Rect, egui::Rect)>,
+    pub(super) fields: Vec<(egui::Rect, egui::Rect)>,
     cards: Vec<egui::Rect>,
     plot: Option<egui::Rect>,
 }

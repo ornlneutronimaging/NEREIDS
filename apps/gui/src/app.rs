@@ -168,6 +168,8 @@ impl eframe::App for NereidsApp {
                     {
                         ui.add_space(12.);
                     }
+                    #[cfg(test)]
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("page clip"), ui.clip_rect()));
                     guided::guided_content(ui, &mut self.state);
                 });
             #[cfg(test)]

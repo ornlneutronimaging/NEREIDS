@@ -444,6 +444,43 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         });
     }
     fit_input_picker(ui, state);
+    let panel = if display_as_counts(state) {
+        &state.counts_settings
+    } else {
+        &state.transmission_settings
+    };
+    let groups = crate::panel_settings::groups(state, &panel.spectrum);
+    if !state.reference_matches(&groups) {
+        state.reference.densities = vec![None; groups.len()];
+        state.reference_groups = groups;
+    }
+    design::field(ui, "Reference temperature", q::TEMPERATURE.unit, "", |ui| {
+        design::optional_number(
+            ui,
+            &mut state.reference.temperature_k,
+            0.1,
+            q::TEMPERATURE,
+            0.0..=f64::MAX,
+        )
+    });
+    for (group, value) in state
+        .reference_groups
+        .iter()
+        .zip(&mut state.reference.densities)
+    {
+        design::field(
+            ui,
+            &group.name,
+            q::DENSITY.unit,
+            "Reference density",
+            |ui| design::optional_number(ui, value, 0.00001, q::DENSITY, 0.0..=f64::MAX),
+        );
+    }
+    let complete = state.reference.temperature_k.is_some()
+        && state.reference.densities.iter().all(Option::is_some);
+    if !complete {
+        ui.label("Enter the reference temperature and each reference density.");
+    }
     let settings = if display_as_counts(state) {
         &mut state.counts_settings.spectrum
     } else {
@@ -456,7 +493,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if crate::theme::control(
         ui,
-        state.job.is_none() && !state.response_missing(),
+        state.job.is_none() && !state.response_missing() && complete,
         egui::Button::new("Calibrate reference pixel"),
     )
     .clicked()

@@ -194,7 +194,7 @@ class FitSettings(_Record):
         if not isinstance(path, str) or path.lower() not in ("transmission", "counts"):
             raise _input("Choose transmission or counts.")
         raw = deepcopy(_policy[path.lower()])
-        unknown = fields.keys() - raw.keys()
+        unknown = fields.keys() - raw.keys() - {"reference"}
         if unknown:
             raise _input(f"Unknown settings: {sorted(unknown)}")
         super().__init__(**(raw | fields))
@@ -250,7 +250,10 @@ class _Defaults:
         return settings
 
     def calibration(self, dataset, isotopes=(), path=None):
+        isotopes = list(isotopes)
         settings = self.fit(dataset, isotopes, path)
+        settings.reference = _Record(temperature_k=None, densities=[
+            item[1] if isinstance(item, tuple) else None for item in isotopes])
         return FitSettings.from_dict(_native._calibration_defaults(
             _json(settings), _json(dataset.geometry)))
 

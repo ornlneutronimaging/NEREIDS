@@ -222,6 +222,13 @@ pub(super) fn state_from_snapshot(
     state.fit_energy_range = snap.fit_energy_range;
     state.uncertainty_is_estimated = snap.uncertainty_is_estimated.unwrap_or(false);
     state.panels_initialized = true;
+    let panel = match state.fit_input {
+        FitInput::RawCounts => &mut snap.counts,
+        FitInput::NormalizedTransmission => &mut snap.transmission,
+    };
+    let missing_reference = panel.reference.is_none() && !panel.spectrum.groups.is_empty();
+    state.reference = panel.reference.take().unwrap_or_default();
+    state.reference_groups = panel.spectrum.groups.clone();
     state.transmission_settings = snap.transmission;
     crate::panel_settings::sync_geometry(
         &mut state.transmission_settings,
@@ -229,6 +236,9 @@ pub(super) fn state_from_snapshot(
         state.geometry,
     );
     let mut geometry_notices = Vec::new();
+    if missing_reference {
+        geometry_notices.push(AppState::REFERENCE_REQUIRED.into());
+    }
     for (name, unit, saved, current) in [
         (
             q::ORIGIN.name.to_lowercase(),
@@ -693,6 +703,7 @@ pub(super) fn state_from_snapshot(
         .collect();
 
     state.project_file_path = Some(path.to_path_buf());
+    state.reference_source = state.measurement();
 
     let unnormalized_counts = matches!(
         state.input_mode,

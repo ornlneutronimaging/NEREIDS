@@ -267,10 +267,6 @@ pub fn reference(
             "Free at least one geometry or pulse parameter for calibration.".into(),
         ));
     }
-    for group in &mut spec.groups {
-        group.density = Param::Fixed(group.density.start());
-    }
-    spec.temperature = spec.temperature.map(|t| Param::Fixed(t.start()));
     Ok(settings)
 }
 

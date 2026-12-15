@@ -9,11 +9,13 @@ fn fits_embedded_project_in_both_panels() {
     let temp = tempfile::tempdir().unwrap();
     let fixture = crate::walkthrough::copy_fixture(temp.path(), "single-pixel.h5");
     confirm_free_temperature(&fixture);
+    state.reference.temperature_k = Some(300.);
     crate::project::load_project_from_path(state, &fixture);
     crate::jobs::wait(state);
     assert!(state.response_missing());
     let notice = &state.notices.latest;
     assert!(notice.summary.contains("No instrument response"));
+    assert_eq!(state.reference.temperature_k, None);
     assert_eq!(state.fit_input, FitInput::NormalizedTransmission);
     assert!(state.proton_charge_sample.is_none() && state.proton_charge_ob.is_none());
     assert!(state.notices.latest.detail.contains("no exposure"));
@@ -34,6 +36,16 @@ fn fits_embedded_project_in_both_panels() {
         (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
         "{result:?}"
     );
+    state.transmission_settings.spectrum.calibrate_time_zero = true;
+    let missing = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
+    assert!(missing.to_string().contains("reference temperature"));
+    state.reference.temperature_k = Some(0.);
+    let missing = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
+    assert!(missing.to_string().contains("reference density"));
+    state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
+    state.reference.densities = vec![Some(0.4)];
+    let worker = crate::jobs::snapshot(state)();
+    crate::guided::analyze::calibrate_pixel(&worker).unwrap();
     state.transmission_settings.spectrum.calibrate_time_zero = false;
     state.transmission_settings.spectrum.calibrate_flight_path = false;
     let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();

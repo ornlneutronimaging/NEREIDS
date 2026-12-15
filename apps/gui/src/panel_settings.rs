@@ -16,8 +16,7 @@ pub(crate) fn temperature_bounds(
     bounds
 }
 
-fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSettings {
-    let mut settings = old.clone();
+pub(crate) fn groups(state: &AppState, old: &SpectrumSettings) -> Vec<FitGroup> {
     let density = |name: &str, start| {
         let prior = old
             .groups
@@ -32,7 +31,7 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
             nereids_analysis::defaults::density(start),
         )
     };
-    settings.groups = state
+    let mut groups: Vec<_> = state
         .isotope_entries
         .iter()
         .filter(|e| e.enabled)
@@ -53,12 +52,18 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
                 }),
         )
         .collect();
-    settings.groups.sort_by_key(|g| {
+    groups.sort_by_key(|g| {
         old.groups
             .iter()
             .position(|old| old.name == g.name)
             .unwrap_or(usize::MAX)
     });
+    groups
+}
+
+fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSettings {
+    let mut settings = old.clone();
+    settings.groups = groups(state, old);
     settings.temperature = state.temperature_k.map(|t| {
         let free = match state.temperature_bounds[panel(state)] {
             Some((lower, upper)) => Free {

@@ -85,6 +85,9 @@ pub(crate) struct AppState {
     pub(crate) resolution_mode: ResolutionMode,
 
     pub(crate) temperature_k: Option<f64>,
+    pub(crate) reference: nereids_analysis::ReferenceValues,
+    pub(crate) reference_source: Option<(InputMode, PathBuf)>,
+    pub(crate) reference_groups: Vec<nereids_analysis::FitGroup>,
     pub(crate) counts_max_iterations: usize,
     pub(crate) calibration_report: Option<nereids_analysis::CalibrationReport>,
     pub(crate) calibration: Option<nereids_physics::calibration::Calibration>,
@@ -334,6 +337,18 @@ impl AppState {
         !self.resolution_enabled
             && self.calibration.is_none()
             && self.transmission_settings.instrument.is_none()
+    }
+
+    pub(crate) const REFERENCE_REQUIRED: &str = "No separate reference values were recorded. Enter the reference temperature and densities before calibration.";
+
+    pub(crate) fn reference_matches(&self, groups: &[nereids_analysis::FitGroup]) -> bool {
+        self.reference.densities.len() == groups.len()
+            && self.reference_groups.len() == groups.len()
+            && self
+                .reference_groups
+                .iter()
+                .zip(groups)
+                .all(|(a, b)| a.name == b.name && a.members == b.members)
     }
 
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
@@ -602,6 +617,9 @@ impl Default for AppState {
             resolution_mode: ResolutionMode::default(),
 
             temperature_k: None,
+            reference: Default::default(),
+            reference_source: None,
+            reference_groups: Vec::new(),
             counts_max_iterations: nereids_analysis::defaults::COUNTS_ITERATIONS,
             calibration_report: None,
             calibration: None,
