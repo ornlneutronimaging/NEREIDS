@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Counts fits with saved spectra can show a conditional deviance reference
+  using the fitted sample fractions. It does not correct for fitting.
+
 - Counts fits show deviance and degrees of freedom. Only transmission fits
   with supplied Gaussian errors get an approximate reduced χ² reference.
   The map selector calls this layer Fit statistic. The Rust analysis API
