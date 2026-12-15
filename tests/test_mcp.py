@@ -351,6 +351,7 @@ def _check_cube_mean(tmp_path, monkeypatch):
     fit = response["results"]
     assert "region_warning" not in fit
     assert not any("low-count bias" in w for w in response["warnings"])
+    assert "cannot be checked" in fit["weight_warning"]
     assert fit["provenance"]["settings"]["instrument"] == "None"
     assert fit["normalization"][0] == pytest.approx(.8)
     assert fit["errors_scaled_by_residual_variance"]

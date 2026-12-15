@@ -86,6 +86,9 @@ def test_weighted_normalization_and_fit_window():
     summary = _fit_result_summary(diagnostic, ["Fe"])
     assert summary["undetermined"] == ["background coefficient 5"]
     assert summary["dropped_infinite_sigma"] == 1
+    assert "cannot be checked" in fit.weight_warning
+    assert summary["weight_warning"] == fit.weight_warning == mapped.weight_warning
+    assert mapped._report.pixel(0, 0).weight_warning == fit.weight_warning
     assert diagnostic.degrees_of_freedom == 1
     assert not diagnostic.errors_conditional and diagnostic.bound_parameters == []
 
@@ -113,6 +116,11 @@ def test_weighted_normalization_and_fit_window():
     constrained = nereids.fit_transmission(times, y, None, material, unweighted=True, **options)
     counts = nereids.fit_counts([80, 100, 120, 140], [100]*4, np.arange(97., 102.), material, c=1., **options)
     replay = nereids.map_transmission(times, y[:, None, None], None, material, unweighted=True, **options)
+    assert constrained.weight_warning == replay.weight_warning == replay.fits[0, 0].weight_warning
+    assert "residual variance" in constrained.weight_warning
+    assert counts._report.weight_warning is None
+    with pytest.raises(nereids.AnalysisError, match="unweighted"):
+        nereids.fit_transmission(times, y, None, material, **options)
     for fitted in (constrained, counts, replay.fits[0, 0]):
         assert fitted.degrees_of_freedom == 2
         assert fitted.errors_conditional and fitted.bound_parameters == [slope]
@@ -325,6 +333,15 @@ def test_density_map_and_cancellation():
     settings.region_nuisance = None
     assert a.spectrum(ratios, roi).region_warning == warning
     assert a.fit(ratios, roi, isotope, settings).region_warning == warning
+    errors = errors.copy()
+    for invalid_error in (0., -1., np.nan, -np.inf, np.inf):
+        errors[0, 0, 1] = invalid_error
+        incomplete = a.Dataset.transmission(flat, errors, times_us=times, t0_us=0., flight_path_m=10.)
+        if invalid_error == np.inf:
+            assert a.fit(incomplete, roi, isotope, settings).weight_warning
+        else:
+            with pytest.raises(a.AnalysisError, match="positive uncertainty"):
+                a.fit(incomplete, roi, isotope, settings)
     assert a.spectrum(ratios, a.Selection.pixel(0, 0)).region_warning is None
     levels = np.array([[1., 2.], [3., 4.]])
     sparse = nereids.map_transmission(times, np.broadcast_to(levels, (len(times), 2, 2)),
@@ -470,6 +487,8 @@ def test_calibration_exchange():
     assert records[0] == records[1] == records[2]
     assert direct.calibration.as_dict() == c.as_dict()
     assert direct.statistic == stats["chi_square"]
+    assert direct.weight_warning == stats["weight_warning"]
+    assert "cannot be checked" in direct.weight_warning
     assert c.t0_us == pytest.approx(0., abs=.002)
     assert c.flight_path_m == pytest.approx(10., abs=.0002)
     args = dict(calibration=nereids.Calibration.from_dict(c.as_dict()), temperature_k=293.6,

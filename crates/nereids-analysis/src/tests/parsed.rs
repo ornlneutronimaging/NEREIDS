@@ -138,6 +138,13 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
         let count = map.checks(0, 0).unwrap().weight_counts.unwrap();
         assert!((count - 10.).abs() < 1e-10);
         assert_eq!(fit.low_count_warning, Some(weights::warning(count)));
+        assert!(
+            fit.weight_warning
+                .as_deref()
+                .unwrap()
+                .contains("cannot be checked")
+        );
+        assert_eq!(fit.weight_warning, map.weight_warning);
         assert_eq!(fit.low_count_warning, weights::replay(&map, (0, 0)));
         let selected = saved_pixel_notes(&map, (0, 0)).join(" ");
         assert_eq!(selected.matches("effective open").count(), 1);
@@ -204,6 +211,22 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let error = &transfer.errors[0];
     assert_eq!(error.sensitivity.len(), 1);
     assert!(error.standard_error.is_finite() && error.standard_error > 0.);
+    let general = reports
+        .calibration
+        .as_ref()
+        .unwrap()
+        .weight_warning
+        .as_deref()
+        .unwrap();
+    assert!(general.contains("Supplied transmission weights"));
+    assert_eq!(
+        Some(general),
+        reports.map.as_ref().unwrap().weight_warning.as_deref()
+    );
+    assert_eq!(
+        Some(general),
+        reports.fit.as_ref().unwrap().weight_warning.as_deref()
+    );
     let calibration = &reports.calibration.as_ref().unwrap().calibration;
     assert_eq!(saved.calibration.as_ref(), Some(calibration));
     let support = calibration.reference_support.as_ref().unwrap();

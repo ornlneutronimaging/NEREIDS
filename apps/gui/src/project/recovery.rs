@@ -56,6 +56,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                         if let Some(warning) = &fit.low_count_warning {
                             ui.label(warning);
                         }
+                        if let Some(warning) = &fit.weight_warning {
+                            ui.label(warning);
+                        }
                         if let Some(warning) = &fit.region_warning {
                             ui.label(warning);
                         }
@@ -76,6 +79,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                     ui.collapsing("Map report", |ui| {
                         for note in nereids_analysis::map_error_summary(map).lines {
                             ui.label(note);
+                        }
+                        if let Some(warning) = &map.weight_warning {
+                            ui.label(warning);
                         }
                         if let Some(warning) = &map.region_warning {
                             ui.label(warning);
@@ -121,6 +127,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                 if let Some(c) = &reports.calibration {
                     ui.collapsing("Calibration report", |ui| {
                         ui.label(&c.termination);
+                        if let Some(warning) = &c.weight_warning {
+                            ui.label(warning);
+                        }
                         if let Some(warning) = &c.region_warning {
                             ui.label(warning);
                         }

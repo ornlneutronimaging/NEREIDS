@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+from concurrent.futures import ProcessPoolExecutor
 import dataclasses
 import inspect
 from pathlib import Path
@@ -27,14 +28,27 @@ def signature(obj):
 
 def compare(stub_path, module):
     source = stub_path.read_text()
-    nodes = ast.parse(source).body
+    tree = ast.parse(source)
+    nodes = []
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.level == 1:
+            path = stub_path.with_name(f"{node.module}.pyi")
+            definitions = ast.parse(path.read_text(), filename=str(path)).body
+            classes = {d.name: d for d in definitions if isinstance(d, ast.ClassDef)}
+            for item in node.names:
+                if item.asname != item.name or item.name not in classes:
+                    raise ValueError(f"Expected a class re-export for {item.name}")
+                nodes.append(classes[item.name])
+        else:
+            nodes.append(node)
+    tree.body = nodes
     declared = {n.name for n in nodes if isinstance(n, (ast.ClassDef, ast.FunctionDef))}
     aliases = {node.targets[0].id: node.value.id for node in nodes if isinstance(node, ast.Assign)
                and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Name)
                and node.value.id in declared}
     declared.update(aliases)
     scope = {}
-    exec(compile(source, str(stub_path), "exec"), scope)
+    exec(compile(tree, str(stub_path), "exec"), scope)
     errors = []
 
     def same(name, field, actual, expected):
@@ -74,6 +88,15 @@ def compare(stub_path, module):
     print(f"Type stub matches {len(declared)} exports and their public members.")
 
 
+def compare_wheel(folder, source):
+    sys.path.insert(0, folder)
+    import nereids
+
+    if Path(nereids.__file__).resolve().parent != Path(folder).resolve() / "nereids":
+        raise SystemExit("The imported module must come from the extracted wheel")
+    compare(source, nereids)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wheel", type=Path)
@@ -87,14 +110,14 @@ def main():
             wheel = args.wheel
         with ZipFile(wheel) as archive:
             archive.extractall(folder)
-        sys.path.insert(0, folder)
-        import nereids
-
         source = Path("bindings/python/python/nereids/__init__.pyi")
-        packaged = Path(folder) / "nereids/__init__.pyi"
-        if not packaged.is_file() or packaged.read_bytes() != source.read_bytes():
-            raise SystemExit("The wheel must contain the current nereids/__init__.pyi")
-        compare(source, nereids)
+        for stub in source.parent.glob("*.pyi"):
+            packaged = Path(folder) / "nereids" / stub.name
+            if not packaged.is_file() or packaged.read_bytes() != stub.read_bytes():
+                raise SystemExit(f"The wheel must contain the current nereids/{stub.name}")
+        # A network filesystem can retain the loaded extension until the importer exits.
+        with ProcessPoolExecutor(max_workers=1) as worker:
+            worker.submit(compare_wheel, folder, source).result()
 
 
 if __name__ == "__main__":
