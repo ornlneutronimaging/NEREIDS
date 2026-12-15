@@ -191,10 +191,11 @@ pub(crate) struct AppState {
     pub(crate) nexus_metadata: Option<NexusMetadata>,
     /// Inline error message from NeXus probe (shown in red below metadata).
     pub(crate) nexus_probe_error: Option<String>,
+    pub(crate) applied_window_entered: bool,
     pub(crate) applied_event_params: Option<nereids_io::nexus::EventBinningParams>,
-    pub(crate) event_n_bins: usize,
-    pub(crate) event_tof_min_us: f64,
-    pub(crate) event_tof_max_us: f64,
+    pub(crate) event_n_bins: Option<f64>,
+    pub(crate) event_tof_min_us: Option<f64>,
+    pub(crate) event_tof_max_us: Option<f64>,
     pub(crate) event_height: usize,
     pub(crate) event_width: usize,
 
@@ -395,20 +396,41 @@ impl AppState {
         }
     }
 
-    pub(crate) fn draft_binning(&self) -> nereids_io::nexus::EventBinningParams {
-        nereids_io::nexus::EventBinningParams {
-            n_bins: self.event_n_bins,
-            tof_min_us: self.event_tof_min_us,
-            tof_max_us: self.event_tof_max_us,
-            height: self.event_height,
-            width: self.event_width,
-        }
+    pub(crate) fn clear_event_window(&mut self) {
+        self.applied_window_entered = false;
+        self.applied_event_params = None;
+        self.event_n_bins = None;
+        self.event_tof_min_us = None;
+        self.event_tof_max_us = None;
     }
 
-    pub(crate) fn active_binning(&self) -> nereids_io::nexus::EventBinningParams {
+    pub(crate) fn draft_binning(&self) -> Option<nereids_io::nexus::EventBinningParams> {
+        let bins = self.event_n_bins?;
+        let (start, end) = (self.event_tof_min_us?, self.event_tof_max_us?);
+        if !(1.0..=10000.).contains(&bins)
+            || bins.fract() != 0.
+            || !start.is_finite()
+            || !end.is_finite()
+            || start >= end
+        {
+            return None;
+        }
+        Some(nereids_io::nexus::EventBinningParams {
+            n_bins: bins as usize,
+            tof_min_us: start,
+            tof_max_us: end,
+            height: self.event_height,
+            width: self.event_width,
+        })
+    }
+
+    pub(crate) fn active_binning(&self) -> Option<nereids_io::nexus::EventBinningParams> {
+        if self.input_mode != InputMode::Hdf5Event {
+            return None;
+        }
         self.applied_event_params
             .clone()
-            .unwrap_or_else(|| self.draft_binning())
+            .or_else(|| self.draft_binning())
     }
 
     pub(crate) fn detected_count(&self) -> usize {
@@ -692,10 +714,11 @@ impl Default for AppState {
             angles: Default::default(),
             nexus_metadata: None,
             nexus_probe_error: None,
+            applied_window_entered: false,
             applied_event_params: None,
-            event_n_bins: 500,
-            event_tof_min_us: 1000.0,
-            event_tof_max_us: 20000.0,
+            event_n_bins: None,
+            event_tof_min_us: None,
+            event_tof_max_us: None,
             event_height: 512,
             event_width: 512,
 

@@ -232,6 +232,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
     };
 
     let binning = state.active_binning();
+    let binning = binning.as_ref();
     let mut snapshot = ProjectSnapshot {
         reports: nereids_io::project::ProjectReports {
             inputs: Some(crate::edits::saved(state)),
@@ -286,11 +287,16 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             InputMode::Hdf5Event => "hdf5_event",
         }
         .into(),
-        event_n_bins: binning.n_bins as u32,
-        event_tof_min_us: binning.tof_min_us,
-        event_tof_max_us: binning.tof_max_us,
-        event_height: binning.height as u32,
-        event_width: binning.width as u32,
+        event_window_entered: if state.applied_event_params.is_some() {
+            state.applied_window_entered
+        } else {
+            binning.is_some()
+        },
+        event_n_bins: binning.map_or(0, |b| b.n_bins as u32),
+        event_tof_min_us: binning.map_or(0., |b| b.tof_min_us),
+        event_tof_max_us: binning.map_or(0., |b| b.tof_max_us),
+        event_height: binning.map_or(state.event_height, |b| b.height) as u32,
+        event_width: binning.map_or(state.event_width, |b| b.width) as u32,
         fit_input: match state.fit_input {
             FitInput::NormalizedTransmission => "normalized_transmission",
             FitInput::RawCounts => "raw_counts",
