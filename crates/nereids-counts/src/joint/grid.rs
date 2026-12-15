@@ -353,3 +353,5 @@ pub(crate) fn check_grid(mut data: CountsData, mut cfg: CountsConfig, mut cal: C
 
 mod reference;
 pub(crate) use reference::check_reference;
+
+pub(super) mod report;

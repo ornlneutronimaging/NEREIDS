@@ -356,3 +356,6 @@ pub struct DetectabilityReport {
     pub threshold: f64,
     pub opaque: bool,
 }
+
+mod joint;
+pub use joint::*;

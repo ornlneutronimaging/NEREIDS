@@ -114,6 +114,7 @@ fn density_gain_and_log_transmission_variance() {
 #[test]
 fn sample_normalization_and_group_density() {
     grid::paired_map();
+    crate::joint::check_report(data(3), config(), calibration());
     crate::joint::check_grid(data(3), config(), calibration());
     crate::joint::check_support(data(3), config(), calibration());
     crate::joint::check_covariance();

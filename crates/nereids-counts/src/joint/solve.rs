@@ -37,6 +37,7 @@ pub(super) struct Solution {
     pub(super) iterations: usize,
     pub(super) deviance: f64,
     pub(super) score_norm: f64,
+    pub(super) losses: Vec<f64>,
     pub(super) local_score: f64,
     pub(super) shared_score: f64,
 }
@@ -188,6 +189,7 @@ impl Layout {
                 });
             }
             return Ok(Solution {
+                losses: t.iter().map(|p| p.loss).collect(),
                 x,
                 step,
                 iterations,
