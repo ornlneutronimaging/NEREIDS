@@ -10,13 +10,14 @@ pub(super) fn geometry_field(
     value: &mut Option<f64>,
     recorded: &mut Option<f64>,
     calibrated: bool,
+    source: &str,
 ) {
     let hint = if value.is_none() {
         ""
     } else if calibrated {
         "calibrated"
     } else if value == recorded {
-        "from file"
+        source
     } else {
         "entered"
     };
@@ -52,6 +53,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             &mut state.geometry.flight_path_m,
             &mut state.file_geometry.flight_path_m,
             state.calibration.is_some(),
+            "from file",
         );
         geometry_field(
             ui,
@@ -60,7 +62,15 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             &mut state.geometry.time_zero_us,
             &mut state.file_geometry.time_zero_us,
             state.calibration.is_some(),
+            if state.offset_subtracted == Some(true) {
+                "file offset subtracted"
+            } else {
+                "saved value"
+            },
         );
+        if previous_beamline.time_zero_us != state.geometry.time_zero_us {
+            state.offset_subtracted = Some(false);
+        }
         if previous_beamline != state.geometry {
             state.before_calibration = None;
             state.calibration = None;

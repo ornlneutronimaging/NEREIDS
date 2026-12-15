@@ -40,6 +40,13 @@ pub const PROJECT_SCHEMA_VERSION: &str = "2.1";
 /// Dataset format for the detected dead-pixel mask.
 const DETECTED_DEAD_PIXELS_FORMAT_VERSION: u32 = 1;
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SuppliedUnit {
+    pub path: std::path::PathBuf,
+    pub events: bool,
+    pub unit: String,
+}
+
 /// Serialization-friendly snapshot of the full session state.
 ///
 /// All GUI-specific enums are stored as plain strings so this struct
@@ -89,6 +96,8 @@ pub struct ProjectSnapshot {
 
     /// TIFF pair, transmission TIFF, histogram or event input, with an empty value for unspecified input.
     pub input_mode: String,
+    pub offset_subtracted: Option<bool>,
+    pub supplied_units: [Option<SuppliedUnit>; 2],
     pub event_window_entered: bool,
     pub event_n_bins: u32,
     pub event_tof_min_us: f64,
@@ -307,6 +316,8 @@ impl Default for ProjectSnapshot {
             isotope_group_density: vec![],
             isotope_group_enabled: vec![],
             input_mode: String::new(),
+            offset_subtracted: None,
+            supplied_units: Default::default(),
             event_window_entered: false,
             event_n_bins: 0,
             event_tof_min_us: 0.0,

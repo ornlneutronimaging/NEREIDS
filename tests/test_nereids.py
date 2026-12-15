@@ -161,123 +161,8 @@ def test_load_endf(monkeypatch, tmp_path):
         result = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), mixed, settings)
         assert result.provenance.endf_library == "JEFF-3.3"
         assert data.endf_library == "ENDF/B-VIII.0"
-        _check_subset(folder)
-
-
-def _check_subset(folder):
-    def row(section, *fields):
-        return "".join(f"{v:11}" for v in fields).ljust(66) + "2625" + section + "\n"
-
-    for mass, xs in ((54, 5), (57, 11)):
-        za = 26000 + mass
-        (folder / f"Fe-{mass}.endf").write_text(
-            row(" 1451", za, mass, 0, 0, 0, 0) + row(" 3  1", za, mass, 0, 0, 0, 0)
-            + row(" 3  1", 0, 0, 0, 0, 1, 2) + row(" 3  1", 2, 2)
-            + row(" 3  1", .001, xs, 1e6, xs))
-    retained = .05845 + .02119
-    for mode, divisor in (("natural", 1.), ("renormalized", retained)):
-        group = nr.IsotopeGroup.subset(26, [54, 57], mode=mode)
-        group.load_endf("jeff3.3")
-        prediction = nr.analysis.predict(E, groups=[(group, .1)], temperature_k=0., resolution="none")
-        expected = np.exp(-.1 * (.05845 * 5 + .02119 * 11) / divisor)
-        np.testing.assert_allclose(prediction.predicted, expected, rtol=1e-12)
-        meta = prediction.provenance.groups[0].subset
-        assert [m.isotope.a for m in prediction.provenance.evaluations] == [54, 57]
-        assert len({m.evaluation.sha256 for m in prediction.provenance.evaluations}) == 2
-        data = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=E)
-        settings = nr.analysis.defaults.fit(data, [(group, .09)])
-        settings.instrument = "None"
-        settings.spectrum.normalization = [nr.analysis.Param.fixed(v) for v in (1., 0., 0.)]
-        settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
-        fitted = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [group], settings)
-        for m, mass in zip(fitted.provenance.evaluations, [54, 57], strict=True):
-            assert m.isotope.a == mass
-            assert m.evaluation.sha256 == hashlib.sha256((folder / f"Fe-{mass}.endf").read_bytes()).hexdigest()
-        assert meta.retained_fraction == pytest.approx(retained)
-        assert meta.mode == mode and meta.omitted == [[26, 56], [26, 58]]
-    for mode, scale in (("natural", .05845), ("renormalized", 1.)):
-        group = nr.IsotopeGroup.subset(26, [54], mode=mode)
-        group.load_endf("jeff3.3")
-        expected = np.exp(-.1 * scale * 5)
-        prediction = nr.analysis.predict(E, groups=[(group, .1)], temperature_k=0., resolution="none")
-        np.testing.assert_allclose(prediction.predicted, expected, rtol=1e-12)
-        meta = prediction.provenance.groups[0].subset
-        assert meta.mode == mode and meta.retained_fraction == pytest.approx(.05845)
-        assert meta.omitted == [[26, 56], [26, 57], [26, 58]]
-        edges = [100., 101., 102., 103.]
-        options = dict(groups=[group], initial_densities=[.1], fix_densities=True, family="none",
-                       temperature_k=0., flight_path_m=10., t0_us=0., normalization=[1., 0., 0.])
-        transmission = nr.predict_binned_transmission(edges, **options)
-        counts = nr.predict_counts(edges, [100.] * 3, c=1., **options)
-        np.testing.assert_allclose(transmission, expected)
-        np.testing.assert_allclose(counts[1], 100. * expected)
-        for array in (transmission, counts):
-            assert array.provenance["settings"]["spectrum"]["groups"][0]["subset"] == group.subset_info
-        data = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=E)
-        settings = nr.analysis.defaults.fit(data, [(group, .09)])
-        settings.instrument = "None"
-        settings.spectrum.normalization = [nr.analysis.Param.fixed(v) for v in (1., 0., 0.)]
-        settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
-        pixel = nr.analysis.Selection.pixel(0, 0)
-        fit = nr.analysis.fit(data, pixel, [group], settings)
-        assert fit.estimates[0].value == pytest.approx(.1)
-        assert fit.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
-        fitted = nr.analysis.map(data, [[True]], [group], settings)
-        assert fitted.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
-        for report in (fit, fitted, fitted.pixel(0, 0), prediction):
-            assert [m.isotope.a for m in report.provenance.evaluations] == [54]
-            assert not report.provenance.library_spread_assessed
-            assert report.provenance.temperature_model == "free-gas effective temperature"
-        assert prediction.provenance.temperature_k == 0.
-        assert fitted.pixel(0, 0).estimates[0].value == pytest.approx(.1)
-        low = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=[1., 1.1, 2.])
-        with pytest.warns(UserWarning, match="At or below 1 eV"):
-            cold = nr.analysis.fit(low, pixel, [group], settings)
-        with pytest.warns(UserWarning, match="At or below 1 eV"):
-            image = nr.analysis.map(low, [[True]], [group], settings)
-        for record in (cold, image, image.pixel(0, 0)):
-            assert record.provenance.scattering_limit.minimum_ev == 1.
-        high = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=[5., 6., 7.])
-        assert nr.analysis.fit(high, pixel, [group], settings).provenance.scattering_limit is None
-        import warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", UserWarning)
-            assert nr.analysis.fit(low, pixel, [group], settings).provenance.scattering_limit.minimum_ev == 1.
-        from _evaluations import check_support, check_windows, check_spread
-        check_support(group, settings, expected, options)
-        other = folder.parent / "JENDL-5"
-        other.mkdir(exist_ok=True)
-        missing = nr.analysis.compare_libraries(fit)["members"][0]
-        assert not missing["comparisons"] and "JENDL-5" in missing["missing"]
-        alt = other / "Fe-54.endf"
-        alt.write_text((folder / "Fe-54.endf").read_text().replace(row(" 3  1", .001, 5, 1e6, 5),
-                                                                  row(" 3  1", .001, 9, 1e6, 9)))
-        member = nr.analysis.compare_libraries(fitted.pixel(0, 0, dataset=data))["members"][0]
-        assert member["matching_libraries"] == ["JEFF-3.3"]
-        assert member["warnings"] == []
-        pair, = member["comparisons"]
-        assert pair["cold_peaks"] is pair["cold_wings"] is None
-        diff = pair["doppler_at_centres"]
-        assert diff["points"] == 3 and diff["total"]["second_minus_first_b"] == 4.
-        assert diff["capture"]["absolute_difference_b"] == 0.
-        assert diff["total"]["energy_ev"] == pytest.approx(53.)
-        check_spread(alt, fit, row, data)
-        line = (DATA / "synthetic/mf3_mt91_decreasing.endf").read_text().splitlines()[:6]
-        alt.write_text("\n".join(line).replace("7.217800+4", "2.605400+4"))
-        check_windows(folder / "Fe-54.endf", alt, group, fit, expected)
-        sample = nr.analysis.compare_libraries(fit)["members"][0]["comparisons"][0]
-        assert sample["cold_peaks"]["total"]["energy_ev"] == 50.
-        assert sample["cold_wings"]["points"] == 4
-        assert abs(sample["cold_wings"]["capture"]["energy_ev"] - 50.) == pytest.approx(.475)
-        from support.window import check_residuals
-        check_residuals(expected, pixel, group, settings)
-        alt.write_bytes((folder / "Fe-57.endf").read_bytes())
-        wrong = nr.analysis.compare_libraries(fit)["members"][0]
-        assert not wrong["comparisons"] and "JENDL-5" in wrong["errors"][0]
-        alt.unlink()
-        settings.spectrum.groups[0].subset.retained_fraction = .9
-        with pytest.raises(nr.AnalysisError):
-            nr.analysis.fit(data, pixel, [group], settings)
+        from support.subset import check_subset
+        check_subset(folder, E, DATA)
 
 
 def test_cross_sections(iron):
@@ -711,7 +596,9 @@ def test_load_nexus_histogram(tmp_path):
         h = f.create_group("entry/histogram")
         h["counts"] = np.ones((1, 1, 1, 2))
         h["time_of_flight"] = [1000., 3000.]
-    data = nr.load_nexus_histogram(str(path))
+    with pytest.raises(ValueError, match="Missing NeXus time units"):
+        nr.load_nexus_histogram(str(path))
+    data = nr.load_nexus_histogram(str(path), tof_unit="ns")
     assert data.tof_axis_kind == "centers"
     assert data.tof_edges_us is None
     np.testing.assert_array_equal(data.tof_centers_us, [1., 3.])
@@ -729,7 +616,9 @@ def events():
 
 
 def test_load_nexus_events(events):
-    data = nr.load_nexus_events(events, 2, 1., 3., 1, 2)
+    with pytest.raises(ValueError, match="Missing NeXus time units"):
+        nr.load_nexus_events(events, 2, 1., 3., 1, 2)
+    data = nr.load_nexus_events(events, 2, 1., 3., 1, 2, tof_unit="ns")
     np.testing.assert_array_equal(data.counts, [[[1, 0]], [[0, 2]]])
     np.testing.assert_array_equal(data.tof_edges_us, [1., 2., 3.])
 

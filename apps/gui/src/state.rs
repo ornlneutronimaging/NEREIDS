@@ -27,6 +27,7 @@ impl From<nereids_io::reduce::NormalizedData> for NormalizedData {
 }
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 
+mod navigation;
 mod session;
 pub(crate) use session::*;
 
@@ -73,6 +74,7 @@ pub(crate) struct AppState {
 
     pub(crate) geometry: Geometry,
     pub(crate) file_geometry: Geometry,
+    pub(crate) offset_subtracted: Option<bool>,
     pub(crate) proton_charge_sample: Option<f64>,
     pub(crate) proton_charge_ob: Option<f64>,
 
@@ -187,6 +189,7 @@ pub(crate) struct AppState {
     pub(crate) hdf5_path: Option<PathBuf>,
     /// Open-beam file for histogram or event data.
     pub(crate) hdf5_ob_path: Option<PathBuf>,
+    pub(crate) units: crate::guided::load::units::Choices,
     pub(crate) angles: crate::guided::load::angles::Choices,
     pub(crate) nexus_metadata: Option<NexusMetadata>,
     /// Inline error message from NeXus probe (shown in red below metadata).
@@ -535,47 +538,6 @@ impl AppState {
         self.recent.truncate(4);
     }
 
-    pub(crate) fn export_kind(&self) -> Option<ExportFormat> {
-        (self.spatial_result.is_some()
-            && (self.pixel_fit_result.is_none() || self.inspecting_map()))
-        .then_some(self.export_format)
-    }
-
-    pub(crate) fn inspecting_map(&self) -> bool {
-        self.guided_step == GuidedStep::Results
-            && self.spatial_result.is_some()
-            && (self.pixel_fit_result.is_none() || self.map_cursor.is_some())
-    }
-
-    pub(crate) fn display_pixel(&self) -> Option<(usize, usize)> {
-        if self.inspecting_map() {
-            self.map_cursor.or(self.selected_pixel)
-        } else {
-            self.selected_pixel
-        }
-    }
-
-    pub(crate) fn has_results(&self) -> bool {
-        self.pixel_fit_result.is_some() || self.spatial_result.is_some()
-    }
-
-    pub(crate) fn previous(&self) -> GuidedStep {
-        let target = match self.guided_step {
-            GuidedStep::ForwardModel | GuidedStep::Detectability => self.tool_origin,
-            step => GuidedStep::STEPS[(step as usize).saturating_sub(1)],
-        };
-        GuidedStep::STEPS[..=target as usize]
-            .iter()
-            .rev()
-            .copied()
-            .find(|step| crate::guided::blocked(self, *step).is_none())
-            .unwrap_or(GuidedStep::Landing)
-    }
-
-    pub(crate) fn nav_prev(&mut self) {
-        self.guided_step = self.previous();
-    }
-
     /// Allocate display entries for the current result tiles.
     pub(crate) fn init_tile_display(&mut self, n_density_maps: usize) {
         let needed = n_density_maps + 2;
@@ -630,6 +592,7 @@ impl Default for AppState {
 
             geometry: Geometry::default(),
             file_geometry: Geometry::default(),
+            offset_subtracted: Some(false),
             proton_charge_sample: None,
             proton_charge_ob: None,
 
@@ -711,6 +674,7 @@ impl Default for AppState {
 
             hdf5_path: None,
             hdf5_ob_path: None,
+            units: Default::default(),
             angles: Default::default(),
             nexus_metadata: None,
             nexus_probe_error: None,

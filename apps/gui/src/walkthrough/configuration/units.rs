@@ -1,0 +1,88 @@
+use super::*;
+
+pub(in crate::walkthrough) fn event_units() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, factor: f64| {
+        let path = dir.path().join(name);
+        let file = hdf5::File::create(&path).unwrap();
+        let group = file.create_group("entry/neutrons").unwrap();
+        for (name, values) in [
+            (
+                "event_time_offset",
+                [405. * factor, 415. * factor, 425. * factor],
+            ),
+            ("x", [0.; 3]),
+            ("y", [0.; 3]),
+        ] {
+            group
+                .new_dataset_builder()
+                .with_data(&values)
+                .create(name)
+                .unwrap();
+        }
+        path
+    };
+    let sample = write("sample.h5", 1.);
+    let beam = write("beam.h5", 1000.);
+    let mut gui = start();
+    pick(&mut gui, "Open data", &sample);
+    let s = &mut gui.state_mut().state;
+    s.event_height = 1;
+    s.event_width = 1;
+    bin_window(&mut gui);
+    press(&mut gui, "Bin events");
+    press(&mut gui, "µs");
+    feedback::pick_path(&mut gui, "Choose open beam", &beam);
+    dispatch(&mut gui, Role::Button, "Cancel");
+    feedback::pick_path(&mut gui, "Choose open beam", &beam);
+    press(&mut gui, "ns");
+    let validate = |s: &crate::state::AppState| {
+        assert_eq!(s.sample_data.as_ref().unwrap().sum(), 3.);
+        assert_eq!(s.open_beam_data.as_ref().unwrap().sum(), 3.);
+        assert!(!s.load_error);
+    };
+    let state = &gui.state().state;
+    validate(state);
+    for (name, unit) in [("sample.h5", "µs"), ("beam.h5", "ns")] {
+        assert!(
+            state
+                .provenance_log
+                .iter()
+                .any(|e| e.message.contains(name) && e.message.contains(unit))
+        );
+    }
+    let project = dir.path().join("linked.nrd.h5");
+    nereids_io::project::save_project(&project, &crate::project::snapshot_from_state(state))
+        .unwrap();
+    let mut opened = start();
+    pick(&mut opened, "Open project", &project);
+    let restored = &mut opened.state_mut().state;
+    crate::guided::bin::histogram_events(restored);
+    validate(restored);
+    restored.event_tof_min_us = Some(10.);
+    restored.event_tof_max_us = Some(40.);
+    restored.sample_data = None;
+    crate::guided::bin::histogram_events(restored);
+    assert!(
+        restored.sample_data.is_none(),
+        "{}",
+        restored.notices.latest.summary
+    );
+    assert!(restored.notices.latest.summary.contains("No sample events"));
+
+    let state = &mut gui.state_mut().state;
+    let params = state.active_binning().unwrap();
+    crate::jobs::start(state, crate::notice::Operation::Beam, move |s| {
+        crate::guided::load::on_hdf5_ob_picked(s, sample.clone(), Some(&params));
+    });
+    feedback::settle(&mut gui);
+    press(&mut gui, "Cancel");
+    validate(&gui.state().state);
+    assert_eq!(gui.state().state.hdf5_ob_path.as_ref(), Some(&beam));
+    let other = write("other.h5", 1.);
+    let state = &mut gui.state_mut().state;
+    state.hdf5_path = Some(other);
+    state.sample_data = None;
+    crate::guided::bin::histogram_events(state);
+    assert!(state.sample_data.is_none());
+}

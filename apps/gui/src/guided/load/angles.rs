@@ -67,7 +67,7 @@ pub(super) fn ask(ui: &mut egui::Ui, s: &mut AppState) -> bool {
         }
     });
     if ui.button("Cancel").clicked() {
-        if !p.reload && !p.beam {
+        if !p.reload && !p.beam && !s.has_results() && s.sample_data.is_none() {
             s.paused = Some(Operation::Nexus);
         }
         s.angles.prompt = None;
@@ -96,13 +96,19 @@ pub(super) fn ask(ui: &mut egui::Ui, s: &mut AppState) -> bool {
                 Operation::Tiff => super::tiff::reload(state),
                 Operation::Beam => {
                     super::on_hdf5_ob_picked(state, prompt.path, None);
-                    state.clear_analyze_downstream();
                 }
-                _ => super::load_hdf5_histogram(state),
+                _ => load_sample(state, prompt.path, mode),
             }
         });
     }
     true
+}
+
+pub(super) fn load_sample(s: &mut AppState, path: std::path::PathBuf, mode: MultiAngleMode) {
+    super::on_hdf5_sample_picked(s, path);
+    super::select_kind(s, crate::state::InputMode::Hdf5Histogram);
+    s.angles.sample = mode;
+    super::load_hdf5_histogram(s);
 }
 
 pub(super) fn description(mode: MultiAngleMode, n: usize) -> String {

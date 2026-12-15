@@ -286,7 +286,8 @@ fn map_io_error(e: nereids_io::error::IoError) -> pyo3::PyErr {
         ref err if is_genuine_not_found(err) => {
             pyo3::exceptions::PyFileNotFoundError::new_err(format!("{e}"))
         }
-        IoError::InvalidParameter(..)
+        IoError::MissingTimeUnits
+        | IoError::InvalidParameter(..)
         | IoError::PixelMask(..)
         | IoError::ShapeMismatch(..)
         | IoError::BadPixelValue { .. }
@@ -475,16 +476,18 @@ fn run_health(
 /// - `multi_angle_mode` — "error" rejects multiple angles, "sum" integrates them, and "select" reads the chosen angle.
 /// - `angle_index` — index of the rotation angle to extract when
 ///         ``multi_angle_mode="select"``.  Ignored otherwise.
+/// - `tof_unit` — Time unit for an unlabelled axis (ns, us, ms or s).
 ///
 /// # Returns
 ///     NexusData with counts, tof_edges_us, flight_path_m, dead_pixels.
 #[pyfunction]
-#[pyo3(signature = (path, multi_angle_mode="error", angle_index=0))]
+#[pyo3(signature = (path, multi_angle_mode="error", angle_index=0, *, tof_unit=None))]
 fn load_nexus_histogram(
     py: Python<'_>,
     path: &str,
     multi_angle_mode: &str,
     angle_index: usize,
+    tof_unit: Option<&str>,
 ) -> PyResult<PyNexusData> {
     use nereids_io::nexus::MultiAngleMode;
     let mode = match multi_angle_mode {
@@ -498,7 +501,9 @@ fn load_nexus_histogram(
         }
     };
     let data = py
-        .detach(|| nereids_io::nexus::load_histogram(std::path::Path::new(path), mode))
+        .detach(|| {
+            nereids_io::nexus::load_histogram_with_unit(std::path::Path::new(path), mode, tof_unit)
+        })
         .map_err(map_io_error)?;
     Ok(nexus_data_to_py(py, data))
 }
@@ -515,11 +520,13 @@ fn load_nexus_histogram(
 /// - `tof_max_us` — Maximum TOF in microseconds.
 /// - `height` — Detector height in pixels.
 /// - `width` — Detector width in pixels.
+/// - `tof_unit` — Time unit for unlabelled events (ns, us, ms or s).
 ///
 /// # Returns
 ///     NexusData with counts, tof_edges_us, flight_path_m, and event stats.
 #[pyfunction]
-#[pyo3(signature = (path, n_bins, tof_min_us, tof_max_us, height, width))]
+#[pyo3(signature = (path, n_bins, tof_min_us, tof_max_us, height, width, *, tof_unit=None))]
+#[allow(clippy::too_many_arguments)]
 fn load_nexus_events(
     py: Python<'_>,
     path: &str,
@@ -528,6 +535,7 @@ fn load_nexus_events(
     tof_max_us: f64,
     height: usize,
     width: usize,
+    tof_unit: Option<&str>,
 ) -> PyResult<PyNexusData> {
     let params = nereids_io::nexus::EventBinningParams {
         n_bins,
@@ -537,7 +545,13 @@ fn load_nexus_events(
         width,
     };
     let data = py
-        .detach(|| nereids_io::nexus::load_nexus_events(std::path::Path::new(path), &params))
+        .detach(|| {
+            nereids_io::nexus::load_nexus_events_with_unit(
+                std::path::Path::new(path),
+                &params,
+                tof_unit,
+            )
+        })
         .map_err(map_io_error)?;
     Ok(nexus_data_to_py(py, data))
 }

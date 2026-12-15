@@ -237,8 +237,12 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
     if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
         input_kind = "counts"
         if kind.startswith("nexus"):
-            sample, beam = [nereids.load_nexus_histogram(str(_resolve_path(base, meta[k])), multi_angle_mode="error")
-                            for k in ("sample_path", "open_beam_path")]
+            sample, beam = [
+                nereids.load_nexus_histogram(
+                    str(_resolve_path(base, meta[f"{key}_path"])),
+                    multi_angle_mode="error", tof_unit=meta.get(f"{key}_tof_unit"),
+                ) for key in ("sample", "open_beam")
+            ]
             edges = sample.tof_edges_us
             if edges is None or beam.tof_edges_us is None:
                 raise ValueError("NeXus counts require measured time-bin edges.")

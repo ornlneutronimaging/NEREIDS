@@ -453,6 +453,7 @@ pub(super) fn reload(state: &mut AppState) {
         open_beam_path: state.open_beam_path.clone(),
         spectrum_path: state.spectrum_path.clone(),
         angles: state.angles.clone(),
+        units: state.units.clone(),
         hdf5_path: state.hdf5_path.clone(),
         hdf5_ob_path: state.hdf5_ob_path.clone(),
         ..Default::default()
@@ -462,6 +463,9 @@ pub(super) fn reload(state: &mut AppState) {
     next.progress = state.progress.clone();
     if state.input_mode == InputMode::Hdf5Histogram {
         super::load_hdf5_histogram(&mut next);
+        if state.units.retry_reload(&mut next.units) {
+            return;
+        }
         if let Some(mut prompt) = next.angles.prompt {
             prompt.reload = true;
             state.angles.prompt = Some(prompt);
@@ -532,6 +536,7 @@ pub(super) fn reload(state: &mut AppState) {
     state.load_error = false;
     next.tiff.uncertainty.clear();
     state.tiff = next.tiff;
+    state.units = next.units;
     state.sample_data = next.sample_data;
     state.sample_loaded();
     state.open_beam_data = next.open_beam_data;

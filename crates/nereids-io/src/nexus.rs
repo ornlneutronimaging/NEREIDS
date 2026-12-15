@@ -1,6 +1,6 @@
 //! NeXus imaging histograms, position-tagged events and pulse-indexed banks.
 //!
-//! Histogram and imaging-event times accept ns, µs, ms or s, with nanoseconds assumed when units are absent. Banks require explicit time units. Returned time-of-flight axes are in microseconds.
+//! Histogram and imaging-event times require ns, µs, ms or s in the file or from the caller. Banks require explicit time units. Returned time-of-flight axes are in microseconds.
 
 mod bank;
 pub use bank::{BankBinningParams, BankSpectrum, load_nexus_bank_spectrum};
@@ -14,7 +14,7 @@ use crate::error::{IoError, format_shape};
 
 fn tof_scale_to_us(units: Option<&str>) -> Result<f64, IoError> {
     match units {
-        None => Ok(1e-3),
+        None => Err(IoError::MissingTimeUnits),
         Some(raw) => {
             let normalised = raw.trim().to_ascii_lowercase();
             match normalised.as_str() {
@@ -133,6 +133,8 @@ pub enum Hdf5EntryKind {
 
 #[derive(Debug, Clone)]
 pub struct NexusHistogramData {
+    /// Source time unit before conversion to microseconds.
+    pub time_unit: &'static str,
     /// Recorded offset subtracted from the detector axis, in microseconds.
     pub applied_offset_us: Option<f64>,
     /// Counts in time, row and column order.
@@ -207,6 +209,15 @@ pub enum MultiAngleMode {
 ///
 /// The angle mode selects one projection, sums all projections, or requires a single projection. An axis can contain bin edges or bin centers.
 pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogramData, IoError> {
+    load_histogram_with_unit(path, mode, None)
+}
+
+/// Read a histogram with a caller-supplied time unit for an unlabelled axis.
+pub fn load_histogram_with_unit(
+    path: &Path,
+    mode: MultiAngleMode,
+    tof_unit: Option<&str>,
+) -> Result<NexusHistogramData, IoError> {
     let file = open_nexus(path)?;
 
     let entry = file
@@ -293,7 +304,7 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
         .into_owned();
     let n_tof = counts_f64.shape()[0];
 
-    let mut tof_edges_us = read_tof_axis(&hist_group)?;
+    let (mut tof_edges_us, time_unit) = read_tof_axis(&hist_group, tof_unit)?;
     let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us)?;
 
     if tof_edges_us.len() != n_tof + 1 && tof_edges_us.len() != n_tof {
@@ -313,6 +324,7 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
 
     Ok(NexusHistogramData {
         applied_offset_us,
+        time_unit,
         counts: counts_f64,
         tof_edges_us,
         flight_path_m,
@@ -342,6 +354,15 @@ pub struct EventBinningParams {
 pub fn load_nexus_events(
     path: &Path,
     params: &EventBinningParams,
+) -> Result<NexusHistogramData, IoError> {
+    load_nexus_events_with_unit(path, params, None)
+}
+
+/// Bin events with a caller-supplied time unit for unlabelled event times.
+pub fn load_nexus_events_with_unit(
+    path: &Path,
+    params: &EventBinningParams,
+    tof_unit: Option<&str>,
 ) -> Result<NexusHistogramData, IoError> {
     if params.n_bins == 0 {
         return Err(IoError::InvalidParameter("n_bins must be positive".into()));
@@ -377,7 +398,7 @@ pub fn load_nexus_events(
         IoError::InvalidParameter(format!("Missing event_time_offset dataset: {e}"))
     })?;
     let tof_units = read_string_attr(&tof_ds, "units")?;
-    let tof_scale = tof_scale_to_us(tof_units.as_deref())?;
+    let tof_scale = tof_scale_to_us(tof_units.as_deref().or(tof_unit))?;
     let tof_raw = tof_ds
         .read_1d::<f64>()
         .map_err(|e| IoError::InvalidParameter(format!("Failed to read event_time_offset: {e}")))?;
@@ -462,6 +483,7 @@ pub fn load_nexus_events(
 
     Ok(NexusHistogramData {
         applied_offset_us,
+        time_unit: unit_name(tof_scale),
         counts,
         tof_edges_us,
         flight_path_m,
@@ -519,7 +541,20 @@ fn probe_event_group(entry: &hdf5::Group) -> (bool, Option<usize>) {
     (n_events.is_some(), n_events)
 }
 
-fn read_tof_axis(hist_group: &hdf5::Group) -> Result<Vec<f64>, IoError> {
+fn unit_name(scale: f64) -> &'static str {
+    match scale {
+        1e-3 => "ns",
+        1. => "µs",
+        1e3 => "ms",
+        1e6 => "s",
+        _ => unreachable!(),
+    }
+}
+
+fn read_tof_axis(
+    hist_group: &hdf5::Group,
+    tof_unit: Option<&str>,
+) -> Result<(Vec<f64>, &'static str), IoError> {
     let tof_ds = hist_group.dataset("time_of_flight").map_err(|e| {
         IoError::InvalidParameter(format!(
             "Missing /entry/histogram/time_of_flight dataset: {e}"
@@ -532,7 +567,7 @@ fn read_tof_axis(hist_group: &hdf5::Group) -> Result<Vec<f64>, IoError> {
         .to_vec();
 
     let units = read_string_attr(&tof_ds, "units")?;
-    let scale = tof_scale_to_us(units.as_deref())?;
+    let scale = tof_scale_to_us(units.as_deref().or(tof_unit))?;
 
     let edges: Vec<f64> = raw.iter().map(|&v| v * scale).collect();
 
@@ -545,7 +580,7 @@ fn read_tof_axis(hist_group: &hdf5::Group) -> Result<Vec<f64>, IoError> {
     }
     crate::spectrum::validate_monotonic(&edges)?;
 
-    Ok(edges)
+    Ok((edges, unit_name(scale)))
 }
 
 fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<Option<f64>, IoError> {
@@ -564,6 +599,11 @@ fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<Option<f6
         }
         for t in times {
             *t -= offset / 1000.;
+            if !t.is_finite() || *t <= 0. {
+                return Err(IoError::InvalidParameter(
+                    "Corrected flight times must be finite and positive. Check the offset and time units.".into(),
+                ));
+            }
         }
         return Ok(Some(offset / 1000.));
     }
