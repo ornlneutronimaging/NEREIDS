@@ -304,6 +304,7 @@ def legacy_fit(report, keep=True):
         result.fitted_background = [named[k].value if k in named else None for k in ("OpenBackground", "SampleBackground")]
 
     else:
+        result.region_warning = report.region_warning
         result.errors_scaled_by_residual_variance = report.errors_scaled_by_residual_variance
 
         result.values = [e.value for e in estimates]

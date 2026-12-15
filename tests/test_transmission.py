@@ -248,12 +248,94 @@ def test_density_map_and_cancellation():
     assert region.held_nuisance == (("normalization coefficient 1", "free", True),)
     assert region.region_fit.normalization[0] == pytest.approx(.75)
     np.testing.assert_allclose(region.normalization_maps[0], .75)
+    sample = np.broadcast_to([[[2., 7., 25.]]], flat.shape).copy()
+    beam = np.broadcast_to([[[0., 6., 3.]]], flat.shape)
+    sample[1, 0, 0] = 20.
+    counts = a.Dataset(sample, open_beam=beam, times_us=times, exposure_ratio=2.,
+                              t0_us=0., flight_path_m=10., detect_pixels=False)
+    settings = a.defaults.fit(counts, isotope, path="transmission")
+    settings.instrument = "None"
+    settings.spectrum.groups[0].density = a.Param.fixed(0.)
+    settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.region_nuisance = dict(included=a.Selection.map([[True, True, False]]).Map,
+                                    normalization=True, background=False, temperature=False)
+    settings._pixel_exclusions = np.zeros(flat.shape, bool)
+    settings._pixel_exclusions[1, 0, 0] = True
+    settings._pixel_exclusions[2, 0, :] = True
+    mapped = a.map(counts, np.ones((1, 3), bool), isotope, settings)
+    pooled = mapped.region_fit
+    total = np.full(len(times), 9.)
+    total[1] = 7.
+    weight = 144. / (total + total**2 / 6.)
+    weight[2] = 0.
+    expected = np.average(total / 12., weights=weight)
+    assert pooled.estimates[2].value == pytest.approx(expected)
+    assert pooled.estimates[2].standard_error == pytest.approx(1. / np.sqrt(weight.sum()))
+    np.testing.assert_allclose(mapped.estimates["normalization coefficient 1"].value[0, 1:], expected)
+    assert np.isnan(pooled.residuals.values[2])
+    assert pooled.residuals.values[1] == pytest.approx(7. / 12. - expected)
+    assert pooled.region_warning is None
+    warning = region.region_fit.region_warning
+    assert "low-count bias" in warning and "cannot be checked" in warning
+    assert region._report.region_warning == warning
+    roi = a.Selection.region([(0, 1, 0, 2)])
+    ratios = a.Dataset.transmission(flat, errors, times_us=times, t0_us=0., flight_path_m=10.)
+    settings.region_nuisance = None
+    assert a.spectrum(ratios, roi).region_warning == warning
+    assert a.fit(ratios, roi, isotope, settings).region_warning == warning
+    assert a.spectrum(ratios, a.Selection.pixel(0, 0)).region_warning is None
     levels = np.array([[1., 2.], [3., 4.]])
     sparse = nereids.map_transmission(times, np.broadcast_to(levels, (len(times), 2, 2)),
                                       np.ones((len(times), 2, 2)), [(isotope[0][0], 0.)],
                                       family="none", temperature_k=0., fix_densities=True, t0_us=0., flight_path_m=10.,
                                       normalization=[(1., 0., 10.), 0., 0.], dead_pixels=[[True, False], [False, True]])
     np.testing.assert_allclose(sparse.normalization_maps[0], [[np.nan, 2.], [3., np.nan]])
+
+
+@pytest.mark.skipif(os.getenv("NEREIDS_REGION_COUNTS") != "1", reason="slow: paired Poisson regions")
+def test_regional_poisson_spectra():
+    from nereids import analysis as a
+    truth, charge = .00035, 1.5
+    edges = np.linspace(99.05, 105.45, 65)
+    times = edges[:-1, None] + .1 * (np.arange(1024) + .5) / 1024
+    energy = .5 * 1.67492749804e-27 * 1.e12 / 1.602176634e-19 * (10 / times)**2
+    k2 = 2 * 939565420.52 * (55 / 56)**2 * energy / 197326980.4**2
+    neutron = .15 * np.sqrt(energy / 50.)
+    total = neutron + .8
+    xs = np.pi / (100 * k2) * neutron * total / ((energy - 50.)**2 + (total / 2)**2)
+    transmission = np.exp(-truth * xs).mean(1)
+    [(iron, _)], *_ = _reference()
+    isotopes = [(iron, truth)]
+    axis = dict(bin_edges_us=edges, t0_us=0., flight_path_m=10., detect_pixels=False)
+    mask = np.ones((8, 8), bool)
+    settings = a.defaults.fit(None, isotopes, path="transmission")
+    settings.instrument = "None"
+    settings.spectrum.groups[0].density = a.Param.free(truth, 0., None)
+    settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.spectrum.normalization = [a.Param.fixed(v) for v in (1., 0., 0.)]
+    settings.region_nuisance = dict(included=a.Selection.map(mask).Map, normalization=True,
+                                    background=False, temperature=False)
+
+    def regional(data):
+        return a.map(data, mask, isotopes, settings, progress=lambda *_: True).region_fit.estimates[0].value
+
+    for level in (1, 3, 10, 30, 100, 300, 1000, 10000):
+        rng = np.random.default_rng([20261215, level])
+        beam = rng.poisson(level, (157, 8, 8, 64)).transpose(0, 3, 1, 2)
+        sample = rng.poisson(charge * level * transmission, (157, 8, 8, 64)).transpose(0, 3, 1, 2)
+        means, sums = [], []
+        for s, o in zip(sample, beam):
+            y, sigma = nereids.normalize(s.astype(float), o.astype(float), charge, 1.)
+            means.append(regional(a.Dataset.transmission(y, sigma, **axis)))
+            sums.append(regional(a.Dataset(s, open_beam=o, exposure_ratio=charge, **axis)))
+        s, o = (arm.sum((2, 3)).T[:, None, :].astype(float) for arm in (sample, beam))
+        y, sigma = nereids.normalize(s, o, charge, 1.)
+        expected = nereids.map_transmission(None, y, sigma, isotopes, normalization=(1., 0., 0.),
+                                            family="none", density_bounds=[(0., None)],
+                                            temperature_k=0., **axis)
+        np.testing.assert_allclose(sums, expected.density_maps[0].ravel(), rtol=1e-9, atol=0.)
+        if level <= 10:
+            assert abs(np.mean(sums) - truth) < abs(np.mean(means) - truth)
 
 
 def test_calibration_exchange():

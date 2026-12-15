@@ -479,9 +479,13 @@ pub fn calibrate(
     } else {
         settings.control(&notify)
     };
+    let mut region_warning = None;
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
-            transmission::calibrate(&inputs, &spectrum(dataset, selection)?, &control)?
+            let data = spectrum(dataset, selection)?;
+            let fit = transmission::calibrate(&inputs, &data, &control)?;
+            region_warning = data.region_warning;
+            fit
         }
         FitPath::Counts => counts::calibrate(&inputs, selection, &control)?,
     };
@@ -502,6 +506,7 @@ pub fn calibrate(
     }
     Ok(crate::report::calibration_report(
         (cal, stats),
+        region_warning,
         inputs.edges.is_some(),
         unweighted,
         inputs.provenance,
@@ -556,6 +561,7 @@ pub fn map_with_region(
             FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
         }
     }
+    out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);
@@ -698,6 +704,7 @@ pub fn predict_pixel_with_exclusions(
         }
     }
     let mut report = FitReport {
+        region_warning: map.region_warning.clone(),
         fitted_calibration: None,
         parameter_names: map.parameter_names.clone(),
         selection: Selection::Pixel(row, column),

@@ -1,5 +1,6 @@
 use super::*;
 mod adapters;
+mod pooled;
 use ndarray::{Array2, arr3};
 use nereids_core::units::EnergyScale;
 use nereids_io::spectrum::{SpectrumUnit::*, SpectrumValueKind::*};
@@ -298,6 +299,7 @@ fn embedded_project_matches_library_calls() {
     let isotopes = Isotopes::from([((26, 56), rd.clone())]);
     let t = &project.transmission;
     let c = &project.counts;
+    pooled::check(&isotopes, t.clone());
     adapters::configurations(&d, &isotopes, t, c);
     adapters::descending_spectra(&d, &isotopes, t, &times);
     let selection = Selection::Pixel(0, 0);
@@ -579,6 +581,7 @@ fn embedded_project_matches_library_calls() {
         provenance: None,
         bound_parameters: vec![],
         errors_conditional: false,
+        region_warning: None,
         flux_weighting: "uniform".into(),
         threads_used: Some(1),
         calibration: crate::calibration::save(&saved_cal),

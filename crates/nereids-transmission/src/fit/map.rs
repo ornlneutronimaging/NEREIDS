@@ -39,7 +39,7 @@ pub fn map_transmission(
     map_transmission_with_region(cube, config, progress, None)
 }
 
-/// Select nuisance parameters from an arithmetic region spectrum for all pixel fits.
+/// Select nuisance parameters from a region spectrum for all pixel fits.
 ///
 /// Pixel uncertainties are conditional on the held values and omit their regional estimation uncertainty.
 pub struct RegionNuisance<'a> {
@@ -154,8 +154,41 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send
     region: Option<&RegionNuisance<'_>>,
     control: &FitControl,
     read: impl Fn(usize) -> Result<(V, V, Option<M>), TransmissionError> + Sync,
-    mut sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
+    sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
 ) -> Result<RegionalFit, TransmissionError> {
+    let (fit, held) = visit_transmission_pixels_with_spectrum(
+        axis,
+        config,
+        progress,
+        region.map(|r| (r, None)),
+        control,
+        read,
+        sink,
+    )?;
+    Ok((fit.map(|(fit, _)| fit), held))
+}
+
+pub struct RegionSpectrum {
+    pub values: Vec<f64>,
+    pub sigma: Vec<f64>,
+    pub excluded: Vec<bool>,
+}
+
+type SpectrumFit = (
+    Option<(TransmissionFit, RegionSpectrum)>,
+    Vec<(Role, ActiveBound, bool)>,
+);
+
+/// Fit regional nuisance parameters from pooled counts when supplied, or from mean pixel transmissions.
+pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send>(
+    axis: PixelAxis<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<(&RegionNuisance<'_>, Option<RegionSpectrum>)>,
+    control: &FitControl,
+    read: impl Fn(usize) -> Result<(V, V, Option<M>), TransmissionError> + Sync,
+    mut sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
+) -> Result<SpectrumFit, TransmissionError> {
     let n = axis.times.len();
     let count = axis.count;
     if n == 0 || count == 0 || axis.global.len() != n {
@@ -175,10 +208,7 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send
     let mut layout = config.layout.clone();
     let mut region_fit = None;
     let mut held_nuisance = Vec::new();
-    if let Some(region) = region {
-        if region.pixels.len() != count || !region.pixels.contains(&true) {
-            return Err(TransmissionError::InvalidInput);
-        }
+    let average = |region: &RegionNuisance<'_>| {
         let mut excluded = vec![true; n];
         let mut mean = vec![0.; n];
         let mut sigma = vec![0_f64; n];
@@ -216,11 +246,26 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send
                 *s = f64::INFINITY;
             }
         }
-        let fit = match fit_transmission_with_control(
+        Ok(RegionSpectrum {
+            values: mean,
+            sigma,
+            excluded,
+        })
+    };
+    if let Some((region, pooled)) = region {
+        if region.pixels.len() != count || !region.pixels.contains(&true) {
+            return Err(TransmissionError::InvalidInput);
+        }
+        let averaged = pooled.is_none() && region.pixels.iter().filter(|&&on| on).count() > 1;
+        let data = match pooled {
+            Some(data) => data,
+            None => average(region)?,
+        };
+        let mut fit = match fit_transmission_with_control(
             &TransmissionData {
-                transmission: &mean,
-                sigma: &sigma,
-                excluded: Some(&excluded),
+                transmission: &data.values,
+                sigma: &data.sigma,
+                excluded: Some(&data.excluded),
                 times_us: axis.times,
                 bin_edges_us: axis.edges,
                 incident_flux: axis.flux,
@@ -247,7 +292,8 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send
                 held_nuisance.push((p.role, p.bound, p.standard_error.is_some()));
             }
         }
-        region_fit = Some(fit);
+        fit.region_warning = averaged.then_some(nereids_core::records::PIXEL_MEAN_WARNING);
+        region_fit = Some((fit, data));
     }
     let config = &TransmissionConfig {
         pre_origin_limit: config.pre_origin_limit,

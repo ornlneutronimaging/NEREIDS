@@ -510,6 +510,7 @@ impl _Dataset {
 fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("provenance", record(py, &map.provenance)?)?;
+    d.set_item("region_warning", &map.region_warning)?;
     d.set_item("complete", map.complete)?;
     d.set_item("threads_used", map.threads_used)?;
     d.set_item("unweighted", map.unweighted)?;
