@@ -65,20 +65,14 @@ optimum. Coverage requires repeated random maps.
 
 Each free group has its own density per pixel. All other free columns
 have an explicit pixel or shared role. A fixed column has equal bounds.
-After local parameters consume one observation apiece, the remaining
-observations across pixels must support the shared terms. This count
-is necessary but insufficient. The matrix with rows (1, 2) and (2, 4)
-has rank one even when there are two observations.
+The matrix with rows (1, 2) and (2, 4) has rank one even when there are
+two observations. Rank is a property of columns on included bins.
 
-An absent pixel is masked. Present pixels with insufficient counts
-are recorded separately. The two pairs (0, 80) and (100, 0) together
+An absent pixel is masked. The pairs (0, 80) and (100, 0) together
 identify one density even though each has only one populated arm.
 Masking the second removes the finite maximum for a signed density.
-
-An empty pair supplies no observation even with known detector templates.
-For a free density the map requires positive totals in both arms, including
-when a finite bound alone could constrain the optimum. Rank failures
-identify the dependent columns.
+Keep one-arm pixels in the joint likelihood. With a fitted detector
+scale even a zero pair contributes the negative template to the score.
 
 ## Detector templates
 
@@ -157,3 +151,12 @@ residual 2×10⁻⁶ and unit slope it removes the error. With slope two
 the residual changes sign without contracting and the fit stops with
 NoProgress. A unit step at 10²⁰ leaves the represented value unchanged.
 Only this latter condition above tolerance permits Roundoff.
+
+## Incident rates
+
+The exposure ratio is common across a map. Pool the open counts
+per contributing pixel and divide by the time width. For complementary
+masks on the first two bins and 100 counts per microsecond in both
+pixels the three rates are all 100. A zero-count detector arm with
+a template of three counts on each of two included bins contributes
+a score of −6 with respect to its scale.
