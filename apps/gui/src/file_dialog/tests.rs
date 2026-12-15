@@ -220,6 +220,7 @@ fn spatial_result_with(labels: &[&str], with_temperature: bool) -> crate::fit_di
         baseline_maps: None,
         warnings: Vec::new(),
         n_converged: 4,
+        pixel_counts: None,
         n_total: 4,
         n_failed: 0,
     }
