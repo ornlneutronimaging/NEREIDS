@@ -335,6 +335,7 @@ fn unresolved_file_three_ownership() {
     use nereids_endf::resonance::{UrrData, UrrJGroup, UrrLGroup};
     europium_competitive_width();
     unresolved_interpolation();
+    file_three_competition();
     let mut data = synthetic_swave_slbw(4.0, 4.0, 0.12, 0.08, 5.0);
     let r = &mut data.ranges[0];
     r.energy_low = 4.0;
@@ -446,8 +447,16 @@ fn unresolved_file_three_ownership() {
     g.gx[0] = 1.0135;
     g.amux = Some(1.0135);
     let xs = at_four(&data);
+    assert_eq!(xs.total, xs.elastic);
     let nn = (xs.elastic - 12.0 * scale * phase) / factor + 4.0 * phase;
     assert!((nn / (8.0 / 5.0135) - 1.0).abs() < 3e-8);
+
+    let g = &mut data.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups[0];
+    g.gx[0] = 1.0;
+    g.amux = Some(1.0);
+    let xs = at_four(&data);
+    assert!((xs.elastic - elastic).abs() < 1e-8);
+    assert_eq!(xs.total, xs.elastic);
 }
 
 fn europium_competitive_width() {
@@ -560,6 +569,47 @@ fn unresolved_interpolation() {
         let capture = |e| plan.evaluate_one(e).unwrap().capture;
         let expected = 0.5 * (capture(grid[0]) + capture(grid[1]));
         assert!((capture((grid[0] + grid[1]) / 2.0) / expected - 1.0).abs() < 1e-13);
+    }
+}
+
+fn file_three_competition() {
+    let mut data = parse_endf(include_str!(
+        "../../../../tests/data/synthetic/lrf2_urr_int3_roundtrip.endf"
+    ))
+    .unwrap();
+    let energy = 1000.0;
+    let without = CrossSectionPlan::new(&data)
+        .unwrap()
+        .evaluate_one(energy)
+        .unwrap();
+    let urr = data.ranges[0].urr.as_mut().unwrap();
+    urr.l_groups[0].j_groups[0].gx.fill(0.023);
+    for (mt, value) in [(1, 9.0), (2, 2.0), (102, 3.0), (51, 4.0)] {
+        data.smooth.insert(
+            mt,
+            Tab1 {
+                boundaries: vec![2],
+                interp_codes: vec![2],
+                points: vec![(energy, value), (2.0 * energy, value)],
+            },
+        );
+    }
+    for mt3 in [false, true] {
+        if mt3 {
+            let mut table = data.smooth[&1].clone();
+            for (_, y) in &mut table.points {
+                *y = 7.0;
+            }
+            data.smooth.insert(3, table);
+        }
+        let xs = CrossSectionPlan::new(&data)
+            .unwrap()
+            .evaluate_one(energy)
+            .unwrap();
+        assert!(xs.capture > 3.0 && xs.capture < 3.0 + without.capture);
+        assert!((xs.other_reactions - 4.0).abs() < 1e-12, "{xs:?}");
+        assert!((xs.reaction - xs.capture - 4.0).abs() < 1e-12);
+        assert!((xs.total - xs.elastic - xs.capture - 4.0).abs() < 1e-12);
     }
 }
 

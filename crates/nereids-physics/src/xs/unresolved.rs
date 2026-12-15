@@ -224,12 +224,7 @@ impl Unresolved {
             competitive += scale * nx;
         }
         Ok((
-            (
-                elastic + capture + fission + competitive,
-                elastic,
-                capture,
-                fission,
-            ),
+            (elastic + capture + fission, elastic, capture, fission),
             competitive,
         ))
     }

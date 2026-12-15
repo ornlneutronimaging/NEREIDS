@@ -527,9 +527,7 @@ impl<'a> CrossSectionPlan<'a> {
                     if let Some(ap) = &r.ap_table {
                         ap.evaluate_named(energy_ev, "AP(E)").map_err(&context)?;
                     }
-                    let (components, competitive) = urr.evaluate(energy_ev).map_err(context)?;
-                    add(components);
-                    xs.other_reactions += competitive;
+                    add(urr.evaluate(energy_ev).map_err(context)?);
                 }
                 Formalism::SmoothOnly => (),
                 Formalism::Unsupported => {

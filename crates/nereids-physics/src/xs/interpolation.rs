@@ -124,9 +124,9 @@ impl Averages {
         Ok([el?, cap?, fis?, other?])
     }
 
-    pub(super) fn evaluate(&self, energy: f64) -> Result<(Components, f64), TableRangeError> {
-        let [el, cap, fis, other] = self.partials(energy)?;
-        Ok(((el + cap + fis + other, el, cap, fis), other))
+    pub(super) fn evaluate(&self, energy: f64) -> Result<Components, TableRangeError> {
+        let [el, cap, fis, _] = self.partials(energy)?;
+        Ok((el + cap + fis, el, cap, fis))
     }
 }
 
