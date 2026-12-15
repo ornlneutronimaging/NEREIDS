@@ -722,12 +722,12 @@ fn both_panels_fit_and_restore_a_pixel() {
 }
 #[test]
 fn input_reports() {
+    configuration::event_units();
     let dir = tempfile::tempdir().unwrap();
     configuration::tiff_prompts(dir.path());
     configuration::event_origins(&mut start(), dir.path());
     failures::inputs(&mut start(), dir.path(), &mut |_, _| {});
 }
-
 fn select_no_broadening(gui: &mut Gui) {
     step(gui, GuidedStep::Configure);
     combo(gui, "Family", "None");

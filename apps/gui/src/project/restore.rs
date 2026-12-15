@@ -15,14 +15,14 @@ pub(super) fn state_from_snapshot(
         .map_err(|e| nereids_io::error::IoError::Hdf5Error(format!("calibration: {e}")))?;
     state.before_calibration = None;
     state.kind_override = None;
+    state.units.reset_prompt();
+    state.units.answers = snap.supplied_units;
     state.map_changed = Ok(false);
     state.pixel_changed = Ok(false);
     state.calibration = calibration;
     state.calibration_report = snap.reports.calibration;
     state.unweighted = snap.unweighted;
-
     state.is_saving = false;
-
     state.counts_spatial = None;
     state.counts_pixel = None;
     state.spatial_result = None;
