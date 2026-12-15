@@ -856,7 +856,7 @@ source = "ENDF-102 Appendix D, isolated s-wave scattering from pi g |1-U|^2 / k^
 
 ["nereids-physics::slbw_elastic_oracle::slbw_elastic_matches_u_matrix_oracle_high_rho_off_peak"]
 kind = "closed-form"
-source = "ENDF-102 Appendix D, isolated s-wave scattering from pi g |1-U|^2 / k^2."
+source = "ENDF-102 Appendix D, s-wave scattering from pi g |1-U|^2 / k^2 and isolated p-wave elastic and capture from D.2, D.4 and D.9–D.14. ENDF/B-VIII.1 Zr-91 MAT 4028, MF 2 MT 151, J=4 at 181.73 eV. For constant channel radius, E−Er′ = (E−Er)(1 + GN/(2 Er rho_r (1+rho²)))."
 
 ["nereids-physics::slbw_elastic_oracle::slbw_elastic_matches_u_matrix_oracle_low_rho_swave"]
 kind = "closed-form"
