@@ -319,7 +319,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         press(gui, "Cancel");
         if access::matrix() && !is_transmission {
             let s = &mut gui.state_mut().state;
-            (s.proton_charge_sample, s.proton_charge_ob) = (2e12, 3e12);
+            (s.proton_charge_sample, s.proton_charge_ob) = (Some(2e12), Some(3e12));
         }
         let saved = root.join("setup.nrd.h5");
         save(gui, &saved);

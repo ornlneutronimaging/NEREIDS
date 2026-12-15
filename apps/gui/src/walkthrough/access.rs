@@ -230,12 +230,15 @@ pub(super) fn charges(gui: &mut Gui) {
         }
         focus(gui);
         let s = &gui.state().state;
-        assert_eq!((s.proton_charge_sample, s.proton_charge_ob), (sample, beam));
+        assert_eq!(
+            (s.proton_charge_sample, s.proton_charge_ob),
+            (Some(sample), Some(beam))
+        );
         assert_eq!(s.counts_charge_ratio(), sample / beam);
     };
     check(gui, 2e12, 3e12);
     let s = &mut gui.state_mut().state;
-    (s.proton_charge_sample, s.proton_charge_ob) = (0.0009, 1_000_001.);
+    (s.proton_charge_sample, s.proton_charge_ob) = (Some(0.0009), Some(1_000_001.));
     gui.run_steps(3);
     check(gui, 0.0009, 1_000_001.);
     number(gui, "Sample charge", 2. / 3.);
@@ -252,8 +255,8 @@ pub(super) fn exposure(gui: &mut Gui) {
         s.proton_charge_ob,
         s.counts_charge_ratio_override,
     );
-    s.proton_charge_sample = 2.;
-    s.proton_charge_ob = 3.;
+    s.proton_charge_sample = Some(2.);
+    s.proton_charge_ob = Some(3.);
     s.counts_charge_ratio_override = None;
     gui.run_steps(4);
     gui.get_by_label("Exposure ratio");

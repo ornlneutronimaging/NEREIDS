@@ -204,8 +204,21 @@ fn accessible_workflow_steps() {
     );
     add_iron(&mut gui);
     press(&mut gui, "Continue to Normalize");
+    for label in ["Sample charge", "Open beam charge", "Exposure ratio"] {
+        assert_eq!(
+            gui.get_by_label(label).value().as_deref(),
+            Some("Enter value")
+        );
+    }
+    gui.get_by_label("Enter both proton charges or an exposure ratio in Normalize.");
+    assert!(gui.state().state.exposure().is_err());
+    number(&mut gui, "Exposure ratio", 1.);
     press(&mut gui, "Normalize");
     let s = &gui.state().state;
+    assert_eq!(
+        s.exposure().unwrap(),
+        nereids_analysis::Exposure::Override(1.)
+    );
     assert_eq!(s.geometry.time_zero_us.unwrap_or(f64::NAN), 0.);
     assert_eq!(s.spectrum_values().unwrap().as_slice(), [0.75, 2.75, 8.75]);
     let e = |raw: f64| 0.5 * 1.67492749804e-27 * (20e6 / (raw - 0.25)).powi(2) / 1.602176634e-19;

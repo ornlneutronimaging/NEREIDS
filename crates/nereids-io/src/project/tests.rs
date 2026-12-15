@@ -31,6 +31,7 @@ fn minimal_snapshot() -> ProjectSnapshot {
         delay_us: 0.0,
         proton_charge_sample: 1.0,
         proton_charge_ob: 1.0,
+        exposure_entered: None,
         isotope_z: vec![],
         isotope_a: vec![],
         isotope_symbol: vec![],

@@ -207,6 +207,8 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     assert not replay.counts.expected_sample.size and not replay.counts.expected_open.size
     assert result.fits[0, 0].normalization[0] == pytest.approx(0.4)
 
+    with pytest.raises(a.AnalysisError, match="proton charges.*exposure ratio"):
+        a.Dataset.counts([1], [2], edges)
     for charge in (0., -1., np.nan):
         override = a.Dataset.counts([1], [2], edges, proton_charges=(1., charge), exposure_ratio=2.)
         assert override.exposure_source == "explicit"

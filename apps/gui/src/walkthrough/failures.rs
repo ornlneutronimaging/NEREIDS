@@ -464,7 +464,7 @@ fn normalization(gui: &mut Gui, visit: &mut Visit<'_>) {
     s.counts_charge_ratio_override = None;
     gui.run_steps(3);
     running(gui, "Normalize", visit);
-    gui.state_mut().state.proton_charge_sample = 0.;
+    gui.state_mut().state.proton_charge_sample = Some(0.);
     dispatch(gui, Role::Button, "Normalize");
     check(
         gui,

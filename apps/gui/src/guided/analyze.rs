@@ -585,6 +585,27 @@ mod fit_input_tests {
             cache.apply_to(&mut state);
             assert_eq!(display_as_counts(&state), counts);
         }
+        state.proton_charge_sample = Some(1.);
+        state.proton_charge_ob = Some(1.);
+        let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
+        let mut state = AppState::default();
+        serde_json::from_value::<SessionCache>(saved.clone())
+            .unwrap()
+            .apply_to(&mut state);
+        assert_eq!(
+            state.proton_charge_sample.zip(state.proton_charge_ob),
+            Some((1., 1.))
+        );
+        saved.as_object_mut().unwrap().remove("exposure_entered");
+        let mut cache: SessionCache = serde_json::from_value(saved).unwrap();
+        cache.apply_to(&mut state);
+        assert!(state.proton_charge_sample.is_none() && state.proton_charge_ob.is_none());
+        assert!(state.notices.latest.detail.contains("no exposure"));
+        cache.counts_charge_ratio_override = Some(1.);
+        cache.apply_to(&mut state);
+        assert_eq!(state.counts_charge_ratio(), 1.);
+        state.set_counts_charge_ratio_override(None);
+        assert!(state.exposure().is_err());
         state.input_mode = InputMode::TransmissionTiff;
         assert!(!display_as_counts(&state));
     }
@@ -597,8 +618,8 @@ mod fit_input_tests {
                 unit: nereids_io::spectrum::SpectrumUnit::TofMicroseconds,
                 kind: nereids_io::spectrum::SpectrumValueKind::BinEdges,
             },
-            proton_charge_sample: 12.0,
-            proton_charge_ob: 2.0,
+            proton_charge_sample: Some(12.0),
+            proton_charge_ob: Some(2.0),
             sample_data: Some(Arc::new(ndarray::Array3::ones((2, 1, 1)))),
             open_beam_data: Some(Arc::new(ndarray::Array3::ones((2, 1, 1)))),
             energies: Some(vec![1.0, 2.0]),
@@ -624,7 +645,7 @@ mod fit_input_tests {
         state.geometry.flight_path_m = Some(15.);
         assert_eq!(state.counts_charge_ratio(), 6.0);
         state.counts_charge_ratio_override = Some(1.0);
-        state.proton_charge_sample = 20.0;
+        state.proton_charge_sample = Some(20.0);
         assert_eq!(state.counts_charge_ratio(), 1.0);
         state.counts_charge_ratio_override = None;
         assert_eq!(state.counts_charge_ratio(), 10.0);

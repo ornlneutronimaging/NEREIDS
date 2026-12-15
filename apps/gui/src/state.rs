@@ -72,8 +72,8 @@ pub(crate) struct AppState {
 
     pub(crate) geometry: Geometry,
     pub(crate) file_geometry: Geometry,
-    pub(crate) proton_charge_sample: f64,
-    pub(crate) proton_charge_ob: f64,
+    pub(crate) proton_charge_sample: Option<f64>,
+    pub(crate) proton_charge_ob: Option<f64>,
 
     pub(crate) energies: Option<Vec<f64>>,
 
@@ -299,6 +299,32 @@ impl AppState {
         .and_then(|reason| reason.missing(self.geometry))
     }
 
+    pub(crate) fn exposure_entered(&self) -> bool {
+        self.proton_charge_sample.is_some()
+            || self.proton_charge_ob.is_some()
+            || self.counts_charge_ratio_override.is_some()
+    }
+
+    pub(crate) fn restore_exposure(
+        &mut self,
+        sample: f64,
+        open: f64,
+        ratio: Option<f64>,
+        entered: Option<bool>,
+    ) -> Option<&'static str> {
+        self.counts_charge_ratio_override = ratio;
+        if !entered.unwrap_or(sample != 1. || open != 1.) {
+            self.proton_charge_sample = None;
+            self.proton_charge_ob = None;
+            return (ratio.is_none() && self.input_mode != InputMode::TransmissionTiff).then_some(
+                "The file recorded no exposure. Enter both proton charges or a ratio in Normalize. Use ratio 1 for equal exposures.",
+            );
+        }
+        self.proton_charge_sample = (sample != 0.).then_some(sample);
+        self.proton_charge_ob = (open != 0.).then_some(open);
+        None
+    }
+
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
         self.exposure().map_or(f64::NAN, |e| e.ratio())
     }
@@ -307,8 +333,9 @@ impl AppState {
         &self,
     ) -> Result<nereids_analysis::Exposure, nereids_analysis::AnalysisError> {
         nereids_analysis::resolve_exposure(
-            (self.input_mode != InputMode::TransmissionTiff)
-                .then_some((self.proton_charge_sample, self.proton_charge_ob)),
+            self.proton_charge_sample
+                .zip(self.proton_charge_ob)
+                .filter(|_| self.input_mode != InputMode::TransmissionTiff),
             self.counts_charge_ratio_override,
         )
     }
@@ -325,9 +352,9 @@ impl AppState {
     }
 
     pub(crate) fn set_counts_charge_ratio_override(&mut self, ratio: Option<f64>) {
-        let previous = self.counts_charge_ratio();
+        let previous = self.exposure().ok();
         self.counts_charge_ratio_override = ratio;
-        if self.counts_charge_ratio() != previous {
+        if self.exposure().ok() != previous {
             self.settings_changed();
             if self.normalized.is_some()
                 && self.sample_data.is_some()
@@ -551,8 +578,8 @@ impl Default for AppState {
 
             geometry: Geometry::default(),
             file_geometry: Geometry::default(),
-            proton_charge_sample: 1.0,
-            proton_charge_ob: 1.0,
+            proton_charge_sample: None,
+            proton_charge_ob: None,
 
             energies: None,
 

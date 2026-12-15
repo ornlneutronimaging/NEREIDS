@@ -6,6 +6,8 @@ struct Acquisition {
     geometry: Geometry,
     proton_charges: [f64; 2],
     exposure_override: Option<f64>,
+    #[serde(default)]
+    exposure_entered: Option<bool>,
 }
 
 pub(super) fn write_acquisition(g: &hdf5::Group, s: &ProjectSnapshot) -> Result<(), IoError> {
@@ -19,6 +21,7 @@ pub(super) fn write_acquisition(g: &hdf5::Group, s: &ProjectSnapshot) -> Result<
             },
             proton_charges: [s.proton_charge_sample, s.proton_charge_ob],
             exposure_override: s.counts_charge_ratio_override,
+            exposure_entered: s.exposure_entered,
         },
     )
 }
@@ -29,6 +32,7 @@ pub(super) fn read_acquisition(g: &hdf5::Group, s: &mut ProjectSnapshot) -> Resu
     s.delay_us = a.geometry.time_zero_us.unwrap_or(f64::NAN);
     [s.proton_charge_sample, s.proton_charge_ob] = a.proton_charges;
     s.counts_charge_ratio_override = a.exposure_override;
+    s.exposure_entered = a.exposure_entered;
     Ok(())
 }
 

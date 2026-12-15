@@ -67,6 +67,7 @@ pub struct ProjectSnapshot {
     pub delay_us: f64,
     pub proton_charge_sample: f64,
     pub proton_charge_ob: f64,
+    pub exposure_entered: Option<bool>,
 
     pub isotope_z: Vec<u32>,
     pub isotope_a: Vec<u32>,
@@ -267,6 +268,7 @@ impl Default for ProjectSnapshot {
             delay_us: 0.0,
             proton_charge_sample: 0.0,
             proton_charge_ob: 0.0,
+            exposure_entered: None,
             isotope_z: vec![],
             isotope_a: vec![],
             isotope_symbol: vec![],

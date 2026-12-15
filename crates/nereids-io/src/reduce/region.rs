@@ -26,7 +26,10 @@ pub fn resolve_exposure(
         positive("proton charge ratio", sample / open)?;
         return Ok(Exposure::ProtonCharges { sample, open });
     }
-    Ok(Exposure::Equal)
+    Err(IoError::InvalidParameter(
+        "Supply both sample and open-beam proton charges or a sample-to-open-beam exposure ratio."
+            .into(),
+    ))
 }
 
 pub fn combine_masks(

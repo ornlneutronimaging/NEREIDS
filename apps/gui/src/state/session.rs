@@ -30,6 +30,8 @@ pub(crate) struct SessionCache {
     pub(crate) proton_charge_sample: f64,
     /// Proton charge open beam.
     pub(crate) proton_charge_ob: f64,
+    #[serde(default)]
+    exposure_entered: Option<bool>,
     /// Isotope list: (z, a, symbol, density, enabled).
     pub(crate) isotopes: Vec<CachedIsotope>,
     /// Selected ENDF library name.
@@ -134,8 +136,9 @@ impl SessionCache {
             flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
             delay_us: state.geometry.time_zero_us,
             temperature_k: state.temperature_k,
-            proton_charge_sample: state.proton_charge_sample,
-            proton_charge_ob: state.proton_charge_ob,
+            proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
+            proton_charge_ob: state.proton_charge_ob.unwrap_or_default(),
+            exposure_entered: Some(state.exposure_entered()),
             isotopes: state
                 .isotope_entries
                 .iter()
@@ -221,8 +224,6 @@ impl SessionCache {
         state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
         state.geometry.time_zero_us = self.delay_us;
         state.temperature_k = self.temperature_k;
-        state.proton_charge_sample = self.proton_charge_sample;
-        state.proton_charge_ob = self.proton_charge_ob;
 
         state.isotope_entries = self
             .isotopes
@@ -301,9 +302,19 @@ impl SessionCache {
         }
         state.counts_fit_anorm = self.counts_fit_anorm;
         state.baseline_enabled = self.baseline_enabled;
-        state.counts_charge_ratio_override = self
+        let ratio = self
             .counts_charge_ratio_override
             .or_else(|| self.legacy_charge_ratio.filter(|&c| c != 1.0));
+        if let Some(message) = state.restore_exposure(
+            self.proton_charge_sample,
+            self.proton_charge_ob,
+            ratio,
+            self.exposure_entered,
+        ) {
+            state
+                .notices
+                .warn(message, message.into(), crate::notice::Action::Review);
+        }
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;
     }

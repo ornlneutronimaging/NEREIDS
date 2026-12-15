@@ -89,6 +89,11 @@ pub(crate) fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str
     if entries.into_iter().any(|s| s != EndfStatus::Loaded) {
         return Some("Wait for nuclear data in Set up.");
     }
+    if step == Analyze
+        && let Some(reason) = normalize::exposure_required(state)
+    {
+        return Some(reason);
+    }
     if step == Analyze && (state.normalized.is_none() || state.energies.is_none()) {
         return Some("Normalize the data first.");
     }

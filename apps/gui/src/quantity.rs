@@ -19,7 +19,7 @@ const fn quantity(name: &'static str, unit: &'static str, digits: usize, lower: 
 }
 pub(crate) const ATOMIC_NUMBER: RangeInclusive<u32> = 1..=118;
 pub(crate) const MASS_NUMBER: RangeInclusive<u32> = 1..=999;
-pub(crate) const CHARGE_RANGE: RangeInclusive<f64> = 0.001..=1e6;
+pub(crate) const CHARGE_RANGE: RangeInclusive<f64> = f64::MIN_POSITIVE..=f64::MAX;
 const CONCENTRATION_PPM: RangeInclusive<f64> = 0.1..=1e6;
 pub(crate) const SIGNAL_TO_NOISE: RangeInclusive<f64> = 0.1..=10.;
 pub(crate) const INCIDENT_RANGE: RangeInclusive<f64> = 1.0..=1e8;

@@ -339,7 +339,6 @@ impl _Dataset {
             Measurement::Counts { exposure, .. } => Some(match exposure {
                 analysis::Exposure::Override(_) => "explicit",
                 analysis::Exposure::ProtonCharges { .. } => "charges",
-                analysis::Exposure::Equal => "equal",
             }),
             _ => None,
         }

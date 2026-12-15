@@ -392,7 +392,8 @@ mod tests {
         assert!((s[0] - 5_f64.sqrt() / 2.).abs() < 1e-14);
         state.sample_data = Some(Arc::new(ndarray::arr3(&[[[1., 9.]], [[1., 2.]]])));
         state.open_beam_data = Some(Arc::new(ndarray::arr3(&[[[2., 10.]], [[0., 0.]]])));
-        state.proton_charge_sample = 2.;
+        state.proton_charge_sample = Some(2.);
+        state.proton_charge_ob = Some(1.);
         state.dead_pixels = None;
         let nereids_analysis::SpectrumData {
             values: t,

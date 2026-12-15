@@ -192,7 +192,6 @@ pub enum PixelFailure {
 pub enum Exposure {
     Override(f64),
     ProtonCharges { sample: f64, open: f64 },
-    Equal,
 }
 
 impl Exposure {
@@ -200,7 +199,6 @@ impl Exposure {
         match self {
             Self::Override(ratio) => ratio,
             Self::ProtonCharges { sample, open } => sample / open,
-            Self::Equal => 1.,
         }
     }
 }
