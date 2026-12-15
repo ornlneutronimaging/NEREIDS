@@ -39,7 +39,8 @@ fn dataset(
     } else {
         let norm = norm.ok_or_else(crate::notice::operation::missing_spectrum)?;
         let uncertainty = nereids_analysis::transmission_uncertainty(
-            (!state.uncertainty_is_estimated).then(|| norm.uncertainty.clone()),
+            (!state.uncertainty_is_estimated && !replay.is_some_and(|m| m.unweighted))
+                .then(|| norm.uncertainty.clone()),
             replay.map_or(state.unweighted, |m| m.unweighted),
         )?;
         Measurement::Transmission {
