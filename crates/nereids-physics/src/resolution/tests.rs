@@ -1,22 +1,8 @@
 use super::ikeda_carpenter::{EnergyLaw, IkedaCarpenterParams, SynthesisGrid, ic_pulse};
 use super::*;
 
-fn instrument(path: f64) -> Resolution {
-    Resolution::Gaussian(GaussianParams::new(path, 1.0, 0.0, 0.0).unwrap())
-}
-
-fn pulse(path: f64) -> Resolution {
-    let grid = SynthesisGrid {
-        e_min_ev: 1.0,
-        e_max_ev: 150.0,
-        n_energies: 2,
-        n_tau: 4001,
-    };
-    let params = IkedaCarpenterParams::constant(1.0, 0.25, 0.25);
-    Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, path, &grid).unwrap()))
-}
-
-use refinement::triangle;
+mod fixtures;
+use fixtures::{instrument, moderator, pulse, triangle};
 
 #[test]
 fn error_function_values() {
@@ -207,9 +193,18 @@ fn gaussian_widths_and_quadrature() {
     ] {
         let res = Resolution::Gaussian(g);
         let grid = working_grid(&energies, &res, &[], 0).unwrap();
-        let y = res
-            .broaden(&grid, &grid.extend_spectrum(&impulse).unwrap())
+        let nearest = res
+            .broaden_sampled(&energies, &impulse, SpectrumEnds::Nearest)
             .unwrap();
+        let supported = res
+            .broaden_sampled(&energies, &impulse, SpectrumEnds::Supported)
+            .unwrap();
+        assert_eq!(nearest.extensions.len(), 2);
+        assert_eq!(supported.unsupported_points, nearest.unsupported_points);
+        assert!(supported.values[0].is_nan() && supported.values[500].is_nan());
+        assert!(supported.extensions.is_empty());
+        let y = nearest.values;
+        assert_eq!(supported.values[250], y[250]);
         let variance = y
             .iter()
             .zip(&energies)
@@ -429,24 +424,6 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
         (horizon - 42.92530304643272).abs() < 0.15,
         "horizon {horizon}"
     );
-}
-
-fn moderator(r: f64, beta: f64, burst: f64, channel: f64) -> IkedaCarpenter {
-    let grid = SynthesisGrid {
-        e_min_ev: 5.,
-        e_max_ev: 300.,
-        n_energies: 3,
-        n_tau: 129,
-    };
-    let p = IkedaCarpenterParams {
-        alpha: EnergyLaw::SqrtE { a0: 0.48, a1: 0.27 },
-        burst_sigma_us: Some(burst),
-        channel_fwhm_us: Some(channel),
-        ..IkedaCarpenterParams::constant(1., beta, r)
-    };
-    let mut ic = IkedaCarpenter::new(p, 25., &grid).unwrap();
-    ic.coverage = KernelCoverage::nearest();
-    ic
 }
 
 fn check_moderator_bins(nested: bool) {

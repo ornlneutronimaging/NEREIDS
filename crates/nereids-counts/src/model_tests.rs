@@ -1,4 +1,5 @@
 use super::*;
+mod empty;
 use crate::model::CountsModel;
 use nereids_core::{types::Isotope, units::EnergyScale};
 use nereids_endf::resonance::{ResonanceData, Tab1};
@@ -51,6 +52,7 @@ fn close(a: f64, b: f64, tol: f64) {
 
 #[test]
 fn density_gain_and_log_transmission_variance() {
+    empty::background();
     let f = fit_counts(&data(1), &calibration(), &config()).unwrap();
     close(f.densities[0], -(0.4_f64).ln() / 2.0, 1e-8);
     close(

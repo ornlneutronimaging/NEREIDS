@@ -292,10 +292,12 @@ impl IkedaCarpenter {
         let ln_lo = grid.e_min_ev.ln();
         let ln_hi = grid.e_max_ev.ln();
         let denom = (grid.n_energies - 1) as f64;
-        let ref_energies: Vec<f64> = (0..grid.n_energies)
+        let mut ref_energies: Vec<f64> = (0..grid.n_energies)
             .map(|i| (ln_lo + (i as f64 / denom) * (ln_hi - ln_lo)).exp())
             .collect();
 
+        ref_energies[0] = grid.e_min_ev;
+        ref_energies[grid.n_energies - 1] = grid.e_max_ev;
         super::validate_reference_times(&ref_energies, flight_path_m)?;
         if ref_energies.iter().any(|&e| {
             let a = params.alpha.eval(e);

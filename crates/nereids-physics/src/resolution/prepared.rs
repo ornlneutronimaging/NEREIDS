@@ -8,7 +8,7 @@ struct Run {
 }
 
 #[derive(Debug)]
-struct Row {
+pub(super) struct Row {
     runs: Box<[Run]>,
     mass: f64,
 }
@@ -30,7 +30,13 @@ impl Row {
         Self { runs, mass }
     }
 
-    fn apply(&self, spectrum: &[f64]) -> Result<f64, ResolutionError> {
+    pub(super) fn span(&self) -> Result<(usize, usize), ResolutionError> {
+        let first = self.runs.first().ok_or(ResolutionError::GridRange)?;
+        let last = self.runs.last().ok_or(ResolutionError::GridRange)?;
+        Ok((first.start, last.start + last.weights.len() - 1))
+    }
+
+    pub(super) fn apply(&self, spectrum: &[f64]) -> Result<f64, ResolutionError> {
         if self.mass == 0.0 {
             return Err(ResolutionError::GridRange);
         }
@@ -49,7 +55,7 @@ pub(super) struct Prepared {
     pub(super) resolution: Resolution,
     energies: Box<[f64]>,
     data_indices: Box<[usize]>,
-    rows: Box<[Row]>,
+    pub(super) rows: Box<[Row]>,
 }
 
 impl Prepared {

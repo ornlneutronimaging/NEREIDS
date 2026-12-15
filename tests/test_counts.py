@@ -238,6 +238,11 @@ def test_moderator_roles():
         2, 400, extend_response_nearest=True)
     with pytest.warns(UserWarning, match="200 to 201 eV"):
         assert nearest.kernel_at(201.) == nearest.kernel_at(200.)
+    exact = nereids.IkedaCarpenter(
+        10., 3., 30., nereids.EnergyLaw.const(1.), .25, nereids.EnergyLaw.const(.25), 2, 400)
+    table = exact.as_tabulated()
+    assert tuple(table.energy_range) == (3., 30.)
+    nereids.apply_resolution(np.linspace(3., 30., 100), np.ones(100), table, ends="supported")
     short = dict(family="moderator", flight_path_m=10., grid=(5., 45., 8, 150),
                  shape=[.48, .27, .2, 0., 0., 0.], temperature_k=0., t0_us=0.)
     for path in ("counts", "transmission"):
