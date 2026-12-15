@@ -11,5 +11,5 @@ def test_moderator_delay_on_linear_spectrum():
         nereids.EnergyLaw.const(0.25), 2, 400, extend_response_nearest=True,
     )
     spectrum = 0.6 + 0.005 * (times - 200.0)
-    measured = nereids.apply_resolution(energies, spectrum, moderator)
+    measured = nereids.apply_resolution(energies, spectrum, moderator, ends="nearest")
     assert abs(measured[120] - 0.58) < 1e-6
