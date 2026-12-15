@@ -114,7 +114,13 @@ fn test_histogram_known_events() {
         height: 1,
         width: 1,
     };
-    let data = load_nexus_events_with_unit(&path, &params, Some("ns")).unwrap();
+    assert!(
+        load_nexus_events_with_unit(&path, &params, Some("ns"))
+            .unwrap_err()
+            .to_string()
+            .contains("conflicts")
+    );
+    let data = load_nexus_events_with_unit(&path, &params, Some("seconds")).unwrap();
     assert_eq!(data.counts.into_raw_vec_and_offset().0, [1., 1.]);
     assert_eq!(data.event_stats.unwrap().dropped_non_finite, 1);
 }
@@ -318,6 +324,19 @@ fn create_test_events_with_units<T: hdf5::H5Type>(
 
 #[test]
 fn test_tof_scale_to_us_table() {
+    assert!(matches!(
+        axis_scale(Some(" "), None),
+        Err(IoError::MissingTimeUnits)
+    ));
+    assert_eq!(axis_scale(Some(""), Some("us")).unwrap(), 1.);
+    assert!(axis_scale(Some("us"), Some("ns")).is_err());
+    assert_eq!(axis_scale(Some("microseconds"), Some("us")).unwrap(), 1.);
+    assert!(
+        axis_scale(Some("us"), Some("ticks"))
+            .unwrap_err()
+            .to_string()
+            .contains("Supplied")
+    );
     assert!(matches!(
         tof_scale_to_us(None),
         Err(IoError::MissingTimeUnits)
