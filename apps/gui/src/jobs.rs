@@ -197,6 +197,7 @@ macro_rules! session {
                 preview_image,
                 hdf5_tree,
                 dirty_from,
+                sources,
                 provenance_log,
                 tile_display,
                 project_file_path,

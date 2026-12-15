@@ -240,6 +240,7 @@ pub(crate) enum ResolutionMode {
     Tabulated {
         path: PathBuf,
         data: Option<Arc<nereids_physics::resolution::TabulatedResolution>>,
+        source: Option<Arc<nereids_io::project::sources::Source>>,
         error: Option<String>,
     },
 }
@@ -290,11 +291,13 @@ impl PartialEq for ResolutionMode {
                     path: p1,
                     data: d1,
                     error: e1,
+                    ..
                 },
                 Self::Tabulated {
                     path: p2,
                     data: d2,
                     error: e2,
+                    ..
                 },
             ) => match (d1, d2) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -327,6 +330,43 @@ pub(crate) struct DetectTraceEntry {
 }
 
 impl AppState {
+    pub(crate) fn linked_sources(&self) -> nereids_io::project::sources::Sources {
+        let mut links = self.sources.clone();
+        if self.pixel_fit_result.is_none() {
+            links.fit_pulse = None;
+        }
+        if self.spatial_result.is_none() {
+            links.map_pulse = None;
+        }
+        links.pulse = match &self.resolution_mode {
+            ResolutionMode::Tabulated { source, .. } => links.pulse.or_else(|| source.clone()),
+            _ => None,
+        };
+        links
+    }
+
+    pub(crate) fn restore_pulse_links(&mut self) {
+        if self.pixel_fit_result.is_some() && self.sources.fit_pulse.is_none() {
+            self.sources.fit_pulse = self.sources.pulse.clone();
+        }
+        if self.spatial_result.is_some() && self.sources.map_pulse.is_none() {
+            self.sources.map_pulse = self.sources.pulse.clone();
+        }
+    }
+
+    pub(crate) fn fitted_pulse(&mut self, map: bool) {
+        let pulse = match &self.resolution_mode {
+            ResolutionMode::Tabulated { source, .. } if self.resolution_enabled => source.clone(),
+            _ => None,
+        };
+        self.sources.pulse = pulse.clone();
+        if map {
+            self.sources.map_pulse = pulse;
+        } else {
+            self.sources.fit_pulse = pulse;
+        }
+    }
+
     pub(crate) fn measurement(&self) -> Option<(InputMode, PathBuf)> {
         let path = match self.input_mode {
             InputMode::TiffPair | InputMode::TransmissionTiff => self.sample_path.as_ref(),

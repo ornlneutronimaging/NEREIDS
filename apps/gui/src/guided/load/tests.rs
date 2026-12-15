@@ -139,6 +139,25 @@ fn reference_measurement(dir: &std::path::Path) {
     state.reference_groups = crate::panel_settings::transmission(&state).spectrum.groups;
     state.reference.temperature_k = Some(312.);
     state.reference.densities = vec![Some(0.08)];
+    let project = dir.join("linked.h5");
+    let bytes = std::fs::read(&original).unwrap();
+    std::fs::copy(&other, &original).unwrap();
+    nereids_io::project::save_project(&project, &crate::project::snapshot_from_state(&state))
+        .unwrap();
+    let mut reopened = AppState::default();
+    crate::project::load_project_from_path(&mut reopened, &project);
+    crate::jobs::wait(&mut reopened);
+    assert!(reopened.notices.latest.detail.contains("Source changed:"));
+    assert!(
+        reopened
+            .notices
+            .latest
+            .detail
+            .contains("offset-histogram.h5")
+    );
+    assert_eq!(reopened.reference, state.reference);
+    assert_eq!(reopened.hdf5_path.as_ref(), Some(&original));
+    std::fs::write(&original, bytes).unwrap();
     let saved = SessionCache::from_state(&state).unwrap();
     let mut resumed = crate::state::resume_session(&saved);
     assert!(
