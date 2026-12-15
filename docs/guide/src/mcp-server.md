@@ -144,6 +144,22 @@ without a declared kind uses that format. Counts use Poisson statistics.
 Remove `uncertainty` and `unweighted` from counts inputs and calibration.
 Data fields that do not apply to the selected source raise an error.
 
+Dry runs execute the fit without writing artifacts. Compare `validation` in a
+dry run with `results` after writing. Both include the energy range, bin count
+and any crop. `inputs_used` records the detector selection, mask and detection
+counts, exposure source, weighting choice and map spectrum retention.
+`provenance` records the axis, geometry, exposure and calibration.
+`provenance.settings` includes the response, solver settings, background
+and integration policy. Its `spectrum` section gives temperature, normalization,
+energy limits, excluded bins and group densities with their bounds.
+The resolved output directory is `validation.output_dir` for a dry run
+and `output_dir` for a completed run.
+
+For completed runs, `validation_warnings` is an alias for `warnings` in both
+the response and saved summary. If the summary cannot be written after
+the fit archive is saved, the tool reports `success: false`, the error,
+`dataset_path`, `output_npz` and the warnings from the run.
+
 ## Dataset Manifests
 
 The workflow tools look for one of these files in the dataset directory:
@@ -307,3 +323,8 @@ Divide by `degrees_of_freedom_map` where it is positive to obtain the reduced st
 
 The JSON summary is strict JSON: non-finite fit values are represented as
 `null`, not `NaN` or `Infinity`.
+
+For validation and dry runs, set `details=true` to include long numeric arrays.
+By default, `omitted_arrays` lists the paths and lengths of numeric arrays with
+more than 128 entries in `inputs_used` and `provenance`. Their values appear as
+`null` in the compact reply. Execution keeps the complete arrays.
