@@ -197,6 +197,7 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     state.export_format = crate::state::ExportFormat::Tiff;
     state.export_directory = Some(dir.path().to_owned());
     state.spatial_result = Some(std::sync::Arc::new(crate::fit_display::MapDisplay {
+        n_converged: 1,
         isotope_labels: ["Hf (nat)", "Fe-56", "W"].map(String::from).to_vec(),
         density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
         uncertainty_maps: [0.1, 0.2, 0.3].map(|v| ndarray::arr2(&[[v]])).to_vec(),
@@ -227,7 +228,7 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     feedback::export(state);
     let report = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
     assert!(report.contains("Mean bulk density (atoms/barn)"));
-    assert!(report.contains("| Hf (nat) | 1.000000e0 |"));
+    configuration::check_statistics(&report);
     assert!(report.contains("| Fe-56 | 2.000000e0 |"));
     assert!(report.contains("| W | 3.000000e0 |"));
     state.export_format = crate::state::ExportFormat::Hdf5;
