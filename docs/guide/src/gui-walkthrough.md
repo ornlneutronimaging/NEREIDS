@@ -123,8 +123,15 @@ If matching the error would require more than 17 significant digits,
 each number gets its own exponent to keep the label short without losing
 precision. Display rounding leaves stored results and exports unchanged.
 
-**Fit quality** reports deviance per degree of freedom for
-counts or χ² per degree of freedom for transmission. Check **Residuals** for
+The fit shows deviance per degree of freedom for counts or χ² per degree
+of freedom for transmission. For a weighted fit with *n* positive degrees
+of freedom, the approximate reference is 1 with a standard deviation of
+√(2/*n*). For example, a reduced statistic of 2 with 8 degrees of freedom
+is two standard deviations above 1. This comparison assumes a suitable
+model and independent observations with the stated uncertainties.
+It can be inaccurate for sparse counts or parameters on a bound.
+Unweighted fits and saved values without degrees of freedom have no
+reference. Check **Residuals** for
 structure the model missed and **Provenance** for the settings used.
 
 ![Results showing the fitted spectrum and parameter estimates](images/counts-results-light-1440.png)
