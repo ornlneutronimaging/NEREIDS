@@ -101,6 +101,30 @@ derivatives. Python callers use `doppler_broaden(energies, data, temperature_k,
 channel="total")` for one channel in barns. The kernel is given in the SAMMY
 manual, Eq. III B1.7.
 
+### Sample temperature of a Debye solid
+
+A separate conversion requires a material-specific Debye temperature and the
+energy, total natural width and target-to-neutron mass ratio of each line.
+Use one Debye temperature only for sites it represents. A common fitted
+temperature across different materials need not have one physical inverse.
+
+With $x$ the phonon energy divided by the Debye energy, solve
+
+$$T_{eff} = \frac{3\Theta_D}{2} \int_0^1 x^3 \coth(\Theta_D x/(2T))\,dx.$$
+
+The positive-temperature inverse exists above $3\Theta_D/8$ and becomes
+ill-conditioned close to that limit. The calculation integrates the thermal
+part with 48 Gauss–Legendre nodes up to the smaller of the Debye energy and
+$64 k_B T$, and bisects between zero and the effective temperature.
+
+**Keep the caution with the estimate.** Weak binding requires
+$(\Gamma/2 + \sqrt{E k_B T_{eff}/\mathrm{AWR}})/(k_B\Theta_D)$
+much greater than one for *every* contributing line. The source gives no
+numeric pass threshold. A returned temperature does not establish validity.
+
+S. C. Vogel et al., *Neutron Resonance Spectroscopy Applications for Nuclear
+Fuel Characterization*, M3NT-18LA020201016 (2018), §2.1, p. 22, Eqs. 18–21.
+
 ### Resolution Broadening
 
 Instrument resolution broadening from flight-path uncertainty, timing jitter,
