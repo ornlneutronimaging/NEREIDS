@@ -47,7 +47,7 @@ pub(super) fn counting_weights() {
 
 pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
     let pixel = predict_pixel(data, isotopes, map, 0, 0).unwrap();
-    if map.provenance.settings.path == FitPath::Transmission {
+    if map.provenance.settings.path == FitPath::Transmission && map.provenance.exposure.is_some() {
         assert!(
             pixel
                 .low_count_warning

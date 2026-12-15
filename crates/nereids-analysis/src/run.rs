@@ -319,6 +319,7 @@ pub fn predict_bins(
     beam: &[f64],
     level: usize,
 ) -> Result<PredictionReport<Arc<Provenance>>, AnalysisError> {
+    check_estimator(dataset, settings.path)?;
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     let mut provenance = inputs.provenance.clone();
     let (predicted, minimum) = match settings.path {
@@ -332,6 +333,18 @@ pub fn predict_bins(
     })
 }
 
+fn check_estimator(dataset: &Dataset, path: FitPath) -> Result<(), AnalysisError> {
+    match (&dataset.measurement, path) {
+        (Measurement::Counts { .. }, FitPath::Transmission) => Err(AnalysisError::Input(
+            "Use the counts likelihood for paired sample and open-beam data.".into(),
+        )),
+        (Measurement::Transmission { .. }, FitPath::Counts) => Err(AnalysisError::Input(
+            "Use the transmission fit for supplied transmission data.".into(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 pub fn fit(
     dataset: &Dataset,
     selection: &Selection,
@@ -340,6 +353,7 @@ pub fn fit(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<FitReport, AnalysisError> {
+    check_estimator(dataset, settings.path)?;
     if settings.region_nuisance.is_some() {
         return Err(AnalysisError::Input(
             "Run a transmission map to hold regional nuisance estimates.".into(),
@@ -388,6 +402,7 @@ pub(super) fn calibrate_once(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
+    check_estimator(dataset, settings.path)?;
     if settings.region_nuisance.is_some() {
         return Err(AnalysisError::Input(
             "Run a transmission map to hold regional nuisance estimates.".into(),
@@ -504,6 +519,7 @@ pub fn map_with_region(
     progress: &Progress<'_>,
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<(MapReport, RegionalFit), AnalysisError> {
+    check_estimator(dataset, settings.path)?;
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     if excluded
         .is_some_and(|m| settings.path != FitPath::Transmission || m.dim() != dataset.shape())

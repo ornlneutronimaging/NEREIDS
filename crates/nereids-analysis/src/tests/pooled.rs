@@ -64,6 +64,26 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings, counts: FitS
         omitted[(5, y, x)] = true;
     }
     let mask = Array2::from_elem((2, 2), true);
+    assert!(matches!(
+        map_with_region(&data, &mask, isotopes, &settings, None, &|_, _, _| false, Some(&omitted)),
+        Err(AnalysisError::Input(message)) if message.to_string().contains("counts likelihood")
+    ));
+    let t0: f64 = (3. + 5. + 4.) / (2. * (4. + 6. + 0.));
+    let t1: f64 = (6. + 2.) / (2. * (5. + 3.));
+    let w0 = 1. / (t0 * t0 * (1. / 12. + 1. / 10.));
+    let w1 = 1. / (t1 * t1 * (1. / 8. + 1. / 8.));
+    let w4 = (2_f64 * (2. + 3. + 4.)).powi(2) / 0.5;
+    data.measurement = Measurement::Transmission {
+        values: cube([[t0; 4], [t1; 4], [1.; 4], [1.; 4], [0.; 4], [1.; 4]]),
+        uncertainty: Uncertainty::Supplied(cube([
+            [(3. / w0).sqrt(); 4],
+            [(2. / w1).sqrt(); 4],
+            [1.; 4],
+            [f64::INFINITY; 4],
+            [(3. / w4).sqrt(); 4],
+            [1.; 4],
+        ])),
+    };
     let (_, regional) = map_with_region(
         &data,
         &mask,
@@ -81,11 +101,6 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings, counts: FitS
         .find(|e| e.name == "normalization coefficient 1")
         .unwrap();
 
-    let t0 = (3. + 5. + 4.) / (2. * (4. + 6. + 0.));
-    let t1 = (6. + 2.) / (2. * (5. + 3.));
-    let w0 = 1. / (t0 * t0 * (1. / 12. + 1. / 10.));
-    let w1 = 1. / (t1 * t1 * (1. / 8. + 1. / 8.));
-    let w4 = (2_f64 * (2. + 3. + 4.)).powi(2) / 0.5;
     let weight = w0 + w1 + w4;
     let mean = (t0 * w0 + t1 * w1) / weight;
     let error = 1. / weight.sqrt();
@@ -126,7 +141,16 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings, counts: FitS
 }
 
 pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
+    let measured = |first| {
+        let mut values = Array3::from_elem((16, 1, 1), 0.5);
+        values[[0, 0, 0]] = first;
+        Measurement::Transmission {
+            values: Arc::new(values),
+            uncertainty: Uncertainty::Supplied(Arc::new(Array3::from_elem((16, 1, 1), 0.01))),
+        }
+    };
     let mut shifted = d.clone();
+    shifted.measurement = measured(0.5);
     shifted.geometry = Geometry {
         time_zero_us: Some(0.),
         flight_path_m: Some(25.),
@@ -164,17 +188,14 @@ pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &
         unreachable!()
     };
     Arc::make_mut(sample)[[0, 0, 0]] = f64::NAN;
-    for settings in [t, c] {
+    let mut transmission = d.clone();
+    transmission.measurement = measured(f64::NAN);
+    for (d, settings) in [(&transmission, t), (&d, c)] {
         let mut s = settings.clone();
         let run = |s: &FitSettings| {
-            fit(
-                &d,
-                &Selection::Pixel(0, 0),
-                isotopes,
-                s,
-                None,
-                &|_, _, _| false,
-            )
+            fit(d, &Selection::Pixel(0, 0), isotopes, s, None, &|_, _, _| {
+                false
+            })
             .unwrap()
         };
         for window in [None, Some((0.01, 100.))] {

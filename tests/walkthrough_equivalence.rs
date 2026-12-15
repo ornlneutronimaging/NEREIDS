@@ -1,8 +1,8 @@
 #[path = "../apps/gui/src/walkthrough/fixture.rs"]
 mod fixture;
 use nereids_analysis::{
-    Axis, Dataset, FitGroup, FitPath, FitReport, FitSettings, Geometry, Isotopes, Measurement,
-    Param, Rect, Selection, Statistic, fit,
+    Axis, Dataset, FitGroup, FitPath, FitSettings, Geometry, Isotopes, Measurement, Param, Rect,
+    Selection, Statistic, fit,
 };
 use nereids_core::units::EnergyScale;
 use nereids_counts as counts;
@@ -54,7 +54,6 @@ fn compare(
     selection: &Selection,
     isotopes: &Isotopes,
     config: &FitSettings,
-    actual: &FitReport,
     reference: bool,
 ) {
     let scale = EnergyScale {
@@ -87,6 +86,33 @@ fn compare(
             .collect(),
         Selection::Map(_) => unreachable!(),
     };
+    let mut source = dataset.clone();
+    let mut values = Vec::new();
+    let mut sigma = Vec::new();
+    if config.path == FitPath::Transmission {
+        let ratios = sample.as_ref() / open_beam.as_ref();
+        let errors = ndarray::Zip::from(&ratios)
+            .and(open_beam.view())
+            .map_collect(|&t, &o| (t * (1. + t) / o).sqrt());
+        for i in 0..times.len() {
+            let mut sum = 0.;
+            let mut error = 0_f64;
+            for &(y, x) in &pixels {
+                let index = [i, y, x];
+                assert!(errors[index].is_finite() && errors[index] > 0.);
+                sum += ratios[index];
+                error = error.hypot(errors[index]);
+            }
+            values.push(sum / pixels.len() as f64);
+            sigma.push(error / pixels.len() as f64);
+        }
+        source.measurement = Measurement::Transmission {
+            values: ratios.into(),
+            uncertainty: nereids_analysis::Uncertainty::Supplied(errors.into()),
+        };
+    }
+    let dataset = &source;
+    let actual = fit(dataset, selection, isotopes, config, None, &|_, _, _| false).unwrap();
     let [sample, open] = [sample, open_beam].map(|arm| {
         (0..arm.dim().0)
             .map(|k| {
@@ -97,21 +123,6 @@ fn compare(
             })
             .collect::<Vec<_>>()
     });
-    let (values, sigma): (Vec<_>, Vec<_>) = sample
-        .iter()
-        .zip(&open)
-        .map(|(&s, &o)| {
-            if o == 0 {
-                return (0., f64::INFINITY);
-            }
-            let ratio = s as f64 / o as f64;
-            let variance = if s == 0 { 0.5 } else { s as f64 };
-            (
-                ratio,
-                ((1. / o as f64).powi(2) * (variance + ratio.powi(2) * o as f64)).sqrt(),
-            )
-        })
-        .unzip();
     match config.path {
         FitPath::Transmission => {
             let groups = [
@@ -495,14 +506,11 @@ fn seeded_walkthrough_fits() {
                         density: nereids_analysis::defaults::density(v),
                     })
                     .collect();
-                let report =
-                    fit(&d, &selection, &isotopes, &config, None, &|_, _, _| false).unwrap();
                 compare(
                     &d,
                     &selection,
                     &isotopes,
                     &config,
-                    &report,
                     reference && matches!(selection, Selection::Pixel(..)),
                 );
             }
