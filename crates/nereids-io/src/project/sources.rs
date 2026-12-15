@@ -94,6 +94,16 @@ impl Source {
         })
     }
 
+    pub fn same_files(&self, other: &Self) -> bool {
+        fn files(source: &Source) -> impl Iterator<Item = (&Path, &String)> {
+            source
+                .sha256
+                .iter()
+                .map(|(path, hash)| (path.strip_prefix(&source.path).unwrap_or(path), hash))
+        }
+        files(self).eq(files(other))
+    }
+
     pub fn baseline(path: &Path) -> Option<Arc<Self>> {
         Self::read(path, false).ok().map(Arc::new)
     }
