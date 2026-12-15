@@ -6,6 +6,15 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
     use hdf5::types::VarLenUnicode;
     let copy = path.with_file_name("reports.h5");
     std::fs::copy(path, &copy).unwrap();
+    hdf5::File::open_rw(&copy)
+        .unwrap()
+        .unlink("results/map_report/status_counts")
+        .unwrap();
+    let recovered = load_project(&copy).unwrap();
+    assert_eq!(
+        recovered.reports.map.unwrap().status_counts,
+        saved.reports.map.as_ref().unwrap().status_counts
+    );
     let read_fit = |record: &str| {
         let file = hdf5::File::open_rw(&copy).unwrap();
         file.unlink("results/fit_report").unwrap();
