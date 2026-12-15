@@ -46,12 +46,29 @@ impl InstrumentResponse {
         }
     }
 
+    fn for_prediction(&self) -> Self {
+        match self.resolution().cloned() {
+            None => Self::NoBroadening,
+            Some(mut r) => {
+                if r.coverage().is_some_and(|c| c.allows_nearest()) {
+                    r.set_coverage(nereids_physics::resolution::KernelCoverage::nearest());
+                }
+                Self::Measured(r)
+            }
+        }
+    }
+
     pub fn provenance(&self) -> PredictionProvenance {
         let instrument = match self {
             Self::NoBroadening => TransmissionInstrument::NoBroadening,
             Self::Measured(r) => TransmissionInstrument::Measured(calibration::save_resolution(r)),
         };
         PredictionProvenance {
+            extensions: self
+                .resolution()
+                .and_then(Resolution::coverage)
+                .map(|c| c.extensions())
+                .unwrap_or_default(),
             instrument,
             flight_path_m: self.resolution().map(Resolution::flight_path_m),
         }

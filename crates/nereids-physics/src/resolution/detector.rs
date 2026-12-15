@@ -430,7 +430,7 @@ impl DetectorQuadrature {
                 interpolation.push((start, coefficients));
             }
         }
-        Ok(Self {
+        let q = Self {
             grid,
             max_pre_origin_fraction,
             pre_origin_limit,
@@ -440,7 +440,19 @@ impl DetectorQuadrature {
             response,
             source,
             interpolation,
-        })
+        };
+        if resolution.coverage().is_some() {
+            let mut used = q
+                .grid
+                .nodes()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &t)| q.first_receiving_bin(i).map(|_| scale.energy_ev(t)));
+            if let Some(high) = used.next() {
+                resolution.check_range(used.next_back().unwrap_or(high), high)?;
+            }
+        }
+        Ok(q)
     }
 
     fn omitted_fraction(
