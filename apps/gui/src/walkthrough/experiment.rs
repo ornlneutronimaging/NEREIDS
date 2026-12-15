@@ -229,7 +229,7 @@ fn map(gui: &mut Gui, cancel: bool) {
         .as_ref()
         .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     assert_eq!(state.guided_step, GuidedStep::Results);
-    assert_eq!(results.n_total, fixture::SIDE * fixture::SIDE);
+    assert_eq!(results.n_total.unwrap(), fixture::SIDE * fixture::SIDE);
     assert_eq!(results.n_converged, results.n_total);
     assert!(!results.partial());
     assert!(state.inspecting_map());
@@ -307,7 +307,8 @@ fn map(gui: &mut Gui, cancel: bool) {
     }
     eprintln!(
         "{:?} map: {} fits, max absolute standardized error {worst}",
-        state.fit_input, results.n_total
+        state.fit_input,
+        results.n_total.unwrap()
     );
     eprintln!("Outliers {outliers:?}, worst pixel (x,y,isotope,value,error) {worst_pixel:?}");
     let moments = pulls.map(|p| {

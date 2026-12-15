@@ -537,6 +537,7 @@ pub(super) fn state_from_snapshot(
             rois: regions(snap.reports.map_rois.as_deref().unwrap_or(&snap.rois)),
             metric: snap.saved_metric,
             report: None,
+            pixel_counts: None,
             density_maps,
             uncertainty_maps,
             chi_squared_map,

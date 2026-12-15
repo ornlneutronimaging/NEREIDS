@@ -200,7 +200,17 @@ Return to **Analyze**, set the target to **Map** and choose **Fit map**.
 When both results are available, use **View** to switch between **Single fit**
 and **Map**. In the map view, select an isotope in **Map** to inspect its density.
 Choose **Fit status** and select a pixel to read its status. **Summary**
-reports convergence across the detector.
+counts converged fits, stops at round-off, failures, masked pixels and
+cancelled or unvisited pixels separately. Older maps without detailed
+outcomes use the convergence mask when available, then a saved count.
+If neither is available, the count is unknown. Among
+fitted pixels, a pixel may have both a parameter on a bound and one that
+cannot be estimated. A pixel counts once in each applicable category.
+
+The summary and its Markdown export use finite values at converged pixels,
+including those on a bound and excluding stops at round-off. Each pixel
+has equal weight. Pixel errors can be correlated, so the spread across
+pixels is not a standard error of the mean.
 
 ![Density map and the spectrum of the inspected pixel](images/counts-map-light-1440.png)
 
