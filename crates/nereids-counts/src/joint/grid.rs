@@ -1,3 +1,4 @@
+use super::endpoint::Empty;
 use super::score::Terms;
 use super::solve::{Reason, Solution, Stop};
 use super::*;
@@ -218,8 +219,13 @@ fn refine_to(
             let damping = previous
                 .as_ref()
                 .map_or_else(|| vec![0.; models.len()], |s| s.damping.clone());
+            let ends: Vec<_> = models.iter().map(|m| Empty::arm(m.data)).collect();
+            let evaluate = |i: usize, x: &[f64]| match ends[i] {
+                None => Terms::counts(&models[i], x),
+                Some(arm) => arm.profile(&models[i], x),
+            };
             let mut fit = layout
-                .solve_with(start, &budget, |i, x| Terms::counts(&models[i], x), damping)
+                .solve_with(start, &budget, evaluate, damping)
                 .map_err(|mut stop| {
                     stop.iterations += total;
                     stop.pixel = stop.pixel.map(|k| roster.included[k]);
@@ -230,6 +236,11 @@ fn refine_to(
             {
                 fit.damped_pixels = p.damped_pixels;
                 fit.max_damping = p.max_damping;
+            }
+            for (i, arm) in ends.into_iter().enumerate() {
+                if let Some(end) = arm {
+                    end.mark(&models[i], &mut fit.x[i], &layout, &mut fit.step.local[i]);
+                }
             }
             total += fit.iterations;
             fit.iterations = total;
@@ -329,4 +340,4 @@ pub(crate) fn check_grid(mut d: CountsData, mut cfg: CountsConfig, cal: Calibrat
 }
 
 mod reference;
-pub(crate) use reference::{boundary, check_reference, masked};
+pub(crate) use reference::{boundary, check_reference, masked, strip};

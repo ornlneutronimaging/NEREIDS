@@ -449,20 +449,30 @@ impl<'a> CountsModel<'a> {
             .runs()
             .map(|(q, edges)| q.translated_response(pulse, edges, 0.))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(self.evaluate_on(p, false, &probes)?.0)
+        Ok(self.evaluate_on(p, false, &probes, None)?.0)
     }
     pub(crate) fn evaluate(
         &self,
         p: &[f64],
         derivatives: bool,
     ) -> Result<(Vec<f64>, Vec<Vec<f64>>), CountsError> {
-        self.evaluate_on(p, derivatives, &self.prepared.quadratures)
+        self.evaluate_on(p, derivatives, &self.prepared.quadratures, None)
+    }
+    #[cfg(test)]
+    pub(crate) fn limiting_ratios(
+        &self,
+        p: &[f64],
+        opaque: &[bool],
+        mass: &mut Vec<f64>,
+    ) -> Result<(Vec<f64>, Vec<Vec<f64>>), CountsError> {
+        self.evaluate_on(p, true, &self.prepared.quadratures, Some((opaque, mass)))
     }
     fn evaluate_on(
         &self,
         p: &[f64],
         derivatives: bool,
         quadratures: &[DetectorQuadrature],
+        mut limit: Option<(&[bool], &mut Vec<f64>)>,
     ) -> Result<(Vec<f64>, Vec<Vec<f64>>), CountsError> {
         if p.len() != self.parameters.len() {
             return Err(CountsError::InvalidInput("incorrect parameter count"));
@@ -501,6 +511,9 @@ impl<'a> CountsModel<'a> {
         let mut direct = Vec::with_capacity(sample.capacity());
         let mut transmitted = Vec::with_capacity(sample.capacity());
         let mut log_energy = Vec::with_capacity(sample.capacity());
+        if let Some((_, mass)) = &mut limit {
+            mass.resize(self.prepared.energies.len(), 0.);
+        }
         for (j, &energy) in self.prepared.energies.iter().enumerate() {
             let Some(bin) = self.prepared.first_bins[j] else {
                 sample.push(0.);
@@ -509,7 +522,17 @@ impl<'a> CountsModel<'a> {
                 log_energy.push(0.);
                 continue;
             };
-            let tau: f64 = sigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
+            let mut tau: f64 = sigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
+            if let Some((opaque, mass)) = &mut limit {
+                let hit = sigma
+                    .iter()
+                    .zip(opaque.iter())
+                    .any(|(xs, &absent)| absent && xs[j] > 0.);
+                mass[j] = f64::from(hit);
+                if hit {
+                    tau = f64::INFINITY;
+                }
+            }
             let z = (energy / self.reference_energy).ln();
             let baseline = norm[0] + z * (norm[1] + z * norm[2]);
             let attenuated = self.data.exposure_ratio * (-tau).exp();
@@ -582,6 +605,9 @@ impl<'a> CountsModel<'a> {
             }
             Ok(out)
         };
+        if let Some((_, mass)) = limit {
+            *mass = project(mass)?;
+        }
         let ratios = project(&sample)?;
         for (i, &r) in ratios.iter().enumerate() {
             if r < 0. {

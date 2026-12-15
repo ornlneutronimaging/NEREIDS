@@ -130,6 +130,8 @@ pub(super) fn check_layout(mut data: CountsData, mut cfg: CountsConfig, cal: Cal
 mod support;
 use support::Roster;
 
+mod endpoint;
+
 mod score;
 pub(super) use score::check_score;
 
@@ -155,4 +157,4 @@ pub(super) use support::check_support;
 mod grid;
 pub(super) use grid::check_grid;
 
-pub(super) use grid::{boundary, check_reference, masked};
+pub(super) use grid::{boundary, check_reference, masked, strip};

@@ -19,7 +19,7 @@ impl Terms {
         }
     }
 
-    fn observe(
+    pub(super) fn observe(
         &mut self,
         y: f64,
         mu: f64,

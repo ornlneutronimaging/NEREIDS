@@ -159,6 +159,43 @@ pub(crate) fn boundary(mut d: CountsData, mut cfg: CountsConfig, cal: Calibratio
     assert!((fit.solution.step.local_variance(0, 0).unwrap().value / variance - 1.).abs() < 1e-6);
 
     d.background = [None, None];
+    let mut empty = d.clone();
+    empty.sample.fill(0);
+    let mut reverse = d.clone();
+    reverse.open.fill(0);
+    let sample = [Some(empty.clone()), Some(reverse.clone()), Some(d.clone())];
+    let fit = refine(&sample, &cfg, &cal, &roles, &FitControl::new(100)).unwrap();
+    let step = &fit.solution.step;
+    for i in 0..2 {
+        assert_eq!(step.local[i].missing, [true]);
+        assert!(step.local_variance(i, 0).is_none());
+        assert_eq!(fit.solution.losses[i], 0.);
+    }
+    assert!(
+        step.variance(&vec![vec![1. / 3.]; 3], &[])
+            .unwrap()
+            .is_none()
+    );
+    assert!(step.local_variance(2, 0).is_some());
+    let mut boxed = cfg.clone();
+    boxed.groups[0].density.upper = 1.;
+    boxed.groups[0].density.lower = 0.;
+    let f = refine(&sample, &boxed, &cal, &roles, &FitControl::new(100)).unwrap();
+    assert_eq!(f.solution.x[0][0], 1.);
+    assert_eq!(f.solution.x[1][0], 0.);
+    assert_eq!(
+        f.solution.step.local[0].active,
+        [Some(crate::ActiveBound::Upper)]
+    );
+    assert_eq!(
+        f.solution.step.local[1].active,
+        [Some(crate::ActiveBound::Lower)]
+    );
+    assert!(f.solution.step.local_variance(2, 0).unwrap().conditional);
+    reverse.background = [Some([3.; 2].into()), Some([7.; 2].into())];
+    let model = CountsModel::new(&reverse, &cal, &cfg).unwrap();
+    let r = Empty::Open.profile(&model, &model.fit_start()).unwrap();
+    assert_eq!(r.loss, 6.);
     d.sample[0] = 100;
     let threshold = cal.energy_scale.energy_ev(101.);
     let table = Arc::make_mut(&mut cfg.groups[0].members[0].0)
@@ -172,6 +209,19 @@ pub(crate) fn boundary(mut d: CountsData, mut cfg: CountsConfig, cal: Calibratio
         (threshold + 1e-5, 0.),
         (1e8, 0.),
     ];
+    let mut with_floor = cfg.clone();
+    with_floor.background[0] = Parameter {
+        initial: 0.1,
+        lower: 0.,
+        upper: 1.,
+    };
+    empty.background[1] = Some([7.; 2].into());
+    let model = CountsModel::new(&empty, &cal, &with_floor).unwrap();
+    let limit = Empty::Sample.profile(&model, &model.fit_start()).unwrap();
+    let expected = 14. + 100. * (1.2_f64.ln() + 3.2_f64.ln());
+    assert!((limit.loss - expected).abs() < 1e-8);
+    assert!((limit.score[5] + 200. / 1.2 + 200. / 3.2).abs() < 1e-8);
+    assert_eq!(limit.score[0], 0.);
     cfg.groups[0].density.lower = 0.;
     cfg.normalization[0] = Parameter {
         initial: 0.65,
@@ -226,5 +276,73 @@ pub(crate) fn masked(mut data: CountsData, mut cfg: CountsConfig, cal: Calibrati
     assert_eq!(f.solution.termination, CountsTermination::Stationary);
     for (row, n) in f.solution.x.iter().zip([0.24, 0.32]) {
         assert!((row[0] - n).abs() < 2e-7, "{} vs {n}", row[0]);
+    }
+}
+
+pub(crate) fn strip(group: CountsGroup, cal: Calibration) {
+    use Role::*;
+    for (row, expected) in include_str!("edge.jsonl")
+        .lines()
+        .zip([&[49][..], &[48, 49, 53, 56][..]])
+    {
+        let (_, s, b): (usize, Vec<Vec<u64>>, Vec<Vec<u64>>) = serde_json::from_str(row).unwrap();
+        let pixels: Vec<_> = s
+            .into_iter()
+            .zip(b)
+            .map(|(sample, open)| {
+                Some(CountsData {
+                    bin_edges_us: (0..=64).map(|i| 99.05 + 0.1 * i as f64).collect(),
+                    exposure_ratio: 6.,
+                    sample,
+                    open,
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let free = |initial, lower, upper| Parameter {
+            initial,
+            lower,
+            upper,
+        };
+        let mut cfg = CountsConfig::new(free(293.6, 1., f64::INFINITY));
+        cfg.groups = vec![group.clone()];
+        cfg.groups[0].density = free(0.00035, 0., f64::INFINITY);
+        cfg.reference_energy_ev = Some(50.);
+        cfg.uniform_flux = true;
+        cfg.normalization = [
+            free(1.02, 0.5, 1.5),
+            free(0.02, -0.05, 0.05),
+            free(-0.02, -0.05, 0.05),
+        ];
+        let roles = [
+            Pixel, Shared, Shared, Shared, Shared, Fixed, Fixed, Fixed, Fixed, Fixed,
+        ];
+        let f = refine(
+            &pixels,
+            &cfg,
+            &cal,
+            &roles,
+            &FitControl::new(cfg.max_iterations),
+        )
+        .unwrap();
+        let s = &f.solution;
+        assert_eq!(s.termination, CountsTermination::Stationary);
+        assert!(matches!(f.status, GridStatus::Compared { .. }));
+        let mut missing = vec![];
+        for (i, &j) in f.roster.included.iter().enumerate() {
+            let d = pixels[j].as_ref().unwrap();
+            if s.step.local[i].missing[0] {
+                assert!(d.sample.iter().all(|&x| x == 0));
+                assert_eq!(s.losses[i], 0.);
+                assert!(s.step.local_variance(i, 0).is_none());
+                missing.push(j);
+            }
+            if d.open.iter().all(|&x| x == 0) {
+                assert_eq!(s.x[i][0], 0.);
+                assert_eq!(s.step.local[i].active[0], Some(crate::ActiveBound::Lower));
+            }
+        }
+        assert_eq!(missing, expected);
+        assert!(s.step.conditional());
     }
 }
