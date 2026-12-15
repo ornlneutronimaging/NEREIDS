@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   as conditional on those values. Unweighted transmission scales covariance
   by the reported reduced chi-square. At zero degrees of freedom the scaled
   errors are unavailable.
+- Counts and transmission fits and maps retain negative density estimates by
+  default. They can reflect noise near zero or a poor fit. To impose a zero
+  lower bound, select ≥ 0 in Expert mode or supply `density_bounds` in Python.
 
 - Counts fits, maps and calibrations estimate the incident beam independently
   in each time bin. Response averages use measured open-beam rates by default.

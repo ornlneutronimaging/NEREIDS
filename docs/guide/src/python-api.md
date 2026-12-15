@@ -270,6 +270,20 @@ report `max_pre_origin_fraction`.
 
 ## Spatial Mapping
 
+Counts and transmission fits and maps leave density unbounded by default.
+A negative estimate can be consistent with zero or indicate a poor fit.
+For a single component, pass `density_bounds=[(0., None)]` to impose a zero
+lower bound. For multiple components, supply one pair per component and use
+`(None, None)` to leave a component unbounded. A zero lower bound can raise
+the mean of a weak component by collecting negative fluctuations at zero.
+
+With no open counts in any included bin, a density without a lower bound
+has no finite estimate. With no sample counts and a nonnegative additive
+floor the same applies without an upper bound. Transmission fits with a
+nonnegative constant normalization and nonnegative background also require
+some positive transmission for an unbounded upper density. These fits fail
+and maps leave the estimate missing. Individual empty bins are allowed.
+
 When pixel uncertainties come from the observed sample and open counts, downward transmission fluctuations receive more weight. The resulting upward density bias can be of order √(bins / open counts per bin) standard errors per pixel. Use `map_counts` on the raw counts to avoid this bias in low-count maps and in averages over many pixels.
 
 Mean density pull (sample SD) across 256 pixels, with 240 bins, seed 1947 and both densities free. Each pair of fits uses the same ratios. Pull is fitted minus true density, divided by the reported standard error.

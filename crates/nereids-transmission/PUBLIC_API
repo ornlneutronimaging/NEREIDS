@@ -9,7 +9,7 @@ let density = Parameter::Free { start: 0.0, lower: -0.01, upper: 0.2 };
 
 ```rust
 use nereids_transmission::Parameter;
-assert!(matches!(Parameter::density(0.1), Parameter::Free { start: 0.1, lower: 0.0, .. }));
+assert!(matches!(Parameter::density(0.1), Parameter::Free { start: 0.1, lower: f64::NEG_INFINITY, upper: f64::INFINITY }));
 ```
 
 ## Normalization

@@ -323,7 +323,6 @@ pub fn markdown() -> String {
     let (temp_low, temp_high) = bounds(temperature(temp.start(), true));
     let density = fit.spectrum.groups[0].density;
     let (density_low, density_high) = bounds(density);
-    let density_high = density_high.map_or_else(|| "no upper".into(), |v| format!("upper {v}"));
     let [amp, slope, _] = fit.spectrum.normalization;
     let (amp_low, amp_high) = bounds(amp);
     let (_, slope_limit) = bounds(normalization(true, true)[1]);
@@ -404,12 +403,13 @@ pub fn markdown() -> String {
         (
             "Density",
             format!(
-                "{}, start {:e} atoms/barn, lower {}, {density_high}",
+                "{}, start {:e} atoms/barn, bounds [{}, {}]. Negative estimates can reflect noise near zero or a poor fit. Select ≥ 0 in Analyze with Expert enabled to impose a zero lower bound.",
                 status(density),
                 density.start(),
-                bound(density_low)
+                bound(density_low),
+                bound(density_high)
             ),
-            "same",
+            "lower 0",
         ),
         (
             "Normalization",
