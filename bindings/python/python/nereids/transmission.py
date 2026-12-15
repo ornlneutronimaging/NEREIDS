@@ -27,7 +27,7 @@ class TransmissionFit:
         "densities", "flight_path_m", "iterations", "normalization",
         "predicted", "reference_energy_ev", "roles", "t0_us",
         "temperature_k", "temperature_uncertainty", "termination", "stop_message", "uncertainties",
-        "values", "region_warning", "low_count_warning",
+        "values", "region_warning", "weight_warning", "low_count_warning",
     )
 
 
@@ -66,6 +66,10 @@ class TransmissionMap(_Map):
             for name, bound, determined in report.held_nuisance
         )
         return obj
+
+    @property
+    def weight_warning(self):
+        return self._report.weight_warning if hasattr(self, "_report") else None
 
     @property
     def errors_scaled_by_residual_variance(self):

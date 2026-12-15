@@ -21,6 +21,8 @@ pub struct MapReport {
     pub held_default_bound_parameters: Vec<String>,
     #[serde(default)]
     pub region_warning: Option<String>,
+    #[serde(default)]
+    pub weight_warning: Option<String>,
     pub complete: bool,
     #[serde(default)]
     pub threads_used: Option<usize>,
