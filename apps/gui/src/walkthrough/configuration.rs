@@ -40,6 +40,20 @@ pub(super) fn estimate_labels() {
     estimate.standard_error = Some(0.013061009210389857);
     gui.run_steps(2);
     gui.get_by_label("0.000 ± 0.013");
+    let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
+    let f = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
+    f.statistic = nereids_analysis::Statistic::Deviance(16.);
+    f.degrees_of_freedom = 8;
+    f.errors_scaled_by_residual_variance = true;
+    gui.run_steps(2);
+    gui.get_by_label_contains("deviance per degree of freedom 2 · Unweighted, no reference");
+    let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
+    std::sync::Arc::make_mut(fit.report.as_mut().unwrap()).errors_scaled_by_residual_variance =
+        false;
+    gui.run_steps(2);
+    gui.get_by_label_contains(
+        "approximate reference 1 ± 0.5 (8 degrees of freedom) · 2 standard deviations above 1",
+    );
     let density = crate::quantity::DENSITY;
     assert_eq!(
         density.estimate(1e186, Some(1e170)),

@@ -259,6 +259,7 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 state.uncertainty_is_estimated
                     && state.counts_spatial.is_none()
                     && state.fit_input != FitInput::RawCounts,
+                None,
             ));
         }
     });
