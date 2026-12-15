@@ -80,6 +80,24 @@ fn temperature_model() -> String {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TableExtension {
+    pub table: String,
+    pub start: f64,
+    pub end: f64,
+    pub unit: String,
+}
+
+impl std::fmt::Display for TableExtension {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Nearest {} used from {} to {} {}.",
+            self.table, self.start, self.end, self.unit
+        )
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
     #[serde(default)]
     pub first_collision: Option<FirstCollision>,
@@ -99,6 +117,8 @@ pub struct Provenance {
     pub evaluations: Vec<MemberEvaluation>,
     #[serde(default)]
     pub library_spread_assessed: bool,
+    #[serde(default)]
+    pub extensions: Vec<TableExtension>,
     #[serde(default)]
     pub flux_weighting: String,
     #[serde(default)]

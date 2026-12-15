@@ -217,6 +217,15 @@ impl<'a> Prepared<'a> {
                     "supply increasing detector times and finite nonnegative incident rates",
                 ));
             }
+            if !config.extend_flux_nearest
+                && runs.iter().any(|&(lo, hi)| {
+                    f[0].0 > data.bin_edges_us[lo] || f[f.len() - 1].0 < data.bin_edges_us[hi]
+                })
+            {
+                return Err(CountsError::InvalidInput(
+                    "Supply incident flux across the bins or set extend_flux_nearest.",
+                ));
+            }
             if f.windows(2).any(|w| w[0].1 != w[1].1) {
                 source_knots.extend(f.iter().map(|(t, _)| t - scale.t0_us));
             }

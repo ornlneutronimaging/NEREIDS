@@ -552,6 +552,15 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(&limit.warning);
         }
         results::calibration_summary(ui, c);
+        if let Some(p) = state
+            .calibration_report
+            .as_ref()
+            .and_then(|r| r.provenance.as_ref())
+        {
+            for span in &p.extensions {
+                ui.label(span.to_string());
+            }
+        }
         if state
             .calibration_report
             .as_ref()

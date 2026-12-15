@@ -111,15 +111,8 @@ pub fn predict(
         .collect::<Vec<_>>();
     let mut layout = blank_layout(scale, temp, resolution.cloned());
     layout.densities = materials.iter().map(|(_, n)| Fixed(*n)).collect();
-    let predicted = predict_transmission(
-        &times,
-        &TransmissionConfig {
-            pre_origin_limit: defaults::PRE_ORIGIN_LIMIT,
-            groups: &groups,
-            layout,
-        },
-    )
-    .map_err(analysis_error)?;
+    let predicted = predict_transmission(&times, &TransmissionConfig::new(&groups, layout))
+        .map_err(analysis_error)?;
     Ok(PredictionReport {
         predicted,
         provenance: response.at_temperature(temp, energies, materials, None)?,
@@ -429,6 +422,7 @@ pub(super) fn replay(
     }
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
+        extend_flux_nearest: input.settings.extend_flux_nearest,
         groups: &groups,
         layout,
     };
@@ -498,6 +492,7 @@ pub(super) fn fit(
     let groups = groups(input)?;
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
+        extend_flux_nearest: input.settings.extend_flux_nearest,
         groups: &groups,
         layout: layout(input, &data.missing)?,
     };
@@ -534,6 +529,7 @@ pub(super) fn calibrate(
         &reference,
         &TransmissionConfig {
             pre_origin_limit: input.settings.pre_origin_limit,
+            extend_flux_nearest: input.settings.extend_flux_nearest,
             groups: &groups,
             layout: l,
         },
@@ -613,6 +609,7 @@ pub(super) fn map(
     let groups = groups(input)?;
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
+        extend_flux_nearest: input.settings.extend_flux_nearest,
         groups: &groups,
         layout: layout(input, &out.domain_excluded)?,
     };
@@ -785,6 +782,7 @@ pub fn detectability<K>(
 pub(super) fn predict_bins(input: &Inputs, level: usize) -> Result<(Vec<f64>, f64), AnalysisError> {
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
+        extend_flux_nearest: input.settings.extend_flux_nearest,
         groups: &groups(input)?,
         layout: layout(input, &[])?,
     };
