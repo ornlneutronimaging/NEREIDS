@@ -250,8 +250,20 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 .strong(),
         );
         ui.separator();
-        if let Some(report) = report {
-            ui.label(crate::guided::result_widgets::quality(report));
+        if let Some(fit) = &result.report {
+            type Entry = (std::sync::Weak<nereids_analysis::FitReport>, String);
+            let key = ui.id().with("fit statistic");
+            let current = std::sync::Arc::downgrade(fit);
+            let cached = ui.data(|data| data.get_temp::<Entry>(key));
+            let label = cached
+                .filter(|(prior, _)| prior.ptr_eq(&current))
+                .map(|(_, s)| s)
+                .unwrap_or_else(|| {
+                    let text = crate::guided::result_widgets::quality(fit);
+                    ui.data_mut(|data| data.insert_temp(key, (current, text.clone())));
+                    text
+                });
+            ui.label(label);
         } else {
             ui.label(crate::guided::result_widgets::saved_summary(
                 state,
