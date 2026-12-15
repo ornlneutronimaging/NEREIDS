@@ -436,25 +436,14 @@ pub(super) fn state_from_snapshot(
     }
 
     let mut mask_notices: Vec<String> = Vec::new();
-    let expected_dims = state.normalized.as_ref().map(|n| {
-        let s = n.transmission.shape();
-        (s[1], s[2])
-    });
-    let mut declared = snap.dead_pixels;
+    let expected_dims = state
+        .normalized
+        .as_ref()
+        .map(|n| n.transmission.dim())
+        .or_else(|| state.sample_data.as_ref().map(|s| s.dim()));
     let mut detected = snap.detected_dead_pixels;
-    if let Some(dims) = expected_dims {
-        if let Some(ref m) = declared
-            && m.dim() != dims
-        {
-            mask_notices.push(format!(
-                "restored declared pixel mask {} does not match the \
-                 restored transmission geometry {}; declared mask \
-                 dropped",
-                q::dimensions(m.shape()),
-                q::dimensions(&[dims.0, dims.1])
-            ));
-            declared = None;
-        }
+    if let Some((_, h, w)) = expected_dims {
+        let dims = (h, w);
         if let Some(ref m) = detected
             && m.dim() != dims
         {
@@ -468,11 +457,8 @@ pub(super) fn state_from_snapshot(
             detected = None;
         }
     }
-    state.file_dead_pixels = declared;
-
-    if let Some(notice) = state.set_detected_dead_pixels(detected) {
-        mask_notices.push(notice);
-    }
+    state.file_dead_pixels = snap.dead_pixels;
+    state.set_detected_dead_pixels(detected)?;
 
     let mut detected_count = None;
     let detected_drift: Option<String> = match (&state.detected_dead_pixels, &state.sample_data) {
