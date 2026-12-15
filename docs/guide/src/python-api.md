@@ -591,7 +591,7 @@ nonnegative constant normalization and nonnegative background also require
 some positive transmission for an unbounded upper density. These fits fail
 and maps leave the estimate missing. Individual empty bins are allowed.
 
-When pixel uncertainties come from the observed sample and open counts, downward transmission fluctuations receive more weight. The resulting upward density bias can be of order √(bins / open counts per bin) standard errors per pixel. Use `map_counts` on the raw counts to avoid this bias in low-count maps and in averages over many pixels.
+A supplied transmission may already contain a bias. When pixel uncertainties come from the observed sample and open counts, downward transmission fluctuations receive more weight. The resulting upward density bias can be of order √(bins / open counts per bin) standard errors per pixel. Use the original pair with `map_counts` whenever available.
 
 For pre-normalized transmission, Python emits a warning for a spectrum
 or once per map when the supplied errors resemble counting errors and
@@ -727,8 +727,8 @@ dead = nereids.detect_dead_pixels(sample)             # exactly zero in every TO
 hot  = nereids.detect_hot_pixels(sample, k_mad=6.0)   # railed/hot point defects
 gone = nereids.detect_dead_pixels_chunked([chunk_a, chunk_b])  # intermittent deadness
 
-result = nereids.map_transmission(times_us, cube, uncertainty, isotopes,
-                                  temperature_k=293.6, calibration=calibration, dead_pixels=mask)
+result = nereids.map_counts(sample, open_beam, bin_edges_us, isotopes,
+                            temperature_k=293.6, c=charge_ratio, calibration=calibration, dead_pixels=mask)
 ```
 
 ### `detect_bad_pixels(sample, open_beam=None, hot_k_mad=6.0)`
