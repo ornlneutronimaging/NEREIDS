@@ -184,6 +184,16 @@ use `provenance["settings"]["spectrum"]["groups"][i]["subset"]`. Direct `analysi
 reports use `provenance.groups[i].subset`. For `forward_model`, read the selection
 from the input group.
 
+### Broadening a sampled spectrum
+
+Both `resolution_broaden` and `apply_resolution` require an endpoint choice.
+Use `ends="supported"` to get NaN wherever the numerical kernel reaches
+past the samples. Use `ends="nearest"` to hold the nearest endpoint value.
+In both cases, `result.provenance["unsupported_points"]` counts the affected
+outputs. `result.provenance["extensions"]` lists ranges actually extended.
+Inspect this record before converting to a plain NumPy array. Permission
+to extend a tabulated response or moderator grid is separate.
+
 ### Predictions on measured time bins
 
 Both predictors require a response. Supply Gaussian widths, a resolution object,
