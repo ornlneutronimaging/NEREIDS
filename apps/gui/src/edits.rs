@@ -150,15 +150,13 @@ pub(crate) struct Inputs {
     calibration: Option<nereids_core::records::SavedCalibration>,
     library: String,
     detected_count: usize,
-    pulse: Option<PulseInput>,
+    context: Option<FitContext>,
     path: FitInput,
     settings: FitSettings,
     exposure: Option<nereids_analysis::Exposure>,
-    unweighted: bool,
     rois: Vec<RoiSelection>,
     pixel: Option<(usize, usize)>,
     axis: nereids_analysis::Axis,
-    uncertainty: u64,
 }
 
 pub(crate) fn same_fit_settings(a: &FitSettings, b: &FitSettings) -> bool {
@@ -181,27 +179,39 @@ impl Inputs {
             calibration: s.calibration.as_ref().map(crate::project_calibration::save),
             library: crate::widgets::design::library_name(s.endf_library).into(),
             detected_count: s.detected_count(),
-            pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
-                ResolutionMode::Moderator { shape, grid } => PulseInput::Moderator(*shape, *grid),
-                ResolutionMode::Gaussian {
-                    delta_t_us,
-                    delta_l_m,
-                } => PulseInput::Gaussian(*delta_t_us, *delta_l_m),
-                ResolutionMode::Tabulated { path, .. } => {
-                    PulseInput::Tabulated(path.to_string_lossy().into_owned())
-                }
+            context: Some(FitContext {
+                unweighted: s.unweighted,
+                uncertainty_revision: s.uncertainty_revision,
+                pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
+                    ResolutionMode::Moderator { shape, grid } => {
+                        PulseInput::Moderator(*shape, *grid)
+                    }
+                    ResolutionMode::Gaussian {
+                        delta_t_us,
+                        delta_l_m,
+                    } => PulseInput::Gaussian(*delta_t_us, *delta_l_m),
+                    ResolutionMode::Tabulated { path, .. } => {
+                        PulseInput::Tabulated(path.to_string_lossy().into_owned())
+                    }
+                }),
             }),
             path: s.fit_input,
             settings,
             exposure: s.exposure().ok(),
-            unweighted: s.unweighted,
             rois: s.rois.clone(),
             pixel: s.selected_pixel,
             axis: s.axis.clone(),
-            uncertainty: s.uncertainty_revision,
         }
     }
     fn difference(&self, b: &Self, target: Option<Selection>) -> Option<&'static str> {
+        let exposure_changed = if target.is_none() {
+            self.exposure != b.exposure
+        } else {
+            self.exposure
+                .zip(b.exposure)
+                .is_some_and(|(a, b)| a.ratio() != b.ratio())
+        };
+        let known = self.context.as_ref().zip(b.context.as_ref());
         let a = &self.settings.spectrum;
         let c = &b.settings.spectrum;
         Some(if self.geometry.flight_path_m != b.geometry.flight_path_m {
@@ -216,13 +226,13 @@ impl Inputs {
             "Detected pixels"
         } else if self.path != b.path {
             "Fit path"
-        } else if self.pulse != b.pulse {
+        } else if known.is_some_and(|(x, y)| x.pulse != y.pulse) {
             "Pulse settings"
-        } else if self.exposure != b.exposure {
+        } else if exposure_changed {
             "Exposure"
-        } else if self.unweighted != b.unweighted {
+        } else if known.is_some_and(|(x, y)| x.unweighted != y.unweighted) {
             "Weighting"
-        } else if self.uncertainty != b.uncertainty {
+        } else if known.is_some_and(|(x, y)| x.uncertainty_revision != y.uncertainty_revision) {
             "Uncertainty data"
         } else if self.axis.unit != b.axis.unit {
             "Spectrum units"
@@ -399,8 +409,34 @@ fn target(s: &AppState) -> Selection {
             && s.spatial_result.is_some())
     {
         Selection::Map
+    } else if let Some((_, target)) = &s.computed.single {
+        *target
+    } else if s
+        .pixel_fit_result
+        .as_ref()
+        .and_then(|r| r.report.as_ref())
+        .is_some_and(|r| matches!(r.selection, nereids_analysis::Selection::Region(_)))
+    {
+        Selection::Region
     } else {
-        s.computed.single.as_ref().map_or(Selection::Pixel, |v| v.1)
+        Selection::Pixel
+    }
+}
+
+pub(crate) fn unknown_inputs(s: &AppState) -> bool {
+    if target(s) == Selection::Map {
+        s.computed.map.as_ref().is_none_or(|i| i.context.is_none())
+            && s.spatial_result
+                .as_ref()
+                .is_some_and(|m| m.report.is_some())
+    } else {
+        s.computed
+            .single
+            .as_ref()
+            .is_none_or(|(i, _)| i.context.is_none())
+            && s.pixel_fit_result
+                .as_ref()
+                .is_some_and(|r| r.report.is_some())
     }
 }
 
@@ -408,7 +444,8 @@ pub(crate) fn map_uncertainty_changed(s: &AppState) -> bool {
     s.computed
         .map
         .as_ref()
-        .is_some_and(|i| i.uncertainty != s.uncertainty_revision)
+        .and_then(|i| i.context.as_ref())
+        .is_none_or(|c| c.uncertainty_revision != s.uncertainty_revision)
 }
 
 pub(crate) fn stale(s: &AppState) -> Option<&'static str> {
@@ -430,7 +467,14 @@ pub(crate) fn stale(s: &AppState) -> Option<&'static str> {
 
 pub(crate) fn banner(s: &mut AppState) {
     let step = s.guided_step;
+    let unknown = matches!(step, GuidedStep::Analyze | GuidedStep::Results) && unknown_inputs(s);
     let text = match step {
+        _ if unknown => Some(match stale(s) {
+            Some(reason) => {
+                format!("{reason} changed since this fit. Some saved inputs are unknown.")
+            }
+            None => "Saved fit inputs are unknown.".into(),
+        }),
         GuidedStep::Analyze | GuidedStep::Results => {
             let comparison = if target(s) == Selection::Map {
                 &s.map_changed
@@ -471,7 +515,11 @@ pub(crate) fn banner(s: &mut AppState) {
         s.notices.source = step;
         s.notices.warn(
             &text,
-            "The displayed result retains its original settings.".into(),
+            if unknown {
+                "Review the pulse, weighting and uncertainty settings before fitting again.".into()
+            } else {
+                "The displayed result retains its original settings.".into()
+            },
             Action::Fit,
         );
     }
@@ -529,16 +577,11 @@ pub(crate) struct Computed {
 }
 
 pub(crate) fn saved(s: &AppState) -> ResultInputs {
-    let context = |i: &Inputs| FitContext {
-        unweighted: i.unweighted,
-        uncertainty_revision: i.uncertainty,
-        pulse: i.pulse.clone(),
-    };
     ResultInputs {
         selected_pixel: s.selected_pixel,
         uncertainty_revision: s.uncertainty_revision,
-        single: s.computed.single.as_ref().map(|v| context(&v.0)),
-        map: s.computed.map.as_ref().map(context),
+        single: s.computed.single.as_ref().and_then(|v| v.0.context.clone()),
+        map: s.computed.map.as_ref().and_then(|i| i.context.clone()),
     }
 }
 
@@ -550,11 +593,7 @@ pub(crate) fn restored(
     let from_report =
         |p: &nereids_analysis::Provenance, changed: bool, context: Option<&FitContext>| {
             let mut inputs = Inputs::read(s);
-            if let Some(context) = context {
-                inputs.pulse = context.pulse.clone();
-                inputs.uncertainty = context.uncertainty_revision;
-                inputs.unweighted = context.unweighted;
-            }
+            inputs.context = context.cloned();
             if let Some(library) = &p.endf_library {
                 inputs.library.clone_from(library);
             }
@@ -570,10 +609,8 @@ pub(crate) fn restored(
                     nereids_analysis::FitPath::Counts => FitInput::RawCounts,
                     nereids_analysis::FitPath::Transmission => FitInput::NormalizedTransmission,
                 };
-                if let Some(exposure) = p.exposure {
-                    inputs.exposure = Some(exposure);
-                }
             }
+            inputs.exposure = p.exposure;
             inputs
         };
     let map = s.spatial_result.as_ref().and_then(|m| {
