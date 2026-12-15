@@ -182,7 +182,9 @@ impl Inputs {
             library: crate::widgets::design::library_name(s.endf_library).into(),
             detected_count: s.detected_count(),
             pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
-                ResolutionMode::Moderator { shape, grid } => PulseInput::Moderator(*shape, *grid),
+                ResolutionMode::Moderator { shape, grid, .. } => {
+                    PulseInput::Moderator(*shape, *grid)
+                }
                 ResolutionMode::Gaussian {
                     delta_t_us,
                     delta_l_m,
