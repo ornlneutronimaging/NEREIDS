@@ -138,6 +138,7 @@ pub(crate) fn initialize(state: &mut AppState) {
 }
 
 pub(crate) fn capture(state: &mut AppState) {
+    state.unconfirmed = state.unconfirmed_inputs();
     let bounds = temperature_bounds(state);
     match state.fit_input {
         FitInput::RawCounts => state.counts_settings = counts(state),
