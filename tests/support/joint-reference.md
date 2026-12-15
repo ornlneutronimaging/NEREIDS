@@ -131,3 +131,14 @@ at one and the projected norm at √30. The dense covariance entries
 for first local and shared are 5/16, −1/8 and 1/4. Their sum has
 variance 5/16 and their difference 13/16. Constraining the first local
 coefficient reduces the shared variance from 1/4 to 1/5.
+
+## Active set
+
+Releasing one term with all other face constraints unchanged gives
+the predicted move divided by its conditional standard error. Use
+10⁻⁶ on this scale both for proximity and inward motion. In 10,000
+pixels with local column (1,0), shared column (1,10⁻⁵) and residual
+(−1.9×10⁻⁹,1.9×10⁻⁴), the raw shared score is zero. Projection leaves
+a standardized shared move of 0.019. For correlation r = 1−10⁻¹⁵
+and scores (1.9×10⁻⁹,0), the inward move of the first term is
+1.9×10⁻⁹/√(1−r²) standard errors.
