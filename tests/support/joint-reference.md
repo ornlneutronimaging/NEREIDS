@@ -173,3 +173,25 @@ pooled reference energy. With reference time 100 µs, a slope of
 by 103 µs. A pixel using only the first two bins remains admissible.
 During setup the progress callback receives an unavailable objective
 (NaN) and zero step.
+
+## Map response
+
+Use one reference energy and incident shape on the union of included
+bins. A declared mask and a pixel without a finite density contribute
+nothing to the pool. Complementary holes leave open rates 100, 100
+and 200 per microsecond. A shared zero slope yields transmissions
+0.4 and 1.2. With fixed detector templates the corrected pair is
+(100 − 2 × 5, 80 − 5 × 4), giving density log(3)/2 for a two-barn
+cross section. A normalized response preserves constant attenuation.
+
+Over [100, 101] µs, E/E₀ = (100/t)². The uniform-time average of
+log(E/E₀) is 2[1 − 101 log(1.01)]. The linear baseline multiplies
+attenuation before detector integration.
+
+Refit each level within one cumulative iteration budget. Round-off
+stops immediately with its own label and no successful grid comparison.
+For stationary fits use the finer error, or the coarser interior error
+when a parameter reaches a bound. Record a change of active set.
+A shift over 0.1 error requires refinement through at most level three.
+Different bounds with no interior scale require another level. Identical
+fully constrained fits have no standardized comparison.
