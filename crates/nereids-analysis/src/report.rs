@@ -65,6 +65,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         status[p] = UNVISITED;
     }
     MapReport {
+        joint: None,
         region_warning: None,
         complete: false,
         threads_used: Some(0),
