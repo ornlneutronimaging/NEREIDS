@@ -1,3 +1,4 @@
+mod damping;
 use super::faces::TOL;
 use super::score::Terms;
 use super::step::{Step, dot};
@@ -40,6 +41,9 @@ pub(super) struct Solution {
     pub(super) termination: CountsTermination,
     pub(super) iterations: usize,
     pub(super) deviance: f64,
+    pub(super) damped_pixels: usize,
+    pub(super) max_damping: f64,
+    pub(super) damping: Vec<f64>,
     pub(super) losses: Vec<f64>,
 }
 
@@ -56,9 +60,19 @@ fn resolution(t: &[Terms]) -> f64 {
 impl Layout {
     pub(super) fn solve(
         &self,
+        x: Matrix,
+        control: &FitControl<'_>,
+        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError>,
+    ) -> Result<Solution, Stop> {
+        let n = x.len();
+        self.solve_with(x, control, evaluate, vec![0.; n])
+    }
+    pub(super) fn solve_with(
+        &self,
         mut x: Matrix,
         control: &FitControl<'_>,
         evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError>,
+        mut damping: Vec<f64>,
     ) -> Result<Solution, Stop> {
         if x.is_empty()
             || x.iter().any(|row| {
@@ -84,6 +98,7 @@ impl Layout {
             pixel: Some(i),
             ..e.into()
         })?;
+        let (mut damped_pixels, mut max_damping) = (0, 0.);
         for iterations in 0..=control.max_iterations {
             let deviance = 2. * t.iter().map(|r| r.loss).sum::<f64>();
             let fail = |reason, pixel| Stop {
@@ -97,7 +112,7 @@ impl Layout {
             if !deviance.is_finite() {
                 return Err(fail(Reason::Model(CountsError::NumericalRange), None));
             }
-            let step = self
+            let mut step = self
                 .step(&x, &t)
                 .map_err(|(i, e)| fail(Reason::Model(e), i))?;
             if (control.progress)(iterations, deviance, step.lambda) {
@@ -111,6 +126,9 @@ impl Layout {
                     step,
                     iterations,
                     deviance,
+                    damped_pixels,
+                    max_damping,
+                    damping,
                     losses: t.iter().map(|a| a.loss).collect(),
                     termination: if done {
                         CountsTermination::Stationary
@@ -123,11 +141,34 @@ impl Layout {
                 return Err(fail(Reason::Limit, None));
             }
             if done {
+                (damped_pixels, max_damping) = (0, 0.);
                 t = profile(&full).map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?;
                 x = full;
                 continue;
             }
             let near = 0.5 * step.lambda.powi(2) <= resolution(&t);
+            (damped_pixels, max_damping) = (0, 0.);
+            if damping.iter().any(|&x| x > 0.) {
+                let delta = self
+                    .direction(&mut t, &step, &damping)
+                    .map_err(|(i, e)| fail(Reason::Model(e), i))?;
+                let raw = std::mem::replace(&mut step.delta, delta);
+                if self.trial(&x, &step, 1.) == x {
+                    step.delta = raw;
+                } else {
+                    for (i, l) in step.local.iter().enumerate() {
+                        if damping[i] > 0.
+                            && l.active
+                                .iter()
+                                .zip(&l.missing)
+                                .any(|(a, m)| a.is_none() && !m)
+                        {
+                            damped_pixels += 1;
+                            max_damping = f64::max(max_damping, damping[i]);
+                        }
+                    }
+                }
+            }
             let mut accepted = None;
             let mut invalid = None;
             for k in 0..if near { 1 } else { 40 } {
@@ -162,6 +203,27 @@ impl Layout {
                     gain.is_finite() && gain >= 1e-4 * slope
                 };
                 if accept {
+                    if !self.local.is_empty() {
+                        for (i, mu) in damping.iter_mut().enumerate() {
+                            let mut center = x[i].clone();
+                            for &j in &self.shared {
+                                center[j] = v[i][j];
+                            }
+                            let d: Vec<_> = v[i].iter().zip(&center).map(|(a, b)| a - b).collect();
+                            if center == x[i] {
+                                *mu = damping::update(*mu, &t[i], &next[i], &d);
+                            } else {
+                                match evaluate(i, &center) {
+                                    Ok(mid) => *mu = damping::update(*mu, &mid, &next[i], &d),
+                                    Err(
+                                        CountsError::InvalidBin { .. }
+                                        | CountsError::NumericalRange,
+                                    ) => (),
+                                    Err(e) => return Err(fail(Reason::Model(e), Some(i))),
+                                }
+                            }
+                        }
+                    }
                     accepted = Some((v, next));
                     break;
                 }
@@ -180,6 +242,7 @@ pub(crate) fn check_solve() {
         upper: f64::INFINITY,
     };
     let l = Layout::new(&[p], 1, &[Pixel]).unwrap();
+    damping::check(&l);
     let ctl = FitControl::new(10);
     let solve = |slope: f64| {
         l.solve(vec![vec![0.]], &ctl, |_, x| {

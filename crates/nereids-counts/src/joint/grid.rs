@@ -215,13 +215,22 @@ fn refine_to(
                 threads: Some(1),
                 progress: &|i, d, s| (control.progress)(total + i, d, s),
             };
+            let damping = previous
+                .as_ref()
+                .map_or_else(|| vec![0.; models.len()], |s| s.damping.clone());
             let mut fit = layout
-                .solve(start, &budget, |i, x| Terms::counts(&models[i], x))
+                .solve_with(start, &budget, |i, x| Terms::counts(&models[i], x), damping)
                 .map_err(|mut stop| {
                     stop.iterations += total;
                     stop.pixel = stop.pixel.map(|k| roster.included[k]);
                     stop
                 })?;
+            if fit.iterations == 0
+                && let Some(p) = &previous
+            {
+                fit.damped_pixels = p.damped_pixels;
+                fit.max_damping = p.max_damping;
+            }
             total += fit.iterations;
             fit.iterations = total;
 
