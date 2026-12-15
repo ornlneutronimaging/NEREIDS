@@ -549,7 +549,7 @@ pub fn markdown() -> String {
         ),
         (
             "Region transmission",
-            "Sum both count arms before normalization. Without counts, warn about unchecked low-count bias when averaging multiple pixel transmissions.".into(),
+            "Fit paired counts with the counts likelihood. For display, normalize the summed arms. For supplied transmissions, warn about unchecked low-count bias when averaging multiple pixels.".into(),
             "Map nuisance fits averaged pixel transmissions",
         ),
         (
