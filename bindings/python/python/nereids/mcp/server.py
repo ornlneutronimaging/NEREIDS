@@ -57,6 +57,17 @@ def _reference_options(isotopes, config):
 
 
 @mcp.tool()
+def sample_temperature(effective_k: float, debye_k: float, lines: list[tuple[float, float, float]]) -> dict:
+    """Convert free-gas effective temperature to a sample temperature in kelvin.
+
+    Provide the Debye temperature in kelvin and an energy (eV), natural width
+    (eV) and target-to-neutron mass ratio per line. Report the caution and
+    every weak-binding ratio alongside the estimate.
+    """
+    return nereids.analysis.sample_temperature(effective_k, debye_k, lines).as_dict()
+
+
+@mcp.tool()
 def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_edges_us: list[float],
                      isotopes: list[dict], config: dict) -> dict:
     """Calibrate paired counts on measured bin edges in microseconds.
