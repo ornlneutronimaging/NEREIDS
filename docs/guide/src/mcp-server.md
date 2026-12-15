@@ -130,6 +130,13 @@ single spectrum, `pixels_averaged` and `spectrum_uncertainty` give the contribut
 pixel count and effective standard error in each bin. Four valid pixels with
 individual errors of 0.02 give a standard error of 0.01 for their mean.
 
+The loader returns the source format in `inputs_used.data_kind` and
+`validation.data_kind`. Use `transmission_text` for a text spectrum, with
+energy, transmission and an optional standard error column. A text spectrum
+without a declared kind uses that format. Counts use Poisson statistics.
+Remove `uncertainty` and `unweighted` from counts inputs and calibration.
+Data fields that do not apply to the selected source raise an error.
+
 ## Dataset Manifests
 
 The workflow tools look for one of these files in the dataset directory:
@@ -212,8 +219,9 @@ and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` 
 - `counts_npz` or `counts`: a `.npz` file with `sample_counts`,
   `open_beam_counts`, and measured `tof_edges_us` by default. Arrays may be 1D spectra
   or 3D cubes; 3D cubes are summed over pixels before fitting one spectrum.
-- `transmission_npz`, `transmission`, or `spectrum`: a `.npz` or text file
-  with `transmission`, `uncertainty` or explicit unweighted fitting, and an energy grid.
+- Use `transmission_npz` for a NumPy archive and `transmission_text` for a
+  text table. The aliases `transmission` and `spectrum` accept either format.
+  Supply an energy grid, transmission and uncertainty or explicit unweighted fitting.
 
 `density_map` and `spatial_map` fit every pixel in a 3D cube. They support:
 
