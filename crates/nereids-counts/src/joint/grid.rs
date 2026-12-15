@@ -341,3 +341,5 @@ pub(crate) fn check_grid(mut d: CountsData, mut cfg: CountsConfig, cal: Calibrat
 
 mod reference;
 pub(crate) use reference::{boundary, check_reference, masked, strip};
+
+pub(super) mod report;
