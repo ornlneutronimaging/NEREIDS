@@ -689,9 +689,10 @@ fn prompt_moderator_reference() {
         groups: &[vec![(&foil, 1.)]],
         layout: l,
     };
-    let Instrument::Moderator(m) = &config.layout.instrument else {
+    let Instrument::Moderator(m) = &mut config.layout.instrument else {
         unreachable!()
     };
+    m.coverage = nereids_physics::resolution::KernelCoverage::nearest();
     let mut fixed = m.clone();
     fixed.shape[3] = Fixed(0.);
     let free = config.layout.instrument.clone();
@@ -796,5 +797,4 @@ fn exact_two_group_densities() {
     );
 }
 mod grid;
-
 mod observations;

@@ -239,6 +239,11 @@ fn seeded_multilevel_detector_timing() {
 #[test]
 #[ignore = "slow"]
 fn moderator_window_calibration() {
+    fn nearest<T>(grid: SynthesisGrid, shape: [T; 6]) -> Moderator<T> {
+        let mut m = Moderator::new(grid, shape);
+        m.coverage = nereids_physics::resolution::KernelCoverage::nearest();
+        m
+    }
     use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
     use nereids_transmission::Parameter;
     let mut sample = material::seeded_material();
@@ -284,7 +289,7 @@ fn moderator_window_calibration() {
     let all: Vec<_> = (0..=2773).map(|i| 127.8 + 0.16 * f64::from(i)).collect();
     for (size, channel) in [(1974, 0.), (2773, 0.), (2773, 0.1)] {
         let truth = [0.48, 0.27, 0.1, 0.13, 0., channel];
-        let resolver = Moderator::new(grid.clone(), truth);
+        let resolver = nearest(grid.clone(), truth);
         let resolution = resolver.resolution(&truth, 25.).unwrap();
 
         let edges = &all[2773 - size..];
@@ -435,7 +440,7 @@ fn moderator_window_calibration() {
                 temperature_k: 296.,
                 t0_us: counts::Parameter::fixed(0.),
                 flight_path_m: counts::Parameter::fixed(25.),
-                kernel: counts::CalibrationKernel::Moderator(Moderator::new(
+                kernel: counts::CalibrationKernel::Moderator(nearest(
                     grid.clone(),
                     shape.map(count_parameter),
                 )),
@@ -496,7 +501,7 @@ fn moderator_window_calibration() {
                     temperature_k: 296.,
                     t0_us: counts::Parameter::fixed(0.),
                     flight_path_m: count_parameter(path),
-                    kernel: counts::CalibrationKernel::Moderator(Moderator::new(
+                    kernel: counts::CalibrationKernel::Moderator(nearest(
                         grid.clone(),
                         shape.map(count_parameter),
                     )),
@@ -547,8 +552,8 @@ fn moderator_window_calibration() {
                 shape[3] = free(0., 0., 1.);
                 shape[4] = free(0.2, 0., 2.);
             }
-            let trans = Moderator::new(grid.clone(), shape);
-            let counts = Moderator::new(grid.clone(), shape.map(count_parameter));
+            let trans = nearest(grid.clone(), shape);
+            let counts = nearest(grid.clone(), shape.map(count_parameter));
             config.layout.instrument = Instrument::Moderator(trans.clone());
             let reference = counts::Reference {
                 composition: cfg.groups.clone(),
@@ -633,7 +638,7 @@ fn moderator_window_calibration() {
                     reference.t0_us = bound(0.872, -5., 5.);
                     reference.flight_path_m = bound(25.052, 24., 26.);
                     let fixed = counts::Parameter::fixed;
-                    reference.kernel = counts::CalibrationKernel::Moderator(Moderator::new(
+                    reference.kernel = counts::CalibrationKernel::Moderator(nearest(
                         grid.clone(),
                         [
                             bound(0.3, 0.01, 3.),

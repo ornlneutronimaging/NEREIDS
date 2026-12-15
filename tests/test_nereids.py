@@ -333,7 +333,7 @@ def test_counts_moderator_probe_at_rate_boundary(iron):
     def fit(initial, upper, low=.001, lower=-.1, iterations=5):
         return nr.calibrate_counts(
             sample, beam, edges, [(iron, .00015)], c=1., temperature_k=0., t0_us=0., flight_path_m=16.,
-            family="moderator", shape=(.48, (initial, lower, upper), .1, .13, 0., 0.),
+            family="moderator", extend_response_nearest=True, shape=(.48, (initial, lower, upper), .1, .13, 0., 0.),
             grid=(low, 1000., 4, 32), normalization=[1., 0., 0.], max_iter=iterations)
 
     cal, stats = fit(b, .2)
@@ -375,7 +375,7 @@ def test_joint_moderator_calibration(iron):
     sigma = np.sqrt(sample * (1 + sample/beam)) / beam
     cal, stats = nr.calibrate_transmission(
         None, sample/beam, sigma, [(iron, .00015)], bin_edges_us=edges, temperature_k=0.,
-        t0_us=0., flight_path_m=16., family="moderator", shape=(.48, .27, .1, .13, 0., 0.),
+        t0_us=0., flight_path_m=16., family="moderator", extend_response_nearest=True, shape=(.48, .27, .1, .13, 0., 0.),
         grid=(.001, 1000., 4, 32))
     t0, path, slope, intercept, rate, storage, *_ = cal.as_dict()["values"]
     assert stats["chi_square"] < .001

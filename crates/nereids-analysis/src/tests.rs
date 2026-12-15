@@ -574,6 +574,7 @@ fn embedded_project_matches_library_calls() {
     };
     Arc::make_mut(open_beam)[[1, 0, 0]] = 0.;
     let mut settings = t.clone();
+    settings.extend_response_nearest = true;
     settings.instrument = Some(TransmissionInstrument::Moderator {
         energy_bounds: [5., 300.],
         grid_shape: [3, 32],

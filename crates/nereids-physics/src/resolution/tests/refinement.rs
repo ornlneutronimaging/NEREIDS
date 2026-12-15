@@ -304,7 +304,8 @@ fn moderator_and_tabulated_cutoffs() {
             burst_sigma_us,
             ..IkedaCarpenterParams::constant(1., 0.05, 0.4)
         };
-        let ic = IkedaCarpenter::new(params, 25., &grid).unwrap();
+        let mut ic = IkedaCarpenter::new(params, 25., &grid).unwrap();
+        ic.coverage = KernelCoverage::nearest();
         let tail = ic.decreasing_after();
         for energy in [0.01, 1., 16., 100., 1e4] {
             let k = ic.kernel(energy);

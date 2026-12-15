@@ -8,7 +8,7 @@ def test_moderator_delay_on_linear_spectrum():
     energies = np.array([nereids.tof_to_energy(t, 25.0) for t in times])
     moderator = nereids.IkedaCarpenter(
         25.0, 1.0, 200.0, nereids.EnergyLaw.const(1.0), 0.25,
-        nereids.EnergyLaw.const(0.25), 2, 400,
+        nereids.EnergyLaw.const(0.25), 2, 400, extend_response_nearest=True,
     )
     spectrum = 0.6 + 0.005 * (times - 200.0)
     measured = nereids.apply_resolution(energies, spectrum, moderator)
