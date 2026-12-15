@@ -375,7 +375,7 @@ pub fn markdown() -> String {
         ),
         (
             "Counts convergence",
-            "Fisher-scaled score norm ≤ 1e-4. A full step at deviance round-off before this test passes returns `roundoff`.".into(),
+            "Fisher-scaled score norm ≤ 1e-4. At deviance round-off the full Fisher-scaled step must meet the relative tolerance √ε or, for interior steps, be within √ε of one conditional standard error. Stopping there before the score test passes returns `roundoff`.".into(),
             "—",
         ),
         (
