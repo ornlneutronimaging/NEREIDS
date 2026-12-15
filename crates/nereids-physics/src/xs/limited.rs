@@ -1,6 +1,6 @@
 use super::{CrossSectionError, CrossSections, channel, charged, penetrability};
 use nereids_core::constants::{HBAR_EV_S, NEUTRON_MASS_MEV, SPEED_OF_LIGHT};
-use nereids_endf::rml::{ChannelGroup, ReactionChannel, RmlRange};
+use nereids_endf::rml::{ChannelGroup, LogarithmicBackground, ReactionChannel, RmlRange};
 use num_complex::Complex64;
 
 type Error = CrossSectionError;
@@ -25,11 +25,20 @@ pub(super) struct Limited<'a> {
     groups: Vec<Group<'a>>,
 }
 
-fn validate(group: &ChannelGroup) -> Result<(), Error> {
+fn validate(group: &ChannelGroup, [low, high]: [f64; 2]) -> Result<(), Error> {
     if !group.j.is_finite() || group.j < 0.0 || !matches!(group.parity, -1 | 1) {
         return Err(Error::InvalidData("invalid LRF=7 spin group"));
     }
     for c in &group.channels {
+        if let Some(b) = &c.background
+            && (b.ed >= low
+                || b.eu <= high
+                || [b.ed, b.eu, b.r0, b.r1, b.r2, b.s0, b.s1]
+                    .iter()
+                    .any(|x| !x.is_finite()))
+        {
+            return Err(Error::InvalidData("invalid LRF=7 logarithmic background"));
+        }
         if [
             c.reduced_mass,
             c.charge_product,
@@ -52,7 +61,7 @@ fn validate(group: &ChannelGroup) -> Result<(), Error> {
 }
 
 impl<'a> Limited<'a> {
-    pub(super) fn new(range: &'a RmlRange, spin: f64) -> Result<Self, Error> {
+    pub(super) fn new(range: &'a RmlRange, spin: f64, bounds: [f64; 2]) -> Result<Self, Error> {
         if !range.awr.is_finite()
             || range.awr <= 0.0
             || range.spin_groups.is_empty()
@@ -63,7 +72,7 @@ impl<'a> Limited<'a> {
         }
         let mut groups = Vec::new();
         for group in &range.spin_groups {
-            validate(group)?;
+            validate(group, bounds)?;
             let mut poles = Vec::new();
             for level in &group.resonances {
                 if !level.energy.is_finite()
@@ -184,6 +193,21 @@ fn factors(c: &ReactionChannel, kinetic: f64) -> Result<Complex64, Error> {
     Ok(Complex64::new(shift, penetration))
 }
 
+// ENDF-102 D.77.
+pub(super) fn background(b: &LogarithmicBackground, energy: f64) -> Result<f64, Error> {
+    if !(b.ed < energy && energy < b.eu) {
+        return Err(Error::InvalidData("energy outside LRF=7 background limits"));
+    }
+    let log = (b.eu - energy).ln() - (energy - b.ed).ln();
+    let value = b.r0 + energy * (b.r1 + energy * b.r2)
+        - b.s1 * (b.eu - b.ed)
+        - (b.s0 + b.s1 * energy) * log;
+    if !value.is_finite() {
+        return Err(Error::InvalidData("nonfinite LRF=7 background"));
+    }
+    Ok(value)
+}
+
 fn pole_direction(amplitudes: &[f64], waves: &[Complex64], basis: &mut Vec<Vec<f64>>) {
     let mut direction: Vec<_> = amplitudes
         .iter()
@@ -274,8 +298,14 @@ impl Group<'_> {
             size += 1;
         }
         let mut matrix = vec![vec![Complex64::default(); size]; size];
+        // ENDF-102 D.42, D.76.
+        let mut diagonal = vec![0.0; n];
         for (i, row) in matrix.iter_mut().take(n).enumerate() {
             row[i] = 1.0.into();
+            if let Some(b) = &channels[i].background {
+                diagonal[i] = background(b, energy)?;
+                row[i] -= diagonal[i] * waves[i];
+            }
         }
         for &Term {
             gamma,
@@ -305,6 +335,7 @@ impl Group<'_> {
                 channel::wave_number_from_cm(cm, c.reduced_mass) * c.effective_radius,
             );
             let mut rhs = vec![Complex64::default(); size];
+            rhs[entrance] = diagonal[entrance].into();
             for &Term {
                 gamma,
                 denominator: d,

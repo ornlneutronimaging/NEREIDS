@@ -135,6 +135,42 @@ fn refuses_reconstructed_material() {
     );
 }
 
+fn background_columns(sr: &str) {
+    let rows = sr.lines().collect::<Vec<_>>();
+    let record = |v: [i32; 6]| v.map(|x| format!("{x:>11}")).join("") + "3837 2151";
+    for pairs in [[1, 2, 3], [2, 1, 3], [2, 3, 1]] {
+        for (target, position) in [(2, 0), (3, 1)] {
+            let mut text = rows[..4].iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            text.push(record([0, 0, 3, 0, 36, 6]));
+            text.extend(rows[5..9].iter().map(|s| s.to_string()));
+            text.push(rows[7].into());
+            text.push(record([-100, 1, 0, 51, 0, 1]));
+            text.push(rows[9].replace("         12          2", "         18          3"));
+            for pair in pairs {
+                text.push(match pair {
+                    1 => rows[10].into(),
+                    2 => rows[11].into(),
+                    _ => rows[11].replacen("2.000000+0", "3.000000+0", 1),
+                });
+            }
+            let lch = pairs.iter().position(|&x| x == target).unwrap() as i32 + 1;
+            text.extend([
+                record([0, 0, 0, 0, 6, 1]),
+                record([0; 6]),
+                record([0, 0, lch, 2, 0, 0]),
+                rows[80].into(),
+                record([1, 2, 3, 4, 5, 0]),
+            ]);
+            let data = parse_endf(&text.join("\n")).unwrap();
+            let channels = &data.ranges[0].rml.as_ref().unwrap().spin_groups[0].channels;
+            assert_eq!([channels[0].mt, channels[1].mt], [2, 51]);
+            assert!(channels[1 - position].background.is_none());
+            let b = channels[position].background.as_ref().unwrap();
+            assert_eq!([b.r0, b.r1, b.r2, b.s0, b.s1], [1., 2., 3., 4., 5.]);
+        }
+    }
+}
+
 #[test]
 fn independent_rml_section() {
     let text = include_str!("../../../../tests/data/rml/W-182-lrf7.endf");
@@ -147,6 +183,31 @@ fn independent_rml_section() {
     assert_eq!(group.channels[0].mt, 2);
     assert_eq!(group.resonances[0].widths, [0.001566199]);
     assert_eq!(group.resonances[0].gamma_gamma, 0.04507779);
+    let sr = include_str!("../../../../tests/data/rml/Sr-88-s-wave.endf");
+    background_columns(sr);
+    let data = parse_endf(sr).unwrap();
+    let group = &data.ranges[0].rml.as_ref().unwrap().spin_groups[0];
+    let b = group.channels[0].background.as_ref().unwrap();
+    assert_eq!((b.ed, b.eu), (0.0, 955000.0));
+    assert_eq!(
+        [b.r0, b.r1, b.r2, b.s0, b.s1],
+        [-0.043, 2.8e-8, 0.0, 0.01, 0.0]
+    );
+    for (line, field, value) in [
+        (9, 2, "2"),
+        (79, 2, "0"),
+        (79, 2, "1"),
+        (79, 2, "3"),
+        (79, 3, "1"),
+        (79, 3, "3"),
+        (80, 0, "1"),
+        (80, 1, "950000"),
+        (80, 4, "4"),
+    ] {
+        let mut rows: Vec<_> = sr.lines().map(String::from).collect();
+        rows[line].replace_range(field * 11..(field + 1) * 11, &format!("{value:>11}"));
+        assert!(parse_endf(&rows.join("\n")).is_err());
+    }
     for (line, field, value) in [
         (3, 3, "2"),
         (3, 5, "1"),

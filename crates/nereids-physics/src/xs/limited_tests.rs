@@ -117,6 +117,27 @@ fn single_level_and_closed_exit() {
 
 #[test]
 fn empty_group_phase() {
+    use super::limited::background;
+    use nereids_endf::rml::LogarithmicBackground;
+
+    let b = LogarithmicBackground {
+        ed: 1.0,
+        eu: 6.0,
+        r0: 2.0,
+        r1: 3.0,
+        r2: 4.0,
+        s0: 5.0,
+        s1: 6.0,
+    };
+    close(
+        background(&b, 2.0).unwrap(),
+        -6.0 - 34.0 * std::f64::consts::LN_2,
+        1e-14,
+    );
+    close(background(&b, 3.5).unwrap(), 31.5, 1e-14);
+    assert!(background(&b, 1.0).is_err());
+    assert!(background(&b, 6.0).is_err());
+
     let mut data = parse_endf(TUNGSTEN).unwrap();
     let range = data.ranges[0].rml.as_mut().unwrap();
     range.spin_groups[0].resonances.clear();
@@ -133,6 +154,83 @@ fn empty_group_phase() {
     close(xs.elastic, expected, 2e-14);
     assert_eq!(xs.total, xs.elastic);
     assert_eq!(xs.reaction, 0.0);
+
+    sr88_background();
+}
+
+fn sr88_background() {
+    use num_complex::Complex64;
+    let data = parse_endf(include_str!("../../../../tests/data/rml/Sr-88-s-wave.endf")).unwrap();
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    for field in 0..10 {
+        let mut invalid = data.clone();
+        let b = invalid.ranges[0].rml.as_mut().unwrap().spin_groups[0].channels[0]
+            .background
+            .as_mut()
+            .unwrap();
+        match field {
+            0 => b.ed = 100.0,
+            1 => b.eu = data.ranges[0].energy_high,
+            2 => b.ed = f64::NEG_INFINITY,
+            3 => b.eu = f64::INFINITY,
+            4 => b.r0 = f64::NAN,
+            5 => b.r1 = f64::NAN,
+            6 => b.r2 = f64::NAN,
+            7 => b.s0 = f64::NAN,
+            8 => b.s1 = f64::NAN,
+            _ => b.ed = data.ranges[0].energy_low,
+        }
+        assert!(CrossSectionPlan::new(&invalid).is_err(), "case {field}");
+    }
+    let thermal = plan.evaluate_one(0.0253).unwrap();
+    assert!((thermal.elastic - 7.70983).abs() < 0.001);
+
+    // ENDF-102 D.37, D.40–D.45, D.76–D.77.
+    let wave = |e: f64| {
+        (2.0 * 939_565_420.52 * e).sqrt() * (87.15046 / 88.15046)
+            / (6.582_119_569e-16 * 299_792_458.0 * 1e15)
+    };
+    let levels = &data.ranges[0].rml.as_ref().unwrap().spin_groups[0].resonances;
+    for e in [0.0253, 1000.0, 500_000.0] {
+        let k = wave(e);
+        let poles: Complex64 = levels
+            .iter()
+            .map(|level| {
+                let width = level.widths[0] / (2.0 * 7.1 * wave(level.energy));
+                width / Complex64::new(level.energy - e, -level.gamma_gamma / 2.0)
+            })
+            .sum();
+        let ext = -0.043 + 2.8e-8 * e - 0.01 * ((955_000.0 - e) / e).ln();
+        let ipr = Complex64::i() * k * 7.1 * (poles + ext);
+        let u = Complex64::from_polar(1.0, -2.0 * k * 6.8) * (1.0 + ipr) / (1.0 - ipr);
+        let elastic = std::f64::consts::PI * (1.0 - u).norm_sqr() / (100.0 * k * k);
+        close(plan.evaluate_one(e).unwrap().elastic, elastic, 2e-12);
+    }
+    let mut shifted = data.clone();
+    let group = &mut shifted.ranges[0].rml.as_mut().unwrap().spin_groups[0];
+    group.resonances.clear();
+    group.parity = -1;
+    let c = &mut group.channels[0];
+    c.l = 1;
+    c.calculate_shift = true;
+    let e = 500_000.0;
+    let k = wave(e);
+    let rho = k * 7.1;
+    let phi = k * 6.8 - (k * 6.8).atan();
+    let r = -0.043 + 2.8e-8 * e - 0.01 * ((955_000.0 - e) / e).ln();
+    let shift = -1.0 / (1.0 + rho * rho);
+    let penetration = rho.powi(3) / (1.0 + rho * rho);
+    let delta = (penetration * r / (1.0 - shift * r)).atan() - phi;
+    let elastic = 4.0 * std::f64::consts::PI * delta.sin().powi(2) / (100.0 * k * k);
+    close(
+        CrossSectionPlan::new(&shifted)
+            .unwrap()
+            .evaluate_one(e)
+            .unwrap()
+            .elastic,
+        elastic,
+        2e-12,
+    );
 }
 
 #[test]
