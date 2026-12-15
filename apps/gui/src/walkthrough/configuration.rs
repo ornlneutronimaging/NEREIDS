@@ -272,3 +272,26 @@ pub(super) fn configure(gui: &mut Gui) {
         }
     ));
 }
+
+pub(super) fn angle_selection() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5");
+    let mut gui = start();
+    pick(&mut gui, "Open data", &path);
+    assert!(gui.state().state.sample_data.is_none());
+    gui.get_by_label("Sample has 2 rotation angles. Indices start at 0.");
+    number(&mut gui, "Angle index", 1.);
+    press(&mut gui, "Use this angle");
+    assert_eq!(
+        gui.state().state.sample_data.as_ref().unwrap()[[0, 0, 0]],
+        9.
+    );
+    pick(&mut gui, "Choose open beam", &path);
+    assert!(gui.state().state.open_beam_data.is_none());
+    gui.get_by_label("Open beam has 2 rotation angles. Indices start at 0.");
+    press(&mut gui, "Sum all angles");
+    assert_eq!(
+        gui.state().state.open_beam_data.as_ref().unwrap()[[0, 0, 0]],
+        10.
+    );
+}

@@ -158,6 +158,7 @@ fn check_job_wake() {
 
 #[test]
 fn accessible_workflow_steps() {
+    configuration::angle_selection();
     access::contracts();
     let mut gui = start();
     assert!(!gui.state().state.expert);
