@@ -136,7 +136,9 @@ pub(super) fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<
     }
 
     write_str_attr(&config, "input_mode", &snap.input_mode)?;
-    if snap.event_n_bins > 0 {
+    if snap.event_n_bins > 0
+        || (snap.input_mode == "hdf5_event" && snap.event_height > 0 && snap.event_width > 0)
+    {
         let ep = config
             .create_group("event_params")
             .map_err(|e| hdf5_err("create /config/event_params", e))?;

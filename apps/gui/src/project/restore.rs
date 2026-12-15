@@ -95,9 +95,11 @@ pub(super) fn state_from_snapshot(
 
     let mut geometry_notices = Vec::new();
     state.clear_event_window();
-    if state.input_mode == InputMode::Hdf5Event && snap.event_n_bins > 0 {
+    if state.input_mode == InputMode::Hdf5Event && snap.event_height > 0 && snap.event_width > 0 {
         state.event_height = snap.event_height as usize;
         state.event_width = snap.event_width as usize;
+    }
+    if state.input_mode == InputMode::Hdf5Event && snap.event_n_bins > 0 {
         let params = nereids_io::nexus::EventBinningParams {
             n_bins: snap.event_n_bins as usize,
             tof_min_us: snap.event_tof_min_us,
