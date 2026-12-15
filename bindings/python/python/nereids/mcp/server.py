@@ -210,13 +210,14 @@ def compute_cross_sections(
 
     Returns
     -------
-    Dict with keys: energies, total, elastic, capture, fission (all as lists)."""
+    Energy grid, energies, total, elastic, capture and fission arrays."""
     data = _registry.get(isotope)
     if data is None:
         raise ValueError(f"Isotope {isotope!r} not loaded. Call load_endf first.")
-    energies = energy_grid(energy_min, energy_max, n_points)
+    energies, grid = _grid(energy_min, energy_max, n_points)
     xs = nereids.cross_sections(energies, data)
     return {
+        "energy_grid": grid,
         "energies": energies.tolist(),
         "provenance": xs["total"].provenance,
         "scattering_limit": xs["total"].provenance["scattering_limit"],
@@ -225,6 +226,13 @@ def compute_cross_sections(
         "capture": xs["capture"].tolist(),
         "fission": xs["fission"].tolist(),
     }
+
+
+def _grid(low, high, n):
+    spacing = "linear"
+    energies = energy_grid(low, high, n, spacing)
+    return energies, {"spacing": spacing, "start_ev": float(energies[0]), "stop_ev": float(energies[-1]),
+                      "n_points": len(energies)}
 
 
 def _prediction_response(resolution):
@@ -258,16 +266,18 @@ def compute_transmission(
 
     Returns
     -------
-    Dict with keys: energies, transmission (as lists)."""
+    Energy grid, energies, transmission, temperature_k and provenance."""
     data = _registry.get(isotope)
     if data is None:
         raise ValueError(f"Isotope {isotope!r} not loaded. Call load_endf first.")
-    energies = energy_grid(energy_min, energy_max, n_points)
+    energies, grid = _grid(energy_min, energy_max, n_points)
     t = nereids.forward_model(
         energies, [(data, thickness)], temperature_k=temperature_k, **_prediction_response(resolution)
     )
     return {
+        "energy_grid": grid,
         "energies": energies.tolist(),
+        "temperature_k": temperature_k,
         "transmission": t.tolist(),
         "provenance": t.provenance,
     }
@@ -297,7 +307,7 @@ def forward_model(
 
     Returns
     -------
-    Dict with keys: energies, transmission (as lists)."""
+    Energy grid, energies, transmission, temperature_k and provenance."""
     iso_list = []
     for entry in isotopes:
         key = entry.get("isotope")
@@ -310,10 +320,12 @@ def forward_model(
         if data is None:
             raise ValueError(f"Isotope {key!r} not loaded. Call load_endf first.")
         iso_list.append((data, thickness))
-    energies = energy_grid(energy_min, energy_max, n_points)
+    energies, grid = _grid(energy_min, energy_max, n_points)
     t = nereids.forward_model(energies, iso_list, temperature_k=temperature_k, **_prediction_response(resolution))
     return {
+        "energy_grid": grid,
         "energies": energies.tolist(),
+        "temperature_k": temperature_k,
         "transmission": t.tolist(),
         "provenance": t.provenance,
     }
@@ -332,7 +344,7 @@ def detect_isotopes(
     temperature_k: float = defaults.temperature_k,
     snr_threshold: float = defaults.threshold,
     resolution: str | dict | None = None,
-) -> list[dict]:
+) -> dict:
     """Analyze detectability of trace isotopes in a matrix.
 
     Parameters
@@ -346,12 +358,13 @@ def detect_isotopes(
     n_points: Number of energy points.
     i0: Neutron fluence (counts per bin).
     temperature_k: Free-gas effective temperature in kelvin.
-    snr_threshold: Minimum SNR for "detectable" verdict.
+    snr_threshold: Detection requires peak SNR strictly above this threshold.
     resolution: Gaussian or tabulated response settings, or "none" for no broadening.
 
     Returns
     -------
-    List of dicts with keys: isotope, detectable, peak_snr, peak_energy_ev,
+    Includes energy_grid, trace_ppm, i0, snr_threshold and temperature_k.
+    The results list gives isotope, detectable, peak_snr, peak_energy_ev,
     peak_delta_t_per_ppm, opaque_fraction."""
     matrix = _registry.get(matrix_isotope)
     if matrix is None:
@@ -364,7 +377,7 @@ def detect_isotopes(
             raise ValueError(f"Trace isotope {key!r} not loaded.")
         traces.append(data)
 
-    energies = energy_grid(energy_min, energy_max, n_points)
+    energies, grid = _grid(energy_min, energy_max, n_points)
     results = nereids.trace_detectability_survey(
         matrix,
         matrix_density,
@@ -376,7 +389,7 @@ def detect_isotopes(
         snr_threshold=snr_threshold,
         **_prediction_response(resolution),
     )
-    return [
+    survey = [
         {
             "isotope": name,
             "provenance": report.provenance,
@@ -388,6 +401,14 @@ def detect_isotopes(
         }
         for name, report in results
     ]
+    return {
+        "energy_grid": grid,
+        "trace_ppm": trace_ppm,
+        "temperature_k": temperature_k,
+        "i0": i0,
+        "snr_threshold": snr_threshold,
+        "results": survey,
+    }
 
 
 @mcp.tool()
@@ -423,7 +444,7 @@ def validate_resonance_dataset(dataset_path: str) -> dict:
 
     Returns
     -------
-    Validation report with errors, warnings, inferred mode, and data paths."""
+    Validation report with errors, warnings, mode, paths and inputs_used."""
     try:
         manifest = _read_manifest(dataset_path)
         return _validate_workflow(manifest)
@@ -458,7 +479,8 @@ def process_resonance_dataset(
 
     Returns
     -------
-    Small JSON-safe summary plus paths to `.npz` result artifacts."""
+    Summary with results.inputs_used or validation.inputs_used for a dry run,
+    plus paths to `.npz` artifacts on execution."""
     try:
         manifest = _read_manifest(dataset_path)
         if dry_run:
