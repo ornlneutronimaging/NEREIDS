@@ -29,6 +29,8 @@ pub(crate) struct SessionCache {
     pub(crate) flight_path_m: f64,
     /// Beamline delay (μs).
     pub(crate) delay_us: Option<f64>,
+    #[serde(default)]
+    offset_subtracted: Option<bool>,
     /// Temperature (K).
     #[serde(default, deserialize_with = "read_temperature")]
     pub(crate) temperature_k: Option<f64>,
@@ -187,6 +189,7 @@ impl SessionCache {
             fit_input: state.fit_input,
             flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
             delay_us: state.geometry.time_zero_us,
+            offset_subtracted: state.offset_subtracted,
             temperature_k: state.temperature_k,
             temperature_entered: Some(state.temperature_k.is_some()),
             reference_source: state.reference_source.clone(),
@@ -301,9 +304,11 @@ impl SessionCache {
         state.input_mode = self.input_mode;
         state.kind_override = None;
         state.angles = Default::default();
+        state.units = Default::default();
         state.tiff = Default::default();
         state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
         state.geometry.time_zero_us = self.delay_us;
+        let origin = state.restore_offset(self.offset_subtracted);
         let message = nereids_io::project::settings::temperature_notice(
             self.temperature_k
                 .filter(|_| self.temperature_entered.is_none()),
@@ -411,8 +416,13 @@ impl SessionCache {
         let response = state
             .response_missing()
             .then_some(AppState::RESPONSE_REQUIRED);
-        if let Some(summary) = response.or(exposure).or(temperature).or(reference) {
-            let detail = [exposure, response, temperature, reference]
+        if let Some(summary) = response
+            .or(exposure)
+            .or(temperature)
+            .or(reference)
+            .or(origin)
+        {
+            let detail = [exposure, response, temperature, reference, origin]
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
@@ -477,6 +487,25 @@ impl eframe::Storage for SessionStorage {
 #[cfg(test)]
 pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
     let mut storage = SessionStorage(String::new());
+    let previous = state.geometry.time_zero_us;
+    state.geometry.time_zero_us = Some(0.);
+    for saved in [Some(false), Some(true), None] {
+        let mut cache = SessionCache::from_state(state).unwrap();
+        cache.input_mode = InputMode::Hdf5Histogram;
+        cache.offset_subtracted = saved;
+        eframe::set_value(&mut storage, "session", &cache);
+        let mut resumed = AppState::default();
+        eframe::get_value::<SessionCache>(&storage, "session")
+            .unwrap()
+            .apply_to(&mut resumed);
+        assert_eq!(resumed.geometry.time_zero_us, Some(0.));
+        assert_eq!(resumed.offset_subtracted, saved);
+        assert_eq!(
+            resumed.notices.latest.detail.contains("file offset"),
+            saved.is_none()
+        );
+    }
+    state.geometry.time_zero_us = previous;
     for value in [None, Some(293.6), Some(296.), Some(307.5)] {
         state.temperature_k = value;
         let cache = SessionCache::from_state(state).unwrap();

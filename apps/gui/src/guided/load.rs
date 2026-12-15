@@ -39,6 +39,8 @@ pub(crate) fn choose_sample(state: &mut AppState) {
 fn select_kind(state: &mut AppState, kind: InputMode) {
     state.cached_session = None;
     state.angles = Default::default();
+    state.units.reset_prompt();
+    state.units.clear_loaded();
     state.tiff = Default::default();
     state.clear_event_window();
     state.invalidate_results();
@@ -137,7 +139,7 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
 pub(crate) use tiff::uncertainties;
 
 pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
-    if tiff::choose_kind(ui, state) {
+    if units::ask(ui, state) || tiff::choose_kind(ui, state) {
         return;
     }
     super::continue_to(ui, state, GuidedStep::Configure);
@@ -310,6 +312,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         load_status_ui(ui, state);
+        units::show(ui, state);
         show_loaded_info(ui, state);
     });
     let kind = state.input_mode;
@@ -442,6 +445,7 @@ fn clear_beam(state: &mut AppState) {
     state.hdf5_ob_path = None;
     state.tiff.beam.clear();
     state.angles.beam = Default::default();
+    state.units.clear_beam();
     state.open_beam_path = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
@@ -459,30 +463,8 @@ pub(crate) fn choose_beam(state: &mut AppState) {
             },
         );
     } else {
-        hdf5_ob_picker(state);
+        units::hdf5_ob_picker(state);
     }
-}
-
-/// Select an open beam for normalization and counts fitting.
-fn hdf5_ob_picker(state: &mut AppState) {
-    if state.applied_event_params.is_some() && !state.applied_window_entered {
-        state
-            .notices
-            .info("Enter the event window and bin the sample before adding an open beam.".into());
-        return;
-    }
-    let event_params = state.active_binning();
-    if state.input_mode == InputMode::Hdf5Event && event_params.is_none() {
-        state.notices.info(q::INVALID_TIME.into());
-        return;
-    }
-    state.file_dialogs.pick_file(
-        DialogIntent::Hdf5OpenBeam { event_params },
-        DialogOptions {
-            filters: vec![("HDF5", &["h5", "hdf5", "nxs", "nx5"])],
-            ..Default::default()
-        },
-    );
 }
 
 /// Display probed NeXus metadata.
@@ -592,10 +574,15 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
         return;
     }
     let mode = state.angles.sample;
-    match nereids_io::nexus::load_histogram(&path, mode) {
+    let result = match state.units.answer(&path, false, false) {
+        None => nereids_io::nexus::load_histogram(&path, mode),
+        unit => nereids_io::nexus::load_histogram_with_unit(&path, mode, unit),
+    };
+    match result {
         Ok(data) => {
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
+            let axis = state.units.describe(false, &data);
             let angle_note = angles::description(mode, data.n_rotation_angles);
             state.notices.info(format!(
                 "HDF5 histogram loaded: {} frames, {}×{} px{angle_note}",
@@ -623,6 +610,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
 
                 state.geometry.time_zero_us =
                     nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+                state.offset_subtracted = Some(data.applied_offset_us.is_some());
                 state.file_geometry = state.geometry;
             }
 
@@ -635,7 +623,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
             state.log_provenance(
                 ProvenanceEventKind::DataLoaded,
                 format!(
-                    "Loaded HDF5 histogram: {} frames ({}x{}){angle_note}",
+                    "Loaded HDF5 histogram: {} frames ({}x{}){angle_note}. {axis}",
                     shape[0], shape[1], shape[2]
                 ),
             );
@@ -643,6 +631,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
             state.sample_loaded();
             pair_open_beam(state, None);
         }
+        Err(nereids_io::error::IoError::MissingTimeUnits) => state.units.require(false, None),
         Err(e) => {
             state.notices.io(crate::notice::Operation::Nexus, e);
             state.load_error = true;
@@ -652,6 +641,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
 
 pub(crate) mod angles;
 pub(crate) mod tiff;
+pub(crate) mod units;
 pub(crate) use tiff::load_all_data;
 pub(crate) use tiff::on_tiff_open_beam_picked;
 use tiff::on_tiff_sample_picked;
@@ -661,6 +651,7 @@ fn reset_nexus_flight_path(state: &mut AppState) {
         return;
     }
     state.geometry.time_zero_us = None;
+    state.offset_subtracted = Some(false);
     state.geometry.flight_path_m = state
         .nexus_metadata
         .as_ref()
@@ -713,16 +704,20 @@ pub(crate) fn on_hdf5_ob_picked(
     event_params: Option<&nereids_io::nexus::EventBinningParams>,
 ) {
     state.invalidate_fit_results();
+    if event_params.is_none() && angles::needs_choice(state, &path, true) {
+        return;
+    }
+    let unit = state.units.answer(&path, true, event_params.is_some());
     let result = if let Some(params) = event_params {
-        nereids_io::nexus::load_nexus_events(&path, params)
+        nereids_io::nexus::load_nexus_events_with_unit(&path, params, unit)
     } else {
-        if angles::needs_choice(state, &path, true) {
-            return;
-        }
-        nereids_io::nexus::load_histogram(&path, state.angles.beam)
+        nereids_io::nexus::load_histogram_with_unit(&path, state.angles.beam, unit)
     };
     match result {
         Ok(ob) => {
+            if !units::accept(state, &ob) {
+                return;
+            }
             state.load_error = false;
             let n_rotation_angles = ob.n_rotation_angles;
             state.open_beam_data = Some(Arc::new(ob.counts));
@@ -737,6 +732,10 @@ pub(crate) fn on_hdf5_ob_picked(
             }
             state.notices.info(format!("Open beam loaded{angle_note}"));
             validate_open_beam(state);
+        }
+        Err(nereids_io::error::IoError::MissingTimeUnits) => {
+            state.units.require(true, event_params.cloned());
+            state.units.pending_beam = Some(path);
         }
         Err(e) => {
             state.notices.io(crate::notice::Operation::Beam, e);

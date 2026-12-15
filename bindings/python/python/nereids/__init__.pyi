@@ -695,11 +695,11 @@ def load_nexus_bank_spectrum(
     """Histogram one event bank on a detector time axis in microseconds."""
     ...
 def load_nexus_events(
-    path: str, n_bins: int, tof_min_us: float, tof_max_us: float, height: int, width: int,
+    path: str, n_bins: int, tof_min_us: float, tof_max_us: float, height: int, width: int, *, tof_unit: str | None = None,
 ) -> NexusData:
     """Load event data from a NeXus/HDF5 file, histogramming into TOF bins."""
     ...
-def load_nexus_histogram(path: str, multi_angle_mode: str = 'error', angle_index: int = 0) -> NexusData:
+def load_nexus_histogram(path: str, multi_angle_mode: str = 'error', angle_index: int = 0, *, tof_unit: str | None = None) -> NexusData:
     """Load detector histograms and measured time-bin edges from NeXus."""
     ...
 def load_resolution(path: str, flight_path_m: float) -> TabulatedResolution:
