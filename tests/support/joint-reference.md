@@ -212,3 +212,20 @@ its exact detector-bin mass against piecewise-linear incident flux and
 log-energy baseline using 24-point Gauss–Legendre panels. The two
 masks overlap on four bins. Each density must agree with the generating
 value to 2×10⁻⁷ atoms/barn.
+
+## Conditional local steps
+
+At the proposed shared settings compare the local gain to the weighted
+quadratic prediction. A gain below one quarter doubles the pixel penalty.
+A gain above three quarters divides it by four, rounding values at or
+below machine epsilon to zero. The initial positive penalty is twice
+the gain shortfall divided by the squared displacement scaled by column
+norms, limited to [√ε, 1]. Unresolved predictions and invalid intermediate
+model rates leave it unchanged.
+
+The extra rows affect the direction only. Bounds, the decrement and the
+reported covariance use undamped factors. The final step counts pixels
+with a positive penalty on an identifiable free local column and records
+the largest penalty used. On two unit-curvature pixels with shared targets
+0 and 4, a common displacement to 2 can lower one pixel’s likelihood
+even when its local step is exact. Neither pixel needs damping.
