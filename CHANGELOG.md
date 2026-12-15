@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Python predictions keep their response through pickling and explicit
+  copies. Gathers, casts and NumPy outputs lose the original record.
+
 - Projects and sessions keep the prompts for unconfirmed temperature and
   charge presets and missing reference inputs across repeated saves.
 

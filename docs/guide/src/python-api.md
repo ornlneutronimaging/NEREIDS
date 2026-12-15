@@ -121,14 +121,20 @@ isotope and section. They never reorder energy points.
 Forward models and detectability calculations require an instrument response.
 Pass `resolution="none"` to omit instrument broadening explicitly. A Gaussian needs all three of `flight_path_m`, `delta_t_us` and `delta_l_m` even when `delta_e_us` is supplied. Prediction arrays and detectability reports record the response in `.provenance`.
 
-Copies and full reshapes of predictions and cross sections retain provenance.
-A shorter slice has no record for its reduced energy range. Arithmetic, stacking,
-concatenation, index results, byte-swapped copies and dtype-changing views
-produce plain arrays. Assignments, including through `.flat`, in-place arithmetic,
-`fill`, `sort`, `partition`, `put`, `setfield`, in-place `byteswap` and
-`np.put_along_axis` invalidate the record on prediction views sharing storage.
-Treat these arrays as immutable. Writes through raw buffers or plain NumPy
-views bypass tracking.
+Pickling, .copy(), np.copy and full reshapes sharing storage keep
+prediction and cross section records. Short slices, gathers, repetitions
+and casts carry no record.
+Use `np.asanyarray` to keep the subclass. Conversion with `np.asarray`,
+the default `np.array` and numeric `.npy` files omit the record.
+Arithmetic, stacking and concatenation produce plain arrays even for
+matching responses. Passing a prediction as the output array clears
+its record, including when the output is a positional argument.
+
+Treat these arrays as immutable. Assignments, including through `.flat`,
+in-place arithmetic, `fill`, `sort`, `partition`, `put`, `setfield`,
+in-place `byteswap` and `np.put_along_axis` invalidate the record on
+prediction views sharing storage. Writes through raw buffers or plain
+NumPy views bypass tracking.
 
 ```python
 import numpy as np
