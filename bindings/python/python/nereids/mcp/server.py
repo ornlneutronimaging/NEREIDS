@@ -442,6 +442,7 @@ def process_resonance_dataset(
     output_dir: str | None = None,
     max_pixels: int | None = None,
     dry_run: bool = False,
+    crop_to_max_pixels: bool = False,
 ) -> dict:
     """Run a manifest-driven NEREIDS resonance analysis workflow.
 
@@ -451,8 +452,9 @@ def process_resonance_dataset(
     ----------
     dataset_path: Dataset directory or manifest path.
     output_dir: Optional output directory. Defaults to `<dataset>/output`.
-    max_pixels: Optional safety crop for spatial workflows.
+    max_pixels: Maximum pixels allowed in a detector region.
     dry_run: Validate the fit without writing output files.
+    crop_to_max_pixels: Allow cropping an oversized region at its origin.
 
     Returns
     -------
@@ -460,11 +462,11 @@ def process_resonance_dataset(
     try:
         manifest = _read_manifest(dataset_path)
         if dry_run:
-            validation = _validate_workflow(manifest, max_pixels, output_dir)
+            validation = _validate_workflow(manifest, max_pixels, output_dir, crop_to_max_pixels=crop_to_max_pixels)
             return {"success": validation["valid"], "dry_run": True, "validation": validation}
 
         out = _output_directory(manifest, output_dir)
-        result = _execute(manifest, out, max_pixels)
+        result = _execute(manifest, out, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
 
         summary_path = out / "nereids_mcp_result.json"
         summary = _json_safe({

@@ -623,6 +623,16 @@ pub fn read_project(
     }
     settings::restore_temperature(&file, &mut snap)?;
     read_intermediate(&file, &mut snap)?;
+    for data in snap.sample_data.iter().chain(&snap.normalized) {
+        crate::reduce::check_declared_mask(snap.dead_pixels.as_ref(), data)?;
+    }
+    if snap.sample_data.is_none()
+        && snap.normalized.is_none()
+        && let (Some(a), Some(b)) = (&snap.dead_pixels, &snap.detected_dead_pixels)
+        && a.dim() != b.dim()
+    {
+        crate::reduce::combine_masks(Some(a), Some(b))?;
+    }
     read_results(&file, &mut snap)?;
     if snap.schema_version == PROJECT_SCHEMA_VERSION {
         snap.reports = reports::load(&file, &mut snap.load_notice);

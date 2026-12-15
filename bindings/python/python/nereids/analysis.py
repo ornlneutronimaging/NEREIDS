@@ -128,7 +128,7 @@ class Dataset(_Record):
     def __init__(self, values, *, times_us=None, bin_edges_us=None, energies_ev=None,
                  energy_edges_ev=None, t0_us=None, flight_path_m=None, sigma=None,
                  unweighted=False, open_beam=None, pixel_mask=None, detected_pixels=None, proton_charges=None,
-                 exposure_ratio=None, incident_flux=None, detect_pixels=_policy["detect_pixels"], endf_library=None):
+                 exposure_ratio=None, incident_flux=None, detect_pixels=None, endf_library=None):
         if open_beam is not None and (sigma is not None or unweighted):
             raise _input("Supply either paired counts or transmission with its uncertainty.")
         if sigma is not None and unweighted:
@@ -147,6 +147,13 @@ class Dataset(_Record):
             raise _input("Supply a measured detector axis.")
         axis["values"] = np.asarray(axis["values"], dtype=float)
         geometry = dict(time_zero_us=t0_us, flight_path_m=flight_path_m)
+        eligible = open_beam is not None and np.ndim(values) == 3
+        if detect_pixels is None:
+            detect_pixels = eligible and _policy["detect_pixels"]
+        elif not isinstance(detect_pixels, (bool, np.bool_)):
+            raise _input("detect_pixels must be a Boolean.")
+        elif detect_pixels and not eligible:
+            raise _input("Pixel detection requires sample and open-beam counts in detector cubes.")
         cube = _cube(values)
         open_cube = None if open_beam is None else _cube(open_beam)
         errors = None if sigma is None else _cube(sigma)
@@ -155,7 +162,7 @@ class Dataset(_Record):
             _json(axis), _json(geometry), cube, open_cube, errors, unweighted,
             None if pixel_mask is None else np.asarray(pixel_mask, dtype=bool),
             None if detected_pixels is None else np.asarray(detected_pixels, dtype=bool),
-            proton_charges, exposure_ratio, flux, times_us, energies_ev, detect_pixels and open_beam is not None and np.ndim(values) == 3,
+            proton_charges, exposure_ratio, flux, times_us, energies_ev, detect_pixels,
             _float_chunks, endf_library)
         super().__init__(axis=axis, geometry=geometry, values=cube, open_beam=open_cube,
                          endf_library=self._data.endf_library,

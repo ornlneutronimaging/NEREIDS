@@ -287,6 +287,7 @@ fn map_io_error(e: nereids_io::error::IoError) -> pyo3::PyErr {
             pyo3::exceptions::PyFileNotFoundError::new_err(format!("{e}"))
         }
         IoError::InvalidParameter(..)
+        | IoError::PixelMask(..)
         | IoError::ShapeMismatch(..)
         | IoError::BadPixelValue { .. }
         | IoError::DimensionMismatch { .. }
