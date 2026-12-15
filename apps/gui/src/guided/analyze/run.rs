@@ -257,7 +257,7 @@ pub(crate) fn execute(
             )?;
             let message = nereids_analysis::map_failure(&report);
             let (mut map, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(report));
-            let detail = format!("{} of {} pixels fitted", map.n_converged, map.n_total);
+            let detail = format!("{} of {} pixels converged", map.n_converged, map.n_total);
             state.log_provenance(
                 crate::state::ProvenanceEventKind::AnalysisRun,
                 detail.clone(),
@@ -283,7 +283,7 @@ pub(crate) fn execute(
                 && state
                     .spatial_result
                     .as_ref()
-                    .is_some_and(|m| m.converged_map.get((y, x)) == Some(&true))
+                    .is_some_and(|m| m.has_fit((y, x)))
             {
                 inspect(state, y, x)?;
             }
@@ -312,10 +312,14 @@ pub(crate) fn execute(
         &|done, total, _| state.progress.update(done, total),
     )?;
     state.counts_pixel = f.counts.clone();
-    let summary = crate::guided::result_widgets::quality(&f);
+    let summary = if f.termination == nereids_analysis::ROUNDOFF {
+        f.termination.clone()
+    } else {
+        crate::guided::result_widgets::quality(&f)
+    };
     let result = crate::fit_display::SpectrumDisplay::from_report(Arc::new(f));
     state.last_fit_feedback = Some(FitFeedback {
-        success: true,
+        success: result.converged,
         summary: summary.clone(),
         densities: panel
             .settings

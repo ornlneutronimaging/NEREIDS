@@ -134,7 +134,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
         && state
             .spatial_result
             .as_ref()
-            .is_some_and(|m| m.report.is_some() && m.converged_map.get((y, x)) == Some(&true))
+            .is_some_and(|m| m.report.is_some() && m.has_fit((y, x)))
         && analyze::map_pixel(state, y, x).is_none()
     {
         crate::jobs::start(state, Inspect, move |s| {

@@ -122,6 +122,17 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
     assert fit.normalization[0] == pytest.approx(0.4)
     assert fit.termination == "stationary"
+
+    sample = np.array([500_000_000, 1_500_000_016])
+    beam = np.full(2, 1_000_000_000)
+    args = ([100., 101., 102.], [])
+    geometry = dict(t0_us=0., flight_path_m=10., c=1., family="none")
+    stopped_fit = nereids.fit_counts(sample, beam, *args, **geometry)
+    assert (stopped_fit.termination, stopped_fit.iterations, stopped_fit.normalization[0]) == ("roundoff", 0, 1.)
+    mapped = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, **geometry)
+    assert mapped.fits[0, 0].termination == "roundoff"
+    assert (mapped.n_converged, mapped.n_failed, mapped.n_total) == (0, 0, 1)
+    assert mapped.errors[0, 0] is None and not mapped.converged_map[0, 0]
     assert fit.half_deviance == pytest.approx(0.0, abs=1e-11)
     assert fit.degrees_of_freedom == 0
     with pytest.raises(nereids.AnalysisError, match="instrument response"):

@@ -32,7 +32,9 @@ impl Quality {
 }
 
 pub fn fit_caution(report: &FitReport) -> Option<&'static str> {
-    if !report.undetermined.is_empty() {
+    if report.termination == ROUNDOFF {
+        Some(ROUNDOFF)
+    } else if !report.undetermined.is_empty() {
         Some("Fit has undetermined parameters")
     } else if report
         .estimates
@@ -72,6 +74,8 @@ pub struct RegionalFit {
 }
 
 pub use nereids_core::records::pixel_status::{FITTED, UNVISITED};
+pub const ROUNDOFF: &str = "Deviance reached round-off before convergence";
+pub const ROUNDOFF_CODE: u8 = 4;
 pub const STATIONARY: &str = "Stationary Poisson score";
 pub const STATISTICAL: &str = "Statistical convergence";
 pub const STEP_SIZE: &str = "Step-size convergence";
@@ -189,6 +193,7 @@ pub(crate) fn store_pixel(
             out.termination[p] = match f.termination.as_str() {
                 STATISTICAL => 1,
                 STEP_SIZE => 2,
+                ROUNDOFF => ROUNDOFF_CODE,
                 _ => 3,
             };
             out.uniform_fallback_bins[p] = f.grid.uniform_fallback_bins;

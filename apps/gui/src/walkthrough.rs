@@ -735,6 +735,16 @@ fn fitted_project() -> (Gui, tempfile::TempDir) {
 #[test]
 fn fit_reports() {
     let (mut gui, dir) = fitted_project();
+    let original = gui.state().state.pixel_fit_result.clone().unwrap();
+    let mut report = original.report.as_deref().unwrap().clone();
+    report.termination = "Deviance reached round-off before convergence".into();
+    let display = crate::fit_display::SpectrumDisplay::from_report(report.into());
+    assert!(!display.converged);
+    gui.state_mut().state.pixel_fit_result = Some(display);
+    gui.run_steps(2);
+    gui.get_by_label_contains("round-off before convergence");
+    gui.state_mut().state.pixel_fit_result = Some(original);
+    gui.run_steps(2);
     failures::exercise(&mut gui, dir.path(), |_, _| {});
 }
 

@@ -8,9 +8,10 @@ fn has_fit_details(state: &AppState) -> bool {
     let Some((y, x)) = state.selected_pixel else {
         return false;
     };
-    state.spatial_result.as_ref().is_some_and(|r| {
-        y < r.converged_map.shape()[0] && x < r.converged_map.shape()[1] && r.converged_map[[y, x]]
-    })
+    state
+        .spatial_result
+        .as_ref()
+        .is_some_and(|r| r.has_fit((y, x)))
 }
 
 pub(super) fn fit_info_button(ui: &mut egui::Ui, state: &mut AppState) {
@@ -169,7 +170,13 @@ fn fit_feedback_panel(ui: &mut egui::Ui, state: &AppState) {
 
     let c = crate::theme::ThemeColors::from_ctx(ui.ctx());
     let bg_color = c.bg3;
-    let border_color = if fb.success { c.success } else { c.error };
+    let border_color = if fb.summary == nereids_analysis::ROUNDOFF {
+        c.warning
+    } else if fb.success {
+        c.success
+    } else {
+        c.error
+    };
     egui::Frame::default()
         .fill(bg_color)
         .stroke(egui::Stroke::new(1.5_f32, border_color))
@@ -379,7 +386,9 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     ui.label("Grid check requires a free parameter away from its bounds");
                 }
             }
-            if let Some(reason) = result.termination {
+            if let Some(reason) = result.termination
+                && result.converged
+            {
                 ui.label(reason);
             }
             if result.termination.is_some() || result.iterations > 0 {

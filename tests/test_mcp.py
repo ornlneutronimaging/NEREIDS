@@ -176,6 +176,17 @@ def _check_cube_mean(tmp_path, monkeypatch):
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["exposure_source"] == "explicit" and mapped["detected_count"] == 0
 
+    samples = np.array([500_000_000, 1_500_000_016])[:, None, None]
+    opened = np.full_like(samples, 1_000_000_000)
+    np.savez(tmp_path / "counts.npz", sample_counts=samples, open_beam_counts=opened,
+             tof_edges_us=[100., 101., 102.])
+    config["fit"]["keep_map_spectra"] = True
+    mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
+    assert mapped["status_counts"]["fitted"] == 1 and mapped["n_converged"] == 0
+    with np.load(mapped["output_npz"]) as out:
+        for key in ("expected_sample", "expected_open"):
+            np.testing.assert_allclose(out[key], (samples + opened) / 2, rtol=1e-14)
+
 
 def _check_tiff_frame_order(tmp_path, monkeypatch):
     from nereids.mcp import workflow

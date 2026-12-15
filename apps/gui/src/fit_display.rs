@@ -81,11 +81,12 @@ impl SpectrumDisplay {
                 .statistic
                 .reduced(f.degrees_of_freedom)
                 .unwrap_or(f64::NAN),
-            converged: !f.termination.is_empty(),
+            converged: !f.termination.is_empty() && f.termination != nereids_analysis::ROUNDOFF,
             iterations: f.iterations,
             termination: match f.termination.as_str() {
                 "Statistical convergence" => Some("Statistical convergence"),
                 "Step-size convergence" => Some("Step-size convergence"),
+                nereids_analysis::ROUNDOFF => Some(nereids_analysis::ROUNDOFF),
                 "Stationary Poisson score" => Some(crate::quantity::COUNTS_CONVERGED),
                 _ => None,
             },
@@ -109,6 +110,13 @@ impl SpectrumDisplay {
 }
 
 impl MapDisplay {
+    pub(crate) fn has_fit(&self, p: (usize, usize)) -> bool {
+        match &self.report {
+            Some(map) => map.status.get(p) == Some(&nereids_analysis::FITTED),
+            None => self.converged_map.get(p) == Some(&true),
+        }
+    }
+
     pub(crate) fn partial(&self) -> bool {
         self.report.as_ref().is_some_and(|r| !r.complete)
     }
@@ -158,13 +166,26 @@ impl MapDisplay {
             .iter()
             .map(|g| g.name.clone())
             .collect::<Vec<_>>();
-        let n_converged = map.status_counts.get("fitted").copied().unwrap_or(0);
+        let converged_map = Array2::from_shape_fn(shape, |p| {
+            map.status[p] == code::FITTED && map.termination[p] != nereids_analysis::ROUNDOFF_CODE
+        });
+        let n_converged = converged_map.iter().filter(|&&v| v).count();
+        let roundoff = map
+            .status_counts
+            .get("fitted")
+            .copied()
+            .unwrap_or(0)
+            .saturating_sub(n_converged);
         let n_total = map.status.len() - map.status_counts.get("masked").copied().unwrap_or(0);
         let counts = (map.provenance.settings.path == nereids_analysis::FitPath::Counts)
             .then(|| map.clone());
         let view = Self {
             chi_squared_map: map.reduced_statistics(),
-            converged_map: map.status.mapv(|s| s == nereids_analysis::FITTED),
+            converged_map,
+            warnings: (roundoff > 0)
+                .then(|| format!("{roundoff} pixels stopped at deviance round-off"))
+                .into_iter()
+                .collect(),
             grid: Array2::from_shape_fn(shape, |p| {
                 (map.status[p] == nereids_analysis::FITTED).then(|| GridDiagnostics {
                     bin_averaged: map.provenance.axis.kind

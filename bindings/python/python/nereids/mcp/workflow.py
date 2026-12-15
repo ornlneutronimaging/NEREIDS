@@ -177,7 +177,8 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "density_fits": entries,
         "provenance": result._report.provenance.as_dict(),
-        "converged": bool(getattr(result, "converged", True)),
+        "termination": result.termination,
+        "converged": result.termination != "roundoff",
         "iterations": int(result.iterations),
         "refinement_level": result.refinement_level,
         "max_grid_shift": result.max_grid_shift,
@@ -355,7 +356,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         if keep:
             for field in ("expected_open", "expected_sample"):
                 cube = np.full(data.values.shape, np.nan)
-                for y, x in zip(*np.nonzero(result.converged_map)):
+                for y, x in zip(*np.nonzero(result._report.fitted)):
                     cube[:, y, x] = getattr(result.fits[y, x], field)
                 arrays_to_save[field] = cube
         if fit_config.get("fit_temperature"):

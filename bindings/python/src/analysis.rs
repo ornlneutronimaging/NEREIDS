@@ -150,6 +150,8 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     termination.set_item(analysis::STATISTICAL, "statistical")?;
     termination.set_item(analysis::STEP_SIZE, "step_size")?;
     termination.set_item(analysis::STATIONARY, "stationary")?;
+    termination.set_item(analysis::ROUNDOFF, "roundoff")?;
+    d.set_item("roundoff_code", analysis::ROUNDOFF_CODE)?;
     d.set_item("termination", termination)?;
     d.set_item("regional", defaults::REGION_PARAMETERS)?;
     d.set_item("reference_ev", defaults::REFERENCE_ENERGY_EV)?;

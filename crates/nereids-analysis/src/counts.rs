@@ -287,7 +287,11 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
         estimates,
         statistic: Statistic::Deviance(2. * f.half_deviance),
         degrees_of_freedom: f.degrees_of_freedom,
-        termination: STATIONARY.into(),
+        termination: match f.termination {
+            nereids_counts::CountsTermination::Stationary => STATIONARY,
+            nereids_counts::CountsTermination::Roundoff => ROUNDOFF,
+        }
+        .into(),
         iterations: f.iterations,
         grid: GridDiagnostics {
             uniform_fallback_bins: f.uniform_fallback_bins,

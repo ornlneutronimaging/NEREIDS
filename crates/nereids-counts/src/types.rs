@@ -109,6 +109,7 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub termination: CountsTermination,
     pub fitted_calibration: Option<crate::Calibration>,
     /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
     pub max_pre_origin_fraction: f64,
@@ -137,6 +138,12 @@ pub struct CountsFit {
     pub degrees_of_freedom: usize,
     pub active_bounds: Vec<Option<crate::ActiveBound>>,
     pub iterations: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountsTermination {
+    Stationary,
+    Roundoff,
 }
 
 #[derive(Clone, Debug, PartialEq)]
