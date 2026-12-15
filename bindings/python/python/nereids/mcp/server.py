@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import warnings
+from functools import wraps
 from pathlib import Path
+from threading import Lock
 
 try:
     from fastmcp import FastMCP
@@ -30,6 +33,42 @@ from .workflow import (
 mcp = FastMCP("nereids")
 
 _registry: dict[str, nereids.ResonanceData] = {}
+_capture_lock = Lock()
+
+
+def _tool(function):
+    @wraps(function)
+    def call(*args, **kwargs):
+        # Python warning filters and native fit workers share process state.
+        with _capture_lock, warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            nereids.nereids._warning_log(True)
+            try:
+                try:
+                    response = function(*args, **kwargs)
+                finally:
+                    native = nereids.nereids._warning_log(False)
+                    messages = [str(w.message) for w in caught] + native
+            except Exception as exc:
+                if messages:
+                    raise ValueError(f"{exc}\nWarnings: {'; '.join(messages)}") from exc
+                raise
+        if response.get("fit_statistics", {}).get("termination") == "roundoff":
+            messages.append("Calibration stopped at deviance round-off before convergence.")
+        response.setdefault("warnings", []).extend(messages)
+        if "validation" in response:
+            response["validation"]["warnings"] = response["warnings"]
+        if "summary_json" in response:
+            path = Path(response.pop("summary_json"))
+            try:
+                path.write_text(json.dumps(response, indent=2, allow_nan=False))
+            except (OSError, ValueError, TypeError) as exc:
+                return {"success": False, "error": str(exc), "warnings": messages}
+            response["summary_json"] = str(path)
+        return response
+
+    return mcp.tool()(call)
+
 
 def _isotope_key(z: int, a: int) -> str:
     """Build a registry key like 'Fe-56'."""
@@ -56,7 +95,7 @@ def _reference_options(isotopes, config):
     return components | options
 
 
-@mcp.tool()
+@_tool
 def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_edges_us: list[float],
                      isotopes: list[dict], config: dict) -> dict:
     """Calibrate paired counts on measured bin edges in microseconds.
@@ -69,7 +108,7 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
     return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
 
 
-@mcp.tool()
+@_tool
 def calibrate_transmission(times_us: list[float], transmission: list[float], sigma: list[float] | None,
                            isotopes: list[dict], config: dict) -> dict:
     """Calibrate transmission on detector times in microseconds.
@@ -82,8 +121,8 @@ def calibrate_transmission(times_us: list[float], transmission: list[float], sig
     return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
 
 
-@mcp.tool()
-def list_isotopes(z: int) -> list[dict]:
+@_tool
+def list_isotopes(z: int) -> dict:
     """List naturally occurring isotopes for element Z with their abundances.
 
     Parameters
@@ -92,18 +131,18 @@ def list_isotopes(z: int) -> list[dict]:
 
     Returns
     -------
-    List of dicts with keys: z, a, symbol, abundance."""
+    The isotopes list gives z, a, symbol and abundance."""
     if not isinstance(z, int) or z < 1 or z > 118:
         raise ValueError(f"z must be an integer between 1 and 118, got {z}")
     symbol = nereids.element_symbol(z) or f"Z{z}"
     isotopes = nereids.natural_isotopes(z)
-    return [
+    return {"isotopes": [
         {"z": z, "a": za[1], "symbol": f"{symbol}-{za[1]}", "abundance": ab}
         for (za, ab) in isotopes
-    ]
+    ]}
 
 
-@mcp.tool()
+@_tool
 def load_endf(
     isotope: str,
     library: str | None = None,
@@ -138,7 +177,7 @@ def load_endf(
     }
 
 
-@mcp.tool()
+@_tool
 def get_resonance_parameters(isotope: str) -> dict:
     """Get resonance parameters for a loaded isotope.
 
@@ -165,7 +204,7 @@ def get_resonance_parameters(isotope: str) -> dict:
     }
 
 
-@mcp.tool()
+@_tool
 def compute_cross_sections(
     isotope: str,
     energy_min: float = defaults.energy_min,
@@ -205,7 +244,7 @@ def _prediction_response(resolution):
     return options
 
 
-@mcp.tool()
+@_tool
 def compute_transmission(
     isotope: str,
     thickness: float,
@@ -244,7 +283,7 @@ def compute_transmission(
     }
 
 
-@mcp.tool()
+@_tool
 def forward_model(
     isotopes: list[dict],
     energy_min: float = defaults.energy_min,
@@ -290,7 +329,7 @@ def forward_model(
     }
 
 
-@mcp.tool()
+@_tool
 def detect_isotopes(
     matrix_isotope: str,
     matrix_density: float,
@@ -303,7 +342,7 @@ def detect_isotopes(
     temperature_k: float = defaults.temperature_k,
     snr_threshold: float = defaults.threshold,
     resolution: str | dict | None = None,
-) -> list[dict]:
+) -> dict:
     """Analyze detectability of trace isotopes in a matrix.
 
     Parameters
@@ -322,7 +361,7 @@ def detect_isotopes(
 
     Returns
     -------
-    List of dicts with keys: isotope, detectable, peak_snr, peak_energy_ev,
+    The results list gives isotope, detectable, peak_snr, peak_energy_ev,
     peak_delta_t_per_ppm, opaque_fraction."""
     matrix = _registry.get(matrix_isotope)
     if matrix is None:
@@ -347,7 +386,7 @@ def detect_isotopes(
         snr_threshold=snr_threshold,
         **_prediction_response(resolution),
     )
-    return [
+    survey = [
         {
             "isotope": name,
             "provenance": report.provenance,
@@ -359,9 +398,10 @@ def detect_isotopes(
         }
         for name, report in results
     ]
+    return {"results": survey}
 
 
-@mcp.tool()
+@_tool
 def extract_resonance_manifest(dataset_path: str) -> dict:
     """Extract a NEREIDS sMCP manifest without running analysis.
 
@@ -382,7 +422,7 @@ def extract_resonance_manifest(dataset_path: str) -> dict:
     }
 
 
-@mcp.tool()
+@_tool
 def validate_resonance_dataset(dataset_path: str) -> dict:
     """Validate a NEREIDS sMCP dataset before processing.
 
@@ -407,7 +447,7 @@ def validate_resonance_dataset(dataset_path: str) -> dict:
         }
 
 
-@mcp.tool()
+@_tool
 def process_resonance_dataset(
     dataset_path: str,
     output_dir: str | None = None,
@@ -447,7 +487,6 @@ def process_resonance_dataset(
             "validation_warnings": [],
             "results": result,
         })
-        summary_path.write_text(json.dumps(summary, indent=2, allow_nan=False))
         summary["summary_json"] = str(summary_path)
         return summary
     except Exception as exc:
