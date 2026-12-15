@@ -54,7 +54,8 @@ pub(super) fn capture() {
             "transmission.tif"
         };
         pick(&mut gui, "Open data", &root.join(sample));
-        pick(&mut gui, "Spectrum file", &edges);
+        configuration::tiff_kind(&mut gui, counts);
+        configuration::axis(&mut gui, &edges);
         if counts {
             pick(&mut gui, "Choose open beam", &root.join("open.tif"));
         } else {
