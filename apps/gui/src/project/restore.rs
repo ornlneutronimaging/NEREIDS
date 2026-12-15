@@ -15,7 +15,7 @@ pub(super) fn state_from_snapshot(
         .map_err(|e| nereids_io::error::IoError::Hdf5Error(format!("calibration: {e}")))?;
     state.before_calibration = None;
     state.kind_override = None;
-    state.units.reset_prompt();
+    state.units = Default::default();
     state.units.answers = snap.supplied_units;
     state.map_changed = Ok(false);
     state.pixel_changed = Ok(false);
