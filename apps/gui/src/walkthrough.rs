@@ -572,7 +572,6 @@ fn save(gui: &mut Gui, saved: &std::path::Path) {
         gui.state().state.notices.latest.detail
     );
 }
-
 #[test]
 fn both_panels_fit_and_restore_a_pixel() {
     let mut plot = Harness::builder().with_size([640., 300.]).build_ui(|ui| {
