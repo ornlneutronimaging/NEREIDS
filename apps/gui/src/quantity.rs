@@ -313,9 +313,35 @@ pub(crate) fn quality(report: &nereids_analysis::FitReport) -> String {
         if !value.is_finite() || value < 0. {
             return "deviance unavailable".into();
         }
-        return format!(
+        let summary = format!(
             "deviance {} · {n} {degrees} of freedom",
             QUALITY.value(value)
+        );
+        if report.termination == nereids_analysis::ROUNDOFF {
+            return summary;
+        }
+        let nereids_analysis::DevianceReference {
+            mean: m,
+            spread: sd,
+        } = match nereids_analysis::deviance_reference(report) {
+            Ok(reference) => reference,
+            Err(reason) => return format!("{summary} · No reference ({reason})"),
+        };
+        let distance = if sd == 0. {
+            "zero spread".to_string()
+        } else {
+            let z = (value - m) / sd;
+            let side = if z < 0. { "below" } else { "above" };
+            if z == 0. {
+                "at the mean".to_string()
+            } else {
+                format!("{} SD {side}", QUALITY.value(z.abs()))
+            }
+        };
+        return format!(
+            "{summary} · conditional mean {}, SD {} · {distance} · no correction for fitting",
+            QUALITY.value(m),
+            QUALITY.value(sd)
         );
     }
     let Some(value) = report.statistic.reduced(n) else {
