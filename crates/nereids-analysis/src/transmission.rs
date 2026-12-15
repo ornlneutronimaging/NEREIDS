@@ -553,7 +553,6 @@ pub(super) fn map(
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<RegionalFit, AnalysisError> {
     let bins = input.times.len();
-    let mut valid = coords.to_vec();
     let mut all_missing = vec![false; bins];
     let omitted = |i, (r, c)| excluded.is_some_and(|m| m[[i, r, c]]);
     match &input.dataset.measurement {
@@ -568,44 +567,17 @@ pub(super) fn map(
             }
             for (i, (missing, frame)) in all_missing.iter_mut().zip(sigma.outer_iter()).enumerate()
             {
-                *missing = valid
+                *missing = coords
                     .iter()
                     .all(|&p| omitted(i, p) || frame[p] == f64::INFINITY);
             }
         }
         Measurement::Transmission { .. } => {
             for (i, m) in all_missing.iter_mut().enumerate() {
-                *m = valid.iter().all(|&p| omitted(i, p));
+                *m = coords.iter().all(|&p| omitted(i, p));
             }
         }
-        Measurement::Counts {
-            sample, open_beam, ..
-        } => {
-            if sample.dim() != open_beam.dim() {
-                return Err(AnalysisError::Input(
-                    "Supply paired sample and open-beam cubes with the same dimensions.".into(),
-                ));
-            }
-            for frame in sample.outer_iter().chain(open_beam.outer_iter()) {
-                valid.retain(|&p| {
-                    if let Err(error) = nereids_io::reduce::check_signal(frame[p]) {
-                        crate::report::store_pixel(out, p, Err(error.into()));
-                        return false;
-                    }
-                    true
-                });
-            }
-            for (i, (missing, frame)) in all_missing
-                .iter_mut()
-                .zip(open_beam.outer_iter())
-                .enumerate()
-            {
-                *missing = valid.iter().all(|&p| omitted(i, p) || frame[p] == 0.);
-            }
-        }
-    }
-    if valid.is_empty() {
-        return Ok(RegionalFit::default());
+        Measurement::Counts { .. } => unreachable!("validated transmission input"),
     }
     out.domain_excluded = input
         .excluded
@@ -627,7 +599,7 @@ pub(super) fn map(
             "Supply a regional selection matching the detector dimensions.".into(),
         ));
     }
-    let active = region.map(|r| valid.iter().map(|&p| r.included[p]).collect::<Vec<_>>());
+    let active = region.map(|r| coords.iter().map(|&p| r.included[p]).collect::<Vec<_>>());
     let nuisance = region.zip(active.as_deref()).map(|(r, pixels)| {
         nereids_transmission::fit::RegionNuisance {
             pixels,
@@ -636,13 +608,11 @@ pub(super) fn map(
             temperature: r.temperature,
         }
     });
-    let pooled = dataset::pooled_region(input, &valid, active.as_deref(), excluded)?;
-    let invalid = coords.len() - valid.len();
     let domain = out.domain_excluded.clone();
     let control = crate::run::parallel_control(input.settings, &|_, _, _| false);
     let (regional, held) = visit_transmission_pixels_with_spectrum(
         PixelAxis {
-            count: valid.len(),
+            count: coords.len(),
             times: &input.times,
             edges: input.edges.as_deref(),
             flux: input.dataset.incident_flux.as_deref(),
@@ -650,12 +620,12 @@ pub(super) fn map(
         },
         &config,
         &nereids_transmission::fit::Progress {
-            cancel: &|d, _| progress(invalid + d, coords.len(), None),
+            cancel: &|d, _| progress(d, coords.len(), None),
         },
-        nuisance.as_ref().map(|r| (r, pooled)),
+        nuisance.as_ref(),
         &control,
         |i| {
-            let (y, x) = valid[i];
+            let (y, x) = coords[i];
             let data = spectrum(input.dataset, &Selection::Pixel(y, x))
                 .map_err(|_| TransmissionError::InvalidInput)?;
             let mut flags = input.excluded.clone();
@@ -668,9 +638,9 @@ pub(super) fn map(
         },
         |i, data, f| {
             if i == 0 {
-                out.threads_used = Some(control.pixel_workers(valid.len()));
+                out.threads_used = Some(control.pixel_workers(coords.len()));
             }
-            let p = valid[i];
+            let p = coords[i];
             let result = f
                 .map(|f| {
                     report(
@@ -687,18 +657,13 @@ pub(super) fn map(
     )
     .map_err(|e| fit_failure(input, e))?;
     let fit = regional.map(|(fit, data)| {
+        let RegionSpectrum { values, sigma, .. } = data;
         let selected = region.expect("regional fit requires a selection");
         let mut included = ndarray::Array2::from_elem(selected.included.dim(), false);
-        for &p in &valid {
+        for &p in coords {
             included[p] = selected.included[p];
         }
-        report(
-            input,
-            Selection::Map(included),
-            &data.values,
-            &data.sigma,
-            fit,
-        )
+        report(input, Selection::Map(included), &values, &sigma, fit)
     });
     let held = held
         .into_iter()

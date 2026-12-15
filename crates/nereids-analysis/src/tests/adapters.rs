@@ -111,7 +111,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         let mut settings = if path == FitPath::Counts { c } else { t }.clone();
         settings.spectrum.calibrate_time_zero = true;
         let error = calibrate(
-            d,
+            &super::with_path(d, &settings),
             &Selection::Pixel(0, 0),
             isotopes,
             &settings,

@@ -157,13 +157,7 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send
     sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
 ) -> Result<RegionalFit, TransmissionError> {
     let (fit, held) = visit_transmission_pixels_with_spectrum(
-        axis,
-        config,
-        progress,
-        region.map(|r| (r, None)),
-        control,
-        read,
-        sink,
+        axis, config, progress, region, control, read, sink,
     )?;
     Ok((fit.map(|(fit, _)| fit), held))
 }
@@ -179,12 +173,12 @@ type SpectrumFit = (
     Vec<(Role, ActiveBound, bool)>,
 );
 
-/// Fit regional nuisance parameters from pooled counts when supplied, or from mean pixel transmissions.
+/// Fit regional nuisance parameters from mean pixel transmissions.
 pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send>(
     axis: PixelAxis<'_>,
     config: &TransmissionConfig<'_>,
     progress: &Progress<'_>,
-    region: Option<(&RegionNuisance<'_>, Option<RegionSpectrum>)>,
+    region: Option<&RegionNuisance<'_>>,
     control: &FitControl,
     read: impl Fn(usize) -> Result<(V, V, Option<M>), TransmissionError> + Sync,
     mut sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
@@ -252,15 +246,11 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
             excluded,
         })
     };
-    if let Some((region, pooled)) = region {
+    if let Some(region) = region {
         if region.pixels.len() != count || !region.pixels.contains(&true) {
             return Err(TransmissionError::InvalidInput);
         }
-        let averaged = pooled.is_none();
-        let data = match pooled {
-            Some(data) => data,
-            None => average(region)?,
-        };
+        let data = average(region)?;
         let mut fit = match fit_transmission_with_control(
             &TransmissionData {
                 transmission: &data.values,
@@ -292,7 +282,7 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
                 held_nuisance.push((p.role, p.bound, p.standard_error.is_some()));
             }
         }
-        fit.region_warning = averaged.then_some(nereids_core::records::PIXEL_MEAN_WARNING);
+        fit.region_warning = Some(nereids_core::records::PIXEL_MEAN_WARNING);
         region_fit = Some((fit, data));
     }
     let config = &TransmissionConfig {
