@@ -211,3 +211,13 @@ densities must match the reference variances within 0.2%. Each first
 case includes a third pixel with 100 and 80 counts under templates
 of 1000 per arm. Its beam maximum is zero and it must be excluded.
 The retained spectra have zero detector backgrounds.
+
+## Thermal joint fits
+
+Run `PYTHONPATH=tests python tests/_joint_thermal.py` to produce
+`thermal.jsonl`. Use rounded expectations at 10⁸ open counts per
+bin with the same tolerances. Both capture widths exercise shared and
+individual amplitudes, common and per-pixel temperatures, and fully
+local fits. The deeper line has a fitted floor. The thermal check requests order one (the detector uses at least four)
+and a 10⁻⁶ error comparison to exercise a second refinement. The ordinary
+0.1 error tolerance is used for the paired low-count spectra.
