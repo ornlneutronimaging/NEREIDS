@@ -231,15 +231,10 @@ pub(crate) fn initial_moderator(
     Ok(Some(Calibration::new(scale, resolution)))
 }
 
-fn solve<'a>(
+pub(crate) fn check_density_arms(
     data: &CountsData,
-    calibration: &Calibration,
-    config: &'a CountsConfig,
-    levels: &mut Vec<Arc<Prepared<'a>>>,
-    observed: &[Option<u64>],
-    keep_spectra: bool,
-    control: &FitControl,
-) -> Result<CountsFit, CountsError> {
+    config: &CountsConfig,
+) -> Result<(), CountsError> {
     let positive = |counts: &[u64]| {
         counts
             .iter()
@@ -266,6 +261,19 @@ fn solve<'a>(
     {
         return Err(CountsError::EmptyDensityArm("sample"));
     }
+    Ok(())
+}
+
+fn solve<'a>(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &'a CountsConfig,
+    levels: &mut Vec<Arc<Prepared<'a>>>,
+    observed: &[Option<u64>],
+    keep_spectra: bool,
+    control: &FitControl,
+) -> Result<CountsFit, CountsError> {
+    check_density_arms(data, config)?;
     if let Some(m) = &config.moderator
         && m.shape.iter().any(|p| p.free())
     {

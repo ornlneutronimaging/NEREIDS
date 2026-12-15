@@ -668,4 +668,11 @@ pub(crate) fn fit_poisson(
 }
 
 #[cfg(test)]
+pub(crate) fn invert_information(matrix: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, crate::CountsError> {
+    Ok(Cholesky::factor(matrix, 0.)
+        .map_err(|_| crate::CountsError::Unidentifiable("joint information block"))?
+        .inverse()?)
+}
+
+#[cfg(test)]
 mod tests;

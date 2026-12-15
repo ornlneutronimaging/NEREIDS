@@ -27,3 +27,6 @@ mod model_tests;
 pub use nereids_core::{solver::FitControl, units::EnergyScale};
 pub use nereids_physics::calibration::{Calibration, CalibrationBound, CalibrationRole};
 pub use nereids_physics::resolution::{GaussianParams, Resolution};
+
+#[cfg(test)]
+mod joint;
