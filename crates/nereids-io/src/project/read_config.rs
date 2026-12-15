@@ -102,7 +102,7 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
     snap.unweighted = optional_attr(&solver, "unweighted", read_bool_attr)?.unwrap_or(false);
     if snap.schema_version != "2.1" {
         snap.max_iter = read_u32_attr(&solver, "max_iter")?;
-        snap.temperature_k = read_f64_attr(&solver, "temperature_k")?;
+        snap.temperature_k = Some(read_f64_attr(&solver, "temperature_k")?);
         snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;
 
         snap.fit_energy_range = match (

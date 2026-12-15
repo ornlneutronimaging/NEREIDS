@@ -119,6 +119,9 @@ def test_moderator_roles():
 def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     edges = [100.0, 101.0]
     kwargs = dict(family="none", t0_us=0., flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0))
+    for vary in (False, True):
+        with pytest.raises(nereids.AnalysisError, match="temperature"):
+            nereids.fit_counts([80], [100], edges, [], fit_temperature=vary, **kwargs)
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
     assert fit.normalization[0] == pytest.approx(0.4)
     assert fit.termination == "stationary"

@@ -4,6 +4,16 @@ use super::{IoError, ProjectSnapshot, hdf5_err, read_str_attr};
 
 pub use crate::settings::*;
 
+/// Free temperature bounds without a start, in transmission and counts order.
+pub type TemperatureBounds = [Option<(Option<f64>, Option<f64>)>; 2];
+
+pub fn temperature_notice(value: Option<f64>, panel: &str) -> Option<String> {
+    let t = value.filter(|t| [293.6, 296.].contains(t))?;
+    Some(format!(
+        "{panel} held {t} K, a preset in earlier builds. Enter the sample temperature to confirm or change it."
+    ))
+}
+
 fn store<T: Serialize>(file: &hdf5::File, path: &str, value: &T) -> Result<(), IoError> {
     super::fields::write(file, path, value)
 }
@@ -24,6 +34,20 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<T, IoError
 pub(super) fn write_analysis(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
     validate(snap)?;
     store(file, "config/fit", &[&snap.transmission, &snap.counts])?;
+    store(
+        file,
+        "config/temperature_entered",
+        &[&snap.transmission, &snap.counts].map(|p| p.spectrum.temperature.is_some()),
+    )?;
+    let mut bounds = snap.temperature_bounds;
+    for (b, p) in bounds.iter_mut().zip([&snap.transmission, &snap.counts]) {
+        if p.spectrum.temperature.is_some() {
+            *b = None;
+        }
+    }
+    if bounds.iter().any(Option::is_some) {
+        store(file, "config/temperature_bounds", &bounds)?;
+    }
     if let Some(cal) = &snap.calibration {
         store(file, "calibration", cal)?;
     }
@@ -33,6 +57,57 @@ pub(super) fn write_analysis(file: &hdf5::File, snap: &ProjectSnapshot) -> Resul
             .with_data(edges)
             .create("data/bin_edges_us")
             .map_err(|e| hdf5_err("data/bin_edges_us", e))?;
+    }
+    Ok(())
+}
+
+pub(super) fn restore_temperature(
+    file: &hdf5::File,
+    snap: &mut ProjectSnapshot,
+) -> Result<(), IoError> {
+    let path = "config/temperature_entered";
+    let entered: [bool; 2] = if file.link_exists(path) {
+        read(file, path)?
+    } else {
+        [false; 2]
+    };
+    let active = usize::from(snap.fit_input == "raw_counts");
+    let mut notices = Vec::new();
+    if file.link_exists("config/temperature_bounds") {
+        snap.temperature_bounds = read(file, "config/temperature_bounds")?;
+    }
+    for (i, panel) in [&mut snap.transmission, &mut snap.counts]
+        .into_iter()
+        .enumerate()
+    {
+        if entered[i] {
+            continue;
+        }
+        let temp = &mut panel.spectrum.temperature;
+        if let Some(message) =
+            temperature_notice(temp.map(FitParameter::start), ["Transmission", "Counts"][i])
+        {
+            if let Some(FitParameter::Free { lower, upper, .. }) = temp.take() {
+                snap.temperature_bounds[i] = Some((lower, upper));
+            }
+            notices.push(message);
+        }
+    }
+    if !entered[active]
+        && let Some(message) = temperature_notice(snap.temperature_k, "Transmission and Counts")
+    {
+        snap.temperature_k = None;
+        if notices.is_empty() {
+            notices.push(message);
+        }
+    }
+    snap.fit_temperature |= snap.temperature_bounds[active].is_some();
+    if !notices.is_empty() {
+        let notice = snap.load_notice.get_or_insert_with(String::new);
+        if !notice.is_empty() {
+            notice.push(' ');
+        }
+        notice.push_str(&notices.join(" "));
     }
     Ok(())
 }
@@ -83,8 +158,8 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
         };
         snap.max_iter = u32::try_from(snap.counts.max_iterations)
             .map_err(|e| hdf5_err("iteration limit", e))?;
-        snap.temperature_k = active.temperature.start();
-        snap.fit_temperature = matches!(active.temperature, FitParameter::Free { .. });
+        snap.temperature_k = active.temperature.map(FitParameter::start);
+        snap.fit_temperature = matches!(active.temperature, Some(FitParameter::Free { .. }));
         snap.fit_energy_range = active.energy_range_ev;
         snap.baseline_enabled = Some(
             active.normalization[1..]

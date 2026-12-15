@@ -12,6 +12,11 @@ fn write_width_flags<S: serde::Serializer>(
     serde::Serialize::serialize(&flags.unwrap_or_default(), s)
 }
 
+fn read_temperature<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    let value: serde_json::Value = serde::Deserialize::deserialize(d)?;
+    Ok(value.as_f64())
+}
+
 /// Preferences and pipeline selections retained across sessions.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SessionCache {
@@ -25,7 +30,10 @@ pub(crate) struct SessionCache {
     /// Beamline delay (μs).
     pub(crate) delay_us: Option<f64>,
     /// Temperature (K).
-    pub(crate) temperature_k: f64,
+    #[serde(default, deserialize_with = "read_temperature")]
+    pub(crate) temperature_k: Option<f64>,
+    #[serde(default)]
+    temperature_entered: Option<bool>,
     /// Proton charge sample.
     pub(crate) proton_charge_sample: f64,
     /// Proton charge open beam.
@@ -136,6 +144,7 @@ impl SessionCache {
             flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
             delay_us: state.geometry.time_zero_us,
             temperature_k: state.temperature_k,
+            temperature_entered: Some(state.temperature_k.is_some()),
             proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
             proton_charge_ob: state.proton_charge_ob.unwrap_or_default(),
             exposure_entered: Some(state.exposure_entered()),
@@ -230,7 +239,18 @@ impl SessionCache {
         state.kind_override = None;
         state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
         state.geometry.time_zero_us = self.delay_us;
-        state.temperature_k = self.temperature_k;
+        let message = nereids_io::project::settings::temperature_notice(
+            self.temperature_k
+                .filter(|_| self.temperature_entered.is_none()),
+            match self.fit_input {
+                FitInput::RawCounts => "Counts",
+                FitInput::NormalizedTransmission => "Transmission",
+            },
+        );
+        let temperature = message.as_deref();
+        state.temperature_k = self
+            .temperature_k
+            .filter(|_| temperature.is_none() && self.temperature_entered != Some(false));
 
         state.isotope_entries = self
             .isotopes
@@ -325,8 +345,8 @@ impl SessionCache {
         let response = state
             .response_missing()
             .then_some(AppState::RESPONSE_REQUIRED);
-        if let Some(summary) = response.or(exposure) {
-            let detail = [exposure, response]
+        if let Some(summary) = response.or(exposure).or(temperature) {
+            let detail = [exposure, response, temperature]
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
@@ -354,4 +374,49 @@ impl SessionCache {
             data.to_string()
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
+    struct Storage(String);
+    impl eframe::Storage for Storage {
+        fn get_string(&self, _: &str) -> Option<String> {
+            Some(self.0.clone())
+        }
+        fn set_string(&mut self, _: &str, value: String) {
+            self.0 = value;
+        }
+        fn flush(&mut self) {}
+    }
+    let mut storage = Storage(String::new());
+    for value in [None, Some(293.6), Some(296.), Some(307.5)] {
+        state.temperature_k = value;
+        let cache = SessionCache::from_state(state).unwrap();
+        eframe::set_value(&mut storage, "session", &cache);
+        let resume = |storage: &Storage| {
+            let mut resumed = AppState::default();
+            eframe::get_value::<SessionCache>(storage, "session")
+                .unwrap()
+                .apply_to(&mut resumed);
+            resumed
+        };
+        assert_eq!(resume(&storage).temperature_k, value);
+        if let Some(t) = value {
+            storage.0 = storage
+                .0
+                .replace("temperature_entered:Some(true),", "")
+                .replace(
+                    &format!("temperature_k:Some({t:?})"),
+                    &format!("temperature_k:{t:?}"),
+                );
+            assert!(storage.0.contains(&format!("temperature_k:{t:?}")));
+            let resumed = resume(&storage);
+            assert_eq!(resumed.temperature_k, value.filter(|&v| v == 307.5));
+            assert_eq!(
+                resumed.notices.latest.detail.contains(&format!("{t} K")),
+                t != 307.5
+            );
+        }
+    }
+    state.temperature_k = None;
 }

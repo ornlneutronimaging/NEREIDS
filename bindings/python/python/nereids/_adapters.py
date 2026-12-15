@@ -175,7 +175,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
         vary = density_free[i] if density_free is not None else group.density.vary and not fix_densities
         group.density = _edit(group.density, None if initial_densities is None else initial_densities[i],
                               vary and not calibrating, None if density_bounds is None else density_bounds[i])
-    if fit_temperature or temperature_k is not None:
+    if temperature_k is not None:
         base = a._wrap(_policy["free_temperature"]) if fit_temperature else spec.temperature
         spec.temperature = _edit(base, temperature_k, fit_temperature, temperature_bounds)
     if normalization is not None:

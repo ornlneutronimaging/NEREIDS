@@ -73,13 +73,13 @@ pub struct CountsConfig {
     pub keep_map_spectra: bool,
 }
 
-impl Default for CountsConfig {
-    fn default() -> Self {
+impl CountsConfig {
+    pub fn new(temperature: Parameter) -> Self {
         Self {
             moderator: None,
             pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: vec![],
-            temperature: Parameter::fixed(293.6),
+            temperature,
             uniform_flux: false,
             incident_flux: None,
             nodes_per_bin: 4,

@@ -295,6 +295,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         max_iter: state.counts_max_iterations.min(u32::MAX as usize) as u32,
         temperature_k: state.temperature_k,
         fit_temperature: state.fit_temperature,
+        temperature_bounds: crate::panel_settings::temperature_bounds(state),
         fit_energy_scale: Some(state.fit_energy_scale),
         fit_energy_range: state.fit_energy_range,
         uncertainty_is_estimated: Some(state.uncertainty_is_estimated),

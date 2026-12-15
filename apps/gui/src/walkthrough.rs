@@ -239,7 +239,7 @@ fn accessible_workflow_steps() {
 }
 
 mod configuration;
-mod fixture;
+pub(crate) mod fixture;
 
 use configuration::{add_iron, configure, finish_selection};
 use feedback::{pick, pick_path};

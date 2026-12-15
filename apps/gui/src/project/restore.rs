@@ -211,6 +211,7 @@ pub(super) fn state_from_snapshot(
     state.counts_max_iterations = snap.max_iter as usize;
     state.temperature_k = snap.temperature_k;
     state.fit_temperature = snap.fit_temperature;
+    state.temperature_bounds = snap.temperature_bounds;
     state.fit_energy_scale = if saved_time.is_some() || saved_path.is_some() {
         [saved_time, saved_path]
             .iter()

@@ -175,7 +175,7 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
         groups,
         reference_energy_ev: s.spectrum.reference_ev,
         max_iterations: s.max_iterations,
-        temperature: parameter(s.spectrum.temperature),
+        temperature: parameter(input.temperature),
         normalization: s.spectrum.normalization.map(parameter),
         background: s.background.map(parameter),
         background_scales: s.background_scales.map(parameter),

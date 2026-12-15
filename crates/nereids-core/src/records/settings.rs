@@ -33,7 +33,7 @@ impl FitGroup {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpectrumSettings {
     pub groups: Vec<FitGroup>,
-    pub temperature: FitParameter,
+    pub temperature: Option<FitParameter>,
     pub normalization: [FitParameter; 3],
     pub reference_ev: Option<f64>,
     pub energy_range_ev: Option<(f64, f64)>,
@@ -47,7 +47,7 @@ impl Default for SpectrumSettings {
         use FitParameter::Fixed;
         Self {
             groups: Vec::new(),
-            temperature: Fixed(0.),
+            temperature: None,
             normalization: [Fixed(0.); 3],
             reference_ev: None,
             energy_range_ev: None,
@@ -189,7 +189,7 @@ impl FitSettings {
         if self.threads == Some(0) {
             return Err(invalid("Choose at least one worker thread."));
         }
-        if !spec.temperature.is_valid() {
+        if spec.temperature.is_some_and(|t| !t.is_valid()) {
             return Err(invalid("Choose a temperature start inside its bounds."));
         }
         if !spec.normalization.iter().all(|v| v.is_valid()) {

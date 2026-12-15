@@ -219,7 +219,7 @@ class FitSettings(_Record):
 
 class _Defaults:
     moderator_grid = _policy["moderator_grid"]
-    temperature_k = _policy["transmission"]["spectrum"]["temperature"]["Fixed"]
+    temperature_k = _wrap(_policy["free_temperature"]).start
     density = _wrap(_policy["density"]).start
     energy_min, energy_max = _policy["range"]
     points = _policy["points"]
