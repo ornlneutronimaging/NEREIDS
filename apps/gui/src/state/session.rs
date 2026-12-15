@@ -43,6 +43,8 @@ pub(crate) struct SessionCache {
     unconfirmed: nereids_io::project::settings::UnconfirmedInputs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reference_source: Option<(InputMode, PathBuf)>,
+    #[serde(default)]
+    sources: nereids_io::project::sources::Sources,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reference: Option<(
         nereids_analysis::ReferenceValues,
@@ -201,7 +203,8 @@ impl SessionCache {
             temperature_k: state.temperature_k,
             temperature_entered: Some(state.temperature_k.is_some()),
             unconfirmed: state.unconfirmed_inputs(),
-            reference_source: state.reference_source.clone(),
+            reference_source: state.reference_source.as_ref().map(|m| m.origin.clone()),
+            sources: state.linked_sources(),
             reference: Some((state.reference.clone(), state.reference_groups.clone())),
             proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
             proton_charge_ob: state.proton_charge_ob.unwrap_or_default(),
@@ -303,7 +306,18 @@ impl SessionCache {
 
     /// Apply cached settings to app state (restores pipeline + config).
     pub(crate) fn apply_to(&self, state: &mut AppState) {
-        state.reference_source = self.reference_source.clone();
+        use nereids_io::project::sources::Source;
+        state.sources = self.sources.clone();
+        let changed = state.sources.warning(true);
+        if state.sources.sample.is_none()
+            && let Some((_, path)) = &self.reference_source
+        {
+            state.sources.sample = Source::baseline(path);
+        }
+        state.reference_source = self.reference_source.clone().map(|origin| Measurement {
+            origin,
+            source: state.sources.sample.clone(),
+        });
         (state.reference, state.reference_groups) = self.reference.clone().unwrap_or_default();
         state.unconfirmed = self.unconfirmed;
         state.unconfirmed.missing_reference |= self.reference.is_none()
@@ -400,7 +414,11 @@ impl SessionCache {
                 }),
             ("tabulated", Some(path)) => ResolutionMode::Tabulated {
                 path: PathBuf::from(path),
-                source: None,
+                source: state
+                    .sources
+                    .pulse
+                    .clone()
+                    .or_else(|| Source::baseline(std::path::Path::new(path))),
                 data: None,
                 error: None,
             },
@@ -446,12 +464,20 @@ impl SessionCache {
             .or(temperature)
             .or(reference)
             .or(origin)
+            .or(changed.as_ref().map(|_| "Check the saved source files."))
         {
-            let detail = [exposure, response, temperature, reference, origin]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join("\n");
+            let detail = [
+                exposure,
+                response,
+                temperature,
+                reference,
+                origin,
+                changed.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n");
             state
                 .notices
                 .warn(summary, detail, crate::notice::Action::Review);

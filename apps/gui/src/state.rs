@@ -90,7 +90,7 @@ pub(crate) struct AppState {
     pub(crate) temperature_model: String,
     pub(crate) temperature_k: Option<f64>,
     pub(crate) reference: nereids_analysis::ReferenceValues,
-    pub(crate) reference_source: Option<(InputMode, PathBuf)>,
+    pub(crate) reference_source: Option<Measurement>,
     pub(crate) reference_groups: Vec<nereids_analysis::FitGroup>,
     pub(crate) counts_max_iterations: usize,
     pub(crate) calibration_report: Option<nereids_analysis::CalibrationReport>,

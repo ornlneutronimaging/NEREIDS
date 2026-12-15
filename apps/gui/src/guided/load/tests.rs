@@ -176,4 +176,50 @@ fn reference_measurement(dir: &std::path::Path) {
     load_hdf5_histogram(&mut resumed);
     assert_eq!(resumed.sample_data.as_ref().unwrap().dim().0, 16);
     assert_eq!(resumed.reference, Default::default());
+
+    let original = state.hdf5_path.as_ref().unwrap();
+    let bytes = std::fs::read(original).unwrap();
+    std::fs::copy(dir.join("missing-flight-path.h5"), original).unwrap();
+    let mut earlier = serde_json::to_value(&saved).unwrap();
+    earlier.as_object_mut().unwrap().remove("sources");
+    let previous = crate::state::resume_session(&serde_json::from_value(earlier).unwrap());
+    assert!(!previous.notices.latest.detail.contains("Source changed:"));
+    let upgraded = SessionCache::from_state(&previous).unwrap();
+    let replaced = crate::state::resume_session(&saved);
+    assert!(
+        replaced
+            .notices
+            .latest
+            .detail
+            .contains("offset-histogram.h5")
+    );
+    assert_eq!(replaced.reference, state.reference);
+    let mut replaced = crate::state::resume_session(&SessionCache::from_state(&replaced).unwrap());
+    assert!(replaced.notices.latest.detail.contains("Source changed:"));
+    on_hdf5_sample_picked(&mut replaced, original.clone());
+    load_hdf5_histogram(&mut replaced);
+    assert_eq!(replaced.sample_data.as_ref().unwrap().dim().0, 16);
+    assert_eq!(replaced.reference, Default::default());
+
+    let mut loaded_project = AppState::default();
+    crate::project::load_project_from_path(&mut loaded_project, &project);
+    crate::jobs::wait(&mut loaded_project);
+    assert_eq!(loaded_project.reference, state.reference);
+    tiff::reload(&mut loaded_project);
+    assert_eq!(loaded_project.sample_data.as_ref().unwrap().dim().0, 16);
+    assert_eq!(loaded_project.reference, Default::default());
+
+    std::fs::write(original, bytes).unwrap();
+    assert!(
+        crate::state::resume_session(&upgraded)
+            .notices
+            .latest
+            .detail
+            .contains("Source changed:")
+    );
+    let mut same = crate::state::resume_session(&saved);
+    assert!(!same.notices.latest.detail.contains("Source changed:"));
+    on_hdf5_sample_picked(&mut same, original.clone());
+    load_hdf5_histogram(&mut same);
+    assert_eq!(same.reference, state.reference);
 }
