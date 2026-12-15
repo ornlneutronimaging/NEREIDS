@@ -183,7 +183,7 @@ impl Inputs {
                 unweighted: s.unweighted,
                 uncertainty_revision: s.uncertainty_revision,
                 pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
-                    ResolutionMode::Moderator { shape, grid } => {
+                    ResolutionMode::Moderator { shape, grid, .. } => {
                         PulseInput::Moderator(*shape, *grid)
                     }
                     ResolutionMode::Gaussian {

@@ -1,5 +1,5 @@
 mod errors;
-pub(super) use errors::{error_details, solver_errors};
+pub(super) use errors::{error_details, file_errors, solver_errors};
 use super::*;
 use crate::run::Inputs;
 use nereids_core::units::EnergyScale;
