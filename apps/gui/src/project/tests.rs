@@ -644,6 +644,9 @@ fn independent_panel_settings_and_session_calibration() {
         );
         restored.isotope_group_members_json[0] = valid;
         state_from_snapshot(restored, &mut enabled, &path).unwrap();
+        assert_eq!(enabled.fit_input, FitInput::RawCounts);
+        assert!(enabled.isotope_groups[0].enabled);
+        enabled.set_fit_input(FitInput::NormalizedTransmission);
         assert!(!enabled.isotope_groups[0].enabled);
         enabled.isotope_groups[0].enabled = true;
         crate::guided::forward_model::copy_config_to_fm(&mut enabled);
