@@ -424,6 +424,16 @@ flags pixels all-zero in **any** chunk.  Chunk so that live pixels expect
 λ ≥ 20 counts each (false-flag probability ≤ m·e^(−λ)).  Spatial dims must
 match across chunks; the TOF axis may differ.
 
+## Dark subtraction
+
+`normalize` subtracts the same 2D `dark_current` from every frame, scaled by
+the two exposure ratios in `dark_scales`. A negative corrected sample gives
+negative transmission for a positive corrected open beam. A nonpositive
+corrected open beam gives zero transmission and infinite
+uncertainty. Uncertainties include the common dark contribution within a
+bin and omit covariance across frames. Keep the original raw counts for
+Poisson fits.
+
 ## TIFF and NeXus I/O
 
 ```python

@@ -34,8 +34,8 @@ pub struct NormalizedData {
 
 /// Normalize sample counts by open-beam counts and proton charge.
 ///
-/// T = (S/O) × (PC_ob/PC_sample), with relative variance 1/S + 1/O for positive counts.
-/// A zero sample uses count variance 0.5. A zero open beam yields zero transmission and infinite uncertainty.
+/// Without dark subtraction, T = (S/O) × (PC_ob/PC_sample) with relative variance 1/S + 1/O for positive counts.
+/// A zero sample uses variance 0.5. Nonpositive corrected open counts give zero transmission and infinite uncertainty.
 ///
 /// # Arguments
 /// * `sample` — Raw sample counts, shape (n_tof, height, width).
@@ -57,7 +57,8 @@ pub fn normalize(
 
 /// Normalize counts using the sample and open-beam exposures relative to the dark exposure.
 ///
-/// The same Poisson dark image contributes correlated uncertainty to both corrected counts.
+/// One Poisson dark image contributes correlated uncertainty to both corrected counts in each frame.
+/// Signed sample differences are retained for positive corrected open counts. The returned uncertainties omit covariance between frames.
 pub fn normalize_with_dark_scales(
     sample: &Array3<f64>,
     open_beam: &Array3<f64>,

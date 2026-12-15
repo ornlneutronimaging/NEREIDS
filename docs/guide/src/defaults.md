@@ -1,6 +1,7 @@
 | Quantity | Default from 0.4.0 | Was |
 |---|---|---|
 | Counts exposure | Supply both proton charges or the sample-to-open-beam ratio, including 1 for equal exposures | Equal if omitted |
+| Dark subtraction | One image for all frames. Keep signed sample differences when corrected open counts are positive. | Negative differences clipped to zero |
 | Counts response weighting | Measured open rate, pooled across mapped pixels. Warn on uniform averaging for zero integrated flux. Reject supplied zero flux in bins with counts. | — |
 | Iteration limit | Transmission 500, counts 200 | — |
 | Counts convergence | Fisher-scaled score norm ≤ 1e-4. A full step at deviance round-off before this test passes returns `roundoff`. | — |

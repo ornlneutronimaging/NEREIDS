@@ -364,6 +364,11 @@ pub fn markdown() -> String {
             "Equal if omitted",
         ),
         (
+            "Dark subtraction",
+            "One image for all frames. Keep signed sample differences when corrected open counts are positive.".into(),
+            "Negative differences clipped to zero",
+        ),
+        (
             "Counts response weighting",
             "Measured open rate, pooled across mapped pixels. Warn on uniform averaging for zero integrated flux. Reject supplied zero flux in bins with counts.".into(),
             "—",

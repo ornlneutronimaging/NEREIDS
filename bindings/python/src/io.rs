@@ -92,8 +92,8 @@ fn read_tof_sidecar<'py>(
 
 /// Normalize raw sample and open-beam data to transmission.
 ///
-/// Computes T = (C_sample / C_ob) × (PC_ob / PC_sample) with Poisson
-/// uncertainty propagation.
+/// A shared dark image is subtracted in every frame. Signed sample differences are retained.
+/// A nonpositive corrected open beam gives zero transmission and infinite uncertainty. Poisson uncertainties omit covariance between frames.
 ///
 /// # Arguments
 /// - `sample` — 3D numpy array of raw sample counts (n_tof, height, width).

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Dark correction preserves negative sample differences when the corrected
+  open beam is positive. A nonpositive corrected open beam still gives
+  infinite uncertainty.
+
 - Counts fits warn when a bin uses uniform averaging because the inferred
   incident flux integrates to zero. Supplied zero flux in an included bin
   with counts produces an error identifying the bin.
