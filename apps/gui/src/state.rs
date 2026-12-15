@@ -256,7 +256,7 @@ pub(crate) struct AppState {
 
     /// Earliest invalidated workflow stage.
     pub(crate) dirty_from: Option<GuidedStep>,
-
+    pub(crate) sources: nereids_io::project::sources::Sources,
     pub(crate) provenance_log: Vec<ProvenanceEvent>,
 
     pub(crate) tile_display: Vec<TileDisplayState>,
@@ -738,7 +738,7 @@ impl Default for AppState {
             hdf5_tree: None,
 
             dirty_from: None,
-
+            sources: Default::default(),
             provenance_log: Vec::new(),
             tile_display: Vec::new(),
             export_format: ExportFormat::Tiff,

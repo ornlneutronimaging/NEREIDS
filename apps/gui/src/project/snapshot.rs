@@ -400,6 +400,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         single_fit_baseline_e_ref_ev,
         endf_cache,
         endf_cache_notices: Vec::new(),
+        sources: state.linked_sources(),
         provenance,
     };
     let panel = match state.fit_input {

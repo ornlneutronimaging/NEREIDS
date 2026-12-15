@@ -362,6 +362,9 @@ pub(super) fn write_provenance(file: &hdf5::File, snap: &ProjectSnapshot) -> Res
         .create_group("provenance")
         .map_err(|e| hdf5_err("create /provenance", e))?;
 
+    let sources = serde_json::to_string(&sources::Sources::with_baselines(snap))
+        .map_err(|e| hdf5_err("source fingerprints", e))?;
+    write_str_attr(&prov, "sources", &sources)?;
     if snap.provenance.is_empty() {
         return Ok(());
     }

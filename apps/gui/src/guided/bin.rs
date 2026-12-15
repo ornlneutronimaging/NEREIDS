@@ -213,7 +213,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             state.geometry.time_zero_us.unwrap_or_default(),
         )
     });
-    match result {
+    match nereids_io::project::sources::Source::record(&mut state.sources.sample, &path, result) {
         Ok(data) => {
             if data
                 .event_stats

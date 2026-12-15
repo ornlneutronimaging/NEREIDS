@@ -121,6 +121,7 @@ fn minimal_snapshot() -> ProjectSnapshot {
         counts_charge_ratio_override: None,
         endf_cache: vec![],
         endf_cache_notices: vec![],
+        sources: Default::default(),
         provenance: vec![],
     }
 }
@@ -652,9 +653,15 @@ fn test_roundtrip_endf_cache() {
 
 #[test]
 fn test_roundtrip_provenance() {
+    relink::check();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rt_prov.nrd.h5");
     let mut snap = minimal_snapshot();
+    let folder = dir.path().join("frames");
+    std::fs::create_dir(&folder).unwrap();
+    let frame = folder.join("frame.tif");
+    std::fs::write(&frame, b"abc").unwrap();
+    snap.sample_path = Some(folder.to_string_lossy().into_owned());
     snap.provenance = vec![
         (
             "2026-03-07 12:00:00 UTC".into(),
@@ -675,6 +682,33 @@ fn test_roundtrip_provenance() {
     assert_eq!(loaded.provenance[0].1, "DataLoaded");
     assert_eq!(loaded.provenance[0].2, "Loaded sample");
     assert_eq!(loaded.provenance[1].1, "AnalysisRun");
+    let archive = hdf5::File::open(&path).unwrap();
+    let hashes = read_str_attr(&archive.group("provenance").unwrap(), "sources").unwrap();
+    assert!(hashes.contains("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    drop(archive);
+    assert!(loaded.load_notice.is_none());
+    std::fs::write(&frame, b"abd").unwrap();
+    let changed = load_project(&path).unwrap();
+    assert!(
+        changed
+            .load_notice
+            .as_deref()
+            .is_some_and(|m| m.contains("frame.tif"))
+    );
+    assert_eq!(changed.provenance, loaded.provenance);
+    assert_eq!(changed.sample_path, loaded.sample_path);
+    let copy = dir.path().join("copy.h5");
+    save_project(&copy, &changed).unwrap();
+    assert_eq!(
+        load_project(&copy).unwrap().load_notice,
+        changed.load_notice
+    );
+    std::fs::write(&frame, b"abc").unwrap();
+    assert!(load_project(&copy).unwrap().load_notice.is_none());
+    std::fs::remove_file(&frame).unwrap();
+    std::fs::write(folder.join("added.tiff"), b"abc").unwrap();
+    let warning = load_project(&copy).unwrap().load_notice.unwrap();
+    assert!(warning.contains("frame.tif") && warning.contains("added.tiff"));
 }
 
 #[test]
@@ -756,3 +790,4 @@ fn test_roundtrip_empty_isotopes() {
 }
 
 mod data;
+mod relink;
