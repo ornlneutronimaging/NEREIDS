@@ -295,8 +295,8 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         event_n_bins: binning.map_or(0, |b| b.n_bins as u32),
         event_tof_min_us: binning.map_or(0., |b| b.tof_min_us),
         event_tof_max_us: binning.map_or(0., |b| b.tof_max_us),
-        event_height: binning.map_or(0, |b| b.height as u32),
-        event_width: binning.map_or(0, |b| b.width as u32),
+        event_height: binning.map_or(state.event_height, |b| b.height) as u32,
+        event_width: binning.map_or(state.event_width, |b| b.width) as u32,
         fit_input: match state.fit_input {
             FitInput::NormalizedTransmission => "normalized_transmission",
             FitInput::RawCounts => "raw_counts",
