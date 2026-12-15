@@ -585,6 +585,26 @@ fn py_apply_resolution<'py>(
     Ok(PyArray1::from_vec(py, result))
 }
 
+#[pyfunction]
+fn _sample_temperature<'py>(
+    py: Python<'py>,
+    effective_k: f64,
+    debye_k: f64,
+    lines: Vec<(f64, f64, f64)>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let value: doppler::SampleTemperature =
+        doppler::sample_temperature(effective_k, debye_k, &lines)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    let out = PyDict::new(py);
+    out.set_item("effective_k", effective_k)?;
+    out.set_item("debye_k", debye_k)?;
+    out.set_item("sample_k", value.sample_k)?;
+    out.set_item("lines", lines)?;
+    out.set_item("weak_binding_ratios", value.weak_binding_ratios)?;
+    out.set_item("caution", value.caution)?;
+    Ok(out)
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTabulatedResolution>()?;
     m.add_class::<PyCalibration>()?;
@@ -592,6 +612,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyIkedaCarpenter>()?;
     m.add_function(wrap_pyfunction!(cross_sections, m)?)?;
     m.add_function(wrap_pyfunction!(beer_lambert, m)?)?;
+    m.add_function(wrap_pyfunction!(_sample_temperature, m)?)?;
     m.add_function(wrap_pyfunction!(doppler_broaden, m)?)?;
     m.add_function(wrap_pyfunction!(resolution_broaden, m)?)?;
     m.add_function(wrap_pyfunction!(load_resolution, m)?)?;

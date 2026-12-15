@@ -57,6 +57,31 @@ def _reference_options(isotopes, config):
 
 
 @mcp.tool()
+def sample_temperature(effective_k: float, debye_k: float, lines: list[tuple[float, float, float]]) -> dict:
+    """Convert free-gas effective temperature to a sample temperature in kelvin.
+
+    Near the 3/8 Debye floor, invert both interval endpoints. Flag intervals
+    reaching or crossing the floor as lacking a positive lower bound.
+
+    Parameters
+    ----------
+    effective_k : float
+        Free-gas effective temperature above the floor, in kelvin.
+    debye_k : float
+        Positive Debye temperature in kelvin.
+    lines : sequence
+        One (energy in eV, natural width in eV, target-to-neutron mass ratio)
+        triple per resonance.
+
+    Returns
+    -------
+    dict
+        Read the caution and weak_binding_ratios in input order alongside the estimate.
+    """
+    return nereids.analysis.sample_temperature(effective_k, debye_k, lines).as_dict()
+
+
+@mcp.tool()
 def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_edges_us: list[float],
                      isotopes: list[dict], config: dict) -> dict:
     """Calibrate paired counts on measured bin edges in microseconds.

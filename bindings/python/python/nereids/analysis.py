@@ -1,6 +1,6 @@
 """Analysis of detector spectra and maps in acquisition order.
 
-All temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
+Fitted temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
 """
 
 import json
@@ -412,6 +412,30 @@ def detectability(matrix, traces, energies, *, temperature_k=defaults.temperatur
                   i0=defaults.incident, snr_threshold=defaults.threshold, resolution=None):
     return [(name, DetectabilityReport(**report)) for name, report in _native._detectability(
         matrix, traces, energies, temperature_k, i0, snr_threshold, resolution)]
+
+
+def sample_temperature(effective_k, debye_k, lines):
+    """Estimate a sample temperature from a free-gas effective temperature in kelvin.
+
+    Near the 3/8 Debye floor, invert both interval endpoints. Flag intervals
+    reaching or crossing the floor as lacking a positive lower bound.
+
+    Parameters
+    ----------
+    effective_k : float
+        Free-gas effective temperature above the floor, in kelvin.
+    debye_k : float
+        Positive Debye temperature in kelvin.
+    lines : sequence
+        One (energy in eV, natural width in eV, target-to-neutron mass ratio)
+        triple per resonance.
+
+    Returns
+    -------
+    _Record
+        Read the caution and weak_binding_ratios in input order alongside the estimate.
+    """
+    return _wrap(_native._sample_temperature(effective_k, debye_k, [tuple(line) for line in lines]))
 
 
 def energy_grid(low, high, n, spacing="linear"):
