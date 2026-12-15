@@ -295,3 +295,62 @@ pub(super) fn angle_selection() {
         10.
     );
 }
+
+pub(super) fn tiff_choices() {
+    use tiff::encoder::{TiffEncoder, colortype::Gray32};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = fixture::normalization_files(root);
+    let axis = root.join("counts_spectra.txt");
+    std::fs::rename(source, &axis).unwrap();
+    let sample = root.join("normalized.tif");
+    std::fs::rename(root.join("sample.tif"), &sample).unwrap();
+    let mut gui = start();
+    pick(&mut gui, "Open data", &sample);
+    assert!(gui.state().state.sample_data.is_none());
+    press(&mut gui, "Sample counts");
+    pick(&mut gui, "Choose open beam", &root.join("open.tif"));
+    pick(&mut gui, "Spectrum file", &axis);
+    assert!(gui.state().state.spectrum_values().is_none());
+    press(&mut gui, "Axis values");
+    assert_eq!(
+        gui.state().state.axis.values,
+        [221., 221.25, 221.5, 221.75, 222.]
+    );
+
+    let starts = root.join("times.txt");
+    std::fs::write(&starts, "0.001\n0.002\n0.003\n0.004\n").unwrap();
+    pick(&mut gui, "Spectrum file", &starts);
+    press(&mut gui, "Replace");
+    press(&mut gui, "Frame starts in seconds");
+    assert_eq!(
+        gui.state().state.axis.values,
+        [1000., 2000., 3000., 4000., 5000.]
+    );
+
+    let folder = root.join("chunks");
+    std::fs::create_dir(&folder).unwrap();
+    let write = |name: &str, v: u32| {
+        TiffEncoder::new(std::fs::File::create(folder.join(name)).unwrap())
+            .unwrap()
+            .write_image::<Gray32>(1, 1, &[v])
+            .unwrap();
+    };
+    write("sample_1_1.tif", 2);
+    write("sample_2_1.tif", 3);
+    let mut gui = start();
+    step(&mut gui, GuidedStep::Load);
+    pick(&mut gui, "Sample folder", &folder);
+    press(&mut gui, "Sample counts");
+    gui.get_by_label_contains("summed 2 DAQ chunks");
+    assert_eq!(
+        gui.state().state.sample_data.as_ref().unwrap()[[0, 0, 0]],
+        5.
+    );
+    write("sample_2_2.tif", 4);
+    let mut gui = start();
+    step(&mut gui, GuidedStep::Load);
+    pick(&mut gui, "Sample folder", &folder);
+    press(&mut gui, "Pre-normalized transmission");
+    gui.get_by_label_contains("internally inconsistent");
+}

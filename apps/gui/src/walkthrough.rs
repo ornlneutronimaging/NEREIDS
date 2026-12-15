@@ -6,7 +6,6 @@ use egui_kittest::{
     kittest::{By, NodeT, Queryable},
 };
 use std::time::{Duration, Instant};
-
 type Gui = Harness<'static, NereidsApp>;
 
 pub(crate) fn copy_fixture(root: &std::path::Path, name: &str) -> std::path::PathBuf {
@@ -159,6 +158,7 @@ fn check_job_wake() {
 #[test]
 fn accessible_workflow_steps() {
     configuration::angle_selection();
+    configuration::tiff_choices();
     access::contracts();
     let mut gui = start();
     assert!(!gui.state().state.expert);

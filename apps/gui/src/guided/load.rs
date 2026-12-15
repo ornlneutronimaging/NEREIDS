@@ -39,6 +39,7 @@ pub(crate) fn choose_sample(state: &mut AppState) {
 fn select_kind(state: &mut AppState, kind: InputMode) {
     state.cached_session = None;
     state.angles = Default::default();
+    state.tiff = Default::default();
     state.applied_event_params = None;
     state.invalidate_results();
     state.target = super::analyze::Selection::Pixel;
@@ -98,15 +99,12 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         return;
     }
     if tiff {
-        let transmission = name.contains("transmission") || name.contains("normalized");
-        select_kind(
-            state,
-            state.kind_override.unwrap_or(if transmission {
-                InputMode::TransmissionTiff
-            } else {
-                InputMode::TiffPair
-            }),
-        );
+        let Some(kind) = state.kind_override.take() else {
+            state.tiff.pending = Some(path);
+            state.guided_step = GuidedStep::Load;
+            return;
+        };
+        select_kind(state, kind);
         state.spectrum_path = None;
         on_tiff_sample_picked(state, path);
         load_all_data(state);
@@ -139,6 +137,9 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
 pub(crate) use tiff::uncertainties;
 
 pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
+    if tiff::choose_kind(ui, state) {
+        return;
+    }
     super::continue_to(ui, state, GuidedStep::Configure);
     design::card_with_header(ui, "Data files", None, |ui| {
         let mut kind = state.input_mode;
@@ -231,10 +232,12 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
         }
         if tiff {
+            tiff::details(ui, state);
             spectrum_section(ui, state);
             if !protected
                 && state.sample_path.is_some()
                 && state.spectrum_path.is_some()
+                && state.tiff.format.is_some()
                 && (kind == InputMode::TransmissionTiff || state.open_beam_path.is_some())
                 && (state.sample_data.is_none()
                     || state.spectrum_values().is_none()
@@ -277,6 +280,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                     {
                         state.unsaved = true;
                         state.uncertainties = None;
+                        state.tiff.uncertainty.clear();
                         state.uncertainty_is_estimated = false;
                         state.invalidate_fit_results();
                     }
@@ -347,15 +351,13 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
                 },
             );
         }
-        if let Some(path) = &state.spectrum_path {
+        if let Some(path) = state.tiff.axis.as_ref().or(state.spectrum_path.as_ref()) {
             ui.label(path.file_name().unwrap_or_default().to_string_lossy());
         }
     });
+    tiff::choose_format(ui, state);
     if state.input_mode == InputMode::TransmissionTiff
-        && state
-            .spectrum_path
-            .as_deref()
-            .is_some_and(|p| !tiff::is_frame_starts(p))
+        && state.tiff.format == Some(nereids_io::spectrum::SpectrumFormat::AxisValues)
     {
         use nereids_io::spectrum::SpectrumUnit;
         let previous = state.axis.unit;
@@ -437,6 +439,7 @@ fn clear_beam(state: &mut AppState) {
     state.unsaved = true;
     state.invalidate_fit_results();
     state.hdf5_ob_path = None;
+    state.tiff.beam.clear();
     state.angles.beam = Default::default();
     state.open_beam_path = None;
     state.open_beam_data = None;
@@ -639,10 +642,10 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
 }
 
 pub(crate) mod angles;
-mod tiff;
+pub(crate) mod tiff;
 pub(crate) use tiff::load_all_data;
+pub(crate) use tiff::on_tiff_open_beam_picked;
 use tiff::on_tiff_sample_picked;
-pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked};
 
 fn reset_nexus_flight_path(state: &mut AppState) {
     if state.calibration.is_some() {
