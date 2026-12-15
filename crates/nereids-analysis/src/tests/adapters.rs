@@ -88,6 +88,19 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
     assert_eq!(fit.estimates[0].bound, nereids_core::records::Bound::Free);
     assert_eq!(fit.estimates[0].standard_error, Some(0.043301270189221946));
 
+    let file = hdf5::File::open_rw(&copy).unwrap();
+    file.unlink("results/map_report").unwrap();
+    file.new_dataset_builder()
+        .with_data(b"(pixels:[])".as_slice())
+        .create("results/map_report")
+        .unwrap();
+    drop(file);
+    let loaded = load_project(&copy).unwrap();
+    let notice = loaded.load_notice.unwrap();
+    assert!(notice.contains("text map"), "{notice}");
+    assert!(loaded.reports.map.is_none());
+    assert!(loaded.reports.fit.is_some() && loaded.reports.calibration.is_some());
+
     std::fs::copy(path, &copy).unwrap();
     {
         let file = hdf5::File::open_rw(&copy).unwrap();

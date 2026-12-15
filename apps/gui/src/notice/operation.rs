@@ -130,7 +130,10 @@ pub(crate) fn missing_pulse() -> AnalysisError {
 }
 
 pub(crate) fn missing_uncertainties() -> AnalysisError {
-    AnalysisError::Input("Supply the original uncertainties or fit the map again.".into())
+    AnalysisError::Input(
+        "Cannot verify the original uncertainties. Fit the map again before inspecting this pixel."
+            .into(),
+    )
 }
 pub(crate) fn rebin_counts() -> AnalysisError {
     AnalysisError::Input(Diagnostic::from(q::REBIN_COUNTS).with_remedy(Remedy::ReviewInputs))
