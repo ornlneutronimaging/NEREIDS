@@ -38,6 +38,8 @@ pub(crate) struct SessionCache {
     pub(crate) temperature_k: Option<f64>,
     #[serde(default)]
     temperature_entered: Option<bool>,
+    #[serde(default)]
+    unconfirmed: nereids_io::project::settings::UnconfirmedInputs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reference_source: Option<(InputMode, PathBuf)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,6 +197,7 @@ impl SessionCache {
             supplied_units: crate::guided::load::units::Choices::linked(state),
             temperature_k: state.temperature_k,
             temperature_entered: Some(state.temperature_k.is_some()),
+            unconfirmed: state.unconfirmed_inputs(),
             reference_source: state.reference_source.clone(),
             reference: Some((state.reference.clone(), state.reference_groups.clone())),
             proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
@@ -298,9 +301,9 @@ impl SessionCache {
     pub(crate) fn apply_to(&self, state: &mut AppState) {
         state.reference_source = self.reference_source.clone();
         (state.reference, state.reference_groups) = self.reference.clone().unwrap_or_default();
-        let reference = (self.reference.is_none()
-            && (!self.isotopes.is_empty() || !self.isotope_groups.is_empty()))
-        .then_some(AppState::REFERENCE_REQUIRED);
+        state.unconfirmed = self.unconfirmed;
+        state.unconfirmed.missing_reference |= self.reference.is_none()
+            && (!self.isotopes.is_empty() || !self.isotope_groups.is_empty());
         state.fitting_type = self.fitting_type;
         state.data_type = self.data_type;
         state.preparation_error = None;
@@ -313,18 +316,26 @@ impl SessionCache {
         state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
         state.geometry.time_zero_us = self.delay_us;
         let origin = state.restore_offset(self.offset_subtracted);
-        let message = nereids_io::project::settings::temperature_notice(
-            self.temperature_k
-                .filter(|_| self.temperature_entered.is_none()),
-            match self.fit_input {
-                FitInput::RawCounts => "Counts",
-                FitInput::NormalizedTransmission => "Transmission",
-            },
-        );
-        let temperature = message.as_deref();
+        let active = usize::from(self.fit_input == FitInput::RawCounts);
+        let held = &mut state.unconfirmed.temperatures;
+        held[active] = match self.temperature_entered {
+            None => self.temperature_k,
+            Some(false) => held[active],
+            Some(true) => None,
+        };
+        let mut messages = Vec::new();
+        for (slot, panel) in held.iter_mut().zip(["Transmission", "Counts"]) {
+            if let Some(msg) = nereids_io::project::settings::temperature_notice(*slot, panel) {
+                messages.push(msg);
+            } else {
+                *slot = None;
+            }
+        }
+        let message = messages.join("\n");
+        let temperature = (!message.is_empty()).then_some(message.as_str());
         state.temperature_k = self
             .temperature_k
-            .filter(|_| temperature.is_none() && self.temperature_entered != Some(false));
+            .filter(|_| held[active].is_none() && self.temperature_entered != Some(false));
 
         state.isotope_entries = self
             .isotopes
@@ -417,6 +428,11 @@ impl SessionCache {
             ratio,
             self.exposure_entered,
         );
+        state.unconfirmed = state.unconfirmed_inputs();
+        let reference = state
+            .unconfirmed
+            .missing_reference
+            .then_some(AppState::REFERENCE_REQUIRED);
         let response = state
             .response_missing()
             .then_some(AppState::RESPONSE_REQUIRED);
@@ -446,6 +462,11 @@ impl SessionCache {
                 .clone_from(transmission);
             state.counts_settings.spectrum.groups.clone_from(counts);
         }
+        if state.unconfirmed.temperatures[1 - active].is_some() {
+            crate::panel_settings::initialize(state);
+            let panels = [&mut state.transmission_settings, &mut state.counts_settings];
+            panels[1 - active].spectrum.temperature = None;
+        }
     }
 
     /// Describe the cached workflow and isotope selection.
@@ -462,6 +483,34 @@ impl SessionCache {
         } else {
             data.to_string()
         }
+    }
+}
+
+impl AppState {
+    pub(crate) fn exposure_entered(&self) -> bool {
+        self.proton_charge_sample.is_some()
+            || self.proton_charge_ob.is_some()
+            || self.counts_charge_ratio_override.is_some()
+    }
+
+    pub(crate) fn unconfirmed_inputs(&self) -> nereids_io::project::settings::UnconfirmedInputs {
+        let mut held = self.unconfirmed;
+        if self.temperature_k.is_some() {
+            held.temperatures[usize::from(self.fit_input == FitInput::RawCounts)] = None;
+        }
+        held.unit_charges &= !self.exposure_entered();
+        if held.missing_reference {
+            let panel = match self.fit_input {
+                FitInput::RawCounts => &self.counts_settings,
+                FitInput::NormalizedTransmission => &self.transmission_settings,
+            };
+            let groups = crate::panel_settings::groups(self, &panel.spectrum);
+            held.missing_reference = groups.is_empty()
+                || !self.reference_matches(&groups)
+                || self.reference.temperature_k.is_none()
+                || self.reference.densities.iter().any(Option::is_none);
+        }
+        held
     }
 }
 
@@ -537,13 +586,69 @@ pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
                     &format!("temperature_k:{t:?}"),
                 );
             assert!(storage.0.contains(&format!("temperature_k:{t:?}")));
-            let resumed = resume(&storage);
-            assert_eq!(resumed.temperature_k, value.filter(|&v| v == 307.5));
+            let mut resumed = resume(&storage);
+            for _ in 0..2 {
+                assert_eq!(resumed.temperature_k, value.filter(|&v| v == 307.5));
+                assert_eq!(
+                    resumed.notices.latest.detail.contains(&format!("{t} K")),
+                    t != 307.5
+                );
+                resumed = resume_session(&SessionCache::from_state(&resumed).unwrap());
+            }
             assert_eq!(
                 resumed.notices.latest.detail.contains(&format!("{t} K")),
                 t != 307.5
             );
+            resumed.temperature_k = value;
+            let confirmed = resume_session(&SessionCache::from_state(&resumed).unwrap());
+            assert_eq!(confirmed.temperature_k, value);
+            assert!(!confirmed.notices.latest.detail.contains(&format!("{t} K")));
         }
     }
+    use FitInput::{NormalizedTransmission, RawCounts};
+    for (i, first, second) in [
+        (0, NormalizedTransmission, RawCounts),
+        (1, RawCounts, NormalizedTransmission),
+    ] {
+        let mut cache = SessionCache::from_state(state).unwrap();
+        cache.temperature_k = None;
+        cache.temperature_entered = Some(false);
+        cache.fit_input = first;
+        let held = [Some(296.), Some(293.6)];
+        cache.unconfirmed.temperatures = held;
+        let mut s = resume_session(&cache);
+        s.temperature_k = Some(321.);
+        let mut resumed = resume_session(&SessionCache::from_state(&s).unwrap());
+        assert_eq!(resumed.unconfirmed.temperatures[i], None);
+        assert_eq!(resumed.unconfirmed.temperatures[1 - i], held[1 - i]);
+        assert!(
+            resumed
+                .notices
+                .latest
+                .detail
+                .contains(&format!("{} K", held[1 - i].unwrap()))
+        );
+        resumed.set_fit_input(second);
+        assert_eq!(resumed.temperature_k, None);
+        let mut switched = resume_session(&SessionCache::from_state(&resumed).unwrap());
+        assert_eq!(switched.unconfirmed.temperatures[1 - i], held[1 - i]);
+        switched.set_fit_input(first);
+        let other = resume_session(&SessionCache::from_state(&switched).unwrap());
+        assert!(
+            other
+                .notices
+                .latest
+                .detail
+                .contains(&format!("{} K", held[1 - i].unwrap()))
+        );
+    }
+    let mut legacy = SessionCache::from_state(state).unwrap();
+    legacy.temperature_k = Some(296.);
+    legacy.temperature_entered = None;
+    legacy.fit_input = RawCounts;
+    let mut s = resume_session(&legacy);
+    s.set_fit_input(NormalizedTransmission);
+    let switched = resume_session(&SessionCache::from_state(&s).unwrap());
+    assert!(switched.notices.latest.detail.contains("Counts held 296 K"));
     state.temperature_k = None;
 }

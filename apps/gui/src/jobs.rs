@@ -154,6 +154,7 @@ macro_rules! session {
                 normalization_reference_ev,
                 fit_temperature,
                 temperature_bounds,
+                unconfirmed,
                 fit_energy_scale,
                 fit_energy_range,
                 unweighted,

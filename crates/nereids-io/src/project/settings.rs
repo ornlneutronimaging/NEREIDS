@@ -7,6 +7,14 @@ pub use crate::settings::*;
 /// Free temperature bounds without a start, in transmission and counts order.
 pub type TemperatureBounds = [Option<(Option<f64>, Option<f64>)>; 2];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize, Serialize)]
+pub struct UnconfirmedInputs {
+    /// Presets in kelvin for transmission and counts, respectively.
+    pub temperatures: [Option<f64>; 2],
+    pub unit_charges: bool,
+    pub missing_reference: bool,
+}
+
 pub fn temperature_notice(value: Option<f64>, panel: &str) -> Option<String> {
     let t = value.filter(|t| [293.6, 296.].contains(t))?;
     Some(format!(
@@ -40,11 +48,20 @@ pub(super) fn write_analysis(file: &hdf5::File, snap: &ProjectSnapshot) -> Resul
         "config/temperature_entered",
         &[&snap.transmission, &snap.counts].map(|p| p.spectrum.temperature.is_some()),
     )?;
+    let mut unconfirmed = snap.unconfirmed;
     let mut bounds = snap.temperature_bounds;
-    for (b, p) in bounds.iter_mut().zip([&snap.transmission, &snap.counts]) {
+    for (i, (b, p)) in bounds
+        .iter_mut()
+        .zip([&snap.transmission, &snap.counts])
+        .enumerate()
+    {
         if p.spectrum.temperature.is_some() {
             *b = None;
+            unconfirmed.temperatures[i] = None;
         }
+    }
+    if unconfirmed != UnconfirmedInputs::default() {
+        store(file, "config/unconfirmed_inputs", &unconfirmed)?;
     }
     if bounds.iter().any(Option::is_some) {
         store(file, "config/temperature_bounds", &bounds)?;
@@ -74,6 +91,12 @@ pub(super) fn restore_temperature(
     };
     let active = usize::from(snap.fit_input == "raw_counts");
     let mut notices = Vec::new();
+    if file.link_exists("config/unconfirmed_inputs") {
+        match read(file, "config/unconfirmed_inputs") {
+            Ok(record) => snap.unconfirmed = record,
+            Err(_) => notices.push("Cannot read config/unconfirmed_inputs. Confirm missing temperatures, exposure and reference values before use.".into()),
+        }
+    }
     if file.link_exists("config/temperature_bounds") {
         snap.temperature_bounds = read(file, "config/temperature_bounds")?;
     }
@@ -82,23 +105,33 @@ pub(super) fn restore_temperature(
         .enumerate()
     {
         if entered[i] {
+            snap.unconfirmed.temperatures[i] = None;
             continue;
         }
         let temp = &mut panel.spectrum.temperature;
-        if let Some(message) =
-            temperature_notice(temp.map(FitParameter::start), ["Transmission", "Counts"][i])
-        {
+        let value = temp
+            .map(FitParameter::start)
+            .or(snap.unconfirmed.temperatures[i]);
+        if let Some(message) = temperature_notice(value, ["Transmission", "Counts"][i]) {
+            snap.unconfirmed.temperatures[i] = value;
             if let Some(FitParameter::Free { lower, upper, .. }) = temp.take() {
                 snap.temperature_bounds[i] = Some((lower, upper));
             }
             notices.push(message);
+        } else {
+            snap.unconfirmed.temperatures[i] = None;
         }
     }
     if !entered[active]
         && let Some(message) = temperature_notice(snap.temperature_k, "Transmission and Counts")
     {
-        snap.temperature_k = None;
-        if notices.is_empty() {
+        let value = snap.temperature_k.take();
+        if snap.schema_version == "1.0" {
+            snap.unconfirmed.temperatures =
+                entered.map(|confirmed| if confirmed { None } else { value });
+            notices.push(message);
+        } else if notices.is_empty() {
+            snap.unconfirmed.temperatures[active] = value;
             notices.push(message);
         }
     }

@@ -57,6 +57,7 @@ fn minimal_snapshot() -> ProjectSnapshot {
         temperature_k: Some(300.0),
         fit_temperature: false,
         temperature_bounds: [None; 2],
+        unconfirmed: Default::default(),
         fit_energy_scale: None,
         fit_energy_range: None,
         resolution_enabled: false,

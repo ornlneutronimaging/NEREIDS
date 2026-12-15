@@ -1,3 +1,4 @@
+mod presets;
 use super::*;
 use ndarray::{Array2, Array3};
 use nereids_analysis::load_project;
@@ -377,76 +378,7 @@ fn independent_panel_settings_and_session_calibration() {
     use nereids_physics::resolution::{GaussianParams, Resolution};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.h5");
-    let detector = AppState {
-        input_mode: InputMode::Hdf5Event,
-        event_height: 200,
-        event_width: 300,
-        ..Default::default()
-    };
-    save_project(&path, &snapshot_from_state(&detector)).unwrap();
-    let mut restored = AppState::default();
-    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
-    assert_eq!((restored.event_height, restored.event_width), (200, 300));
-    assert!(restored.draft_binning().is_none());
-    for saved in [Some(false), Some(true), None] {
-        let mut snap = snapshot_from_state(&AppState::default());
-        snap.input_mode = "hdf5_event".into();
-        snap.delay_us = 0.;
-        snap.offset_subtracted = saved;
-        save_project(&path, &snap).unwrap();
-        let mut s = AppState::default();
-        state_from_snapshot(load_project(&path).unwrap(), &mut s, &path).unwrap();
-        assert_eq!(s.geometry.time_zero_us, Some(0.));
-        assert_eq!(s.offset_subtracted, saved);
-        assert_eq!(
-            s.notices.latest.detail.contains("file offset"),
-            saved.is_none()
-        );
-    }
-    for (kind, value, saved) in [
-        ("tiff_pair", 0., None),
-        ("transmission_tiff", 0., None),
-        ("hdf5_histogram", -5., Some(true)),
-        ("hdf5_event", 5., None),
-    ] {
-        let mut snap = snapshot_from_state(&AppState::default());
-        snap.input_mode = kind.into();
-        snap.delay_us = value;
-        snap.offset_subtracted = saved;
-        let mut s = AppState::default();
-        save_project(&path, &snap).unwrap();
-        state_from_snapshot(load_project(&path).unwrap(), &mut s, &path).unwrap();
-        assert_eq!(s.geometry.time_zero_us, Some(value));
-        assert_ne!(s.offset_subtracted, Some(true));
-        assert!(!s.notices.latest.detail.contains("file offset"));
-    }
-    let mut tiff = AppState::default();
-    tiff.geometry.time_zero_us = Some(0.);
-    assert!(tiff.restore_offset(None).is_none());
-    for (entered, bins, expected) in [
-        (false, 500, None),
-        (false, 501, Some(501.)),
-        (true, 500, Some(500.)),
-    ] {
-        let mut snap = snapshot_from_state(&AppState::default());
-        snap.input_mode = "hdf5_event".into();
-        snap.event_n_bins = bins;
-        snap.event_tof_min_us = 1000.;
-        snap.event_tof_max_us = 20000.;
-        snap.event_height = 1;
-        snap.event_width = 1;
-        snap.event_window_entered = entered;
-        save_project(&path, &snap).unwrap();
-        let mut s = AppState::default();
-        state_from_snapshot(load_project(&path).unwrap(), &mut s, &path).unwrap();
-        assert_eq!(s.event_n_bins, expected);
-        assert_eq!(s.event_tof_min_us, expected.map(|_| 1000.));
-        assert_eq!(s.event_tof_max_us, expected.map(|_| 20000.));
-        assert_eq!(
-            s.notices.latest.detail.contains("saved event window"),
-            expected.is_none()
-        );
-    }
+    presets::event_inputs(&path);
     let mut state = AppState::default();
     state.set_fit_input(FitInput::NormalizedTransmission);
     state.transmission_settings.spectrum.groups = vec![nereids_io::project::settings::FitGroup {
@@ -546,6 +478,9 @@ fn independent_panel_settings_and_session_calibration() {
                 .detail
                 .contains(AppState::REFERENCE_REQUIRED)
         );
+        if fit {
+            presets::confirm_presets(&external, dir.path());
+        }
         let summary = &loaded.last_fit_feedback.as_ref().unwrap().summary;
         assert!(
             summary.contains("deviance per degree of freedom 1")
