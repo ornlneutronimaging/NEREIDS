@@ -189,7 +189,25 @@ Switching panels leaves the label unchanged.
 
 Counts fits show deviance and degrees of freedom. For sparse counts,
 deviance per degree of freedom can differ systematically from one even
-when the fitted model is correct.
+when the fitted model is correct. The conditional mean and standard
+deviation (SD) use the observed total *N* in each included bin. Given
+*N*, the sample count is binomial with probability set to the fitted
+sample fraction. The reference adds the bin means and variances, treating
+those fitted probabilities as fixed. Fitting can lower the deviance.
+The distance is descriptive and does not give a goodness-of-fit probability.
+
+A search stopped before convergence shows the observed statistic alone.
+For a single trial the calculation uses the two exact outcomes.
+For larger totals it sums probabilities from the mode outwards. If the next
+weight is *w* and its ratio to the current weight is *r* < 1, the remaining
+mass is at most *w*/(1 − *r*) because subsequent ratios decrease. The
+maximum deviance is *M* = −2*N* log(min(*p*, 1 − *p*)). Each tail stops
+when *M*² times the mass bound falls below machine epsilon times the
+smallest of one, the weighted sum and the weighted sum of squared
+deviations from the mean. The mode weight is one. This bounds the omitted first and second raw moments
+before normalization. Deterministic bins contribute zero. Each bin takes
+at most *N* + 1 terms and constant space. Missing spectra, nonzero additive
+detector backgrounds and totals of 2^53 or more preclude this comparison.
 
 Transmission fits show χ² per degree of freedom. With supplied Gaussian
 errors and *n* positive degrees of freedom the approximate reference is
