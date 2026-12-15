@@ -626,6 +626,7 @@ def test_mcp_reference_calibration(tmp_path):
         "resonances": [[50., .5, .15, .8]]}}
     c = server.calibrate_transmission(times.tolist(), y.tolist(), sigma.tolist(), [entry],
                                       dict(family="none", temperature_k=0., t0_us=(.02,-.3,.3), flight_path_m=(10.001,9.9,10.1)))
+    assert c["fit_statistics"]["weight_warning"] and "chi_square" in c["fit_statistics"]
     assert c["calibration"]["t0_us"] == pytest.approx(0., abs=.002)
     assert c["calibration"]["flight_path_m"] == pytest.approx(10., abs=.0002)
     edges, beam, sample, flux = _counts_reference()
@@ -633,6 +634,7 @@ def test_mcp_reference_calibration(tmp_path):
                                 dict(temperature_k=0., t0_us=(.04,-.3,.3), resolution=dict(kind="gaussian",
                                      flight_path_m=10., delta_t_us=.6, delta_l_m=0., delta_e_us=.7),
                                      incident_flux=flux, nodes_per_bin=4, c=1.3))
+    assert c["fit_statistics"]["weight_warning"] is None and "deviance" in c["fit_statistics"]
     assert c["calibration"]["t0_us"] == pytest.approx(0., abs=2e-6)
     (tmp_path / "instrument.json").write_text(json.dumps(c["calibration"], allow_nan=False))
     entry["initial_density"] = 0.

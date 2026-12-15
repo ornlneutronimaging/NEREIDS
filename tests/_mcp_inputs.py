@@ -155,3 +155,28 @@ def check_nexus_flight_path(tmp_path, monkeypatch, IRON):
             workflow._process_density_map(tmp_path, manifest, None, None)
         del meta[key]
     assert len(units) == 2
+
+
+def check_count_window(root, iron):
+    edges = np.arange(100., 105.)
+    sample, beam = [40, 12, 14, 10], [10, 9, 6, 5]
+    np.savez(root / "window.npz", sample_counts=sample, open_beam_counts=beam,
+             tof_edges_us=edges, proton_charge_sample=6., proton_charge_ob=3.)
+    data = dict(path="window.npz", flight_path_m=10., delay_us=0.)
+    fit = dict(fix_densities=True, temperature_k=0., normalization=[(1., .01, 3.), 0., 0.])
+    manifest = {"frontmatter": {"analysis": dict(isotopes=[iron], resolution="none", fit=fit, data=data)}}
+    for hole in (False, True):
+        data["path"] = "window.npz"
+        fit.update(fit_energy_range=[48., 51.], excluded=[False, False, hole, False])
+        limited = workflow._process_single_spectrum(root, manifest, root / "limited")
+        assert limited["normalization"][0] == pytest.approx(22 / 28 if hole else 36 / 40)
+        with np.load(limited["output_npz"]) as saved:
+            for key, values in [("tof_edges_us", edges), ("sample_counts", sample), ("open_beam_counts", beam),
+                                ("fit_excluded", [True, False, hole, False])]:
+                np.testing.assert_array_equal(saved[key], values)
+            assert saved["transmission"][0] == 2. and saved["exposure_source"] == "charges"
+            assert saved["proton_charge_sample"] == 6. and saved["proton_charge_ob"] == 3.
+        del fit["excluded"], fit["fit_energy_range"]
+        data["path"] = limited["output_npz"]
+        wider = workflow._process_single_spectrum(root, manifest, root / "wider")
+        assert wider["normalization"][0] == pytest.approx(76 / 60)

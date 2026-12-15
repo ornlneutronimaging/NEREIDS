@@ -38,3 +38,14 @@ def count_roles(meta, arrays, options):
         raise ValueError("Supply the same exposure ratio in data.pc_ratio, the archive and fit.c.")
     if ratios:
         options["c"] = ratios[0]
+
+
+def measured_arms(observed, report):
+    counts = observed.counts
+    if counts is None or np.any(~np.isfinite(counts) | (counts < 0) | (counts >= 2.0**64)):
+        raise ValueError("Supply both measured count arrays in the uint64 range.")
+    exact = np.asarray([report.counts.sample, report.counts.open], dtype=np.uint64)
+    if not np.array_equal(counts.astype(np.uint64), exact) or not np.array_equal(exact, counts):
+        raise ValueError("The selected counts cannot be saved exactly. Reduce the region size.")
+    return dict(sample_counts=exact[0], open_beam_counts=exact[1],
+                fit_excluded=~np.isfinite(report.residuals.values))
