@@ -302,7 +302,7 @@ impl SessionCache {
         state.endf_library =
             nereids_io::endf::EndfLibrary::from_name(&self.endf_library_name).unwrap_or_default();
 
-        state.fit_input = self.fit_input;
+        state.fit_input = FitInput::from_source(state.input_mode);
 
         state.resolution_enabled = self.resolution_enabled;
         state.transmission_settings.instrument = (!self.resolution_enabled

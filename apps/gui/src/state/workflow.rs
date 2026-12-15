@@ -40,6 +40,17 @@ pub(crate) enum FitInput {
     RawCounts,
 }
 
+impl FitInput {
+    pub(crate) fn from_source(mode: InputMode) -> Self {
+        match mode {
+            InputMode::TransmissionTiff => Self::NormalizedTransmission,
+            InputMode::TiffPair | InputMode::Hdf5Histogram | InputMode::Hdf5Event => {
+                Self::RawCounts
+            }
+        }
+    }
+}
+
 /// Data source for the normalize-preview spectrum plot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpectrumDataSource {

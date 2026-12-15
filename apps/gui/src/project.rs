@@ -403,3 +403,19 @@ fn ymd_to_days(y: u64, m: u64, d: u64) -> u64 {
 
 #[cfg(test)]
 mod tests;
+
+const RATIO_REFIT: &str = "Saved fit used transmission ratios. Refit uses the counts likelihood.";
+
+fn recorded_ratio_fit(reports: &nereids_io::project::ProjectReports) -> bool {
+    [
+        reports.fit.as_ref().map(|f| &f.provenance),
+        reports.map.as_ref().map(|m| &m.provenance),
+        reports
+            .calibration
+            .as_ref()
+            .and_then(|c| c.provenance.as_ref()),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|p| p.exposure.is_some() && p.settings.path == nereids_analysis::FitPath::Transmission)
+}

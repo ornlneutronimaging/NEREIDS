@@ -18,6 +18,7 @@ pub(super) fn state_from_snapshot(
     state.map_changed = Ok(false);
     state.pixel_changed = Ok(false);
     state.calibration = calibration;
+    let recorded_ratio = super::recorded_ratio_fit(&snap.reports);
     state.calibration_report = snap.reports.calibration;
     state.unweighted = snap.unweighted;
 
@@ -216,10 +217,10 @@ pub(super) fn state_from_snapshot(
         }
     }
 
-    state.fit_input = match snap.fit_input.as_str() {
-        "normalized_transmission" => FitInput::NormalizedTransmission,
-        _ => FitInput::RawCounts,
-    };
+    state.fit_input = FitInput::from_source(state.input_mode);
+    if recorded_ratio {
+        geometry_notices.push(super::RATIO_REFIT.into());
+    }
     state.counts_max_iterations = snap.max_iter as usize;
     state.temperature_k = snap.temperature_k;
     state.fit_temperature = snap.fit_temperature;

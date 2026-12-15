@@ -17,7 +17,7 @@ fn fits_embedded_project_in_both_panels() {
     let notice = &state.notices.latest;
     assert!(notice.summary.contains("No instrument response"));
     assert_eq!(state.reference.temperature_k, None);
-    assert_eq!(state.fit_input, FitInput::NormalizedTransmission);
+    assert_eq!(state.fit_input, FitInput::RawCounts);
     assert!(state.proton_charge_sample.is_none() && state.proton_charge_ob.is_none());
     assert!(state.notices.latest.detail.contains("no exposure"));
     state.set_counts_charge_ratio_override(Some(1.));
@@ -25,6 +25,8 @@ fn fits_embedded_project_in_both_panels() {
         Some(nereids_analysis::TransmissionInstrument::NoBroadening);
     state.counts_settings.instrument = state.transmission_settings.instrument.clone();
     state.selected_pixel = Some((0, 0));
+    crate::guided::normalize::normalize_data(state);
+    let restore = supplied_transmission(state);
     run(state, Selection::Pixel);
     crate::jobs::wait(state);
     let result = state
@@ -69,7 +71,7 @@ fn fits_embedded_project_in_both_panels() {
         "Supply a positive normalization reference energy or include an energy bin."
     );
     state.normalization_reference_ev = None;
-    state.set_fit_input(FitInput::RawCounts);
+    restore(state);
     run(state, Selection::Pixel);
     crate::jobs::wait(state);
     let result = state
@@ -307,6 +309,11 @@ fn implicit_exposure(name: &str, counts: bool) {
             "{}",
             notice.detail
         );
+        assert_eq!(state.fit_input, FitInput::RawCounts);
+        assert_eq!(
+            notice.detail.contains("Saved fit used transmission ratios"),
+            !counts
+        );
         assert!(state.exposure().is_err());
         let fit = state
             .pixel_fit_result
@@ -358,5 +365,29 @@ fn implicit_exposure(name: &str, counts: bool) {
             );
             crate::jobs::wait(state);
         }
+    }
+}
+
+pub(crate) fn supplied_transmission(
+    state: &mut crate::state::AppState,
+) -> impl FnOnce(&mut crate::state::AppState) + use<> {
+    let pair = (
+        state.sample_data.take(),
+        state.open_beam_data.take(),
+        state.input_mode,
+        state.uncertainty_is_estimated,
+    );
+    state.input_mode = crate::state::InputMode::TransmissionTiff;
+    state.sample_data = Some(state.normalized.as_ref().unwrap().transmission.clone());
+    state.uncertainty_is_estimated = false;
+    state.set_fit_input(FitInput::NormalizedTransmission);
+    move |s| {
+        (
+            s.sample_data,
+            s.open_beam_data,
+            s.input_mode,
+            s.uncertainty_is_estimated,
+        ) = pair;
+        s.set_fit_input(FitInput::RawCounts);
     }
 }
