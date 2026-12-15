@@ -673,6 +673,7 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
                 TiffOpenBeam => load::on_tiff_open_beam_picked(state, path),
                 SpectrumFile => load::on_spectrum_picked(state, path),
                 Hdf5OpenBeam { mode, event_params } => {
+                    state.angles.beam = Default::default();
                     load::on_hdf5_ob_picked(
                         state,
                         path,

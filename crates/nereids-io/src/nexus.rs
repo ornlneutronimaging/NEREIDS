@@ -249,14 +249,12 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
     match mode {
         MultiAngleMode::Error if n_rot > 1 => {
             return Err(IoError::InvalidParameter(format!(
-                "NeXus histogram has {n_rot} rotation angles. Choose Sum or SelectAngle to load it."
+                "NeXus histogram has {n_rot} rotation angles. Choose one angle or sum all angles."
             )));
         }
         MultiAngleMode::SelectAngle(idx) if idx >= n_rot => {
             return Err(IoError::InvalidParameter(format!(
-                "MultiAngleMode::SelectAngle({idx}) out of range: file has {n_rot} \
-                 rotation angle(s); valid indices are 0..{n_rot} (exclusive, i.e. \
-                 last valid index is {last})",
+                "Rotation angle index {idx} is out of range. Choose an index from 0 to {last}.",
                 last = n_rot - 1
             )));
         }
