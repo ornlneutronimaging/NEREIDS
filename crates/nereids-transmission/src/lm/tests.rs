@@ -628,6 +628,14 @@ fn exact_straight_line() {
 
 #[test]
 fn relative_step_uphill_bound() {
+    let jump = Curve {
+        x: vec![0.; 2],
+        equation: |_, p: &[f64]| (if p[0] > 0. { p[0] + 2e-9 } else { p[0] }, vec![1.]),
+    };
+    let fit = |limit| least_squares(&jump, &[Some(1e-9); 2], &[1.; 2], &[0.], &[limit]);
+    assert!(matches!(fit((0., 1.)), Err(LmError::NoProgress(_, _))));
+    assert_eq!(fit(OPEN).unwrap().termination, Termination::StepSize);
+
     for jump in [2e-9, 1e-3] {
         let model = Curve {
             x: vec![0.; 2],

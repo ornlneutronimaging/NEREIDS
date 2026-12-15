@@ -221,8 +221,8 @@ impl Linearization {
     fn convergence_bounds(
         &self,
         free: &[usize],
-        parameters: &[f64],
-        trial: &[f64],
+        (parameters, trial): (&[f64], &[f64]),
+        bounds: &[(f64, f64)],
         predicted: f64,
         gradient_roundoff: &[f64],
         variance: f64,
@@ -238,6 +238,19 @@ impl Linearization {
             step = step.hypot(delta);
             gradient = gradient.hypot(self.gradient[j]);
             predicted_roundoff += 2.0 * delta.abs() * gradient_roundoff[j];
+        }
+        // One scaled unit is a conditional standard error in the undamped, full-rank system.
+        if radius < xtol
+            && !free.is_empty()
+            && free.iter().all(|&j| {
+                let error = self.scales[j].recip();
+                error.is_finite()
+                    && error > 0.
+                    && ActiveBound::at(parameters[j], bounds[j]) == ActiveBound::Free
+                    && ActiveBound::at(trial[j], bounds[j]) == ActiveBound::Free
+            })
+        {
+            radius = xtol;
         }
         let statistical = 1e-8 * variance;
         let statistical_passes = predicted.abs() <= statistical
@@ -566,8 +579,8 @@ pub(crate) fn solve_controlled(
         if let Ok((parameters_gn, predicted)) = undamped {
             let (statistical, step_size) = linear.convergence_bounds(
                 &free,
-                &parameters,
-                &parameters_gn,
+                (&parameters, &parameters_gn),
+                bounds,
                 predicted,
                 &gradient_roundoff,
                 variance,
