@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- At deviance round-off, an interior Fisher step without a curvature correction within about
+  1.5e-8 of a conditional standard error can satisfy the step test near zero.
+
 - For sampled spectra, choose whether to mark unsupported points with NaN
   or extend the nearest endpoint. Broadening reports the affected count.
 
