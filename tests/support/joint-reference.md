@@ -130,3 +130,16 @@ columns has diagonal 3.98 and zero residual information. Adding 10⁻⁶
 independent information per pixel gives shared variance 10⁶/P.
 Compute gain from local and reduced score quadratics separately to
 avoid cancellation of opposite pixel contributions to one shared step.
+
+## Joint stopping
+
+The inverse-information score norm must be below 10⁻⁴. The maximum
+standardized local score and reduced shared score must each be below
+2×10⁻⁹. Compare the reduced score to the square root of its Schur
+diagonal. An inward score above that tolerance releases a bound.
+A projected step must recover at least 10⁻⁴ of predicted ascent.
+The fallback gradient starts at full scale. An unrepresentable full
+step or an unresolved change and predicted gain within four machine
+epsilons of deviance after backtracking yields a round-off result.
+Only a stationary result is eligible for a grid convergence test.
+Other stops retain the last evaluated state when available.
