@@ -208,13 +208,63 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     return summary
 
 
+def _source(meta, path, arrays, spatial):
+    kind = _normalise_kind(meta.get("kind"), "")
+    count_keys = ("sample_key", "open_beam_key")
+    transmission_options = ("transmission_key", "uncertainty_key", "uncertainty", "uncertainty_path", "unweighted")
+    declared = str(arrays.get("input_kind", ""))
+    count_paths = ("sample_path", "open_beam_path")
+    if any(k in meta for k in count_paths) or kind in {"nexus", "nexus_histogram"}:
+        if path or not all(meta.get(k) for k in count_paths) or kind not in {"", "nexus", "nexus_histogram"}:
+            raise ValueError("Provide both NeXus count paths without a separate spectrum.")
+        if any(k in meta for k in (*count_keys, *transmission_options)):
+            raise ValueError("Use only the NeXus count paths to select the two arms.")
+        return kind or "nexus_histogram"
+    if path is None:
+        raise ValueError("Supply a measurement path.")
+    if path.suffix.lower() != ".npz":
+        if any(k in meta for k in count_keys):
+            raise ValueError("Specify count keys only for paired NPZ data.")
+        if spatial and kind in {"transmission_tiff", "tiff"}:
+            return kind
+        if spatial or kind not in {"", "transmission", "spectrum", "transmission_npz"}:
+            raise ValueError("Text spectra require transmission data. Supply paired counts as NPZ or NeXus.")
+        return "transmission"
+    sample = meta.get("sample_key", "sample_counts")
+    beam = meta.get("open_beam_key", "open_beam_counts")
+    if not all(isinstance(k, str) and k for k in (sample, beam)) or sample == beam:
+        raise ValueError("Supply distinct sample and open-beam keys.")
+    paired = (any(k in arrays for k in ("sample_counts", "open_beam_counts", sample, beam))
+              or any(k in meta for k in count_keys))
+    if paired or declared == "counts" or kind in {"counts_npz", "counts"}:
+        _require_npz_keys(arrays, [sample, beam], context="paired counts")
+        if declared not in {"", "counts"} or kind not in {"", "counts_npz", "counts"}:
+            raise ValueError("This file contains paired counts. Use counts_npz with measured bin edges.")
+        if any(k in meta for k in transmission_options):
+            raise ValueError("Remove transmission options for paired counts.")
+        return kind or "counts_npz"
+    if declared not in {"", "transmission"} or kind not in {"", "transmission_npz", "transmission", "spectrum"}:
+        raise ValueError(f"Unsupported NPZ data kind: {kind}")
+    return kind or "transmission_npz"
+
+
+def _exposure(data):
+    fields = {"exposure_source": data.exposure_source}
+    if data.exposure_ratio is not None:
+        fields["pc_ratio"] = data.exposure_ratio
+    if data.proton_charges is not None:
+        fields["proton_charge_sample"], fields["proton_charge_ob"] = data.proton_charges
+    return fields
+
+
 def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=False):
     config = _workflow_config(manifest)
     meta = _get_data_config(config)
     path = _resolve_path(base, meta.get("path"))
-    kind = _normalise_kind(meta.get("kind"), "transmission_npz" if spatial else "counts_npz")
-    arrays = _npz_arrays(path) if path and path.suffix == ".npz" else {}
-    if not spatial and path and path.suffix != ".npz":
+    archive = path is not None and path.suffix.lower() == ".npz"
+    arrays = _npz_arrays(path) if archive else {}
+    kind = _source(meta, path, arrays, spatial)
+    if not spatial and path and not archive:
         table = np.loadtxt(path, delimiter=meta.get("delimiter"))
         if table.ndim != 2 or table.shape[1] < 2:
             raise ValueError("Spectrum text input must have at least two columns.")
@@ -222,7 +272,6 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
                       transmission=table[:, int(meta.get("transmission_column", 1))])
         if table.shape[1] > 2:
             arrays["uncertainty"] = table[:, int(meta.get("uncertainty_column", 2))]
-        kind = "transmission"
     fit_config = _get_fit_config(config, base)
     options = _resolution_kwargs(base, config) | fit_config
     options.setdefault("endf_library", config.get("endf_library", config.get("library")))
@@ -251,7 +300,6 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
             values, other = sample.counts, beam.counts
         else:
             keys = [meta.get("sample_key", "sample_counts"), meta.get("open_beam_key", "open_beam_counts")]
-            _require_npz_keys(arrays, keys, context="paired counts")
             values, other = [arrays[k] for k in keys]
         ratio = meta.get("pc_ratio", arrays.get("pc_ratio"))
         if ratio is not None:
@@ -307,20 +355,27 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
 
 
 def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, crop_to_max_pixels=False):
-    args, names, data_path, *_, crop = _inputs(base, manifest, False, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
+    args, names, data_path, input_kind, edges, *_, crop = _inputs(base, manifest, False, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     result = legacy_fit(fit(*args))
     if result._report.region_warning:
         warnings.warn(result._report.region_warning, stacklevel=2)
     if result.termination == "roundoff":
         warnings.warn(result._report.termination, stacklevel=2)
     if output_dir is None:
-        return {}
+        return {"input_kind": input_kind}
     observed = spectrum(*args[:2])
     energies = args[0].energies_ev
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
+    source = {"input_kind": input_kind}
+    if edges is not None:
+        source["tof_edges_us"] = edges
+    if input_kind == "counts":
+        arms = result._report.counts
+        source.update(sample_counts=arms.sample, open_beam_counts=arms.open, **_exposure(args[0]))
     np.savez_compressed(
         result_npz,
+        **source,
         energies_ev=energies,
         transmission=observed.values,
         uncertainty=observed.uncertainty,
@@ -332,6 +387,7 @@ def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, cro
     summary.update(
         {
             "mode": "single_spectrum",
+            "input_kind": input_kind,
             "crop": crop,
             "data_path": str(data_path),
             "output_npz": str(result_npz),
@@ -354,11 +410,12 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         unit = "pixel" if stopped == 1 else "pixels"
         warnings.warn(f"{stopped} {unit} stopped at deviance round-off before convergence.", stacklevel=2)
     if output_dir is None:
-        return {}
+        return {"input_kind": input_kind}
     energies = data.energies_ev
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
     arrays_to_save: dict[str, Any] = {
+        "input_kind": input_kind,
         "statistic_map": result.statistic_map,
         "status": result._report.status,
         "degrees_of_freedom_map": result.degrees_of_freedom_map,
@@ -374,7 +431,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         if arrays_to_save["bin_averaged"]:
             arrays_to_save["bin_edges_us"] = edges
     if input_kind == "counts":
-        arrays_to_save.update(bin_edges_us=edges, half_deviance_map=result.half_deviance_map,
+        arrays_to_save.update(**_exposure(data), bin_edges_us=edges, half_deviance_map=result.half_deviance_map,
                               uniform_fallback_bins_map=result.uniform_fallback_bins_map, flux_weighting=result.flux_weighting)
         if keep:
             for field in ("expected_open", "expected_sample"):
@@ -469,7 +526,7 @@ def _execute(manifest, output_dir, max_pixels=None, *, crop_to_max_pixels=False)
         raise ValueError(f"unsupported manifest tool {tool!r}")
     for section in (frontmatter, config):
         if any(k in section for k in ("solver", "fit_domain")):
-            raise ValueError("choose the fitting path with data.kind")
+            raise ValueError("The input measurement determines the fitting path.")
     mode = _normalise_mode(config.get("mode", config.get("analysis_mode")))
     if mode in {"single_spectrum", "fit_spectrum", "spectrum"}:
         return _process_single_spectrum(base, manifest, output_dir, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
@@ -498,15 +555,16 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None, *, crop_to_ma
         config = _workflow_config(manifest)
         data = _get_data_config(config)
         mode = _normalise_mode(config.get("mode", config.get("analysis_mode")))
-        default = "counts_npz" if mode in {"single_spectrum", "fit_spectrum", "spectrum"} else "transmission_npz"
         paths = []
         for key in ("path", "sample_path", "open_beam_path", "uncertainty_path"):
             if path := _resolve_path(Path(manifest["dataset_path"]), data.get(key)):
                 paths.append({"key": key, "path": str(path), "exists": path.exists()})
-        result.update(mode=mode, data_kind=_normalise_kind(data.get("kind"), default), data_paths=paths,
+        result.update(mode=mode, data_paths=paths,
                       isotopes=_get_isotope_entries(config, manifest["frontmatter"]))
         _output_directory(manifest, output_dir)
-        _execute(manifest, None, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
+        preview = _execute(manifest, None, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
+        result["input_kind"] = preview["input_kind"]
+        result["data_kind"] = _normalise_kind(data.get("kind"), preview["input_kind"])
     except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
         result["errors"].append(str(exc))
     result["valid"] = not result["errors"]

@@ -25,6 +25,7 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         _check_manifest(directory, case)
 
     if "bad_mode" in cases:
+        _check_input_kind(tmp_path)
         with pytest.raises(ValueError, match=r"Be-10 .*JEFF-3.3.*JENDL-5"):
             server.load_endf("Be-10", library="jeff3.3")
     if "transmission" in cases:
@@ -58,7 +59,9 @@ def _check_manifest(tmp_path, case):
                   uncertainty=np.full(shape, .01), sample_counts=np.full(shape, 80),
                   open_beam_counts=np.full(shape, 100), tof_edges_us=edges_us)
     fit = dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.)
-    if not is_transmission:
+    if is_transmission:
+        del arrays["sample_counts"], arrays["open_beam_counts"]
+    else:
         arrays["pc_ratio"] = 1.
     if case == "counts_map":
         fit["keep_map_spectra"] = True
@@ -102,6 +105,12 @@ def _check_manifest(tmp_path, case):
     if accepted:
         result = run["results"]
         assert validation["mode"] == mode
+        expected = "transmission" if is_transmission else "counts"
+        assert validation["input_kind"] == result["input_kind"] == expected
+        with np.load(result["output_npz"]) as archive:
+            assert archive["input_kind"] == expected
+            if not is_transmission:
+                assert archive["exposure_source"] == "explicit" and archive["pc_ratio"] == 1.
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
         if case == "transmission":
@@ -128,6 +137,60 @@ def _check_manifest(tmp_path, case):
                 np.testing.assert_allclose(archive["fitted_densities"], [0.])
     else:
         assert validation["errors"] == dry["validation"]["errors"] == [run["error"]]
+
+
+def _check_input_kind(root):
+    path = root / "manifest_intermediate.md"
+    source = root / "pair.npz"
+    pair = dict(sample_counts=[6, 12, 14, 10], open_beam_counts=[0, 9, 6, 5],
+                tof_edges_us=np.arange(100., 105.), pc_ratio=2.)
+    supplied = dict(transmission=np.ones(4), uncertainty=np.ones(4))
+    config = dict(mode="single_spectrum", isotopes=[IRON], resolution="none",
+                  fit=dict(fix_densities=True, temperature_k=0., normalization=[(1., .1, 2.), 0., 0.]))
+
+    def check(expected, filename=source, **meta):
+        config["data"] = dict(path=str(filename), flight_path_m=10., delay_us=0., **meta)
+        path.write_text("---\n" + json.dumps({"tool": "nereids", "analysis": config}) + "\n---\n")
+        validation = server.validate_resonance_dataset(str(path))
+        run = server.process_resonance_dataset(str(path))
+        assert validation["valid"] == run["success"] == bool(expected), (run, validation)
+        if not expected:
+            assert validation["errors"] == [run["error"]]
+            return
+        result = run["results"]
+        assert validation["input_kind"] == result["input_kind"] == expected
+        if expected == "counts":
+            assert result["normalization"][0] == pytest.approx(42 / 40)
+        return result
+
+    np.savez(source, **pair, **supplied)
+    check(None, kind="transmission")
+    check(None, kind="counts", transmission_key="transmission")
+    config["mode"] = "density_map"
+    np.savez(source, **{k: np.asarray(v)[:, None, None] if k not in ("tof_edges_us", "pc_ratio") else v
+                       for k, v in (pair | supplied).items()})
+    check(None, kind="transmission_npz")
+    config["mode"] = "single_spectrum"
+    np.savez(source, **pair, **supplied)
+    result = check("counts")
+    with np.load(result["output_npz"]) as saved:
+        for key, values in pair.items():
+            np.testing.assert_array_equal(saved[key], values)
+    check("counts", result["output_npz"])
+    check(None, result["output_npz"], kind="transmission_npz")
+    pair["S"] = pair.pop("sample_counts")
+    np.savez(source, **pair, **supplied)
+    check(None)
+    check("counts", sample_key="S")
+    pair["O"] = pair.pop("open_beam_counts")
+    np.savez(source, **pair)
+    check("counts", sample_key="S", open_beam_key="O")
+    check(None, kind="transmission", transmission_key="S", sample_key="S", open_beam_key="O")
+    check(None, sample_key="O", open_beam_key="O")
+    text = root / "spectrum.txt"
+    np.savetxt(text, [[52., .8, .1], [51., .8, .1], [50., .8, .1]])
+    check(None, text, kind="counts")
+    check("transmission", text)
 
 
 def _check_cube_mean(tmp_path, monkeypatch):
@@ -187,6 +250,10 @@ def _check_cube_mean(tmp_path, monkeypatch):
     config["data"].update(proton_charge_sample=2., proton_charge_ob=2.)
     fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
     assert fit["exposure_source"] == "charges" and fit["detected_count"] == 1
+    with np.load(fit["output_npz"]) as saved:
+        assert saved["proton_charge_sample"] == saved["proton_charge_ob"] == 2.
+        assert saved["exposure_source"] == "charges" and "pc_ratio" not in saved
+        np.testing.assert_array_equal(saved["sample_counts"], [80]*3)
     assert fit["normalization"][0] == pytest.approx(.8)
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2
