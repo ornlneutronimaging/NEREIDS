@@ -583,7 +583,7 @@ class TransmissionMap:
 
 def apply_resolution(
     energies: NDArray[np.float64], spectrum: NDArray[np.float64],
-    resolution: TabulatedResolution | IkedaCarpenter,
+    resolution: TabulatedResolution | IkedaCarpenter, *, ends: str,
 ) -> NDArray[np.float64]:
     """Apply tabulated resolution broadening to a spectrum."""
     ...
@@ -763,7 +763,7 @@ def require_matching_edges(sample: ArrayLike, open_beam: ArrayLike) -> None:
     ...
 def resolution_broaden(
     energies: NDArray[np.float64], cross_sections: NDArray[np.float64], flight_path_m: float, delta_t_us: float,
-    delta_l_m: float, delta_e_us: float = 0.0,
+    delta_l_m: float, delta_e_us: float = 0.0, *, ends: str,
 ) -> NDArray[np.float64]:
     """Apply Gaussian resolution broadening to a cross-section or spectrum array."""
     ...

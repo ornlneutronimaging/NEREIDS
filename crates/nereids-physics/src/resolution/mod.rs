@@ -25,7 +25,7 @@ pub struct DetectorWindow {
 
 pub use flight_time::{FlightTimeGrid, GridError};
 pub use gaussian::GaussianParams;
-pub use grid::{WorkingGrid, refine_energy_grid, working_grid};
+pub use grid::{SampledSpectrum, SpectrumEnds, WorkingGrid, refine_energy_grid, working_grid};
 pub use ikeda_carpenter::IkedaCarpenter;
 use nereids_core::units::EnergyScale;
 use std::sync::Arc;
