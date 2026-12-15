@@ -32,6 +32,7 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         _check_tiff_frame_order(tmp_path, monkeypatch)
         _check_nexus_flight_path(tmp_path, monkeypatch)
         _check_reference_density()
+        _check_tool_warnings(monkeypatch)
         iron = server._components({}, [IRON], tmp_path)[0]["isotopes"][0][0]
         monkeypatch.setitem(server._registry, "Fe-56", iron)
         with pytest.raises(ValueError, match="instrument response"):
@@ -94,6 +95,9 @@ def _check_manifest(tmp_path, case):
     dry = server.process_resonance_dataset(str(path), dry_run=True)
     assert not (tmp_path / "output").exists()
     run = server.process_resonance_dataset(str(path))
+    assert validation["warnings"] == dry["warnings"] == dry["validation"]["warnings"] == run["warnings"]
+    if accepted:
+        assert json.loads(Path(run["summary_json"]).read_text())["warnings"] == run["warnings"]
     assert validation["valid"] == dry["success"] == run["success"] == accepted, (validation, run)
     if accepted:
         result = run["results"]
@@ -150,7 +154,15 @@ def _check_cube_mean(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="instrument response"):
         workflow._process_single_spectrum(tmp_path, manifest, None)
     config["resolution"] = {"kind": "none"}
-    fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
+    manifest_path = tmp_path / "manifest_intermediate.md"
+    manifest["frontmatter"]["tool"] = "nereids"
+    config["mode"] = "single_spectrum"
+    manifest_path.write_text("---\n" + json.dumps(manifest["frontmatter"]) + "\n---\n")
+    response = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
+    assert response["success"], response
+    fit = response["results"]
+    assert "region_warning" not in fit
+    assert not any("low-count bias" in w for w in response["warnings"])
     assert fit["provenance"]["settings"]["instrument"] == "None"
     assert fit["normalization"][0] == pytest.approx(.8)
     assert fit["errors_scaled_by_residual_variance"]
@@ -166,6 +178,9 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert cropped["map_shape"] == [1, 1] and cropped["status_counts"]["masked"] == 0
     with np.load(cropped["output_npz"]) as out:
         np.testing.assert_array_equal(out["status"], [[1]])
+    np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.], transmission=values)
+    averaged = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
+    assert averaged["results"]["region_warning"] in averaged["warnings"]
     samples = np.broadcast_to([[[80, 0, 50]]], (3, 1, 3))
     np.savez(tmp_path / "counts.npz", sample_counts=samples, open_beam_counts=np.full_like(samples, 100),
              tof_edges_us=[98., 99., 100., 101.], dead_pixels=[[False, False, True]])
@@ -188,7 +203,14 @@ def _check_cube_mean(tmp_path, monkeypatch):
     np.savez(tmp_path / "counts.npz", sample_counts=samples, open_beam_counts=opened,
              tof_edges_us=[100., 101., 102.])
     config["fit"]["keep_map_spectra"] = True
-    mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
+    config["mode"] = "density_map"
+    manifest_path.write_text("---\n" + json.dumps(manifest["frontmatter"]) + "\n---\n")
+    response = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
+    assert response["success"], response
+    assert any("1 pixel stopped at deviance round-off" in w for w in response["warnings"])
+    assert any("projected score bound" in warning for warning in response["warnings"])
+    assert json.loads(Path(response["summary_json"]).read_text())["warnings"] == response["warnings"]
+    mapped = response["results"]
     assert mapped["status_counts"]["fitted"] == 1 and mapped["n_converged"] == 0
     with np.load(mapped["output_npz"]) as out:
         for key in ("expected_sample", "expected_open"):
@@ -239,3 +261,28 @@ def _check_reference_density():
             tool(*args, [entry], {})
         with pytest.raises(ValueError, match="initial_density.*density"):
             tool(*args, [], {"groups": [{"name": "Fe", "members": [entry | {"fraction": 1.}]}]})
+
+
+def _check_tool_warnings(monkeypatch):
+    nr = server.nereids
+    source = Path(__file__).parent / "data/synthetic/mf3_mt91_decreasing.endf"
+
+    def load(*args, **kwargs):
+        return nr.load_endf_file(str(source))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(server, "_registry", {})
+        patch.setattr(nr, "load_endf", load)
+        for _ in range(2):
+            messages = server.load_endf("Hf-178")["warnings"]
+            assert any("MF=3 MT=91" in warning for warning in messages)
+        assert server.get_resonance_parameters("Hf-178")["warnings"] == []
+        assert server.list_isotopes(26)["isotopes"]
+
+        def broken(*args, **kwargs):
+            nr.load_endf_file(str(source))
+            raise ValueError("invalid evaluation")
+
+        patch.setattr(nr, "load_endf", broken)
+        with pytest.raises(ValueError, match="MF=3 MT=91"):
+            server.load_endf("Hf-178")

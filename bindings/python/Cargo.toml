@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 endf-mat = { workspace = true }
+log.workspace = true
 nereids-analysis = { workspace = true, features = ["hdf5"] }
 nereids-core = { workspace = true }
 nereids-endf = { workspace = true }
