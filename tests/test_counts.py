@@ -1,5 +1,6 @@
 import json
 import os
+import pickle
 from pathlib import Path
 
 import numpy as np
@@ -264,6 +265,13 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     assert 4.9 < low.provenance["scattering_limit"]["minimum_ev"] < 5.
     edge = nereids.predict_counts([320., nereids.energy_to_tof(5., 10.)], [100.], [], **geometry)
     assert edge.provenance.get("scattering_limit") is None
+    saved = pickle.loads(pickle.dumps(expected))
+    assert saved.provenance == expected.provenance
+    np.testing.assert_array_equal(saved, expected)
+    changed = nereids.predict_counts(edges, [100.], [], family="none", t0_us=0., flight_path_m=10.,
+                                     c=3, temperature_k=293.6, normalization=(.4,0.,0.))
+    assert changed.provenance != expected.provenance
+    assert getattr(expected - changed, "provenance", None) is None
     np.testing.assert_allclose(expected, [[100.], [80.]])
     with pytest.raises(nereids.AnalysisError):
         nereids.calibrate_counts([80], [100], edges, [], **kwargs)
