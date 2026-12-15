@@ -213,9 +213,10 @@ pub(crate) fn load_all_data(state: &mut AppState) {
     if state.sample_data.is_none()
         && let Some(ref path) = state.sample_path
     {
-        match nereids_io::tiff::load_with_progress(path, None, &options, &|n, total| {
+        let result = nereids_io::tiff::load_with_progress(path, None, &options, &|n, total| {
             state.progress.update(n, total)
-        }) {
+        });
+        match Source::record(&mut state.sources.sample, path, result) {
             Ok((data, info)) => {
                 state.preview_image = Some(data.sum_axis(Axis(0)));
                 let n_frames = data.shape()[0];
@@ -242,9 +243,10 @@ pub(crate) fn load_all_data(state: &mut AppState) {
     if state.input_mode == InputMode::TiffPair
         && let Some(ref path) = state.open_beam_path
     {
-        match nereids_io::tiff::load_with_progress(path, None, &options, &|n, total| {
+        let result = nereids_io::tiff::load_with_progress(path, None, &options, &|n, total| {
             state.progress.update(n, total)
-        }) {
+        });
+        match Source::record(&mut state.sources.beam, path, result) {
             Ok((data, info)) => {
                 let suffix = tiff_load_suffix(&info);
                 state.tiff.beam.clone_from(&suffix);
@@ -295,7 +297,8 @@ pub(crate) fn load_all_data(state: &mut AppState) {
         };
         let sidecar = format == SpectrumFormat::FrameStartsSeconds;
         let n_frames = state.sample_data.as_ref().map(|d| d.shape()[0]);
-        match nereids_io::spectrum::read(path, format, n_frames) {
+        let result = nereids_io::spectrum::read(path, format, n_frames);
+        match Source::record(&mut state.sources.spectrum, path, result) {
             Ok(values) => {
                 state.axis.kind = if sidecar || n_frames == Some(values.len() - 1) {
                     SpectrumValueKind::BinEdges
@@ -506,6 +509,7 @@ pub(super) fn reload(state: &mut AppState) {
     }
     state.load_error = false;
     next.tiff.uncertainty.clear();
+    state.sources = next.sources;
     state.tiff = next.tiff;
     state.units = next.units;
     state.sample_data = next.sample_data;
@@ -538,9 +542,10 @@ pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
         pixel_policy: nereids_io::tiff::PixelValuePolicy::Allow,
         sum_chunks: false,
     };
-    match nereids_io::tiff::load_with_progress(&path, None, &options, &|n, total| {
+    let result = nereids_io::tiff::load_with_progress(&path, None, &options, &|n, total| {
         state.progress.update(n, total)
-    }) {
+    });
+    match Source::record(&mut state.sources.uncertainty, &path, result) {
         Ok((cube, info)) => {
             if state
                 .sample_data
