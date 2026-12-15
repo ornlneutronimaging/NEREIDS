@@ -232,3 +232,5 @@ pub(super) use support::check_support;
 
 mod grid;
 pub(super) use grid::check_grid;
+
+pub(super) use grid::check_reference;

@@ -16,6 +16,17 @@ fn material(z: u32, a: u32, awr: f64, centre: f64, start: f64) -> CountsGroup {
     group
 }
 
+pub(super) fn paired_map() {
+    crate::joint::check_reference(
+        material(26, 56, 55., 50., 0.00035),
+        calibration(),
+        include_str!("../joint/grid/lean.jsonl"),
+        3,
+        0.1,
+        1,
+    );
+}
+
 fn joint(dt: f64, noisy: bool) -> CountsFit {
     let mut cfg = config();
     cfg.groups = vec![
