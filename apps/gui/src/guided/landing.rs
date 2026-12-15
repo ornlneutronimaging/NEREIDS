@@ -56,9 +56,12 @@ pub(crate) fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
             .link(format!("Resume settings · {}", cache.summary()))
             .clicked()
     {
-        let cache = state.cached_session.take().unwrap();
-        cache.apply_to(state);
-        state.guided_step = GuidedStep::Load;
+        let cache = cache.clone();
+        crate::jobs::start(state, crate::notice::Operation::Open, move |s| {
+            s.notices.source = GuidedStep::Load;
+            cache.apply_to(s);
+            s.guided_step = GuidedStep::Load;
+        });
     }
     ui.add_space(28.);
     ui.strong("Tools");

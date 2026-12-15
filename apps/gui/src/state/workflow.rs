@@ -329,6 +329,23 @@ pub(crate) struct DetectTraceEntry {
     pub(crate) endf_status: EndfStatus,
 }
 
+#[derive(Clone)]
+pub(crate) struct Measurement {
+    pub(crate) origin: (InputMode, PathBuf),
+    pub(crate) source: Option<Arc<nereids_io::project::sources::Source>>,
+}
+
+impl Measurement {
+    fn matches(&self, other: &Self) -> bool {
+        self.origin == other.origin
+            && match (&self.source, &other.source) {
+                (Some(a), Some(b)) => a.same_files(b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
 impl AppState {
     pub(crate) fn linked_sources(&self) -> nereids_io::project::sources::Sources {
         let mut links = self.sources.clone();
@@ -367,16 +384,19 @@ impl AppState {
         }
     }
 
-    pub(crate) fn measurement(&self) -> Option<(InputMode, PathBuf)> {
+    pub(crate) fn measurement(&self) -> Option<Measurement> {
         let path = match self.input_mode {
             InputMode::TiffPair | InputMode::TransmissionTiff => self.sample_path.as_ref(),
             InputMode::Hdf5Histogram | InputMode::Hdf5Event => self.hdf5_path.as_ref(),
         }
         .or(self.project_file_path.as_ref())?;
-        Some((
-            self.input_mode,
-            path.canonicalize().unwrap_or_else(|_| path.clone()),
-        ))
+        Some(Measurement {
+            origin: (
+                self.input_mode,
+                path.canonicalize().unwrap_or_else(|_| path.clone()),
+            ),
+            source: self.sources.sample.clone(),
+        })
     }
 
     pub(crate) fn sample_loaded(&mut self) {
@@ -384,7 +404,7 @@ impl AppState {
             && self
                 .reference_source
                 .replace(source.clone())
-                .is_some_and(|previous| previous != source)
+                .is_some_and(|previous| !previous.matches(&source))
         {
             self.reference = Default::default();
             self.reference_groups.clear();

@@ -61,3 +61,29 @@ impl Panels {
         crate::panel_settings::apply(s);
     }
 }
+
+impl SessionCache {
+    pub(super) fn restore_measurement(&self, state: &mut AppState) -> Option<String> {
+        use nereids_io::project::sources::Source;
+        state.reference_source = self.reference_source.clone().map(|origin| {
+            let source = match &self.reference_file {
+                Some((source,)) => source.clone(),
+                None => state
+                    .sources
+                    .sample
+                    .clone()
+                    .or_else(|| Source::baseline(&origin.1)),
+            };
+            if state.sources.sample.is_none() && self.reference_file.is_none() {
+                state.sources.sample = source.clone();
+            }
+            Measurement { origin, source }
+        });
+        state.sources.warning(true).map(|v| {
+            v.replace(
+                "Saved inputs and results retained.",
+                "Saved settings retained.",
+            )
+        })
+    }
+}
