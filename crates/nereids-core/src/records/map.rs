@@ -13,6 +13,8 @@ pub struct EstimateMap {
 pub struct MapReport {
     #[serde(default)]
     pub region_warning: Option<String>,
+    #[serde(default)]
+    pub weight_warning: Option<String>,
     pub complete: bool,
     #[serde(default)]
     pub threads_used: Option<usize>,

@@ -21,6 +21,13 @@ pub(crate) fn summary_card(
             ui.label(crate::state::MAP_CANCELLED);
         }
         ui.label(result.outcomes());
+        let warning = result
+            .report
+            .as_ref()
+            .and_then(|r| r.weight_warning.as_deref());
+        if let Some(warning) = warning {
+            ui.label(warning);
+        }
         ui.label(nereids_io::export::MAP_STATISTICS);
 
         if let Some(mean_chi2) =
@@ -31,7 +38,7 @@ pub(crate) fn summary_card(
                 q::metric(counts.is_some()),
                 q::QUALITY.value(mean_chi2)
             ));
-            if uncertainty_is_estimated && counts.is_none() {
+            if uncertainty_is_estimated && counts.is_none() && warning.is_none() {
                 ui.label(
                     egui::RichText::new("Standard errors scaled by the residual variance")
                         .small()

@@ -97,6 +97,16 @@ pub const STATIONARY: &str = "Stationary Poisson score";
 pub const STATISTICAL: &str = "Statistical convergence";
 pub const STEP_SIZE: &str = "Step-size convergence";
 
+pub(crate) fn weight_warning(path: FitPath, unweighted: bool) -> Option<String> {
+    (path == FitPath::Transmission).then(|| {
+        if unweighted {
+            "Unweighted transmission. Unit weights cannot be checked. Errors use the residual variance."
+        } else {
+            "Supplied transmission weights cannot be checked against the original counts."
+        }.into()
+    })
+}
+
 pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)]) -> MapReport {
     let (_, h, w) = input.dataset.shape();
     let shape = (h, w);
@@ -104,7 +114,15 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
     for &p in coords {
         status[p] = UNVISITED;
     }
+    let unweighted = matches!(
+        input.dataset.measurement,
+        Measurement::Transmission {
+            uncertainty: Uncertainty::Unweighted,
+            ..
+        }
+    );
     MapReport {
+        weight_warning: weight_warning(input.settings.path, unweighted),
         region_warning: None,
         complete: false,
         threads_used: Some(0),
@@ -127,13 +145,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         uniform_fallback_bins: Array2::zeros(shape),
         status_counts: BTreeMap::from([("masked".into(), h * w - coords.len())]),
         domain_excluded: vec![],
-        unweighted: matches!(
-            input.dataset.measurement,
-            Measurement::Transmission {
-                uncertainty: Uncertainty::Unweighted,
-                ..
-            }
-        ),
+        unweighted,
     }
 }
 
@@ -247,6 +259,10 @@ pub(crate) fn calibration_report(
 ) -> CalibrationReport {
     use nereids_physics::calibration::FitStatistic;
     CalibrationReport {
+        weight_warning: weight_warning(
+            provenance.settings.path,
+            errors_scaled_by_residual_variance,
+        ),
         region_warning,
         errors_conditional: !s.bound_parameters.is_empty(),
         bound_parameters: s.bound_parameters,
