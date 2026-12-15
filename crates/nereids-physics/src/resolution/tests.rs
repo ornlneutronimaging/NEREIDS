@@ -187,7 +187,7 @@ fn exponential_area_and_mean() {
 fn gaussian_widths_and_quadrature() {
     let scale = EnergyScale::nominal(25.);
     let center = 10.;
-    let jac = 2. * center / scale.tof_us(center);
+    let jac = -scale.energy_slope(center);
     let w = 0.02;
     let width = jac * w;
     let energies: Vec<_> = (-250..=250)
@@ -294,7 +294,7 @@ fn narrow_line_between_detector_samples() {
     let extent = 0.01;
     let line_width = 0.0003;
     let scale = EnergyScale::nominal(25.0);
-    let w = 0.001 * scale.tof_us(center) / (2.0 * center);
+    let w = -0.001 / scale.energy_slope(center);
     let res = Resolution::Gaussian(GaussianParams::new(25.0, w, 0.0, 0.0).unwrap());
     for count in [10, 1000] {
         let data: Vec<_> = (0..=count)
@@ -309,7 +309,7 @@ fn narrow_line_between_detector_samples() {
             .collect();
         let result = res.broaden(&grid, &input).unwrap();
         let target = data[count / 2];
-        let combined = line_width.hypot(2.0 * target / scale.tof_us(target) * w);
+        let combined = line_width.hypot(-scale.energy_slope(target) * w);
         let expected = line_width / combined * (-((target - center) / combined).powi(2)).exp();
         assert!((result[count / 2] - expected).abs() < 0.0005);
     }
@@ -770,7 +770,7 @@ fn gaussian_quadratic_moment() {
     let output = res.broaden(&grid, &values).unwrap();
     let plain = res.broaden_plain(&grid, &values).unwrap();
     for ((&e, value), other) in energies.iter().zip(output).zip(plain) {
-        let width = 2. * e * 1.2 / EnergyScale::nominal(25.).tof_us(e);
+        let width = -1.2 * EnergyScale::nominal(25.).energy_slope(e);
         let expected = (e - 10.).powi(2) + width.powi(2) / 2.;
         assert!((value - expected).abs() < 1e-13);
         assert!((value - other).abs() < 1e-14);

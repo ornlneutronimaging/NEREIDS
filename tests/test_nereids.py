@@ -6,11 +6,11 @@ import numpy as np
 import pytest
 
 import nereids as nr
+from scripts.reference_flight import energy_at, time_at
 
 
 DATA = Path(__file__).parent / "data"
 E = np.array([47., 50., 53.])
-ENERGY_TIME = .5 * 1.67492749804e-27 * 1e12 / 1.602176634e-19
 
 
 @pytest.fixture
@@ -54,18 +54,18 @@ def test_tof_to_energy():
     with pytest.raises(ValueError, match=f"for 1[0]+ eV .*light transit time {light} µs"):
         nr.energy_to_tof(1e30, 25.)
     assert np.isfinite(nr.tof_to_energy(np.nextafter(light, np.inf), 25.))
-    assert nr.tof_to_energy(100., 10.) == pytest.approx(ENERGY_TIME / 100)
+    assert nr.tof_to_energy(100., 10.) == pytest.approx(energy_at(100., 10.))
 
 
 def test_energy_to_tof():
-    assert nr.energy_to_tof(5., 10.) == pytest.approx(10 * np.sqrt(ENERGY_TIME / 5))
+    assert nr.energy_to_tof(5., 10.) == pytest.approx(time_at(5., 10.))
 
 
 def test_tof_to_energy_centers():
     with pytest.raises(ValueError, match="light transit time"):
         nr.tof_to_energy_centers(np.array([2. + 10e6 / 299_792_458, 100.]), 10., 2.)
     centers = nr.tof_to_energy_centers(np.array([100., 120., 150.]), 10., 2.)
-    np.testing.assert_allclose(centers, ENERGY_TIME * 100 / np.array([133**2, 108**2]))
+    np.testing.assert_allclose(centers, energy_at(np.array([133., 108.]), 10.))
 
 
 def test_create_resonance_data(iron):
@@ -123,7 +123,8 @@ def _moderator_counts(slope, intercept, beta, fraction, *, edges=None, rate=1e5,
     if edges is None:
         edges = 16 * 10.22 + 1.5 * np.arange(-4, 6)
     flight = np.arange(.0025, edges[-1], .005)
-    energy = ENERGY_TIME * (16 / flight)**2
+    flight = flight[flight > 16e6 / 299_792_458]
+    energy = energy_at(flight, 16.)
     alpha = slope * np.sqrt(energy.clip(max=1000)) + intercept
 
     def cdf(edge):
@@ -145,7 +146,7 @@ def test_structured_beam_floor(iron):
     edges = np.linspace(96., 108., 25)
     t = edges[:-1, None] + np.diff(edges)[:, None]*(np.arange(512) + .5)/512
     density, floor, c = .00015, .08, 1.3
-    bare = np.exp(-density * slbw(ENERGY_TIME * (10/t)**2)).mean(axis=1)
+    bare = np.exp(-density * slbw(energy_at(t, 10.))).mean(axis=1)
     beam = np.full(24, 1e6)
     beam[[2, 7, 11, 12, 17, 21]] = [50000, 100000, 80000, 50000, 70000, 150000]
     rng = np.random.default_rng(561)
@@ -167,7 +168,7 @@ def test_structured_beam_floor(iron):
                                      **(options | dict(t0_us=(.01, -.2, .2))))
     assert abs(cal.t0_us) < 3 * np.sqrt(cal.covariance[0][0])
     assert stats["degrees_of_freedom"] == 22
-    root = np.sqrt(ENERGY_TIME) * 10 / t
+    root = np.sqrt(energy_at(t, 10.))
     additive = floor + .02 / root + .003 * root + .04 * np.exp(-.8 / root)
     _, predicted = nr.predict_counts(edges, beam, [(iron, density)], background=[floor, .02, .003, .04, .8],
                                      normalization=[.93, 0., 0.], sample_background_shape=np.ones(24),
@@ -185,7 +186,7 @@ def test_weak_density_maps(iron):
     for bins, beam in [(1, 28000), (3, 9500)]:
         edges = np.linspace(102.25 - bins * .05, 102.25 + bins * .05, bins + 1)
         time = edges[:-1, None] + (np.arange(1024) + .5) * .1 / 1024
-        xs = slbw(ENERGY_TIME * (10. / time)**2)
+        xs = slbw(energy_at(time, 10.))
         signal = np.exp(-truth * xs)
         trans = signal.mean(axis=1)
         opened = rng.poisson(beam, (bins, 100, 100))
@@ -278,9 +279,21 @@ def test_counts_moderator_probe_at_rate_boundary(iron):
 
     sample = np.array([147598, 145677, 140390, 118917, 74210, 104209, 132814, 141102, 144101])
     beam = np.full(9, 150000)
+    low = .00099
+    boundary = -.48 * np.sqrt(low)
+    b = boundary + 1e-6
+
+    def ratio(intercept):
+        _, s, o = _moderator_counts(.48, intercept, .1, .13, rate=1e12)
+        return s / o
+
+    y = ratio(b)
+    dy = (ratio(b + 1e-6) - ratio(b - 1e-6)) / 2e-6
+    score = np.sum((sample - beam * y) * dy / (y * (1 + y)))
+    assert score < 0
     for upper in (.2, b):
         with pytest.raises(nr.CountsDidNotConverge) as stopped:
-            fit(b, upper, iterations=1)
+            fit(b, upper, low=low, iterations=1)
         assert stopped.value.iterations == 1 and not stopped.value.no_progress
         i = stopped.value.parameter_names.index("slowing-down rate intercept")
         assert boundary < stopped.value.parameters[i] < b

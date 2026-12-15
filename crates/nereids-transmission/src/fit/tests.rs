@@ -287,7 +287,7 @@ fn gaussian_calibration() {
         .enumerate()
         .map(|(i, &t)| {
             let e = scale.energy_ev(t);
-            signal(e, 2. * e * width / (t - scale.t0_us)) + 1e-4 * (1.2 * i as f64).sin()
+            signal(e, -scale.energy_slope(e) * width) + 1e-4 * (1.2 * i as f64).sin()
         })
         .collect();
     let groups = [vec![(&m, 1.)]];
@@ -721,8 +721,7 @@ fn independent_geometry_calibration() {
     let y: Vec<_> = t
         .iter()
         .map(|&time| {
-            let v = 25e6 / (time - 2.);
-            let transmission = (-0.1 * 0.5 * 1.67492749804e-27 * v * v / 1.602176634e-19).exp();
+            let transmission = (-0.1 * geometry::reference_energy(25., time - 2.)).exp();
             (transmission * 1e8).round() / 1e8
         })
         .collect();

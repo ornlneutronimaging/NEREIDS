@@ -223,7 +223,7 @@ fn accessible_workflow_steps() {
     );
     assert_eq!(s.geometry.time_zero_us.unwrap_or(f64::NAN), 0.);
     assert_eq!(s.spectrum_values().unwrap().as_slice(), [0.75, 2.75, 8.75]);
-    let e = |raw: f64| 0.5 * 1.67492749804e-27 * (20e6 / (raw - 0.25)).powi(2) / 1.602176634e-19;
+    let e = |raw: f64| fixture::reference_energy(20., raw - 0.25);
     for (&actual, (lo, hi)) in s
         .energies
         .as_ref()
@@ -390,7 +390,7 @@ fn measured_tiff_axis_and_normalization() {
     assert_eq!(state.provenance_log.len(), events);
     assert!(gui.query_by_label("Spatial Binning").is_none());
     assert!(gui.query_by_label("ROI → Single Spectrum").is_none());
-    let energy = |t: f64| 0.5 * 1.67492749804e-27 * (25e6 / t).powi(2) / 1.602176634e-19;
+    let energy = |t: f64| fixture::reference_energy(25., t);
     for (i, &actual) in state.energies.as_ref().unwrap().iter().enumerate() {
         let expected = energy((fixture::edge(i) + fixture::edge(i + 1)) / 2.);
         assert!(
@@ -425,11 +425,11 @@ fn measured_tiff_axis_and_normalization() {
     );
     assert_eq!(state.counts_charge_ratio(), 2.);
     let times = state.axis.values.clone();
-    let energy = state.energies.as_ref().unwrap()[0];
+    let expected = fixture::reference_energy(50., fixture::edge(0).midpoint(fixture::edge(1)));
     step(&mut gui, GuidedStep::Configure);
     number(&mut gui, "Flight path", 50.);
     assert_eq!(gui.state().state.spectrum_values().unwrap(), &times);
-    assert!((gui.state().state.energies.as_ref().unwrap()[0] / energy - 4.).abs() < 1e-10);
+    assert!((gui.state().state.energies.as_ref().unwrap()[0] / expected - 1.).abs() < 1e-10);
     step(&mut gui, GuidedStep::Analyze);
     experiment::region(&mut gui);
     let selected = gui.state().state.rois[0];

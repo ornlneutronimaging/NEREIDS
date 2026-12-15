@@ -506,7 +506,7 @@ fn independent_panel_settings_and_session_calibration() {
                 .contains("Replaced custom flight path fit bounds with 19 to 21 m"),
             fit
         );
-        let energy = |t: f64| 0.5 * 1.67492749804e-27 * (20e6 / (t - 4.)).powi(2) / 1.602176634e-19;
+        let energy = |t: f64| crate::walkthrough::fixture::reference_energy(20., t - 4.);
         assert!((loaded.energies.as_ref().unwrap()[0] / energy(405.) - 1.).abs() < 1e-8);
         loaded.geometry.time_zero_us = Some(7.);
         loaded.geometry.flight_path_m = Some(40.);

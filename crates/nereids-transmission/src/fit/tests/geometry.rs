@@ -18,7 +18,7 @@ fn reference_geometry_termination() {
 
     let times: [f64; 41] = std::array::from_fn(|i| 97. + 0.25 * i as f64);
     let exact = times.map(|t| {
-        let e = 0.5 * 1.67492749804e-27 * (1e7 / t).powi(2) / 1.602176634e-19;
+        let e = reference_energy(10., t);
         let k2 = 2. * 939565420.52 * (55.0_f64 / 56.).powi(2) * e / 197326980.4_f64.powi(2);
         let neutron = 0.15 * (e / 50.).sqrt();
         let width = neutron + 0.8;
@@ -69,7 +69,29 @@ fn reference_geometry_termination() {
         assert!(fit.chi_square < 2e-9);
         assert!(time.abs() < 0.002);
         assert!((path - 10.).abs() < 0.0002);
-        assert_eq!(fit.termination, Termination::StepSize);
+        if matches!(cfg.layout.path_m, Fixed(_)) {
+            assert!(time.abs() < 3e-8);
+            // A zero origin makes the relative step threshold vanish at the solution.
+            let original = cfg.layout.time_zero_us;
+            cfg.layout.time_zero_us = Free {
+                start: 2.01,
+                lower: 1.8,
+                upper: 2.2,
+            };
+            let shifted = times.map(|t| t + 2.);
+            let translated = fit_transmission(&spectrum(&shifted, &y, &[0.001; 41]), &cfg).unwrap();
+            cfg.layout.time_zero_us = original;
+            let t = translated
+                .parameters
+                .iter()
+                .find(|p| p.role == Role::TimeZero)
+                .unwrap();
+            assert!((t.value - 2. - time).abs() < 1e-12);
+            assert!((translated.chi_square - fit.chi_square).abs() < 1e-15);
+            assert_eq!(translated.termination, Termination::StepSize);
+        } else {
+            assert_eq!(fit.termination, Termination::StepSize);
+        }
     }
 }
 
@@ -109,4 +131,9 @@ pub(super) fn refinement_budget() {
         matches!(fit_transmission_with_control(&data,&cfg,&FitControl::new(budget)),
         Err(TransmissionError::IterationLimit(state)) if state.iterations == budget)
     );
+}
+
+pub(super) fn reference_energy(path: f64, time: f64) -> f64 {
+    let beta = path * 1e6 / 299_792_458. / time;
+    939_565_420.520_388_7 * (-0.5 * (-beta * beta).ln_1p()).exp_m1()
 }

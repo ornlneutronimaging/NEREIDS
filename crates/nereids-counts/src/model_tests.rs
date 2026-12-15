@@ -667,6 +667,8 @@ fn poisson_joint_geometry_calibration() {
         .unwrap();
     let se_t0: f64 = se_t0.parse().unwrap();
     let se_path: f64 = se_path.parse().unwrap();
+    assert!((se_t0 - 0.250460886599269).abs() < 1e-9);
+    assert!((se_path - 0.0315608974084466).abs() < 1e-9);
     for (i, row) in fixture.enumerate() {
         let (o, s) = row.split_once(',').unwrap();
         d.open[i] = o.parse().unwrap();

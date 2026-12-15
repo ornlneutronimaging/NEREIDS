@@ -59,7 +59,7 @@ fn resonant_bin_quadrature() {
     let edges = [97., 98.5, 99.7, 100.4, 102.7];
     let scale = EnergyScale::nominal(25.);
     let centre = scale.energy_ev(100.);
-    let line = [(centre, 0.74 * 2. * centre / 100.)];
+    let line = [(centre, -0.74 * scale.energy_slope(centre))];
     let profile = |t: f64| 1. / (1. + ((t - 100.) / 0.37).powi(2));
     let (lo, hi) = res.detector_flight_bounds(edges[0], edges[4]).unwrap();
     let fine = grid::refine_intervals(

@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 from scipy.special import hyp1f1, ndtr, roots_legendre
 
+from reference_flight import energy_at
+
 X, W = roots_legendre(32)
 
 
@@ -31,7 +33,7 @@ def fold_cdf(x, burst, channel):
 
 
 def rate(time):
-    return .48 * np.sqrt(0.5*1.67492749804e-27/1.602176634e-19) * 25e6/time + .27
+    return .48 * np.sqrt(energy_at(time)) + .27
 
 
 def response(r, beta, burst, channel, edge, center):
@@ -73,7 +75,7 @@ if __name__ == "__main__":
                 record(.13, .1, burst, channel, center, center, k)
 
         center = 127.8
-        a = rate(center)
+        a = 7.0585684881026065  # Fixed rate for the transition probes (1/µs).
         for side in [.99, 1.01]:
             for beta in [a*side, .75*a*side, 1.25*a*side]:
                 record(.13, beta, 0., 0., center, center, 8)

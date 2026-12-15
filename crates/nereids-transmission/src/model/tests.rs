@@ -95,7 +95,7 @@ fn dip(energy: f64, center: f64, width: f64, depth: f64) -> f64 {
 fn gaussian_line_quadrature() {
     let center = 10.;
     let timing = 0.02;
-    let width = 2. * center * timing / EnergyScale::nominal(25.).tof_us(center);
+    let width = -timing * EnergyScale::nominal(25.).energy_slope(center);
     let energy: Vec<_> = (-160..=160)
         .map(|i| center + width * f64::from(i) / 40.)
         .collect();
@@ -112,7 +112,7 @@ fn gaussian_line_quadrature() {
     let model = TransmissionModel::new(&times(&energy), &[vec![(&m, 1.)]], l).unwrap();
     let y = model.predict(&[1.]).unwrap();
     for (i, &e) in energy.iter().enumerate() {
-        let kernel = 2. * e * timing / EnergyScale::nominal(25.).tof_us(e);
+        let kernel = -timing * EnergyScale::nominal(25.).energy_slope(e);
         let combined = width.hypot(kernel);
         let expected = 1. - dip(e, center, combined, 0.5 * width / combined);
         assert!((y[i] - expected).abs() < 5e-5);
@@ -215,7 +215,7 @@ fn check_flight_times_and_width(direct_log: bool) {
         .enumerate()
         .map(|(i, &t)| {
             let e = scale.energy_ev(t);
-            let kernel = 2. * e * timing / (t - scale.t0_us);
+            let kernel = -timing * scale.energy_slope(e);
             Some(transmission(e, kernel) + 1e-4 * (1.2 * i as f64).sin())
         })
         .collect();
@@ -335,7 +335,8 @@ fn time_origin_stencil_at_bounds() {
             flight_path_m: 25.,
         };
         for (&time, d) in t.iter().zip(model.jacobian(&[origin]).unwrap()) {
-            let expected = scale.energy_ev(time).sqrt() / (time - origin);
+            let e = scale.energy_ev(time);
+            let expected = -scale.energy_slope(e) / (2. * e.sqrt());
             assert!((d / expected - 1.0).abs() < 5e-6);
         }
     }
@@ -649,14 +650,18 @@ fn gaussian_geometry_columns() {
         let path_time = t * length_width / path;
         let time_width = timing.hypot(path_time);
         let path_fraction = (path_time / time_width).powi(2);
-        let k = 2. * e * time_width / t;
+        let gamma_sq = 1. / (1. - (path * 1e6 / (299_792_458. * t)).powi(2));
+        let rate = -scale.energy_slope(e);
+        let k = rate * time_width;
         let variance = width * width + k * k;
         let deficit = dip(e, center, variance.sqrt(), 0.5 * width / variance.sqrt());
         let slope = 2. * (e - center) / variance;
         let broadening = k / variance * (1. - 2. * (e - center).powi(2) / variance);
         let expected = [
-            deficit * (slope * 2. * e / t + broadening * (3. - path_fraction) * k / t),
-            deficit * (slope * 2. * e / path + broadening * (2. - path_fraction) * k / path),
+            deficit * (slope * rate + broadening * (3. * gamma_sq - path_fraction) * k / t),
+            deficit
+                * (slope * rate * t / path
+                    + broadening * (3. * gamma_sq - 1. - path_fraction) * k / path),
             deficit * broadening * k * timing / time_width.powi(2),
             deficit * broadening * k * path_fraction / length_width,
             0.,

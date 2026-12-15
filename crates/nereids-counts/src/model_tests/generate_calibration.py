@@ -4,6 +4,8 @@ import math
 import random
 from pathlib import Path
 
+from reference_flight import energy_at, slope_at
+
 ROOT = Path(__file__).parent
 TOF = 0.5 * 1.67492749804e-27 * 1e12 / 1.602176634e-19
 
@@ -27,7 +29,10 @@ def calibration():
     t0, path, rate = 1.7, 9.75, 12000
 
     def depth(t):
-        return 0.02 * TOF * (path / (t - t0)) ** 2
+        return 0.02 * energy_at(t - t0, path)
+
+    def sensitivity(t):
+        return -0.02 * slope_at(energy_at(t - t0, path), path) * transmission(t)
 
     def transmission(t):
         return math.exp(-depth(t))
@@ -44,10 +49,11 @@ def calibration():
 
         sample = integral(transmission)
         beam = integral(lambda t: 1.)
-        counts.append((poisson(beam), poisson(sample)))
+        seeded = integral(lambda t: math.exp(-0.02 * TOF * (path / (t - t0)) ** 2))
+        counts.append((poisson(beam), poisson(seeded)))
         gradient = (
-            integral(lambda t: -2 * depth(t) * transmission(t) / (t - t0)),
-            integral(lambda t: -2 * depth(t) * transmission(t) / path),
+            integral(sensitivity),
+            integral(lambda t: sensitivity(t) * (t - t0) / path),
         )
         for i in range(2):
             for j in range(2):
@@ -77,7 +83,7 @@ def thermometry():
         return math.pi * gn * total / (100 * k2 * ((energy - 50)**2 + (total / 2)**2))
 
     def sample(t):
-        v = 10 * math.sqrt(TOF) / t
+        v = math.sqrt(energy_at(t, 10.))
 
         def integrand(x):
             w = v + u * x
