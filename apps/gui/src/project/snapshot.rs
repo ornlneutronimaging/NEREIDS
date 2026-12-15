@@ -244,6 +244,18 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             map_rois: state.spatial_result.as_ref().map(|m| regions(&m.rois)),
             calibration: state.calibration_report.clone(),
         },
+        saved_metric: state
+            .pixel_fit_result
+            .as_ref()
+            .filter(|f| f.report.is_none())
+            .map(|f| f.metric)
+            .unwrap_or_default(),
+        saved_map_metric: state
+            .spatial_result
+            .as_ref()
+            .filter(|m| m.report.is_none())
+            .map(|m| m.metric)
+            .unwrap_or_default(),
         unweighted: state.unweighted,
         transmission: crate::panel_settings::transmission(state),
         counts: if !state.panels_initialized || state.fit_input == FitInput::RawCounts {

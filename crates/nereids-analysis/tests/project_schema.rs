@@ -83,6 +83,8 @@ fn settings_calibration_and_edges() {
             .join(format!("../nereids-io/tests/data/project-{version}.h5"));
         let old = load_project(&path).unwrap();
         if version == "v2" {
+            assert_eq!(old.saved_metric, SavedMetric::Unknown);
+            assert_eq!(old.saved_map_metric, SavedMetric::Unknown);
             assert_eq!(old.transmission.spectrum.reference_ev, Some(4.));
             assert_eq!(
                 old.calibration.as_ref().unwrap().covariance,
@@ -165,6 +167,12 @@ fn legacy_project_and_truncation() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../nereids-io/tests/data/project-v1.h5");
     let snap = load_project(&path).unwrap();
+    assert_eq!(snap.saved_metric, SavedMetric::ChiSquare);
+    assert_eq!(
+        SavedMetric::from_solver("poisson_kl", false),
+        SavedMetric::Deviance
+    );
+    assert_eq!(SavedMetric::from_solver("", false), SavedMetric::Unknown);
     assert_eq!(snap.temperature_k, Some(321.));
     assert_eq!(
         snap.counts.spectrum.temperature,

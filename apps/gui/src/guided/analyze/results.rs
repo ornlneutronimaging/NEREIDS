@@ -256,12 +256,10 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         if let Some(report) = report {
             ui.label(crate::guided::result_widgets::quality(report));
         } else {
-            ui.label(q::quality(
-                false,
+            ui.label(crate::guided::result_widgets::saved_summary(
+                result.metric,
+                result.converged,
                 Some(result.reduced_chi_squared),
-                state.uncertainty_is_estimated
-                    && state.counts_spatial.is_none()
-                    && state.fit_input != FitInput::RawCounts,
             ));
         }
     });

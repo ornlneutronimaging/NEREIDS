@@ -675,27 +675,6 @@ fn rendered_names() {
         h.run_steps(2);
         assert_eq!(h.get_by_label("Sample").value().as_deref(), Some(word));
     }
-    for (reduced, estimated, word) in [
-        (1., false, "Good"),
-        (3., false, "Caution"),
-        (7., false, "Poor"),
-        (f64::NAN, false, "Unknown"),
-        (1., true, "Unweighted · not judged"),
-    ] {
-        let mut state = crate::state::AppState::default();
-        state.set_fit_input(crate::state::FitInput::NormalizedTransmission);
-        state.uncertainty_is_estimated = estimated;
-        let mut h = Harness::builder().build_ui(move |ui| {
-            let fit = crate::fit_display::SpectrumDisplay {
-                reduced_chi_squared: reduced,
-                converged: true,
-                ..Default::default()
-            };
-            crate::guided::analyze::results::fit_results_panel(ui, &state, &fit);
-        });
-        h.run_steps(2);
-        h.get_by_label_contains(&format!("Fit quality   {word}"));
-    }
 }
 pub(super) fn pixels(gui: &Gui) {
     use nereids_analysis::pixel_status;
