@@ -399,8 +399,31 @@ fn target(s: &AppState) -> Selection {
             && s.spatial_result.is_some())
     {
         Selection::Map
+    } else if let Some((_, target)) = &s.computed.single {
+        *target
+    } else if s
+        .pixel_fit_result
+        .as_ref()
+        .and_then(|r| r.report.as_ref())
+        .is_some_and(|r| matches!(r.selection, nereids_analysis::Selection::Region(_)))
+    {
+        Selection::Region
     } else {
-        s.computed.single.as_ref().map_or(Selection::Pixel, |v| v.1)
+        Selection::Pixel
+    }
+}
+
+pub(crate) fn unknown_inputs(s: &AppState) -> bool {
+    if target(s) == Selection::Map {
+        s.computed.map.is_none()
+            && s.spatial_result
+                .as_ref()
+                .is_some_and(|m| m.report.is_some())
+    } else {
+        s.computed.single.is_none()
+            && s.pixel_fit_result
+                .as_ref()
+                .is_some_and(|r| r.report.is_some())
     }
 }
 
@@ -430,7 +453,9 @@ pub(crate) fn stale(s: &AppState) -> Option<&'static str> {
 
 pub(crate) fn banner(s: &mut AppState) {
     let step = s.guided_step;
+    let unknown = matches!(step, GuidedStep::Analyze | GuidedStep::Results) && unknown_inputs(s);
     let text = match step {
+        _ if unknown => Some("Saved fit inputs are unknown.".into()),
         GuidedStep::Analyze | GuidedStep::Results => {
             let comparison = if target(s) == Selection::Map {
                 &s.map_changed
@@ -471,7 +496,11 @@ pub(crate) fn banner(s: &mut AppState) {
         s.notices.source = step;
         s.notices.warn(
             &text,
-            "The displayed result retains its original settings.".into(),
+            if unknown {
+                "Review the pulse, weighting and uncertainty settings before fitting again.".into()
+            } else {
+                "The displayed result retains its original settings.".into()
+            },
             Action::Fit,
         );
     }
@@ -549,12 +578,11 @@ pub(crate) fn restored(
 ) {
     let from_report =
         |p: &nereids_analysis::Provenance, changed: bool, context: Option<&FitContext>| {
+            let context = context?;
             let mut inputs = Inputs::read(s);
-            if let Some(context) = context {
-                inputs.pulse = context.pulse.clone();
-                inputs.uncertainty = context.uncertainty_revision;
-                inputs.unweighted = context.unweighted;
-            }
+            inputs.pulse = context.pulse.clone();
+            inputs.uncertainty = context.uncertainty_revision;
+            inputs.unweighted = context.unweighted;
             if let Some(library) = &p.endf_library {
                 inputs.library.clone_from(library);
             }
@@ -574,14 +602,14 @@ pub(crate) fn restored(
                     inputs.exposure = Some(exposure);
                 }
             }
-            inputs
+            Some(inputs)
         };
     let map = s.spatial_result.as_ref().and_then(|m| {
         let mut old = from_report(
             &m.report.as_ref()?.provenance,
             s.map_changed.as_ref() != Ok(&false),
             saved.and_then(|v| v.map.as_ref()),
-        );
+        )?;
         old.rois = m.rois.clone();
         Some(old)
     });
@@ -591,7 +619,7 @@ pub(crate) fn restored(
             &f.provenance,
             s.pixel_changed.as_ref() != Ok(&false),
             saved.and_then(|v| v.single.as_ref()),
-        );
+        )?;
         let target = match &f.selection {
             nereids_analysis::Selection::Region(rects) => {
                 old.rois = rects
