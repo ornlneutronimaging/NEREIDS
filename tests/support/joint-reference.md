@@ -158,3 +158,18 @@ A summary that directly weights an active column has no error.
 Remaining variances condition on the active columns.
 A marginal variance and a linear combination each carry the same
 conditional flag. Nonfinite and negative variances cannot yield errors.
+
+## Pixel eligibility
+
+A template of 1000 in both arms with counts 100 and 80 forces
+the incident maximum to zero. Remove that singular start, then
+recompute the pooled incident spectrum before solving. A failure
+after freezing the roster stops the map. A positive count in each
+arm must overlap density sensitivity, possibly in different bins.
+
+A pixel uses its own included bins for response evaluation and the
+pooled reference energy. With reference time 100 µs, a slope of
+20 gives a positive baseline through 102 µs and a negative baseline
+by 103 µs. A pixel using only the first two bins remains admissible.
+During setup the progress callback receives an unavailable objective
+(NaN) and zero step.
