@@ -347,7 +347,10 @@ pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
         } else {
             format!("fit-{number}.json")
         };
-        export_fit(&dir, staging.path(), &name, report, &state.progress).map_err(Destination)
+        let mut report = (**report).clone();
+        super::analyze::run::export_observations(state, &mut report)
+            .and_then(|()| export_fit(&dir, staging.path(), &name, &report, &state.progress))
+            .map_err(Destination)
     } else {
         return state.notices.io(
             Export,

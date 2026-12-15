@@ -51,16 +51,18 @@ fn valid_fit(f: &FitReport) -> bool {
         && f.pixel_checks.as_ref().is_none_or(|c| checks::fit(f, c))
         && f.residuals.values.len() == bins
         && match (&f.counts, f.provenance.settings.path) {
-            (Some(c), crate::settings::FitPath::Counts) => [
-                c.open.len(),
-                c.sample.len(),
-                c.expected_open.len(),
-                c.expected_sample.len(),
-                c.scaled_open.len(),
-                c.observed_transmission.len(),
-            ]
-            .into_iter()
-            .all(|len| len == bins),
+            (Some(c), crate::settings::FitPath::Counts) => {
+                let observed = [
+                    c.open.len(),
+                    c.sample.len(),
+                    c.scaled_open.len(),
+                    c.observed_transmission.len(),
+                ];
+                c.expected_open.len() == bins
+                    && c.expected_sample.len() == bins
+                    && (observed == [bins; 4]
+                        || (observed == [0; 4] && f.residuals.values.iter().any(Option::is_none)))
+            }
             (None, crate::settings::FitPath::Transmission) => true,
             _ => false,
         }
