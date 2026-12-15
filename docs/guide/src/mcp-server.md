@@ -68,7 +68,16 @@ An MCP client can launch the server with the `nereids-mcp` console script:
 
 ## Tools
 
-The server exposes two groups of tools.
+Each tool returns an object with a `warnings` list, empty when there
+are no warnings. It includes evaluation parser messages, region warnings
+and stops at round-off. Tool errors include warnings raised before the
+error. Calls run one at a time so warnings from different requests stay
+separate. Capture includes Python warnings from dependencies and can
+include unrelated work in the same process. In Python, an exception
+carries the messages in `warnings` when warnings preceded the error.
+Maps report the number of stops at round-off and, where available,
+the number of score warnings and their maximum projected bound.
+The saved workflow summary includes the same warnings.
 
 Low-level physics tools operate on an in-memory isotope registry:
 
@@ -77,7 +86,7 @@ Low-level physics tools operate on an in-memory isotope registry:
   Near the zero-point floor of three eighths of the Debye temperature,
   invert both uncertainty interval endpoints. Flag intervals reaching or
   crossing the floor as lacking a positive lower bound.
-- `list_isotopes(z)` lists naturally occurring isotopes.
+- `list_isotopes(z)` lists naturally occurring isotopes in `isotopes`.
 - `load_endf(isotope, library="endf8.1")` loads resonance data such as
   `"U-238"` or `"Fe-56"` into the registry.
 - `get_resonance_parameters(isotope)` returns loaded resonance metadata.
@@ -85,13 +94,12 @@ Low-level physics tools operate on an in-memory isotope registry:
   `forward_model(...)`, and `detect_isotopes(...)` run direct physics
   calculations. For transmission, forward modeling and detectability, pass
   `resolution="none"` for no broadening or provide a Gaussian or tabulated
-  response object.
+  response object. Read the detectability survey from `results`.
 
 Direct calculations report `energy_grid` with the spacing, energy endpoints
 in eV and point count. The default is 2000 linearly spaced points from
 1 to 100 eV. Detectability also reports `trace_ppm` (100 by default for
 each trace), incident counts, temperature and the signal threshold.
-Read the detectability survey from `results`.
 
 Workflow tools operate on a dataset directory or a manifest path:
 
