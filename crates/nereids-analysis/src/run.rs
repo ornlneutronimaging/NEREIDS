@@ -208,7 +208,7 @@ impl<'a> Inputs<'a> {
             axis: dataset.axis.clone(),
             incident_flux: dataset.incident_flux.clone(),
             exposure: match dataset.measurement {
-                Measurement::Counts { exposure, .. } => Some(exposure),
+                Measurement::Counts { exposure, .. } => Some(exposure.into()),
                 _ => None,
             },
             settings: settings.clone(),
@@ -630,7 +630,7 @@ pub fn predict_pixel_with_exclusions(
             Some(exposure) => Measurement::Counts {
                 sample: empty.clone(),
                 open_beam: empty,
-                exposure,
+                exposure: exposure.for_replay(),
             },
             None => Measurement::Transmission {
                 values: empty,
@@ -639,7 +639,7 @@ pub fn predict_pixel_with_exclusions(
         }
     };
     match (&mut measurement, provenance.exposure) {
-        (Measurement::Counts { exposure, .. }, Some(stored)) => *exposure = stored,
+        (Measurement::Counts { exposure, .. }, Some(stored)) => *exposure = stored.for_replay(),
         (Measurement::Transmission { uncertainty, .. }, None) => {
             if map.unweighted {
                 *uncertainty = Uncertainty::Unweighted;
