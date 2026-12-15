@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   in each time bin. Response averages use measured open-beam rates by default.
   Both fitting paths accept the same beam-proportional background terms.
   Supply expected open-beam counts per bin to `predict_counts`.
+- Counts fits and calibrations distinguish deviance round-off from score
+  convergence. Inspect the returned estimates and termination reason. Maps
+  exclude these stops from the converged count.
 
 ## [0.4.0] - 2026-12-14
 

@@ -673,7 +673,10 @@ fn fit_reference(
         threads_used: model.workers,
         statistic: FitStatistic::Deviance(2. * fit.half_deviance),
         degrees_of_freedom: fit.degrees_of_freedom,
-        termination: "stationary",
+        termination: match fit.termination.expect("successful Poisson fit") {
+            crate::CountsTermination::Stationary => "stationary",
+            crate::CountsTermination::Roundoff => "roundoff",
+        },
         iterations: fit.iterations,
         refinement_level: model.level,
         max_grid_shift,

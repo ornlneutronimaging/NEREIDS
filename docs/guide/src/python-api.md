@@ -223,6 +223,12 @@ result = nereids.fit_counts(
 
 Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Each bin has an independent incident count profiled from both arms. The response average includes the normalized transmission and the additive floor. `CountsFit.background` holds the five floor coefficients and `fitted_background` holds the open and sample count-template multipliers.
 
+Check `CountsFit.termination` or the counts calibration statistics key `termination`.
+A stationary score gives `"stationary"`. A stop at deviance round-off before score convergence gives `"roundoff"` and retains the estimates.
+For a map, `fits[row, column]` retains that result, `converged_map` is false and `errors` has no entry for it.
+The analysis fit report describes this stop as “Deviance reached round-off before convergence”.
+Transmission fits report `"statistical"` or `"step_size"`.
+
 `CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. On both paths, sample fit uncertainties exclude uncertainty in the calibration used for the fit. The `roles` field gives the row and column order of the full covariance matrix. Rows and columns without estimated uncertainty contain NaN. Roles use one-based parameter numbers and both fits label bounds as `free`, `fixed`, `lower`, or `upper`. Per-pixel failures are exception objects. Both fits report `statistic` and `degrees_of_freedom`. The statistic is the Poisson deviance (twice `half_deviance`) for counts and raw χ² for transmission. Maps expose `statistic_map` and `degrees_of_freedom_map`. Transmission’s `chi_squared_map` contains raw χ². Configuration and fit failures raise `CountsFitError`.
 
 | Option | Meaning |

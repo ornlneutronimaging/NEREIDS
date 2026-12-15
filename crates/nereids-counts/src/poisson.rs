@@ -34,6 +34,7 @@ pub enum ActiveBound {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct PoissonFit {
+    pub(crate) termination: Option<crate::CountsTermination>,
     pub(crate) response_error: Option<Box<nereids_physics::resolution::ResolutionError>>,
     pub(crate) last_invalid: Option<Box<crate::CountsError>>,
     pub(crate) parameters: Vec<f64>,
@@ -532,6 +533,7 @@ pub(crate) fn fit_poisson(
         previous.clone_from(&parameters);
         if cancelled {
             return Err(PoissonError::IterationLimit(PoissonFit {
+                termination: None,
                 response_error: None,
                 last_invalid: None,
                 parameters,
@@ -560,7 +562,7 @@ pub(crate) fn fit_poisson(
             && factor
                 .as_ref()
                 .is_ok_and(|f| f.score_norm(&scoring.score) <= SCORE_TOLERANCE);
-        let mut converged = stationary;
+        let mut termination = stationary.then_some(crate::CountsTermination::Stationary);
         let mut no_progress = false;
         let mut response_error = None;
         let mut last_invalid = None;
@@ -617,7 +619,7 @@ pub(crate) fn fit_poisson(
                             "Poisson fit stopped at deviance round-off. The local quadratic model gives a projected score bound of {score_bound:.3e} (score tolerance {SCORE_TOLERANCE:.1e})."
                         );
                     }
-                    converged = true;
+                    termination.get_or_insert(crate::CountsTermination::Roundoff);
                 }
                 Step::Accepted {
                     constrained,
@@ -636,6 +638,7 @@ pub(crate) fn fit_poisson(
         let degrees_of_freedom =
             included.saturating_sub(bounds.iter().filter(|(l, h)| l < h).count());
         let mut fit = PoissonFit {
+            termination,
             response_error,
             last_invalid,
             covariance: vec![vec![None; parameters.len()]; parameters.len()],
@@ -648,14 +651,14 @@ pub(crate) fn fit_poisson(
             degrees_of_freedom,
             iterations,
         };
-        if converged {
+        if termination.is_some() {
             scoring.fill_covariance(model, &mut fit)?;
-        } else if factor.is_ok() {
+            return Ok(fit);
+        }
+        if factor.is_ok() {
             let _ = scoring.fill_covariance(model, &mut fit);
         }
-        return if converged {
-            Ok(fit)
-        } else if no_progress {
+        return if no_progress {
             Err(PoissonError::NoProgress(fit))
         } else {
             Err(PoissonError::IterationLimit(fit))

@@ -292,7 +292,11 @@ fn commit(
         .iter()
         .any(|n| n.severity == Severity::Error);
     let partial = match op {
-        Map => w.spatial_result.as_ref().is_some_and(|m| m.n_converged > 0),
+        Map => w.spatial_result.as_ref().is_some_and(|m| {
+            m.report.as_ref().map_or(m.n_converged > 0, |r| {
+                r.status_counts.get("fitted").is_some_and(|&n| n > 0)
+            })
+        }),
         Detect => !w.detect_results.is_empty(),
         Fetch => true,
         _ => false,

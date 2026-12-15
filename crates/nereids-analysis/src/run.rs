@@ -684,6 +684,7 @@ pub fn predict_pixel_with_exclusions(
         termination: match map.termination[p] {
             1 => STATISTICAL,
             2 => STEP_SIZE,
+            ROUNDOFF_CODE => ROUNDOFF,
             _ => STATIONARY,
         }
         .into(),

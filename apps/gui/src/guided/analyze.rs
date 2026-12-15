@@ -460,6 +460,13 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if let Some(c) = &state.calibration {
         results::calibration_summary(ui, c);
+        if state
+            .calibration_report
+            .as_ref()
+            .is_some_and(|r| r.termination == "roundoff")
+        {
+            ui.label(nereids_analysis::ROUNDOFF);
+        }
         if let Some(threads) = state
             .calibration_report
             .as_ref()

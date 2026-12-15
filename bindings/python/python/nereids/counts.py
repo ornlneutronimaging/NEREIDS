@@ -48,9 +48,10 @@ class CountsMap(_Map):
         obj.flux_weighting = report.provenance.flux_weighting
         obj.uniform_fallback_bins_map = report.uniform_fallback_bins
         obj.half_deviance_map = report.half_deviance
-        obj.converged_map = report.fitted
-        obj.degrees_of_freedom_map = obj._masked(report.degrees_of_freedom)
-        obj.refinement_level_map = obj._masked(report.refinement_level)
+        fitted = report.fitted
+        obj.converged_map = fitted & (report.termination != _policy["roundoff_code"])
+        obj.degrees_of_freedom_map = np.where(fitted, report.degrees_of_freedom, np.nan)
+        obj.refinement_level_map = np.where(fitted, report.refinement_level, np.nan)
         obj.max_grid_shift_map = report.max_shift
         obj.density_maps = obj._stack("Density", len(obj._groups))
         obj.uncertainty_maps = obj._stack("Density", len(obj._groups), "standard_error")
@@ -80,6 +81,8 @@ class CountsMap(_Map):
 
     @property
     def n_total(self):
+        if hasattr(self, "_report"):
+            return int(self._report.fitted.sum()) + self.n_failed
         return self.n_converged + self.n_failed
 
 

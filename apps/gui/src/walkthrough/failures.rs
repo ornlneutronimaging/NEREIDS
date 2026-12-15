@@ -291,13 +291,26 @@ fn fits(gui: &mut Gui, visit: &mut Visit<'_>) {
         "Failed pixels total 1, most often due to unreadable data. Check the failed pixels and adjust the fit range.",
     );
     let s = &mut gui.state_mut().state;
+    let mut report = s.spatial_result.as_ref().unwrap().report.clone().unwrap();
+    Arc::make_mut(&mut report).termination[[0, 0]] = nereids_analysis::ROUNDOFF_CODE;
+    s.spatial_result = None;
+    crate::jobs::start(s, Map, move |worker| {
+        let message = nereids_analysis::map_failure(&report).unwrap();
+        worker.notices.error(Map, message, String::new(), None);
+        let (view, counts) = crate::fit_display::MapDisplay::from_report(report);
+        worker.spatial_result = Some(Arc::new(view));
+        worker.counts_spatial = counts;
+    });
+    crate::jobs::wait(s);
+    let map = s.spatial_result.as_ref().unwrap();
+    assert!(map.has_fit((0, 0)));
+    assert_eq!((map.n_converged, map.n_failed), (0, 1));
     s.sample_data = sample;
     s.open_beam_data = beam;
     s.dead_pixels = mask;
     s.notices = Default::default();
     s.rois.clear();
 }
-
 fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     let s = &mut gui.state_mut().state;
     s.guided_step = GuidedStep::Configure;
