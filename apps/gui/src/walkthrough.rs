@@ -320,14 +320,14 @@ fn measured_tiff_axis_and_normalization() {
     let wrong = dir.path().join("wrong.txt");
     std::fs::write(&wrong, "221\n222\n223\n").unwrap();
     step(&mut gui, GuidedStep::Load);
-    replace_kind(&mut gui, "Image stack");
+    replace_kind(&mut gui, "Sample counts");
     combo(&mut gui, "Input kind", "Pre-normalized transmission");
     pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
     assert_eq!(
         gui.state().state.input_mode,
         crate::state::InputMode::TransmissionTiff
     );
-    replace_kind(&mut gui, "Image stack");
+    replace_kind(&mut gui, "Sample counts");
     pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     configuration::axis(&mut gui, &wrong);
@@ -672,7 +672,7 @@ fn both_panels_fit_and_restore_a_pixel() {
 #[test]
 fn input_reports() {
     let dir = tempfile::tempdir().unwrap();
-    fixture::normalization_files(dir.path());
+    configuration::tiff_prompts(dir.path());
     failures::inputs(&mut start(), dir.path(), &mut |_, _| {});
 }
 
