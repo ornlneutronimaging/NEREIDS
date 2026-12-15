@@ -93,6 +93,7 @@ def test_weighted_normalization_and_fit_window():
     expected = (12.07066894, 334.60931583)
     assert (cal.t0_us, cal.flight_path_m) == pytest.approx((10., 10.5))
     assert stats["used_energy_range_ev"] == pytest.approx(expected)
+    assert stats["sampling"] == "point"
     assert stats["provenance"]["used_energy_range_ev"] == pytest.approx(expected)
     shifted = nereids.fit_transmission(clock, y, errors, isotope, **geometry)
     assert shifted.used_energy_range_ev == pytest.approx(expected)
@@ -112,6 +113,7 @@ def test_weighted_normalization_and_fit_window():
     mapped = nereids.map_transmission(times, cube, sigma[:, None, None], [(isotope[0][0], 0.)],
             family="none", t0_us=0., flight_path_m=10., fix_densities=True, temperature_k=0., excluded=[False, False, False, True],
             normalization=[(1., 0., 5.), 0., 0.])
+    assert fit.sampling == mapped.sampling == mapped._report.pixel(0, 0).sampling == "point"
     np.testing.assert_equal(mapped._report.pixel(0, 0).predicted, fit.predicted)
     assert mapped.statistic_map[0, 0] == fit.statistic
     assert mapped.chi_squared_map[0, 0] == pytest.approx(fit.chi_square)
@@ -275,7 +277,8 @@ def test_density_map_and_cancellation():
     sample = np.broadcast_to([[[2., 7., 25.]]], flat.shape).copy()
     beam = np.broadcast_to([[[0., 6., 3.]]], flat.shape)
     sample[1, 0, 0] = 20.
-    counts = a.Dataset(sample, open_beam=beam, times_us=times, exposure_ratio=2.,
+    edges = np.linspace(96.875, 107.125, len(times)+1)
+    counts = a.Dataset(sample, open_beam=beam, bin_edges_us=edges, exposure_ratio=2.,
                               t0_us=0., flight_path_m=10., detect_pixels=False)
     settings = a.defaults.fit(counts, isotope, path="transmission")
     settings.instrument = "None"
@@ -685,6 +688,16 @@ def test_bin_flux_and_orientation():
     args = dict(family="none", t0_us=0., flight_path_m=10., temperature_k=0., fix_densities=True,
                 normalization=[(.45, 0., 1.), 0., 0.], background=[0., 0., 1/scale, 0., 0.])
     isotopes = [(isotope[0][0], 0.)]
+    from nereids import analysis as a
+    pair = a.Dataset([50, 50, 50], open_beam=[100, 100, 100], times_us=centres,
+                     exposure_ratio=1., t0_us=0., flight_path_m=10.)
+    settings = a.defaults.fit(None, isotopes, path="transmission")
+    settings.instrument = "None"
+    settings.spectrum.temperature = a.Param.fixed(0.)
+    with pytest.raises(a.AnalysisError, match="bin edges"):
+        a.fit(pair, a.Selection.pixel(0, 0), isotopes, settings)
+    with pytest.raises(a.AnalysisError, match="bin edges"):
+        nereids.fit_transmission(centres, .5+1/centres, np.ones(3), isotopes, binned=True, **args)
     flux = [(98., 98.), (107., 107.)]
     for bins, times in [(edges, centres), (edges[::-1], centres[::-1])]:
         y = .5 + 1/times
@@ -695,6 +708,7 @@ def test_bin_flux_and_orientation():
     y = .5 + np.diff(np.log(edges))/np.diff(edges)
     flat = nereids.map_transmission(None, y[:, None, None], np.full((3, 1, 1), .001), isotopes,
                                     bin_edges_us=edges, **args)
+    assert flat.sampling == flat.fits[0, 0].sampling == 'bin average'
     assert flat.fits[0, 0].bin_averaged
     assert flat.fits[0, 0].normalization[0] == pytest.approx(.5, abs=1e-12)
     centre, half_width, height = 98.9, .01, 200.

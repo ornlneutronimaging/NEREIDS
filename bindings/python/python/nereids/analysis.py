@@ -123,13 +123,17 @@ class Dataset(_Record):
     """
 
     def __init__(self, values, *, times_us=None, bin_edges_us=None, energies_ev=None,
-                 energy_edges_ev=None, t0_us=None, flight_path_m=None, sigma=None,
+                 energy_edges_ev=None, binned=False, t0_us=None, flight_path_m=None, sigma=None,
                  unweighted=False, open_beam=None, pixel_mask=None, detected_pixels=None, proton_charges=None,
                  exposure_ratio=None, incident_flux=None, detect_pixels=None, endf_library=None):
         if open_beam is not None and (sigma is not None or unweighted):
             raise _input("Supply either paired counts or transmission with its uncertainty.")
         if sigma is not None and unweighted:
             raise _input("Supply uncertainties or choose an unweighted fit.")
+        if not isinstance(binned, (bool, np.bool_)):
+            raise _input("Specify binned as true or false.")
+        if binned and bin_edges_us is None and energy_edges_ev is None:
+            raise _input("Supply measured bin edges for binned transmission.")
         if energy_edges_ev is not None:
             if any(x is not None for x in (times_us, bin_edges_us, energies_ev)):
                 raise _input("Supply a single measured axis.")
@@ -292,13 +296,17 @@ class _Result(_Record):
         return "explicit" if hasattr(exposure, "Override") else "charges"
 
 
-class _Window:
+class _SpectrumReport:
+    @property
+    def sampling(self):
+        return "bin average" if self.grid.bin_averaged else "point"
+
     @property
     def used_energy_range_ev(self):
         return getattr(self.provenance, "used_energy_range_ev", None)
 
 
-class FitReport(_Result, _Window):
+class FitReport(_Result, _SpectrumReport):
     def __init__(self, **fields):
         saved = fields.pop("fitted_calibration", None)
         self.fitted_calibration = Calibration.from_dict(saved) if saved else None
@@ -326,6 +334,10 @@ class MapReport(_Result):
         self.domain_excluded = np.asarray(self.domain_excluded, dtype=bool)
 
     @property
+    def sampling(self):
+        return "bin average" if self.provenance.axis.kind == "BinEdges" else "point"
+
+    @property
     def fitted(self):
         return self.status == _policy["fitted"]
 
@@ -338,7 +350,7 @@ class MapReport(_Result):
         return FitReport(**self._replay.pixel(row, column, dataset._data if dataset is not None else None))
 
 
-class CalibrationReport(_Record, _Window):
+class CalibrationReport(_Record, _SpectrumReport):
     def __init__(self, **fields):
         self.calibration = Calibration.from_dict(fields.pop("calibration"))
         self.statistic_kind, self.statistic = next(iter(fields.pop("statistic").items()))

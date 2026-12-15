@@ -542,6 +542,9 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         {
             results::fitted_window(ui, source);
         }
+        if let Some(report) = &state.calibration_report {
+            results::sampling(ui, report.grid.bin_averaged);
+        }
         results::calibration_summary(ui, c);
         if state
             .calibration_report

@@ -119,7 +119,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             background=None, t0_us=None, flight_path_m=None, resolution=None, family=None, shape=None,
             grid=None, pre_origin_limit=None, width_reference_ev=defaults.reference_ev, delta_t_us=None, delta_l_m=None,
             delta_e_us=None, calibration=None, excluded=None, fit_energy_range=None, dead_pixels=None, detected_pixels=None,
-            bin_edges_us=None, incident_flux=None, region_mask=None, region_parameters=None,
+            bin_edges_us=None, binned=False, incident_flux=None, region_mask=None, region_parameters=None,
             baseline=False, fit_b0=True, fit_b1=True, fit_b2=True, b0_init=None, b1_init=None, b2_init=None,
             b0_bounds=None, b1_bounds=None, b2_bounds=None, fit_energy_scale=False, c=None,
             uniform_flux=None, max_iter=None, threads=None, nodes_per_bin=None,
@@ -163,7 +163,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
     if selection is None and mode != "map" and np.ndim(values) != 1:
         raise _input("Supply a one-dimensional spectrum or select a detector region.")
     data = a.Dataset(values, times_us=None if counts else axis, energies_ev=energies_ev,
-                     bin_edges_us=axis if counts else bin_edges_us, t0_us=nominal_time,
+                     binned=binned, bin_edges_us=axis if counts else bin_edges_us, t0_us=nominal_time,
                      flight_path_m=nominal_path, sigma=None if counts else other, unweighted=unweighted,
                      open_beam=other if counts else None, pixel_mask=dead_pixels, detected_pixels=detected_pixels, proton_charges=proton_charges,
                      exposure_ratio=c, incident_flux=incident_flux, detect_pixels=detect_pixels, endf_library=endf_library)
@@ -242,7 +242,7 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
     if mode == "calibrate":
         report = a.calibrate(data, selection, items, settings, callback, calibration=calibration)
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
-        return report.calibration, {"used_energy_range_ev": report.used_energy_range_ev,
+        return report.calibration, {"sampling": report.sampling, "used_energy_range_ev": report.used_energy_range_ev,
             "provenance": report.provenance.as_dict(), key: report.statistic,
             "degrees_of_freedom": report.degrees_of_freedom,
             "bound_parameters": report.bound_parameters, "errors_conditional": report.errors_conditional,
@@ -315,6 +315,7 @@ def legacy_fit(report, keep=True):
         result.values = [e.value for e in estimates]
         result.chi_square = report.statistic
         result.predicted = report.predicted.tolist()
+        result.sampling = report.sampling
         result.bin_averaged = report.grid.bin_averaged
         result.t0_us = named["TimeZero"].value
         result.flight_path_m = named["FlightPath"].value
@@ -343,7 +344,7 @@ class _Map:
         if "_report" not in vars(self):
             return f"{type(self).__name__}(shape={self.fits.shape}, complete={self.complete})"
         return (f"{type(self).__name__}(shape={self._report.status.shape}, "
-                f"status_counts={self._report.status_counts.as_dict()})")
+                f"sampling={self._report.sampling!r}, status_counts={self._report.status_counts.as_dict()})")
 
     def _masked(self, plane):
         return np.where(self.converged_map, plane, np.nan)

@@ -200,7 +200,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         if result.region_warning:
             summary["region_warning"] = result.region_warning
         summary.update(undetermined=result.undetermined, dropped_infinite_sigma=result.dropped_infinite_sigma,
-                       bin_averaged=result.bin_averaged, chi_square=result.chi_square,
+                       sampling=result.sampling, bin_averaged=result.bin_averaged, chi_square=result.chi_square,
                        reduced_chi_squared=result._report._reduced,
                        t0_us=result.t0_us, flight_path_m=result.flight_path_m)
     return summary
@@ -277,6 +277,8 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
         if tiff and edges is not None and any(a >= b for a, b in zip(edges, edges[1:])):
             raise ValueError("Supply ascending time-bin edges in frame order.")
         options.update(bin_edges_us=edges, energies_ev=energies)
+        if "binned" in meta:
+            options["binned"] = meta["binned"]
     else:
         raise ValueError(f"Unsupported data kind: {kind}")
     if spatial and values.ndim != 3:
@@ -354,6 +356,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         "isotope_names": np.asarray(names),
     }
     if input_kind == "transmission":
+        arrays_to_save["sampling"] = result.sampling
         arrays_to_save["bin_averaged"] = edges is not None
         if arrays_to_save["bin_averaged"]:
             arrays_to_save["bin_edges_us"] = edges
@@ -424,6 +427,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         "errors_scaled_by_residual_variance": result._report.unweighted,
         "status_counts": counts,
         "input_kind": input_kind,
+        "sampling": result._report.sampling,
         "data_path": None if path is None else str(path),
         "output_npz": str(result_npz),
         "energy_range_ev": [float(energies.min()), float(energies.max())],

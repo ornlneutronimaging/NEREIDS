@@ -183,6 +183,13 @@ impl<'a> Inputs<'a> {
             }
         }
         if settings.path == FitPath::Transmission {
+            if matches!(dataset.measurement, Measurement::Counts { .. })
+                && dataset.axis.kind != SpectrumValueKind::BinEdges
+            {
+                return Err(AnalysisError::Input(
+                    "Supply measured bin edges for transmission from paired counts.".into(),
+                ));
+            }
             if dataset.incident_flux.is_some() && dataset.axis.kind != SpectrumValueKind::BinEdges {
                 return Err(AnalysisError::Input(
                     "Supply measured detector bin edges to use an incident flux.".into(),

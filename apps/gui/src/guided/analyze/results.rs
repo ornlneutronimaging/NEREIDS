@@ -218,6 +218,12 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
 
     ui.add_space(12.0);
     ui.label(egui::RichText::new("Convergence").strong());
+    if let Some(map) = &result.report {
+        sampling(
+            ui,
+            map.provenance.axis.kind == nereids_io::spectrum::SpectrumValueKind::BinEdges,
+        );
+    }
     if result.partial() {
         ui.label(crate::state::MAP_CANCELLED);
     }
@@ -376,14 +382,12 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     if report.is_some_and(|r| r.errors_scaled_by_residual_variance) {
         ui.label("Standard errors scaled by the residual variance");
     }
+    if let Some(grid) = result.grid {
+        sampling(ui, grid.bin_averaged);
+    }
     if state.expert {
         ui.horizontal_wrapped(|ui| {
             if let Some(grid) = result.grid {
-                ui.label(if grid.bin_averaged {
-                    "Bin-averaged prediction"
-                } else {
-                    "Point prediction"
-                });
                 ui.label(format!("Grid refinement level: {}", grid.level));
                 if let Some(shift) = grid.max_shift {
                     ui.label(format!(
@@ -409,6 +413,14 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             ui.label(format!("Dropped bins: {}", r.dropped_bins));
         }
     }
+}
+
+pub(super) fn sampling(ui: &mut egui::Ui, averaged: bool) {
+    ui.label(if averaged {
+        "Bin-averaged prediction"
+    } else {
+        "Point prediction. Supply measured edges for binned data."
+    });
 }
 
 pub(super) fn fitted_window(ui: &mut egui::Ui, source: &nereids_analysis::Provenance) {

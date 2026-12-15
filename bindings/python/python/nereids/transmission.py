@@ -20,8 +20,11 @@ class TransmissionFit:
         "densities", "flight_path_m", "iterations", "normalization",
         "predicted", "reference_energy_ev", "roles", "t0_us",
         "temperature_k", "temperature_uncertainty", "termination", "uncertainties",
-        "values", "region_warning",
+        "values", "region_warning", "sampling",
     )
+
+    def __repr__(self):
+        return f"TransmissionFit(sampling={self.sampling!r}, densities={self.densities!r}, termination={self.termination!r})"
 
 
 @dataclass(repr=False, eq=False)
@@ -48,6 +51,10 @@ class TransmissionMap(_Map):
             for name, bound, determined in report.held_nuisance
         )
         return obj
+
+    @property
+    def sampling(self):
+        return self._report.sampling if hasattr(self, "_report") else None
 
     @property
     def errors_scaled_by_residual_variance(self):
