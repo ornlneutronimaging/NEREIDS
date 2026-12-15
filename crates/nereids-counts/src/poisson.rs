@@ -425,10 +425,16 @@ impl Scoring {
         (total, magnitude)
     }
 
-    /// Tests the gain and relative size of a full projected quadratic step.
+    /// Tests the gain and Fisher-scaled size of a full projected quadratic step.
     ///
     /// For half deviance D in sensitive bins, the model bounds the projected score norm by √(128 ε D).
-    fn roundoff_gain(&self, point: &[f64], step: &[f64], h: &[Vec<f64>]) -> Option<f64> {
+    fn roundoff_gain(
+        &self,
+        point: &[f64],
+        step: &[f64],
+        bounds: &Bounds,
+        h: &[Vec<f64>],
+    ) -> Option<f64> {
         let gain = trust::predicted(&self.score, h, step);
         let mut scaled_step = 0_f64;
         let mut scaled_point = 0_f64;
@@ -436,6 +442,21 @@ impl Scoring {
             let scale = row[i].sqrt();
             scaled_step = scaled_step.hypot(scale * step[i]);
             scaled_point = scaled_point.hypot(scale * point[i]);
+        }
+        if scaled_point < 1.
+            && self.information.iter().enumerate().all(|(i, row)| {
+                let error = row[i].sqrt().recip();
+                let (lo, hi) = bounds[i];
+                let trial = nereids_core::solver::project_step(point[i], step[i], bounds[i]);
+                error.is_finite()
+                    && error > 0.
+                    && lo < point[i]
+                    && point[i] < hi
+                    && lo < trial
+                    && trial < hi
+            })
+        {
+            scaled_point = 1.;
         }
         (scaled_point.is_finite()
             && scaled_step <= f64::EPSILON.sqrt() * scaled_point
