@@ -1527,7 +1527,7 @@ source = "The fitted constant is sum(w*y)/sum(w), with variance 1/sum(w) and w=1
 
 ["tests/test_transmission.py::test_density_map_and_cancellation"]
 kind = "closed-form"
-source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015 at map entry. With zero background the profile likelihood for a single nonempty arm has a supremum at infinite absolute density. A ratio of 1.01 gives a negative density for positive cross section, or zero with an explicit lower bound of zero. The two selected pixels have arithmetic mean (0.5+1)/2 = 0.75. Constant live pixels at levels 2 and 3 give those fitted normalizations."
+source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015 at map entry. With zero background the profile likelihood for a single nonempty arm has a supremum at infinite absolute density. A ratio of 1.01 gives a negative density for positive cross section, or zero with an explicit lower bound of zero. The selected transmissions have mean (0.5+1)/2 = 0.75. For summed counts, the fitted constant is the inverse-variance mean of S/12 with variance (S+S²/6)/144. Constant live pixels at levels 2 and 3 give those fitted normalizations."
 
 ["tests/test_transmission.py::test_moderator_pre_origin_limit"]
 kind = "other-implementation"
@@ -2206,3 +2206,8 @@ source = "egui_kittest 0.34.3 step events with a held worker and identity of the
 kind = "other-implementation"
 source = "egui_kittest 0.34.3 step events, wall clock and pre-cancel session on the Fe-56 and F-19 map from apps/gui/src/walkthrough/fixture.rs generate with seed 1947."
 tier = "slow"
+
+["tests/test_transmission.py::test_regional_poisson_spectra"]
+kind = "closed-form"
+tier = "slow"
+source = "Beer-Lambert attenuation at 0.00035 atoms/barn on a single Breit-Wigner line. Independent Poisson variables sum to a Poisson variable with their summed rate."

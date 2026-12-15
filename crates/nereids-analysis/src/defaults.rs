@@ -503,6 +503,11 @@ pub fn markdown() -> String {
             "Transmission used the interior count for scaling",
         ),
         (
+            "Region transmission",
+            "Sum both count arms before normalization. Without counts, average pixel transmissions and label the unchecked low-count bias.".into(),
+            "Map nuisance fits averaged pixel transmissions",
+        ),
+        (
             "Dead and hot pixels",
             policy.mask_rule.into(),
             "MCP never applied them",

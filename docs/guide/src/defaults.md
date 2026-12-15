@@ -21,6 +21,7 @@
 | Uncertainty of pre-normalized transmission | must be supplied, or the user chooses "unweighted", in which case reported errors are scaled by the residual variance and labelled so | GUI 1.0, MCP 0.01 |
 | Degrees of freedom | Included bins minus all parameters declared free, floored at zero. Counts use informative bin pairs. | Transmission subtracted only sensitive interior parameters |
 | Errors at bounds | A fitted parameter at either bound has no standard error. Remaining errors condition on its fitted value. Unweighted transmission scales covariance by the reported reduced chi-square. | Transmission used the interior count for scaling |
+| Region transmission | Sum both count arms before normalization. Without counts, average pixel transmissions and label the unchecked low-count bias. | Map nuisance fits averaged pixel transmissions |
 | Dead and hot pixels | detected and declared masks combined and applied in every front end | MCP never applied them |
 | Fit window mask | a bin is in the window if the energy of its time on the scale in use is inside it | two rules |
 | Reported energy scale | absolute time origin and flight path | GUI reported offset and ratio |
