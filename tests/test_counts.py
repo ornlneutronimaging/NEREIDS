@@ -339,6 +339,9 @@ def test_measured_histogram_requires_recorded_edges():
 
 
 def test_grouped_fixed_density_has_held_covariance():
+    from _joint_oracle import check_solution
+
+    check_solution()
     group = nereids.IsotopeGroup.from_data("mixture", [(_isotope(), 0.25), (_isotope(), 0.75)])
     result = nereids.fit_counts([100], [100], [100, 101], family="none", groups=[group],
                                 initial_densities=[0.0], fix_densities=True,
