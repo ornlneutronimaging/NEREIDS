@@ -1817,7 +1817,7 @@ source = "A declared mask must match the detector dimensions for project restore
 
 ["nereids-gui::bin/nereids-gui::project::tests::independent_panel_settings_and_session_calibration"]
 kind = "closed-form"
-source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. Fe-56 at bulk density 0.4 contributes 0.4 × 0.91754 or 0.4 atoms/barn according to the subset mode. The mode must survive disabling a group and switching panels. A saved subset must match the members and only the first project member carries it. The first bin is the geometric mean of the energies at 400 and 410 µs."
+source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. Fe-56 at bulk density 0.4 contributes 0.4 × 0.91754 or 0.4 atoms/barn according to the subset mode. The mode must survive disabling a group and switching panels. A saved subset must match the members and only the first project member carries it. The first bin is the geometric mean of the energies at 400 and 410 µs. A 1000 to 20000 µs window with 500 bins requires confirmation unless marked entered. A 501-bin window is retained."
 
 ["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
 kind = "other-implementation"
@@ -2185,7 +2185,7 @@ source = "Region snapshots and the original flight path in the exported report f
 
 ["nereids-gui::bin/nereids-gui::walkthrough::input_reports"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3 accessibility tree and filesystem errors for absent inputs, a truncated single-pixel.h5 project and mismatched TIFF frames of 1 by 1 and 2 by 2 pixels. Transmission and uncertainty frames concatenate in acquisition order [2, 3, 4, 5]. The two open-beam chunks sum matching frames."
+source = "egui_kittest 0.34.3 accessibility tree and filesystem errors for absent inputs, a truncated single-pixel.h5 project and mismatched TIFF frames of 1 by 1 and 2 by 2 pixels. Transmission and uncertainty frames concatenate in acquisition order [2, 3, 4, 5]. The two open-beam chunks sum matching frames. For a 25 m path the event preview uses 400 to 560 µs with origin 5 µs and 398 to 558 µs with origin −5 µs."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::fit_reports"]
 kind = "other-implementation"
