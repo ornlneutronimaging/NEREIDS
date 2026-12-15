@@ -594,6 +594,37 @@ fn test_roundtrip_endf_cache() {
         let record = serde_json::to_value(&groups[1]).unwrap();
         assert!(record.get("amug").is_none() && record.get("amux").is_none());
     }
+
+    let parse = nereids_endf::parser::parse_endf;
+    let file = include_str!("../../../../tests/data/synthetic/lrf1_urr_roundtrip.endf");
+    snap.endf_cache.push(("U-233".into(), parse(file).unwrap()));
+    let file = include_str!("../../../../tests/data/endf/Eu-151-urr.endf");
+    for missing in ["amux", "amug", "neither"] {
+        let mut eu = parse(file).unwrap();
+        let groups = &mut eu.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups;
+        let mut later = groups[0].clone();
+        later.j = 2.;
+        match missing {
+            "amux" => later.amux = None,
+            "amug" => later.amug = None,
+            _ => (),
+        }
+        groups.push(later);
+        snap.endf_cache.push(("Eu-151".into(), eu));
+        save_project(&path, &snap).unwrap();
+        snap.endf_cache.pop();
+        let loaded = load_project(&path).unwrap();
+        let has = |name| loaded.endf_cache.iter().any(|(n, _)| n == name);
+        assert!(has("Ta-181"));
+        assert!(has("U-233"));
+        assert_eq!(has("Eu-151"), missing == "neither");
+        if missing == "neither" {
+            assert!(loaded.endf_cache_notices.is_empty());
+        } else {
+            assert_eq!(loaded.endf_cache_notices.len(), 1);
+            assert!(loaded.endf_cache_notices[0].contains("Eu-151"));
+        }
+    }
 }
 
 #[test]

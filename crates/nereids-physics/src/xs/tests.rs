@@ -337,7 +337,8 @@ fn thermal_capture_hafnium_and_tantalum() {
 
 #[test]
 fn unresolved_file_three_ownership() {
-    use nereids_endf::resonance::UrrData;
+    use nereids_endf::resonance::{UrrData, UrrJGroup, UrrLGroup};
+    europium_competitive_width();
     let mut data = synthetic_swave_slbw(4.0, 4.0, 0.12, 0.08, 5.0);
     let r = &mut data.ranges[0];
     r.resolved = false;
@@ -350,7 +351,24 @@ fn unresolved_file_three_ownership() {
         e_low: r.energy_low,
         e_high: r.energy_high,
         self_shielding_only: false,
-        l_groups: vec![],
+        l_groups: vec![UrrLGroup {
+            l: 0,
+            awri: 4.0,
+            j_groups: vec![UrrJGroup {
+                j: 0.5,
+                amun: 1.0,
+                amug: Some(0.0),
+                amuf: 0.0,
+                amux: Some(0.0),
+                energies: vec![4.0],
+                d: vec![10.0],
+                gn: vec![0.5],
+                gg: vec![1.0],
+                gf: vec![0.0],
+                gx: vec![0.0],
+                int_code: 2,
+            }],
+        }],
     }));
     for (mt, y) in [(1, 11.0), (2, 4.0), (102, 7.0)] {
         data.smooth.insert(
@@ -362,26 +380,84 @@ fn unresolved_file_three_ownership() {
             },
         );
     }
-    for shielded in [false, true] {
-        data.ranges[0].urr.as_mut().unwrap().self_shielding_only = shielded;
-        let xs = CrossSectionPlan::new(&data)
-            .unwrap()
-            .evaluate_one(4.0)
-            .unwrap();
-        let scattering = if shielded {
-            0.0
-        } else {
-            4.0 * PI * 25.0 / 100.0
-        };
-        assert_eq!(xs.total, 11.0 + scattering);
-        assert_eq!(xs.elastic, 4.0 + scattering);
-        assert_eq!(xs.capture, 7.0);
+    let k = 0.000_351_489_230_253_588_25_f64;
+    let scale = PI / (100.0 * k * k);
+    let sin2 = (5.0 * k).sin().powi(2);
+    let at_four = |sample: &nereids_endf::resonance::ResonanceData| {
+        let plan = CrossSectionPlan::new(sample).unwrap();
+        plan.evaluate_one(4.0).unwrap()
+    };
+    let mut potential = data.clone();
+    potential.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups[0].gn[0] = 0.0;
+    let xs = at_four(&potential);
+    assert!((xs.total - (11.0 + 4.0 * scale * sin2)).abs() < 1e-12);
+    assert!((xs.elastic - (4.0 + 4.0 * scale * sin2)).abs() < 1e-12);
+    assert_eq!(xs.capture, 7.0);
+    // ENDF-102 D.86–D.90, D.99.
+    let nn = (PI / 2.0).sqrt() * 0.5_f64.exp() * libm::erfc(std::f64::consts::FRAC_1_SQRT_2);
+    let elastic = scale * (4.0 * sin2 + 2.0 * PI / 10.0 * (nn - 2.0 * sin2));
+    let capture = scale * 2.0 * PI / 10.0 * (1.0 - nn);
+    for lrf in [1, 2] {
+        for shielded in [false, true] {
+            let urr = data.ranges[0].urr.as_mut().unwrap();
+            urr.lrf = lrf;
+            urr.self_shielding_only = shielded;
+            let xs = at_four(&data);
+            let add = if shielded { 0.0 } else { 1.0 };
+            assert!((xs.total - (11.0 + add * (elastic + capture))).abs() < 1e-8);
+            assert!((xs.elastic - (4.0 + add * elastic)).abs() < 1e-8);
+            assert!((xs.capture - (7.0 + add * capture)).abs() < 1e-8);
+        }
     }
     data.smooth.clear();
     assert!(matches!(
         CrossSectionPlan::new(&data).unwrap().evaluate_one(4.0),
         Err(super::CrossSectionError::UnsupportedRange { range_index: 0, .. })
     ));
+
+    let r = &mut data.ranges[0];
+    r.scattering_radius = 1.0 / k;
+    r.target_spin = 0.5;
+    let urr = r.urr.as_mut().unwrap();
+    urr.spi = 0.5;
+    urr.self_shielding_only = false;
+    urr.l_groups[0].l = 1;
+    let g = &mut urr.l_groups[0].j_groups[0];
+    g.j = 1.0;
+    g.amun = 2.0;
+    g.gn[0] = 1.0;
+    g.gg[0] = 0.0;
+    g.gf[0] = 1.0;
+    g.amuf = 1.0;
+    let xs = at_four(&data);
+    let factor = scale * 0.75 * 2.0 * PI / 10.0;
+    let phase = (1.0 - PI / 4.0).sin().powi(2);
+    let elastic = 12.0 * scale * phase + factor * (8.0 / 5.0 - 4.0 * phase);
+    assert!((xs.elastic - elastic).abs() < 1e-8);
+    assert!((xs.fission - factor * 2.0 / 5.0).abs() < 1e-8);
+
+    let g = &mut data.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups[0];
+    g.gf[0] = 0.0;
+    g.gx[0] = 1.0135;
+    g.amux = Some(1.0135);
+    let xs = at_four(&data);
+    let nn = (xs.elastic - 12.0 * scale * phase) / factor + 4.0 * phase;
+    assert!((nn / (8.0 / 5.0135) - 1.0).abs() < 3e-8);
+}
+
+fn europium_competitive_width() {
+    let mut data = parse_endf(include_str!("../../../../tests/data/endf/Eu-151-urr.endf")).unwrap();
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let capture = plan.evaluate_one(90_000.0).unwrap().capture;
+    assert!(
+        (capture / 0.933_915_484_202 - 1.0).abs() < 3e-8,
+        "{capture}"
+    );
+    let group = &mut data.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups[0];
+    assert_eq!(group.amux, Some(1.0135));
+    group.amux = Some(2.5);
+    let error = CrossSectionPlan::new(&data).err().unwrap();
+    assert_eq!(error.to_string(), "invalid AMUX=2.5 for l=0, J=3");
 }
 
 #[test]

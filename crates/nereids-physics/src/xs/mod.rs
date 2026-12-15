@@ -45,6 +45,12 @@ pub enum CrossSectionError {
     InvalidData(&'static str),
     InvalidRadius(String),
     Derivative(String),
+    InvalidDegreesOfFreedom {
+        field: &'static str,
+        value: f64,
+        l: u32,
+        j: f64,
+    },
     SourcePanelLimit {
         limit: usize,
         requested_ev: [f64; 2],
@@ -83,6 +89,9 @@ impl std::fmt::Display for CrossSectionError {
             ),
             Self::InvalidRadius(reason) | Self::Derivative(reason) => f.write_str(reason),
             Self::InvalidData(reason) => f.write_str(reason),
+            Self::InvalidDegreesOfFreedom { field, value, l, j } => {
+                write!(f, "invalid {field}={value} for l={l}, J={j}")
+            }
             Self::SourcePanelLimit {
                 limit,
                 requested_ev,
@@ -113,6 +122,9 @@ fn validate_unresolved_channel(
     r: &ResonanceRange,
 ) -> Result<(), CrossSectionError> {
     let (lo, hi) = (r.energy_low, r.energy_high);
+    if r.naps == 0 {
+        return Ok(());
+    }
     let (start, end) = r.ap_table.as_ref().map_or((lo, hi), |table| {
         let points = &table.points;
         (lo.max(points[0].0), hi.min(points[points.len() - 1].0))
@@ -126,23 +138,37 @@ fn validate_unresolved_channel(
         .flat_map(|t| &t.points)
         .map(|p| p.0)
         .filter(|&e| start < e && e < end);
-    let field = if r.ap_table.is_some() { "AP(E)" } else { "AP" };
+    let field = if r.naps == 1 && r.ap_table.is_some() {
+        "AP(E)"
+    } else {
+        "AP"
+    };
     for group in &r.urr.as_ref().unwrap().l_groups {
+        if group.l == 0 {
+            continue;
+        }
         let Some(gn0) = group
             .j_groups
             .iter()
             .filter(|g| g.d.iter().any(|&d| d > 0.))
-            .flat_map(|g| g.gn.iter().copied())
+            .flat_map(|g| g.gn.iter().map(move |&n| g.amun * n))
             .filter(|&n| n > 0.)
             .min_by(f64::total_cmp)
         else {
             continue;
         };
         for e in [start, end].into_iter().chain(knots.clone()) {
-            let radius = r.scattering_radius_at(e).map_err(table_error(data, r))?;
+            let radius = match r.naps {
+                2 => r.scattering_radius,
+                _ => r.scattering_radius_at(e).map_err(table_error(data, r))?,
+            };
             let rho = channel::rho(e, group.awri, radius);
-            let width = gn0 * (2. * penetrability::penetrability(group.l, rho));
-            if radius == 0. || (e > 0. && width == 0.) {
+            let nu = if rho == 0. {
+                0.
+            } else {
+                penetrability::penetrability(group.l, rho) / rho
+            };
+            if radius == 0. || (e > 0. && gn0 * e.sqrt() * nu == 0.) {
                 return Err(CrossSectionError::InvalidRadius(format!(
                     "{}-{} File 2 range [{lo}, {hi}] eV: unresolved channel radius {field} at {e} eV gives zero neutron width",
                     data.isotope.element_symbol().unwrap_or("?"),
@@ -317,9 +343,7 @@ impl<'a> CrossSectionPlan<'a> {
                         if urr.self_shielding_only {
                             Formalism::SmoothOnly
                         } else {
-                            if urr.lrf == 1 {
-                                validate_unresolved_channel(data, range)?;
-                            }
+                            validate_unresolved_channel(data, range)?;
                             Formalism::Unresolved(Unresolved::new(urr)?)
                         }
                     }
@@ -496,10 +520,7 @@ impl<'a> CrossSectionPlan<'a> {
                     xs.other_reactions += limited.other_reactions;
                 }
                 Formalism::Unresolved(urr) => {
-                    let (components, competitive) = r
-                        .scattering_radius_at(energy_ev)
-                        .and_then(|radius| urr.evaluate(energy_ev, radius))
-                        .map_err(context)?;
+                    let (components, competitive) = urr.evaluate(energy_ev, r).map_err(context)?;
                     add(components);
                     xs.other_reactions += competitive;
                 }

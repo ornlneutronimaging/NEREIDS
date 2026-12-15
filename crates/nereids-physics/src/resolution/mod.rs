@@ -21,6 +21,7 @@ pub struct DetectorWindow {
     pub max_pre_origin_fraction: f64,
 }
 
+pub(crate) use flight_time::gauss_legendre;
 pub use flight_time::{FlightTimeGrid, GridError};
 pub use gaussian::GaussianParams;
 pub use grid::{WorkingGrid, refine_energy_grid, working_grid};

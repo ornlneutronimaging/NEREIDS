@@ -214,7 +214,7 @@ fn legendre(n: usize, x: f64) -> (f64, f64) {
     (value, derivative)
 }
 
-fn gauss_legendre(n: usize) -> Result<Vec<(f64, f64)>, GridError> {
+pub(crate) fn gauss_legendre(n: usize) -> Result<Vec<(f64, f64)>, GridError> {
     let mut rule = Vec::new();
     rule.try_reserve_exact(n)
         .map_err(|_| GridError::UnrepresentableGrid)?;
