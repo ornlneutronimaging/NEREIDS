@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Python and MCP offer `sample_temperature` to convert a free-gas effective
+  temperature for a Debye solid and report weak-binding ratios per resonance.
+
 - The GUI shows positive standard errors with two significant digits and
   rounds each estimate to the same decimal place. Saved and exported values
   keep their existing precision.

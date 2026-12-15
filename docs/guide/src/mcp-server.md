@@ -72,6 +72,11 @@ The server exposes two groups of tools.
 
 Low-level physics tools operate on an in-memory isotope registry:
 
+- `sample_temperature(effective_k, debye_k, lines)` estimates a Debye
+  sample temperature and returns the weak-binding ratios in input order.
+  Near the zero-point floor of three eighths of the Debye temperature,
+  invert both uncertainty interval endpoints. Flag intervals reaching or
+  crossing the floor as lacking a positive lower bound.
 - `list_isotopes(z)` lists naturally occurring isotopes.
 - `load_endf(isotope, library="endf8.1")` loads resonance data such as
   `"U-238"` or `"Fe-56"` into the registry.

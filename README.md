@@ -95,7 +95,7 @@ Example MCP client configuration:
 ```
 
 The server exposes low-level physics tools (`load_endf`,
-`compute_cross_sections`, `compute_transmission`, `detect_isotopes`) and
+`compute_cross_sections`, `compute_transmission`, `detect_isotopes`, `sample_temperature`) and
 workflow tools for agent-driven processing:
 
 - `extract_resonance_manifest(dataset_path)` reads an sMCP-style manifest.
