@@ -154,6 +154,28 @@ fn validate_unresolved_channel(
     Ok(())
 }
 
+fn pole_factors(
+    e_r: f64,
+    l: u32,
+    awr: f64,
+    channel_radius: f64,
+    ap_table: Option<&Tab1>,
+) -> Result<(f64, f64), TableRangeError> {
+    if e_r.abs() > PIVOT_FLOOR {
+        let radius_at_er = match ap_table {
+            Some(t) => t.evaluate_named(e_r.abs(), "AP(E)")?,
+            None => channel_radius,
+        };
+        let rho_r = channel::rho(e_r.abs(), awr, radius_at_er);
+        Ok((
+            penetrability::penetrability(l, rho_r),
+            penetrability::shift_factor(l, rho_r),
+        ))
+    } else {
+        Ok((0.0, 0.0))
+    }
+}
+
 fn penetrability_at_resonance(
     e_r: f64,
     l: u32,
@@ -161,16 +183,7 @@ fn penetrability_at_resonance(
     channel_radius: f64,
     ap_table: Option<&Tab1>,
 ) -> Result<f64, TableRangeError> {
-    if e_r.abs() > PIVOT_FLOOR {
-        let radius_at_er = match ap_table {
-            Some(t) => t.evaluate_named(e_r.abs(), "AP(E)")?,
-            None => channel_radius,
-        };
-        let rho_r = channel::rho(e_r.abs(), awr, radius_at_er);
-        Ok(penetrability::penetrability(l, rho_r))
-    } else {
-        Ok(0.0)
-    }
+    pole_factors(e_r, l, awr, channel_radius, ap_table).map(|(p, _)| p)
 }
 
 struct SpinGroup<R> {
