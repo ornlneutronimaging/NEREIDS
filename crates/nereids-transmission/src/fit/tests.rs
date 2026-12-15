@@ -477,6 +477,7 @@ fn thermometry() -> Layout {
 fn excluded_resonance_is_unidentifiable() {
     let m = resonance();
     let cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: thermometry(),
@@ -495,6 +496,7 @@ fn excluded_resonance_is_unidentifiable() {
 fn sample_thermometry(draws: usize, mut check: impl FnMut(TransmissionFit, [f64; 2])) {
     let m = resonance();
     let cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: thermometry(),
@@ -681,6 +683,7 @@ fn prompt_moderator_reference() {
     let sigma = vec![0.002; t.len()];
     let observed = spectrum(&t, &y, &sigma);
     let mut config = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&foil, 1.)]],
         layout: l,
@@ -756,11 +759,7 @@ fn independent_geometry_calibration() {
                 densities: &[0.1],
                 temperature_k: 0.,
             },
-            &TransmissionConfig {
-                pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
-                groups: &[vec![(&m, 1.)]],
-                layout,
-            },
+            &TransmissionConfig::new(&[vec![(&m, 1.)]], layout),
         )
         .unwrap();
         assert_eq!(result.covariance_roles, [role]);
@@ -776,6 +775,7 @@ fn exact_two_group_densities() {
     let mut l = layout();
     l.densities = vec![Parameter::density(0.00008), Parameter::density(0.00006)];
     let cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&uniform, 1.)], vec![(&ramp, 1.)]],
         layout: l,

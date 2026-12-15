@@ -400,7 +400,7 @@ def test_imperfect_counts_calibration():
     def ratio(length):
         _, y = nr.predict_counts(
             edges, np.ones(12), isotopes, c=1., fix_densities=True, temperature_k=0., t0_us=t0,
-            flight_path_m=length, delta_e_us=decay, incident_flux=list(zip(
+            flight_path_m=length, delta_e_us=decay, extend_flux_nearest=True, incident_flux=list(zip(
                 (edges[:-1] + edges[1:])/2, beam / np.diff(edges))))
         return np.asarray(y)
 
