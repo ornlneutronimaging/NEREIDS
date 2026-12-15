@@ -89,6 +89,7 @@ pub struct ProjectSnapshot {
 
     /// TIFF pair, transmission TIFF, histogram or event input, with an empty value for unspecified input.
     pub input_mode: String,
+    pub event_window_entered: bool,
     pub event_n_bins: u32,
     pub event_tof_min_us: f64,
     pub event_tof_max_us: f64,
@@ -306,6 +307,7 @@ impl Default for ProjectSnapshot {
             isotope_group_density: vec![],
             isotope_group_enabled: vec![],
             input_mode: String::new(),
+            event_window_entered: false,
             event_n_bins: 0,
             event_tof_min_us: 0.0,
             event_tof_max_us: 0.0,
