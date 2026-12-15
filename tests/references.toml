@@ -1988,7 +1988,7 @@ source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 
 
 ["nereids-gui::bin/nereids-gui::walkthrough::both_panels_fit_and_restore_a_pixel"]
 kind = "closed-form"
-source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. One zero open-beam bin reduces the usable observations from 16 to 15 in one pixel. The GUI preserves Hf (nat), Fe-56 and W as TIFF and HDF5 keys. Fe-54/57 maps to group-2 when group-1 is reserved. Both HDF5 label attributes and the TIFF sidecar carry Fe-54/57. Markdown records the subset mode, retained fraction and a single scattering caution at 3 eV. The labels correspond to bulk densities 1, 2 and 3 atoms/barn and uncertainties 0.1, 0.2 and 0.3 atoms/barn."
+source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. With one zero open-beam bin, all 800 sample counts enter the Poisson estimate ln(1500/800). The GUI preserves Hf (nat), Fe-56 and W as TIFF and HDF5 keys. Fe-54/57 maps to group-2 when group-1 is reserved. Both HDF5 label attributes and the TIFF sidecar carry Fe-54/57. Markdown records the subset mode, retained fraction and a single scattering caution at 3 eV. The labels correspond to bulk densities 1, 2 and 3 atoms/barn and uncertainties 0.1, 0.2 and 0.3 atoms/barn."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_region_on_measured_edges"]
 kind = "closed-form"
