@@ -141,11 +141,16 @@ fn read_evaluation<T: Send>(
     read: impl FnOnce(&mut Vec<String>) -> Result<T, EndfRetrievalError> + Send,
 ) -> PyResult<T> {
     let mut warnings = Vec::new();
-    let data = py.detach(|| read(&mut warnings)).map_err(endf_error)?;
+    let data = py.detach(|| read(&mut warnings));
     for warning in warnings {
-        py.import("warnings")?.call_method1("warn", (warning,))?;
+        let emitted = py
+            .import("warnings")
+            .and_then(|m| m.call_method1("warn", (warning,)));
+        if data.is_ok() {
+            emitted?;
+        }
     }
-    Ok(data)
+    data.map_err(endf_error)
 }
 
 /// Isotopes sharing one areal density in specified fractional proportions.

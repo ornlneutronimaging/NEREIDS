@@ -2831,6 +2831,7 @@ name = "nereids-python"
 version = "0.4.0"
 dependencies = [
  "endf-mat",
+ "log",
  "ndarray",
  "nereids-analysis",
  "nereids-core",
