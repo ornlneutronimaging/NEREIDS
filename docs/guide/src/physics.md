@@ -86,6 +86,12 @@ bisections along one path returns an error.
 
 ### Doppler Broadening
 
+**Free-gas effective temperature (K)** sets the Doppler width. The same
+definition applies to an entered value, a reference held for calibration,
+a fitted value and its uncertainty. At 0 K Doppler broadening is off.
+For a solid, lattice motion can make this temperature higher than a
+thermometer reading. A fit alone cannot infer the sample temperature.
+
 The free-gas kernel integrates the isotope cross section over relative velocity.
 The requested energies determine where the spectrum is reported. The adaptive
 quadrature evaluates the resonance formula at its own nodes.

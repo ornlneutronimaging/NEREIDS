@@ -193,6 +193,12 @@ per bin. Their respective multipliers, `open_beam_background_scale` and
 
 ## Shared analysis
 
+Temperature inputs, bounds, fitted values and map uncertainties use the
+[free-gas effective temperature](physics.md#doppler-broadening) in kelvin.
+The estimate key `temperature`, fields `temperature_k` and `temperature_map`,
+and their uncertainties share this definition. Reports record it in
+`provenance.temperature_model`. Older projects use the same kernel.
+
 Use `nereids.analysis` to keep selection, settings and the report together. Consult the [defaults](defaults.md) before migrating scripts. Supply measured geometry and set `settings.spectrum.temperature` explicitly. The example uses a time origin of zero and a 25 m path.
 
 ```python

@@ -17,7 +17,7 @@ The analysis pipeline:
 2. **Normalize** sample and open-beam measurements to transmission
 3. **Configure** isotopes of interest using ENDF nuclear data
 4. **Fit** resonance models to measured transmission spectra
-5. **Map** fitted parameters (areal density, temperature) across each pixel
+5. **Map** fitted parameters (areal density, free-gas effective temperature) across each pixel
 
 ## Interfaces
 
