@@ -192,3 +192,6 @@ pub(super) use solve::check_solve;
 
 mod covariance;
 pub(super) use covariance::check_covariance;
+
+mod grid;
+pub(super) use grid::check_grid;
