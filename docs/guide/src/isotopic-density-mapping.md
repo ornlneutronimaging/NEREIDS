@@ -1,6 +1,6 @@
 # Mapping isotopic areal densities
 
-Use paired sample and open-beam histograms with measured detector time-bin edges. The worked example also has a reference of known areal density, equal exposures, a flat incident spectrum and negligible instrument broadening. Start in a working directory containing copies of `beam.h5`, `reference.h5` and `sample.h5` from `examples/density_mapping/`. The accompanying generator records the independently integrated bin means.
+Use paired sample and open-beam histograms with measured detector time-bin edges. The worked example also has a reference of known areal density, equal exposures, a flat incident spectrum and negligible instrument broadening. Start in a working directory containing copies of `beam.h5`, `reference.h5`, `sample.h5` and `make_example.py` from `examples/density_mapping/`. The accompanying generator records the independently integrated bin means.
 
 ```python
 from pathlib import Path
@@ -30,7 +30,7 @@ Path("calibration.json").write_text(json.dumps(cal.as_dict(), allow_nan=False))
 geometry = nr.Calibration.from_dict(json.loads(Path("calibration.json").read_text()))
 ```
 
-Both fitting paths accept this calibration. Supply the free-gas effective temperature in kelvin for each map, even when using a calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `background` for beam that bypasses the sample. The five coefficient planes in `counts_map.background_maps` have shape (5, row, column). Raw counts remain in increasing detector-time order with shape (bin, row, column). Supply the sample-to-beam exposure ratio `c` for each pair, here `1.` for equal exposures, or pass `proton_charges=(sample_charge, beam_charge)`. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
+Fit the paired histograms with the counts likelihood. Normalizing them for plotting leaves the fit inputs unchanged. Supply the free-gas effective temperature in kelvin for each map, even when using a calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `background` for beam that bypasses the sample. The five coefficient planes in `counts_map.background_maps` have shape (5, row, column). Raw counts remain in increasing detector-time order with shape (bin, row, column). Supply the sample-to-beam exposure ratio `c` for each pair, here `1.` for equal exposures, or pass `proton_charges=(sample_charge, beam_charge)`. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
 
 ```python
 material = [(iron, .00012)]
@@ -38,13 +38,19 @@ counts_map = nr.map_counts(sample.counts, beam.counts, edges, material, calibrat
                            temperature_k=0., c=1.)
 ```
 
-For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use the bin-center times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `calibrate_transmission`.
+For a separate example with supplied transmission and no counts, generate
+bin averages directly from the line shape. Use a stated standard deviation
+of 0.001 in each bin. The fit cannot check these weights against counts.
+Keep the supplied values and time edges in the same order.
 
 ```python
-transmission, sigma = nr.normalize(sample.counts, beam.counts, 1., 1.)
-times = (edges[1:] + edges[:-1]) / 2
-transmission_map = nr.map_transmission(times, transmission, sigma, material,
-                                        calibration=geometry, temperature_k=0.)
+from make_example import iron_transmission
+
+time_edges, values = iron_transmission([.0001, .0002])
+transmission = values[:, None, :]
+sigma = np.full_like(transmission, .001)
+transmission_map = nr.map_transmission(None, transmission, sigma, material,
+                                       bin_edges_us=time_edges, calibration=geometry, temperature_k=0.)
 
 for result in [counts_map, transmission_map]:
     for y, x in np.ndindex(result.converged_map.shape):
