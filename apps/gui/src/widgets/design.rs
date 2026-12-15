@@ -472,6 +472,7 @@ pub(crate) fn resolution_card(
             if choice == Family::Tabulated {
                 *mode = ResolutionMode::Tabulated {
                     path: Default::default(),
+                    source: None,
                     data: None,
                     error: None,
                 };
@@ -597,9 +598,14 @@ pub(crate) fn apply_resolution_file(
     file: std::path::PathBuf,
     flight_path_m: f64,
 ) -> bool {
+    let mut source = None;
     let (data, error) = match std::fs::read_to_string(&file)
         .map_err(|e| e.to_string())
         .and_then(|text| {
+            source = Some(nereids_io::project::sources::Source::from_bytes(
+                &file,
+                text.as_bytes(),
+            ));
             TabulatedResolution::from_text(&text, flight_path_m).map_err(|e| e.to_string())
         }) {
         Ok(tab) => (Some(Arc::new(tab)), None),
@@ -607,6 +613,7 @@ pub(crate) fn apply_resolution_file(
     };
     *mode = ResolutionMode::Tabulated {
         path: file,
+        source,
         data,
         error,
     };

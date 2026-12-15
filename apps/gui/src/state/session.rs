@@ -346,6 +346,7 @@ impl SessionCache {
                 }),
             ("tabulated", Some(path)) => ResolutionMode::Tabulated {
                 path: PathBuf::from(path),
+                source: None,
                 data: None,
                 error: None,
             },
