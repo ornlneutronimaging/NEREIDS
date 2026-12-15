@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- MCP tools report the energy grid, concentration per trace, starting
+  densities and any scalar uncertainty applied across bins.
+
 - MCP tools return parser and fit warnings. Read the isotope list from
   `isotopes` and the detectability survey from `results`.
 

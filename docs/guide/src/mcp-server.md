@@ -86,6 +86,11 @@ Low-level physics tools operate on an in-memory isotope registry:
   `resolution="none"` for no broadening or provide a Gaussian or tabulated
   response object. Read the detectability survey from `results`.
 
+Direct calculations report `energy_grid` with the spacing, energy endpoints
+in eV and point count. The default is 2000 linearly spaced points from
+1 to 100 eV. Detectability also reports `trace_ppm` (100 by default for
+each trace), incident counts, temperature and the signal threshold.
+
 Workflow tools operate on a dataset directory or a manifest path:
 
 - `extract_resonance_manifest(dataset_path)` reads the manifest and returns
@@ -96,6 +101,12 @@ Workflow tools operate on a dataset directory or a manifest path:
   A detector region larger than `max_pixels` raises an error. Set
   `crop_to_max_pixels=True` to keep a rectangle starting at the region origin.
   The result records the original and cropped shapes.
+
+Validation and execution return `inputs_used.initial_densities` with
+each component's starting density in atoms/barn and whether it is fixed.
+A missing starting density uses 0.001 atoms/barn. If a scalar uncertainty
+supplies the same standard error to all bins, `inputs_used.uncertainty_per_bin`
+gives that value. For a dry run, read `validation.inputs_used`.
 
 ## Dataset Manifests
 
