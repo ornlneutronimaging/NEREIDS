@@ -34,7 +34,7 @@ const fn policy() -> Policy {
         omission_limit: 1e-6,
         explicit_unweighted: true,
         mask_rule: "detected and declared masks combined and applied in every front end",
-        window_rule: "a bin is in the window if the energy of its time on the scale in use is inside it",
+        window_rule: "select bin centres once on the supplied calibration or input scale and report the selected centre range on the fitted scale",
         energy_scale_rule: "absolute time origin and flight path",
     }
 }
