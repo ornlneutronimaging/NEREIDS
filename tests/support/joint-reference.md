@@ -108,3 +108,16 @@ locally and 2×10⁻⁶ for shared terms. A projected trial must recover at leas
 epsilons of the deviance after exhausting the line search has a separate round-off
 label. A rejected search without that evidence, cancellation or an
 exhausted iteration budget returns no covariance.
+
+## Two-group covariance
+
+Each of two independent local blocks has diagonal (4, 9), coupling
+(2, −3) and shared information 4. The full order is the two groups
+of pixel one, the two of pixel two and the common term. Multiplying
+the dense inverse by 144 gives integer entries. Matrix multiplication
+verifies this inverse independently of elimination. For group one,
+the pixel variance is 45/144 and the cross covariance is 9/144.
+The mean has variance 27/144 and the difference has variance 72/144.
+
+A summary that directly weights an active column has no error.
+Remaining variances condition on the active columns.
