@@ -22,7 +22,7 @@ fn test_snapshot_persists_split_mask_components_no_growth_across_cycles() {
     assert!(
         state
             .set_detected_dead_pixels(Some(detected.clone()))
-            .is_none()
+            .is_ok()
     );
 
     assert_eq!(
@@ -58,7 +58,7 @@ fn test_snapshot_persists_split_mask_components_no_growth_across_cycles() {
     assert!(
         restored
             .set_detected_dead_pixels(Some(detected.clone()))
-            .is_none()
+            .is_ok()
     );
     let snap2 = snapshot_from_state(&restored);
     assert_eq!(snap2.dead_pixels.as_ref().unwrap(), &declared);
@@ -80,7 +80,7 @@ fn test_save_restore_refit_active_mask_without_raw_stacks() {
     assert!(
         state
             .set_detected_dead_pixels(Some(detected.clone()))
-            .is_none()
+            .is_ok()
     );
     let at_save_mask = refit_active_mask(&state).unwrap();
 
@@ -125,7 +125,7 @@ fn test_save_restore_refit_active_mask_with_raw_stacks() {
         file_dead_pixels: Some(declared),
         ..AppState::default()
     };
-    assert!(state.set_detected_dead_pixels(Some(detected)).is_none());
+    assert!(state.set_detected_dead_pixels(Some(detected)).is_ok());
     let at_save_mask = refit_active_mask(&state).unwrap();
 
     let dir = tempfile::tempdir().unwrap();
@@ -168,7 +168,7 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
     assert!(
         state
             .set_detected_dead_pixels(Some(stale_detected.clone()))
-            .is_none()
+            .is_ok()
     );
     state.normalized = Some(Arc::new(NormalizedData {
         transmission: sample.clone().into(),
@@ -219,51 +219,21 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
 }
 
 #[test]
-fn test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement() {
+fn test_restore_rejects_conflicting_mask_shapes() {
     let mut snap = snapshot_from_state(&AppState::default());
-
     snap.dead_pixels = Some(Array2::from_elem((4, 4), true));
-    let mut detected = Array2::from_elem((2, 2), false);
-    detected[[0, 0]] = true;
-    snap.detected_dead_pixels = Some(detected.clone());
-
-    snap.provenance = vec![(
-        "2026-07-04 00:00:00 UTC".into(),
-        "ProjectSaved".into(),
-        "saved in an earlier session".into(),
-    )];
-
+    snap.detected_dead_pixels = Some(Array2::from_elem((2, 2), false));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mismatched_pair.nrd.h5");
     save_project(&path, &snap).unwrap();
-
-    let mut restored = AppState::default();
-    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
-
-    assert_eq!(refit_active_mask(&restored).unwrap(), detected);
-
+    let error = load_project(&path).unwrap_err().to_string();
     assert!(
-        restored
-            .provenance_log
-            .iter()
-            .any(|e| e.message.contains("4 × 4") && e.message.contains("2 × 2")),
-        "final provenance log must carry the declared-mask drop"
-    );
-
-    assert!(
-        restored
-            .provenance_log
-            .iter()
-            .any(|e| e.message.contains("saved in an earlier session")),
-        "snapshot provenance must have replaced the session log"
-    );
-
-    assert!(
-        restored.notices.latest.detail.contains("WARNING")
-            && restored.notices.latest.detail.contains("4 × 4")
-            && restored.notices.latest.detail.contains("2 × 2"),
-        "status must surface the drop: {}",
-        restored.notices.latest.detail
+        error.contains("declared")
+            && error.contains("detected")
+            && error.contains("4 × 4")
+            && error.contains("2 × 2")
+            && error.contains("Reload"),
+        "{error}"
     );
 }
 
@@ -316,38 +286,44 @@ fn test_restore_drops_wrong_geometry_detected_component_with_notice() {
 }
 
 #[test]
-fn test_restore_drops_both_wrong_geometry_mask_components() {
+fn test_declared_mask_must_match_data() {
     let mut snap = snapshot_from_state(&AppState::default());
     snap.normalized = Some(Array3::from_elem((1, 3, 3), 0.5));
     snap.dead_pixels = Some(Array2::from_elem((4, 4), true));
     snap.detected_dead_pixels = Some(Array2::from_elem((2, 2), true));
-
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("both_wrong_geom.nrd.h5");
     save_project(&path, &snap).unwrap();
-
-    let mut restored = AppState::default();
-    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
-
-    assert!(restored.file_dead_pixels.is_none());
-    assert!(restored.detected_dead_pixels.is_none());
-    assert!(restored.dead_pixels.is_none());
-
+    let mut notices = crate::notice::Notices::default();
+    notices.analysis(
+        crate::notice::Operation::Open,
+        load_project(&path).unwrap_err(),
+    );
+    assert!(notices.latest.summary.contains("declared pixel mask"));
+    assert!(notices.latest.summary.contains("Reload"));
+    let error = load_project(&path).unwrap_err().to_string();
     assert!(
-        restored.notices.latest.detail.contains("declared mask")
-            && restored.notices.latest.detail.contains("detected mask"),
-        "status must surface both drops: {}",
-        restored.notices.latest.detail
+        error.contains("declared")
+            && error.contains("3 × 3")
+            && error.contains("4 × 4")
+            && error.contains("Reload"),
+        "{error}"
     );
-    assert_eq!(
-        restored
-            .provenance_log
-            .iter()
-            .filter(|e| e.message.contains("Pixel-mask restore:"))
-            .count(),
-        2,
-        "one provenance entry per dropped component"
+
+    let mut state = AppState {
+        file_dead_pixels: snap.dead_pixels,
+        sample_data: Some(Arc::new(Array3::ones((1, 3, 3)))),
+        open_beam_data: Some(Arc::new(Array3::ones((1, 3, 3)))),
+        ..Default::default()
+    };
+    state.set_counts_charge_ratio_override(Some(1.));
+    crate::guided::normalize::normalize_data(&mut state);
+    assert!(
+        state.notices.latest.detail.contains("declared"),
+        "{}",
+        state.notices.latest.detail
     );
+    assert!(state.normalized.is_none() && state.detected_dead_pixels.is_none());
 }
 
 #[test]
