@@ -33,6 +33,10 @@ fn load<T: H5Type>(
 }
 
 pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
+    if !m.planes_match() {
+        return Err(error("inconsistent detector dimensions"));
+    }
+    let totals = crate::records::counts_by_status(&m.status).map_err(error)?;
     let g = file.create_group("results/map_report").map_err(error)?;
     super::write_bool_attr(&g, "complete", m.complete)?;
     if let Some(warning) = &m.region_warning {
@@ -83,7 +87,7 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
             .map_err(error)?;
     }
     let counts = g.create_group("status_counts").map_err(error)?;
-    for (key, &n) in &m.status_counts {
+    for (key, &n) in &totals {
         super::write_u64_attr(&counts, key, n as u64)?;
     }
     let params = g.create_group("parameters").map_err(error)?;
@@ -140,14 +144,7 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
             return Err(error("duplicate estimate name"));
         }
     }
-    let counts = g.group("status_counts").map_err(error)?;
-    let mut status_counts = BTreeMap::new();
-    for k in counts.attr_names().map_err(error)? {
-        status_counts.insert(
-            k.clone(),
-            usize::try_from(super::read_u64_attr(&counts, &k)?).map_err(error)?,
-        );
-    }
+    let status_counts = crate::records::counts_by_status(&status).map_err(error)?;
     Ok(Some(MapReport {
         region_warning: super::optional_attr(&g, "region_warning", read_str_attr)?,
         complete: super::read_bool_attr(&g, "complete")?,

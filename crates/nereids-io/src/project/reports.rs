@@ -72,34 +72,13 @@ fn validate_fit(fit: Option<&FitReport>) -> Result<(), IoError> {
 
 fn validate_map(map: Option<&MapReport>) -> Result<(), IoError> {
     if let Some(m) = map {
-        let shape = m.status.dim();
-        if m.estimates.len() != m.names.len()
-            || m.names.iter().any(|name| !m.estimates.contains_key(name))
-            || [
-                m.statistic.dim(),
-                m.degrees_of_freedom.dim(),
-                m.iterations.dim(),
-                m.termination.dim(),
-                m.dropped_bins.dim(),
-                m.uniform_fallback_bins.dim(),
-                m.reference_ev.dim(),
-                m.max_shift.dim(),
-                m.refinement_level.dim(),
-            ]
-            .iter()
-            .any(|d| *d != shape)
-            || m.estimates.values().any(|e| {
-                e.value.dim() != shape
-                    || e.standard_error.dim() != shape
-                    || e.bound.dim() != shape
-                    || e.determined.dim() != shape
-                    || e.determined.iter().any(|&v| v > 1)
-                    || e.bound.iter().any(|&v| v > 3)
-            })
-            || m.max_pre_origin_fraction
-                .as_ref()
-                .is_some_and(|v| v.dim() != shape)
-            || m.status.iter().any(|&v| v > 8)
+        if !m.planes_match()
+            || m.estimates
+                .values()
+                .any(|e| e.determined.iter().any(|&v| v > 1) || e.bound.iter().any(|&v| v > 3))
+            || m.status
+                .iter()
+                .any(|&v| crate::records::pixel_status::decode(v).is_err())
             || m.complete != (!m.status.iter().any(|&s| s == 8))
         {
             return Err(hdf5_err(
