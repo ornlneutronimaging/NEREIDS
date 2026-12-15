@@ -68,11 +68,15 @@ An MCP client can launch the server with the `nereids-mcp` console script:
 
 ## Tools
 
-The server exposes two groups of tools.
+Each tool returns an object with a `warnings` list, empty when there
+are no warnings. It includes evaluation parser messages, region warnings
+and stops at round-off. Tool errors include warnings raised before the
+error. Calls run one at a time so warnings from different requests stay
+separate. The saved workflow summary includes the same warnings.
 
 Low-level physics tools operate on an in-memory isotope registry:
 
-- `list_isotopes(z)` lists naturally occurring isotopes.
+- `list_isotopes(z)` lists naturally occurring isotopes in `isotopes`.
 - `load_endf(isotope, library="endf8.1")` loads resonance data such as
   `"U-238"` or `"Fe-56"` into the registry.
 - `get_resonance_parameters(isotope)` returns loaded resonance metadata.
@@ -80,7 +84,7 @@ Low-level physics tools operate on an in-memory isotope registry:
   `forward_model(...)`, and `detect_isotopes(...)` run direct physics
   calculations. For transmission, forward modeling and detectability, pass
   `resolution="none"` for no broadening or provide a Gaussian or tabulated
-  response object.
+  response object. Read the detectability survey from `results`.
 
 Workflow tools operate on a dataset directory or a manifest path:
 

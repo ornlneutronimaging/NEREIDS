@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- MCP tools return parser and fit warnings. Read the isotope list from
+  `isotopes` and the detectability survey from `results`.
+
 - The map summary and Markdown export give pixel counts and identify
   the pixels included in unweighted statistics.
 
