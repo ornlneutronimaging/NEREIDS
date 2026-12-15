@@ -636,3 +636,28 @@ fn same_map(serial: &MapReport, parallel: &MapReport) {
         assert_eq!(a.determined, b.determined);
     }
 }
+
+pub(super) fn ratio_plot(fit: &FitReport) {
+    let mut fit = fit.clone();
+    std::sync::Arc::make_mut(&mut fit.provenance).exposure = Some(RecordedExposure::Override(2.));
+    let arms = std::sync::Arc::make_mut(fit.counts.as_mut().unwrap());
+    arms.sample = vec![6, 12, 14, 0];
+    arms.open = vec![0, 8, 7, 4];
+    arms.expected_sample = vec![4., 10., 9., 2.];
+    arms.expected_open = vec![2., 8., 6., 0.];
+    fit.residuals.values = vec![Some(1.), Some(0.), None, Some(-1.)];
+    let saved = (
+        fit.estimates[0].value.to_bits(),
+        arms.half_deviance.to_bits(),
+    );
+    let view = count_ratios(&fit).unwrap();
+    assert_eq!(view.observed, [None, Some(0.75), Some(1.), Some(0.)]);
+    assert_eq!(view.predicted, [Some(1.), Some(0.625), Some(0.75), None]);
+    assert_eq!(view.differences.values, [None, Some(0.125), None, None]);
+    assert_eq!(view.differences.rms, Some(0.125));
+    assert_eq!(fit.estimates[0].value.to_bits(), saved.0);
+    assert_eq!(
+        fit.counts.as_ref().unwrap().half_deviance.to_bits(),
+        saved.1
+    );
+}
