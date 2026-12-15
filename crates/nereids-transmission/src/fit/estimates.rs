@@ -1,5 +1,18 @@
 use super::*;
 
+impl TransmissionFit {
+    pub fn bound_parameters(&self) -> impl Iterator<Item = &str> {
+        self.parameters
+            .iter()
+            .filter(|p| matches!(p.bound, ActiveBound::Lower | ActiveBound::Upper))
+            .map(|p| p.name.as_str())
+    }
+
+    pub fn errors_conditional(&self) -> bool {
+        self.bound_parameters().next().is_some()
+    }
+}
+
 impl Prepared<'_> {
     pub(super) fn estimates(
         &self,

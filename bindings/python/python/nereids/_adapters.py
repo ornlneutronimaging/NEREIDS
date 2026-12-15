@@ -236,6 +236,7 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
         return report.calibration, {"provenance": report.provenance.as_dict(), key: report.statistic,
             "degrees_of_freedom": report.degrees_of_freedom,
+            "bound_parameters": report.bound_parameters, "errors_conditional": report.errors_conditional,
             "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
             "flux_weighting": report.flux_weighting, "uniform_fallback_bins": report.grid.uniform_fallback_bins,
             "max_pre_origin_fraction": report.grid.max_pre_origin_fraction,
@@ -310,6 +311,8 @@ def legacy_fit(report, keep=True):
         result.dropped_infinite_sigma = report.dropped_bins
     result.termination = _policy["termination"][report.termination]
     result.active_bounds = [e.bound.lower() for e in estimates]
+    result.bound_parameters = report.bound_parameters
+    result.errors_conditional = report.errors_conditional
     return result
 
 

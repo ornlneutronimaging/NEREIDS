@@ -176,6 +176,8 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         )
     summary: dict[str, Any] = {
         "density_fits": entries,
+        "bound_parameters": result.bound_parameters,
+        "errors_conditional": result.errors_conditional,
         "provenance": result._report.provenance.as_dict(),
         "termination": result.termination,
         "converged": result.termination != "roundoff",

@@ -577,6 +577,8 @@ fn embedded_project_matches_library_calls() {
     saved_cal.covariance = vec![vec![Some(0.25)]];
     project.reports.calibration = Some(CalibrationReport {
         provenance: None,
+        bound_parameters: vec![],
+        errors_conditional: false,
         flux_weighting: "uniform".into(),
         threads_used: Some(1),
         calibration: crate::calibration::save(&saved_cal),
@@ -750,7 +752,7 @@ fn embedded_project_matches_library_calls() {
         std::fs::copy(&path, output).unwrap();
     }
     let saved = load_project(&path).unwrap();
-    adapters::legacy_equal(&path, &saved);
+    adapters::saved_reports(&path, &saved);
     assert_eq!(
         saved.reports.fit.unwrap().predicted,
         project.reports.fit.unwrap().predicted
@@ -788,4 +790,6 @@ fn embedded_project_matches_library_calls() {
             .contains("results could not be read")
     );
     assert!(partial.sample_data.is_some());
+    assert!(partial.reports.map.is_none());
+    assert!(partial.reports.fit.is_some() && partial.reports.calibration.is_some());
 }

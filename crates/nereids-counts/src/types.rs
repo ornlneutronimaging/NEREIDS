@@ -358,3 +358,25 @@ pub struct CountPrediction {
     pub transmission: Vec<f64>,
     pub residuals: Vec<f64>,
 }
+
+impl CountsFit {
+    pub fn bound_parameters(&self) -> impl Iterator<Item = &str> {
+        bound_parameters(&self.parameter_names, &self.active_bounds)
+    }
+
+    pub fn errors_conditional(&self) -> bool {
+        self.bound_parameters().next().is_some()
+    }
+}
+
+pub(crate) fn bound_parameters<'a>(
+    names: &'a [String],
+    active: &'a [Option<crate::ActiveBound>],
+) -> impl Iterator<Item = &'a str> {
+    use crate::ActiveBound::{Lower, Upper};
+    names
+        .iter()
+        .zip(active)
+        .filter(|(_, b)| matches!(b, Some(Lower | Upper)))
+        .map(|(name, _)| name.as_str())
+}

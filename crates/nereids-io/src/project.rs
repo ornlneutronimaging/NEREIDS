@@ -597,18 +597,7 @@ pub fn read_project(
     read_intermediate(&file, &mut snap)?;
     read_results(&file, &mut snap)?;
     if snap.schema_version == PROJECT_SCHEMA_VERSION {
-        match reports::load(&file) {
-            Ok(reports) => snap.reports = reports,
-            Err(error) => {
-                let notice = snap.load_notice.get_or_insert_with(String::new);
-                if !notice.is_empty() {
-                    notice.push(' ');
-                }
-                notice.push_str(&format!(
-                    "Saved analysis results could not be read. {error}"
-                ));
-            }
-        }
+        snap.reports = reports::load(&file, &mut snap.load_notice);
     }
     read_endf_cache_into(&file, &mut snap)?;
     read_provenance_into(&file, &mut snap)?;

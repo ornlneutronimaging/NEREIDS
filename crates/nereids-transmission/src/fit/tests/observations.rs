@@ -247,7 +247,7 @@ pub(super) fn unidentified_exponent_keeps_initial_value() {
     assert_eq!(exponent.value, 3.);
     assert_eq!(exponent.standard_error, None);
     assert_eq!(fit.iterations, 0);
-    assert_eq!(fit.degrees_of_freedom, 2);
+    assert_eq!(fit.degrees_of_freedom, 1);
     assert_eq!(fit.covariance.len(), 1);
     let one = fit_transmission(&spectrum(&[400.], &y[..1], &[0.1]), &cfg).unwrap();
     assert_eq!(one.undetermined, [Role::Background(4)]);

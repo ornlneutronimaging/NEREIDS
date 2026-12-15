@@ -1,5 +1,30 @@
 use super::*;
 
+pub(super) fn bound_parameter(gui: &mut Gui) {
+    let original = gui.state().state.pixel_fit_result.clone().unwrap();
+    let mut report = original.report.as_deref().unwrap().clone();
+    let estimate = report
+        .estimates
+        .iter_mut()
+        .find(|e| e.name == "normalization coefficient 1")
+        .unwrap();
+    estimate.bound = nereids_analysis::Bound::Upper;
+    estimate.standard_error = None;
+    let serialized = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        serialized["bound_parameters"],
+        serde_json::json!(["normalization coefficient 1"])
+    );
+    assert_eq!(serialized["errors_conditional"], true);
+    gui.state_mut().state.pixel_fit_result = Some(
+        crate::fit_display::SpectrumDisplay::from_report(report.into()),
+    );
+    gui.run_steps(2);
+    gui.get_by_label_contains("Parameters at a bound (normalization coefficient 1)");
+    gui.state_mut().state.pixel_fit_result = Some(original);
+    gui.run_steps(2);
+}
+
 fn select_material(gui: &mut Gui, z: u32, a: u32, submit: &str, target: crate::state::FetchTarget) {
     finish_selection(gui, submit, target, fixture::material(z, a));
 }

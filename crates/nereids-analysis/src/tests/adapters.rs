@@ -2,9 +2,27 @@ use super::*;
 use crate::run::Inputs;
 use nereids_transmission::{Instrument, Parameter as T};
 
-pub(super) fn legacy_equal(path: &std::path::Path, saved: &nereids_io::project::ProjectSnapshot) {
+pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project::ProjectSnapshot) {
     use hdf5::types::VarLenUnicode;
-    let copy = path.with_file_name("equal.h5");
+    let copy = path.with_file_name("reports.h5");
+    std::fs::copy(path, &copy).unwrap();
+    {
+        let file = hdf5::File::open_rw(&copy).unwrap();
+        file.unlink("results/fit_report").unwrap();
+        file.new_dataset_builder()
+            .with_data(include_bytes!("fit-report.ron").as_slice())
+            .deflate(4)
+            .create("results/fit_report")
+            .unwrap();
+    }
+    let loaded = load_project(&copy).unwrap();
+    assert_eq!(loaded.load_notice, None);
+    assert!(loaded.reports.map.is_some() && loaded.reports.calibration.is_some());
+    let fit = loaded.reports.fit.unwrap();
+    assert_eq!(fit.predicted, [0.4999999999999999; 16]);
+    assert_eq!(fit.estimates[0].bound, nereids_core::records::Bound::Free);
+    assert_eq!(fit.estimates[0].standard_error, Some(0.043301270189221946));
+
     std::fs::copy(path, &copy).unwrap();
     {
         let file = hdf5::File::open_rw(&copy).unwrap();
@@ -25,7 +43,7 @@ pub(super) fn legacy_equal(path: &std::path::Path, saved: &nereids_io::project::
     );
     assert!(notice.contains("Equal"), "{notice}");
     let reports = loaded.reports;
-    assert!(reports.fit.is_none() && reports.map.is_none() && reports.calibration.is_none());
+    assert!(reports.fit.is_none() && reports.map.is_some() && reports.calibration.is_some());
     assert_eq!(loaded.sample_data, saved.sample_data);
     assert_eq!(loaded.open_beam_data, saved.open_beam_data);
     assert_eq!(loaded.counts, saved.counts);

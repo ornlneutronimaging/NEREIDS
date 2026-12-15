@@ -102,6 +102,37 @@ def test_weighted_normalization_and_fit_window():
     summary = _fit_result_summary(diagnostic, ["Fe"])
     assert summary["undetermined"] == ["background coefficient 5"]
     assert summary["dropped_infinite_sigma"] == 1
+    assert diagnostic.degrees_of_freedom == 1
+    assert not diagnostic.errors_conditional and diagnostic.bound_parameters == []
+
+    options = dict(family="none", t0_us=0., flight_path_m=10., fix_densities=True, temperature_k=0.,
+                   normalization=[(1., .5, 2.), (0., -.01, .01), 0.])
+    material = [(isotope[0][0], 0.)]
+    y = np.array([.8, 1., 1.2, 1.4])
+    slope = "normalization coefficient 2"
+    constrained = nereids.fit_transmission(times, y, None, material, unweighted=True, **options)
+    counts = nereids.fit_counts([80, 100, 120, 140], [100]*4, np.arange(97., 102.), material, c=1., **options)
+    replay = nereids.map_transmission(times, y[:, None, None], None, material, unweighted=True, **options)
+    for fitted in (constrained, counts, replay.fits[0, 0]):
+        assert fitted.degrees_of_freedom == 2
+        assert fitted.errors_conditional and fitted.bound_parameters == [slope]
+        assert fitted._report.errors_conditional and fitted._report.bound_parameters == [slope]
+        assert fitted._report.estimates[fitted.roles.index(slope)].standard_error is None
+    density = nereids.fit_transmission(times, np.full(4, 1.1), np.ones(4), material,
+                                       family="none", t0_us=0., flight_path_m=10., temperature_k=0.,
+                                       normalization=(1., 0., 0.), density_bounds=[(0., None)])
+    assert density.bound_parameters == density._report.bound_parameters == ["density of Fe-56"]
+    variance = constrained.chi_square / constrained.degrees_of_freedom
+    assert constrained.covariance[i][i] == pytest.approx(variance / 4)
+    data = nereids.analysis.Dataset.transmission(y[:, None, None], times_us=times,
+                                                unweighted=True, t0_us=0., flight_path_m=10.)
+    pixel = replay._report.pixel(0, 0, dataset=data)
+    assert pixel.estimates[i].standard_error == pytest.approx(np.sqrt(variance / 4))
+    np.testing.assert_allclose(pixel.standardized_residuals.values, pixel.residuals.values / np.sqrt(variance))
+    saturated = nereids.fit_transmission(times[:2], y[:2], None, material, unweighted=True, **options)
+    assert saturated.degrees_of_freedom == 0 and saturated._report.estimates[i].standard_error is None
+    assert np.isnan(constrained.covariance[i + 1]).all()
+    assert _fit_result_summary(constrained, ["Fe"])["bound_parameters"] == [slope]
     assert diagnostic.reference_energy_ev == fit.reference_energy_ev
     assert fit.reference_energy_ev == pytest.approx(0.5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * times[0] * times[2]))
 
@@ -420,6 +451,9 @@ def _moderator_calibration(counts_path, index, truth, *, precise=True):
         tolerance = 2e-6 if precise else 2e-5
         assert cal.as_dict()["values"][-1] == pytest.approx(truth if bound == "free" else 0., abs=tolerance)
         assert cal.active_bounds == (["free", bound] if truth == 0. else [bound])
+        if bound == "lower":
+            assert stats["errors_conditional"] and cal.covariance_roles[-1] in stats["bound_parameters"]
+            assert stats["degrees_of_freedom"] == len(edges) - 4
         assert abs(cal.t0_us) < 1e-6
 
     return recover

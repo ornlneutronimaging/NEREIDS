@@ -669,6 +669,9 @@ fn fit_reference(
         .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
     let stats = CalibrationStatistics {
+        bound_parameters: crate::types::bound_parameters(&parameter_names, &fit.active_bounds)
+            .map(str::to_owned)
+            .collect(),
         uniform_fallback_bins: fitted.prepared.fallback,
         threads_used: model.workers,
         statistic: FitStatistic::Deviance(2. * fit.half_deviance),

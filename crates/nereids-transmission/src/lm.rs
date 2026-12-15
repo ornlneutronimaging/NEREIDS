@@ -633,7 +633,8 @@ pub(crate) fn solve_controlled(
                             })
                             .collect(),
                         termination,
-                        degrees_of_freedom: included - free.len(),
+                        degrees_of_freedom: included
+                            .saturating_sub(bounds.iter().filter(|(lo, hi)| lo < hi).count()),
                         state: state(active_bounds),
                         covariance,
                     });

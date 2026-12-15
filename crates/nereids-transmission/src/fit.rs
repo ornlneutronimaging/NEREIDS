@@ -767,6 +767,7 @@ pub fn calibrate_transmission_with_control(
     Ok((
         result,
         CalibrationStatistics {
+            bound_parameters: fit.bound_parameters().map(str::to_owned).collect(),
             uniform_fallback_bins: 0,
             max_pre_origin_fraction: fit.max_pre_origin_fraction,
             threads_used: 1,

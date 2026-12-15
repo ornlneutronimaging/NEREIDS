@@ -11,6 +11,7 @@ from .analysis import defaults, _policy
 class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
     __slots__ = (
+        "bound_parameters", "errors_conditional",
         "max_pre_origin_fraction", "fitted_calibration", "_report", "detected_count", "exposure_source", "refinement_level", "max_grid_shift", "flux_weighting",
         "active_bounds", "uniform_fallback_bins", "residuals", "covariance", "roles",
         "statistic", "degrees_of_freedom", "densities", "expected_open",

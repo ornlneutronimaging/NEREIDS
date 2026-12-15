@@ -459,6 +459,11 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         ui.label("Wait for the current job before calibrating.");
     }
     if let Some(c) = &state.calibration {
+        if let Some(report) = &state.calibration_report
+            && report.errors_conditional
+        {
+            results::conditional_errors(ui, &report.bound_parameters.join(", "));
+        }
         results::calibration_summary(ui, c);
         if state
             .calibration_report

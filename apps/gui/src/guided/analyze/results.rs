@@ -365,6 +365,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 }
             }
         });
+    if let Some(r) = report
+        && r.errors_conditional()
+    {
+        conditional_errors(ui, &r.bound_parameters().collect::<Vec<_>>().join(", "));
+    }
     if report.is_some_and(|r| r.errors_scaled_by_residual_variance) {
         ui.label("Standard errors scaled by the residual variance");
     }
@@ -401,6 +406,10 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             ui.label(format!("Dropped bins: {}", r.dropped_bins));
         }
     }
+}
+
+pub(super) fn conditional_errors(ui: &mut egui::Ui, names: &str) {
+    ui.label(format!("Parameters at a bound ({names}) have no standard error. Other errors assume these values are held constant."));
 }
 
 pub(super) fn calibration_summary(

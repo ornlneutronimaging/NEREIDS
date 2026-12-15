@@ -1,5 +1,8 @@
 use super::*;
-use crate::records::{CalibrationReport, FitReport, MapReport};
+use crate::records::{
+    CalibrationReport, CountSpectra, Estimate, FitReport, GridDiagnostics, MapReport, Provenance,
+    Residuals, Selection, Statistic,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use std::sync::Arc;
 
@@ -57,14 +60,18 @@ fn valid_fit(f: &FitReport) -> bool {
         }
 }
 
-fn validate(reports: &ProjectReports) -> Result<(), IoError> {
-    if reports.fit.as_deref().is_some_and(|f| !valid_fit(f)) {
+fn validate_fit(fit: Option<&FitReport>) -> Result<(), IoError> {
+    if fit.is_some_and(|f| !valid_fit(f)) {
         return Err(hdf5_err(
             "results/fit_report",
             "inconsistent spectrum dimensions or fit path",
         ));
     }
-    if let Some(m) = &reports.map {
+    Ok(())
+}
+
+fn validate_map(map: Option<&MapReport>) -> Result<(), IoError> {
+    if let Some(m) = map {
         let shape = m.status.dim();
         if m.estimates.len() != m.names.len()
             || m.names.iter().any(|name| !m.estimates.contains_key(name))
@@ -101,7 +108,11 @@ fn validate(reports: &ProjectReports) -> Result<(), IoError> {
             ));
         }
     }
-    if let Some(r) = &reports.calibration {
+    Ok(())
+}
+
+fn validate_calibration(calibration: Option<&CalibrationReport>) -> Result<(), IoError> {
+    if let Some(r) = calibration {
         let n = r.calibration.roles.len();
         if r.standard_errors.len() != n
             || r.calibration.values.len() != n
@@ -124,7 +135,48 @@ fn write<T: Serialize>(file: &hdf5::File, path: &str, value: Option<&T>) -> Resu
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+#[serde(remote = "FitReport")]
+struct TextFields {
+    #[serde(default)]
+    fitted_calibration: Option<SavedCalibration>,
+    #[serde(default)]
+    parameter_names: Vec<String>,
+    selection: Selection,
+    provenance: Arc<Provenance>,
+    estimates: Vec<Estimate>,
+    statistic: Statistic,
+    degrees_of_freedom: usize,
+    termination: String,
+    iterations: usize,
+    grid: GridDiagnostics,
+    undetermined: Vec<String>,
+    dropped_bins: usize,
+    predicted: Vec<f64>,
+    residuals: Residuals,
+    #[serde(default)]
+    standardized_residuals: Option<Residuals>,
+    #[serde(default)]
+    covariance_names: Vec<String>,
+    covariance: Vec<Vec<Option<f64>>>,
+    reference_energy_ev: f64,
+    errors_scaled_by_residual_variance: bool,
+    counts: Option<Arc<CountSpectra>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
+struct TextFit(#[serde(with = "TextFields")] FitReport);
+
 fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<Option<T>, IoError> {
+    read_with(file, path, |bytes| ron::de::from_bytes(bytes))
+}
+
+fn read_with<T: DeserializeOwned>(
+    file: &hdf5::File,
+    path: &str,
+    decode: impl FnOnce(&[u8]) -> ron::error::SpannedResult<T>,
+) -> Result<Option<T>, IoError> {
     if !file.link_exists(path) {
         return Ok(None);
     }
@@ -135,13 +187,13 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<Option<T>,
         .dataset(path)
         .and_then(|ds| ds.read_raw::<u8>())
         .map_err(|e| hdf5_err(path, e))?;
-    ron::de::from_bytes(&bytes)
-        .map(Some)
-        .map_err(|e| hdf5_err(path, e))
+    decode(&bytes).map(Some).map_err(|e| hdf5_err(path, e))
 }
 
 pub(super) fn save(file: &hdf5::File, r: &ProjectReports) -> Result<(), IoError> {
-    validate(r)?;
+    validate_fit(r.fit.as_deref())?;
+    validate_map(r.map.as_deref())?;
+    validate_calibration(r.calibration.as_ref())?;
     write(file, "results/inputs", r.inputs.as_ref())?;
     write(file, "results/fit_report", r.fit.as_deref())?;
     if let Some(map) = &r.map {
@@ -151,14 +203,49 @@ pub(super) fn save(file: &hdf5::File, r: &ProjectReports) -> Result<(), IoError>
     write(file, "results/calibration_report", r.calibration.as_ref())
 }
 
-pub(super) fn load(file: &hdf5::File) -> Result<ProjectReports, IoError> {
-    let reports = ProjectReports {
-        inputs: read(file, "results/inputs")?,
-        fit: read(file, "results/fit_report")?,
-        map: super::map::read(file)?.map(Arc::new),
-        map_rois: read(file, "results/map_rois")?,
-        calibration: read(file, "results/calibration_report")?,
-    };
-    validate(&reports)?;
-    Ok(reports)
+fn recover<T>(
+    notice: &mut Option<String>,
+    result: Result<Option<T>, IoError>,
+    validate: fn(Option<&T>) -> Result<(), IoError>,
+) -> Option<T> {
+    match result.and_then(|value| {
+        validate(value.as_ref())?;
+        Ok(value)
+    }) {
+        Ok(value) => value,
+        Err(error) => {
+            let notice = notice.get_or_insert_with(String::new);
+            if !notice.is_empty() {
+                notice.push(' ');
+            }
+            notice.push_str(&format!(
+                "Saved analysis results could not be read. {error}"
+            ));
+            None
+        }
+    }
+}
+
+pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectReports {
+    let fit = read_with(
+        file,
+        "results/fit_report",
+        |bytes| match ron::de::from_bytes(bytes) {
+            Err(e) if e.code == ron::error::Error::ExpectedMap => {
+                ron::de::from_bytes::<TextFit>(bytes).map(|v| v.0)
+            }
+            other => other,
+        },
+    );
+    ProjectReports {
+        inputs: recover(notice, read(file, "results/inputs"), |_| Ok(())),
+        fit: recover(notice, fit, validate_fit).map(Arc::new),
+        map: recover(notice, super::map::read(file), validate_map).map(Arc::new),
+        map_rois: recover(notice, read(file, "results/map_rois"), |_| Ok(())),
+        calibration: recover(
+            notice,
+            read(file, "results/calibration_report"),
+            validate_calibration,
+        ),
+    }
 }
