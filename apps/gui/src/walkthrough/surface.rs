@@ -362,8 +362,10 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         FitInput::RawCounts
     };
     assert_eq!(gui.state().state.fit_input, expected);
-    if !set_temperature {
-        check_defaults(gui);
+    check_defaults(gui);
+    if set_temperature {
+        experiment::set_temperature(gui, 305.);
+    } else {
         experiment::set_temperature(gui, 293.6);
     }
     access::walk(gui);

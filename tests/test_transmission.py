@@ -306,7 +306,7 @@ def test_calibration_exchange():
     with pytest.raises(a.AnalysisError, match="reference density"):
         nereids.calibrate_transmission(times, values, sigma, [isotope[0][0]], temperature_k=0., family="none",
                                       t0_us=.02, flight_path_m=10.001)
-    settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.reference.temperature_k = 0.
     settings.spectrum.groups[0].density = a.Param.fixed(.02)
     settings.time_zero_us = a.Param.free(.02, -.3, .3)
     settings.flight_path_m = a.Param.free(10.001, 9.9, 10.1)
@@ -340,7 +340,7 @@ def test_calibration_exchange():
                                 nodes_per_bin=4, incident_flux=flux, c=1.3)
     data = a.Dataset.counts(sample, beam, edges, exposure_ratio=1.3, t0_us=.04, flight_path_m=10., incident_flux=flux)
     settings = a.defaults.calibration(data, isotope)
-    settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.reference.temperature_k = 0.
     settings.time_zero_us = a.Param.free(.04, -.3, .3)
     settings.flight_path_m = a.Param.fixed(10.)
     settings.nodes_per_bin = 4

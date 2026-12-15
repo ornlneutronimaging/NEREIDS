@@ -202,6 +202,12 @@ fn reference(gui: &mut Gui) {
             .click_accesskit();
         gui.run_steps(12);
     }
+    number(gui, "Reference temperature", fixture::TEMPERATURE_K);
+    let groups = gui.state().state.reference_groups.clone();
+    assert_eq!(groups.len(), fixture::REFERENCE.len());
+    for (group, density) in groups.iter().zip(fixture::REFERENCE) {
+        number(gui, &group.name, density);
+    }
 }
 
 fn map(gui: &mut Gui, cancel: bool) {

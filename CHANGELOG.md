@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   lower bound, select ≥ 0 in Expert mode or supply `density_bounds` in Python.
 - Fits, maps and predictions on measured bins require a temperature in kelvin.
   Enter a starting value when fitting temperature. The GUI starts with a blank field.
+- Calibration requires a reference temperature and a known density for each
+  isotope or group. The GUI starts these fields empty and keeps them separate
+  from sample fit settings.
 
 - Counts fits, maps and calibrations estimate the incident beam independently
   in each time bin. Response averages use measured open-beam rates by default.

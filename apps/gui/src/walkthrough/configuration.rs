@@ -1,5 +1,17 @@
 use super::*;
 
+pub(super) fn reference_for_failure(gui: &mut Gui) {
+    if gui.query_by_label("Calibrate reference pixel").is_none() {
+        gui.get_by_label("Calibrate from a reference sample")
+            .click_accesskit();
+        gui.run_steps(16);
+    }
+    number(gui, "Reference temperature", 296.);
+    for group in gui.state().state.reference_groups.clone() {
+        number(gui, &group.name, 0.4);
+    }
+}
+
 pub(super) fn reference_inputs(gui: &mut Gui) {
     gui.get_by_label("Calibrate from a reference sample")
         .click_accesskit();

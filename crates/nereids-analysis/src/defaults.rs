@@ -433,7 +433,7 @@ pub fn markdown() -> String {
         (
             "Calibration",
             format!(
-                "time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; density and temperature held at the reference values",
+                "time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; enter reference temperature and each density separately and hold them fixed",
                 status(time)
             ),
             "GUI only",
