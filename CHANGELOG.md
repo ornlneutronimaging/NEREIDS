@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- MCP rejects data fields that do not apply to the selected source, including
+  uncertainty settings for paired counts. Validation identifies text spectra
+  as transmission. Prediction tools reject negative thickness.
+
 - MCP tools report the energy grid, concentration per trace, starting
   densities, per-pixel input errors and effective spectrum errors. Named
   uncertainty and mask arrays must exist.

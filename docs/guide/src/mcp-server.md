@@ -137,6 +137,13 @@ single spectrum, `pixels_averaged` and `spectrum_uncertainty` give the contribut
 pixel count and effective standard error in each bin. Four valid pixels with
 individual errors of 0.02 give a standard error of 0.01 for their mean.
 
+The loader returns the source format in `inputs_used.data_kind` and
+`validation.data_kind`. Use `transmission_text` for a text spectrum, with
+energy, transmission and an optional standard error column. A text spectrum
+without a declared kind uses that format. Counts use Poisson statistics.
+Remove `uncertainty` and `unweighted` from counts inputs and calibration.
+Data fields that do not apply to the selected source raise an error.
+
 ## Dataset Manifests
 
 The workflow tools look for one of these files in the dataset directory:
@@ -219,8 +226,11 @@ and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` 
 - `counts_npz` or `counts`: a `.npz` file with `sample_counts`,
   `open_beam_counts`, and measured `tof_edges_us` by default. Arrays may be 1D spectra
   or 3D cubes; 3D cubes are summed over pixels before fitting one spectrum.
-- `transmission_npz`, `transmission`, or `spectrum`: a `.npz` or text file
-  with `transmission`, `uncertainty` or explicit unweighted fitting, and an energy grid.
+- Use `transmission_npz` for a NumPy archive and `transmission_text` for a
+  text table. The older spelling `transmission_npz` for a text table also
+  works with a warning. Choose distinct, zero-based integer columns.
+  The aliases `transmission` and `spectrum` accept either format.
+  Supply an energy grid, transmission and uncertainty or explicit unweighted fitting.
 
 `density_map` and `spatial_map` fit every pixel in a 3D cube. They support:
 
@@ -243,6 +253,11 @@ Supply transmission uncertainties or choose `"unweighted": true` in `data` for e
 NPZ file extensions are case insensitive. Use an inline mask or a mask array in the archive. Separate mask files (`mask_path`) are unsupported. Use distinct map labels after punctuation and spaces are replaced by underscores.
 
 For NeXus pairs, both file masks always apply. An inline mask can exclude additional pixels. A null mask adds none. Turning off detection leaves the file masks active.
+
+Use separate keys or files for the two count measurements. Explicit ratios
+in the archive, `data.pc_ratio` and `fit.c` must agree. A ratio takes priority
+over proton charges. An archive energy array takes priority over a generated
+grid. Use a specific energy key to select another array.
 
 Paired arrays must have matching shapes. A transmission spectrum has one energy or time coordinate per plane. Raw counts require one more detector time-bin edge than planes. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
 
