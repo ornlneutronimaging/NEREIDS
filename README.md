@@ -20,8 +20,8 @@ output spatially resolved isotopic composition maps.
 
 - **R-matrix cross-sections** -- Reich-Moore, Breit-Wigner (single- and
   multi-level), R-Matrix Limited (LRF=7), Coulomb channels
-- **Unresolved Resonance Region** -- energy-averaged Hauser-Feshbach
-  cross-sections (width-fluctuation correction planned, not yet implemented)
+- **Unresolved Resonance Region** -- infinitely dilute cross sections
+  with χ² width fluctuations
 - **Doppler broadening** -- Free Gas Model (crystal-lattice model planned, not yet implemented)
 - **Instrument calibration** -- fit time origin, flight path and pulse shape
   together using Gaussian, tabulated or moderator pulse models
