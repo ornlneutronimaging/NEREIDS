@@ -99,8 +99,43 @@ pub(crate) struct SessionCache {
     #[serde(default)]
     pub(crate) fit_energy_range: Option<(f64, f64)>,
     /// Grouped isotope selections whose resonance data must be fetched on restore.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_groups")]
     pub(crate) isotope_groups: Vec<CachedGroupEntry>,
+    #[serde(
+        default,
+        deserialize_with = "read_panels",
+        skip_serializing_if = "Option::is_none"
+    )]
+    panel_groups: Option<PanelGroups>,
+}
+
+type PanelGroups = [Vec<nereids_analysis::FitGroup>; 2];
+
+fn read_panels<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PanelGroups>, D::Error> {
+    let panels: Option<PanelGroups> = serde::Deserialize::deserialize(d)?;
+    for group in panels.iter().flatten().flatten() {
+        if let Some(info) = &group.subset {
+            info.validate_members(&group.members)
+                .map_err(serde::de::Error::custom)?;
+        }
+    }
+    Ok(panels)
+}
+
+fn read_groups<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<CachedGroupEntry>, D::Error> {
+    let groups: Vec<CachedGroupEntry> = serde::Deserialize::deserialize(d)?;
+    for group in &groups {
+        if let Some(info) = &group.subset {
+            let members: Vec<_> = group
+                .members
+                .iter()
+                .map(|m| (m.z.unwrap_or(group.z), m.a, m.ratio))
+                .collect();
+            info.validate_members(&members)
+                .map_err(serde::de::Error::custom)?;
+        }
+    }
+    Ok(groups)
 }
 
 fn default_rebin_factor() -> usize {
@@ -120,6 +155,8 @@ pub(crate) struct CachedIsotope {
 /// A cached isotope group entry (serializable, without resonance data).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CachedGroupEntry {
+    #[serde(default)]
+    pub(crate) subset: Option<nereids_core::types::SubsetInfo>,
     pub(crate) z: u32,
     pub(crate) name: String,
     pub(crate) members: Vec<CachedGroupMember>,
@@ -216,10 +253,22 @@ impl SessionCache {
             legacy_charge_ratio: None,
             fit_energy_scale: state.fit_energy_scale,
             fit_energy_range: state.fit_energy_range,
+            panel_groups: state.panels_initialized.then(|| {
+                let counts = if state.fit_input == FitInput::RawCounts {
+                    crate::panel_settings::counts(state).spectrum.groups
+                } else {
+                    state.counts_settings.spectrum.groups.clone()
+                };
+                [
+                    crate::panel_settings::transmission(state).spectrum.groups,
+                    counts,
+                ]
+            }),
             isotope_groups: state
                 .isotope_groups
                 .iter()
                 .map(|g| CachedGroupEntry {
+                    subset: g.subset.clone(),
                     z: g.z,
                     name: g.name.clone(),
                     members: g
@@ -284,6 +333,7 @@ impl SessionCache {
             .isotope_groups
             .iter()
             .map(|g| IsotopeGroupEntry {
+                subset: g.subset.clone(),
                 z: g.z,
                 name: g.name.clone(),
                 members: g
@@ -371,6 +421,15 @@ impl SessionCache {
         }
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;
+        if let Some([transmission, counts]) = &self.panel_groups {
+            crate::panel_settings::initialize(state);
+            state
+                .transmission_settings
+                .spectrum
+                .groups
+                .clone_from(transmission);
+            state.counts_settings.spectrum.groups.clone_from(counts);
+        }
     }
 
     /// Describe the cached workflow and isotope selection.

@@ -82,6 +82,7 @@ fn value(p: Parameter) -> f64 {
 }
 fn blank_layout(scale: EnergyScale, temperature: f64, resolution: Option<Resolution>) -> Layout {
     Layout {
+        density_scales: vec![],
         densities: vec![],
         temperature_k: Fixed(temperature),
         normalization: Normalization {
@@ -229,12 +230,9 @@ fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
 pub(super) fn layout(input: &Inputs<'_>, missing: &[bool]) -> Result<Layout, AnalysisError> {
     let s = input.settings;
     let mut l = blank_layout(input.scale, input.temperature.start(), None);
-    l.densities = s
-        .spectrum
-        .groups
-        .iter()
-        .map(|g| parameter(g.density))
-        .collect();
+    let groups = &s.spectrum.groups;
+    l.densities = groups.iter().map(|g| parameter(g.density)).collect();
+    l.density_scales = groups.iter().map(|g| g.density_scale()).collect();
     l.temperature_k = parameter(input.temperature);
     l.background = s.background.map(parameter);
     if let Some(p) = s.time_zero_us {

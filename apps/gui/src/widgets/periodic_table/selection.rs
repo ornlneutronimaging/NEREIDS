@@ -209,6 +209,7 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
     let n = members.len();
 
     state.isotope_groups.push(IsotopeGroupEntry {
+        subset: None,
         z,
         name: format!("{sym} (nat)"),
         members,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::run::Inputs;
+use nereids_core::units::EnergyScale;
 use nereids_transmission::{Instrument, Parameter as T};
 
 pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project::ProjectSnapshot) {
@@ -404,6 +405,7 @@ pub(super) fn descending_spectra(
             .map(|i| i == 0 || i == 4 || i == last)
             .collect();
         let mut layout = Layout {
+            density_scales: vec![],
             densities: vec![T::Free {
                 start: 0.4,
                 lower: 0.,

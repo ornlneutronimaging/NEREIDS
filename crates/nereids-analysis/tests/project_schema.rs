@@ -12,6 +12,7 @@ fn settings_calibration_and_edges() {
         upper: Some(1.),
     };
     source.transmission.spectrum.groups.push(FitGroup {
+        subset: None,
         name: "Fe".into(),
         members: vec![(26, 54, 0.25), (26, 56, 0.75)],
         density,

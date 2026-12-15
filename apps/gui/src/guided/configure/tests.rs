@@ -34,6 +34,7 @@ fn group(
         m.z = z;
     }
     IsotopeGroupEntry {
+        subset: None,
         z,
         name: name.into(),
         members,

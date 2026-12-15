@@ -246,7 +246,10 @@ class _Defaults:
             else:
                 name = f"{_native.element_symbol(item.z)}-{item.a}"
                 members = [(item.z, item.a, 1.)]
-            settings.spectrum.groups.append(_Record(name=name, members=members, density=density))
+            group = _Record(name=name, members=members, density=density)
+            if isinstance(item, _native.IsotopeGroup) and item.subset_info is not None:
+                group.subset = _wrap(item.subset_info)
+            settings.spectrum.groups.append(group)
         return settings
 
     def calibration(self, dataset, isotopes=(), path=None):
@@ -363,6 +366,12 @@ def _run(mode, dataset, selection, isotopes, settings, calibration, progress, pr
     if settings is None:
         create = defaults.calibration if mode == "calibrate" else defaults.fit
         settings = create(dataset, isotopes)
+    for item in isotopes:
+        group = item[0] if isinstance(item, tuple) else item
+        if isinstance(group, _native.IsotopeGroup) and group.subset_info is not None:
+            if not any(g.get("subset") == group.subset_info and g["name"] == group.name
+                       for g in _plain(settings)["spectrum"]["groups"]):
+                raise _input(f"Use the subset mode and isotopes of {group.name} in the fit settings.")
     return dataset._data.run(mode, _json(selection), list(_isotopes(isotopes)), _json(settings), calibration, progress,
                              getattr(settings, "_pixel_exclusions", None), prediction)
 
@@ -386,8 +395,14 @@ def calibrate(dataset, selection, reference, settings=None, progress=None, *, ca
 
 
 def predict(energies, isotopes=None, **kwargs):
+    groups = []
+    if kwargs.get("groups") is not None:
+        kwargs["groups"] = list(kwargs["groups"])
+        for group, density in kwargs["groups"]:
+            groups.append(dict(name=group.name, members=[(z,a,f) for (z,a),f in group.members],
+                               density=density, subset=group.subset_info))
     values = _native.forward_model(np.asarray(energies, dtype=float), isotopes, **kwargs)
-    return PredictionReport(predicted=values, provenance=values.provenance)
+    return PredictionReport(predicted=values, provenance=dict(values.provenance, groups=groups))
 
 
 def detectability(matrix, traces, energies, *, temperature_k=defaults.temperature_k,

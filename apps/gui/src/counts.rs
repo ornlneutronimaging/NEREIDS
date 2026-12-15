@@ -92,6 +92,7 @@ mod tests {
             .spectrum
             .groups
             .push(nereids_io::project::settings::FitGroup {
+                subset: None,
                 name: "Fe-56".into(),
                 members: vec![(26, 56, 1.)],
                 density: Fixed(0.125),

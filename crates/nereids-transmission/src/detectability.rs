@@ -72,6 +72,7 @@ impl<'a> Baseline<'a> {
         let times: Vec<_> = w.energies.iter().map(|&e| scale.tof_us(e)).collect();
         let groups: Vec<_> = w.matrix.iter().map(|&(r, _)| vec![(r, 1.)]).collect();
         let layout = Layout {
+            density_scales: vec![],
             densities: w.matrix.iter().map(|&(_, n)| Fixed(n)).collect(),
             temperature_k: Fixed(w.temperature_k),
             normalization: Normalization {

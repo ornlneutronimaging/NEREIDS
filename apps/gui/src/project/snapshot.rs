@@ -63,12 +63,15 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         .isotope_groups
         .iter()
         .map(|g| {
-            let members: Vec<serde_json::Value> = g
+            let mut members: Vec<serde_json::Value> = g
                 .members
                 .iter()
                 .filter(|m| m.ratio.is_finite())
                 .map(|m| serde_json::json!({"z": m.z,"a": m.a, "symbol": m.symbol, "ratio": m.ratio}))
                 .collect();
+            if let (Some(first), Some(subset)) = (members.first_mut(), &g.subset) {
+                first["subset"] = serde_json::json!(subset);
+            }
             serde_json::to_string(&members).unwrap_or_else(|_| "[]".to_string())
         })
         .collect();

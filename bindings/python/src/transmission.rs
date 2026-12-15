@@ -3,6 +3,7 @@ use super::physics::PredictionResponse;
 use super::physics::{build_resolution, require_non_empty_energy_grid, validate_energy_grid};
 use super::{PyIsotopeGroup, PyResonanceData};
 use nereids_analysis::{defaults, detectability, member_density, predict};
+use nereids_core::types::SubsetInfo;
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -49,7 +50,16 @@ fn forward_model<'py>(
             (members(Some(data), None)?, densities)
         }
         (None, Some(spec)) => {
-            let (groups, densities) = spec.into_iter().unzip();
+            let (groups, densities) = spec
+                .into_iter()
+                .map(|(group, density)| {
+                    let scale = group
+                        .inner
+                        .subset_info()
+                        .map_or(1., SubsetInfo::density_scale);
+                    (group, density * scale)
+                })
+                .unzip();
             (members(None, Some(groups))?, densities)
         }
         _ => return Err(PyValueError::new_err("provide isotopes or groups")),

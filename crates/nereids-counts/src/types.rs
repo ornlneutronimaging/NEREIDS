@@ -33,6 +33,8 @@ impl Parameter {
 
 #[derive(Clone, Debug)]
 pub struct CountsGroup {
+    /// Fraction of the bulk density represented by the listed isotopes.
+    pub density_scale: f64,
     pub members: Vec<(Arc<ResonanceData>, f64)>,
     /// Areal density in atoms per barn, unbounded by default.
     pub density: Parameter,
@@ -41,6 +43,7 @@ pub struct CountsGroup {
 impl CountsGroup {
     pub fn new(members: Vec<(Arc<ResonanceData>, f64)>, initial: f64) -> Self {
         Self {
+            density_scale: 1.,
             members,
             density: Parameter {
                 initial,

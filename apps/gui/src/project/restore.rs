@@ -6,7 +6,7 @@ pub(super) fn state_from_snapshot(
     state: &mut AppState,
     path: &Path,
 ) -> Result<(), nereids_io::error::IoError> {
-    use nereids_io::project::{ProjectMember, settings::FitParameter};
+    use nereids_io::project::settings::FitParameter;
     let compositions = snap.isotope_compositions()?;
     let calibration = snap
         .calibration
@@ -154,33 +154,27 @@ pub(super) fn state_from_snapshot(
 
     state.isotope_groups.clear();
     for (i, composition) in compositions.into_iter().enumerate() {
+        let subset = composition.first().and_then(|m| m.subset.clone());
         let members = composition
             .into_iter()
-            .map(
-                |ProjectMember {
-                     z,
-                     a,
-                     symbol,
-                     ratio,
-                 }| {
-                    let rd = endf_cache.get(&symbol).cloned();
-                    let status = if rd.is_some() {
+            .map(|m: nereids_io::project::ProjectMember| {
+                let rd = endf_cache.get(&m.symbol).cloned();
+                GroupMemberState {
+                    z: m.z.unwrap_or(snap.isotope_group_z[i]),
+                    a: m.a,
+                    symbol: m.symbol,
+                    ratio: m.ratio,
+                    endf_status: if rd.is_some() {
                         EndfStatus::Loaded
                     } else {
                         EndfStatus::Pending
-                    };
-                    GroupMemberState {
-                        z: z.unwrap_or(snap.isotope_group_z[i]),
-                        a,
-                        symbol,
-                        ratio,
-                        resonance_data: rd.map(Arc::new),
-                        endf_status: status,
-                    }
-                },
-            )
+                    },
+                    resonance_data: rd.map(Arc::new),
+                }
+            })
             .collect();
         state.isotope_groups.push(IsotopeGroupEntry {
+            subset,
             z: snap.isotope_group_z[i],
             name: snap.isotope_group_names[i].clone(),
             members,

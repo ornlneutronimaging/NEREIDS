@@ -306,33 +306,46 @@ mod tests {
 
     #[test]
     fn test_subset_group_eu() {
-        let eu = IsotopeGroup::subset(63, &[151, 153]).unwrap();
+        let eu = IsotopeGroup::subset(63, &[151, 153], SubsetMode::Renormalized).unwrap();
         assert_eq!(eu.name(), "Eu-151/153");
         assert_eq!(eu.n_members(), 2);
+        for (mode, scale) in [
+            (SubsetMode::Natural, 0.08246),
+            (SubsetMode::Renormalized, 1.),
+        ] {
+            let group = IsotopeGroup::subset(26, &[54, 57, 58], mode).unwrap();
+            let info = group.subset_info().unwrap();
+            assert_eq!(info.omitted, [(26, 56)]);
+            assert!((info.retained_fraction - 0.08246).abs() < 1e-14);
+            assert!((info.density_scale() - scale).abs() < 1e-14);
+            for ((_, f), expected) in group.members().iter().zip([0.05845, 0.02119, 0.00282]) {
+                assert!((f * info.retained_fraction - expected).abs() < 1e-14);
+            }
+        }
         let sum: f64 = eu.members().iter().map(|(_, r)| r).sum();
         assert!((sum - 1.0).abs() < 1e-10);
     }
 
     #[test]
     fn test_subset_group_invalid_a() {
-        let err = IsotopeGroup::subset(63, &[999]).unwrap_err();
+        let err = IsotopeGroup::subset(63, &[999], SubsetMode::Renormalized).unwrap_err();
         assert!(err.to_string().contains("not a natural isotope"));
     }
 
     #[test]
     fn test_subset_group_empty() {
-        let err = IsotopeGroup::subset(63, &[]).unwrap_err();
+        let err = IsotopeGroup::subset(63, &[], SubsetMode::Renormalized).unwrap_err();
         assert!(err.to_string().contains("must not be empty"));
     }
 
     #[test]
     fn test_subset_group_rejects_duplicate_mass() {
-        let err = IsotopeGroup::subset(63, &[151, 151]).unwrap_err();
+        let err = IsotopeGroup::subset(63, &[151, 151], SubsetMode::Renormalized).unwrap_err();
         assert!(
             err.to_string().contains("duplicate mass number"),
             "expected duplicate-mass message, got: {err}"
         );
-        let err = IsotopeGroup::subset(63, &[151, 153, 151]).unwrap_err();
+        let err = IsotopeGroup::subset(63, &[151, 153, 151], SubsetMode::Renormalized).unwrap_err();
         assert!(err.to_string().contains("duplicate mass number"));
     }
 
@@ -497,25 +510,50 @@ const RATIO_SUM_TOLERANCE: f64 = 1e-3;
 /// Threshold below which the sum is considered exact (no renormalization).
 const RATIO_EXACT_TOLERANCE: f64 = 1e-6;
 
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubsetMode {
+    /// Selected atoms keep their share of the bulk density.
+    Natural,
+    /// Selected atoms constitute the entire material.
+    Renormalized,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SubsetInfo {
+    pub mode: SubsetMode,
+    pub omitted: Vec<(u32, u32)>,
+    pub retained_fraction: f64,
+}
+
+impl SubsetInfo {
+    pub fn density_scale(&self) -> f64 {
+        match self.mode {
+            SubsetMode::Natural => self.retained_fraction,
+            SubsetMode::Renormalized => 1.,
+        }
+    }
+}
+
 /// A group of isotopes sharing one fitted density parameter.
 ///
-/// Members have fractional ratios that sum to one. During fitting,
-/// the effective cross-section `σ_eff(E) = Σ fᵢ · σᵢ(E)` reduces the
-/// group to a single "virtual isotope" with one free density parameter.
+/// Member fractions sum to one. A natural subset scales its bulk density
+/// by the retained fraction before applying the member fractions.
 ///
 /// # Examples
 /// ```
-/// use nereids_core::types::IsotopeGroup;
+/// use nereids_core::types::{IsotopeGroup, SubsetMode};
 ///
 /// let w = IsotopeGroup::natural(74).unwrap();
 /// assert_eq!(w.name(), "W (nat)");
 /// assert_eq!(w.n_members(), 5);
 ///
-/// let eu = IsotopeGroup::subset(63, &[151, 153]).unwrap();
+/// let eu = IsotopeGroup::subset(63, &[151, 153], SubsetMode::Renormalized).unwrap();
 /// assert_eq!(eu.n_members(), 2);
 /// ```
 #[derive(Debug, Clone)]
 pub struct IsotopeGroup {
+    subset: Option<SubsetInfo>,
     name: String,
     members: Vec<(Isotope, f64)>,
 }
@@ -548,19 +586,20 @@ impl IsotopeGroup {
         };
         let sym = endf_mat::element_symbol(z).unwrap_or("?");
         Ok(Self {
+            subset: None,
             name: format!("{sym} (nat)"),
             members,
         })
     }
 
-    /// Create a group from a subset of natural isotopes, re-normalized.
+    /// Select isotopes with a specified bulk density convention.
     ///
     /// # Errors
     /// - Empty `mass_numbers`
     /// - Duplicate mass number in `mass_numbers`
     /// - Any mass number not found among natural isotopes of Z
     /// - Unknown element Z
-    pub fn subset(z: u32, mass_numbers: &[u32]) -> Result<Self, NereidsError> {
+    pub fn subset(z: u32, mass_numbers: &[u32], mode: SubsetMode) -> Result<Self, NereidsError> {
         if mass_numbers.is_empty() {
             return Err(NereidsError::InvalidParameter(
                 "mass_numbers must not be empty".into(),
@@ -603,7 +642,23 @@ impl IsotopeGroup {
         let sym = endf_mat::element_symbol(z).unwrap_or("?");
         let a_labels: Vec<String> = mass_numbers.iter().map(|a| a.to_string()).collect();
         let name = format!("{sym}-{}", a_labels.join("/"));
+        let total: f64 = all_natural.iter().map(|(_, f)| f).sum();
+        let retained: f64 = all_natural
+            .iter()
+            .filter(|(i, _)| mass_numbers.contains(&i.a()))
+            .map(|(_, f)| f)
+            .sum();
+        let omitted = all_natural
+            .iter()
+            .filter(|(i, _)| !mass_numbers.contains(&i.a()))
+            .map(|(i, _)| (z, i.a()))
+            .collect();
         Ok(Self {
+            subset: Some(SubsetInfo {
+                mode,
+                omitted,
+                retained_fraction: retained / total,
+            }),
             name,
             members: selected,
         })
@@ -644,13 +699,21 @@ impl IsotopeGroup {
                 entry.1 /= sum;
             }
         }
-        Ok(Self { name, members })
+        Ok(Self {
+            name,
+            members,
+            subset: None,
+        })
     }
 
     /// Group display name (e.g., "W (nat)", "Eu-151/153").
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn subset_info(&self) -> Option<&SubsetInfo> {
+        self.subset.as_ref()
     }
 
     /// Member isotopes with their fractional ratios.

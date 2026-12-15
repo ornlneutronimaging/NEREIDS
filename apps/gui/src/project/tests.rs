@@ -361,6 +361,7 @@ fn independent_panel_settings_and_session_calibration() {
     let mut state = AppState::default();
     state.set_fit_input(FitInput::NormalizedTransmission);
     state.transmission_settings.spectrum.groups = vec![nereids_io::project::settings::FitGroup {
+        subset: None,
         name: "Reference".into(),
         members: vec![(26, 56, 0.25), (74, 182, 0.75)],
         density: FitParameter::Fixed(0.2),
@@ -392,6 +393,11 @@ fn independent_panel_settings_and_session_calibration() {
     let external = dir.path().join("external.h5");
     let fixture = crate::walkthrough::copy_fixture(dir.path(), "single-pixel.h5");
     let mut snapshot = load_project(&fixture).unwrap();
+    use nereids_core::types::{IsotopeGroup, SubsetMode};
+    let natural = IsotopeGroup::subset(26, &[56], SubsetMode::Natural).unwrap();
+    let rescaled = IsotopeGroup::subset(26, &[56], SubsetMode::Renormalized).unwrap();
+    snapshot.counts.spectrum.groups[0].subset = natural.subset_info().cloned();
+    snapshot.transmission.spectrum.groups[0].subset = rescaled.subset_info().cloned();
     snapshot.resolution_kind = "gaussian".into();
     snapshot.resolution_enabled = true;
     snapshot.delta_t_us = Some(0.);
@@ -464,6 +470,98 @@ fn independent_panel_settings_and_session_calibration() {
         );
         assert_eq!(loaded.fit_energy_scale, fit);
         assert_eq!(loaded.resolution_mode, ResolutionMode::default());
+        for (panel, info, density) in [
+            (
+                FitInput::NormalizedTransmission,
+                rescaled.subset_info(),
+                0.4,
+            ),
+            (
+                FitInput::RawCounts,
+                natural.subset_info(),
+                density * 0.91754,
+            ),
+        ] {
+            loaded.set_fit_input(panel);
+            crate::guided::forward_model::copy_config_to_fm(&mut loaded);
+            crate::guided::tool_groups::copy_config_to_detect_matrix(&mut loaded);
+            for groups in [&loaded.fm_groups, &loaded.detect_groups] {
+                assert_eq!(groups[0].subset.as_ref(), info);
+                let total: f64 = crate::guided::tool_groups::materials(groups)
+                    .map(|m| m.2)
+                    .sum();
+                assert!((total - density).abs() < 1e-14);
+            }
+        }
+        crate::guided::forward_model::push_fm_to_config(&mut loaded);
+        let saved = snapshot_from_state(&loaded);
+        assert_eq!(
+            saved.counts.spectrum.groups[0].subset.as_ref(),
+            natural.subset_info()
+        );
+        assert_eq!(
+            saved.transmission.spectrum.groups[0].subset.as_ref(),
+            rescaled.subset_info()
+        );
+        let mut counts_only = load_project(&external).unwrap();
+        counts_only.transmission.spectrum.groups.clear();
+        counts_only.counts.spectrum.groups[0].density = FitParameter::Fixed(0.4);
+        let mut disabled = AppState::default();
+        state_from_snapshot(counts_only, &mut disabled, &external).unwrap();
+        disabled.set_fit_input(FitInput::NormalizedTransmission);
+        assert!(!disabled.isotope_groups[0].enabled);
+        let path = dir.path().join("disabled.h5");
+        save_project(&path, &snapshot_from_state(&disabled)).unwrap();
+        let mut enabled = AppState::default();
+        let mut restored = load_project(&path).unwrap();
+        let valid = restored.isotope_group_members_json[0].clone();
+        let members: serde_json::Value = serde_json::from_str(&valid).unwrap();
+        for fraction in [-2., 0., 5., 0.9] {
+            let mut invalid = members.clone();
+            invalid[0]["subset"]["retained_fraction"] = fraction.into();
+            restored.isotope_group_members_json[0] = invalid.to_string();
+            assert!(
+                restored
+                    .isotope_compositions()
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("subset")
+            );
+        }
+        let pair = IsotopeGroup::subset(26, &[54, 57], SubsetMode::Natural).unwrap();
+        let mut swapped = serde_json::json!([
+            {"symbol":"Fe", "a":54, "ratio":0.05845/0.07964, "subset":pair.subset_info()},
+            {"symbol":"Fe", "a":57, "ratio":0.02119/0.07964}
+        ]);
+        restored.isotope_group_members_json[0] = swapped.to_string();
+        restored.isotope_compositions().unwrap();
+        swapped[0]["ratio"] = (0.02119 / 0.07964).into();
+        swapped[1]["ratio"] = (0.05845 / 0.07964).into();
+        restored.isotope_group_members_json[0] = swapped.to_string();
+        let err = restored.isotope_compositions().err().unwrap();
+        assert!(err.to_string().contains("subset"), "{err}");
+        let mut misplaced = members.clone();
+        misplaced.as_array_mut().unwrap().push(members[0].clone());
+        misplaced[0].as_object_mut().unwrap().remove("subset");
+        restored.isotope_group_members_json[0] = misplaced.to_string();
+        assert!(
+            restored
+                .isotope_compositions()
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("first member")
+        );
+        restored.isotope_group_members_json[0] = valid;
+        state_from_snapshot(restored, &mut enabled, &path).unwrap();
+        assert!(!enabled.isotope_groups[0].enabled);
+        enabled.isotope_groups[0].enabled = true;
+        crate::guided::forward_model::copy_config_to_fm(&mut enabled);
+        let total: f64 = crate::guided::tool_groups::materials(&enabled.fm_groups)
+            .map(|m| m.2)
+            .sum();
+        assert!((total - 0.367016).abs() < 1e-14, "{total}");
         loaded.reference_groups = crate::panel_settings::counts(&loaded).spectrum.groups;
         loaded.reference.temperature_k = Some(t);
         loaded.reference.densities = vec![Some(density)];
@@ -479,10 +577,44 @@ fn independent_panel_settings_and_session_calibration() {
         assert_eq!(reopened.reference, loaded.reference);
         assert!(reopened.reference_matches(&loaded.reference_groups));
         let cache = crate::state::SessionCache::from_state(&loaded).unwrap();
+        assert_eq!(
+            cache.isotope_groups[0].subset.as_ref(),
+            natural.subset_info()
+        );
         let mut legacy = serde_json::to_value(&cache).unwrap();
-        let current = crate::state::resume_session(&cache);
+        for pointer in [
+            "/isotope_groups/0/members/0/ratio",
+            "/isotope_groups/0/subset/retained_fraction",
+            "/panel_groups/0/0/subset/retained_fraction",
+            "/panel_groups/1/0/subset/retained_fraction",
+        ] {
+            let mut invalid = legacy.clone();
+            *invalid.pointer_mut(pointer).unwrap() = (-2.).into();
+            let err = serde_json::from_value::<crate::state::SessionCache>(invalid).unwrap_err();
+            assert!(err.to_string().contains("subset"), "{err}");
+        }
+        let mut incomplete = legacy.clone();
+        incomplete["isotope_groups"][0]["subset"]["omitted"]
+            .as_array_mut()
+            .unwrap()
+            .pop()
+            .unwrap();
+        let err = serde_json::from_value::<crate::state::SessionCache>(incomplete).unwrap_err();
+        assert!(err.to_string().contains("subset"), "{err}");
+        let mut current = crate::state::resume_session(&cache);
         assert_eq!(current.reference, loaded.reference);
         assert!(current.reference_matches(&loaded.reference_groups));
+        current.set_fit_input(FitInput::NormalizedTransmission);
+        assert_eq!(
+            current.isotope_groups[0].subset.as_ref(),
+            rescaled.subset_info()
+        );
+        current.set_fit_input(FitInput::RawCounts);
+        assert_eq!(
+            current.isotope_groups[0].subset.as_ref(),
+            natural.subset_info()
+        );
+        legacy.as_object_mut().unwrap().remove("panel_groups");
         legacy.as_object_mut().unwrap().remove("reference");
         legacy.as_object_mut().unwrap().remove("widths_unset");
         let mut resumed = AppState::default();
@@ -498,6 +630,18 @@ fn independent_panel_settings_and_session_calibration() {
                 .detail
                 .contains(AppState::REFERENCE_REQUIRED)
         );
+        assert_eq!(
+            resumed.isotope_groups[0].subset.as_ref(),
+            natural.subset_info()
+        );
+        loaded.set_fit_input(FitInput::NormalizedTransmission);
+        crate::guided::forward_model::push_fm_to_config(&mut loaded);
+        let copied = crate::panel_settings::transmission(&loaded);
+        assert_eq!(
+            copied.spectrum.groups[0].subset.as_ref(),
+            natural.subset_info()
+        );
+        loaded.set_fit_input(FitInput::RawCounts);
         assert_eq!(
             loaded
                 .notices

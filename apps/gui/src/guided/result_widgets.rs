@@ -479,15 +479,32 @@ fn write_export(
             &density,
             &planes(true)?,
         )?,
-        ExportFormat::Markdown => export_markdown(
-            stage,
-            labels,
-            &density,
-            &maps.converged_map,
-            maps.n_converged,
-            maps.n_total,
-            &state.provenance_log,
-        )?,
+        ExportFormat::Markdown => {
+            let mut names = labels.clone();
+            if let Some(report) = &maps.report {
+                for (name, group) in names
+                    .iter_mut()
+                    .zip(&report.provenance.settings.spectrum.groups)
+                {
+                    if let Some(info) = &group.subset {
+                        let mode = match info.mode {
+                            nereids_core::types::SubsetMode::Natural => "natural",
+                            nereids_core::types::SubsetMode::Renormalized => "renormalized",
+                        };
+                        name.push_str(&format!(" ({mode}, F={})", info.retained_fraction));
+                    }
+                }
+            }
+            export_markdown(
+                stage,
+                &names,
+                &density,
+                &maps.converged_map,
+                maps.n_converged,
+                maps.n_total,
+                &state.provenance_log,
+            )?
+        }
     }
     if let Some(report) = &maps.report {
         let data = serde_json::to_vec_pretty(&report.provenance)

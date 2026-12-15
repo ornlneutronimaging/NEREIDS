@@ -138,8 +138,8 @@ pub fn export_markdown_report(
         "## Convergence\n\n- Converged: {n_converged} / {n_total} ({pct:.1}%)\n\n"
     ));
 
-    report.push_str("## Per-Isotope Density Statistics\n\n");
-    report.push_str("| Isotope | Mean Density (atoms/barn) | Std Dev |\n");
+    report.push_str("## Bulk areal density by fit group\n\n");
+    report.push_str("| Fit group | Mean bulk density (atoms/barn) | Std Dev |\n");
     report.push_str("|---------|--------------------------|----------|\n");
     for (i, map) in density_maps.iter().enumerate() {
         let label = escape_md_cell(labels.get(i).map_or("unknown", |s| s.as_str()));

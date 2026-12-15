@@ -31,6 +31,7 @@ fn flat(s: f64) -> ResonanceData {
 
 fn layout() -> Layout {
     Layout {
+        density_scales: vec![],
         densities: vec![Parameter::density(0.1)],
         temperature_k: Fixed(0.),
         normalization: Normalization {

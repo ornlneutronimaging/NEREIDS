@@ -26,6 +26,7 @@ fn material(points: Vec<(f64, f64)>) -> ResonanceData {
 
 fn layout() -> Layout {
     Layout {
+        density_scales: vec![],
         densities: vec![Parameter::density(1.0)],
         temperature_k: Fixed(0.0),
         normalization: Normalization {

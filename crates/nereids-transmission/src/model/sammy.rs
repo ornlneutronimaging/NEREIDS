@@ -69,6 +69,7 @@ fn check(
         header[20..30].trim().parse::<f64>().unwrap()
     });
     let l = Layout {
+        density_scales: vec![],
         densities: weights.map(|weight| Fixed(density * weight)).to_vec(),
         temperature_k: Fixed(temp),
         normalization: Normalization {

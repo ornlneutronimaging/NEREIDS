@@ -93,6 +93,10 @@ def test_load_endf(monkeypatch, tmp_path):
         nr.load_endf(26, 56, library="invalid")
     with pytest.raises(ValueError, match=r"Fe-60 .*ENDF/B-VIII.1.*JEFF-3.3, JENDL-5"):
         nr.load_endf(26, 60)
+    with pytest.raises(TypeError):
+        nr.IsotopeGroup.subset(26, [54])
+    with pytest.raises(ValueError, match="renormalized"):
+        nr.IsotopeGroup.subset(26, [54], mode="partial")
     if sys.platform in ("linux", "darwin"):
         monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
@@ -113,6 +117,59 @@ def test_load_endf(monkeypatch, tmp_path):
             fit = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [item], settings)
             assert fit.provenance.endf_library == "JEFF-3.3"
         assert data.endf_library == "ENDF/B-VIII.0"
+        _check_subset(folder)
+
+
+def _check_subset(folder):
+    def row(section, *fields):
+        return "".join(f"{v:11}" for v in fields).ljust(66) + "2625" + section + "\n"
+
+    for mass, xs in ((54, 5), (57, 11)):
+        za = 26000 + mass
+        (folder / f"Fe-{mass}.endf").write_text(
+            row(" 1451", za, mass, 0, 0, 0, 0) + row(" 3  1", za, mass, 0, 0, 0, 0)
+            + row(" 3  1", 0, 0, 0, 0, 1, 2) + row(" 3  1", 2, 2)
+            + row(" 3  1", .001, xs, 1e6, xs))
+    retained = .05845 + .02119
+    for mode, divisor in (("natural", 1.), ("renormalized", retained)):
+        group = nr.IsotopeGroup.subset(26, [54, 57], mode=mode)
+        group.load_endf("jeff3.3")
+        prediction = nr.analysis.predict(E, groups=[(group, .1)], temperature_k=0., resolution="none")
+        expected = np.exp(-.1 * (.05845 * 5 + .02119 * 11) / divisor)
+        np.testing.assert_allclose(prediction.predicted, expected, rtol=1e-12)
+        meta = prediction.provenance.groups[0].subset
+        assert meta.retained_fraction == pytest.approx(retained)
+        assert meta.mode == mode and meta.omitted == [[26, 56], [26, 58]]
+    for mode, scale in (("natural", .05845), ("renormalized", 1.)):
+        group = nr.IsotopeGroup.subset(26, [54], mode=mode)
+        group.load_endf("jeff3.3")
+        expected = np.exp(-.1 * scale * 5)
+        prediction = nr.analysis.predict(E, groups=[(group, .1)], temperature_k=0., resolution="none")
+        np.testing.assert_allclose(prediction.predicted, expected, rtol=1e-12)
+        meta = prediction.provenance.groups[0].subset
+        assert meta.mode == mode and meta.retained_fraction == pytest.approx(.05845)
+        assert meta.omitted == [[26, 56], [26, 57], [26, 58]]
+        edges = [100., 101., 102., 103.]
+        options = dict(groups=[group], initial_densities=[.1], fix_densities=True, family="none",
+                       temperature_k=0., flight_path_m=10., t0_us=0., normalization=[1., 0., 0.])
+        np.testing.assert_allclose(nr.predict_binned_transmission(edges, **options), expected)
+        _, sample = nr.predict_counts(edges, [100.] * 3, c=1., **options)
+        np.testing.assert_allclose(sample, 100. * expected)
+        data = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=E)
+        settings = nr.analysis.defaults.fit(data, [(group, .09)])
+        settings.instrument = "None"
+        settings.spectrum.normalization = [nr.analysis.Param.fixed(v) for v in (1., 0., 0.)]
+        settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
+        pixel = nr.analysis.Selection.pixel(0, 0)
+        fit = nr.analysis.fit(data, pixel, [group], settings)
+        assert fit.estimates[0].value == pytest.approx(.1)
+        assert fit.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
+        fitted = nr.analysis.map(data, [[True]], [group], settings)
+        assert fitted.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
+        assert fitted.pixel(0, 0).estimates[0].value == pytest.approx(.1)
+        settings.spectrum.groups[0].subset.retained_fraction = .9
+        with pytest.raises(nr.AnalysisError):
+            nr.analysis.fit(data, pixel, [group], settings)
 
 
 def test_cross_sections(iron):

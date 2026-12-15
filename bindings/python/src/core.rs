@@ -1,4 +1,4 @@
-use nereids_core::types::{Isotope, IsotopeGroup};
+use nereids_core::types::{Isotope, IsotopeGroup, SubsetMode};
 use nereids_endf::resonance::{
     LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
 };
@@ -169,10 +169,19 @@ impl PyIsotopeGroup {
         })
     }
 
-    /// Create a group from a subset of natural isotopes, re-normalized.
+    /// Select isotopes at their natural shares or renormalize them to the entire material.
     #[staticmethod]
-    fn subset(z: u32, mass_numbers: Vec<u32>) -> PyResult<Self> {
-        let group = IsotopeGroup::subset(z, &mass_numbers)
+    fn subset(z: u32, mass_numbers: Vec<u32>, mode: &str) -> PyResult<Self> {
+        let mode = match mode {
+            "natural" => SubsetMode::Natural,
+            "renormalized" => SubsetMode::Renormalized,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "Choose 'natural' or 'renormalized' for mode.",
+                ));
+            }
+        };
+        let group = IsotopeGroup::subset(z, &mass_numbers, mode)
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
         let n = group.n_members();
         Ok(Self {
@@ -250,6 +259,18 @@ impl PyIsotopeGroup {
         })?;
         self.resonance_data = data;
         Ok(())
+    }
+
+    /// Subset mode, omitted (Z, A) pairs and retained natural fraction.
+    #[getter]
+    fn subset_info<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+        self.inner
+            .subset_info()
+            .map(|info| super::analysis::record(py, info))
+            .transpose()
     }
 
     /// Group display name.

@@ -29,6 +29,7 @@ pub fn load_project(path: &std::path::Path) -> Result<ProjectSnapshot, AnalysisE
     for i in 0..snap.isotope_z.len() {
         if snap.isotope_enabled[i] {
             spectrum.groups.push(FitGroup {
+                subset: None,
                 name: snap.isotope_symbol[i].clone(),
                 members: vec![(snap.isotope_z[i], snap.isotope_a[i], 1.)],
                 density: defaults::density(snap.isotope_density[i]),
@@ -44,6 +45,7 @@ pub fn load_project(path: &std::path::Path) -> Result<ProjectSnapshot, AnalysisE
                 ));
             }
             spectrum.groups.push(FitGroup {
+                subset: None,
                 name: snap.isotope_group_names[i].clone(),
                 members: members
                     .into_iter()

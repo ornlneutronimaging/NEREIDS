@@ -2,7 +2,6 @@ use super::*;
 mod adapters;
 mod pooled;
 use ndarray::{Array2, arr3};
-use nereids_core::units::EnergyScale;
 use nereids_io::spectrum::{SpectrumUnit::*, SpectrumValueKind::*};
 use std::sync::Arc;
 
@@ -27,7 +26,7 @@ fn transmission() -> Dataset {
 
 #[test]
 fn detector_clock_and_selection() {
-    let scale = EnergyScale {
+    let scale = nereids_core::units::EnergyScale {
         t0_us: 3.,
         flight_path_m: 12.,
     };
@@ -111,6 +110,7 @@ fn defaults_and_quality() {
     for path in [FitPath::Transmission, FitPath::Counts] {
         let s = defaults::fit(
             vec![FitGroup {
+                subset: None,
                 name: "Fe".into(),
                 members: vec![(26, 56, 1.)],
                 density: Param::Fixed(1.),
@@ -351,6 +351,7 @@ fn embedded_project_matches_library_calls() {
         .unzip();
     let scale = energy_scale(d.geometry, true).unwrap();
     let layout = Layout {
+        density_scales: vec![],
         densities: vec![T::Free {
             start: 0.4,
             lower: 0.,
@@ -486,6 +487,7 @@ fn embedded_project_matches_library_calls() {
     );
     let cfg = CountsConfig {
         groups: vec![CountsGroup {
+            density_scale: 1.,
             members: vec![(rd, 1.)],
             density: C {
                 initial: 0.4,

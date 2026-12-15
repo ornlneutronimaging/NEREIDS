@@ -19,12 +19,49 @@ impl FitParameter {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FitGroup {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subset: Option<crate::types::SubsetInfo>,
     pub name: String,
     pub members: Vec<(u32, u32, f64)>,
     pub density: FitParameter,
 }
 
+impl crate::types::SubsetInfo {
+    pub fn validate_members(
+        &self,
+        members: &[(u32, u32, f64)],
+    ) -> Result<(), crate::records::RecordError> {
+        let invalid = || {
+            crate::records::RecordError::Input(
+            "Use the natural abundances, omitted isotopes and retained fraction for this subset.".into(),
+        )
+        };
+        let z = members.first().ok_or_else(invalid)?.0;
+        let masses: Vec<_> = members.iter().map(|m| m.1).collect();
+        let expected =
+            crate::types::IsotopeGroup::subset(z, &masses, self.mode).map_err(|_| invalid())?;
+        let reference = expected.subset_info().unwrap();
+        if self.omitted != reference.omitted
+            || !(self.retained_fraction > 0. && self.retained_fraction <= 1.)
+            || (self.retained_fraction - reference.retained_fraction).abs() > 1e-14
+            || members
+                .iter()
+                .zip(expected.members())
+                .any(|(&(z, _, f), (iso, w))| {
+                    z != iso.z() || !f.is_finite() || (f - w).abs() > 1e-14
+                })
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
 impl FitGroup {
+    pub fn density_scale(&self) -> f64 {
+        self.subset.as_ref().map_or(1., |s| s.density_scale())
+    }
+
     pub fn density_name(&self) -> String {
         format!("density of {}", self.name)
     }
@@ -215,6 +252,9 @@ impl FitSettings {
             }
             if group.members.is_empty() {
                 return Err(invalid("Add an isotope to each group."));
+            }
+            if let Some(info) = &group.subset {
+                info.validate_members(&group.members)?;
             }
             if !group.density.is_valid() {
                 return Err(invalid("Choose a group density start inside its bounds."));
