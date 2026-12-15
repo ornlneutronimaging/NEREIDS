@@ -726,7 +726,6 @@ pub(super) fn state_from_snapshot(
     } else {
         GuidedStep::Load
     };
-
     if state.guided_step == GuidedStep::Load
         && let Some(source) = &state.hdf5_path
     {
@@ -736,6 +735,8 @@ pub(super) fn state_from_snapshot(
         }
     }
     state.file_geometry = state.geometry;
+    let offset = state.restore_offset(snap.offset_subtracted);
+    geometry_notices.extend(offset.map(String::from));
     let mut status = geometry_notices.join(" ");
     if !status.is_empty() {
         status.push(' ');
