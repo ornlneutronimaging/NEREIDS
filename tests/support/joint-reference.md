@@ -157,3 +157,18 @@ has no error. Errors assume independent Poisson observations, fixed
 calibration and incident shape. Pixel replay restores the union grid,
 pooled rates and recorded pixel exclusions using the archived calibration,
 isotope inputs and count arms. No iteration budget is needed.
+
+## Portable map records
+
+In a full map report each floating-point plane stores finite entries as
+numbers, missing entries as null and signed infinities as "Infinity" or
+"-Infinity". Reading a null restores NaN. An absent joint record carries
+no sharing or covariance information.
+
+The optional joint field uses the V1 tag in JSON. HDF5 stores this tagged
+record as compressed UTF-8 bytes in results/map_report/joint. Pixel rows
+follow increasing detector index. Columns within each role keep their
+parameter order. Local covariance is square in local terms. Loadings
+have one row per local term and one column per shared term. With one
+local variance 1, one loading −2 and shared variance 1/4, the marginal
+variance is 1 + (−2)²/4 = 2.
