@@ -149,6 +149,7 @@ class Dataset(_Record):
             detect_pixels = eligible and _policy["detect_pixels"]
         elif detect_pixels and not eligible:
             raise _input("Pixel detection requires sample and open-beam counts in detector cubes.")
+        self._detect_pixels = detect_pixels
         cube = _cube(values)
         open_cube = None if open_beam is None else _cube(open_beam)
         errors = None if sigma is None else _cube(sigma)
