@@ -97,6 +97,7 @@ pub(crate) struct AppState {
     pub(crate) calibration: Option<nereids_physics::calibration::Calibration>,
     pub(crate) normalization_reference_ev: Option<f64>,
     pub(crate) fit_temperature: bool,
+    pub(crate) unconfirmed: nereids_io::project::settings::UnconfirmedInputs,
     pub(crate) temperature_bounds: nereids_io::project::settings::TemperatureBounds,
     /// Fit residual time-zero (μs) and flight-path scale.
     pub(crate) fit_energy_scale: bool,
@@ -312,12 +313,6 @@ impl AppState {
         .and_then(|reason| reason.missing(self.geometry))
     }
 
-    pub(crate) fn exposure_entered(&self) -> bool {
-        self.proton_charge_sample.is_some()
-            || self.proton_charge_ob.is_some()
-            || self.counts_charge_ratio_override.is_some()
-    }
-
     pub(crate) fn restore_exposure(
         &mut self,
         sample: f64,
@@ -329,9 +324,13 @@ impl AppState {
         if !entered.unwrap_or(sample != 1. || open != 1.) {
             self.proton_charge_sample = None;
             self.proton_charge_ob = None;
-            return (ratio.is_none() && self.input_mode != InputMode::TransmissionTiff).then_some(
-                "The file recorded no exposure. Enter both proton charges or a ratio in Normalize. Use ratio 1 for equal exposures.",
-            );
+            self.unconfirmed.unit_charges =
+                ratio.is_none() && (entered.is_none() || self.unconfirmed.unit_charges);
+            return (ratio.is_none() && self.input_mode != InputMode::TransmissionTiff).then_some(if self.unconfirmed.unit_charges {
+                "The saved inputs held charges of 1 and 1, a preset that records no exposure. Enter both charges or a ratio in Normalize. Use ratio 1 for equal exposures."
+            } else {
+                "The file recorded no exposure. Enter both proton charges or a ratio in Normalize. Use ratio 1 for equal exposures."
+            });
         }
         self.proton_charge_sample = (sample != 0.).then_some(sample);
         self.proton_charge_ob = (open != 0.).then_some(open);
@@ -616,6 +615,7 @@ impl Default for AppState {
             normalization_reference_ev: None,
             fit_temperature: false,
             temperature_bounds: [None; 2],
+            unconfirmed: Default::default(),
             fit_energy_scale: false,
             fit_energy_range: None,
             unweighted: false,
