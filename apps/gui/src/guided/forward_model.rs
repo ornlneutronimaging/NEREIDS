@@ -245,6 +245,11 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let Some(plot_energies) = state.fm_energies.as_ref() else {
         return;
     };
+    if let Some(p) = &state.fm_provenance {
+        for span in &p.extensions {
+            ui.label(span.to_string());
+        }
+    }
     if state.fm_spectrum_axis == SpectrumAxis::TofMicroseconds
         && let Some(reason) =
             nereids_analysis::FlightPathReason::MeasuredTime.missing(state.geometry)
