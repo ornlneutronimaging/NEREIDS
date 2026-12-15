@@ -180,6 +180,7 @@ macro_rules! session {
             rebin_applied,
             hdf5_path,
             hdf5_ob_path,
+            angles,
             nexus_metadata,
             nexus_probe_error,
             applied_event_params,
@@ -309,6 +310,15 @@ fn commit(
         _ => false,
     };
     let notices = w.notices;
+    if !failed
+        && matches!(op, Tiff | Beam)
+        && let Some(prompt) = w.angles.prompt
+    {
+        return Box::new(move |s| {
+            s.angles.prompt = Some(prompt);
+            s.notices.route(notices.latest);
+        });
+    }
     let publish = !failed || partial;
     let update: Apply = if !publish {
         Box::new(|_| {})
