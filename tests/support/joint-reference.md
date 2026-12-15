@@ -170,3 +170,29 @@ in the last bin matters only to pixels that include it. A failed fit
 retains the detector index and mask reasons. Grid shifts compare
 stationary solutions on successive levels, excluding unidentified
 directions from the standardized differences.
+
+## Resonant pixel reference
+
+Run `PYTHONPATH=tests python tests/_joint_fixtures.py` to produce
+`lean.jsonl`. A pair of 64-bin spectra at exposure ratio six uses
+PCG64 seed 20261215, 30 open counts per bin and a 3% amplitude spread.
+The six roles in order cover density, amplitude, linear and quadratic
+baseline, additive floor and temperature. P, S and F mean per pixel,
+shared and fixed. Compare fixed, shared and individual amplitudes.
+The independent conditional binomial optimum sets the reference.
+Require fitted coordinates within 0.01 reference errors, error ratios
+within 0.001 and exact fixed terms. The mean and difference of the two
+densities must match the reference variances within 0.2%. Each first
+case includes a third pixel with 100 and 80 counts under templates
+of 1000 per arm. Its beam maximum is zero and its local columns have no information. Retain its likelihood.
+The other spectra have zero detector backgrounds.
+
+## Detector and empty-arm controls
+
+Subtract detector means ten and twenty from counts 100 and 80.
+For two identical bins the density is log(3)/2 and its variance
+is (100/90² + 80/60²)/8. In a separate two-bin model the cross
+sections are zero and two. The bright counts (100,100) and (100,80)
+give shared amplitude 0.5. Adding a pixel with samples ten in both
+bins and zero open counts puts its density on zero. The common
+amplitude is then 120/200 = 0.6 and bright density log(0.6/0.4)/2.
