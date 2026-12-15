@@ -26,6 +26,8 @@ pub(crate) struct CalibrationRecord {
     moderator: Option<Pulse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grid: Option<(f64, f64, usize, usize)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    automatic_moderator_grid: bool,
 }
 
 fn law(value: SavedLaw) -> Law {
@@ -63,6 +65,7 @@ impl From<SavedCalibration> for CalibrationRecord {
             ref_energies: None,
             moderator: None,
             grid: None,
+            automatic_moderator_grid: false,
         };
         match c.resolution {
             SavedResolution::Gaussian { widths } => record.gaussian = Some(widths),
@@ -71,6 +74,7 @@ impl From<SavedCalibration> for CalibrationRecord {
                 record.kernels = Some(kernels);
             }
             SavedResolution::Moderator {
+                automatic,
                 alpha,
                 beta,
                 storage,
@@ -86,6 +90,7 @@ impl From<SavedCalibration> for CalibrationRecord {
                     burst_sigma_us,
                     channel_fwhm_us,
                 ));
+                record.automatic_moderator_grid = automatic;
                 record.grid = Some((lo, hi, n, m));
             }
         }
@@ -107,6 +112,7 @@ impl TryFrom<CalibrationRecord> for SavedCalibration {
                 Some((a, beta, r, burst_sigma_us, channel_fwhm_us)),
                 Some((lo, hi, n, m)),
             ) => SavedResolution::Moderator {
+                automatic: c.automatic_moderator_grid,
                 alpha: parse_law(a)?,
                 beta,
                 storage: parse_law(r)?,

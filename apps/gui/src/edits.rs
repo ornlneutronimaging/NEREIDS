@@ -183,7 +183,7 @@ impl Inputs {
                 unweighted: s.unweighted,
                 uncertainty_revision: s.uncertainty_revision,
                 pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
-                    ResolutionMode::Moderator { shape, grid } => {
+                    ResolutionMode::Moderator { shape, grid, .. } => {
                         PulseInput::Moderator(*shape, *grid)
                     }
                     ResolutionMode::Gaussian {
@@ -227,6 +227,7 @@ impl Inputs {
         } else if self.path != b.path {
             "Fit path"
         } else if known.is_some_and(|(x, y)| x.pulse != y.pulse)
+            || self.settings.automatic_moderator_grid != b.settings.automatic_moderator_grid
             || self.settings.extend_response_nearest != b.settings.extend_response_nearest
         {
             "Pulse settings"

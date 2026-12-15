@@ -11,6 +11,8 @@ use std::sync::{
 pub struct Moderator<P> {
     grid: SynthesisGrid,
     pub shape: [P; 6],
+    pub coverage: super::KernelCoverage,
+    pub automatic: bool,
     cache: Arc<PulseCache>,
 }
 
@@ -25,6 +27,8 @@ impl<P> Moderator<P> {
         Self {
             grid,
             shape,
+            coverage: Default::default(),
+            automatic: false,
             cache: Default::default(),
         }
     }
@@ -69,22 +73,28 @@ impl<P> Moderator<P> {
             }
             Arc::clone(&entry.as_ref().unwrap().1)
         };
-        cell.get_or_init(|| {
-            let params = IkedaCarpenterParams {
-                alpha: EnergyLaw::SqrtE { a0, a1 },
-                beta,
-                r: EnergyLaw::Const(fraction),
-                burst_sigma_us: Some(burst),
-                channel_fwhm_us: Some(channel),
-            };
-            let resolution = Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(
-                params, path, &self.grid,
-            )?));
-            self.cache.builds.fetch_add(1, Ordering::Relaxed);
-            Ok(resolution)
-        })
-        .as_ref()
-        .map_err(Clone::clone)?
-        .with_flight_path(path)
+        let mut response = cell
+            .get_or_init(|| {
+                let params = IkedaCarpenterParams {
+                    alpha: EnergyLaw::SqrtE { a0, a1 },
+                    beta,
+                    r: EnergyLaw::Const(fraction),
+                    burst_sigma_us: Some(burst),
+                    channel_fwhm_us: Some(channel),
+                };
+                let resolution = Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(
+                    params, path, &self.grid,
+                )?));
+                self.cache.builds.fetch_add(1, Ordering::Relaxed);
+                Ok(resolution)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?
+            .with_flight_path(path)?;
+        response.set_coverage(self.coverage.clone());
+        if let Resolution::IkedaCarpenter(ic) = &mut response {
+            Arc::make_mut(ic).automatic = self.automatic;
+        }
+        Ok(response)
     }
 }

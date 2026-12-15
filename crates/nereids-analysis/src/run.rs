@@ -293,7 +293,16 @@ impl<'a> Inputs<'a> {
                 grid_shape,
                 shape,
             }) => {
-                calibration::moderator(path, shape.map(Param::start), *energy_bounds, *grid_shape)?
+                let mut pulse = calibration::moderator(
+                    path,
+                    shape.map(Param::start),
+                    *energy_bounds,
+                    *grid_shape,
+                )?;
+                if let Resolution::IkedaCarpenter(ic) = &mut pulse {
+                    Arc::make_mut(ic).automatic = self.settings.automatic_moderator_grid;
+                }
+                pulse
             }
         };
         resolution.set_coverage(self.coverage.clone());
