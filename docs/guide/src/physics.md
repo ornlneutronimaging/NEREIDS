@@ -21,9 +21,9 @@ tabulated phase shifts are unsupported.
 The plan adds File 3 backgrounds to resolved and unresolved cross sections.
 In an unresolved range with LSSF=1, File 3 supplies the full cross section.
 With LSSF=0, the plan evaluates the infinitely dilute averages in ENDF-102
-D.86–D.90 and D.99. It includes
-the competitive contribution in the File 2 total. A File 3 background that
-also includes this contribution can double count it.
+D.86–D.90 and D.99. GX enters the total width in File 2. File 3 alone
+supplies the competitive cross section (D.3.3). The grid refinement
+test includes the competitive partial and the sum of all four partials.
 
 Each independent fluctuating width uses 48-point Gauss–Legendre quadrature
 over the width divided by its mean, transformed as 100t⁴ for 0 ≤ t ≤ 1.
