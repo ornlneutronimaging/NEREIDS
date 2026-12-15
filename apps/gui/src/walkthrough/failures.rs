@@ -568,6 +568,7 @@ pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     if gui.state().state.input_mode != crate::state::InputMode::Hdf5Event {
         replace_kind(gui, "Event file");
     }
+    configuration::bin_window(gui);
     std::fs::rename(&events, root.join("moved.h5")).unwrap();
     dispatch(gui, Role::Button, "Bin events");
     check(
@@ -645,9 +646,6 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
     press(gui, "Replace");
     for mode in [InputMode::Hdf5Histogram, InputMode::Hdf5Event] {
         let s = &mut gui.state_mut().state;
-        s.event_tof_min_us = 400.;
-        s.event_tof_max_us = 560.;
-        s.event_n_bins = 16;
         s.event_height = 1;
         s.event_width = 1;
         step(gui, GuidedStep::Load);
@@ -655,6 +653,7 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
         press(gui, "Replace");
         if mode == InputMode::Hdf5Event {
             replace_kind(gui, "Event file");
+            configuration::bin_window(gui);
         }
         pick(gui, "Choose open beam", &file);
         if mode == InputMode::Hdf5Event {
