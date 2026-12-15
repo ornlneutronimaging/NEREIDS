@@ -632,6 +632,7 @@ pub(crate) fn fit_poisson(
                     let score_bound = (2. * GAIN_ROUNDOFF * scoring.fitted_deviance).sqrt();
                     if report_roundoff && !stationary && score_bound > SCORE_TOLERANCE {
                         log::warn!(
+                            score_bound = score_bound, score_tolerance = SCORE_TOLERANCE;
                             "Poisson fit stopped at deviance round-off. The local quadratic model gives a projected score bound of {score_bound:.3e} (score tolerance {SCORE_TOLERANCE:.1e})."
                         );
                     }

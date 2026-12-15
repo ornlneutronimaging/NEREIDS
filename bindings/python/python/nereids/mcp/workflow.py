@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -362,6 +363,10 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
 def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, crop_to_max_pixels=False):
     args, names, data_path, *_, crop, used = _inputs(base, manifest, False, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     result = legacy_fit(fit(*args))
+    if result._report.region_warning:
+        warnings.warn(result._report.region_warning, stacklevel=2)
+    if result.termination == "roundoff":
+        warnings.warn(result._report.termination, stacklevel=2)
     data, selection = args[:2]
     observed = spectrum(data, selection)
     if data.sigma is not None:
@@ -414,6 +419,12 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         base, manifest, True, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     data = args[0]
     result = legacy_map(fit_map(*args), keep, data)
+    if result._report.region_warning:
+        warnings.warn(result._report.region_warning, stacklevel=2)
+    stopped = int(np.count_nonzero(result._report.fitted & ~result.converged_map))
+    if stopped:
+        unit = "pixel" if stopped == 1 else "pixels"
+        warnings.warn(f"{stopped} {unit} stopped at deviance round-off before convergence.", stacklevel=2)
     if output_dir is None:
         return {"inputs_used": used}
     energies = data.energies_ev

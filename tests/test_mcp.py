@@ -1,4 +1,7 @@
 import json
+import warnings
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from pathlib import Path
 
 import numpy as np
@@ -38,10 +41,12 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         check_nexus_masks(tmp_path, IRON)
         _check_nexus_flight_path(tmp_path, monkeypatch)
         _check_reference_density()
+        _check_tool_warnings(monkeypatch, tmp_path)
         iron = server._components({}, [IRON], tmp_path)[0]["isotopes"][0][0]
         monkeypatch.setitem(server._registry, "Fe-56", iron)
         with pytest.raises(ValueError, match="instrument response"):
             server.compute_transmission("Fe-56", .00015, n_points=3)
+        _check_calibration_warnings()
         grid = dict(energy_min=45., energy_max=55., n_points=65)
         direct = server.compute_transmission("Fe-56", .00015, **grid, resolution={"kind": "none"})
         assert direct["provenance"]["instrument"] == "None"
@@ -122,6 +127,9 @@ def _check_manifest(tmp_path, case, monkeypatch):
     dry = server.process_resonance_dataset(str(path), dry_run=True)
     assert not (tmp_path / "output").exists()
     run = server.process_resonance_dataset(str(path))
+    assert validation["warnings"] == dry["warnings"] == dry["validation"]["warnings"] == run["warnings"]
+    if accepted:
+        assert json.loads(Path(run["summary_json"]).read_text())["warnings"] == run["warnings"]
     assert validation["valid"] == dry["success"] == run["success"] == accepted, (validation, run)
     if accepted:
         result = run["results"]
@@ -278,7 +286,15 @@ def _check_cube_mean(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="instrument response"):
         workflow._process_single_spectrum(tmp_path, manifest, None)
     config["resolution"] = {"kind": "none"}
-    fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
+    manifest_path = tmp_path / "manifest_intermediate.md"
+    manifest["frontmatter"]["tool"] = "nereids"
+    config["mode"] = "single_spectrum"
+    manifest_path.write_text("---\n" + json.dumps(manifest["frontmatter"]) + "\n---\n")
+    response = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
+    assert response["success"], response
+    fit = response["results"]
+    assert "region_warning" not in fit
+    assert not any("low-count bias" in w for w in response["warnings"])
     assert fit["provenance"]["settings"]["instrument"] == "None"
     assert fit["normalization"][0] == pytest.approx(.8)
     assert fit["errors_scaled_by_residual_variance"]
@@ -309,6 +325,9 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert cropped["map_shape"] == [1, 1] and cropped["status_counts"]["masked"] == 0
     with np.load(cropped["output_npz"]) as out:
         np.testing.assert_array_equal(out["status"], [[1]])
+    np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.], transmission=values)
+    averaged = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
+    assert averaged["results"]["region_warning"] in averaged["warnings"]
     samples = np.broadcast_to([[[80, 0, 50]]], (3, 1, 3))
     np.savez(tmp_path / "counts.npz", sample_counts=samples, open_beam_counts=np.full_like(samples, 100),
              tof_edges_us=[98., 99., 100., 101.], dead_pixels=[[False, False, True]])
@@ -348,13 +367,29 @@ def _check_cube_mean(tmp_path, monkeypatch):
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["exposure_source"] == "explicit" and mapped["detected_count"] == 0
 
-    samples = np.array([500_000_000, 1_500_000_016])[:, None, None]
+    samples = np.broadcast_to(np.array([500_000_000, 1_500_000_016])[:, None, None], (2, 5, 5)).copy()
+    samples[:, 0, 0] *= 2
     opened = np.full_like(samples, 1_000_000_000)
+    opened[:, 0, 0] *= 2
     np.savez(tmp_path / "counts.npz", sample_counts=samples, open_beam_counts=opened,
              tof_edges_us=[100., 101., 102.])
     config["fit"]["keep_map_spectra"] = True
-    mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
-    assert mapped["status_counts"]["fitted"] == 1 and mapped["n_converged"] == 0
+    config["mode"] = "density_map"
+    manifest_path.write_text("---\n" + json.dumps(manifest["frontmatter"]) + "\n---\n")
+    response = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
+    assert response["success"], response
+    dry = server.process_resonance_dataset(str(manifest_path), dry_run=True)
+    assert dry["warnings"] == dry["validation"]["warnings"] == response["warnings"]
+    message, = response["warnings"]
+    assert "25 pixels stopped at deviance round-off" in message
+    assert "Poisson round-off warnings: 25," in message
+    expected = (samples + opened) / 2
+    half_deviance = (samples * np.log(samples / expected) + opened * np.log(opened / expected)).sum(axis=0)
+    bound = np.sqrt(128 * np.finfo(float).eps * half_deviance.max())
+    assert float(message.split("maximum projected score bound ")[1].split()[0]) == pytest.approx(bound, rel=5e-4)
+    assert json.loads(Path(response["summary_json"]).read_text())["warnings"] == response["warnings"]
+    mapped = response["results"]
+    assert mapped["status_counts"]["fitted"] == 25 and mapped["n_converged"] == 0
     with np.load(mapped["output_npz"]) as out:
         for key in ("expected_sample", "expected_open"):
             np.testing.assert_allclose(out[key], (samples + opened) / 2, rtol=1e-14)
@@ -411,3 +446,90 @@ def _check_reference_density():
             tool(*args, [entry], {})
         with pytest.raises(ValueError, match="initial_density.*density"):
             tool(*args, [], {"groups": [{"name": "Fe", "members": [entry | {"fraction": 1.}]}]})
+
+
+def _check_tool_warnings(monkeypatch, tmp_path):
+    nr = server.nereids
+    source = Path(__file__).parent / "data/synthetic/mf3_mt91_decreasing.endf"
+
+    def load(*args, **kwargs):
+        return nr.load_endf_file(str(source))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(server, "_registry", {})
+        patch.setattr(nr, "load_endf", load)
+        for _ in range(2):
+            messages = server.load_endf("Hf-178")["warnings"]
+            assert any("MF=3 MT=91" in warning for warning in messages)
+        assert server.get_resonance_parameters("Hf-178")["warnings"] == []
+        assert server.list_isotopes(26)["isotopes"]
+
+        bad = tmp_path / "bad.endf"
+        text = source.read_text()
+        capture = [line.replace("7237 3 91", "7237 3102") for line in text.splitlines() if "7237 3 91" in line]
+        bad.write_text(text.rstrip() + "\n" + "\n".join(capture) + "\n")
+        patch.setattr(nr, "load_endf", lambda *a, **kw: nr.load_endf_file(str(bad)))
+        with pytest.raises(ValueError, match="MT=102") as failure:
+            server.load_endf("Hf-178")
+        assert "MT=91" in str(failure.value)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(ValueError, match="MT=102"):
+                nr.load_endf_file(str(bad))
+            with pytest.raises(UserWarning, match="MT=91"):
+                nr.load_endf_file(str(source))
+
+        errors = []
+        for entry in (IRON, {"isotope": "Hf-178", "endf_file": str(source)}):
+            with pytest.raises(nr.AnalysisError) as failure:
+                server.calibrate_transmission([1.], [1.], [1.], [dict(entry, initial_density=.02)],
+                                              dict(t0_us=0., flight_path_m=10., resolution="none"))
+            errors.append(failure.value)
+        assert (errors[0].kind, errors[0].detail) == (errors[1].kind, errors[1].detail)
+        assert "MT=91" in errors[1].warnings[0]
+
+        first, attempted, entered, release = Event(), Event(), Event(), Event()
+
+        def lookup(z):
+            if z == 1:
+                first.set()
+                assert attempted.wait(1)
+                entered.wait(.1)
+            else:
+                entered.set()
+                assert release.wait(1)
+            warnings.warn(str(z))
+            return []
+
+        def second():
+            attempted.set()
+            return server.list_isotopes(2)
+
+        filters = warnings.filters.copy()
+        patch.setattr(nr, "natural_isotopes", lookup)
+        with ThreadPoolExecutor(2) as pool:
+            a = pool.submit(server.list_isotopes, 1)
+            assert first.wait(1)
+            b = pool.submit(second)
+            try:
+                one = a.result()
+            finally:
+                release.set()
+            two = b.result()
+        assert one["warnings"] == ["1"] and two["warnings"] == ["2"]
+        assert warnings.filters == filters
+
+
+def _check_calibration_warnings():
+    result = server.compute_transmission("Fe-56", .02, energy_min=45., energy_max=55., n_points=65,
+                                         resolution="none", temperature_k=0.)
+    times = 1e7 * np.sqrt(1.67492749804e-27 / (2 * 1.602176634e-19 * np.array(result["energies"])[::-1]))
+    edges = np.r_[times[0] - np.diff(times)[0] / 2, (times[:-1] + times[1:]) / 2, times[-1] + np.diff(times)[-1] / 2]
+    beam = np.full(len(times), 10**9)
+    sample = np.rint(beam * result["transmission"][::-1]).astype(int)
+    for density, stop in ((.03, "roundoff"), (.02, "stationary")):
+        response = server.calibrate_counts(sample.tolist(), beam.tolist(), edges.tolist(),
+                                           [dict(IRON, initial_density=density)],
+                                           dict(t0_us=.02, flight_path_m=10.001, temperature_k=0., c=1., resolution="none"))
+        assert response["fit_statistics"]["termination"] == stop
+        assert any("Calibration stopped" in w for w in response["warnings"]) == (stop == "roundoff")
