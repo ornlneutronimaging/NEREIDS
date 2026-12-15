@@ -510,23 +510,25 @@ fn doppler_broaden<'py>(
 /// - `flight_path_m` — Flight path length in meters (source to detector).
 /// - `delta_t_us` — Gaussian timing width W = √2 σ in microseconds.
 /// - `delta_l_m` — Gaussian flight path width W = √2 σ in meters.
+/// - `ends` — "supported" for NaN outside the input support or "nearest" to hold endpoint values.
 ///
 /// # Returns
-///     1D numpy array of resolution-broadened values.
+///     1D numpy array with the unsupported count and extended energy ranges in `provenance`.
 ///
 /// # References
 ///     SAMMY Manual Section 3.2 (Resolution Broadening).
 #[pyfunction]
-#[pyo3(signature = (energies, cross_sections, flight_path_m, delta_t_us, delta_l_m, delta_e_us=0.0))]
+#[pyo3(signature = (energies, cross_sections, flight_path_m, delta_t_us, delta_l_m, delta_e_us=0.0, *, ends))]
 fn resolution_broaden<'py>(
-    py: Python<'py>,
-    energies: PyReadonlyArray1<f64>,
+    energies: PyReadonlyArray1<'py, f64>,
     cross_sections: PyReadonlyArray1<f64>,
     flight_path_m: f64,
     delta_t_us: f64,
     delta_l_m: f64,
     delta_e_us: f64,
+    ends: &str,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let py = energies.py();
     let e = energies.as_slice()?;
     let xs = cross_sections.as_slice()?;
 
@@ -541,26 +543,46 @@ fn resolution_broaden<'py>(
     let params = GaussianParams::new(flight_path_m, delta_t_us, delta_l_m, delta_e_us)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
 
-    if delta_t_us == 0.0 && delta_l_m == 0.0 && delta_e_us == 0.0 {
-        return Ok(PyArray1::from_vec(py, xs.to_vec()));
-    }
-
-    let e_owned = e.to_vec();
-    let xs_owned = xs.to_vec();
-
-    let result =
-        py.detach(move || sampled_resolution(&Resolution::Gaussian(params), &e_owned, &xs_owned));
-    let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{}", e)))?;
-    Ok(PyArray1::from_vec(py, result))
+    sampled_resolution(py, Resolution::Gaussian(params), e, xs, ends)
 }
 
-fn sampled_resolution(
-    res: &Resolution,
+fn sampled_resolution<'py>(
+    py: Python<'py>,
+    res: Resolution,
     energies: &[f64],
     spectrum: &[f64],
-) -> Result<Vec<f64>, resolution::ResolutionError> {
-    let grid = resolution::working_grid(energies, res, &[], 0)?;
-    res.broaden(&grid, &grid.extend_spectrum(spectrum)?)
+    ends: &str,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    use resolution::SpectrumEnds;
+    let choice = match ends {
+        "supported" => SpectrumEnds::Supported,
+        "nearest" => SpectrumEnds::Nearest,
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Choose ends='supported' or ends='nearest'.",
+            ));
+        }
+    };
+    let energies = energies.to_vec();
+    let spectrum = spectrum.to_vec();
+    let resolution::SampledSpectrum {
+        values,
+        unsupported_points,
+        extensions,
+    } = py
+        .detach(move || res.broaden_sampled(&energies, &spectrum, choice))
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    let result = PyArray1::from_vec(py, values).call_method1(
+        "view",
+        (py.import("nereids.analysis")?.getattr("_Prediction")?,),
+    )?;
+    let record = serde_json::json!({
+        "ends": ends,
+        "unsupported_points": unsupported_points,
+        "extensions": extensions,
+    });
+    result.setattr("provenance", super::analysis::record(py, &record)?)?;
+    Ok(result.cast_into()?)
 }
 
 /// Load a tabulated resolution function from a VENUS/FTS-format file.
@@ -610,16 +632,18 @@ fn load_resolution(
 /// - `energies` — Energy grid in eV (1D numpy array, sorted ascending).
 /// - `spectrum` — Values to broaden (1D numpy array, same length).
 /// - `resolution` — TabulatedResolution or IkedaCarpenter.
+/// - `ends` — "supported" for NaN outside the input support or "nearest" to hold endpoint values.
 ///
 /// # Returns
-///     1D numpy array of resolution-broadened values.
+///     1D numpy array with the unsupported count and extended energy ranges in `provenance`.
 #[pyfunction]
-#[pyo3(name = "apply_resolution")]
+#[pyo3(name = "apply_resolution",signature=(energies,spectrum,resolution,*,ends))]
 fn py_apply_resolution<'py>(
     py: Python<'py>,
     energies: PyReadonlyArray1<f64>,
     spectrum: PyReadonlyArray1<f64>,
     resolution: PyResolution,
+    ends: &str,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let e = energies.as_slice()?;
     let s = spectrum.as_slice()?;
@@ -633,14 +657,7 @@ fn py_apply_resolution<'py>(
     }
     validate_energy_grid(e)?;
 
-    let res_fn = resolution.into();
-
-    let e_owned = e.to_vec();
-    let s_owned = s.to_vec();
-
-    let result = py.detach(move || sampled_resolution(&res_fn, &e_owned, &s_owned));
-    let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{}", e)))?;
-    Ok(PyArray1::from_vec(py, result))
+    sampled_resolution(py, resolution.into(), e, s, ends)
 }
 
 #[pyfunction]

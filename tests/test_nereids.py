@@ -487,7 +487,25 @@ def test_beer_lambert():
 
 
 def test_resolution_broaden():
-    np.testing.assert_array_equal(nr.resolution_broaden(E, np.array([2., 4., 8.]), 10., 0., 0.), [2, 4, 8])
+    args = E, np.array([2., 4., 8.]), 10., 0., 0.
+    with pytest.raises(TypeError, match="ends"):
+        nr.resolution_broaden(*args)
+    identity = nr.resolution_broaden(*args, ends="supported")
+    np.testing.assert_array_equal(identity, [2, 4, 8])
+    assert identity.provenance == {"ends": "supported", "unsupported_points": 0, "extensions": []}
+    energy = np.array([nr.tof_to_energy(t, 10.) for t in np.linspace(120., 80., 161)])
+    data = np.linspace(.1, .9, len(energy))
+    supported = nr.resolution_broaden(energy, data, 10., 1., 0., ends="supported")
+    nearest = nr.resolution_broaden(energy, data, 10., 1., 0., ends="nearest")
+    used = np.isfinite(supported)
+    assert not used[0] and used[80] and not used[-1]
+    assert supported.provenance["unsupported_points"] == np.count_nonzero(~used)
+    assert supported.provenance["extensions"] == []
+    left, right = nearest.provenance["extensions"]
+    assert left["start"] < left["end"] == energy[0]
+    assert right["end"] > right["start"] == energy[-1]
+    assert np.isfinite(nearest).all()
+    np.testing.assert_array_equal(supported[used], nearest[used])
 
 
 @pytest.fixture
@@ -503,7 +521,18 @@ def test_load_resolution(tabulated):
 
 
 def test_apply_resolution(tabulated):
-    np.testing.assert_allclose(nr.apply_resolution(E, np.full(3, .75), tabulated), .75)
+    args = E, np.full(3, .75), tabulated
+    with pytest.raises(TypeError, match="ends"):
+        nr.apply_resolution(*args)
+    with pytest.raises(ValueError, match="nearest"):
+        nr.apply_resolution(*args, ends="zero")
+    nearest = nr.apply_resolution(*args, ends="nearest")
+    np.testing.assert_allclose(nearest, .75)
+    tables = {s["table"] for s in nearest.provenance["extensions"]}
+    assert tables == {"tabulated response", "sampled spectrum"}
+    supported = nr.apply_resolution(*args, ends="supported")
+    assert np.isnan(supported[[0, -1]]).all()
+    assert all(s["table"] != "sampled spectrum" for s in supported.provenance["extensions"])
 
 
 def _trace_contrast():

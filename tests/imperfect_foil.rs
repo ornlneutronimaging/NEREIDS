@@ -92,6 +92,23 @@ fn standard_errors(cal: &nereids_physics::calibration::Calibration) -> Vec<Optio
         .collect()
 }
 
+fn check_errors(cal: &nereids_physics::calibration::Calibration, expected: [Option<f64>; 4]) {
+    let errors = standard_errors(cal);
+    assert_eq!(errors.len(), expected.len());
+    for (i, (actual, reference)) in errors.iter().zip(expected).enumerate() {
+        if let Some(v) = reference {
+            assert!(
+                actual.is_some_and(|x| (0.5 * v..=2. * v).contains(&x)),
+                "error {i}: {actual:?}, reference {v}"
+            );
+        } else {
+            assert_eq!(cal.values[i], 0.);
+            assert_eq!(cal.active_bounds[i], Some(counts::CalibrationBound::Lower));
+            assert!(actual.is_none());
+        }
+    }
+}
+
 fn calibration_checks(
     role: &str,
     values: &[f64],
@@ -285,6 +302,17 @@ fn imperfect_foil_solver_recovery() {
                         Some(_) => assert!(row[i].is_none()),
                     }
                 }
+                if !reduced {
+                    check_errors(
+                        &cal,
+                        [
+                            Some(0.225675514),
+                            Some(8.38378139e-5),
+                            Some(0.077931810),
+                            Some(0.000441308435),
+                        ],
+                    );
+                }
                 calibration_checks(
                     "counts",
                     &cal.values,
@@ -406,6 +434,17 @@ fn imperfect_foil_solver_recovery() {
                 else {
                     unreachable!()
                 };
+                if !reduced {
+                    check_errors(
+                        &c,
+                        [
+                            Some(0.00108308392),
+                            Some(7.85530540e-5),
+                            None,
+                            Some(0.00042800596),
+                        ],
+                    );
+                }
                 calibration_checks(
                     "transmission",
                     &c.values,

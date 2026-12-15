@@ -111,7 +111,7 @@ impl WorkingGrid {
     }
 
     /// Extend sampled data with constant endpoint values.
-    pub fn extend_spectrum(&self, values: &[f64]) -> Result<Vec<f64>, ResolutionError> {
+    fn extend_nearest(&self, values: &[f64]) -> Result<Vec<f64>, ResolutionError> {
         if values.len() != self.data_indices.len()
             || self.data_indices.iter().any(|&i| i >= self.energies.len())
             || self.data_indices.windows(2).any(|i| i[0] >= i[1])
@@ -288,4 +288,75 @@ pub fn working_grid(
     }
     grid.prepared = Some(Arc::new(Prepared::new(&grid, resolution)));
     Ok(grid)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpectrumEnds {
+    Supported,
+    Nearest,
+}
+
+pub struct SampledSpectrum {
+    pub values: Vec<f64>,
+    pub unsupported_points: usize,
+    pub extensions: Vec<nereids_core::records::TableExtension>,
+}
+
+impl Resolution {
+    /// Broaden a sampled spectrum, marking unsupported values with NaN or holding its endpoints.
+    pub fn broaden_sampled(
+        &self,
+        energies: &[f64],
+        values: &[f64],
+        ends: SpectrumEnds,
+    ) -> Result<SampledSpectrum, ResolutionError> {
+        let mut response = self.clone();
+        if response
+            .coverage()
+            .is_some_and(super::KernelCoverage::allows_nearest)
+        {
+            response.set_coverage(super::KernelCoverage::nearest());
+        }
+        let grid = working_grid(energies, &response, &[], 0)?;
+        let spectrum = grid.extend_nearest(values)?;
+        let mut result = SampledSpectrum {
+            values: Vec::with_capacity(values.len()),
+            unsupported_points: 0,
+            extensions: vec![],
+        };
+        let Some(prepared) = &grid.prepared else {
+            result.values = spectrum;
+            return Ok(result);
+        };
+        let first = grid.data_indices[0];
+        let last = grid.data_indices[values.len() - 1];
+        let mut low = first;
+        let mut high = last;
+        for row in &prepared.rows {
+            let (start, end) = row.span()?;
+            if start < first || end > last {
+                result.unsupported_points += 1;
+                if ends == SpectrumEnds::Supported {
+                    result.values.push(f64::NAN);
+                    continue;
+                }
+                low = low.min(start);
+                high = high.max(end);
+            }
+            result.values.push(row.apply(&spectrum)?);
+        }
+        response.check_range(grid.energies[low], grid.energies[high])?;
+        if let Some(coverage) = response.coverage() {
+            result.extensions = coverage.extensions();
+        }
+        let padding = super::KernelCoverage::nearest();
+        padding.check(
+            "sampled spectrum",
+            energies,
+            grid.energies[low],
+            grid.energies[high],
+        )?;
+        result.extensions.extend(padding.extensions());
+        Ok(result)
+    }
 }

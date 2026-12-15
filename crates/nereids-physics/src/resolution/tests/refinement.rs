@@ -408,12 +408,3 @@ pub(super) fn short_cells() {
     });
     assert!(seen);
 }
-
-pub(super) fn triangle(path: f64) -> Resolution {
-    Resolution::Tabulated(Arc::new({
-        let mut t =
-            TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", path).unwrap();
-        t.coverage = KernelCoverage::nearest();
-        t
-    }))
-}
