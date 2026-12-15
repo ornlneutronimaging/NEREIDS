@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- The GUI rounds estimates directly to the decimal place set by the error,
+  even for very large values.
+- Opening a project identifies skipped text maps. If the saved inputs are
+  unreadable, the GUI marks the inputs of recovered fits and maps as unknown.
+
 - The GUI shows positive standard errors with two significant digits and
   rounds each estimate to the same decimal place. Saved and exported values
   keep their existing precision.
