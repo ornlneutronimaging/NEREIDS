@@ -32,6 +32,13 @@ pub(crate) fn summary_card(
                 ui.label(span.to_string());
             }
         }
+        let warning = result
+            .report
+            .as_ref()
+            .and_then(|r| r.weight_warning.as_deref());
+        if let Some(warning) = warning {
+            ui.label(warning);
+        }
         ui.label(nereids_io::export::MAP_STATISTICS);
 
         if let Some(mean_chi2) =
@@ -42,7 +49,7 @@ pub(crate) fn summary_card(
                 q::metric(counts.is_some()),
                 q::QUALITY.value(mean_chi2)
             ));
-            if uncertainty_is_estimated && counts.is_none() {
+            if uncertainty_is_estimated && counts.is_none() && warning.is_none() {
                 ui.label(
                     egui::RichText::new("Standard errors scaled by the residual variance")
                         .small()
@@ -669,6 +676,9 @@ pub(crate) fn export_markdown(
         .and_then(|m| m.provenance.scattering_limit.as_ref())
     {
         provenance.push(("Scattering".into(), limit.warning.clone()));
+    }
+    if let Some(warning) = maps.report.as_ref().and_then(|m| m.weight_warning.as_ref()) {
+        provenance.push(("Transmission weights".into(), warning.clone()));
     }
     if let Some(note) = maps.report.as_deref().and_then(map_bound_note) {
         provenance.push(("Fit bounds".into(), note));
