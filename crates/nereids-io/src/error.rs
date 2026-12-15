@@ -119,7 +119,7 @@ impl IoError {
                 "The images contain invalid counts. Check the data format or supply corrected counts."
             }
             Self::EdgeMismatch { .. } => {
-                "The sample and open beam use different bin edges. Choose matching time bins."
+                "The sample and open beam have different time axes. Check the bin edges and recorded file offsets."
             }
             Self::PixelMask(_) => {
                 "The declared pixel mask does not fit. Reload data with matching mask dimensions."

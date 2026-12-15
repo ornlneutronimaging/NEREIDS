@@ -71,6 +71,14 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 &mut state.file_geometry.flight_path_m,
                 state.calibration.is_some(),
             );
+            super::configure::geometry_field(
+                ui,
+                q::ORIGIN.name,
+                q::ORIGIN.unit,
+                &mut state.geometry.time_zero_us,
+                &mut state.file_geometry.time_zero_us,
+                state.calibration.is_some(),
+            );
             if previous != state.geometry {
                 state.before_calibration = None;
                 state.calibration = None;
@@ -78,14 +86,15 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 super::normalize::beamline_changed(state);
             }
             energy_range(ui, state);
-            let valid_range = state.draft_binning().is_some();
+            let complete = state.draft_binning().is_some();
+            let valid_range = complete && positive_start(state);
             crate::theme::enabled_ui(ui, valid_range, |ui| {
                 if ui.button("Bin events").clicked() {
                     crate::edits::replace(state, "bin the events".into(), |s| {
                         crate::jobs::start(s, crate::notice::Operation::Events, histogram_events)
                     });
                 }
-                if !valid_range {
+                if !complete {
                     ui.label(
                         egui::RichText::new(q::INVALID_TIME)
                             .small()
@@ -97,6 +106,21 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
+fn offset_us(state: &AppState) -> Option<f64> {
+    state
+        .nexus_metadata
+        .as_ref()?
+        .tof_offset_ns
+        .map(|ns| ns / 1000.)
+}
+
+fn positive_start(state: &AppState) -> bool {
+    state.event_tof_min_us.is_none_or(|start| {
+        start - offset_us(state).unwrap_or_default()
+            > state.geometry.time_zero_us.unwrap_or_default()
+    })
+}
+
 fn energy_range(ui: &mut egui::Ui, state: &AppState) {
     let (Some(start), Some(end)) = (state.event_tof_min_us, state.event_tof_max_us) else {
         return;
@@ -104,16 +128,16 @@ fn energy_range(ui: &mut egui::Ui, state: &AppState) {
     if start >= end {
         return;
     }
+    if !positive_start(state) {
+        ui.label("Choose a later start for positive flight times after the file offset and time origin (nominally 0 µs).");
+        return;
+    }
     let Some(flight_path_m) = state.geometry.flight_path_m else {
         ui.label("Enter the flight path to see the energy range.");
         return;
     };
-    let offset = state
-        .nexus_metadata
-        .as_ref()
-        .and_then(|m| m.tof_offset_ns)
-        .unwrap_or_default()
-        / 1000.;
+    let file_offset = offset_us(state);
+    let offset = file_offset.unwrap_or_default();
     let scale = nereids_core::units::EnergyScale {
         flight_path_m,
         t0_us: state.geometry.time_zero_us.unwrap_or_default(),
@@ -123,18 +147,29 @@ fn energy_range(ui: &mut egui::Ui, state: &AppState) {
         scale.energy_ev(start - offset),
     );
     if lo.is_finite() && hi.is_finite() {
-        let origin = if state.geometry.time_zero_us.is_some() {
+        let correction = if file_offset.is_some() {
+            " (file offset subtracted)"
+        } else {
+            ""
+        };
+        let origin = if state.geometry.time_zero_us.is_some()
+            && !(file_offset.is_some()
+                && state.geometry.time_zero_us == state.file_geometry.time_zero_us
+                && state.geometry.time_zero_us == Some(0.))
+        {
             ""
         } else {
             " (nominal time origin 0 µs)"
         };
         ui.label(format!(
-            "Energy range {} to {} eV{origin}",
+            "Energy range {} to {} eV{correction}{origin}",
             q::ENERGY.value(lo),
             q::ENERGY.value(hi)
         ));
     } else {
-        ui.label("Energy range requires positive flight times after time corrections.");
+        ui.label(
+            "Energy requires a flight time longer than light takes to travel the flight path.",
+        );
     }
 }
 
@@ -145,6 +180,15 @@ pub(crate) fn histogram_events(state: &mut AppState) {
         None => return,
     };
 
+    if !positive_start(state) {
+        state.notices.io(
+            crate::notice::Operation::Events,
+            nereids_io::error::IoError::InvalidParameter(
+                "Choose a later start for positive flight times after the file offset and time origin (nominally 0 µs).".into(),
+            ),
+        );
+        return;
+    }
     let Some(params) = state.draft_binning() else {
         state.notices.io(
             crate::notice::Operation::Events,
