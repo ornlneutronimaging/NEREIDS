@@ -127,42 +127,8 @@ pub(super) fn check_grid(gui: &Gui, grid: crate::fit_display::GridDiagnostics) {
     ));
 }
 
-pub(super) fn region(gui: &mut Gui) {
-    let start = Instant::now();
-    let label = match gui.state().state.fit_input {
-        FitInput::RawCounts => "Sample counts at the selected time bin",
-        FitInput::NormalizedTransmission => "Transmission at the selected time bin",
-    };
-    let rect = gui.get(By::new().role(Role::Button).label(label)).rect();
-    let at = |x, y| rect.min + egui::vec2(x * rect.width(), y * rect.height());
-    let a = at(0.12, 0.2);
-    let b = at(0.38, 0.6);
-    for (pos, pressed) in [
-        (a, None),
-        (a, Some(true)),
-        (a + egui::vec2(8., 0.), None),
-        (b, None),
-        (b, Some(false)),
-    ] {
-        let input = gui.input_mut();
-        input.modifiers = egui::Modifiers::SHIFT;
-        input.events.push(match pressed {
-            Some(pressed) => egui::Event::PointerButton {
-                pos,
-                pressed,
-                button: egui::PointerButton::Primary,
-                modifiers: egui::Modifiers::SHIFT,
-            },
-            None => egui::Event::PointerMoved(pos),
-        });
-        gui.step();
-    }
-    gui.input_mut().modifiers = egui::Modifiers::NONE;
-    gui.step();
-    eprintln!("Region selection: {:?}", start.elapsed());
-    let roi = gui.state().state.rois.last().unwrap();
-    assert!(roi.x_end <= 8 && roi.x_start < roi.x_end && roi.y_start < roi.y_end);
-}
+mod selection;
+pub(super) use selection::region;
 
 #[test]
 #[ignore = "slow: physical two-isotope region fit and GUI round trip"]
@@ -651,7 +617,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     launch_map(gui);
     feedback::settle(gui);
     let maps = gui.state().state.spatial_result.as_ref().unwrap();
-    assert_eq!(maps.n_converged, 2, "{:?}", maps.warnings);
+    assert_eq!(maps.n_converged, Some(2), "{:?}", maps.warnings);
     for &density in maps.density_plane(0, false).unwrap() {
         assert!((density - std::f64::consts::LN_2).abs() < 1e-5);
     }
@@ -659,6 +625,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
         maps.density_plane(0, true).unwrap()[[0, 1]] > maps.density_plane(0, true).unwrap()[[0, 0]]
     );
     let previous = maps.report.clone().unwrap();
+    super::configuration::map_outcomes(gui, &previous);
     let mut empty = (*previous).clone();
     empty.complete = false;
     empty.estimates.clear();
@@ -693,7 +660,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
                 .is_disabled()
         );
         let kept = state.spatial_result.as_ref().unwrap();
-        assert_eq!(kept.n_converged, 2);
+        assert_eq!(kept.n_converged, Some(2));
         assert!(std::sync::Arc::ptr_eq(
             &previous,
             kept.report.as_ref().unwrap()
@@ -714,7 +681,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     assert_eq!(state.guided_step, GuidedStep::Results);
     let restarted = state.spatial_result.as_ref().unwrap();
     assert!(!restarted.partial());
-    assert_eq!(restarted.n_converged, 2);
+    assert_eq!(restarted.n_converged, Some(2));
     assert!(restarted.density_plane(0, false).is_some());
     gui.get_by_label("Density (atoms/barn)");
 }

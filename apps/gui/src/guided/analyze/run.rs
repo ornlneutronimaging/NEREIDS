@@ -262,7 +262,11 @@ pub(crate) fn execute(
             )?;
             let message = nereids_analysis::map_failure(&report);
             let (mut map, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(report));
-            let detail = format!("{} of {} pixels converged", map.n_converged, map.n_total);
+            let detail = format!(
+                "{} of {} pixels converged",
+                map.n_converged.unwrap(),
+                map.n_total.expect("a fitted map has a pixel total")
+            );
             state.log_provenance(
                 crate::state::ProvenanceEventKind::AnalysisRun,
                 detail.clone(),

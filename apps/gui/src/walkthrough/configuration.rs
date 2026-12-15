@@ -754,3 +754,4 @@ mod units;
 pub(super) use units::event_units;
 
 mod statistics;
+pub(super) use statistics::{check_statistics, map_outcomes};

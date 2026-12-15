@@ -136,3 +136,118 @@ pub(super) fn fit(gui: &mut Gui) {
         h.get_by_label_contains(&label);
     }
 }
+
+pub(in crate::walkthrough) fn check_statistics(report: &str) {
+    assert!(report.contains("| Hf (nat) | 1.000000e0 |"));
+    assert!(report.contains("Converged: 1. Other pixel outcomes unavailable."));
+    assert!(!report.contains("failed:"));
+    assert!(report.contains("Pixel errors may be correlated"));
+}
+pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_analysis::MapReport) {
+    use nereids_analysis::{PixelCounts, ROUNDOFF_CODE, pixel_counts, pixel_status};
+    let mut stale = original.clone();
+    stale.status = ndarray::arr2(&[[pixel_status::MASKED, pixel_status::UNVISITED]]);
+    for masked in [None, Some(2)] {
+        stale.status_counts = masked.into_iter().map(|n| ("masked".into(), n)).collect();
+        let (view, _) = crate::fit_display::MapDisplay::from_report(stale.clone().into());
+        assert_eq!(
+            view.outcomes().lines().next().unwrap(),
+            "Converged: 0 · stopped at round-off: 0 · failed: 0 · masked: 1 · cancelled or unvisited: 1"
+        );
+    }
+    let legacy = crate::fit_display::MapDisplay {
+        n_converged: Some(7),
+        n_total: Some(17),
+        n_failed: Some(3),
+        converged_map: ndarray::Array2::from_shape_fn((1, 17), |(_, i)| i < 7),
+        ..Default::default()
+    };
+    let expected = "Converged: 7 / 17 · failed: 3. Other pixel outcomes unavailable.";
+    let dir = tempfile::tempdir().unwrap();
+    crate::guided::result_widgets::export_markdown(dir.path(), &[], &[], &legacy, &[]).unwrap();
+    let text = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
+    assert!(text.contains(expected));
+    let mut card =
+        Harness::builder().build_ui(|ui| crate::guided::result_widgets::summary_card(ui, &legacy));
+    card.run_steps(2);
+    card.get_by_label(expected);
+    for (mask, count, expected) in [
+        (Some(ndarray::arr2(&[[true, false]])), Some(2), Some(1)),
+        (Some(ndarray::arr2(&[[false]])), Some(1), Some(1)),
+        (None, Some(1), Some(1)),
+        (None, None, None),
+    ] {
+        let mut state = crate::state::AppState::default();
+        let mut snap = crate::project::snapshot_from_state(&state);
+        snap.density_maps = Some(vec![ndarray::arr2(&[[1., 2.]])]);
+        snap.converged_map = mask.clone();
+        snap.n_converged = count;
+        snap.n_total = Some(0);
+        snap.saved_map_metric = nereids_io::project::settings::SavedMetric::Deviance;
+        let path = dir.path().join(format!("map-{count:?}.h5"));
+        nereids_io::project::save_project(&path, &snap).unwrap();
+        crate::project::load_project_from_path(&mut state, &path);
+        crate::jobs::wait(&mut state);
+        let result = state.spatial_result.as_ref().unwrap();
+        assert_eq!(result.outcomes().contains("unknown"), expected.is_none());
+        let saved = crate::project::snapshot_from_state(&state);
+        assert_eq!(saved.n_converged, expected);
+        assert_eq!(saved.converged_map, mask.filter(|m| m.dim() == (1, 2)));
+        assert!(saved.n_total.is_none());
+        assert_eq!(
+            saved.saved_map_metric,
+            nereids_io::project::settings::SavedMetric::Deviance
+        );
+    }
+    press(gui, "Summary");
+    gui.get_by_label_contains("Converged: 2 · stopped at round-off: 0 · failed: 0");
+    gui.get_by_label_contains("Pixel errors may be correlated");
+    press(gui, "Fit");
+    let mut map = original.clone();
+    for m in map.estimates.values_mut() {
+        m.bound[[0, 0]] = 1;
+        m.determined[[0, 0]] = 0;
+        m.bound[[0, 1]] = 3;
+        m.determined[[0, 1]] = 1;
+    }
+    map.termination[[0, 1]] = ROUNDOFF_CODE;
+    assert_eq!(
+        pixel_counts(&map),
+        PixelCounts {
+            roundoff: 1,
+            on_bound: 1,
+            not_estimable: 1,
+            converged: 1,
+            ..Default::default()
+        }
+    );
+    let (view, _) = crate::fit_display::MapDisplay::from_report(std::sync::Arc::new(map.clone()));
+    assert!(
+        view.outcomes()
+            .contains("Converged: 1 · stopped at round-off: 1 · failed: 0")
+    );
+    let values = ndarray::arr2(&[[2., 12.]]);
+    assert_eq!(
+        nereids_analysis::map_mean(&values, &view.converged_map),
+        Some(2.)
+    );
+    let file = tempfile::NamedTempFile::new().unwrap();
+    nereids_io::export::export_markdown_summary(
+        file.path(),
+        &["Hf".to_string()],
+        &[values],
+        &view.converged_map,
+        &view.outcomes(),
+        &[],
+    )
+    .unwrap();
+    let summary = std::fs::read_to_string(file.path()).unwrap();
+    assert!(summary.contains("| Hf | 2.000000e0 |") && summary.contains("stopped at round-off: 1"));
+    map.status[[0, 0]] = pixel_status::MODEL;
+    let (view, _) = crate::fit_display::MapDisplay::from_report(std::sync::Arc::new(map));
+    assert!(view.outcomes().contains("failed: 1"));
+    assert!(
+        view.outcomes()
+            .contains("0 on a bound · 0 with a parameter not estimable")
+    );
+}

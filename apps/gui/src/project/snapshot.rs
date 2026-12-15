@@ -134,12 +134,12 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
                 .counts_spatial
                 .is_none()
                 .then(|| sr.chi_squared_map.clone()),
-            Some(sr.converged_map.clone()),
+            (!sr.converged_map.is_empty()).then(|| sr.converged_map.clone()),
             sr.temperature_map.clone(),
             sr.temperature_uncertainty_map.clone(),
-            Some(sr.n_converged),
-            Some(sr.n_total),
-            Some(sr.n_failed),
+            sr.n_converged,
+            sr.n_total,
+            sr.n_failed,
             Some(sr.isotope_labels.clone()),
             sr.anorm_map.clone(),
             sr.background_maps.clone(),

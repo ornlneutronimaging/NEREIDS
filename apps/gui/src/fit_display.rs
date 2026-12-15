@@ -1,6 +1,28 @@
 use ndarray::Array2;
 use nereids_analysis::EstimateRole as E;
 
+pub(crate) fn legacy_counts(
+    density: Option<&Array2<f64>>,
+    mask: Option<Array2<bool>>,
+    count: Option<usize>,
+    failed: Option<usize>,
+    total: Option<usize>,
+) -> (Array2<bool>, Option<usize>, Option<usize>) {
+    let mask = mask.filter(|m| density.is_some_and(|d| d.dim() == m.dim()));
+    let count = mask
+        .as_ref()
+        .map(|m| m.iter().filter(|&&v| v).count())
+        .or(count);
+    let known = count
+        .unwrap_or_default()
+        .saturating_add(failed.unwrap_or_default());
+    (
+        mask.unwrap_or_default(),
+        count,
+        total.filter(|&n| n > 0 && n >= known),
+    )
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GridDiagnostics {
     pub(crate) bin_averaged: bool,
@@ -52,9 +74,10 @@ pub(crate) struct MapDisplay {
     pub(crate) baseline_e_ref_ev: Option<f64>,
     pub(crate) baseline_maps: Option<[Array2<f64>; 3]>,
     pub(crate) warnings: Vec<String>,
-    pub(crate) n_converged: usize,
-    pub(crate) n_total: usize,
-    pub(crate) n_failed: usize,
+    pub(crate) pixel_counts: Option<nereids_analysis::PixelCounts>,
+    pub(crate) n_converged: Option<usize>,
+    pub(crate) n_total: Option<usize>,
+    pub(crate) n_failed: Option<usize>,
 }
 
 impl SpectrumDisplay {
@@ -124,6 +147,24 @@ impl SpectrumDisplay {
 }
 
 impl MapDisplay {
+    pub(crate) fn outcomes(&self) -> String {
+        let Some(c) = self.pixel_counts else {
+            let total = self.n_total.map_or(String::new(), |n| format!(" / {n}"));
+            let failed = self
+                .n_failed
+                .map_or(String::new(), |n| format!(" · failed: {n}"));
+            return format!(
+                "Converged: {}{total}{failed}. Other pixel outcomes unavailable.",
+                self.n_converged
+                    .map_or_else(|| "unknown".into(), |n| n.to_string())
+            );
+        };
+        format!(
+            "Converged: {} · stopped at round-off: {} · failed: {} · masked: {} · cancelled or unvisited: {}\nAmong fitted pixels: {} on a bound · {} with a parameter not estimable. These counts can overlap.",
+            c.converged, c.roundoff, c.failed, c.masked, c.unfinished, c.on_bound, c.not_estimable
+        )
+    }
+
     pub(crate) fn has_fit(&self, p: (usize, usize)) -> bool {
         match &self.report {
             Some(map) => map.status.get(p) == Some(&nereids_analysis::FITTED),
@@ -183,14 +224,8 @@ impl MapDisplay {
         let converged_map = Array2::from_shape_fn(shape, |p| {
             map.status[p] == code::FITTED && map.termination[p] != nereids_analysis::ROUNDOFF_CODE
         });
-        let n_converged = converged_map.iter().filter(|&&v| v).count();
-        let roundoff = map
-            .status_counts
-            .get("fitted")
-            .copied()
-            .unwrap_or(0)
-            .saturating_sub(n_converged);
-        let n_total = map.status.len() - map.status_counts.get("masked").copied().unwrap_or(0);
+        let c = nereids_analysis::pixel_counts(&map);
+        let roundoff = c.roundoff;
         let counts = (map.provenance.settings.path == nereids_analysis::FitPath::Counts)
             .then(|| map.clone());
         let view = Self {
@@ -215,21 +250,10 @@ impl MapDisplay {
                     max_shift: map.max_shift[p].is_finite().then_some(map.max_shift[p]),
                 })
             }),
-            n_total,
-            n_converged,
-            n_failed: map
-                .status
-                .iter()
-                .filter(|&&s| {
-                    !matches!(
-                        s,
-                        nereids_analysis::FITTED
-                            | code::MASKED
-                            | nereids_analysis::UNVISITED
-                            | code::CANCELLED
-                    )
-                })
-                .count(),
+            n_total: Some(map.status.len() - c.masked),
+            n_converged: Some(c.converged),
+            pixel_counts: Some(c),
+            n_failed: Some(c.failed),
             isotope_labels: labels,
             metric: nereids_io::project::settings::SavedMetric::from_solver(
                 if counts.is_some() {

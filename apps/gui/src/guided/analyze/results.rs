@@ -223,8 +223,11 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
     }
     ui.label(
         egui::RichText::new(format!(
-            "{}/{} converged",
-            result.n_converged, result.n_total
+            "{}{} converged",
+            result
+                .n_converged
+                .map_or_else(|| "unknown".into(), |n| n.to_string()),
+            result.n_total.map_or(String::new(), |n| format!("/{n}"))
         ))
         .size(crate::theme::size(ui, 11.0)),
     );

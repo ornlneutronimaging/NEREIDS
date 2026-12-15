@@ -188,15 +188,24 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
         .spectrum
         .groups;
     groups[0].subset = subset.subset_info().cloned();
+    Arc::make_mut(&mut report.provenance).scattering_limit =
+        nereids_core::records::ScatteringLimit::at(3.);
     let original = tempfile::tempdir().unwrap();
     state.export_directory = Some(original.path().to_owned());
     state.export_format = crate::state::ExportFormat::Markdown;
     feedback::export(state);
     let report = std::fs::read_to_string(original.path().join("nereids_report.md")).unwrap();
     assert!(report.contains("(natural, F=0.91754"), "{report}");
+    assert_eq!(
+        report
+            .matches("free-atom approximation for solids below 5 eV")
+            .count(),
+        1
+    );
     state.export_format = crate::state::ExportFormat::Tiff;
     state.export_directory = Some(dir.path().to_owned());
     state.spatial_result = Some(std::sync::Arc::new(crate::fit_display::MapDisplay {
+        n_converged: Some(1),
         isotope_labels: ["Hf (nat)", "Fe-56", "W"].map(String::from).to_vec(),
         density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
         uncertainty_maps: [0.1, 0.2, 0.3].map(|v| ndarray::arr2(&[[v]])).to_vec(),
@@ -227,7 +236,7 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     feedback::export(state);
     let report = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
     assert!(report.contains("Mean bulk density (atoms/barn)"));
-    assert!(report.contains("| Hf (nat) | 1.000000e0 |"));
+    configuration::check_statistics(&report);
     assert!(report.contains("| Fe-56 | 2.000000e0 |"));
     assert!(report.contains("| W | 3.000000e0 |"));
     state.export_format = crate::state::ExportFormat::Hdf5;

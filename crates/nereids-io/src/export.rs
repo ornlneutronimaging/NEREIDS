@@ -199,17 +199,36 @@ pub fn export_markdown_report(
     n_total: usize,
     provenance: &[(String, String)],
 ) -> Result<(), IoError> {
-    let mut report = String::new();
-    report.push_str("# NEREIDS Spatial Mapping Report\n\n");
+    export_markdown_summary(
+        path,
+        labels,
+        density_maps,
+        converged_map,
+        &format!(
+            "Converged: {n_converged}{}. Other pixel outcomes unavailable.",
+            if n_total == 0 {
+                String::new()
+            } else {
+                format!(" / {n_total}")
+            }
+        ),
+        provenance,
+    )
+}
 
-    let pct = if n_total > 0 {
-        100.0 * n_converged as f64 / n_total as f64
-    } else {
-        0.0
-    };
-    report.push_str(&format!(
-        "## Convergence\n\n- Converged: {n_converged} / {n_total} ({pct:.1}%)\n\n"
-    ));
+pub const MAP_STATISTICS: &str = "Unweighted statistics use finite values from converged pixels, including those on a bound. Pixel errors may be correlated.";
+
+pub fn export_markdown_summary(
+    path: &Path,
+    labels: &[String],
+    density_maps: &[Array2<f64>],
+    converged_map: &Array2<bool>,
+    outcomes: &str,
+    provenance: &[(String, String)],
+) -> Result<(), IoError> {
+    let mut report = format!(
+        "# NEREIDS Spatial Mapping Report\n\n## Pixel counts\n\n{outcomes}\n\n{MAP_STATISTICS}\n\n"
+    );
 
     report.push_str("## Bulk areal density by fit group\n\n");
     report.push_str("| Fit group | Mean bulk density (atoms/barn) | Std Dev |\n");
