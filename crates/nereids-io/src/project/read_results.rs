@@ -4,6 +4,42 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         .group("results")
         .map_err(|e| hdf5_err("open /results", e))?;
 
+    let estimated = snap.uncertainty_is_estimated.unwrap_or(false);
+    snap.saved_metric = if let Some(name) = optional_attr(&results, "saved_metric", read_str_attr)?
+    {
+        ron::from_str(&name).map_err(|e| hdf5_err("saved metric", e))?
+    } else if snap.schema_version == "1.0" {
+        let solver = file
+            .group("config/solver")
+            .map_err(|e| hdf5_err("solver", e))?;
+        let method = optional_attr(&solver, "method", read_str_attr)?
+            .or(optional_attr(&solver, "solver_method", read_str_attr)?)
+            .unwrap_or_default();
+        let beam = snap.open_beam_data.is_some()
+            || [&snap.open_beam_path, &snap.hdf5_ob_path]
+                .into_iter()
+                .any(|p| p.as_ref().is_some_and(|s| !s.is_empty()));
+        match method.as_str() {
+            "poisson_kl" if estimated => settings::SavedMetric::Unscaled,
+            "poisson_kl" if beam => settings::SavedMetric::Deviance,
+            "poisson_kl" => settings::SavedMetric::ChiSquare,
+            _ => settings::SavedMetric::from_solver(&method, estimated),
+        }
+    } else {
+        settings::SavedMetric::Unknown
+    };
+    snap.saved_map_metric =
+        if let Some(name) = optional_attr(&results, "saved_map_metric", read_str_attr)? {
+            ron::from_str(&name).map_err(|e| hdf5_err("saved map metric", e))?
+        } else if snap.schema_version != "1.0"
+            && results.link_exists("single_fit")
+            && results.link_exists("density")
+        {
+            settings::SavedMetric::Unknown
+        } else {
+            snap.saved_metric
+        };
+
     if results.link_exists("result_isotopes") {
         let labels_ds = results
             .dataset("result_isotopes")

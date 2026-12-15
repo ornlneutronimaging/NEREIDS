@@ -37,7 +37,7 @@ pub(crate) const TEMPERATURE: Quantity = quantity(
 pub(crate) const ORIGIN: Quantity = quantity("Time origin", "µs", 7, f64::MIN);
 pub(crate) const PATH: Quantity = quantity("Flight path", "m", 7, f64::MIN_POSITIVE);
 pub(crate) const ENERGY: Quantity = quantity("Energy", "eV", 5, f64::MIN_POSITIVE);
-pub(crate) const QUALITY: Quantity = quantity("Fit quality", "", 4, 0.);
+pub(crate) const QUALITY: Quantity = quantity("Fit statistic", "", 4, 0.);
 pub(crate) const NUMBER: Quantity = quantity("Value", "", 4, f64::MIN);
 pub(crate) const VIEW: &str = "View";
 pub(crate) const SINGLE_FIT: &str = "Single fit";
@@ -290,6 +290,15 @@ pub(crate) fn temperature_input(value: &mut f64) -> egui::DragValue<'_> {
         .speed(0.1)
 }
 
+pub(crate) fn saved_metric(kind: nereids_io::project::settings::SavedMetric) -> &'static str {
+    use nereids_io::project::settings::SavedMetric::*;
+    match kind {
+        Unknown => "Fit statistic per degree of freedom",
+        Deviance => metric(true),
+        _ => metric(false),
+    }
+}
+
 pub(crate) fn metric(counts: bool) -> &'static str {
     if counts {
         "deviance per degree of freedom"
@@ -306,13 +315,52 @@ pub(crate) fn judgement(q: Quality) -> &'static str {
         Quality::Unweighted => "Unweighted · not judged",
     }
 }
-pub(crate) fn quality(counts: bool, reduced: Option<f64>, unweighted: bool) -> String {
-    let verdict = judgement(Quality::from_reduced(reduced, unweighted));
-    let value = reduced.map_or_else(|| "—".into(), |x| QUALITY.value(x));
+pub(crate) fn quality(report: &nereids_analysis::FitReport) -> String {
+    let n = report.degrees_of_freedom;
+    let degrees = if n == 1 { "degree" } else { "degrees" };
+    if let nereids_analysis::Statistic::Deviance(value) = report.statistic {
+        if !value.is_finite() || value < 0. {
+            return "deviance unavailable".into();
+        }
+        return format!(
+            "deviance {} · {n} {degrees} of freedom",
+            QUALITY.value(value)
+        );
+    }
+    let Some(value) = report.statistic.reduced(n) else {
+        return format!("{} unavailable", metric(false));
+    };
+    let measure = format!("{} {}", metric(false), QUALITY.value(value));
+    if report.termination == nereids_analysis::ROUNDOFF {
+        return format!("{measure} · Stopped at round-off, no reference");
+    }
+    if report.errors_scaled_by_residual_variance {
+        return format!("{measure} · Unweighted, no reference");
+    }
+    let Some(nereids_analysis::GaussianReference { spread, distance }) =
+        nereids_analysis::statistic_reference(report.statistic, n)
+    else {
+        return format!("{measure} · reference unavailable");
+    };
+    let offset = if !distance.is_finite() {
+        "distance exceeds numeric range".to_owned()
+    } else if distance == 0. {
+        "at the expected value".to_owned()
+    } else if format!("{:.3}", distance.abs()) == "0.000" {
+        "at the expected value to displayed precision".to_owned()
+    } else {
+        let direction = if distance < 0. { "below" } else { "above" };
+        let number = QUALITY.value(distance.abs());
+        let unit = if number == "1" {
+            "standard deviation"
+        } else {
+            "standard deviations"
+        };
+        format!("{number} {unit} {direction} 1")
+    };
     format!(
-        "{}   {verdict}   ·   {}   {value}",
-        QUALITY.name,
-        metric(counts)
+        "{measure} · approximate reference 1 ± {} ({n} {degrees} of freedom) · {offset}",
+        QUALITY.value(spread)
     )
 }
 
