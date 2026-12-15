@@ -211,3 +211,6 @@ pub(super) fn check_layout(mut data: CountsData, mut cfg: CountsConfig, cal: Cal
         Err(CountsError::Unidentifiable(_))
     ));
 }
+
+mod score;
+pub(super) use score::check_score;

@@ -116,7 +116,7 @@ impl Pair {
         let (u, v) = self.means();
         let den = v + self.r * self.r * u;
         if den == 0. {
-            return (da, ds);
+            return (0., ds);
         }
         let contrast = ds - self.r * da;
         (-self.r * u / den * contrast, v / den * contrast)
