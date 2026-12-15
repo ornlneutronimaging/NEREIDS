@@ -42,7 +42,7 @@ jobs:
         run: python3 -m pip install --config-settings='maturin.build-args=--profile dev' '.[mcp]' pytest pytest-timeout h5py tifffile
       - run: python3 scripts/branch_tests.py lean
 
-  local-gate:
+  source-checks:
     if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -58,15 +58,27 @@ jobs:
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
         with:
           cache-on-failure: true
-      - run: cargo test --workspace --all-targets --no-run -j 2
       - run: python3 scripts/check_reachability.py
+
+  test-inventory:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          cache-on-failure: true
+      - run: cargo test --workspace --all-targets --no-run -j 2
       - uses: taiki-e/install-action@4684b8405694ae9dd42c9f39ba901a70ae83f4a3
         with:
           tool: nextest
-      - name: Build and install the wheel for test collection and stub checks
+      - run: python3 -m pip install 'maturin>=1,<2' pytest pytest-timeout h5py tifffile
+      - run: python3 -m maturin build -j 2 -i python3 --out "$RUNNER_TEMP/wheels"
+      - name: Install the wheel for test collection
         run: |
-          python3 -m pip install 'maturin>=1,<2' pytest pytest-timeout h5py tifffile
-          python3 -m maturin build -j 2 -i python3 --out "$RUNNER_TEMP/wheels"
           wheel=("$RUNNER_TEMP"/wheels/nereids-*.whl)
           python3 -m pip install "${wheel[0]}[mcp]"
       - run: python3 scripts/branch_tests.py references
