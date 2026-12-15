@@ -204,3 +204,27 @@ pub(crate) fn boundary(mut d: CountsData, mut cfg: CountsConfig, cal: Calibratio
         }
     }
 }
+
+pub(crate) fn masked(mut data: CountsData, mut cfg: CountsConfig, cal: Calibration) {
+    let rate = vec![1, 4, 2, 8, 1, 4, 1, 6];
+    data.open = rate.into_iter().map(|x| x * 1000000).collect();
+    data.sample = vec![
+        1251171, 4971961, 2466530, 9807088, 1218164, 4827517, 1195379, 7115798,
+    ];
+    let mut other = data.clone();
+    other.sample = vec![
+        1066177, 4236826, 2101839, 8357049, 1038051, 4113739, 1018634, 6063683,
+    ];
+    data.excluded = Some([false, true, true, false, false, false, false, false].into());
+    other.excluded = Some([false, false, false, false, true, true, false, false].into());
+    let pixels = [Some(data), Some(other)];
+    cfg.reference_energy_ev = Some(50.);
+    cfg.normalization[1] = Parameter::fixed(0.4);
+    let mut roles = [Role::Fixed; 10];
+    roles[0] = Role::Pixel;
+    let f = refine(&pixels, &cfg, &cal, &roles, &FitControl::new(100)).unwrap();
+    assert_eq!(f.solution.termination, CountsTermination::Stationary);
+    for (row, n) in f.solution.x.iter().zip([0.24, 0.32]) {
+        assert!((row[0] - n).abs() < 2e-7, "{} vs {n}", row[0]);
+    }
+}

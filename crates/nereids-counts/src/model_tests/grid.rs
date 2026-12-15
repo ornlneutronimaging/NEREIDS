@@ -72,6 +72,22 @@ fn joint(dt: f64, noisy: bool) -> CountsFit {
 #[test]
 #[ignore = "slow: free-gas quadrature across three detector widths"]
 fn joint_grid_recovery() {
+    crate::joint::masked(
+        data(8),
+        config(),
+        Calibration::new(
+            EnergyScale::nominal(10.),
+            Resolution::Gaussian(GaussianParams::new(10., 1., 0., 0.).unwrap()),
+        ),
+    );
+    crate::joint::check_reference(
+        material(26, 56, 55., 50., 0.00035),
+        calibration(),
+        include_str!("../joint/grid/thermal.jsonl"),
+        1,
+        1e-6,
+        2,
+    );
     for dt in [0.125, 0.25, 2.] {
         let f = joint(dt, false);
         for (n, truth) in f.densities.iter().zip([0.00025, 0.00045]) {
