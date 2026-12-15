@@ -1081,7 +1081,7 @@ source = "The MLE solves 1/4 + (7/4)t^2 - (13/64)t^4 = 2 inside [0,2]. Even symm
 
 ["nereids-counts::poisson::tests::correlated_score"]
 kind = "closed-form"
-source = "Exact saturation of two independent bins gives b=(10001-10000)/1e-5 and a=10000-10000.5-b. For observations 500000 and 1500000 with means m + 1e8 t² and m = 1e6 + 100t, the negative log likelihood is strictly convex on [-0.001,0.001]. Its minimum at t=0 has curvature 1e8 + 0.02 and Fisher information 0.02."
+source = "Counts 99 and 101 with common mean 100 + x give optimum x = 0 and variance (100 + x)/2. Exact saturation of two independent bins gives b=(10001-10000)/1e-5 and a=10000-10000.5-b. For observations 500000 and 1500000 with means m + 1e8 t² and m = 1e6 + 100t, the negative log likelihood is strictly convex on [-0.001,0.001]. Its minimum at t=0 has curvature 1e8 + 0.02 and Fisher information 0.02."
 
 ["nereids-counts::poisson::tests::singleton_box_and_overflow"]
 kind = "closed-form"

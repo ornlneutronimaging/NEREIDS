@@ -3,7 +3,7 @@
 | Counts exposure | Supply both proton charges or the sample-to-open-beam ratio, including 1 for equal exposures | Equal if omitted |
 | Counts response weighting | Measured open rate, pooled across mapped pixels | — |
 | Iteration limit | Transmission 500, counts 200 | — |
-| Counts convergence | Fisher-scaled score norm ≤ 1e-4. A full step at deviance round-off before this test passes returns `roundoff`. | — |
+| Counts convergence | Fisher-scaled score norm ≤ 1e-4. At deviance round-off the full Fisher-scaled step must meet the relative tolerance √ε or, for interior steps, be within √ε of one conditional standard error. Stopping there before the score test passes returns `roundoff`. | — |
 | Transmission convergence | Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. A free interior step also qualifies within √ε (about 1.5e-8) of one conditional standard error in Jacobian-scaled coordinates. Both tests also check the actual reduction. | — |
 | Free-gas effective temperature | supply a value in K, fixed unless varied, with free bounds [1 K, none] | 296 K in the 0.3.0 GUI and early pre-release GUIs, 293.6 K in the 0.3.0 Python bindings and later pre-release GUIs |
 | Density | free, start 1e-3 atoms/barn, bounds [none, none]. Negative estimates can reflect noise near zero or a poor fit. Select ≥ 0 in Analyze with Expert enabled to impose a zero lower bound. | lower 0 |
