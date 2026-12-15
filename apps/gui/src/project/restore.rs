@@ -119,8 +119,6 @@ pub(super) fn state_from_snapshot(
     };
     let geometry_changed =
         length != snap.flight_path_m || time.to_bits() != snap.delay_us.to_bits();
-    state.proton_charge_sample = snap.proton_charge_sample;
-    state.proton_charge_ob = snap.proton_charge_ob;
 
     state.endf_library =
         nereids_io::endf::EndfLibrary::from_name(&snap.endf_library).unwrap_or_default();
@@ -264,7 +262,15 @@ pub(super) fn state_from_snapshot(
     }
     state.counts_settings = snap.counts;
     crate::panel_settings::apply(state);
-    state.counts_charge_ratio_override = snap.counts_charge_ratio_override;
+    let exposure_notice = state.restore_exposure(
+        snap.proton_charge_sample,
+        snap.proton_charge_ob,
+        snap.counts_charge_ratio_override,
+        snap.exposure_entered,
+    );
+    if let Some(message) = exposure_notice {
+        geometry_notices.push(message.into());
+    }
 
     state.resolution_enabled = snap.resolution_enabled;
     state.resolution_mode = match (snap.resolution_kind.as_str(), snap.tabulated_path) {
@@ -742,7 +748,7 @@ pub(super) fn state_from_snapshot(
         || detected_drift.is_some();
     if warning {
         state.notices.warn(
-            crate::notice::operation::PROJECT_WARNING,
+            exposure_notice.unwrap_or(crate::notice::operation::PROJECT_WARNING),
             status,
             crate::notice::Action::Review,
         );

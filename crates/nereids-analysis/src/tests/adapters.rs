@@ -2,6 +2,36 @@ use super::*;
 use crate::run::Inputs;
 use nereids_transmission::{Instrument, Parameter as T};
 
+pub(super) fn legacy_equal(path: &std::path::Path, saved: &nereids_io::project::ProjectSnapshot) {
+    use hdf5::types::VarLenUnicode;
+    let copy = path.with_file_name("equal.h5");
+    std::fs::copy(path, &copy).unwrap();
+    {
+        let file = hdf5::File::open_rw(&copy).unwrap();
+        let group = file.group("results/fit_report/provenance").unwrap();
+        group.unlink("exposure").unwrap();
+        let exposure = group.create_group("exposure").unwrap();
+        for (name, text) in [("kind", "string"), ("value", "Equal")] {
+            let attr = exposure.new_attr::<VarLenUnicode>().create(name).unwrap();
+            attr.write_scalar(&text.parse::<VarLenUnicode>().unwrap())
+                .unwrap();
+        }
+    }
+    let loaded = load_project(&copy).unwrap();
+    let notice = loaded.load_notice.unwrap_or_default();
+    assert!(
+        notice.contains("Saved analysis results could not be read"),
+        "{notice}"
+    );
+    assert!(notice.contains("Equal"), "{notice}");
+    let reports = loaded.reports;
+    assert!(reports.fit.is_none() && reports.map.is_none() && reports.calibration.is_none());
+    assert_eq!(loaded.sample_data, saved.sample_data);
+    assert_eq!(loaded.open_beam_data, saved.open_beam_data);
+    assert_eq!(loaded.counts, saved.counts);
+    assert_eq!(loaded.transmission, saved.transmission);
+}
+
 pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
     for path in [FitPath::Transmission, FitPath::Counts] {
         let mut base = defaults::fit(vec![], path);

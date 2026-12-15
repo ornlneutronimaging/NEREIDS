@@ -386,6 +386,8 @@ fn independent_panel_settings_and_session_calibration() {
     cal.active_bounds.push(None);
     cal.covariance.push(vec![Some(0.25)]);
     state.calibration = Some(cal);
+    state.proton_charge_sample = Some(1.);
+    state.proton_charge_ob = Some(1.);
     save_project(&path, &snapshot_from_state(&state)).unwrap();
     let external = dir.path().join("external.h5");
     let fixture = crate::walkthrough::copy_fixture(dir.path(), "single-pixel.h5");
@@ -427,6 +429,7 @@ fn independent_panel_settings_and_session_calibration() {
         .unwrap();
         let mut loaded = AppState::default();
         state_from_snapshot(load_project(&external).unwrap(), &mut loaded, &external).unwrap();
+        assert!(loaded.exposure().is_err());
         let summary = &loaded.last_fit_feedback.as_ref().unwrap().summary;
         assert!(
             summary.contains("χ²") && summary.contains("Good") && !summary.contains("Unweighted"),
@@ -478,6 +481,10 @@ fn independent_panel_settings_and_session_calibration() {
     }
     let mut restored = AppState::default();
     state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
+    assert_eq!(
+        restored.proton_charge_sample.zip(restored.proton_charge_ob),
+        Some((1., 1.))
+    );
     assert_eq!(restored.temperature_k, 357.);
     assert_eq!(restored.normalization_reference_ev, Some(12.));
     assert_eq!(restored.spectrum_values().unwrap(), &[10., 14., 21.]);

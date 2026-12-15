@@ -23,6 +23,7 @@ fn load_beam(gui: &mut Gui, directory: &Path, open: &str) {
         s.notices.latest.detail
     );
     step(gui, GuidedStep::Normalize);
+    number(gui, "Exposure ratio", 1.);
     press(gui, "Normalize");
     assert_eq!(
         gui.state().state.notices.latest.detail,

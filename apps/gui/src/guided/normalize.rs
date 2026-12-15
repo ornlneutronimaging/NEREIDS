@@ -24,7 +24,8 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui,
             state,
             label,
-            super::blocked(state, crate::state::GuidedStep::Normalize),
+            super::blocked(state, crate::state::GuidedStep::Normalize)
+                .or_else(|| exposure_required(state)),
         ) {
             crate::jobs::start(state, crate::notice::Operation::Normalize, |state| {
                 state.preparation_error = None;
@@ -66,23 +67,32 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
+pub(super) fn exposure_required(state: &AppState) -> Option<&'static str> {
+    (state.input_mode != InputMode::TransmissionTiff
+        && state.counts_charge_ratio_override.is_none()
+        && (state.proton_charge_sample.is_none() || state.proton_charge_ob.is_none()))
+    .then_some("Enter both proton charges or an exposure ratio in Normalize.")
+}
+
 fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Exposure and masks", None, |ui| {
         if state.input_mode != InputMode::TransmissionTiff {
             let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
-            design::field(ui, "Sample charge", "", "", |ui| {
-                ui.add(
-                    q::NUMBER
-                        .bounded_input(&mut state.proton_charge_sample, q::CHARGE_RANGE)
-                        .speed(0.01),
-                )
+            ui.horizontal_wrapped(|ui| {
+                for (name, charge) in [
+                    ("Sample charge", &mut state.proton_charge_sample),
+                    ("Open beam charge", &mut state.proton_charge_ob),
+                ] {
+                    design::field(ui, name, "", "", |ui| {
+                        design::optional_number(ui, charge, 0.01, q::NUMBER, q::CHARGE_RANGE)
+                    });
+                }
             });
-            design::field(ui, "Open beam charge", "", "", |ui| {
-                ui.add(
-                    q::NUMBER
-                        .bounded_input(&mut state.proton_charge_ob, q::CHARGE_RANGE)
-                        .speed(0.01),
-                )
+            ui.horizontal_wrapped(|ui| {
+                crate::counts::exposure_control(ui, state);
+                if state.counts_charge_ratio_override.is_some() {
+                    ui.label("The exposure ratio overrides both charges.");
+                }
             });
             if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
                 charges_changed(state);
@@ -167,7 +177,7 @@ pub(crate) struct PreviewSpectrum {
     open: std::sync::Weak<ndarray::Array3<f64>>,
     source: SpectrumDataSource,
     rois: Vec<crate::state::RoiSelection>,
-    exposure: nereids_analysis::Exposure,
+    exposure: Option<nereids_analysis::Exposure>,
     mode: InputMode,
     unweighted: bool,
     estimated: bool,
@@ -195,9 +205,7 @@ fn preview_spectrum(state: &mut AppState) -> Result<&[f64], &str> {
     } else {
         &[]
     };
-    let exposure = state
-        .exposure()
-        .map_err(|_| "Check the proton charges and exposure ratio.")?;
+    let exposure = state.exposure().ok();
     let fresh = state.preview_spectrum.as_ref().is_some_and(|c| {
         c.normalized.ptr_eq(&normalized)
             && c.sample.ptr_eq(&sample)

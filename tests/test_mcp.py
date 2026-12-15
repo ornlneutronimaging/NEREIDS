@@ -47,6 +47,8 @@ def _check_manifest(tmp_path, case):
                   uncertainty=np.full(shape, .01), sample_counts=np.full(shape, 80),
                   open_beam_counts=np.full(shape, 100), tof_edges_us=edges_us)
     fit = dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.)
+    if not is_transmission:
+        arrays["pc_ratio"] = 1.
     if case == "counts_map":
         fit["keep_map_spectra"] = True
     if case == "transmission_map":
@@ -147,6 +149,8 @@ def _check_cube_mean(tmp_path, monkeypatch):
     np.savez(tmp_path / "counts.npz", sample_counts=samples, open_beam_counts=np.full_like(samples, 100),
              tof_edges_us=[98., 99., 100., 101.], dead_pixels=[[False, False, True]])
     config["data"] = dict(kind="counts", path="counts.npz", delay_us=0., flight_path_m=10.)
+    with pytest.raises(ValueError, match="proton charges.*exposure ratio"):
+        workflow._process_single_spectrum(tmp_path, manifest, None)
     config["data"].update(proton_charge_sample=2., proton_charge_ob=2.)
     fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
     assert fit["exposure_source"] == "charges" and fit["detected_count"] == 1

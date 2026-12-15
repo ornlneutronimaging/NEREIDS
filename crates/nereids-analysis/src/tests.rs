@@ -101,9 +101,15 @@ fn detector_clock_and_selection() {
     for invalid in [0., -1., f64::NAN] {
         assert!(resolve_exposure(Some((12., invalid)), None).is_err());
     }
+    assert!(
+        resolve_exposure(None, None)
+            .unwrap_err()
+            .to_string()
+            .contains("exposure ratio")
+    );
     for (charges, over, expected) in [
         (Some((12., 2.)), None, 6.),
-        (None, None, 1.),
+        (None, Some(1.), 1.),
         (Some((12., 2.)), Some(0.5), 0.5),
         (Some((1., 0.)), Some(2.), 2.),
     ] {
@@ -753,6 +759,7 @@ fn embedded_project_matches_library_calls() {
         std::fs::copy(&path, output).unwrap();
     }
     let saved = load_project(&path).unwrap();
+    adapters::legacy_equal(&path, &saved);
     assert_eq!(
         saved.reports.fit.unwrap().predicted,
         project.reports.fit.unwrap().predicted

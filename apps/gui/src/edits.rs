@@ -153,7 +153,7 @@ pub(crate) struct Inputs {
     pulse: Option<PulseInput>,
     path: FitInput,
     settings: FitSettings,
-    exposure: f64,
+    exposure: Option<nereids_analysis::Exposure>,
     unweighted: bool,
     rois: Vec<RoiSelection>,
     pixel: Option<(usize, usize)>,
@@ -193,7 +193,7 @@ impl Inputs {
             }),
             path: s.fit_input,
             settings,
-            exposure: s.counts_charge_ratio(),
+            exposure: s.exposure().ok(),
             unweighted: s.unweighted,
             rois: s.rois.clone(),
             pixel: s.selected_pixel,
@@ -218,7 +218,7 @@ impl Inputs {
             "Fit path"
         } else if self.pulse != b.pulse {
             "Pulse settings"
-        } else if self.exposure.to_bits() != b.exposure.to_bits() {
+        } else if self.exposure != b.exposure {
             "Exposure"
         } else if self.unweighted != b.unweighted {
             "Weighting"
@@ -351,9 +351,9 @@ pub(crate) fn undo(s: &mut AppState, redo: bool) {
         } else {
             s.history.redo.push(reverse);
         }
-        let ratio = s.counts_charge_ratio();
+        let exposure = s.exposure().ok();
         restore(s);
-        if ratio != s.counts_charge_ratio() {
+        if exposure != s.exposure().ok() {
             s.normalized = None;
         }
         crate::guided::normalize::beamline_changed(s);
@@ -571,7 +571,7 @@ pub(crate) fn restored(
                     nereids_analysis::FitPath::Transmission => FitInput::NormalizedTransmission,
                 };
                 if let Some(exposure) = p.exposure {
-                    inputs.exposure = exposure.ratio();
+                    inputs.exposure = Some(exposure);
                 }
             }
             inputs

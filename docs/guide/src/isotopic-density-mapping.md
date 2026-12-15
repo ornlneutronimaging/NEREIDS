@@ -24,18 +24,18 @@ iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formali
 reference = [(iron, .00015)]
 cal, statistics = nr.calibrate_counts(
     ref.counts.sum(axis=(1, 2)), beam.counts.sum(axis=(1, 2)), edges, reference,
-    flight_path_m=beam.flight_path_m, t0_us=(.02, -.25, .25), temperature_k=0.,
+    flight_path_m=beam.flight_path_m, t0_us=(.02, -.25, .25), temperature_k=0., c=1.,
 )
 Path("calibration.json").write_text(json.dumps(cal.as_dict(), allow_nan=False))
 geometry = nr.Calibration.from_dict(json.loads(Path("calibration.json").read_text()))
 ```
 
-Both fitting paths accept this calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `background` for beam that bypasses the sample. The five coefficient planes in `counts_map.background_maps` have shape (5, row, column). Raw counts remain in increasing detector-time order with shape (bin, row, column). For unequal exposures, set `c` to the sample-to-beam exposure ratio. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
+Both fitting paths accept this calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `background` for beam that bypasses the sample. The five coefficient planes in `counts_map.background_maps` have shape (5, row, column). Raw counts remain in increasing detector-time order with shape (bin, row, column). Supply the sample-to-beam exposure ratio `c` for each pair, here `1.` for equal exposures, or pass `proton_charges=(sample_charge, beam_charge)`. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
 
 ```python
 material = [(iron, .00012)]
 counts_map = nr.map_counts(sample.counts, beam.counts, edges, material, calibration=geometry,
-                           temperature_k=0.)
+                           temperature_k=0., c=1.)
 ```
 
 For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use the bin-center times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `calibrate_transmission`.

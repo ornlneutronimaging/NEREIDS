@@ -13,23 +13,29 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
     if crate::transmission::background_controls(ui, &mut state.counts_settings.background) {
         state.settings_changed();
     }
+    exposure_control(ui, state);
+}
+
+pub(crate) fn exposure_control(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
-        let mut ratio = state.counts_charge_ratio();
+        let mut ratio = state.counts_charge_ratio_override;
         if crate::widgets::design::field(ui, "Exposure ratio", "", "Sample / open beam", |ui| {
-            ui.add(
-                crate::quantity::NUMBER
-                    .bounded_input(&mut ratio, f64::MIN_POSITIVE..=f64::MAX)
-                    .speed(0.01),
+            crate::widgets::design::optional_number(
+                ui,
+                &mut ratio,
+                0.01,
+                crate::quantity::NUMBER,
+                crate::quantity::CHARGE_RANGE,
             )
         })
         .changed()
         {
-            state.set_counts_charge_ratio_override(Some(ratio));
+            state.set_counts_charge_ratio_override(ratio);
         }
         if crate::theme::control(
             ui,
             state.counts_charge_ratio_override.is_some(),
-            egui::Button::new("Use default"),
+            egui::Button::new("Clear ratio"),
         )
         .clicked()
         {
