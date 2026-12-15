@@ -191,6 +191,24 @@ with `open_beam_background_shape` and `sample_background_shape` in counts
 per bin. Their respective multipliers, `open_beam_background_scale` and
 `sample_background_scale`, default to one.
 
+### Estimate a sample temperature
+
+`analysis.sample_temperature` is an explicit [Debye conversion](physics.md#sample-temperature-of-a-debye-solid).
+Supply the effective and Debye temperatures in kelvin and the energy (eV),
+natural width (eV) and target-to-neutron mass ratio for every line. The
+returned ratios follow the input order. Keep the caution with the result.
+
+```python
+from nereids import analysis
+
+estimate = analysis.sample_temperature(304.1531, 250., [(1., 0.002, 100.), (125., 3., 100.)])
+print(estimate.sample_k, estimate.weak_binding_ratios, estimate.caution)
+```
+
+The MCP tool `sample_temperature` uses the same inputs. Rust callers use
+`nereids_physics::doppler::sample_temperature`. No fit changes its reported
+effective temperature.
+
 ## Shared analysis
 
 Temperature inputs, bounds, fitted values and map uncertainties use the
