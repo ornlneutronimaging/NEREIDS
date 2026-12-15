@@ -461,7 +461,7 @@ def test_moderator_pre_origin_limit():
                                     bin_edges_us=edges, calibration=c, fix_densities=True,
                                     temperature_k=0., normalization=[(1., .1, 2.), 0., 0.])
     assert flat.normalization[0] == pytest.approx(.8)
-    assert flat.max_pre_origin_fraction == pytest.approx(3.76233598875614e-7, rel=1e-10)
+    assert flat.max_pre_origin_fraction == pytest.approx(3.79384167575198e-7, rel=1e-10)
     direct = nereids.fit_counts(counts, counts, edges, [], c=1., t0_us=0., flight_path_m=25.,
                                 **pulse)
     assert direct.max_pre_origin_fraction == pytest.approx(stats["max_pre_origin_fraction"])
@@ -717,7 +717,7 @@ def _pre_origin_calibration():
     dummy = np.full(11, 1_600_000)
     sigma = np.full(11, 1e-5)
     options = dict(family="moderator", flight_path_m=25., temperature_k=0., grid=(5., 300., 3, 32))
-    limit = 3.76233598875614e-7 * (1 + 1e-6)
+    limit = 3.79384167575198e-7 * (1 + 1e-6)
     for rate in [.102, .098]:
         truth = (.48, .27, rate, .13, 0., 0.)
         predicted = nereids.fit_transmission(None, dummy, sigma, isotopes, bin_edges_us=edges,

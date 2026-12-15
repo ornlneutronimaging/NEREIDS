@@ -1084,7 +1084,7 @@ source = "A singleton interval admits only its endpoint; the inverse on its zero
 
 ["nereids-core::units::tests::thermal_neutron_with_time_offset"]
 kind = "published"
-source = "IAEA-TECDOC-1681, p. 23 (PDF p. 33), thermal neutron velocity 2200 m/s at 0.0253 eV. Flight time over 22 m is 10 ms."
+source = "IAEA-TECDOC-1681, p. 23 (PDF p. 33), thermal neutron velocity 2200 m/s at 0.0253 eV. Flight time over 22 m is 10 ms. The lower limit is 22 m divided by the exact SI light speed 299792458 m/s."
 
 ["nereids-physics::resolution::tests::error_function_values"]
 kind = "other-implementation"
@@ -1143,11 +1143,11 @@ version = "SciPy 1.18.1 hyp1f1 and Gauss-Legendre integration of the Erlang dens
 
 ["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
 kind = "other-implementation"
-source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2. scripts/moderator_bin_reference.py generates crates/nereids-physics/tests/data/moderator_bins.csv by Gauss-Legendre integration over incident time and emission delay with the Erlang density and its exponential storage convolution (SciPy 1.18.1 hyp1f1), including multiple source energies, unequal folds, and consecutive and deep-tail bins."
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2. scripts/moderator_bin_reference.py generates crates/nereids-physics/tests/data/moderator_bins.csv by Gauss-Legendre integration over incident time and emission delay with the Erlang density and its exponential storage convolution (SciPy 1.18.1 hyp1f1), including multiple source energies, unequal folds, and consecutive and deep-tail bins. The late storage fraction is proportional to exp(-beta (t-L/c)), averaged over the bin. At the first representable edge above L/c the pre-edge margin is zero."
 
 ["nereids-physics::resolution::tests::tabulated_midpoint_preserves_delay_and_width"]
 kind = "closed-form"
-source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecewise-linear integration about the common mean 3 gives masses 1/8, 3/8, 3/8, 1/8."
+source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecewise-linear integration about the common mean 3 gives masses 1/8, 3/8, 3/8, 1/8. Reference times must be finite and strictly greater than L/c."
 
 ["nereids-physics::resolution::tests::extreme_width_and_rate_limits"]
 kind = "closed-form"
@@ -1531,7 +1531,7 @@ source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1
 
 ["tests/test_transmission.py::test_moderator_pre_origin_limit"]
 kind = "other-implementation"
-source = "For the six-bin moderator case the first-bin storage tail is 3.762335988756144e-7. Summing the 84 smallest four-point Gauss-Legendre contributions proportional to w exp(0.1 t) gives a total omission of 4.99509934896305e-7."
+source = "For the six-bin moderator case the first-bin storage tail is 3.79384167575198e-7 at the 25 m light transit boundary. Summing the smallest four-point Gauss-Legendre contributions proportional to w exp(0.1 t) gives a total omission of 4.99509934896305e-7."
 
 ["tests/test_transmission.py::test_storage_fraction_iteration_limit"]
 kind = "consistency"
@@ -2086,13 +2086,13 @@ version = "SciPy 1.18.1 Voigt profile of a Lorentzian with 0.08 eV half-width an
 kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
 generator = "crates/nereids-physics/tests/data/voigt_reference.py"
-version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins and the flat-flux mass over positive flight times for a path-dependent exponentially modified Gaussian. Each detector energy requests at most one eight-sample source panel, including with remote resonance and File 3 data."
+version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins and the flat-flux mass over positive flight times for a path-dependent exponentially modified Gaussian. Each detector energy requests at most one eight-sample source panel, including with remote resonance and File 3 data. The held moderator grid excludes all times at or below L/c."
 
 ["nereids-physics::resolution::tests::refinement::resonant_tail_moment"]
 kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
 generator = "crates/nereids-physics/tests/data/voigt_reference.py"
-version = "SciPy 1.18.1 root of the ex-Gaussian mode equation and analytic second moment of independent Gaussian and exponential delays."
+version = "SciPy 1.18.1 root of the ex-Gaussian mode equation and analytic second moment of independent Gaussian and exponential delays. At 25 m the Gaussian response below L/c exceeds the default limit for the 1.00–1.16 µs bin."
 
 ["nereids-transmission::fit::tests::grid::poisson_ratio_weight_bias"]
 kind = "other-implementation"
@@ -2103,7 +2103,7 @@ version = "SciPy 1.18.1 independent free-gas and detector quadrature, 32 indepen
 ["nereids-counts::model_tests::poisson_joint_geometry_calibration"]
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/geometry_counts.csv"
-generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us with six Lorentzian absorber lines and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling a rate in each bin. Explicit sums check omitted probability on translated stencils. In forty 0.5 µs bins central differences with a 1e-5 step check moderator columns and the Poisson score on two grid levels."
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us with six Lorentzian absorber lines and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling a rate in each bin. Explicit sums check omitted probability on translated stencils. Pre-edge weights scale with the interval length from L/c to the first edge. In forty 0.5 µs bins central differences with a 1e-5 step check moderator columns and the Poisson score on two grid levels."
 version = "CPython 3.15, 512 midpoint panels per detector bin"
 
 

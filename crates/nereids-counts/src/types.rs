@@ -54,7 +54,7 @@ impl CountsGroup {
 #[derive(Clone, Debug)]
 pub struct CountsConfig {
     pub moderator: Option<nereids_physics::resolution::Moderator<Parameter>>,
-    /// Maximum flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
+    /// Maximum flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.
     pub pre_origin_limit: f64,
     pub groups: Vec<CountsGroup>,
     pub temperature: Parameter,
@@ -111,7 +111,7 @@ pub struct CountsData {
 pub struct CountsFit {
     pub termination: CountsTermination,
     pub fitted_calibration: Option<crate::Calibration>,
-    /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
+    /// Largest flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.
     pub max_pre_origin_fraction: f64,
     pub parameter_names: Vec<String>,
     pub uniform_fallback_bins: usize,
