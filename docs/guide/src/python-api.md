@@ -154,6 +154,11 @@ input energy grid. Pass either `isotopes=[(ResonanceData, density), ...]` or
 `groups=[(IsotopeGroup, density), ...]`, but not both. Gaussian resolution is
 enabled by the `flight_path_m`, `delta_t_us`, and `delta_l_m` parameters.
 Tabulated resolution can be supplied with `resolution=load_resolution(...)`.
+Cover the contributing energies, which can extend beyond the detector
+window. To hold the nearest kernel outside the table, pass
+`extend_response_nearest=True` to `load_resolution` or the fit. The MCP
+resolution object accepts the same field. The `extensions` record gives
+the energy ranges in eV, including trial geometries and widths.
 
 ### Isotope subsets
 

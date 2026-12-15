@@ -1,52 +1,11 @@
 mod baseline;
+mod fixtures;
 mod moderator;
 use super::*;
 use Parameter::{Fixed, Free};
+use fixtures::{layout, material, times};
 use nereids_core::types::Isotope;
 use nereids_endf::resonance::{ResonanceData, Tab1};
-
-fn material(points: Vec<(f64, f64)>) -> ResonanceData {
-    let n = points.len();
-    ResonanceData {
-        evaluation: Default::default(),
-        isotope: Isotope::new(26, 56).unwrap(),
-        za: 26056,
-        awr: 55.419792158976,
-        ranges: Vec::new(),
-        smooth: [(
-            1,
-            Tab1 {
-                boundaries: vec![n],
-                interp_codes: vec![2],
-                points,
-            },
-        )]
-        .into_iter()
-        .collect(),
-    }
-}
-
-fn layout() -> Layout {
-    Layout {
-        density_scales: vec![],
-        densities: vec![Parameter::density(1.0)],
-        temperature_k: Fixed(0.0),
-        normalization: Normalization {
-            reference_ev: 8.0,
-            coefficients: [Fixed(1.0), Fixed(0.0), Fixed(0.0)],
-        },
-        background: [Fixed(0.0); 5],
-        time_zero_us: Fixed(0.),
-        path_m: Fixed(25.),
-        instrument: Instrument::Gaussian([Fixed(0.0); 3]),
-    }
-}
-
-fn times(e: &[f64]) -> Vec<f64> {
-    e.iter()
-        .map(|&e| EnergyScale::nominal(25.).tof_us(e))
-        .collect()
-}
 
 #[test]
 fn beer_lambert_group_and_baseline() {
@@ -306,9 +265,12 @@ fn rebound_kernel_delay() {
     l.time_zero_us = Fixed(1.);
     l.densities = vec![Fixed(1.)];
     l.instrument = Instrument::Tabulated {
-        base: Arc::new(
-            TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap(),
-        ),
+        base: Arc::new({
+            let mut t =
+                TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap();
+            t.coverage = nereids_physics::resolution::KernelCoverage::nearest();
+            t
+        }),
         reference_ev: 8.,
         width: [Fixed(1.), Fixed(0.)],
     };
@@ -480,8 +442,12 @@ fn gaussian_geometry_columns() {
         lower: 77.,
         upper: 1000.,
     };
-    let tabulated =
-        TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap();
+    let tabulated = {
+        let mut t =
+            TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap();
+        t.coverage = nereids_physics::resolution::KernelCoverage::nearest();
+        t
+    };
     let moderator = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
         nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
             e_min_ev: 1.,
