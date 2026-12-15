@@ -61,7 +61,7 @@ mod tests {
             smooth: Default::default(),
         };
         let mut state = AppState {
-            temperature_k: 310.,
+            temperature_k: Some(310.),
             fit_temperature: true,
             fit_energy_scale: true,
             fit_energy_range: Some((4., 16.)),
@@ -111,7 +111,7 @@ mod tests {
                 .unwrap();
         assert_eq!(config.spectrum.groups[0].name, "Fe-56");
         assert_eq!(config.spectrum.groups[0].density.start(), 0.015);
-        assert_eq!(config.spectrum.temperature.start(), 310.);
+        assert_eq!(config.spectrum.temperature.unwrap().start(), 310.);
         assert_eq!(config.spectrum.energy_range_ev, Some((4., 16.)));
         assert_eq!(
             config.spectrum.normalization[2],

@@ -219,10 +219,9 @@ fn imperfect_foil_solver_recovery() {
     );
     let cfg = counts::CountsConfig {
         groups: vec![group],
-        temperature: fixed(296.),
         normalization: [free(1., 0.8, 1.2), fixed(0.), fixed(0.)],
         max_iterations: 30,
-        ..Default::default()
+        ..counts::CountsConfig::new(fixed(296.))
     };
     let run = |name| selected == "all" || selected == name;
     let initial = std::cell::Cell::new(f64::NAN);

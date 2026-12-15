@@ -366,10 +366,10 @@ fn independent_panel_settings_and_session_calibration() {
         density: FitParameter::Fixed(0.2),
     }];
     crate::panel_settings::apply(&mut state);
-    state.temperature_k = 318.;
+    state.temperature_k = Some(318.);
     state.normalization_reference_ev = Some(3.);
     state.set_fit_input(FitInput::RawCounts);
-    state.temperature_k = 357.;
+    state.temperature_k = Some(357.);
     state.normalization_reference_ev = Some(12.);
     state.axis.unit = SpectrumUnit::TofMicroseconds;
     state.axis.kind = SpectrumValueKind::BinEdges;
@@ -485,11 +485,11 @@ fn independent_panel_settings_and_session_calibration() {
         restored.proton_charge_sample.zip(restored.proton_charge_ob),
         Some((1., 1.))
     );
-    assert_eq!(restored.temperature_k, 357.);
+    assert_eq!(restored.temperature_k, Some(357.));
     assert_eq!(restored.normalization_reference_ev, Some(12.));
     assert_eq!(restored.spectrum_values().unwrap(), &[10., 14., 21.]);
     restored.set_fit_input(FitInput::NormalizedTransmission);
-    assert_eq!(restored.temperature_k, 318.);
+    assert_eq!(restored.temperature_k, Some(318.));
     let panel = crate::panel_settings::transmission(&restored);
     assert_eq!(
         panel.spectrum.groups[0].members,
@@ -499,7 +499,7 @@ fn independent_panel_settings_and_session_calibration() {
     assert_eq!(restored.normalization_reference_ev, Some(3.));
     assert_eq!(
         restored.counts_settings.spectrum.temperature,
-        FitParameter::Fixed(357.)
+        Some(FitParameter::Fixed(357.))
     );
     let cal = restored.calibration.unwrap();
     assert_eq!(

@@ -41,8 +41,7 @@ fn data(n: usize) -> CountsData {
 fn config() -> CountsConfig {
     CountsConfig {
         groups: vec![group(2.0)],
-        temperature: Parameter::fixed(0.0),
-        ..CountsConfig::default()
+        ..CountsConfig::new(Parameter::fixed(0.0))
     }
 }
 fn close(a: f64, b: f64, tol: f64) {
@@ -616,12 +615,11 @@ fn pooled_temperature_region() {
         .collect();
     let config = CountsConfig {
         groups,
-        temperature: Parameter {
+        ..CountsConfig::new(Parameter {
             initial: 296.,
             lower: 1.,
             upper: f64::INFINITY,
-        },
-        ..Default::default()
+        })
     };
     let fit = fit_counts(&data, &calibration, &config).unwrap();
     for ((n, error), truth) in fit

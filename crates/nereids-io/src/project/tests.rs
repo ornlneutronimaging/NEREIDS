@@ -14,7 +14,7 @@ fn minimal_snapshot() -> ProjectSnapshot {
         counts: FitSettings {
             max_iterations: 20,
             spectrum: settings::SpectrumSettings {
-                temperature: settings::FitParameter::Fixed(300.),
+                temperature: Some(settings::FitParameter::Fixed(300.)),
                 ..Default::default()
             },
             ..FitSettings::empty(FitPath::Counts)
@@ -50,8 +50,9 @@ fn minimal_snapshot() -> ProjectSnapshot {
         event_width: 0,
         fit_input: "raw_counts".into(),
         max_iter: 20,
-        temperature_k: 300.0,
+        temperature_k: Some(300.0),
         fit_temperature: false,
+        temperature_bounds: [None; 2],
         fit_energy_scale: None,
         fit_energy_range: None,
         resolution_enabled: false,
@@ -410,7 +411,7 @@ fn test_roundtrip_minimal() {
     assert!((loaded.proton_charge_sample - snap.proton_charge_sample).abs() < 1e-10);
     assert!((loaded.proton_charge_ob - snap.proton_charge_ob).abs() < 1e-10);
     assert_eq!(loaded.max_iter, snap.max_iter);
-    assert!((loaded.temperature_k - snap.temperature_k).abs() < 1e-10);
+    assert_eq!(loaded.temperature_k, snap.temperature_k);
     assert_eq!(loaded.fit_temperature, snap.fit_temperature);
     assert_eq!(loaded.resolution_enabled, snap.resolution_enabled);
     assert_eq!(loaded.resolution_kind, snap.resolution_kind);

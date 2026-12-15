@@ -367,6 +367,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     assert_eq!(gui.state().state.fit_input, expected);
     if !set_temperature {
         check_defaults(gui);
+        experiment::set_temperature(gui, 293.6);
     }
     access::walk(gui);
     let preview = |gui: &Gui| {
@@ -396,19 +397,16 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         access::analysis_dialogs(gui);
     }
     if set_temperature {
+        let fit = gui.state().state.pixel_fit_result.as_ref().unwrap();
         assert_eq!(
-            gui.state()
-                .state
-                .pixel_fit_result
-                .as_ref()
-                .unwrap()
-                .report
+            fit.report
                 .as_ref()
                 .unwrap()
                 .provenance
                 .settings
                 .spectrum
                 .temperature
+                .unwrap()
                 .start(),
             305.
         );
@@ -426,7 +424,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         save(gui, &saved);
         pick(gui, "Open project", &saved);
         gui.get_by_label("Temperature changed since this fit.");
-        assert_eq!(gui.state().state.temperature_k, 311.);
+        assert_eq!(gui.state().state.temperature_k, Some(311.));
         let roi = crate::state::RoiSelection {
             y_start: 0,
             y_end: 1,
@@ -649,7 +647,7 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
 pub(super) fn check_defaults(gui: &Gui) {
     use nereids_analysis::defaults;
     let state = &gui.state().state;
-    assert_eq!(state.temperature_k, defaults::TEMPERATURE_K);
+    assert!(state.temperature_k.is_none());
     assert!(!state.fit_temperature);
     let panel = match state.fit_input {
         FitInput::RawCounts => crate::panel_settings::counts(state),

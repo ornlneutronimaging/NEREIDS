@@ -22,7 +22,7 @@ fn settings_calibration_and_edges() {
         FitParameter::Fixed(0.03),
         FitParameter::Fixed(0.),
     ]));
-    source.counts.spectrum.temperature = FitParameter::Fixed(315.);
+    source.counts.spectrum.temperature = Some(FitParameter::Fixed(315.));
     source.counts.spectrum.excluded = vec![false, true];
     source.counts.uniform_flux = true;
     source.measured_edges_us = Some(vec![1., 3., 7.]);
@@ -137,8 +137,11 @@ fn legacy_project_and_truncation() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../nereids-io/tests/data/project-v1.h5");
     let snap = load_project(&path).unwrap();
-    assert_eq!(snap.temperature_k, 321.);
-    assert_eq!(snap.counts.spectrum.temperature, FitParameter::Fixed(321.));
+    assert_eq!(snap.temperature_k, Some(321.));
+    assert_eq!(
+        snap.counts.spectrum.temperature,
+        Some(FitParameter::Fixed(321.))
+    );
     assert_eq!(snap.counts.max_iterations, 125);
     assert_eq!(
         snap.load_notice.as_deref(),

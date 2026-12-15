@@ -465,10 +465,11 @@ fn spectrum_labels(gui: &Gui) {
                 "Fixed"
             };
             assert!(value.contains(setting));
+            let temperature = state
+                .temperature_k
+                .map_or_else(|| "Enter value".into(), |t| q::TEMPERATURE.with_unit(t));
             assert!(
-                value.contains(&q::TEMPERATURE.with_unit(state.temperature_k))
-                    && text.contains(&value)
-                    && !t.galley.elided,
+                value.contains(&temperature) && text.contains(&value) && !t.galley.elided,
                 "Temperature caption {text} missing {value}"
             );
             caption = true;

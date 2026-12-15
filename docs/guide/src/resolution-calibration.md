@@ -79,7 +79,7 @@ calibration, statistics = nereids.calibrate_transmission(
     shape=[(1., 0., 5.), 0.001, 0.],
 )
 sample = nereids.fit_transmission(times_us, transmission, sigma, [(hf, 5e-5)],
-                                 fit_temperature=True, calibration=calibration)
+                                 temperature_k=293.6, fit_temperature=True, calibration=calibration)
 ```
 
 For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. A fit holds scalar entries fixed. Calibration fits scalar starts within the [default bounds](defaults.md). Supply `grid` to override the default synthesis grid. Any explicit geometry or pulse triple `(initial, lower, upper)` uses inclusive bounds and holds the remaining scalars fixed. Three equal entries pin a parameter.
