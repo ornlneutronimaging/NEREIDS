@@ -1,7 +1,7 @@
 mod errors;
-pub(super) use errors::{error_details, file_errors, solver_errors};
 use super::*;
 use crate::run::Inputs;
+pub(super) use errors::{error_details, file_errors, solver_errors};
 use nereids_core::units::EnergyScale;
 use nereids_transmission::{Instrument, Parameter as T};
 
@@ -91,7 +91,10 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
     drop(file);
     let loaded = load_project(&copy).unwrap();
     let notice = loaded.load_notice.unwrap();
-    assert!(notice.contains("text map") && notice.contains("new name"), "{notice}");
+    assert!(
+        notice.contains("text map") && notice.contains("new name"),
+        "{notice}"
+    );
     assert!(loaded.reports.map.is_none());
     assert!(loaded.reports.fit.is_some() && loaded.reports.calibration.is_some());
 
@@ -134,7 +137,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         let mut settings = if path == FitPath::Counts { c } else { t }.clone();
         settings.instrument = None;
         let error = predict_bins(
-            d,
+            &super::with_path(d, &settings),
             &Selection::Pixel(0, 0),
             isotopes,
             &settings,
@@ -151,7 +154,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         let mut settings = if path == FitPath::Counts { c } else { t }.clone();
         settings.spectrum.calibrate_time_zero = true;
         let error = calibrate(
-            d,
+            &super::with_path(d, &settings),
             &Selection::Pixel(0, 0),
             isotopes,
             &settings,
