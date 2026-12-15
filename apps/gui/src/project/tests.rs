@@ -320,6 +320,17 @@ fn independent_panel_settings_and_session_calibration() {
     use nereids_physics::resolution::{GaussianParams, Resolution};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.h5");
+    let detector = AppState {
+        input_mode: InputMode::Hdf5Event,
+        event_height: 200,
+        event_width: 300,
+        ..Default::default()
+    };
+    save_project(&path, &snapshot_from_state(&detector)).unwrap();
+    let mut restored = AppState::default();
+    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
+    assert_eq!((restored.event_height, restored.event_width), (200, 300));
+    assert!(restored.draft_binning().is_none());
     for (entered, bins, expected) in [
         (false, 500, None),
         (false, 501, Some(501.)),

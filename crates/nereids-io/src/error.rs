@@ -115,7 +115,7 @@ impl IoError {
                 "The images contain invalid counts. Check the data format or supply corrected counts."
             }
             Self::EdgeMismatch { .. } => {
-                "The sample and open beam use different bin edges. Choose matching time bins."
+                "The sample and open beam have different time axes. Check the bin edges and recorded file offsets."
             }
             Self::ShapeMismatch(_) => {
                 "The data do not line up. Check the dimensions and bin edges."
