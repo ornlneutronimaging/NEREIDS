@@ -1527,7 +1527,7 @@ source = "The fitted constant is sum(w*y)/sum(w), with variance 1/sum(w) and w=1
 
 ["tests/test_transmission.py::test_density_map_and_cancellation"]
 kind = "closed-form"
-source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015 at map entry. With zero background the profile likelihood for a single nonempty arm has a supremum at infinite absolute density. A ratio of 1.01 gives a negative density for positive cross section, or zero with an explicit lower bound of zero. The selected transmissions have mean (0.5+1)/2 = 0.75. For summed counts, the fitted constant is the inverse-variance mean of S/12 with variance (S+S²/6)/144. Constant live pixels at levels 2 and 3 give those fitted normalizations."
+source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015 at map entry. With zero background the profile likelihood for a single nonempty arm has a supremum at infinite absolute density. A ratio of 1.01 gives a negative density for positive cross section, or zero with an explicit lower bound of zero. The selected transmissions have mean (0.5+1)/2 = 0.75. For a constant transmission and exposure ratio two, the profiled Poisson maximum is sum(S)/(2 sum(O)), giving 42/40 with the sample-only bin and 36/40 without it. Constant live pixels at levels 2 and 3 give those fitted normalizations."
 
 ["tests/test_transmission.py::test_moderator_pre_origin_limit"]
 kind = "other-implementation"
@@ -1608,7 +1608,7 @@ source = "For sigma(E)=E and density 0.1, T(t)=exp[-0.1 m_n L^2/(2 e (t-t0)^2)] 
 
 ["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::saved_input_choice_selects_pair_or_normalized_data"]
 kind = "closed-form"
-source = "The session selection table maps normalized transmission and raw counts independently, with transmission for unpaired data."
+source = "A paired source selects counts for either stored solver. A supplied transmission selects transmission."
 
 ["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::counts_fit_uses_sample_to_open_beam_charge"]
 kind = "closed-form"
