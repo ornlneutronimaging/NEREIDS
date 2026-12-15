@@ -1,15 +1,6 @@
 use crate::*;
 use ndarray::Array2;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Quality {
-    Good,
-    Caution,
-    Poor,
-    Unknown,
-    Unweighted,
-}
 
 #[derive(Debug, PartialEq)]
 pub struct GaussianReference {
@@ -306,22 +297,34 @@ pub fn map_mean(values: &Array2<f64>, converged: &Array2<bool>) -> Option<f64> {
     (n > 0).then(|| sum / n as f64)
 }
 
-pub fn convergence_count(fitted: usize, total: usize) -> (f64, Quality) {
-    let pct = if total > 0 {
-        100. * fitted as f64 / total as f64
-    } else {
-        0.
-    };
-    (
-        pct,
-        if pct > 95. {
-            Quality::Good
-        } else if pct > 50. {
-            Quality::Caution
-        } else {
-            Quality::Poor
-        },
-    )
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PixelCounts {
+    pub converged: usize,
+    pub failed: usize,
+    pub masked: usize,
+    pub unfinished: usize,
+    pub roundoff: usize,
+    pub on_bound: usize,
+    pub not_estimable: usize,
+}
+
+pub fn pixel_counts(map: &MapReport) -> PixelCounts {
+    let mut counts = PixelCounts::default();
+    for (p, &code) in map.status.indexed_iter() {
+        match code {
+            FITTED if map.termination[p] == ROUNDOFF_CODE => counts.roundoff += 1,
+            FITTED => counts.converged += 1,
+            pixel_status::MASKED => counts.masked += 1,
+            pixel_status::UNVISITED | pixel_status::CANCELLED => counts.unfinished += 1,
+            _ => counts.failed += 1,
+        }
+        if code != FITTED {
+            continue;
+        }
+        counts.on_bound += usize::from(map.estimates.values().any(|e| matches!(e.bound[p], 1 | 2)));
+        counts.not_estimable += usize::from(map.estimates.values().any(|e| e.determined[p] == 0));
+    }
+    counts
 }
 
 pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {

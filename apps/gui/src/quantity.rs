@@ -1,4 +1,4 @@
-use nereids_analysis::{Quality, defaults};
+use nereids_analysis::defaults;
 use std::ops::RangeInclusive;
 
 #[derive(Clone, Copy)]
@@ -304,15 +304,6 @@ pub(crate) fn metric(counts: bool) -> &'static str {
         "deviance per degree of freedom"
     } else {
         "χ² per degree of freedom"
-    }
-}
-pub(crate) fn judgement(q: Quality) -> &'static str {
-    match q {
-        Quality::Good => "Good",
-        Quality::Caution => "Caution",
-        Quality::Poor => "Poor",
-        Quality::Unknown => "Unknown",
-        Quality::Unweighted => "Unweighted · not judged",
     }
 }
 pub(crate) fn quality(report: &nereids_analysis::FitReport) -> String {

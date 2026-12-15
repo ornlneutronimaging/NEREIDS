@@ -150,7 +150,7 @@ pub(super) fn capture() {
         assert_eq!(map.n_total, fixture::SIDE * fixture::SIDE);
         eprintln!(
             "{path} map {} / {} in {:?}",
-            map.n_converged,
+            map.n_converged.unwrap(),
             map.n_total,
             since.elapsed()
         );
