@@ -362,6 +362,9 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         return;
     }
 
+    for span in &state.detect_results[0].1.provenance.extensions {
+        ui.label(span.to_string());
+    }
     let n_total = state.detect_results.len();
     let n_detect = state
         .detect_results
