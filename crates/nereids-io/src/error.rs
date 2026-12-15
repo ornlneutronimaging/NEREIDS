@@ -38,6 +38,10 @@ pub enum IoError {
         frame: usize,
     },
 
+    /// The declared pixel mask and the detector or detected mask disagree.
+    #[error("{0} Reload the measurement with a mask matching the detector dimensions.")]
+    PixelMask(String),
+
     /// Array shape error.
     #[error("Shape mismatch: {0}")]
     ShapeMismatch(String),
@@ -116,6 +120,9 @@ impl IoError {
             }
             Self::EdgeMismatch { .. } => {
                 "The sample and open beam use different bin edges. Choose matching time bins."
+            }
+            Self::PixelMask(_) => {
+                "The declared pixel mask does not fit. Reload data with matching mask dimensions."
             }
             Self::ShapeMismatch(_) => {
                 "The data do not line up. Check the dimensions and bin edges."
