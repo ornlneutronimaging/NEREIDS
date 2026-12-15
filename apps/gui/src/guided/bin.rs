@@ -193,6 +193,8 @@ pub(crate) fn histogram_events(state: &mut AppState) {
     };
     match result {
         Ok(data) => {
+            state.units.clear_loaded();
+            let axis = state.units.describe(false, &data);
             state.invalidate_results();
             state.open_beam_data = None;
             state.open_beam_tof_axis = None;
@@ -257,7 +259,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             state.log_provenance(
                 ProvenanceEventKind::DataLoaded,
                 format!(
-                    "Histogrammed HDF5 events: {} frames ({}x{})",
+                    "Histogrammed HDF5 events: {} frames ({}x{}). {axis}",
                     shape[0], shape[1], shape[2]
                 ),
             );
