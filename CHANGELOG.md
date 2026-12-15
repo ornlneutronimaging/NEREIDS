@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- For counts fits at deviance round-off, an interior step within about
+  1.5e-8 of a conditional standard error can satisfy the step test near zero.
+
 - Transmission fits can stop near zero when the step is at most about
   1.5e-8 of a conditional standard error and the observed reduction passes
   the convergence check. A step from or to a bound keeps the relative test.
