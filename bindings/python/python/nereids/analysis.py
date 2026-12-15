@@ -340,9 +340,74 @@ class CalibrationReport(_Record):
         self.standard_errors = np.asarray(self.standard_errors, dtype=float)
 
 
+def _restore_prediction(values, provenance):
+    result = values.view(_Prediction)
+    result.provenance = provenance
+    return result
+
+
+def _values(value):
+    if isinstance(value, _Prediction):
+        return np.asarray(value)
+    if type(value) in (list, tuple):
+        return type(value)(_values(item) for item in value)
+    return value
+
+
 class _Prediction(np.ndarray):
     def __array_finalize__(self, source):
-        self.provenance = getattr(source, "provenance", None)
+        if isinstance(source, _Prediction) and np.shares_memory(np.asarray(self), np.asarray(source)):
+            self._record = source._record
+        else:
+            self.provenance = getattr(source, "provenance", None)
+
+    @property
+    def provenance(self):
+        return self._record[0]
+
+    @provenance.setter
+    def provenance(self, value):
+        self._record = [value]
+
+    def __reduce_ex__(self, protocol):
+        return _restore_prediction, (np.asarray(self), self.provenance)
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        self._record[0] = None
+
+    def dot(self, b, out=None):
+        return np.dot(self, b, out=out)
+
+    def choose(self, choices, out=None, mode="raise"):
+        return np.choose(self, choices, out=out, mode=mode)
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        outputs = kwargs.get("out", ())
+        result = getattr(ufunc, method)(*_values(inputs), **{k: _values(v) for k, v in kwargs.items()})
+        for target in inputs[:1] if method == "at" else outputs:
+            if isinstance(target, _Prediction):
+                target._record[0] = None
+        if not outputs:
+            return result
+        if len(outputs) == 1:
+            return result if outputs[0] is None else outputs[0]
+        return tuple(r if o is None else o for o, r in zip(outputs, result))
+
+    def __array_function__(self, func, types, args, kwargs):
+        if func is np.copy:
+            kwargs.setdefault("subok", True)
+        if func in (np.copy, np.reshape, np.transpose, np.swapaxes, np.ravel,
+                    np.moveaxis, np.expand_dims, np.squeeze, np.flip, np.split,
+                    np.array_split, np.atleast_1d, np.atleast_2d, np.atleast_3d):
+            return super().__array_function__(func, types, args, kwargs)
+        result = func(*_values(args), **{k: _values(v) for k, v in kwargs.items()})
+        target = kwargs.get("out")
+        if func in (np.copyto, np.put, np.putmask, np.place, np.fill_diagonal):
+            target = args[0] if args else kwargs.get("dst", kwargs.get("a", kwargs.get("arr")))
+        if isinstance(target, _Prediction):
+            target._record[0] = None
+        return result
 
 
 class PredictionReport(_Record):
