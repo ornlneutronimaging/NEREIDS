@@ -73,6 +73,7 @@ pub(crate) struct AppState {
 
     pub(crate) geometry: Geometry,
     pub(crate) file_geometry: Geometry,
+    pub(crate) offset_subtracted: Option<bool>,
     pub(crate) proton_charge_sample: Option<f64>,
     pub(crate) proton_charge_ob: Option<f64>,
 
@@ -186,6 +187,7 @@ pub(crate) struct AppState {
     pub(crate) hdf5_path: Option<PathBuf>,
     /// Open-beam file for histogram or event data.
     pub(crate) hdf5_ob_path: Option<PathBuf>,
+    pub(crate) units: crate::guided::load::units::Choices,
     pub(crate) angles: crate::guided::load::angles::Choices,
     pub(crate) nexus_metadata: Option<NexusMetadata>,
     /// Inline error message from NeXus probe (shown in red below metadata).
@@ -629,6 +631,7 @@ impl Default for AppState {
 
             geometry: Geometry::default(),
             file_geometry: Geometry::default(),
+            offset_subtracted: Some(false),
             proton_charge_sample: None,
             proton_charge_ob: None,
 
@@ -709,6 +712,7 @@ impl Default for AppState {
 
             hdf5_path: None,
             hdf5_ob_path: None,
+            units: Default::default(),
             angles: Default::default(),
             nexus_metadata: None,
             nexus_probe_error: None,
