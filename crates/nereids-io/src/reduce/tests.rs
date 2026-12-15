@@ -152,6 +152,17 @@ fn test_normalize_with_dark_current() {
 
     let result = normalize(&sample, &ob, &params, Some(&dc)).unwrap();
     assert!((result.transmission[[0, 0, 0]] - 0.5).abs() < 1e-10);
+    let signed = normalize_with_dark_scales(
+        &array![[[1.]], [[6.]]],
+        &array![[[5.]], [[2.]]],
+        &params,
+        Some(&array![[2.]]),
+        [2., 1.],
+    )
+    .unwrap();
+    assert_eq!(signed.transmission[[0, 0, 0]], -1.);
+    assert!((signed.uncertainty[[0, 0, 0]].powi(2) - 24. / 9.).abs() < 1e-14);
+    assert!(signed.uncertainty[[1, 0, 0]].is_infinite());
 }
 
 #[test]

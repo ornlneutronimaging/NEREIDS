@@ -416,6 +416,23 @@ def test_normalize():
     transmission, sigma = nr.normalize(sample, beam, 4., 2.)
     np.testing.assert_allclose(transmission, sample / 200)
     np.testing.assert_allclose(sigma, np.sqrt(sample + sample**2 / 100) / 200)
+    s, o, d = np.indices((24, 24, 24))
+
+    def poisson(mean):
+        return np.exp(-mean) * np.r_[1., np.cumprod(mean / np.arange(1, 24))]
+
+    probability = poisson(1.5)[s] * poisson(2)[o] * poisson(1)[d]
+    valid = o > d
+    corrected, error = nr.normalize(s.astype(float), o.astype(float), 1., 1., d[0].astype(float))
+    weights = probability[valid]
+    signed = np.average(corrected[valid], weights=weights)
+    assert signed == pytest.approx(.519733471172, abs=1e-11)
+    clipped = np.maximum(s - d, 0)
+    assert (probability * clipped).sum() / .5 - 1 == pytest.approx(.750833769798, abs=1e-11)
+    assert np.average(clipped[valid] / (o-d)[valid], weights=weights) == pytest.approx(.652915277716, abs=1e-11)
+    np.testing.assert_allclose(corrected[valid], (s-d)[valid] / (o-d)[valid])
+    assert np.isinf(error[~valid]).all() and (corrected[~valid] == 0).all()
+    assert error[0, 3, 1]**2 == pytest.approx(.875)
 
 
 @pytest.fixture

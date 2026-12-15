@@ -119,8 +119,8 @@ pub fn normalize_with_dark_scales(
         for y in 0..height {
             for x in 0..width {
                 let dc = dark_current.map_or(0.0, |dc| dc[[y, x]]);
-                let c_s = (sample[[t, y, x]] - a * dc).max(0.0);
-                let c_o = (open_beam[[t, y, x]] - b * dc).max(0.0);
+                let c_s = sample[[t, y, x]] - a * dc;
+                let c_o = open_beam[[t, y, x]] - b * dc;
 
                 if c_o > 0.0 {
                     let t_val = (c_s / c_o) * pc_ratio;
