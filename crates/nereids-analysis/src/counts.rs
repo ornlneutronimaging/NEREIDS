@@ -181,6 +181,7 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
         background: s.background.map(parameter),
         background_scales: s.background_scales.map(parameter),
         uniform_flux: s.uniform_flux,
+        extend_flux_nearest: s.extend_flux_nearest,
         incident_flux: input.dataset.incident_flux.as_deref().map(Arc::from),
         nodes_per_bin: s.nodes_per_bin,
         keep_map_spectra: false,
@@ -589,6 +590,7 @@ pub(super) fn map(
             .collect();
         let provenance = Arc::make_mut(&mut out.provenance);
         provenance.flux_weighting = "pooled_open".into();
+        config.extend_flux_nearest = true;
         config.incident_flux = Some(Arc::from(rates.as_slice()));
         provenance.incident_flux = Some(rates);
     }

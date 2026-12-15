@@ -230,3 +230,31 @@ impl super::TransmissionModel<'_> {
         Ok((largest, minimum))
     }
 }
+
+pub(super) fn validate_flux(
+    edges: Option<&[f64]>,
+    flux: Option<&[(f64, f64)]>,
+    extend_flux_nearest: bool,
+) -> Result<(), ModelError> {
+    if !extend_flux_nearest
+        && let (Some(e), Some(f)) = (edges, flux)
+        && !f.is_empty()
+        && (f[0].0 > e[0].min(e[e.len() - 1]) || f[f.len() - 1].0 < e[0].max(e[e.len() - 1]))
+    {
+        return Err(ModelError::InvalidConfiguration(
+            "Supply incident flux across the bins or set extend_flux_nearest.",
+        ));
+    }
+    if let Some(f) = flux
+        && (edges.is_none()
+            || f.is_empty()
+            || f.iter()
+                .any(|&(t, v)| !t.is_finite() || !v.is_finite() || v < 0.)
+            || f.windows(2).any(|w| w[0].0 >= w[1].0))
+    {
+        return Err(ModelError::InvalidConfiguration(
+            "incident flux requires bins and an increasing finite time axis with nonnegative rates",
+        ));
+    }
+    Ok(())
+}

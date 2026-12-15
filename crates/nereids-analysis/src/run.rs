@@ -7,80 +7,8 @@ use std::{collections::BTreeMap, sync::Arc};
 pub type Isotopes = BTreeMap<(u32, u32), Arc<ResonanceData>>;
 pub type Progress<'a> = dyn Fn(usize, usize, Option<f64>) -> bool + 'a;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum FlightPathReason {
-    MeasuredTime,
-    Calibration,
-    Broadening,
-    EnergyScale,
-}
-
-impl FlightPathReason {
-    pub const fn message(self) -> &'static str {
-        match self {
-            Self::MeasuredTime => {
-                "A flight path is required to convert measured times to energy. Supply its value in metres."
-            }
-            Self::Calibration => {
-                "A flight path is required to apply the reference calibration. Supply its value in metres."
-            }
-            Self::Broadening => {
-                "A flight path is required for instrument broadening. Supply its value in metres."
-            }
-            Self::EnergyScale => {
-                "A flight path is required to fit the energy scale. Supply its value in metres."
-            }
-        }
-    }
-    pub fn missing(self, geometry: Geometry) -> Option<&'static str> {
-        if !geometry
-            .flight_path_m
-            .is_some_and(|v| v.is_finite() && v > 0.)
-        {
-            Some(self.message())
-        } else if !geometry.time_zero_us.is_some_and(f64::is_finite) {
-            Some("Enter the detector time origin in microseconds.")
-        } else {
-            None
-        }
-    }
-}
-
-pub fn flight_path_reason(
-    unit: SpectrumUnit,
-    calibrated: bool,
-    resolution: bool,
-    energy_scale: bool,
-) -> Option<FlightPathReason> {
-    if unit == SpectrumUnit::TofMicroseconds {
-        Some(FlightPathReason::MeasuredTime)
-    } else if calibrated {
-        Some(FlightPathReason::Calibration)
-    } else if resolution {
-        Some(FlightPathReason::Broadening)
-    } else if energy_scale {
-        Some(FlightPathReason::EnergyScale)
-    } else {
-        None
-    }
-}
-
-pub fn has_broadening(settings: &FitSettings) -> bool {
-    !matches!(
-        settings.instrument,
-        None | Some(crate::TransmissionInstrument::NoBroadening)
-    )
-}
-
-pub fn requires_flight_path(dataset: &Dataset, settings: &FitSettings) -> Option<FlightPathReason> {
-    flight_path_reason(
-        dataset.axis.unit,
-        false,
-        has_broadening(settings),
-        matches!(settings.flight_path_m, Some(Param::Free { .. }))
-            || matches!(settings.time_zero_us, Some(Param::Free { .. })),
-    )
-}
+mod flight;
+pub use flight::{FlightPathReason, flight_path_reason, has_broadening, requires_flight_path};
 
 #[derive(Clone)]
 pub(crate) struct Inputs<'a> {
@@ -266,6 +194,7 @@ impl<'a> Inputs<'a> {
             library_spread_assessed: false,
             endf_library: crate::report::evaluation_library(&evaluations, dataset),
             evaluations,
+            extensions: axis::flux_extensions(dataset, settings, edges.as_deref(), &excluded)?,
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
             } else if settings.path == FitPath::Counts && !settings.uniform_flux {
@@ -373,13 +302,14 @@ pub fn predict_bins(
     level: usize,
 ) -> Result<PredictionReport<Arc<Provenance>>, AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    let provenance = inputs.provenance.clone();
     let (predicted, minimum) = match settings.path {
         FitPath::Transmission => transmission::predict_bins(&inputs, level),
         FitPath::Counts => counts::predict(&inputs, selection, beam, level),
     }?;
     Ok(PredictionReport {
         predicted,
-        provenance: crate::report::with_support(&inputs.provenance, minimum),
+        provenance: crate::report::with_support(&provenance, minimum),
     })
 }
 
@@ -709,6 +639,8 @@ pub fn predict_pixel_with_exclusions(
         .map(calibration::load)
         .transpose()?;
     let mut settings = provenance.settings.clone();
+    // Replay reproduces the constant endpoints used by the saved map.
+    settings.extend_flux_nearest = true;
     if cal.is_none() && settings.instrument.is_none() {
         settings.instrument = Some(crate::TransmissionInstrument::NoBroadening);
     }
@@ -729,7 +661,15 @@ pub fn predict_pixel_with_exclusions(
         fitted_calibration: None,
         parameter_names: map.parameter_names.clone(),
         selection: Selection::Pixel(row, column),
-        provenance: provenance.clone(),
+        provenance: if provenance.extensions.is_empty() && !inputs.provenance.extensions.is_empty()
+        {
+            Arc::new(Provenance {
+                extensions: inputs.provenance.extensions.clone(),
+                ..(**provenance).clone()
+            })
+        } else {
+            provenance.clone()
+        },
         undetermined: map
             .names
             .iter()

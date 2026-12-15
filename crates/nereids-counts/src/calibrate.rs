@@ -399,6 +399,7 @@ pub fn predict_counts_with_support(
     }
     let mut weighted = config.clone();
     if !config.uniform_flux && config.incident_flux.is_none() {
+        weighted.extend_flux_nearest = true;
         weighted.incident_flux = Some(crate::profile::rates(&data.bin_edges_us, beam, |i| {
             data.included(i)
         }));

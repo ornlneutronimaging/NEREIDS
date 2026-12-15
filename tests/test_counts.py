@@ -492,10 +492,19 @@ def test_grouped_fixed_density_has_held_covariance():
     beam = np.array([10, 500, 6, 900])
     geometry = dict(isotopes=[(_isotope(), .00015)], temperature_k=0., t0_us=.4, flight_path_m=10., delta_t_us=.1)
     flux = list(zip((edges[1:] + edges[:-1]) / 2, beam / np.diff(edges)))
-    expected = nereids.predict_binned_transmission(edges, incident_flux=flux, **geometry)
+    for predict in (lambda: nereids.predict_binned_transmission(edges, incident_flux=flux, **geometry),
+                    lambda: nereids.predict_counts(edges, beam, c=1., incident_flux=flux, **geometry)):
+        with pytest.raises(nereids.AnalysisError, match="extend_flux_nearest"):
+            predict()
+    short = dict(incident_flux=flux, extend_flux_nearest=True)
+    expected = nereids.predict_binned_transmission(edges, **short, **geometry)
+    ranges = [dict(table="incident flux", start=a, end=b, unit="µs") for a, b in [(97., 98.), (105., 107.)]]
+    assert expected.provenance["extensions"] == ranges
+    assert not nereids.predict_binned_transmission(edges[::-1], **geometry).provenance["extensions"]
     fixed = dict(c=1., fix_densities=True, normalization=[1., 0., 0.], **geometry)
-    for options in ({}, {"incident_flux": flux}):
+    for options in ({}, short):
         fit = nereids.fit_counts([5, 200, 3, 800], beam, edges, **fixed, **options)
+        assert fit.extensions == ranges
         np.testing.assert_allclose(fit._report.predicted, expected, rtol=1e-7)
         assert np.dot(fit.residuals, fit.residuals) == pytest.approx(fit.statistic)
     uniform = nereids.predict_binned_transmission(edges, **geometry)
