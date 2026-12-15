@@ -3,6 +3,8 @@
 | Counts exposure | Supply both proton charges or the sample-to-open-beam ratio, including 1 for equal exposures | Equal if omitted |
 | Counts response weighting | Measured open rate, pooled across mapped pixels | — |
 | Iteration limit | Transmission 500, counts 200 | — |
+| Counts convergence | Fisher-scaled score norm ≤ 1e-4. A full step at deviance round-off before this test passes returns `roundoff`. | — |
+| Transmission convergence | Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. Both tests also check the actual reduction. | — |
 | Temperature | 293.6 K fixed; when free, bounds [1 K, none] | GUI 296 K; Python lower bound 0 |
 | Density | free, start 1e-3 atoms/barn, lower 0, no upper | same |
 | Normalization | amplitude free in [0.5, 1.5]; slope terms fixed at 0 unless "baseline" is on, then ±0.05 | GUI and Python fixed at 1 |

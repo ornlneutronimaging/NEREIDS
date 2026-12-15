@@ -381,6 +381,16 @@ pub fn markdown() -> String {
             "—",
         ),
         (
+            "Counts convergence",
+            "Fisher-scaled score norm ≤ 1e-4. A full step at deviance round-off before this test passes returns `roundoff`.".into(),
+            "—",
+        ),
+        (
+            "Transmission convergence",
+            "Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. Both tests also check the actual reduction.".into(),
+            "—",
+        ),
+        (
             "Temperature",
             format!(
                 "{} K {}; when free, bounds [{} K, {}]",
