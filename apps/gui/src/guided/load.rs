@@ -8,6 +8,7 @@ use crate::state::{AppState, InputMode, ProvenanceEventKind};
 use crate::theme::ThemeColors;
 use crate::widgets::design;
 use ndarray::Axis;
+use nereids_io::project::sources::Source;
 
 const KINDS: [(InputMode, &str); 4] = [
     (InputMode::TiffPair, "Image stack"),
@@ -41,6 +42,7 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     state.angles = Default::default();
     state.units = Default::default();
     state.tiff = Default::default();
+    state.sources = Default::default();
     state.clear_event_window();
     state.invalidate_results();
     state.target = super::analyze::Selection::Pixel;
@@ -282,6 +284,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                         state.unsaved = true;
                         state.uncertainties = None;
                         state.tiff.uncertainty.clear();
+                        state.sources.uncertainty = None;
                         state.uncertainty_is_estimated = false;
                         state.invalidate_fit_results();
                     }
@@ -441,6 +444,7 @@ fn clear_beam(state: &mut AppState) {
     state.invalidate_fit_results();
     state.hdf5_ob_path = None;
     state.tiff.beam.clear();
+    state.sources.beam = None;
     state.angles.beam = Default::default();
     state.open_beam_path = None;
     state.open_beam_data = None;
@@ -574,7 +578,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
         None => nereids_io::nexus::load_histogram(&path, mode),
         unit => nereids_io::nexus::load_histogram_with_unit(&path, mode, unit),
     };
-    match result {
+    match Source::record(&mut state.sources.sample, &path, result) {
         Ok(data) => {
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
@@ -708,7 +712,7 @@ pub(crate) fn on_hdf5_ob_picked(
         }
         nereids_io::nexus::load_histogram_with_unit(&path, state.angles.beam, state.units.beam)
     };
-    match result {
+    match Source::record(&mut state.sources.beam, &path, result) {
         Ok(ob) => {
             let n_rotation_angles = ob.n_rotation_angles;
             state.open_beam_data = Some(Arc::new(ob.counts));

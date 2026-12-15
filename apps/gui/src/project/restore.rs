@@ -324,6 +324,9 @@ pub(super) fn state_from_snapshot(
                 path.into(),
                 state.geometry.flight_path_m.unwrap_or_default(),
             );
+            if let ResolutionMode::Tabulated { source, .. } = &mut mode {
+                *source = snap.sources.pulse.clone();
+            }
             mode
         }
         _ if (snap.delta_t_us, snap.delta_l_m) == (Some(0.), Some(0.)) => ResolutionMode::default(),
@@ -345,7 +348,6 @@ pub(super) fn state_from_snapshot(
     };
     state.rois = regions(&snap.rois);
     state.selected_roi = None;
-
     state.axis.unit = match snap.spectrum_unit.as_str() {
         "energy_ev" => SpectrumUnit::EnergyEv,
         _ => SpectrumUnit::TofMicroseconds,
@@ -354,7 +356,6 @@ pub(super) fn state_from_snapshot(
         "bin_centers" => SpectrumValueKind::BinCenters,
         _ => SpectrumValueKind::BinEdges,
     };
-
     if let Some(edges) = snap.measured_edges_us {
         state.axis.values = edges;
     }
@@ -670,12 +671,12 @@ pub(super) fn state_from_snapshot(
         state.counts_pixel = fit.counts.clone();
         state.pixel_fit_result = Some(crate::fit_display::SpectrumDisplay::from_report(fit));
     }
-
     if let Some(saved) = snap.reports.inputs.as_ref() {
         state.selected_pixel = saved.selected_pixel;
         state.uncertainty_revision = saved.uncertainty_revision;
     }
     crate::edits::restored(state, snap.reports.inputs.as_ref(), settings.as_ref().ok());
+    state.sources = snap.sources;
     state.provenance_log = snap
         .provenance
         .iter()
