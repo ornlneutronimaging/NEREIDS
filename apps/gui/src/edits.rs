@@ -273,6 +273,7 @@ fn capture(s: &AppState) -> Change {
     save!(
         geometry,
         file_geometry,
+        offset_subtracted,
         before_calibration,
         calibration,
         calibration_report,

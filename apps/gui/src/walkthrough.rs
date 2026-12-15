@@ -7,7 +7,6 @@ use egui_kittest::{
 };
 use std::time::{Duration, Instant};
 type Gui = Harness<'static, NereidsApp>;
-
 pub(crate) fn copy_fixture(root: &std::path::Path, name: &str) -> std::path::PathBuf {
     let file = root.join(name);
     std::fs::copy(
@@ -181,6 +180,7 @@ fn accessible_workflow_steps() {
     assert!(gui.state().state.normalized.is_none());
     pick(&mut gui, "Choose open beam", &histogram);
     press(&mut gui, "Continue to Set up");
+    gui.get_by_label("file offset subtracted");
     gui.get(By::new().role(Role::SpinButton).label("Flight path"))
         .click();
     gui.run_steps(4);
