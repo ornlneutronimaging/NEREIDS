@@ -44,6 +44,7 @@ pub(super) fn ask(ui: &mut egui::Ui, state: &mut AppState) -> bool {
         .and_then(|p| state.units.answer(p, beam, params.is_some()))
     {
         ui.label(format!("Entered unit: {current}"));
+        ui.label("Confirm the unit for the selected file.");
     }
     ui.label(format!(
         "{arm} time units are missing. Choose the unit recorded by the detector."
@@ -114,6 +115,19 @@ impl Choices {
             .map(|a| a.unit.as_str())
     }
 
+    pub(in crate::guided) fn verified(
+        &self,
+        path: &std::path::Path,
+        beam: bool,
+        events: bool,
+    ) -> Option<&str> {
+        let unit = self.answer(path, beam, events)?;
+        self.answers[beam as usize]
+            .as_ref()?
+            .matches_file()
+            .then_some(unit)
+    }
+
     pub(crate) fn linked(state: &AppState) -> [Option<nereids_io::project::SuppliedUnit>; 2] {
         [false, true].map(|beam| {
             let path = input(state, beam)?;
@@ -165,6 +179,28 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut AppState) {
     if !summary.is_empty() {
         ui.label(summary);
     }
+    let events = s.input_mode == InputMode::Hdf5Event;
+    for (beam, arm) in [(false, "Sample"), (true, "Open beam")] {
+        if let Some(path) = input(s, beam)
+            && let Some(unit) = s.units.answer(path, beam, events)
+            && ui
+                .button(format!("{arm} unit: {unit} (entered) · Change"))
+                .clicked()
+        {
+            if events && s.draft_binning().is_none() {
+                s.notices.info(q::INVALID_TIME.into());
+                return;
+            }
+            crate::edits::replace(
+                s,
+                format!("change the {arm} time unit and reload"),
+                move |s| {
+                    s.units.require(beam, s.draft_binning().filter(|_| events));
+                    s.units.reload = !events;
+                },
+            );
+        }
+    }
 }
 
 fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, unit: &'static str) {
@@ -178,7 +214,8 @@ fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, u
         return;
     };
     let events = params.is_some();
-    let change = state.units.answer(&path, beam, events).is_some();
+    let change =
+        state.units.pending_beam.is_none() && state.units.answer(&path, beam, events).is_some();
     let op = if state.units.reload {
         Operation::Tiff
     } else if events && change {
@@ -195,6 +232,7 @@ fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, u
         s.units.reset_prompt();
         let slot = beam as usize;
         s.units.answers[slot] = Some(nereids_io::project::SuppliedUnit {
+            sha256: nereids_io::project::SuppliedUnit::fingerprint(&path),
             path: path.clone(),
             events,
             unit: unit.into(),
@@ -222,11 +260,107 @@ fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, u
     });
 }
 
+#[cfg(test)]
+pub(super) fn histogram_units(root: &std::path::Path) {
+    let path = root.join("unlabelled.h5");
+    {
+        let group = hdf5::File::create(&path)
+            .unwrap()
+            .create_group("entry/histogram")
+            .unwrap();
+        group
+            .new_dataset::<f64>()
+            .shape([1, 1, 1, 2])
+            .create("counts")
+            .unwrap()
+            .write_raw(&[1., 2.])
+            .unwrap();
+        group
+            .new_dataset_builder()
+            .with_data(&[1000., 2000., 3000.])
+            .create("time_of_flight")
+            .unwrap();
+    }
+    changed_axes(root, &path);
+    let mut s = AppState::default();
+    super::recognize(&mut s, path.clone());
+    assert!(s.units.prompt.is_some());
+    crate::jobs::start(&mut s, Operation::Export, |_| {});
+    apply(&mut s, false, None, "ns");
+    assert!(s.units.prompt.is_some() && s.units.answers[0].is_none());
+    crate::jobs::wait(&mut s);
+    apply(&mut s, false, None, "ns");
+    crate::jobs::wait(&mut s);
+    assert_eq!(s.axis.values, [1., 2., 3.]);
+    assert_eq!(s.units.answer(&path, false, true), None);
+    let cache = crate::state::SessionCache::from_state(&s).unwrap();
+    let mut resumed = crate::state::resume_session(&cache);
+    super::recognize(&mut resumed, path.clone());
+    assert_eq!(resumed.axis.values, [1., 2., 3.]);
+    resumed.units.reload = true;
+    apply(&mut resumed, false, None, "µs");
+    crate::jobs::wait(&mut resumed);
+    assert_eq!(resumed.axis.values, [1000., 2000., 3000.]);
+    let mut pair = AppState::default();
+    super::recognize(&mut pair, path.clone());
+    apply(&mut pair, false, None, "ms");
+    crate::jobs::wait(&mut pair);
+    super::on_hdf5_ob_picked(&mut pair, path.clone(), None);
+    apply(&mut pair, true, None, "ms");
+    crate::jobs::wait(&mut pair);
+    let saved = root.join("linked.nrd.h5");
+    let snap = crate::project::snapshot_from_state(&pair);
+    nereids_io::project::save_project(&saved, &snap).unwrap();
+    let mut reopened = AppState::default();
+    crate::project::load_project_from_path(&mut reopened, &saved);
+    crate::jobs::wait(&mut reopened);
+    super::tiff::reload(&mut reopened);
+    for s in [&mut pair, &mut reopened] {
+        assert_eq!(s.units.answer(&path, true, false), Some("ms"));
+        assert!(s.open_beam_data.is_some(), "{}", s.notices.latest.detail);
+        s.units.reload = true;
+        apply(s, false, None, "µs");
+        crate::jobs::wait(s);
+        assert_eq!(s.units.answer(&path, false, false), Some("ms"));
+        let detail = s.notices.latest.detail.clone();
+        super::clear_beam(s);
+        assert_eq!(s.units.answer(&path, true, false), None);
+        assert!(detail.contains("Clear open beam"), "{detail}");
+        s.units.reload = true;
+        apply(s, false, None, "µs");
+        crate::jobs::wait(s);
+        super::on_hdf5_ob_picked(s, path.clone(), None);
+        assert!(s.units.prompt.is_some());
+        apply(s, true, None, "µs");
+        crate::jobs::wait(s);
+        assert_eq!(s.axis.values, [1000., 2000., 3000.]);
+        assert!(s.open_beam_data.is_some());
+    }
+    let cache = crate::state::SessionCache::from_state(&pair).unwrap();
+    hdf5::File::open_rw(&path)
+        .unwrap()
+        .dataset("entry/histogram/counts")
+        .unwrap()
+        .write_raw(&[3., 4.])
+        .unwrap();
+    let mut replacement = crate::state::resume_session(&cache);
+    super::recognize(&mut replacement, path.clone());
+    assert!(replacement.units.prompt.is_some() && replacement.sample_data.is_none());
+    assert_eq!(replacement.units.answer(&path, false, false), Some("µs"));
+    super::on_hdf5_ob_picked(&mut replacement, path.clone(), None);
+    assert!(
+        matches!(replacement.units.prompt, Some((true, None)))
+            && replacement.open_beam_data.is_none()
+    );
+}
+
 impl Choices {
     pub(crate) fn clear_loaded(&mut self) {
         self.loaded = Default::default();
     }
     pub(super) fn clear_beam(&mut self) {
+        self.answers[1] = None;
+        self.reset_prompt();
         self.loaded[1] = None;
     }
 
@@ -360,4 +494,42 @@ pub(super) fn replacement(root: &std::path::Path) {
     data.counts.fill(0.);
     assert!(!accept(&mut s, &data));
     assert!(s.notices.latest.summary.contains("no counts"));
+}
+
+#[cfg(test)]
+fn changed_axes(root: &std::path::Path, template: &std::path::Path) {
+    let sample = root.join("sample-unit.h5");
+    let beam = root.join("beam-unit.h5");
+    let write = |scale: f64| {
+        for path in [&sample, &beam] {
+            std::fs::copy(template, path).unwrap();
+            hdf5::File::open_rw(path)
+                .unwrap()
+                .dataset("entry/histogram/time_of_flight")
+                .unwrap()
+                .write_raw(&[10.25 * scale, 11.25 * scale, 12.25 * scale])
+                .unwrap();
+        }
+    };
+    write(1000.);
+    let mut s = AppState::default();
+    super::recognize(&mut s, sample.clone());
+    apply(&mut s, false, None, "ns");
+    crate::jobs::wait(&mut s);
+    super::on_hdf5_ob_picked(&mut s, beam.clone(), None);
+    apply(&mut s, true, None, "ns");
+    crate::jobs::wait(&mut s);
+    let session = crate::state::SessionCache::from_state(&s).unwrap();
+    write(1.);
+    let mut next = crate::state::resume_session(&session);
+    super::recognize(&mut next, sample);
+    assert!(matches!(next.units.prompt, Some((false, None))));
+    apply(&mut next, false, None, "µs");
+    crate::jobs::wait(&mut next);
+    super::on_hdf5_ob_picked(&mut next, beam, None);
+    assert!(matches!(next.units.prompt, Some((true, None))));
+    apply(&mut next, true, None, "µs");
+    crate::jobs::wait(&mut next);
+    assert_eq!(next.axis.values, [10.25, 11.25, 12.25]);
+    assert!(next.open_beam_data.is_some());
 }
