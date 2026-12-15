@@ -143,3 +143,18 @@ step or an unresolved change and predicted gain within four machine
 epsilons of deviance after backtracking yields a round-off result.
 Only a stationary result is eligible for a grid convergence test.
 Other stops retain the last evaluated state when available.
+
+## Two-group covariance
+
+Each of two independent local blocks has diagonal (4, 9), coupling
+(2, −3) and shared information 4. The full order is the two groups
+of pixel one, the two of pixel two and the common term. Multiplying
+the dense inverse by 144 gives integer entries. Matrix multiplication
+verifies this inverse independently of elimination. For group one,
+the pixel variance is 45/144 and the cross covariance is 9/144.
+The mean has variance 27/144 and the difference has variance 72/144.
+
+A summary that directly weights an active column has no error.
+Remaining variances condition on the active columns.
+A marginal variance and a linear combination each carry the same
+conditional flag. Nonfinite and negative variances cannot yield errors.
