@@ -154,4 +154,4 @@ def predict_counts(bin_edges_us, expected_open, isotopes=None, *, refinement_lev
                 open_beam_background_scale=open_beam_background_scale,
                 sample_background_shape=sample_background_shape,
                 sample_background_scale=sample_background_scale, **kwargs)
-    return means.reshape(2, -1)
+    return means

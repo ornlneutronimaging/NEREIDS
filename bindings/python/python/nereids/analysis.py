@@ -3,6 +3,7 @@
 Fitted temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
 """
 
+import hashlib
 import json
 from copy import deepcopy
 
@@ -349,140 +350,37 @@ class CalibrationReport(_Record):
         self.standard_errors = np.asarray(self.standard_errors, dtype=float)
 
 
-def _restore_prediction(values, provenance):
+def _restore_prediction(values, provenance, digest=None):
     result = values.view(_Prediction)
-    result.provenance = provenance
+    if digest is None:
+        result.provenance = provenance
+    else:
+        result._record = (provenance, digest)
     return result
 
 
-def _values(value):
-    if isinstance(value, _Prediction):
-        return np.asarray(value)
-    if type(value) in (list, tuple):
-        return type(value)(_values(item) for item in value)
-    return value
-
-
-class _Flat:
-    def __init__(self, array):
-        self.base = array
-        self._iter = np.ndarray.flat.__get__(array)
-
-    def __getattr__(self, key):
-        return getattr(self._iter, key)
-
-    def __len__(self):
-        return len(self._iter)
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        return next(self._iter)
-
-    def __getitem__(self, key):
-        return self._iter[key]
-
-    def __setitem__(self, key, value):
-        self._iter[key] = value
-        self.base._record[0] = None
-
-
-def _mutating(method):
-    def write(self, *args, **kwargs):
-        result = method(self, *args, **kwargs)
-        self._record[0] = None
-        return result
-    return write
+def _digest(values):
+    digest = hashlib.sha256(repr((values.dtype.str, values.shape)).encode("ascii"))
+    digest.update(np.ascontiguousarray(values))
+    return digest.digest()
 
 
 class _Prediction(np.ndarray):
-    fill = _mutating(np.ndarray.fill)
-    sort = _mutating(np.ndarray.sort)
-    partition = _mutating(np.ndarray.partition)
-    put = _mutating(np.ndarray.put)
-    setfield = _mutating(np.ndarray.setfield)
-    resize = _mutating(np.ndarray.resize)
-    flat = property(_Flat, _mutating(np.ndarray.flat.__set__))
-
-    def byteswap(self, inplace=False):
-        if not inplace:
-            return np.asarray(self).byteswap()
-        super().byteswap(True)
-        self._record[0] = None
-        return self
-
-    def view(self, *args, **kwargs):
-        result = super().view(*args, **kwargs)
-        return result if result.dtype == self.dtype else np.asarray(result)
-
-    def argsort(self, *args, **kwargs):
-        return np.asarray(self).argsort(*args, **kwargs)
-
-    def argpartition(self, *args, **kwargs):
-        return np.asarray(self).argpartition(*args, **kwargs)
-
-    def argmax(self, *args, **kwargs):
-        return np.argmax(self, *args, **kwargs)
-
-    def argmin(self, *args, **kwargs):
-        return np.argmin(self, *args, **kwargs)
-
     def __array_finalize__(self, source):
-        if isinstance(source, _Prediction) and np.shares_memory(np.asarray(self), np.asarray(source)):
-            self._record = source._record
-            self._complete = source._complete and self.size == source.size
-        else:
-            self.provenance = getattr(source, "provenance", None) if self.size == getattr(source, "size", None) else None
+        self._record = getattr(source, "_record", None)
 
     @property
     def provenance(self):
-        return self._record[0] if self._complete else None
+        if self._record is not None and _digest(self) == self._record[1]:
+            return self._record[0]
+        return None
 
     @provenance.setter
     def provenance(self, value):
-        self._record = [value]
-        self._complete = True
+        self._record = (value, _digest(self))
 
-    def __reduce_ex__(self, protocol):
-        return _restore_prediction, (np.asarray(self), self.provenance)
-
-    def __setitem__(self, key, value):
-        super().__setitem__(key, value)
-        self._record[0] = None
-
-    def dot(self, b, out=None):
-        return np.dot(self, b, out=out)
-
-    def choose(self, choices, out=None, mode="raise"):
-        return np.choose(self, choices, out=out, mode=mode)
-
-    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
-        outputs = kwargs.get("out", ())
-        result = getattr(ufunc, method)(*_values(inputs), **{k: _values(v) for k, v in kwargs.items()})
-        for target in inputs[:1] if method == "at" else outputs:
-            if isinstance(target, _Prediction):
-                target._record[0] = None
-        if not outputs:
-            return result
-        if len(outputs) == 1:
-            return result if outputs[0] is None else outputs[0]
-        return tuple(r if o is None else o for o, r in zip(outputs, result))
-
-    def __array_function__(self, func, types, args, kwargs):
-        if func is np.copy:
-            kwargs.setdefault("subok", True)
-        if func in (np.copy, np.reshape, np.transpose, np.swapaxes, np.ravel,
-                    np.moveaxis, np.expand_dims, np.squeeze, np.flip, np.split,
-                    np.array_split, np.atleast_1d, np.atleast_2d, np.atleast_3d):
-            return super().__array_function__(func, types, args, kwargs)
-        result = func(*_values(args), **{k: _values(v) for k, v in kwargs.items()})
-        target = kwargs.get("out")
-        if func in (np.copyto, np.put, np.putmask, np.place, np.fill_diagonal, np.put_along_axis):
-            target = args[0] if args else kwargs.get("dst", kwargs.get("a", kwargs.get("arr")))
-        if isinstance(target, _Prediction):
-            target._record[0] = None
-        return result
+    def __reduce__(self):
+        return _restore_prediction, (np.asarray(self), *(self._record or (None, None)))
 
 
 class PredictionReport(_Record):

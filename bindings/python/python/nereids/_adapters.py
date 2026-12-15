@@ -241,7 +241,8 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
             callback = lambda done, total, statistic: progress(done, total)
     if mode == "predict":
         values, provenance = a._run(mode, data, selection, items, settings, calibration, callback, prediction)
-        result = np.asarray(values).view(a._Prediction)
+        values = np.asarray(values)
+        result = (values.reshape(2, -1) if path == "counts" else values).view(a._Prediction)
         result.provenance = provenance
         return result
     if mode == "calibrate":
