@@ -95,3 +95,11 @@ derivative entirely. Zero means with a nonzero free derivative have
 no regular Fisher error. For relative mean change t, compute the loss
 reduction as (y − μ)t + y[log(1 + t) − t] through fifth order for
 |t| < 0.0001. This retains the 5×10⁻¹⁷ reduction at y = 1, μ = 1 + 10⁻⁸.
+
+## Working observations
+
+For mean μ greater than zero the Poisson row is the projected derivative
+divided by √μ, followed by (y−μ)/√μ. At y = 13, μ = 4 and derivative 3
+this gives [1.5, 4.5]. At zero profiled beam with background mean 200
+in each arm, each detector column has its own row of length √200.
+Only the reference check forms products of derivative columns.
