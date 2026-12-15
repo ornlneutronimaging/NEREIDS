@@ -656,7 +656,7 @@ def test_readers_release_gil(events):
 
     calls = [lambda: nr.nereids._read_tiff(str(DATA / "io/pages.tif"), None, True, "allow"),
              lambda: nr.load_nexus_histogram(str(DATA / "io/angles.h5"), "sum"),
-             lambda: nr.load_nexus_events(events, 2, 1., 3., 1, 2),
+             lambda: nr.load_nexus_events(events, 2, 1., 3., 1, 2, tof_unit="ns"),
              lambda: nr.probe_nexus(events),
              lambda: nr.read_run_log(events, "pause"),
              lambda: nr.load_nexus_bank_spectrum(events, "monitor", 2, 1., 3.)]
