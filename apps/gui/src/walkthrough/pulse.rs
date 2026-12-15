@@ -37,6 +37,27 @@ pub(super) fn calibrated_pulse() {
     assert!(crate::panel_settings::transmission(state).extend_response_nearest);
     assert!(crate::panel_settings::counts(state).extend_response_nearest);
 
+    combo(&mut gui, "Family", "Moderator");
+    let state = &mut gui.state_mut().state;
+    state.resolution_mode = ResolutionMode::Moderator {
+        shape: shape.map(Some),
+        grid: (3., 30., 8, 600),
+        automatic: false,
+        nearest: false,
+    };
+    state.calibration = Some(Calibration::new(scale, pulse));
+    state.pixel_changed = Ok(false);
+    gui.run_steps(3);
+    dispatch(
+        &mut gui,
+        Role::CheckBox,
+        "Use nearest pulse outside the grid",
+    );
+    let state = &mut gui.state_mut().state;
+    assert!(state.calibration.is_some() && matches!(state.pixel_changed, Ok(true)));
+    assert!(crate::panel_settings::transmission(state).extend_response_nearest);
+    assert!(crate::panel_settings::counts(state).extend_response_nearest);
+
     combo(&mut gui, "Family", "Gaussian");
     let state = &gui.state().state;
     assert!(state.calibration.is_none());

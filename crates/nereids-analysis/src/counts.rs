@@ -154,7 +154,7 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
             })
         })
         .collect::<Result<_, AnalysisError>>()?;
-    let moderator = match &s.instrument {
+    let mut moderator = match &s.instrument {
         Some(TransmissionInstrument::Moderator {
             energy_bounds: [lo, hi],
             grid_shape: [ne, nt],
@@ -170,6 +170,10 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
         )),
         _ => None,
     };
+    if let Some(m) = &mut moderator {
+        m.automatic = input.settings.automatic_moderator_grid;
+        m.coverage = input.coverage.clone();
+    }
     Ok(CountsConfig {
         moderator,
         pre_origin_limit: s.pre_origin_limit,

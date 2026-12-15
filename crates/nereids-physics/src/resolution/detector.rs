@@ -746,7 +746,7 @@ impl DetectorQuadrature {
                 .kernel(light, f64::MAX)
                 .probability(edges[0] - floor, f64::INFINITY);
             if bound > self.pre_origin_limit
-                || matches!(resolution,Resolution::IkedaCarpenter(ic) if end.is_some_and(|e|e.usable_ev < *ic.ref_energies().last().unwrap()))
+                || matches!(resolution,Resolution::IkedaCarpenter(ic) if end.is_some_and(|e|ic.automatic || e.usable_ev < *ic.ref_energies().last().unwrap()))
             {
                 bound = resolution
                     .window(
