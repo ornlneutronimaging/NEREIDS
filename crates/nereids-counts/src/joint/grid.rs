@@ -320,3 +320,5 @@ pub(crate) fn check_grid(mut data: CountsData, mut cfg: CountsConfig, mut cal: C
     let target = (-0.2_f64).exp() * (1. + 0.4 * mean_log);
     assert!((result.transmission[0] - target).abs() < 1e-11);
 }
+
+pub(super) mod report;

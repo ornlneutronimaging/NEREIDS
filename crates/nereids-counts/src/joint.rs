@@ -3,12 +3,7 @@ use crate::{Calibration, CountsConfig, CountsData, CountsError, Parameter};
 
 type Matrix = Vec<Vec<f64>>;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Role {
-    Pixel,
-    Shared,
-    Fixed,
-}
+use nereids_core::records::JointRole as Role;
 
 struct Layout {
     parameters: Vec<Parameter>,
@@ -195,3 +190,5 @@ pub(super) use covariance::check_covariance;
 
 mod grid;
 pub(super) use grid::check_grid;
+
+pub(super) use grid::report::check_report;
