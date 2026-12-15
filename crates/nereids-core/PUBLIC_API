@@ -171,3 +171,15 @@ fn check(m: &nereids_core::records::JointReport) -> usize { m.shared_error(0).is
 ```rust
 fn check(m: &nereids_core::records::JointReport) -> usize { m.spatial_estimate(0, &[(0, 1.)]).is_some() as usize }
 ```
+
+## JointArchive
+```rust
+fn read(a: &nereids_core::records::JointArchive) -> usize {
+    let nereids_core::records::JointArchive::V1(m) = a;
+    m.pixel_count
+}
+```
+## validate
+```rust
+fn valid(m: &nereids_core::records::JointReport) -> bool { m.validate().is_ok() }
+```

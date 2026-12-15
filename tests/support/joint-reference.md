@@ -264,3 +264,11 @@ arm and an empty pair. A linear combination needs a determined estimate
 for every named pixel. Its variance includes the shared covariance.
 For two independent conditional variances of 2, loadings 2 and −1 and
 shared variance 4, the average has variance 2 and the difference 40.
+
+## Portable joint record
+
+The versioned record validates roles, indices, masks, geometry, the
+termination test and covariance dimensions. Signed degrees of freedom
+are the sum of included pixel bins minus all local and shared free
+parameters. Replay uses the stored parameters, flux, grid and masks.
+A missing local estimate prevents replay of that pixel.
