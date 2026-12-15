@@ -380,7 +380,7 @@ pub fn markdown() -> String {
         ),
         (
             "Transmission convergence",
-            "Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. Both tests also check the actual reduction.".into(),
+            "Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. A free interior step also qualifies within √ε (about 1.5e-8) of one conditional standard error in Jacobian-scaled coordinates. Both tests also check the actual reduction.".into(),
             "—",
         ),
         (
