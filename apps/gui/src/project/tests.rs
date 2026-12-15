@@ -450,6 +450,9 @@ fn independent_panel_settings_and_session_calibration() {
                 .detail
                 .contains(AppState::REFERENCE_REQUIRED)
         );
+        if fit {
+            confirm_presets(&external, dir.path());
+        }
         let summary = &loaded.last_fit_feedback.as_ref().unwrap().summary;
         assert!(
             summary.contains("χ²")
@@ -563,4 +566,68 @@ fn independent_panel_settings_and_session_calibration() {
         panic!()
     };
     assert_eq!((g.delta_t_us(), g.delta_l_m()), (3., 0.01));
+}
+
+fn confirm_presets(source: &std::path::Path, dir: &std::path::Path) {
+    let mut state = AppState::default();
+    state_from_snapshot(load_project(source).unwrap(), &mut state, source).unwrap();
+    let path = dir.join("confirm.h5");
+    let save = |s: &AppState| {
+        save_project(&path, &snapshot_from_state(s)).unwrap();
+        let mut restored = AppState::default();
+        state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
+        restored
+    };
+    let resume = |s: &AppState| {
+        crate::state::resume_session(&crate::state::SessionCache::from_state(s).unwrap())
+    };
+    let cache = crate::state::SessionCache::from_state(&state).unwrap();
+    let mut saved = serde_json::to_value(cache).unwrap();
+    for field in [
+        "unconfirmed",
+        "temperature_entered",
+        "exposure_entered",
+        "reference",
+    ] {
+        saved.as_object_mut().unwrap().remove(field);
+    }
+    saved["temperature_k"] = 293.6.into();
+    saved["proton_charge_sample"] = 1.0.into();
+    saved["proton_charge_ob"] = 1.0.into();
+    let mut session = crate::state::resume_session(&serde_json::from_value(saved).unwrap());
+    for _ in 0..2 {
+        state = save(&state);
+        session = resume(&session);
+        for s in [&state, &session] {
+            assert_eq!(s.temperature_k, None);
+            assert!(s.exposure().is_err());
+            assert_eq!(s.reference, Default::default());
+            let detail = &s.notices.latest.detail;
+            assert!(
+                detail.contains("Counts") && detail.contains("293.6 K"),
+                "{detail}"
+            );
+            assert!(detail.contains("1 and 1"), "{detail}");
+            assert!(detail.contains(AppState::REFERENCE_REQUIRED), "{detail}");
+        }
+    }
+    for s in [&mut state, &mut session] {
+        s.temperature_k = Some(293.6);
+        s.set_counts_charge_ratio_override(Some(1.));
+        s.reference_groups = crate::panel_settings::counts(s).spectrum.groups;
+        s.reference.temperature_k = Some(293.6);
+        s.reference.densities = vec![Some(1e-3)];
+    }
+    for s in [save(&state), resume(&session)] {
+        assert_eq!(s.temperature_k, Some(293.6));
+        assert_eq!(s.exposure().unwrap().ratio(), 1.);
+        assert_eq!(s.reference, state.reference);
+        let detail = &s.notices.latest.detail;
+        assert!(
+            !detail.contains("Counts held")
+                && !detail.contains("1 and 1")
+                && !detail.contains(AppState::REFERENCE_REQUIRED),
+            "{detail}"
+        );
+    }
 }

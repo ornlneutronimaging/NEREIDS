@@ -224,6 +224,7 @@ pub(super) fn state_from_snapshot(
     state.temperature_k = snap.temperature_k;
     state.fit_temperature = snap.fit_temperature;
     state.temperature_bounds = snap.temperature_bounds;
+    state.unconfirmed = snap.unconfirmed;
     state.fit_energy_scale = if saved_time.is_some() || saved_path.is_some() {
         [saved_time, saved_path]
             .iter()
@@ -238,7 +239,8 @@ pub(super) fn state_from_snapshot(
         FitInput::RawCounts => &mut snap.counts,
         FitInput::NormalizedTransmission => &mut snap.transmission,
     };
-    let missing_reference = panel.reference.is_none() && !panel.spectrum.groups.is_empty();
+    state.unconfirmed.missing_reference |=
+        panel.reference.is_none() && !panel.spectrum.groups.is_empty();
     state.reference = panel.reference.take().unwrap_or_default();
     state.reference_groups = panel.spectrum.groups.clone();
     state.transmission_settings = snap.transmission;
@@ -247,7 +249,7 @@ pub(super) fn state_from_snapshot(
         state.fit_energy_scale,
         state.geometry,
     );
-    if missing_reference {
+    if state.unconfirmed.missing_reference {
         geometry_notices.push(AppState::REFERENCE_REQUIRED.into());
     }
     for (name, unit, saved, current) in [

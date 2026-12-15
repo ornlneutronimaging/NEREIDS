@@ -36,6 +36,8 @@ pub(crate) struct SessionCache {
     pub(crate) temperature_k: Option<f64>,
     #[serde(default)]
     temperature_entered: Option<bool>,
+    #[serde(default)]
+    unconfirmed: nereids_io::project::settings::UnconfirmedInputs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reference_source: Option<(InputMode, PathBuf)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,6 +157,7 @@ impl SessionCache {
             offset_subtracted: state.offset_subtracted,
             temperature_k: state.temperature_k,
             temperature_entered: Some(state.temperature_k.is_some()),
+            unconfirmed: state.unconfirmed_inputs(),
             reference_source: state.reference_source.clone(),
             reference: Some((state.reference.clone(), state.reference_groups.clone())),
             proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
@@ -246,9 +249,13 @@ impl SessionCache {
     pub(crate) fn apply_to(&self, state: &mut AppState) {
         state.reference_source = self.reference_source.clone();
         (state.reference, state.reference_groups) = self.reference.clone().unwrap_or_default();
-        let reference = (self.reference.is_none()
-            && (!self.isotopes.is_empty() || !self.isotope_groups.is_empty()))
-        .then_some(AppState::REFERENCE_REQUIRED);
+        state.unconfirmed = self.unconfirmed;
+        state.unconfirmed.missing_reference |= self.reference.is_none()
+            && (!self.isotopes.is_empty() || !self.isotope_groups.is_empty());
+        let reference = state
+            .unconfirmed
+            .missing_reference
+            .then_some(AppState::REFERENCE_REQUIRED);
         state.fitting_type = self.fitting_type;
         state.data_type = self.data_type;
         state.preparation_error = None;
@@ -260,14 +267,21 @@ impl SessionCache {
         state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
         state.geometry.time_zero_us = self.delay_us;
         let origin = state.restore_offset(self.offset_subtracted);
+        let held =
+            &mut state.unconfirmed.temperatures[usize::from(self.fit_input == FitInput::RawCounts)];
+        let value = match self.temperature_entered {
+            None => self.temperature_k,
+            Some(false) => *held,
+            Some(true) => None,
+        };
         let message = nereids_io::project::settings::temperature_notice(
-            self.temperature_k
-                .filter(|_| self.temperature_entered.is_none()),
+            value,
             match self.fit_input {
                 FitInput::RawCounts => "Counts",
                 FitInput::NormalizedTransmission => "Transmission",
             },
         );
+        *held = value.filter(|_| message.is_some());
         let temperature = message.as_deref();
         state.temperature_k = self
             .temperature_k
@@ -402,6 +416,25 @@ impl SessionCache {
     }
 }
 
+impl AppState {
+    pub(crate) fn exposure_entered(&self) -> bool {
+        self.proton_charge_sample.is_some()
+            || self.proton_charge_ob.is_some()
+            || self.counts_charge_ratio_override.is_some()
+    }
+
+    pub(crate) fn unconfirmed_inputs(&self) -> nereids_io::project::settings::UnconfirmedInputs {
+        let mut held = self.unconfirmed;
+        if self.temperature_k.is_some() {
+            held.temperatures[usize::from(self.fit_input == FitInput::RawCounts)] = None;
+        }
+        held.unit_charges &= !self.exposure_entered();
+        held.missing_reference &= self.reference.temperature_k.is_none()
+            && self.reference.densities.iter().all(Option::is_none);
+        held
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn resume_session(cache: &SessionCache) -> AppState {
     let mut storage = SessionStorage(String::new());
@@ -467,12 +500,23 @@ pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
                     &format!("temperature_k:{t:?}"),
                 );
             assert!(storage.0.contains(&format!("temperature_k:{t:?}")));
-            let resumed = resume(&storage);
-            assert_eq!(resumed.temperature_k, value.filter(|&v| v == 307.5));
+            let mut resumed = resume(&storage);
+            for _ in 0..2 {
+                assert_eq!(resumed.temperature_k, value.filter(|&v| v == 307.5));
+                assert_eq!(
+                    resumed.notices.latest.detail.contains(&format!("{t} K")),
+                    t != 307.5
+                );
+                resumed = resume_session(&SessionCache::from_state(&resumed).unwrap());
+            }
             assert_eq!(
                 resumed.notices.latest.detail.contains(&format!("{t} K")),
                 t != 307.5
             );
+            resumed.temperature_k = value;
+            let confirmed = resume_session(&SessionCache::from_state(&resumed).unwrap());
+            assert_eq!(confirmed.temperature_k, value);
+            assert!(!confirmed.notices.latest.detail.contains(&format!("{t} K")));
         }
     }
     state.temperature_k = None;
