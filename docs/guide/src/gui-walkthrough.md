@@ -111,7 +111,9 @@ The spectrum follows your selection. The estimator follows the input.
 **Counts** fits the sample and open beam together, including bins with
 sample counts and zero open-beam counts. **Transmission** fits supplied
 transmission data. Saved fits of paired ratios remain visible. Fitting
-the pair again uses the counts likelihood.
+the pair again uses the counts likelihood. Supplied transmission reports
+state that the weights cannot be checked against counts. Choosing an
+unweighted fit scales the errors by the residual variance.
 
 Enter **Temperature** in kelvin. Leave it fixed or select **Fit temperature** to use it as a starting value. Use **Limit fit window** to
 restrict the energy interval. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
