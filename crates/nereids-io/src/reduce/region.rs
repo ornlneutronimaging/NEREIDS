@@ -40,9 +40,13 @@ pub fn combine_masks(
         (Some(a), Some(b)) if a.dim() == b.dim() => {
             Ok(Some(Zip::from(a).and(b).map_collect(|a, b| *a || *b)))
         }
-        (Some(_), Some(_)) => Err(IoError::ShapeMismatch(
-            "Check the declared and detected pixel mask dimensions".into(),
-        )),
+        (Some(a), Some(b)) => Err(IoError::PixelMask(format!(
+            "The declared pixel mask is {} × {}, but the detected mask is {} × {}.",
+            a.nrows(),
+            a.ncols(),
+            b.nrows(),
+            b.ncols()
+        ))),
         (a, b) => Ok(a.or(b).cloned()),
     }
 }

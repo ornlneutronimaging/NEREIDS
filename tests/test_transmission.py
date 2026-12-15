@@ -156,6 +156,9 @@ def test_density_map_and_cancellation():
     edge_pair = [102.15, 102.25, 102.35]
     sample = np.array([[[2, 2, 0]], [[1, 1, 0]]])
     opened = np.array([[[0, 0, 2]], [[0, 1, 1]]])
+    with pytest.raises(ValueError, match="detection requires.*counts"):
+        nereids.map_transmission(None, sample.astype(float), opened.astype(float),
+                                 bin_edges_us=edge_pair, **(arms | {"detect_pixels": True}))
     sparse = nereids.map_counts(sample, opened, edge_pair, c=1., **arms)
     assert sparse.n_failed == 2 and sparse.density_maps[0, 0, 1] < 0.
     for col, arm in [(0, "open-beam"), (2, "sample")]:
