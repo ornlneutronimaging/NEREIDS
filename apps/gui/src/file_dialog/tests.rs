@@ -31,6 +31,32 @@ fn native_dialog_lifecycle() {
 
 #[test]
 fn dispatch_export_directory_sets_state() {
+    use nereids_io::project::settings::SavedMetric::*;
+    for (metric, key) in [
+        (Deviance, "reduced_deviance"),
+        (Unknown, "reduced_statistic"),
+        (ChiSquare, "chi_squared"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut map = spatial_result_with(&["Fe"], false);
+        map.metric = metric;
+        crate::guided::result_widgets::export_hdf5(
+            dir.path(),
+            &map,
+            None,
+            &map.isotope_labels,
+            &map.density_maps,
+            &map.uncertainty_maps,
+            nereids_analysis::TEMPERATURE_MODEL,
+        )
+        .unwrap();
+        let file = hdf5::File::open(dir.path().join("nereids_results.hdf5")).unwrap();
+        assert_eq!(file.link_exists("chi_squared"), metric == ChiSquare);
+        assert_eq!(
+            file.dataset(key).unwrap().read_raw::<f64>().unwrap(),
+            [0., 1., 2., 3.]
+        );
+    }
     let mut state = AppState::default();
     state
         .file_dialogs
@@ -208,6 +234,7 @@ fn spatial_result_with(labels: &[&str], with_temperature: bool) -> crate::fit_di
     let map = || ndarray::Array2::from_shape_fn((2, 2), |(y, x)| (y * 2 + x) as f64);
     crate::fit_display::MapDisplay {
         rois: Vec::new(),
+        metric: Default::default(),
         report: None,
         density_maps: labels.iter().map(|_| map()).collect(),
         uncertainty_maps: labels.iter().map(|_| map()).collect(),

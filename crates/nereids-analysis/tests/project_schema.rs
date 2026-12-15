@@ -83,6 +83,8 @@ fn settings_calibration_and_edges() {
             .join(format!("../nereids-io/tests/data/project-{version}.h5"));
         let old = load_project(&path).unwrap();
         if version == "v2" {
+            assert_eq!(old.saved_metric, SavedMetric::Unknown);
+            assert_eq!(old.saved_map_metric, SavedMetric::Unknown);
             assert_eq!(old.transmission.spectrum.reference_ev, Some(4.));
             assert_eq!(
                 old.calibration.as_ref().unwrap().covariance,
@@ -165,6 +167,12 @@ fn legacy_project_and_truncation() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../nereids-io/tests/data/project-v1.h5");
     let snap = load_project(&path).unwrap();
+    assert_eq!(snap.saved_metric, SavedMetric::ChiSquare);
+    assert_eq!(
+        SavedMetric::from_solver("raw_counts", true),
+        SavedMetric::Deviance
+    );
+    assert_eq!(SavedMetric::from_solver("", false), SavedMetric::Unknown);
     assert_eq!(snap.temperature_k, Some(321.));
     assert_eq!(
         snap.counts.spectrum.temperature,
@@ -179,6 +187,43 @@ fn legacy_project_and_truncation() {
     );
     assert_eq!(snap.counts_charge_ratio_override, None);
     let dir = tempfile::tempdir().unwrap();
+    use hdf5::types::VarLenUnicode;
+    for (beam, estimated, expected) in [
+        (false, true, SavedMetric::Unscaled),
+        (true, true, SavedMetric::Unscaled),
+        (false, false, SavedMetric::ChiSquare),
+        (true, false, SavedMetric::Deviance),
+    ] {
+        let copy = dir.path().join("poisson.h5");
+        std::fs::copy(&path, &copy).unwrap();
+        {
+            let file = hdf5::File::open_rw(&copy).unwrap();
+            let solver = file.group("config/solver").unwrap();
+            solver
+                .attr("method")
+                .unwrap()
+                .write_scalar(&"poisson_kl".parse::<VarLenUnicode>().unwrap())
+                .unwrap();
+            solver
+                .new_attr::<u8>()
+                .create("uncertainty_is_estimated")
+                .unwrap()
+                .write_scalar(&u8::from(estimated))
+                .unwrap();
+            if beam {
+                file.group("data/links")
+                    .unwrap()
+                    .new_attr::<VarLenUnicode>()
+                    .create("open_beam_path")
+                    .unwrap()
+                    .write_scalar(&"beam.tif".parse::<VarLenUnicode>().unwrap())
+                    .unwrap();
+            }
+        }
+        let old = load_project(&copy).unwrap();
+        assert_eq!(old.saved_metric, expected);
+        assert_eq!(old.saved_metric, old.saved_map_metric);
+    }
     let preset = dir.path().join("preset.h5");
     std::fs::copy(&path, &preset).unwrap();
     hdf5::File::open_rw(&preset)

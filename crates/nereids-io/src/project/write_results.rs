@@ -4,6 +4,15 @@ pub(super) fn write_results(file: &hdf5::File, snap: &ProjectSnapshot) -> Result
         .create_group("results")
         .map_err(|e| hdf5_err("create /results", e))?;
 
+    if snap.density_maps.is_some() {
+        let metric =
+            ron::to_string(&snap.saved_map_metric).map_err(|e| hdf5_err("saved map metric", e))?;
+        write_str_attr(&results, "saved_map_metric", &metric)?;
+    }
+    if snap.single_fit_densities.is_some() {
+        let metric = ron::to_string(&snap.saved_metric).map_err(|e| hdf5_err("saved metric", e))?;
+        write_str_attr(&results, "saved_metric", &metric)?;
+    }
     if let Some(ref maps) = snap.density_maps {
         let density = results
             .create_group("density")

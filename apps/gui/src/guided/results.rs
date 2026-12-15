@@ -83,12 +83,7 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     if state.results_tab == 4
         && let Some(map) = &state.spatial_result
     {
-        result_widgets::summary_card(
-            ui,
-            map,
-            state.uncertainty_is_estimated,
-            state.counts_spatial.as_ref(),
-        );
+        result_widgets::summary_card(ui, map);
         return;
     }
     let mapped = state.inspecting_map();
@@ -402,7 +397,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
     if status {
         ui.label("Fit status");
     } else if quality {
-        ui.label(q::metric(state.counts_spatial.is_some()));
+        ui.label(q::saved_metric(map.metric));
     } else {
         ui.label(quantity.heading());
     }

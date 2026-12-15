@@ -604,7 +604,6 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
     {
         return Some(result);
     }
-
     let result = state.spatial_result.as_ref()?;
     if result.report.is_some() {
         return run::map_pixel(state, y, x).map(SpectrumDisplay::from_report);
@@ -637,6 +636,7 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
 
     let termination = result.termination_map.get((y, x)).copied().flatten();
     Some(SpectrumDisplay {
+        metric: result.metric,
         report: None,
         densities,
         uncertainties,

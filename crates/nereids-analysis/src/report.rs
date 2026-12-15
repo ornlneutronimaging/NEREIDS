@@ -11,24 +11,24 @@ pub enum Quality {
     Unweighted,
 }
 
-impl Quality {
-    pub fn from_reduced(value: Option<f64>, unweighted: bool) -> Self {
-        if unweighted {
-            return Self::Unweighted;
-        }
-        match value {
-            Some(v) if v.is_finite() && v >= 0. => {
-                if v < 2. {
-                    Self::Good
-                } else if v < 5. {
-                    Self::Caution
-                } else {
-                    Self::Poor
-                }
-            }
-            _ => Self::Unknown,
-        }
-    }
+#[derive(Debug, PartialEq)]
+pub struct GaussianReference {
+    pub spread: f64,
+    pub distance: f64,
+}
+
+/// Approximate reduced chi-square spread and signed distance from one for a weighted Gaussian fit.
+pub fn statistic_reference(
+    statistic: Statistic,
+    degrees_of_freedom: usize,
+) -> Option<GaussianReference> {
+    let Statistic::ChiSquare(_) = statistic else {
+        return None;
+    };
+    let reduced = statistic.reduced(degrees_of_freedom)?;
+    let spread = (2. / degrees_of_freedom as f64).sqrt();
+    let distance = (reduced - 1.) / spread;
+    Some(GaussianReference { spread, distance })
 }
 
 pub(crate) fn stop_message(distance: f64) -> String {

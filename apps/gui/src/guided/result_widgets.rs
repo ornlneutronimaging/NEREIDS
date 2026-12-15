@@ -4,20 +4,12 @@ use crate::state::{AppState, Colormap, ExportFormat, ProvenanceEventKind, TileDi
 use crate::widgets::design::{self, BadgeVariant};
 use crate::widgets::image_view::{apply_colormap, data_range, render_to_rgba};
 use nereids_io::error::IoError;
+use nereids_io::project::settings::SavedMetric;
 
 /// Summary statistics card showing convergence and density stats.
 ///
 /// When uncertainty is estimated from residuals, the fit has no quality judgement.
-pub(crate) fn summary_card(
-    ui: &mut egui::Ui,
-    result: &crate::fit_display::MapDisplay,
-    uncertainty_is_estimated: bool,
-    counts: Option<&crate::counts::PixelFits>,
-) {
-    let uncertainty_is_estimated = result
-        .report
-        .as_ref()
-        .map_or(uncertainty_is_estimated, |map| map.unweighted);
+pub(crate) fn summary_card(ui: &mut egui::Ui, result: &crate::fit_display::MapDisplay) {
     let (pct, convergence) =
         nereids_analysis::convergence_count(result.n_converged, result.n_total);
     let badge = |q| match q {
@@ -48,17 +40,14 @@ pub(crate) fn summary_card(
             if let Some(mean_chi2) =
                 nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
             {
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "Mean {}",
-                        q::quality(
-                            counts.is_some(),
-                            Some(mean_chi2),
-                            uncertainty_is_estimated && counts.is_none()
-                        )
-                    ));
-                });
-                if uncertainty_is_estimated && counts.is_none() {
+                ui.label(format!(
+                    "Mean {} {}",
+                    q::saved_metric(result.metric),
+                    q::QUALITY.value(mean_chi2)
+                ));
+                if result.metric == SavedMetric::Unscaled {
+                    ui.label("Unweighted, no reference");
+                } else if result.metric == SavedMetric::Unweighted {
                     ui.label(
                         egui::RichText::new("Standard errors scaled by the residual variance")
                             .small()
@@ -616,7 +605,7 @@ fn export_tiff(
     Ok(())
 }
 
-fn export_hdf5(
+pub(crate) fn export_hdf5(
     dir: &std::path::Path,
     maps: &crate::fit_display::MapDisplay,
     counts: Option<&crate::counts::PixelFits>,
@@ -635,7 +624,12 @@ fn export_hdf5(
             ("degrees_of_freedom", &degrees_of_freedom),
         ]
     } else {
-        vec![("chi_squared", &maps.chi_squared_map)]
+        let name = match maps.metric {
+            SavedMetric::Deviance => "reduced_deviance",
+            SavedMetric::Unknown => "reduced_statistic",
+            _ => "chi_squared",
+        };
+        vec![(name, &maps.chi_squared_map)]
     };
     if model == nereids_analysis::TEMPERATURE_MODEL {
         return nereids_io::export::export_fit_maps_hdf5(
@@ -713,9 +707,21 @@ pub(crate) fn fit_status(
 }
 
 pub(crate) fn quality(report: &nereids_analysis::FitReport) -> String {
-    q::quality(
-        matches!(report.statistic, nereids_analysis::Statistic::Deviance(_)),
-        report.statistic.reduced(report.degrees_of_freedom),
-        report.errors_scaled_by_residual_variance,
-    )
+    q::quality(report)
+}
+
+pub(crate) fn saved_summary(kind: SavedMetric, converged: bool, reduced: Option<f64>) -> String {
+    if !converged {
+        return "Did not converge".into();
+    }
+    let metric = q::saved_metric(kind);
+    let Some(value) = reduced.filter(|x| x.is_finite() && *x >= 0.) else {
+        return format!("{metric} unavailable");
+    };
+    let reason = if matches!(kind, SavedMetric::Unweighted | SavedMetric::Unscaled) {
+        "Unweighted, no reference"
+    } else {
+        "degrees of freedom unknown"
+    };
+    format!("{metric} {} · {reason}", q::QUALITY.value(value))
 }

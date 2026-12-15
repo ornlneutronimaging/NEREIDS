@@ -86,6 +86,8 @@ fn minimal_snapshot() -> ProjectSnapshot {
         detected_dead_pixels: None,
         density_maps: None,
         uncertainty_maps: None,
+        saved_metric: Default::default(),
+        saved_map_metric: Default::default(),
         chi_squared_map: None,
         converged_map: None,
         temperature_map: None,
@@ -437,15 +439,13 @@ fn test_roundtrip_with_results() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rt_results.nrd.h5");
     let mut snap = minimal_snapshot();
-    snap.density_maps = Some(vec![
-        Array2::from_elem((3, 4), 0.001),
-        Array2::from_elem((3, 4), 0.002),
-    ]);
-    snap.uncertainty_maps = Some(vec![
-        Array2::from_elem((3, 4), 0.0001),
-        Array2::from_elem((3, 4), 0.0002),
-    ]);
-    snap.chi_squared_map = Some(Array2::from_elem((3, 4), 1.5));
+    snap.single_fit_densities = Some(vec![1., 2.]);
+    snap.saved_metric = settings::SavedMetric::ChiSquare;
+    snap.saved_map_metric = settings::SavedMetric::Deviance;
+    let plane = |v| Array2::from_elem((3, 4), v);
+    snap.density_maps = Some(vec![plane(0.001), plane(0.002)]);
+    snap.uncertainty_maps = Some(vec![plane(0.0001), plane(0.0002)]);
+    snap.chi_squared_map = Some(plane(1.5));
     snap.converged_map = Some(Array2::from_elem((3, 4), true));
     snap.temperature_map = Some(Array2::from_elem((3, 4), 295.0));
     snap.n_converged = Some(12);
@@ -454,7 +454,8 @@ fn test_roundtrip_with_results() {
     snap.result_isotope_labels = Some(vec!["W-182".into(), "Fe-56".into()]);
     save_project(&path, &snap).unwrap();
     let loaded = load_project(&path).unwrap();
-
+    assert_eq!(loaded.saved_metric, settings::SavedMetric::ChiSquare);
+    assert_eq!(loaded.saved_map_metric, settings::SavedMetric::Deviance);
     let dm = loaded.density_maps.unwrap();
     assert_eq!(dm.len(), 2);
     assert!((dm[0][[0, 0]] - 0.001).abs() < 1e-10);
