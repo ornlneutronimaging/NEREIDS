@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Counts fits show deviance and degrees of freedom. Only transmission fits
+  with supplied Gaussian errors get an approximate reduced χ² reference.
+  The map selector calls this layer Fit statistic. The Rust analysis API
+  removes `Quality::from_reduced`.
+
 - NeXus histogram and imaging-event readers treat blank time units as
   missing and reject supplied units that conflict with the file.
 
