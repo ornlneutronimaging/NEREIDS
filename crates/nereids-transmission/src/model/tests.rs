@@ -347,6 +347,9 @@ fn moderator_rates_and_physical_path() {
     let m = material(vec![(0.01, 2.0), (100.0, 2.0)]);
     let mut l = layout();
     l.instrument = instrument;
+    if let Instrument::Moderator(m) = &mut l.instrument {
+        m.coverage = nereids_physics::resolution::KernelCoverage::nearest();
+    }
     let model =
         TransmissionModel::new(&times(&[4., 5., 6.]), &[vec![(&m, 1.0)]], l.clone()).unwrap();
     for y in model.predict(&[0.5]).unwrap() {
