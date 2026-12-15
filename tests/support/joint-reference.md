@@ -84,3 +84,15 @@ then difference the resulting loss with respect to density, amplitude
 and both template scales. Eliminating b from the expected information
 leaves (b dr + dd − r da)²/(v + r²u). At b = 0 with an outward score
 the constrained beam is fixed. Density then has zero information.
+
+## Pixel steps
+
+For a flat reference bin and a unit-depth bin with open counts 100,
+sample counts u and v give amplitude u/200 and density log(u/v).
+A zero lower bound clips the negative solution for (50, 80). Both
+amplitudes and densities are local in this case. With a shared
+amplitude a, holding the line odds constant gives dn/da = 1/a.
+
+For local density and temperature the symmetric information with rows
+(4, 0.02) and (0.02, 0.0005) sends (0.25, 50) to (2, 0.03). Replacing
+0.0005 by 0.0001 makes the determinant vanish.
