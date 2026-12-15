@@ -44,6 +44,25 @@ pub(super) fn contracts() {
     assert_eq!(q::ORIGIN.with_unit(-1.2345678), "-1.234568 µs");
     assert_eq!(q::PATH.with_unit(25.), "25 m");
     assert_eq!(q::TEMPERATURE.value(f64::NAN), "—");
+    for (value, error, expected) in [
+        (
+            -1.9407833702811745e-17,
+            Some(0.013061009210389857),
+            "0.000 ± 0.013",
+        ),
+        (123.45674, Some(0.00123), "123.4567 ± 0.0012"),
+        (0.00001, Some(0.42), "0.00 ± 0.42"),
+        (-12.3456, Some(0.0674), "-12.346 ± 0.067"),
+        (0.0006491667, None, "6.492e-4 ± —"),
+        (0.0006491667, Some(0.0000123), "(6.49 ± 0.12) × 10^-4"),
+        (123456., Some(3456.), "(1.235 ± 0.035) × 10^5"),
+        (1.234, Some(0.0999), "1.23 ± 0.10"),
+        (2., Some(0.), "2 ± 0"),
+        (1.25, Some(1e-300), "1.25e0 ± 1.0e-300"),
+        (-1e308, Some(f64::from_bits(1)), "-1e308 ± 4.9e-324"),
+    ] {
+        assert_eq!(q::DENSITY.estimate(value, error), expected);
+    }
     assert_eq!(q::CONCENTRATION.editable(12346.), "12346");
     assert!(q::ORIGIN.range().contains(&-1.) && !q::PATH.range().contains(&0.));
     assert!(q::TEMPERATURE.range().contains(&5001.));

@@ -760,6 +760,7 @@ fn fit_reports() {
     gui.state_mut().state.pixel_fit_result = Some(original);
     gui.run_steps(2);
     failures::exercise(&mut gui, dir.path(), |_, _| {});
+    configuration::estimate_labels();
 }
 
 #[test]

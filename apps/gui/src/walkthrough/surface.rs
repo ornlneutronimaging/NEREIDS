@@ -701,6 +701,9 @@ fn extras(gui: &mut Gui) {
     }
     combo(gui, "Map", "Fit status");
     access::walk(gui);
+    if gui.state().state.input_mode == InputMode::TiffPair {
+        gui.get_by_label("0.000 ± 0.013");
+    }
     access::pixels(gui);
     for name in ["Residuals", "Provenance", "Export", "Summary"] {
         press(gui, name);

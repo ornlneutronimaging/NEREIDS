@@ -296,16 +296,12 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     } else {
                         continue;
                     };
-                    let format = |x| q::for_unit(unit).value(x);
+                    let quantity = q::for_unit(unit);
                     let fixed = e.bound == Bound::Fixed;
                     let value = if fixed {
-                        format(e.value)
+                        quantity.value(e.value)
                     } else {
-                        let error = e
-                            .standard_error
-                            .filter(|v| v.is_finite())
-                            .map_or_else(|| "—".into(), format);
-                        format!("{} ± {error}", format(e.value))
+                        quantity.estimate(e.value, e.standard_error)
                     };
                     ui.label(name);
                     ui.monospace(value);
@@ -355,9 +351,9 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                         .uncertainties
                         .as_ref()
                         .and_then(|u| u.get(i))
-                        .map_or_else(|| "—".into(), |v| q::DENSITY.value(*v));
+                        .copied();
                     ui.label(label.map_or(q::DENSITY.name, String::as_str));
-                    ui.monospace(format!("{} ± {err}", q::DENSITY.value(d)));
+                    ui.monospace(q::DENSITY.estimate(d, err));
                     ui.label(q::DENSITY.unit);
                     ui.label("—");
                     ui.label("—");
@@ -432,16 +428,14 @@ pub(super) fn calibration_summary(
             q::PATH.unit,
         ),
     ] {
+        let quantity = q::for_unit(unit);
         let detail = match cal.covariance_roles.iter().position(|r| *r == role) {
-            None => " (fixed)".into(),
+            None => format!("{} (fixed)", quantity.value(value)),
             Some(i) => match errors.get(i).copied().flatten() {
-                Some(error) => format!(" ± {}", q::for_unit(unit).value(error)),
-                _ => " (uncertainty unavailable)".into(),
+                Some(error) => quantity.estimate(value, Some(error)),
+                None => format!("{} (uncertainty unavailable)", quantity.value(value)),
             },
         };
-        ui.label(format!(
-            "{label}: {}{detail} {unit}",
-            q::for_unit(unit).value(value)
-        ));
+        ui.label(format!("{label}: {detail} {unit}"));
     }
 }

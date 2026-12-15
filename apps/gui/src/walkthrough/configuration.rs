@@ -1,5 +1,37 @@
 use super::*;
 
+pub(super) fn estimate_labels() {
+    use nereids_core::units::EnergyScale;
+    use nereids_physics::calibration::{Calibration, CalibrationRole};
+    use nereids_physics::resolution::{GaussianParams, Resolution};
+    let (mut gui, _dir) = fitted_project();
+    let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
+    fit.report = None;
+    fit.densities = vec![0.0006492];
+    fit.uncertainties = Some(vec![0.000001733]);
+    gui.run_steps(2);
+    gui.get_by_label("(6.492 ± 0.017) × 10^-4");
+
+    step(&mut gui, GuidedStep::Configure);
+    let mut cal = Calibration::new(
+        EnergyScale {
+            t0_us: -0.0001,
+            flight_path_m: 25.1234,
+        },
+        Resolution::Gaussian(GaussianParams::new(25.1234, 1., 0., 0.).unwrap()),
+    );
+    cal.covariance_roles = vec![CalibrationRole::TimeZero, CalibrationRole::FlightPath];
+    cal.values = vec![-0.0001, 25.1234];
+    cal.active_bounds = vec![None; 2];
+    cal.covariance = vec![vec![Some(0.0004), Some(0.)], vec![Some(0.), Some(0.01)]];
+    gui.state_mut().state.calibration = Some(cal);
+    gui.get_by_label("Calibrate from a reference sample")
+        .click_accesskit();
+    gui.run_steps(12);
+    gui.get_by_label("Time origin: 0.000 ± 0.020 µs");
+    gui.get_by_label("Flight path: 25.12 ± 0.10 m");
+}
+
 pub(super) fn bound_parameter(gui: &mut Gui) {
     let original = gui.state().state.pixel_fit_result.clone().unwrap();
     let mut report = original.report.as_deref().unwrap().clone();
