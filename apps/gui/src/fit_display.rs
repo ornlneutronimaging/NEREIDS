@@ -10,6 +10,7 @@ pub(crate) struct GridDiagnostics {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SpectrumDisplay {
+    pub(crate) metric: nereids_io::project::settings::SavedMetric,
     pub(crate) report: Option<std::sync::Arc<nereids_analysis::FitReport>>,
     pub(crate) grid: Option<GridDiagnostics>,
     pub(crate) densities: Vec<f64>,
@@ -32,6 +33,7 @@ pub(crate) struct SpectrumDisplay {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MapDisplay {
     pub(crate) rois: Vec<crate::state::RoiSelection>,
+    pub(crate) metric: nereids_io::project::settings::SavedMetric,
     pub(crate) report: Option<std::sync::Arc<nereids_analysis::MapReport>>,
     pub(crate) grid: Array2<Option<GridDiagnostics>>,
     pub(crate) density_maps: Vec<Array2<f64>>,
@@ -109,6 +111,7 @@ impl SpectrumDisplay {
                 .iter()
                 .map(|v| v.warning.clone())
                 .collect(),
+            metric: Default::default(),
             report: Some(f),
         }
     }
@@ -221,6 +224,14 @@ impl MapDisplay {
                 })
                 .count(),
             isotope_labels: labels,
+            metric: nereids_io::project::settings::SavedMetric::from_solver(
+                if counts.is_some() {
+                    "raw_counts"
+                } else {
+                    "normalized_transmission"
+                },
+                map.unweighted,
+            ),
             report: Some(map.clone()),
             ..Default::default()
         };

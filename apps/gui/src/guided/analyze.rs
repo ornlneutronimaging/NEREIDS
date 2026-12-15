@@ -630,6 +630,7 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
 
     let termination = result.termination_map.get((y, x)).copied().flatten();
     Some(SpectrumDisplay {
+        metric: result.metric,
         report: None,
         densities,
         uncertainties,

@@ -208,6 +208,7 @@ fn spatial_result_with(labels: &[&str], with_temperature: bool) -> crate::fit_di
     let map = || ndarray::Array2::from_shape_fn((2, 2), |(y, x)| (y * 2 + x) as f64);
     crate::fit_display::MapDisplay {
         rois: Vec::new(),
+        metric: Default::default(),
         report: None,
         density_maps: labels.iter().map(|_| map()).collect(),
         uncertainty_maps: labels.iter().map(|_| map()).collect(),

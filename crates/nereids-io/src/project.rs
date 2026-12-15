@@ -160,6 +160,7 @@ pub struct ProjectSnapshot {
 
     pub density_maps: Option<Vec<Array2<f64>>>,
     pub uncertainty_maps: Option<Vec<Array2<f64>>>,
+    pub saved_metric: settings::SavedMetric,
     pub chi_squared_map: Option<Array2<f64>>,
     pub converged_map: Option<Array2<bool>>,
     /// Free-gas effective temperature in kelvin.
@@ -358,6 +359,7 @@ impl Default for ProjectSnapshot {
             detected_dead_pixels: None,
             density_maps: None,
             uncertainty_maps: None,
+            saved_metric: Default::default(),
             chi_squared_map: None,
             converged_map: None,
             temperature_map: None,

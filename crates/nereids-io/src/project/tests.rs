@@ -86,6 +86,7 @@ fn minimal_snapshot() -> ProjectSnapshot {
         detected_dead_pixels: None,
         density_maps: None,
         uncertainty_maps: None,
+        saved_metric: Default::default(),
         chi_squared_map: None,
         converged_map: None,
         temperature_map: None,
