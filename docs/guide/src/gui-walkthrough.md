@@ -159,6 +159,13 @@ If a saved input has no entry marker and holds a preset of 296 K or
 293.6 K, the notice identifies the panel and the saved value. Enter that
 value to confirm it or supply another temperature. A free start stays free
 with its saved bounds. Completed fits retain their recorded temperatures.
+Saving a project or session keeps unconfirmed temperature and charge presets
+separate from fit inputs. Their notices survive reopening until you enter
+values. A shared temperature from a schema 1.0 project needs confirmation
+in each panel. The reference prompt remains until the temperature and a
+density for each compatible component have been entered. If the confirmation
+record is unreadable, the project opens with a warning. Enter any missing
+values before fitting.
 
 Enter **Free-gas effective temperature** in kelvin. Leave it fixed or select **Fit free-gas effective temperature** to use it as a starting value. Use **Limit fit window** to
 restrict the energy interval. Choose **Fit pixel** or press Cmd/Ctrl + Enter.

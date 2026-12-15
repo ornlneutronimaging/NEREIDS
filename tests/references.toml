@@ -1614,7 +1614,7 @@ source = "For sigma(E)=E and density 0.1, T(t)=exp[-0.1 E(t)] with E=(gamma-1)mc
 
 ["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::saved_input_choice_selects_pair_or_normalized_data"]
 kind = "closed-form"
-source = "The session selection table maps normalized transmission and raw counts independently, with transmission for unpaired data."
+source = "The session selection table maps normalized transmission and raw counts independently, with transmission for unpaired data. With presets of 296 and 293.6 K, confirming one panel leaves the other held in either order."
 
 ["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::counts_fit_uses_sample_to_open_beam_charge"]
 kind = "closed-form"
@@ -1822,7 +1822,7 @@ source = "A declared mask must match the detector dimensions for project restore
 
 ["nereids-gui::bin/nereids-gui::project::tests::independent_panel_settings_and_session_calibration"]
 kind = "closed-form"
-source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. Fe-56 at bulk density 0.4 contributes 0.4 × 0.91754 or 0.4 atoms/barn according to the subset mode. The mode must survive disabling a group and switching panels. A saved subset must match the members and only the first project member carries it. The first bin is the geometric mean of the energies at 400 and 410 µs. A 1000 to 20000 µs window with 500 bins requires confirmation unless marked entered. A 501-bin window is retained. A detector of 200 by 300 pixels is independent of the window. Only a NeXus zero origin without a saved offset record needs a notice. An edited origin clears the record."
+source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. Fe-56 at bulk density 0.4 contributes 0.4 × 0.91754 or 0.4 atoms/barn according to the subset mode. The mode must survive disabling a group and switching panels. A saved subset must match the members and only the first project member carries it. The first bin is the geometric mean of the energies at 400 and 410 µs. A 1000 to 20000 µs window with 500 bins requires confirmation unless marked entered. A 501-bin window is retained. A detector of 200 by 300 pixels is independent of the window. Only a NeXus zero origin without a saved offset record needs a notice. An edited origin clears the record. A copy of project-v1.h5 with 296 K retains both prompts through two saves. Damaged confirmation data leave the 125-iteration setting readable."
 
 ["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
 kind = "other-implementation"
