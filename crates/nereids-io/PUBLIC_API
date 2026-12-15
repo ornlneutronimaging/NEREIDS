@@ -11,3 +11,9 @@ let _retrieve_text = EndfRetriever::get;
 use nereids_io::endf::load_endf_with_mat;
 let _load_with_archive_number = load_endf_with_mat;
 ```
+
+## export_markdown_report
+
+```rust
+let _export = nereids_io::export::export_markdown_report;
+```
