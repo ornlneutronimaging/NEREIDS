@@ -160,7 +160,7 @@ energies = nereids.tof_to_energy_centers(edges_us, flight_path_m=25.0, delay_us=
 
 ## Normalization
 
-Raw sample and open-beam arrays can be normalized to transmission:
+Normalize a sample and open beam for a transmission preview. Keep both original count arrays for fitting.
 
 ```python
 transmission, uncertainty = nereids.normalize(
@@ -322,7 +322,7 @@ fit = nereids.fit_counts(
 )
 ```
 
-Use transmission APIs when your data is already normalized:
+Use transmission APIs for supplied transmissions without the original paired counts. Provide one standard uncertainty per observation or choose unweighted fitting.
 
 ```python
 fit = nereids.fit_transmission(
