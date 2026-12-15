@@ -17,7 +17,7 @@ pub(crate) struct Prepared<'a> {
     edges: Vec<f64>,
     nominal: EnergyScale,
     peaks: Vec<f64>,
-    pub(crate) fallback: usize,
+    pub(crate) fallback: Vec<usize>,
     pub(crate) plans: Vec<GroupPlan<'a>>,
     cached_spectra: Mutex<Option<(f64, Arc<Spectra>)>>,
     energies: Vec<f64>,
@@ -202,7 +202,12 @@ impl<'a> Prepared<'a> {
         if features.is_empty() {
             source_knots.clear();
         }
-        if let Some(f) = &config.incident_flux {
+        if config.open_rates.is_some() && config.incident_flux.is_some() {
+            return Err(CountsError::InvalidInput(
+                "choose measured rates or supplied flux",
+            ));
+        }
+        if let Some(f) = config.rates() {
             if config.uniform_flux
                 || f.is_empty()
                 || f.iter()
@@ -218,7 +223,7 @@ impl<'a> Prepared<'a> {
             }
         }
         let mut flux = Vec::new();
-        let mut fallback = 0;
+        let mut fallback = Vec::new();
         let mut quadratures = Vec::new();
         let mut source_energies = Vec::new();
         let mut nodes = Vec::new();
@@ -247,16 +252,15 @@ impl<'a> Prepared<'a> {
                 .iter()
                 .map(|&t| {
                     config
-                        .incident_flux
-                        .as_ref()
+                        .rates()
                         .map_or(1., |f| crate::profile::interpolate(f, t + scale.t0_us))
                 })
                 .collect();
-            fallback += quadrature
-                .integrate(&local)?
-                .iter()
-                .filter(|&&m| m == 0.)
-                .count();
+            for (i, mass) in quadrature.integrate(&local)?.into_iter().enumerate() {
+                if mass == 0. {
+                    fallback.push(start + i);
+                }
+            }
             flux.extend(local);
             nodes.extend_from_slice(quadrature.grid.nodes());
             source_energies.extend(
@@ -336,6 +340,14 @@ impl<'a> CountsModel<'a> {
         config: &'a CountsConfig,
         prepared: std::sync::Arc<Prepared<'a>>,
     ) -> Result<Self, CountsError> {
+        if config.incident_flux.is_some()
+            && let Some(&i) = prepared
+                .fallback
+                .iter()
+                .find(|&&i| data.open[i] > 0 || data.sample[i] > 0)
+        {
+            return Err(CountsError::ZeroFlux(i));
+        }
         let mut parameters: Vec<_> = config.groups.iter().map(|g| g.density).collect();
         let mut in_resonance = false;
         let mut outside = false;

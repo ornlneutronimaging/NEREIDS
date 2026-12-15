@@ -381,8 +381,8 @@ pub fn predict_counts_at_level(
         ));
     }
     let mut weighted = config.clone();
-    if !config.uniform_flux && config.incident_flux.is_none() {
-        weighted.incident_flux = Some(crate::profile::rates(&data.bin_edges_us, beam, |i| {
+    if !config.uniform_flux && config.rates().is_none() {
+        weighted.open_rates = Some(crate::profile::rates(&data.bin_edges_us, beam, |i| {
             data.included(i)
         }));
     }
@@ -399,6 +399,11 @@ pub fn predict_counts_at_level(
         Some(&plans),
         Some(&sources),
     )?;
+    if config.incident_flux.is_some()
+        && let Some(&i) = prepared.fallback.iter().find(|&&i| beam[i] > 0.)
+    {
+        return Err(CountsError::ZeroFlux(i));
+    }
     let model = CountsModel::for_region(data, config, Arc::new(prepared))?;
     let p = model.fit_start();
     let (ratios, _) = model.evaluate(&p, false)?;
@@ -672,7 +677,7 @@ fn fit_reference(
         bound_parameters: crate::types::bound_parameters(&parameter_names, &fit.active_bounds)
             .map(str::to_owned)
             .collect(),
-        uniform_fallback_bins: fitted.prepared.fallback,
+        uniform_fallback_bins: fitted.prepared.fallback.len(),
         threads_used: model.workers,
         statistic: FitStatistic::Deviance(2. * fit.half_deviance),
         degrees_of_freedom: fit.degrees_of_freedom,

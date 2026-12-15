@@ -376,7 +376,7 @@ pub(crate) fn summarize(
         fitted_calibration: None,
         max_pre_origin_fraction: model.max_pre_origin_fraction(),
         parameter_names: counts_parameter_names(config, data),
-        uniform_fallback_bins: model.prepared.fallback,
+        uniform_fallback_bins: model.prepared.fallback.len(),
         residuals: spectra.residuals,
         transmission: spectra.transmission,
         refinement_level: level,
@@ -464,7 +464,7 @@ pub fn map_counts(
     }
     let total = cube.regions.len();
     let mut regional = config.clone();
-    if !regional.uniform_flux && regional.incident_flux.is_none() {
+    if !regional.uniform_flux && regional.rates().is_none() {
         let mut sum = vec![0.; first.open.len()];
         let mut included = vec![false; first.open.len()];
         for region in &cube.regions {
@@ -478,7 +478,7 @@ pub fn map_counts(
                 included[i] = true;
             }
         }
-        regional.incident_flux = Some(crate::profile::rates(&first.bin_edges_us, &sum, |i| {
+        regional.open_rates = Some(crate::profile::rates(&first.bin_edges_us, &sum, |i| {
             included[i]
         }));
     }
@@ -520,7 +520,7 @@ pub fn visit_counts_pixels<
     {
         return Err(CountsError::FreeModeratorMap);
     }
-    if !config.uniform_flux && config.incident_flux.is_none() {
+    if !config.uniform_flux && config.rates().is_none() {
         return Err(CountsError::InvalidInput(
             "supply pooled incident rates for the pixel visitor",
         ));

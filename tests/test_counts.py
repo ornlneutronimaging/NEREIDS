@@ -369,6 +369,19 @@ def test_grouped_fixed_density_has_held_covariance():
         fit = nereids.fit_counts([5, 200, 3, 800], beam, edges, **fixed, **options)
         np.testing.assert_allclose(fit._report.predicted, expected, rtol=1e-7)
         assert np.dot(fit.residuals, fit.residuals) == pytest.approx(fit.statistic)
+    zero = [(97., 1.), (99., 0.), (102., 0.), (107., 1.)]
+    simple = dict(fixed, delta_t_us=None, family="none", incident_flux=zero)
+    for sample_zero, open_zero in [([5, 1, 3, 8], [10, 0, 6, 9]), ([5, 0, 3, 8], [10, 1, 6, 9])]:
+        with pytest.raises(nereids.AnalysisError, match="zero.*bin 1"):
+            nereids.fit_counts(sample_zero, open_zero, edges, **simple)
+    with pytest.raises(nereids.AnalysisError, match="zero.*bin 1"):
+        nereids.predict_counts(edges, beam, **simple)
+    pair = np.array([[10, 10], [0, 1], [6, 6], [9, 9]], dtype=np.uint64)[:, None, :]
+    mapped = nereids.map_counts(pair, pair, edges, threads=1, detect_pixels=False, **simple)
+    assert mapped.fits[0, 0] is not None
+    assert "zero" in str(mapped.errors[0, 1]) and "bin 1" in str(mapped.errors[0, 1])
+    excluded = nereids.fit_counts(beam, beam, edges, excluded=[False, True, False, False], **simple)
+    assert excluded.uniform_fallback_bins == 0
     uniform = nereids.predict_binned_transmission(edges, **geometry)
     for background, dof in [(None, 1), ([1] * 4, 4)]:
         fit = nereids.fit_counts([0, 0, 4, 0], [0] * 4, edges, sample_background_shape=background, **fixed)

@@ -61,6 +61,8 @@ pub struct CountsConfig {
     pub uniform_flux: bool,
     /// Incident rates at detector times in microseconds.
     pub incident_flux: Option<Arc<[(f64, f64)]>>,
+    /// Rates inferred from the open arm, pooled across pixels for maps.
+    pub open_rates: Option<Arc<[(f64, f64)]>>,
     pub nodes_per_bin: usize,
     pub max_iterations: usize,
     /// Constant, slope and curvature in ln(E / reference_energy_ev).
@@ -82,6 +84,7 @@ impl CountsConfig {
             temperature,
             uniform_flux: false,
             incident_flux: None,
+            open_rates: None,
             nodes_per_bin: 4,
             max_iterations: 200,
             normalization: [
@@ -198,6 +201,10 @@ impl CountsStop {
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq)]
 pub enum CountsError {
+    #[error(
+        "Supplied incident flux integrates to zero in bin {0} with counts. Check the flux or exclude the bin."
+    )]
+    ZeroFlux(usize),
     #[error(transparent)]
     WorkerStopped(#[from] nereids_core::solver::PixelWorkerStopped),
     #[error("measured detector time-bin edges in microseconds are required")]

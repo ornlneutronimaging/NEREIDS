@@ -15,17 +15,21 @@ pub(crate) fn rates(
 }
 
 impl CountsConfig {
+    pub(crate) fn rates(&self) -> Option<&[(f64, f64)]> {
+        self.incident_flux.as_deref().or(self.open_rates.as_deref())
+    }
+
     pub(crate) fn with_rates(&self, data: &CountsData) -> Result<Self, CountsError> {
         data.validate()?;
         let mut config = self.clone();
-        if config.uniform_flux && config.incident_flux.is_some() {
+        if config.uniform_flux && config.rates().is_some() {
             return Err(CountsError::InvalidInput(
                 "choose uniform weighting or incident rates",
             ));
         }
-        if !config.uniform_flux && config.incident_flux.is_none() {
+        if !config.uniform_flux && config.rates().is_none() {
             let open: Vec<_> = data.open.iter().map(|&x| x as f64).collect();
-            config.incident_flux = Some(rates(&data.bin_edges_us, &open, |i| data.included(i)));
+            config.open_rates = Some(rates(&data.bin_edges_us, &open, |i| data.included(i)));
         }
         Ok(config)
     }

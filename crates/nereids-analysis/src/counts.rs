@@ -60,9 +60,9 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
             .with_remedy(Remedy::WidenFitRange),
         ),
         CountsError::WorkerStopped(worker) => worker.into(),
-        CountsError::EmptyDensityArm(_) | CountsError::FreeModeratorMap => {
-            AnalysisError::Input(detail.into())
-        }
+        CountsError::EmptyDensityArm(_)
+        | CountsError::FreeModeratorMap
+        | CountsError::ZeroFlux(_) => AnalysisError::Input(detail.into()),
         CountsError::InvalidInput(reason) => AnalysisError::Input(Diagnostic::explained(
             "Check the counts and fit settings.",
             reason,
@@ -180,6 +180,7 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
         background: s.background.map(parameter),
         background_scales: s.background_scales.map(parameter),
         uniform_flux: s.uniform_flux,
+        open_rates: None,
         incident_flux: input.dataset.incident_flux.as_deref().map(Arc::from),
         nodes_per_bin: s.nodes_per_bin,
         keep_map_spectra: false,
@@ -401,7 +402,10 @@ pub(super) fn replay(
                 .map(|v| v.clone().map(Into::into)),
         }
     };
-    let config = config(input)?;
+    let mut config = config(input)?;
+    if report.provenance.flux_weighting == "pooled_open" {
+        config.open_rates = config.incident_flux.take();
+    }
     let parameters: Vec<_> = report.estimates.iter().map(|v| v.value).collect();
     let mut result = nereids_counts::replay_counts_at_level(
         &data,
@@ -540,7 +544,7 @@ pub(super) fn map(
             .collect();
         let provenance = Arc::make_mut(&mut out.provenance);
         provenance.flux_weighting = "pooled_open".into();
-        config.incident_flux = Some(Arc::from(rates.as_slice()));
+        config.open_rates = Some(Arc::from(rates.as_slice()));
         provenance.incident_flux = Some(rates);
     }
     let mut done = 0;
