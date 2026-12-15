@@ -147,11 +147,11 @@ pub(super) fn capture() {
         feedback::settle_for(&mut gui, Duration::from_secs(240));
         gui.run_steps(4);
         let map = gui.state().state.spatial_result.as_ref().unwrap();
-        assert_eq!(map.n_total, fixture::SIDE * fixture::SIDE);
+        assert_eq!(map.n_total.unwrap(), fixture::SIDE * fixture::SIDE);
         eprintln!(
             "{path} map {} / {} in {:?}",
             map.n_converged.unwrap(),
-            map.n_total,
+            map.n_total.unwrap(),
             since.elapsed()
         );
         visit(&mut gui, "map");
