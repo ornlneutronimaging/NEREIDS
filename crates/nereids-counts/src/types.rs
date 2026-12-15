@@ -34,7 +34,7 @@ impl Parameter {
 #[derive(Clone, Debug)]
 pub struct CountsGroup {
     pub members: Vec<(Arc<ResonanceData>, f64)>,
-    /// A negative lower bound avoids upward bias in weak-component density maps.
+    /// Areal density in atoms per barn, unbounded by default.
     pub density: Parameter,
 }
 
@@ -44,7 +44,7 @@ impl CountsGroup {
             members,
             density: Parameter {
                 initial,
-                lower: 0.0,
+                lower: f64::NEG_INFINITY,
                 upper: f64::INFINITY,
             },
         }
@@ -217,6 +217,10 @@ pub enum CountsError {
         parameter: String,
         reason: &'static str,
     },
+    #[error(
+        "Cannot estimate a finite density without {0} counts. Include bins with counts in both arms."
+    )]
+    EmptyDensityArm(&'static str),
     #[error("no included counts")]
     NoCounts,
     #[error("Invalid {quantity} ({value}) for the {arm} arm at bin {bin}, time {time_us} µs.")]

@@ -240,6 +240,32 @@ fn solve<'a>(
     keep_spectra: bool,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
+    let positive = |counts: &[u64]| {
+        counts
+            .iter()
+            .enumerate()
+            .any(|(i, &n)| n > 0 && data.included(i))
+    };
+    // One empty arm can put the profile likelihood supremum at infinite optical depth.
+    if config
+        .groups
+        .iter()
+        .any(|g| g.density.lower == f64::NEG_INFINITY)
+        && !positive(&data.open)
+        && positive(&data.sample)
+    {
+        return Err(CountsError::EmptyDensityArm("open-beam"));
+    }
+    if config
+        .groups
+        .iter()
+        .any(|g| g.density.upper == f64::INFINITY)
+        && config.background[..4].iter().all(|p| p.lower >= 0.)
+        && !positive(&data.sample)
+        && positive(&data.open)
+    {
+        return Err(CountsError::EmptyDensityArm("sample"));
+    }
     if let Some(m) = &config.moderator
         && m.shape.iter().any(|p| p.free())
     {

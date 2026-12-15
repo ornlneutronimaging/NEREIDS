@@ -22,6 +22,10 @@ pub enum TransmissionError {
     InvalidInput,
     #[error("{0}")]
     Model(ModelError),
+    #[error(
+        "Cannot estimate a finite density without a positive transmission. Include bins with transmitted signal."
+    )]
+    NoPositiveTransmission,
     #[error("The included bins contain no resonance for the temperature fit.")]
     NoResonance,
     #[error(

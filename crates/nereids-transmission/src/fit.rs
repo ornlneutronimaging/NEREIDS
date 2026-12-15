@@ -223,6 +223,7 @@ impl<'a> Prepared<'a> {
         let mut count = 0;
         let mut resonance = self.lines.is_none();
         let mut previous_included = false;
+        let mut positive = false;
         for i in 0..len {
             if data.excluded.is_some_and(|m| m[i]) {
                 previous_included = false;
@@ -234,6 +235,7 @@ impl<'a> Prepared<'a> {
             if !(data.sigma[i].is_finite() && data.sigma[i] > 0.) {
                 return Err(TransmissionError::InvalidSigma { point: i });
             }
+            positive |= data.transmission[i] > 0.;
             count += 1;
             if let Some(lines) = &self.lines {
                 resonance |= lines[i].at_point || (previous_included && lines[i].from_previous);
@@ -251,6 +253,9 @@ impl<'a> Prepared<'a> {
         }
         if count == 0 {
             return Err(TransmissionError::InvalidInput);
+        }
+        if !positive && self.unbounded_at_zero() {
+            return Err(TransmissionError::NoPositiveTransmission);
         }
         Ok(())
     }

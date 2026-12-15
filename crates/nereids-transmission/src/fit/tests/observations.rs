@@ -223,6 +223,14 @@ pub(super) fn difference_failure_keeps_its_role() {
     ));
 }
 
+fn nonnegative_density(mut layout: Layout) -> Layout {
+    let Free { lower, .. } = &mut layout.densities[0] else {
+        panic!()
+    };
+    *lower = 0.;
+    layout
+}
+
 pub(super) fn unidentified_exponent_keeps_initial_value() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
@@ -256,7 +264,7 @@ pub(super) fn unidentified_exponent_keeps_initial_value() {
     let cfg = TransmissionConfig {
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
-        layout: thermometry(),
+        layout: nonnegative_density(thermometry()),
     };
     let times = [10.35, 10.07, 10., 9.95, 9.7].map(|e| EnergyScale::nominal(25.).tof_us(e));
     let cube = TransmissionCube {
@@ -317,7 +325,7 @@ pub(super) fn zero_trace_and_pinned_grid_shift() {
     let cfg = TransmissionConfig {
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
-        layout: layout(),
+        layout: nonnegative_density(layout()),
     };
     let fit = fit_transmission(&spectrum(&[400., 410.], &[1.2; 2], &[0.1; 2]), &cfg).unwrap();
     assert_eq!(fit.max_grid_shift, None);

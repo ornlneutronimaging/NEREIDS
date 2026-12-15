@@ -97,7 +97,7 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
     let compact = ui.ctx().content_rect().height() < 800.;
-    if mapped && ui.available_width() >= 940. {
+    if mapped && ui.available_width() >= crate::theme::size(ui, 940.) {
         ui.horizontal_top(|ui| {
             let width = (ui.available_width() * 0.36).min(540.);
             ui.allocate_ui_with_layout(

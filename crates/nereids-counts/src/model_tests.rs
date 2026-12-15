@@ -60,6 +60,11 @@ fn density_gain_and_log_transmission_variance() {
     );
     close(f.expected_open[0], 100., 1e-5);
     assert_eq!(f.degrees_of_freedom, 0);
+    let mut weak = data(1);
+    weak.sample[0] = 240;
+    let signed = fit_counts(&weak, &calibration(), &config()).unwrap();
+    close(signed.densities[0], -1.2_f64.ln() / 2., 1e-8);
+    grid::empty_arm_density();
     let mut sparse = data(5);
     sparse.open.fill(0);
     sparse.sample[1] = 0;

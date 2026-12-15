@@ -63,6 +63,13 @@ fn density_variance_and_weighted_normalization() {
     let groups = [vec![(&m, 1.)]];
     let mut cfg = TransmissionConfig::new(&groups, layout());
     let t = [400., 410., 420., 430.];
+    assert!(matches!(
+        fit_transmission(
+            &spectrum(&t, &[0., 0., 0., 1.], &[1., 1., 1., f64::INFINITY]),
+            &cfg
+        ),
+        Err(TransmissionError::NoPositiveTransmission)
+    ));
     let attenuation = (-2.5_f64 * 0.4).exp();
     let s = [0.02, 0.04, 0.01, 0.];
     let y = [attenuation, attenuation, attenuation, f64::NAN];
@@ -141,14 +148,12 @@ fn mapped_spectra_and_cancellation() {
         .unwrap();
         let fit = map.pixels[i].as_ref().unwrap();
         assert_eq!(fit.parameters[0].value, each.parameters[0].value);
-        assert!((fit.parameters[0].value - (-y[i * 3].ln()).max(0.)).abs() < 1e-12);
+        assert!((fit.parameters[0].value + y[i * 3].ln()).abs() < 1e-12);
         assert_eq!(fit.covariance, each.covariance);
     }
-    let held = &map.pixels[3].as_ref().unwrap().parameters[0];
-    assert_eq!(
-        (held.bound, held.standard_error),
-        (ActiveBound::Lower, None)
-    );
+    let signed = &map.pixels[3].as_ref().unwrap().parameters[0];
+    assert_eq!(signed.bound, ActiveBound::Free);
+    assert!(signed.standard_error.unwrap() > 0.);
     let partial = map_transmission(
         &cube,
         &cfg,

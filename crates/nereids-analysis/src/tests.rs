@@ -133,7 +133,7 @@ fn defaults_and_quality() {
             s.spectrum.groups[0].density,
             Param::Free {
                 start: 0.001,
-                lower: Some(0.),
+                lower: None,
                 upper: None
             }
         );

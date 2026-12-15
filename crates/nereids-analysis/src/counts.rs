@@ -60,7 +60,9 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
             .with_remedy(Remedy::WidenFitRange),
         ),
         CountsError::WorkerStopped(worker) => worker.into(),
-        CountsError::FreeModeratorMap => AnalysisError::Input(detail.into()),
+        CountsError::EmptyDensityArm(_) | CountsError::FreeModeratorMap => {
+            AnalysisError::Input(detail.into())
+        }
         CountsError::InvalidInput(reason) => AnalysisError::Input(Diagnostic::explained(
             "Check the counts and fit settings.",
             reason,

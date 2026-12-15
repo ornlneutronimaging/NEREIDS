@@ -144,6 +144,38 @@ def test_weighted_normalization_and_fit_window():
 
 def test_density_map_and_cancellation():
     isotope, times, values, sigma = _reference()
+    arms = dict(isotopes=isotope, family="none", temperature_k=0., t0_us=0., flight_path_m=10.,
+                normalization=(1., 0., 0.), detect_pixels=False)
+    edge_pair = [102.15, 102.25, 102.35]
+    sample = np.array([[[2, 2, 0]], [[1, 1, 0]]])
+    opened = np.array([[[0, 0, 2]], [[0, 1, 1]]])
+    sparse = nereids.map_counts(sample, opened, edge_pair, c=1., **arms)
+    assert sparse.n_failed == 2 and sparse.density_maps[0, 0, 1] < 0.
+    for col, arm in [(0, "open-beam"), (2, "sample")]:
+        assert arm in sparse.errors[0, col] and sparse.fits[0, col] is None
+        assert np.isnan(sparse.density_maps[0, 0, col])
+    values_t, errors_t = nereids.normalize(sample.astype(float), opened.astype(float), 1., 1.)
+    ratios = nereids.map_transmission(None, values_t, errors_t, bin_edges_us=edge_pair, **arms)
+    assert ratios.n_failed == 2 and np.isnan(ratios.density_maps[0, 0, [0, 2]]).all()
+    assert "positive transmission" in ratios.errors[0, 2]
+    edges = np.array([102.2, 102.3])
+    ratio, error = np.array([1.01]), np.array([.01])
+    for bounded in (False, True):
+        options = dict(isotopes=isotope, family="none", temperature_k=0., t0_us=0., flight_path_m=10.,
+                       normalization=(1., 0., 0.))
+        if bounded:
+            options["density_bounds"] = [(0., None)]
+        counts = nereids.fit_counts([10100], [10000], edges, c=1., **options)
+        transmission = nereids.fit_transmission(None, ratio, error, bin_edges_us=edges, **options)
+        mapped = nereids.map_counts([[[10100]]], [[[10000]]], edges, c=1., **options)
+        image = nereids.map_transmission(None, ratio[:, None, None], error[:, None, None],
+                                        bin_edges_us=edges, **options)
+        for fitted, result in [(counts, mapped), (transmission, image)]:
+            value = fitted.densities[0]
+            assert value == 0. if bounded else value < 0.
+            assert fitted._report.estimates[0].value == result.density_maps[0, 0, 0] == value
+            assert result.fits[0, 0]._report.estimates[0].value == value
+
     cube = np.tile(values[:, None, None], (1, 2, 2))
     from nereids import analysis as a
     data = a.Dataset.transmission(cube, np.broadcast_to(sigma[:, None, None], cube.shape),

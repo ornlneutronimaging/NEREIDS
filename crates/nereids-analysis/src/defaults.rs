@@ -72,7 +72,7 @@ pub(crate) fn free(start: f64, lower: Option<f64>, upper: Option<f64>) -> Param 
 }
 
 pub fn density(start: f64) -> Param {
-    free(start, Some(0.), None)
+    free(start, None, None)
 }
 
 pub fn temperature(start: f64, vary: bool) -> Param {

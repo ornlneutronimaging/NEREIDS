@@ -304,6 +304,23 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 }
                 changed = true;
             }
+            if state.expert
+                && let Param::Free { lower, upper, .. } = &mut group.density
+                && (lower.is_none() || *lower == Some(0.))
+                && upper.is_none_or(|v| v > 0.)
+            {
+                let mut bounded = lower.is_some();
+                let bound = ui.checkbox(&mut bounded, "≥ 0").on_hover_text(
+                    "A zero lower bound can raise the mean density of a weak component.",
+                );
+                ui.ctx().accesskit_node_builder(bound.id, |node| {
+                    node.set_label(format!("Nonnegative {} density", group.name))
+                });
+                if bound.changed() {
+                    *lower = bounded.then_some(0.);
+                    changed = true;
+                }
+            }
             ui.separator();
         }
         let value = format!(

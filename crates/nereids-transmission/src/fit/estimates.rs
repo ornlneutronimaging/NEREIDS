@@ -14,6 +14,33 @@ impl TransmissionFit {
 }
 
 impl Prepared<'_> {
+    pub(super) fn unbounded_at_zero(&self) -> bool {
+        let mut unbounded = false;
+        for &(role, parameter) in &self.entries {
+            let lower = match parameter {
+                Parameter::Fixed(value) => value,
+                Parameter::Free { lower, .. } => lower,
+            };
+            match role {
+                Role::Density(_) => {
+                    unbounded |= matches!(
+                        parameter,
+                        Parameter::Free {
+                            upper: f64::INFINITY,
+                            ..
+                        }
+                    );
+                }
+                Role::Normalization(0) | Role::Background(0..=3) if lower < 0. => return false,
+                Role::Normalization(1..=2) if !matches!(parameter, Parameter::Fixed(0.)) => {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        unbounded
+    }
+
     pub(super) fn estimates(
         &self,
         state: &LmState,
