@@ -16,8 +16,15 @@ fn forward_and_trace_tools() {
     step(&mut gui, GuidedStep::Landing);
     activate(&mut gui, Role::Button, "Forward model");
     press(&mut gui, "Copy from Set up");
+    assert!(gui.state().state.fm_spectrum.is_none());
+    combo(&mut gui, "Family", "None");
+    feedback::settle(&mut gui);
     let state = &gui.state().state;
     assert_eq!(state.fm_isotope_entries[0].initial_density, 0.4);
+    assert_eq!(
+        state.fm_provenance.as_ref().unwrap().instrument,
+        nereids_analysis::TransmissionInstrument::NoBroadening
+    );
     let curve = state.fm_spectrum.as_ref().unwrap();
     assert_eq!(curve.len(), 16, "{}", state.notices.latest.detail);
     let sigma = |mass: f64, temperature: f64, energy: f64| {
@@ -71,8 +78,15 @@ fn forward_and_trace_tools() {
     press(&mut gui, "Apply to Set up");
     press(&mut gui, "Replace");
     assert_eq!(gui.state().state.isotope_groups[0].members[1].ratio, 0.6);
+    let state = &mut gui.state_mut().state;
+    assert!(!state.response_missing());
+    state.fm_resolution_enabled = None;
+    crate::guided::forward_model::copy_config_to_fm(state);
+    assert_eq!(state.fm_resolution_enabled, Some(false));
     step(&mut gui, GuidedStep::Landing);
     activate(&mut gui, Role::Button, "Detectability");
+    gui.get_by_label("Choose an instrument response to run.");
+    combo(&mut gui, "Family", "None");
     press(&mut gui, "Copy matrix from Set up");
     assert_eq!(gui.state().state.detect_groups[0].members[0].ratio, 0.4);
     press(&mut gui, "Add Trace...");

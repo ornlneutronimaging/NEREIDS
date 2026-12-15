@@ -52,9 +52,7 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
     fm_spectrum_panel(ui, state);
     ui.add_space(12.0);
 
-    if state.expert {
-        fm_resolution_card(ui, state);
-    }
+    fm_resolution_card(ui, state);
     ui.add_space(12.0);
 
     fm_isotopes_card(ui, state);
@@ -64,7 +62,7 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
 pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
     let res = design::resolution_card(
         ui,
-        Some(state.fm_resolution_enabled),
+        state.fm_resolution_enabled,
         &mut state.fm_resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
@@ -72,7 +70,7 @@ pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         state.expert,
     );
     if res.changed {
-        state.fm_resolution_enabled = res.enabled;
+        state.fm_resolution_enabled = Some(res.enabled);
         state.fm_stale = true;
     }
 }
@@ -214,6 +212,10 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
+    if state.fm_resolution_enabled.is_none() {
+        ui.label("Choose an instrument response to run.");
+        return;
+    }
     if (state.fm_spectrum.is_none() || state.fm_stale)
         && !tool_groups::pending(&state.fm_groups)
         && !state
@@ -312,7 +314,8 @@ pub(crate) fn copy_config_to_fm(state: &mut AppState) {
     state.fm_groups = tool_groups::copy(&state.isotope_groups);
 
     state.fm_temperature_k = state.temperature_k;
-    state.fm_resolution_enabled = state.resolution_enabled;
+    state.fm_resolution_enabled = (!state.response_missing() && state.calibration.is_none())
+        .then_some(state.resolution_enabled);
     state.fm_resolution_mode = state.resolution_mode.clone();
     state.fm_stale = true;
 }
@@ -329,16 +332,24 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
     state.isotope_groups = tool_groups::copy(&state.fm_groups);
 
     state.temperature_k = state.fm_temperature_k;
-    if state.resolution_enabled != state.fm_resolution_enabled
-        || state.resolution_mode != state.fm_resolution_mode
+    if let Some(enabled) = state.fm_resolution_enabled
+        && (state.response_missing()
+            || (!enabled && state.calibration.is_some())
+            || state.resolution_enabled != enabled
+            || state.resolution_mode != state.fm_resolution_mode)
     {
         state.before_calibration = None;
         state.calibration = None;
         state.calibration_report = None;
-        state.resolution_enabled = state.fm_resolution_enabled;
+        state.resolution_enabled = enabled;
         state.resolution_mode = state.fm_resolution_mode.clone();
-        state.transmission_settings.instrument = None;
-        state.counts_settings.instrument = None;
+        let response = if enabled {
+            state.resolution_mode.instrument()
+        } else {
+            Some(nereids_analysis::TransmissionInstrument::NoBroadening)
+        };
+        state.transmission_settings.instrument = response.clone();
+        state.counts_settings.instrument = response;
     }
     state.settings_changed();
     if state.tool_origin == crate::state::GuidedStep::Results {
@@ -427,7 +438,8 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
         &state.fm_resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
     ) {
-        Ok(instrument) => instrument,
+        Ok(Some(r)) => nereids_analysis::InstrumentResponse::Measured(r),
+        Ok(None) => nereids_analysis::InstrumentResponse::NoBroadening,
         Err(e) => {
             state.notices.analysis(crate::notice::Operation::Forward, e);
             return;
@@ -439,16 +451,13 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
         .collect();
 
     let predict = |materials: &[(nereids_endf::resonance::ResonanceData, f64)]| {
-        nereids_analysis::predict(
-            &energies,
-            materials,
-            state.fm_temperature_k,
-            instrument.as_ref(),
-        )
-        .map(|r| r.predicted)
+        nereids_analysis::predict(&energies, materials, state.fm_temperature_k, &instrument)
     };
     match predict(&isotopes) {
-        Ok(combined) => state.fm_spectrum = Some(combined),
+        Ok(combined) => {
+            state.fm_provenance = Some(combined.provenance);
+            state.fm_spectrum = Some(combined.predicted);
+        }
         Err(e) => {
             state.notices.analysis(crate::notice::Operation::Forward, e);
             return;
@@ -462,7 +471,7 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
         match predict(std::slice::from_ref(material)) {
             Ok(t) => state.fm_per_isotope_spectra.push((
                 crate::theme::Curve::new(symbol, material.0.isotope.z(), material.0.isotope.a()),
-                t,
+                t.predicted,
             )),
             Err(e) => {
                 return state.notices.analysis(crate::notice::Operation::Forward, e);

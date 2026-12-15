@@ -39,6 +39,19 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         assert!(
             matches!(missing, Err(AnalysisError::Input(m)) if m.to_string().contains("instrument response"))
         );
+        let mut settings = if path == FitPath::Counts { c } else { t }.clone();
+        settings.instrument = None;
+        let error = predict_bins(
+            d,
+            &Selection::Pixel(0, 0),
+            isotopes,
+            &settings,
+            None,
+            &[100.; 16],
+            0,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("instrument response"));
         calibration::select_instrument(&mut base, None, || {
             calibration::gaussian(d.geometry.flight_path_m.unwrap(), 1., 0.01).map(Some)
         })

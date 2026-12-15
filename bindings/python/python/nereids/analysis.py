@@ -332,6 +332,11 @@ class CalibrationReport(_Record):
         self.standard_errors = np.asarray(self.standard_errors, dtype=float)
 
 
+class _Prediction(np.ndarray):
+    def __array_finalize__(self, source):
+        self.provenance = getattr(source, "provenance", None)
+
+
 class PredictionReport(_Record):
     pass
 
@@ -378,7 +383,8 @@ def calibrate(dataset, selection, reference, settings=None, progress=None, *, ca
 
 
 def predict(energies, isotopes=None, **kwargs):
-    return PredictionReport(predicted=_native.forward_model(np.asarray(energies, dtype=float), isotopes, **kwargs))
+    values = _native.forward_model(np.asarray(energies, dtype=float), isotopes, **kwargs)
+    return PredictionReport(predicted=values, provenance=values.provenance)
 
 
 def detectability(matrix, traces, energies, *, temperature_k=defaults.temperature_k,

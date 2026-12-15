@@ -32,6 +32,16 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         _check_tiff_frame_order(tmp_path, monkeypatch)
         _check_nexus_flight_path(tmp_path, monkeypatch)
         _check_reference_density()
+        iron = server._components({}, [IRON], tmp_path)[0]["isotopes"][0][0]
+        monkeypatch.setitem(server._registry, "Fe-56", iron)
+        with pytest.raises(ValueError, match="instrument response"):
+            server.compute_transmission("Fe-56", .00015, n_points=3)
+        grid = dict(energy_min=45., energy_max=55., n_points=65)
+        direct = server.compute_transmission("Fe-56", .00015, **grid, resolution={"kind": "none"})
+        assert direct["provenance"]["instrument"] == "None"
+        width = dict(kind="gaussian", flight_path_m=10., delta_t_us=.12, delta_l_m=.01)
+        broad = server.compute_transmission("Fe-56", .00015, **grid, resolution=width)
+        assert not np.allclose(direct["transmission"], broad["transmission"])
 
 
 def _check_manifest(tmp_path, case):

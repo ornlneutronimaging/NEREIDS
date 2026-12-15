@@ -99,13 +99,11 @@ pub fn predict(
     energies: &[f64],
     materials: &[(ResonanceData, f64)],
     temp: f64,
-    resolution: Option<&Resolution>,
+    response: &InstrumentResponse,
 ) -> Result<PredictionReport, AnalysisError> {
+    let resolution = response.resolution();
     let scale = EnergyScale::nominal(resolution.map_or(1., Resolution::flight_path_m));
-    let times = energies
-        .iter()
-        .map(|&e| scale.tof_us(e))
-        .collect::<Vec<_>>();
+    let times: Vec<_> = energies.iter().map(|&e| scale.tof_us(e)).collect();
     let groups = materials
         .iter()
         .map(|(r, _)| vec![(r, 1.)])
@@ -120,7 +118,10 @@ pub fn predict(
             layout,
         },
     )
-    .map(|predicted| PredictionReport { predicted })
+    .map(|predicted| PredictionReport {
+        predicted,
+        provenance: response.provenance(),
+    })
     .map_err(analysis_error)
 }
 
@@ -723,7 +724,7 @@ pub fn detectability<K>(
     traces: impl IntoIterator<Item = (K, ResonanceData, f64)>,
     energies: &[f64],
     temperature_k: f64,
-    resolution: Option<&Resolution>,
+    response: &InstrumentResponse,
     i0: f64,
     snr_threshold: f64,
 ) -> (Vec<(K, DetectabilityReport)>, Vec<(K, AnalysisError)>) {
@@ -733,7 +734,7 @@ pub fn detectability<K>(
         matrix: &members,
         energies,
         temperature_k,
-        resolution,
+        resolution: response.resolution(),
         i0,
         snr_threshold,
     };
@@ -761,6 +762,7 @@ pub fn detectability<K>(
             Ok(m) => results.push((
                 name,
                 DetectabilityReport {
+                    provenance: response.provenance(),
                     energies: m.energies,
                     delta_t_spectrum: m.delta_t_spectrum,
                     peak_delta_t_per_ppm: m.peak_delta_t_per_ppm,

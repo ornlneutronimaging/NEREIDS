@@ -444,13 +444,14 @@ impl _Dataset {
             "predict" => {
                 let (beam, level) =
                     prediction.ok_or_else(|| input("Supply a beam and refinement level."))?;
-                py.detach(|| {
-                    analysis::predict_bins(
-                        dataset, &selection, &isotopes, &settings, cal, &beam, level,
-                    )
-                })
-                .map_err(error)?
-                .into_py_any(py)
+                let report = py
+                    .detach(|| {
+                        analysis::predict_bins(
+                            dataset, &selection, &isotopes, &settings, cal, &beam, level,
+                        )
+                    })
+                    .map_err(error)?;
+                (report.predicted, record(py, &report.provenance)?).into_py_any(py)
             }
             "map" => {
                 let (_, h, w) = dataset.shape();

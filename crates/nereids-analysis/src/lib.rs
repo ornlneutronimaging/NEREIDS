@@ -31,5 +31,32 @@ pub use run::{
 };
 pub use transmission::{detectability, predict};
 
+use nereids_physics::resolution::Resolution;
+
+pub enum InstrumentResponse {
+    NoBroadening,
+    Measured(Resolution),
+}
+
+impl InstrumentResponse {
+    pub fn resolution(&self) -> Option<&Resolution> {
+        match self {
+            Self::NoBroadening => None,
+            Self::Measured(r) => Some(r),
+        }
+    }
+
+    pub fn provenance(&self) -> PredictionProvenance {
+        let instrument = match self {
+            Self::NoBroadening => TransmissionInstrument::NoBroadening,
+            Self::Measured(r) => TransmissionInstrument::Measured(calibration::save_resolution(r)),
+        };
+        PredictionProvenance {
+            instrument,
+            flight_path_m: self.resolution().map(Resolution::flight_path_m),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,7 @@
 use super::core::{Group, members};
+use super::physics::PredictionResponse;
 use super::physics::{build_resolution, require_non_empty_energy_grid, validate_energy_grid};
-use super::{PyIsotopeGroup, PyResolution, PyResonanceData};
+use super::{PyIsotopeGroup, PyResonanceData};
 use nereids_analysis::{defaults, detectability, member_density, predict};
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
@@ -20,7 +21,7 @@ use pyo3::prelude::*;
 /// - `delta_e_us` — Exponential tail parameter in SAMMY Deltae units (optional,
 ///         default None/0.0). When non-zero, adds an exponential tail to the
 ///         resolution kernel (SAMMY Iesopr=3).
-/// - `resolution` — TabulatedResolution or IkedaCarpenter (optional).
+/// - `resolution` — TabulatedResolution, IkedaCarpenter or "none" for no broadening.
 /// - `groups` — List of (IsotopeGroup, group_density) tuples (mutually exclusive with isotopes).
 ///
 /// # Returns
@@ -36,7 +37,7 @@ fn forward_model<'py>(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyResolution>,
+    resolution: Option<PredictionResponse>,
     delta_e_us: Option<f64>,
     groups: Option<Vec<(PyIsotopeGroup, f64)>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
@@ -67,10 +68,16 @@ fn forward_model<'py>(
                     ));
                 }
             }
-            predict(&energies, &inputs, temperature_k, resolution.as_ref())
+            predict(&energies, &inputs, temperature_k, &resolution)
         })
         .map_err(super::analysis::error)?;
-    Ok(PyArray1::from_vec(py, t.predicted))
+    let values = PyArray1::from_vec(py, t.predicted);
+    let result = values.call_method1(
+        "view",
+        (py.import("nereids.analysis")?.getattr("_Prediction")?,),
+    )?;
+    result.setattr("provenance", super::analysis::record(py, &t.provenance)?)?;
+    Ok(result.cast_into()?)
 }
 
 /// Result of a trace-detectability analysis.
@@ -85,6 +92,11 @@ struct PyTraceDetectabilityReport {
 
 #[pymethods]
 impl PyTraceDetectabilityReport {
+    #[getter]
+    fn provenance<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        super::analysis::record(py, &self.inner.provenance)
+    }
+
     /// Peak |ΔT| per ppm concentration at the most sensitive energy.
     #[getter]
     fn peak_delta_t_per_ppm(&self) -> f64 {
@@ -151,7 +163,7 @@ impl PyTraceDetectabilityReport {
 /// - `flight_path_m` — Flight path for Gaussian resolution (optional).
 /// - `delta_t_us` — Timing W in microseconds for Gaussian resolution (optional).
 /// - `delta_l_m` — Path W in meters for Gaussian resolution (optional).
-/// - `resolution` — TabulatedResolution or IkedaCarpenter for instrument broadening (optional).
+/// - `resolution` — TabulatedResolution, IkedaCarpenter or "none" for no broadening.
 /// - `snr_threshold` — Detection threshold in σ (default 3.0).
 ///
 /// # Returns
@@ -171,7 +183,7 @@ fn py_trace_detectability(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyResolution>,
+    resolution: Option<PredictionResponse>,
     delta_e_us: Option<f64>,
     snr_threshold: f64,
 ) -> PyResult<PyTraceDetectabilityReport> {
@@ -190,7 +202,7 @@ fn py_trace_detectability(
             [(String::new(), (*trace_data).clone(), trace_ppm)],
             &e_owned,
             temperature_k,
-            res_fn.as_ref(),
+            &res_fn,
             i0,
             snr_threshold,
         )
@@ -216,7 +228,7 @@ fn py_trace_detectability(
 /// - `flight_path_m` — Flight path for Gaussian resolution (optional).
 /// - `delta_t_us` — Timing W in microseconds for Gaussian resolution (optional).
 /// - `delta_l_m` — Path W in meters for Gaussian resolution (optional).
-/// - `resolution` — TabulatedResolution or IkedaCarpenter for instrument broadening (optional).
+/// - `resolution` — TabulatedResolution, IkedaCarpenter or "none" for no broadening.
 /// - `snr_threshold` — Detection threshold in σ (default 3.0).
 ///
 /// # Returns
@@ -236,7 +248,7 @@ fn py_trace_detectability_survey(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyResolution>,
+    resolution: Option<PredictionResponse>,
     delta_e_us: Option<f64>,
     snr_threshold: f64,
 ) -> PyResult<Vec<(String, PyTraceDetectabilityReport)>> {
@@ -260,7 +272,7 @@ fn py_trace_detectability_survey(
             traces,
             &energies,
             temperature_k,
-            res_fn.as_ref(),
+            &res_fn,
             i0,
             snr_threshold,
         )
@@ -284,9 +296,9 @@ fn _detectability(
     temperature_k: f64,
     i0: f64,
     snr_threshold: f64,
-    resolution: Option<PyResolution>,
+    resolution: Option<PredictionResponse>,
 ) -> PyResult<Vec<(String, Py<PyAny>)>> {
-    let resolution = resolution.map(Into::into);
+    let resolution = build_resolution(None, None, None, resolution, None)?;
     let (results, errors) = py.detach(move || {
         let matrix: Vec<_> = matrix
             .into_iter()
@@ -300,7 +312,7 @@ fn _detectability(
             traces,
             &energies,
             temperature_k,
-            resolution.as_ref(),
+            &resolution,
             i0,
             snr_threshold,
         )

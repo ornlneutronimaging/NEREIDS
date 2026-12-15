@@ -131,12 +131,14 @@ fn fits_embedded_project_in_both_panels() {
         0o600
     );
     state.fm_spectrum = Some(vec![1.]);
+    state.fm_provenance = Some(nereids_analysis::InstrumentResponse::NoBroadening.provenance());
     state.fm_isotope_entries = state.isotope_entries.clone();
     state.detect_matrix_entries = state.isotope_entries.clone();
     crate::project::load_project_from_path(state, &saved);
     crate::jobs::wait(state);
     assert!(
         state.fm_spectrum.is_none()
+            && state.fm_provenance.is_none()
             && state.fm_isotope_entries.is_empty()
             && state.detect_matrix_entries.is_empty()
     );

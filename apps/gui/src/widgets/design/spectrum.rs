@@ -137,10 +137,13 @@ pub(crate) fn build_fit_line(
 /// Returns `Ok(None)` if resolution is disabled, `Ok(Some(..))` on success,
 /// or `Err(msg)` if parameters are invalid or a file isn't loaded.
 pub(crate) fn build_resolution_function(
-    enabled: bool,
+    enabled: Option<bool>,
     mode: &ResolutionMode,
     flight_path_m: f64,
 ) -> Result<Option<Resolution>, nereids_analysis::AnalysisError> {
+    let enabled = enabled.ok_or_else(|| {
+        nereids_analysis::AnalysisError::Input("Choose an instrument response to run.".into())
+    })?;
     if !enabled {
         return Ok(None);
     }

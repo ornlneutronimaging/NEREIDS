@@ -250,7 +250,12 @@ def test_doppler_broaden(iron):
 
 
 def test_forward_model(iron):
+    with pytest.raises(ValueError, match="instrument response"):
+        nr.analysis.predict(E, [(iron, .00015)], temperature_k=0.)
+    with pytest.raises(ValueError, match="Gaussian resolution"):
+        nr.forward_model(E, [(iron, .00015)], delta_e_us=.2)
     direct = nr.analysis.predict(E, [(iron, .00015)], temperature_k=0.)
+    assert direct.provenance.instrument == "None"
     np.testing.assert_array_equal(direct.predicted, nr.forward_model(E, [(iron, .00015)], temperature_k=0.))
     np.testing.assert_allclose(nr.forward_model(E, [(iron, .00015)], temperature_k=0.),
                                np.exp(-.00015 * slbw(E)), rtol=1e-6)
@@ -286,6 +291,8 @@ def _trace_contrast():
 
 
 def test_trace_detectability(iron):
+    with pytest.raises(ValueError, match="instrument response"):
+        nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, 100.)], E)
     def detect(ppm, incident, threshold):
         return nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, ppm)], E,
                                          i0=incident, snr_threshold=threshold)
