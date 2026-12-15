@@ -186,3 +186,6 @@ pub(super) use score::check_score;
 
 mod local;
 pub(super) use local::check_local;
+
+mod solve;
+pub(super) use solve::check_solve;
