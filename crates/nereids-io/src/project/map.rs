@@ -35,6 +35,9 @@ fn load<T: H5Type>(
 pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
     let g = file.create_group("results/map_report").map_err(error)?;
     super::write_bool_attr(&g, "complete", m.complete)?;
+    if let Some(warning) = &m.weight_warning {
+        write_str_attr(&g, "weight_warning", warning)?;
+    }
     if let Some(warning) = &m.region_warning {
         write_str_attr(&g, "region_warning", warning)?;
     }
@@ -158,6 +161,7 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
         } else {
             vec![]
         },
+        weight_warning: super::optional_attr(&g, "weight_warning", read_str_attr)?,
         region_warning: super::optional_attr(&g, "region_warning", read_str_attr)?,
         complete: super::read_bool_attr(&g, "complete")?,
         threads_used: super::optional_attr(&g, "threads_used", super::read_u64_attr)?

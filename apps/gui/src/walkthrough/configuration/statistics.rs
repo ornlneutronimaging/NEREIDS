@@ -208,7 +208,7 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
         let (warned, _) = crate::fit_display::MapDisplay::from_report(std::sync::Arc::new(example));
         let warning = "Low effective counts in 1 fitted pixel.";
         let mut card = Harness::builder()
-            .build_ui(|ui| crate::guided::result_widgets::summary_card(ui, &warned, false, None));
+            .build_ui(|ui| crate::guided::result_widgets::summary_card(ui, &warned));
         card.run_steps(2);
         card.get_by_label_contains(warning);
         crate::guided::result_widgets::export_markdown(dir.path(), &[], &[], &warned, &[]).unwrap();
