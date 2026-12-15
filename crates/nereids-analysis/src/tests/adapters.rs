@@ -11,6 +11,15 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
     let copy = path.with_file_name("reports.h5");
     std::fs::copy(path, &copy).unwrap();
     super::parsed::parsed_evaluation_reports_round_trip();
+    hdf5::File::open_rw(&copy)
+        .unwrap()
+        .unlink("results/map_report/status_counts")
+        .unwrap();
+    let recovered = load_project(&copy).unwrap();
+    assert_eq!(
+        recovered.reports.map.unwrap().status_counts,
+        saved.reports.map.as_ref().unwrap().status_counts
+    );
     let mut example = load_project(path).unwrap();
     let message = crate::report::stop_message(0.002);
     assert!(message.contains("2.0000e-3 standard errors"));
@@ -19,7 +28,57 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
     let map = Arc::make_mut(example.reports.map.as_mut().unwrap());
     map.termination[[0, 0]] = ROUNDOFF_CODE;
     map.stop_messages.insert(0, message.clone());
+    let expected = map.status.iter().filter(|&&s| s == FITTED).count();
+    map.status_counts.insert("fitted".into(), usize::MAX);
+    let mut invalid = map.clone();
+    invalid.status[[0, 0]] = 255;
+    assert!(nereids_core::records::counts_by_status(&invalid.status).is_err());
+    assert!(matches!(
+        invalid.pixel(0, 0),
+        Some(Err(PixelFailure::InvalidStatus(255)))
+    ));
+    assert!(pixel_counts(&invalid).is_err());
+    let mut short = map.clone();
+    short.termination = ndarray::Array2::zeros((0, 0));
+    assert!(pixel_counts(&short).is_err());
+    let mask = ndarray::arr2(&[[true, false]]);
+    let density = ndarray::arr2(&[[4., 53.]]);
+    let md = path.with_extension("md");
+    let write = |m: &ndarray::Array2<bool>| {
+        nereids_io::export::export_markdown_report(
+            &md,
+            &[],
+            std::slice::from_ref(&density),
+            m,
+            4,
+            2,
+            &[],
+        )
+    };
+    assert!(write(&mask.t().to_owned()).is_err());
+    write(&mask).unwrap();
+    let text = std::fs::read_to_string(&md).unwrap();
+    assert!(!text.contains("4 / 2") && text.contains("4.0000"));
+    for n in [0, 2, 4] {
+        let summary = nereids_io::export::PixelSummary::Saved {
+            converged: Some(4),
+            total: Some(n),
+            failed: Some(1),
+        };
+        assert!(!summary.to_string().contains('/'));
+    }
     nereids_io::project::save_project(&copy, &example).unwrap();
+    assert_eq!(
+        hdf5::File::open(&copy)
+            .unwrap()
+            .group("results/map_report/status_counts")
+            .unwrap()
+            .attr("fitted")
+            .unwrap()
+            .read_scalar::<u64>()
+            .unwrap(),
+        expected as u64
+    );
     let reports = load_project(&copy).unwrap().reports;
     assert_eq!(reports.map.unwrap().stop_messages[&0], message);
     assert_eq!(reports.fit.unwrap().stop_message.as_ref(), Some(&message));

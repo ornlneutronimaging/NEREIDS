@@ -108,6 +108,14 @@ pub fn export_labeled_maps_hdf5(
     labels: &[String],
     temperature_map: Option<(&Array2<f64>, &str)>,
 ) -> Result<(), IoError> {
+    check_shapes(
+        density_maps
+            .iter()
+            .chain(uncertainty_maps)
+            .chain(statistics.iter().map(|(_, data)| *data))
+            .chain(temperature_map.map(|(data, _)| data)),
+        converged_map,
+    )?;
     let names: Vec<_> = (0..density_maps.len().max(uncertainty_maps.len()))
         .map(|i| {
             labels
@@ -204,30 +212,104 @@ pub fn export_markdown_report(
         labels,
         density_maps,
         converged_map,
-        &format!(
-            "Converged: {n_converged}{}. Other pixel outcomes unavailable.",
-            if n_total == 0 {
-                String::new()
-            } else {
-                format!(" / {n_total}")
-            }
-        ),
+        PixelSummary::Saved {
+            converged: Some(n_converged),
+            total: (n_total > 0).then_some(n_total),
+            failed: None,
+        },
         provenance,
     )
 }
 
-pub const MAP_STATISTICS: &str = "Unweighted statistics use finite values from converged pixels, including those on a bound. Pixel errors may be correlated.";
+/// Counts available from individual fits or from a saved summary.
+#[derive(Clone, Copy, Debug)]
+pub enum PixelSummary {
+    Detailed(crate::records::PixelCounts),
+    Saved {
+        converged: Option<usize>,
+        total: Option<usize>,
+        failed: Option<usize>,
+    },
+}
 
+pub fn saved_total(
+    total: Option<usize>,
+    converged: Option<usize>,
+    failed: Option<usize>,
+) -> Option<usize> {
+    let known = converged
+        .unwrap_or_default()
+        .checked_add(failed.unwrap_or_default())?;
+    total.filter(|&n| n > 0 && n >= known)
+}
+
+impl std::fmt::Display for PixelSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Detailed(c) => write!(
+                f,
+                "Converged: {} · stopped at round-off: {} · failed: {} · masked: {} · cancelled or unvisited: {}\nAmong converged and round-off fits: {} on a bound · {} with undetermined parameters. These counts can overlap.",
+                c.converged,
+                c.roundoff,
+                c.failed,
+                c.masked,
+                c.unfinished,
+                c.on_bound,
+                c.not_estimable
+            ),
+            Self::Saved {
+                converged,
+                total,
+                failed,
+            } => {
+                if let Some(n) = converged {
+                    write!(f, "Converged: {n}")?;
+                } else {
+                    f.write_str("Converged: unknown")?;
+                }
+                if let Some(n) = saved_total(*total, *converged, *failed) {
+                    write!(f, " / {n}")?;
+                }
+                if let Some(n) = failed {
+                    write!(f, " · failed: {n}")?;
+                }
+                f.write_str(". Other pixel outcomes unavailable.")
+            }
+        }
+    }
+}
+
+/// Population and weighting of the density statistics.
+pub const MAP_STATISTICS: &str = "Equal-weight statistics use finite values from converged pixels, including those on a bound and excluding stops at round-off. Pixel errors may be correlated.";
+
+fn check_shapes<'a>(
+    maps: impl Iterator<Item = &'a Array2<f64>>,
+    converged: &Array2<bool>,
+) -> Result<(), IoError> {
+    let mut shape = (converged.dim() != (0, 0)).then_some(converged.dim());
+    for map in maps {
+        if *shape.get_or_insert(map.dim()) != map.dim() {
+            return Err(IoError::InvalidParameter(
+                "Detector dimensions do not match.".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Write pixel outcomes and density statistics to a Markdown report.
 pub fn export_markdown_summary(
     path: &Path,
     labels: &[String],
     density_maps: &[Array2<f64>],
     converged_map: &Array2<bool>,
-    outcomes: &str,
+    outcomes: PixelSummary,
     provenance: &[(String, String)],
 ) -> Result<(), IoError> {
+    check_shapes(density_maps.iter(), converged_map)?;
+    let outcomes = outcomes.to_string().replace('\n', "\n- ");
     let mut report = format!(
-        "# NEREIDS Spatial Mapping Report\n\n## Pixel counts\n\n{outcomes}\n\n{MAP_STATISTICS}\n\n"
+        "# NEREIDS Spatial Mapping Report\n\n## Pixel counts\n\n- {outcomes}\n\n{MAP_STATISTICS}\n\n"
     );
 
     report.push_str("## Bulk areal density by fit group\n\n");

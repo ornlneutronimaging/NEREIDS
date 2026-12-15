@@ -579,9 +579,9 @@ pub fn map_with_region(
         crate::transfer::attach(&inputs, fit, None);
     }
     out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
-    let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
-    out.complete = unvisited == 0;
-    out.status_counts.insert("unvisited".into(), unvisited);
+    out.status_counts =
+        counts_by_status(&out.status).map_err(|e| AnalysisError::Input(e.to_string().into()))?;
+    out.complete = out.status_counts["unvisited"] == 0;
     let held = region.fit.as_mut();
     crate::spread::attach(&inputs, &mut out, held, excluded.is_some(), progress);
     Ok((out, region))
@@ -653,6 +653,7 @@ pub fn predict_pixel_with_exclusions(
                 },
                 PixelFailure::Io => AnalysisError::Io(message.into()),
                 PixelFailure::Cancelled => AnalysisError::Cancelled,
+                PixelFailure::InvalidStatus(_) => AnalysisError::Input(e.to_string().into()),
             }
         })?;
     let provenance = &map.provenance;

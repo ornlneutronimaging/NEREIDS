@@ -109,7 +109,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         failure_messages: BTreeMap::new(),
         solver_failures: BTreeMap::new(),
         uniform_fallback_bins: Array2::zeros(shape),
-        status_counts: BTreeMap::from([("masked".into(), h * w - coords.len())]),
+        status_counts: BTreeMap::new(),
         domain_excluded: vec![],
         unweighted: matches!(
             input.dataset.measurement,
@@ -172,7 +172,7 @@ pub(crate) fn store_pixel(
             },
         );
     }
-    let (code, label) = match result {
+    let code = match result {
         Ok(f) => {
             if let Some(limit) = &f.provenance.scattering_limit
                 && out
@@ -232,17 +232,16 @@ pub(crate) fn store_pixel(
             }
             out.max_shift[p] = f.grid.max_shift.unwrap_or(f64::NAN);
             out.reference_ev[p] = f.reference_energy_ev;
-            (FITTED, "fitted")
+            FITTED
         }
-        Err(AnalysisError::Input(_)) => (pixel_status::INPUT, "input"),
-        Err(AnalysisError::Geometry(_)) => (pixel_status::GEOMETRY, "geometry"),
-        Err(AnalysisError::Model { .. }) => (pixel_status::MODEL, "model"),
-        Err(AnalysisError::Io(_)) => (pixel_status::IO, "io"),
-        Err(AnalysisError::Convergence { .. }) => (pixel_status::CONVERGENCE, "convergence"),
-        Err(AnalysisError::Cancelled) => (pixel_status::CANCELLED, "cancelled"),
+        Err(AnalysisError::Input(_)) => pixel_status::INPUT,
+        Err(AnalysisError::Geometry(_)) => pixel_status::GEOMETRY,
+        Err(AnalysisError::Model { .. }) => pixel_status::MODEL,
+        Err(AnalysisError::Io(_)) => pixel_status::IO,
+        Err(AnalysisError::Convergence { .. }) => pixel_status::CONVERGENCE,
+        Err(AnalysisError::Cancelled) => pixel_status::CANCELLED,
     };
     out.status[p] = code;
-    *out.status_counts.entry(label.into()).or_default() += 1;
 }
 
 pub(crate) fn calibration_report(
@@ -297,20 +296,16 @@ pub fn map_mean(values: &Array2<f64>, converged: &Array2<bool>) -> Option<f64> {
     (n > 0).then(|| sum / n as f64)
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub struct PixelCounts {
-    pub converged: usize,
-    pub failed: usize,
-    pub masked: usize,
-    pub unfinished: usize,
-    pub roundoff: usize,
-    pub on_bound: usize,
-    pub not_estimable: usize,
-}
-
-pub fn pixel_counts(map: &MapReport) -> PixelCounts {
+/// Count pixel outcomes and overlapping conditions among fitted pixels.
+///
+/// Returns an error for mismatched detector planes or unknown status codes.
+pub fn pixel_counts(map: &MapReport) -> Result<PixelCounts, String> {
+    if !map.planes_match() {
+        return Err("Inconsistent detector dimensions.".into());
+    }
     let mut counts = PixelCounts::default();
     for (p, &code) in map.status.indexed_iter() {
+        pixel_status::decode(code).map_err(|e| e.to_string())?;
         match code {
             FITTED if map.termination[p] == ROUNDOFF_CODE => counts.roundoff += 1,
             FITTED => counts.converged += 1,
@@ -324,7 +319,7 @@ pub fn pixel_counts(map: &MapReport) -> PixelCounts {
         counts.on_bound += usize::from(map.estimates.values().any(|e| matches!(e.bound[p], 1 | 2)));
         counts.not_estimable += usize::from(map.estimates.values().any(|e| e.determined[p] == 0));
     }
-    counts
+    Ok(counts)
 }
 
 pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {

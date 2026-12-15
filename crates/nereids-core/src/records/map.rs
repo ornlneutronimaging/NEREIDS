@@ -94,6 +94,34 @@ pub struct FitStop {
     pub iterations: usize,
 }
 
+/// Mutually exclusive outcomes and overlapping bound and uncertainty counts.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PixelCounts {
+    pub converged: usize,
+    pub failed: usize,
+    pub masked: usize,
+    pub unfinished: usize,
+    pub roundoff: usize,
+    pub on_bound: usize,
+    pub not_estimable: usize,
+}
+
+/// Count pixel outcomes or return the first unrecognized code.
+pub fn counts_by_status(status: &Array2<u8>) -> Result<BTreeMap<String, usize>, PixelFailure> {
+    let mut totals = [0; 9];
+    for &code in status {
+        pixel_status::decode(code)?;
+        totals[code as usize] += 1;
+    }
+    let mut counts = BTreeMap::new();
+    for (code, n) in (0u8..).zip(totals) {
+        if n != 0 || matches!(code, pixel_status::MASKED | pixel_status::UNVISITED) {
+            counts.insert(pixel_status::decode(code)?.0.into(), n);
+        }
+    }
+    Ok(counts)
+}
+
 pub mod pixel_status {
     pub const MASKED: u8 = 0;
     pub const FITTED: u8 = 1;
@@ -104,24 +132,67 @@ pub mod pixel_status {
     pub const CONVERGENCE: u8 = 6;
     pub const CANCELLED: u8 = 7;
     pub const UNVISITED: u8 = 8;
+
+    use super::PixelFailure as Failure;
+    pub fn decode(code: u8) -> Result<(&'static str, Option<Failure>), Failure> {
+        Ok(match code {
+            MASKED => ("masked", None),
+            FITTED => ("fitted", None),
+            INPUT => ("input", Some(Failure::Input)),
+            GEOMETRY => ("geometry", Some(Failure::Geometry)),
+            MODEL => ("model", Some(Failure::Model)),
+            IO => ("io", Some(Failure::Io)),
+            CONVERGENCE => ("convergence", Some(Failure::Convergence)),
+            CANCELLED => ("cancelled", Some(Failure::Cancelled)),
+            UNVISITED => ("unvisited", None),
+            _ => return Err(Failure::InvalidStatus(code)),
+        })
+    }
 }
 
 impl MapReport {
+    pub fn planes_match(&self) -> bool {
+        let shape = self.status.dim();
+        self.estimates.len() == self.names.len()
+            && self.names.iter().all(|n| self.estimates.contains_key(n))
+            && [
+                self.statistic.dim(),
+                self.degrees_of_freedom.dim(),
+                self.iterations.dim(),
+                self.termination.dim(),
+                self.dropped_bins.dim(),
+                self.uniform_fallback_bins.dim(),
+                self.reference_ev.dim(),
+                self.max_shift.dim(),
+                self.refinement_level.dim(),
+            ]
+            .into_iter()
+            .all(|d| d == shape)
+            && self.estimates.values().all(|e| {
+                [
+                    e.value.dim(),
+                    e.standard_error.dim(),
+                    e.bound.dim(),
+                    e.determined.dim(),
+                ]
+                .into_iter()
+                .all(|d| d == shape)
+            })
+            && self
+                .max_pre_origin_fraction
+                .as_ref()
+                .is_none_or(|v| v.dim() == shape)
+    }
     pub fn pixel(&self, row: usize, column: usize) -> Option<Result<Vec<Estimate>, PixelFailure>> {
         let p = (row, column);
         let status = *self.status.get(p)?;
-        let failure = match status {
-            pixel_status::MASKED | pixel_status::UNVISITED => return None,
-            pixel_status::FITTED => None,
-            pixel_status::INPUT => Some(PixelFailure::Input),
-            pixel_status::GEOMETRY => Some(PixelFailure::Geometry),
-            pixel_status::MODEL => Some(PixelFailure::Model),
-            pixel_status::IO => Some(PixelFailure::Io),
-            pixel_status::CONVERGENCE => Some(PixelFailure::Convergence),
-            _ => Some(PixelFailure::Cancelled),
-        };
-        if let Some(error) = failure {
-            return Some(Err(error));
+        match pixel_status::decode(status) {
+            Err(error) | Ok((_, Some(error))) => return Some(Err(error)),
+            Ok(_) if status != pixel_status::FITTED => return None,
+            _ => {}
+        }
+        if !self.planes_match() {
+            return Some(Err(PixelFailure::Input));
         }
         Some(Ok(self
             .names
