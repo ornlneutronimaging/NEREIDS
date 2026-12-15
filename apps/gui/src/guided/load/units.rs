@@ -308,3 +308,19 @@ pub(super) fn accept(s: &mut AppState, data: &nereids_io::nexus::NexusHistogramD
     }
     true
 }
+
+pub(super) fn mismatch(s: &mut AppState, error: nereids_io::error::IoError) {
+    if matches!(error, nereids_io::error::IoError::EdgeMismatch { .. }) {
+        s.notices.error(
+            Operation::Beam,
+            error
+                .summary_for(nereids_io::error::DataSource::OpenBeam)
+                .into(),
+            format!("{error}. {}", s.units.summary()),
+            None,
+        );
+    } else {
+        s.notices.io(Operation::Beam, error);
+    }
+    s.units.clear_beam();
+}
