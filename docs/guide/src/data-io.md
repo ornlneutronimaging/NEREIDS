@@ -324,7 +324,7 @@ fit = nereids.fit_counts(
 )
 ```
 
-Use transmission APIs when your data is already normalized:
+Use transmission APIs for supplied transmissions without the original paired counts. Provide one standard uncertainty per observation or choose unweighted fitting.
 
 ```python
 fit = nereids.fit_transmission(
