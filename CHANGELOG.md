@@ -25,9 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Counts and transmission fits and maps retain negative density estimates by
   default. They can reflect noise near zero or a poor fit. To impose a zero
   lower bound, select ≥ 0 in Expert mode or supply `density_bounds` in Python.
-- Fits, maps and predictions on measured bins require a temperature in kelvin.
+- Fits, maps and predictions on measured bins require a free-gas effective temperature in kelvin.
   Enter a starting value when fitting temperature. The GUI starts with a blank field.
-- Calibration requires a reference temperature and a known density for each
+- Calibration requires the reference free-gas effective temperature and a known density for each
   isotope or group. The GUI starts these fields empty and keeps them separate
   from sample fit settings.
 - Transmission maps estimate regional nuisance parameters from summed sample

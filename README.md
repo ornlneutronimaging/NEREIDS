@@ -162,6 +162,9 @@ maturin develop --release -m bindings/python/Cargo.toml
 
 ## Quick Start (Python)
 
+Use the free-gas effective temperature in kelvin for Doppler broadening.
+For a solid, a thermometer reading can differ from this value.
+
 ```python
 import numpy as np
 import nereids
