@@ -620,7 +620,9 @@ pub(super) fn state_from_snapshot(
         FitInput::NormalizedTransmission => nereids_analysis::FitPath::Transmission,
     };
     let settings = crate::panel_settings::settings(state, fit_path);
-    let exposure = state.exposure();
+    let exposure = state
+        .exposure()
+        .map(nereids_analysis::RecordedExposure::from);
     let geometry = state.geometry;
     let library = library_name(state.endf_library);
     let changed = |source: &nereids_analysis::Provenance| -> Result<bool, String> {
