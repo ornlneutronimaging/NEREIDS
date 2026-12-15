@@ -110,19 +110,12 @@ pub fn predict(
         .collect::<Vec<_>>();
     let mut layout = blank_layout(scale, temp, resolution.cloned());
     layout.densities = materials.iter().map(|(_, n)| Fixed(*n)).collect();
-    predict_transmission(
-        &times,
-        &TransmissionConfig {
-            pre_origin_limit: defaults::PRE_ORIGIN_LIMIT,
-            groups: &groups,
-            layout,
-        },
-    )
-    .map(|predicted| PredictionReport {
-        predicted,
-        provenance: response.provenance(),
-    })
-    .map_err(analysis_error)
+    predict_transmission(&times, &TransmissionConfig::new(&groups, layout))
+        .map(|predicted| PredictionReport {
+            predicted,
+            provenance: response.provenance(),
+        })
+        .map_err(analysis_error)
 }
 
 pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
@@ -431,6 +424,7 @@ pub(super) fn replay(
     }
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
+        extend_flux_nearest: input.settings.extend_flux_nearest,
         groups: &groups,
         layout,
     };
@@ -501,6 +495,7 @@ pub(super) fn fit(
     let groups = groups(input)?;
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
+        extend_flux_nearest: input.settings.extend_flux_nearest,
         groups: &groups,
         layout: layout(input, &data.missing)?,
     };
@@ -537,6 +532,7 @@ pub(super) fn calibrate(
         &reference,
         &TransmissionConfig {
             pre_origin_limit: input.settings.pre_origin_limit,
+            extend_flux_nearest: input.settings.extend_flux_nearest,
             groups: &groups,
             layout: l,
         },
@@ -616,6 +612,7 @@ pub(super) fn map(
     let groups = groups(input)?;
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
+        extend_flux_nearest: input.settings.extend_flux_nearest,
         groups: &groups,
         layout: layout(input, &out.domain_excluded)?,
     };
@@ -785,6 +782,7 @@ pub(super) fn predict_bins(input: &Inputs<'_>, level: usize) -> Result<Vec<f64>,
     let groups = groups(input)?;
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
+        extend_flux_nearest: input.settings.extend_flux_nearest,
         groups: &groups,
         layout: layout(input, &[])?,
     };

@@ -13,7 +13,7 @@ _limit = _policy["transmission"]["max_iterations"]
 class TransmissionFit:
     """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
     __slots__ = (
-        "bound_parameters", "errors_conditional",
+        "bound_parameters", "errors_conditional", "extensions",
         "max_pre_origin_fraction", "_report", "detected_count", "exposure_source", "errors_scaled_by_residual_variance", "undetermined", "dropped_infinite_sigma", "bin_averaged",
         "refinement_level", "max_grid_shift", "active_bounds", "background",
         "statistic", "chi_square", "covariance", "degrees_of_freedom",
@@ -29,6 +29,7 @@ class TransmissionMap(_Map):
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
 
     exposure_source: str | None = field(init=False, default=None)
+    extensions: list[dict[str, str | float]] = field(init=False, default_factory=list)
     detected_count: int = field(init=False, default=0)
     threads_used: int | None = field(init=False, default=None)
     fits: np.ndarray = field(repr=False, compare=False)

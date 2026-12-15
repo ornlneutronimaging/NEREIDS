@@ -9,7 +9,27 @@ use serde::{Deserialize, Serialize};
 pub use settings::*;
 use std::sync::Arc;
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TableExtension {
+    pub table: String,
+    pub start: f64,
+    pub end: f64,
+    pub unit: String,
+}
+
+impl std::fmt::Display for TableExtension {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Nearest {} used from {} to {} {}.",
+            self.table, self.start, self.end, self.unit
+        )
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
+    #[serde(default)]
+    pub extensions: Vec<TableExtension>,
     #[serde(default)]
     pub flux_weighting: String,
     #[serde(default)]

@@ -269,6 +269,7 @@ impl<'a> Inputs<'a> {
             )
         })?;
         let provenance = Arc::new(Provenance {
+            extensions: axis::flux_extensions(dataset, settings, edges.as_deref(), &excluded)?,
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
             } else if settings.path == FitPath::Counts && !settings.uniform_flux {
@@ -367,13 +368,22 @@ pub fn predict_bins(
     level: usize,
 ) -> Result<PredictionReport<Arc<Provenance>>, AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    let mut provenance = inputs.provenance.clone();
+    if settings.path == FitPath::Transmission && inputs.excluded.iter().any(|&skip| skip) {
+        Arc::make_mut(&mut provenance).extensions = axis::flux_extensions(
+            dataset,
+            settings,
+            inputs.edges.as_deref(),
+            &vec![false; inputs.times.len()],
+        )?;
+    }
     let predicted = match settings.path {
         FitPath::Transmission => transmission::predict_bins(&inputs, level),
         FitPath::Counts => counts::predict(&inputs, selection, beam, level),
     }?;
     Ok(PredictionReport {
         predicted,
-        provenance: inputs.provenance,
+        provenance,
     })
 }
 
@@ -689,6 +699,8 @@ pub fn predict_pixel_with_exclusions(
         .map(calibration::load)
         .transpose()?;
     let mut settings = provenance.settings.clone();
+    // Replay reproduces the constant endpoints used by the saved map.
+    settings.extend_flux_nearest = true;
     if cal.is_none() && settings.instrument.is_none() {
         settings.instrument = Some(crate::TransmissionInstrument::NoBroadening);
     }
@@ -708,7 +720,15 @@ pub fn predict_pixel_with_exclusions(
         fitted_calibration: None,
         parameter_names: map.parameter_names.clone(),
         selection: Selection::Pixel(row, column),
-        provenance: provenance.clone(),
+        provenance: if provenance.extensions.is_empty() && !inputs.provenance.extensions.is_empty()
+        {
+            Arc::new(Provenance {
+                extensions: inputs.provenance.extensions.clone(),
+                ..(**provenance).clone()
+            })
+        } else {
+            provenance.clone()
+        },
         undetermined: map
             .names
             .iter()
