@@ -26,7 +26,6 @@ pub(super) fn settle_for(gui: &mut Gui, limit: impl Into<Option<Duration>>) {
     }
     panic!("Job still running after 24000 frames");
 }
-
 pub(super) fn pick(gui: &mut Gui, label: &str, path: &std::path::Path) {
     pick_path(gui, label, path);
     check_status(gui);
@@ -116,6 +115,7 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path) {
                     data
                 });
                 s.spectrum_path = Some(root.join("edges.txt"));
+                s.tiff.format = Some(nereids_io::spectrum::SpectrumFormat::AxisValues);
                 s.open_beam_path = None;
                 s.open_beam_data = None;
                 guided::load::load_all_data(s);
