@@ -186,6 +186,7 @@ pub(crate) struct AppState {
     pub(crate) hdf5_path: Option<PathBuf>,
     /// Open-beam file for histogram or event data.
     pub(crate) hdf5_ob_path: Option<PathBuf>,
+    pub(crate) angles: crate::guided::load::angles::Choices,
     pub(crate) nexus_metadata: Option<NexusMetadata>,
     /// Inline error message from NeXus probe (shown in red below metadata).
     pub(crate) nexus_probe_error: Option<String>,
@@ -686,6 +687,7 @@ impl Default for AppState {
 
             hdf5_path: None,
             hdf5_ob_path: None,
+            angles: Default::default(),
             nexus_metadata: None,
             nexus_probe_error: None,
             applied_event_params: None,
