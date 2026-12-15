@@ -1,5 +1,7 @@
 use super::*;
 mod adapters;
+mod inputs;
+use inputs::with_path;
 use ndarray::{Array2, arr3};
 use nereids_core::units::EnergyScale;
 use nereids_io::spectrum::{SpectrumUnit::*, SpectrumValueKind::*};
@@ -304,7 +306,9 @@ fn embedded_project_matches_library_calls() {
     adapters::descending_spectra(&d, &isotopes, t, &times);
     let selection = Selection::Pixel(0, 0);
     let no_progress = |_: usize, _: usize, _: Option<f64>| false;
-    let tf = fit(&d, &selection, &isotopes, t, None, &|_, _, _| false).unwrap();
+    let supplied = with_path(&d, t);
+    inputs::wrong_estimator(&d, &supplied, &isotopes, t, c);
+    let tf = fit(&supplied, &selection, &isotopes, t, None, &|_, _, _| false).unwrap();
     let cf = fit(&d, &selection, &isotopes, c, None, &|_, _, _| false).unwrap();
     let Measurement::Counts {
         sample, open_beam, ..
@@ -312,28 +316,8 @@ fn embedded_project_matches_library_calls() {
     else {
         unreachable!()
     };
-    let pixels: Vec<_> = match &selection {
-        Selection::Pixel(y, x) => vec![(*y, *x)],
-        Selection::Region(rects) => (0..sample.dim().1)
-            .flat_map(|y| (0..sample.dim().2).map(move |x| (y, x)))
-            .filter(|&(y, x)| {
-                rects
-                    .iter()
-                    .any(|r| (r.y_start..r.y_end).contains(&y) && (r.x_start..r.x_end).contains(&x))
-            })
-            .collect(),
-        Selection::Map(_) => unreachable!(),
-    };
-    let [sample, open] = [sample, open_beam].map(|arm| {
-        (0..arm.dim().0)
-            .map(|k| {
-                pixels
-                    .iter()
-                    .map(|&(y, x)| arm[[k, y, x]] as u64)
-                    .sum::<u64>()
-            })
-            .collect::<Vec<_>>()
-    });
+    let [sample, open] =
+        [sample, open_beam].map(|arm| arm.iter().map(|&x| x as u64).collect::<Vec<_>>());
     let (values, sigma): (Vec<_>, Vec<_>) = sample
         .iter()
         .zip(&open)
@@ -538,6 +522,7 @@ fn embedded_project_matches_library_calls() {
     };
     assert_eq!(replay(&unit), reference);
     for (config, single) in [(t, &tf), (c, &cf)] {
+        let d = with_path(&d, config);
         let mut m = map(&d, &mask, &isotopes, config, None, &no_progress).unwrap();
         let pixel = predict_pixel(&d, &isotopes, &m, 0, 0).unwrap();
         match config.path {
@@ -610,6 +595,7 @@ fn embedded_project_matches_library_calls() {
         unreachable!()
     };
     Arc::make_mut(open_beam)[[1, 0, 0]] = 0.;
+    let masked = with_path(&masked, t);
     let mut settings = t.clone();
     settings.instrument = Some(TransmissionInstrument::Moderator {
         energy_bounds: [5., 300.],
@@ -682,7 +668,7 @@ fn embedded_project_matches_library_calls() {
     }
     let corrupt_map = |settings| {
         map(
-            &corrupt,
+            &with_path(&corrupt, settings),
             &tile_mask,
             &isotopes,
             settings,
@@ -697,6 +683,9 @@ fn embedded_project_matches_library_calls() {
     assert!(partial.pixel(0, 4).unwrap().is_err());
     let masked = Array2::from_elem((1, 1), false);
     for settings in [t, c] {
+        let tiled = with_path(&tiled, settings);
+        let d = with_path(&d, settings);
+        let corrupt = with_path(&corrupt, settings);
         let stopped = map(&tiled, &tile_mask, &isotopes, settings, None, &|i, _, _| {
             i == 2
         })
@@ -718,10 +707,11 @@ fn embedded_project_matches_library_calls() {
     Arc::make_mut(sample)[[0, 0, 4]] = 1.5;
     let pixel = Selection::Pixel(0, 4);
     assert!(fit(&corrupt, &pixel, &isotopes, c, None, &|_, _, _| false).is_err());
-    assert!(fit(&corrupt, &pixel, &isotopes, t, None, &|_, _, _| false).is_ok());
+    assert!(fit(&corrupt, &pixel, &isotopes, t, None, &|_, _, _| false).is_err());
     project.reports.fit = Some(Arc::new(tf));
     let path = dir.path().join("fit.h5");
     for settings in [t, c] {
+        let d = with_path(&d, settings);
         let mut limited = settings.clone();
         limited.max_iterations = 0;
         let mask = Array2::from_elem((1, 1), true);
