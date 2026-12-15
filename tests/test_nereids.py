@@ -1,5 +1,7 @@
+import copy
 import os
 import hashlib
+import pickle
 import sys
 from pathlib import Path
 
@@ -535,6 +537,24 @@ def test_forward_model(iron):
     with pytest.warns(UserWarning, match="Bound-atom and coherent"):
         support = predict(5.01, flight_path_m=10., delta_t_us=1., delta_l_m=0.)
     assert 1. < support.minimum_ev < 5. and "§7.1" in support.warning
+    plain = direct.predicted
+    broad = nr.forward_model(E, [(iron, .00015)], temperature_k=0., flight_path_m=25.,
+                             delta_l_m=.01, delta_t_us=.5)
+    assert broad.provenance != plain.provenance
+    for saved in (pickle.loads(pickle.dumps(broad)), copy.copy(broad), copy.deepcopy(broad),
+                  np.copy(broad), broad.copy(), np.reshape(broad, (1, 3)).ravel(), np.asanyarray(broad[:])):
+        assert saved.provenance == broad.provenance
+        np.testing.assert_array_equal(saved, broad)
+    for combined in (plain - broad, np.add(broad, plain), np.stack([plain, broad]),
+                     np.concatenate([broad, plain]), np.where(E < 50., plain, broad),
+                     broad[:, None].dot(plain[None, :])):
+        assert type(combined) is np.ndarray
+    np.testing.assert_array_equal(plain - broad, np.asarray(plain) - np.asarray(broad))
+    output = broad.copy()
+    view = output[:]
+    np.subtract(broad, plain, out=view)
+    assert view.provenance is output.provenance is None
+    assert broad.provenance["instrument"] != "None"
     np.testing.assert_array_equal(direct.predicted, nr.forward_model(E, [(iron, .00015)], temperature_k=0., resolution="none"))
     np.testing.assert_allclose(nr.forward_model(E, [(iron, .00015)], temperature_k=0., resolution="none"),
                                np.exp(-.00015 * slbw(E)), rtol=1e-6)
