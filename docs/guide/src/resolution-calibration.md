@@ -80,7 +80,7 @@ A moderator calibration shares its pulse parameters and delay bounds across geom
 
 ## Calibrate on a reference
 
-Pass measured detector times, a known reference composition and its free-gas effective temperature. Supply the starting time offset and flight path with bounds. For the Gaussian family the three shape parameters are the timing width in microseconds, path width in metres and decay time in microseconds.
+For a supplied reference transmission, pass measured detector times, a known composition and its free-gas effective temperature. Supply the starting time offset and flight path with bounds. For the Gaussian family the three shape parameters are the timing width in microseconds, path width in metres and decay time in microseconds.
 
 ```python
 calibration, statistics = nereids.calibrate_transmission(
@@ -92,7 +92,7 @@ sample = nereids.fit_transmission(times_us, transmission, sigma, [(hf, 5e-5)],
                                  temperature_k=293.6, fit_temperature=True, calibration=calibration)
 ```
 
-For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. A fit holds scalar entries fixed. Calibration fits scalar starts within the [default bounds](defaults.md). Supply `grid` to override the default synthesis grid. Any explicit geometry or pulse triple `(initial, lower, upper)` uses inclusive bounds and holds the remaining scalars fixed. Three equal entries pin a parameter.
+A paired reference requires the counts likelihood. Use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. A fit holds scalar entries fixed. Calibration fits scalar starts within the [default bounds](defaults.md). Supply `grid` to override the default synthesis grid. Any explicit geometry or pulse triple `(initial, lower, upper)` uses inclusive bounds and holds the remaining scalars fixed. Three equal entries pin a parameter.
 
 | Entry | Meaning | Unit |
 |---|---|---|
