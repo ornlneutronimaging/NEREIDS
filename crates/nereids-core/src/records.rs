@@ -322,6 +322,8 @@ impl MapReport {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PredictionProvenance {
+    #[serde(default)]
+    pub extensions: Vec<TableExtension>,
     pub instrument: TransmissionInstrument,
     pub flight_path_m: Option<f64>,
 }

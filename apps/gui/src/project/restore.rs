@@ -318,16 +318,7 @@ pub(super) fn state_from_snapshot(
         },
         ("none", _) => ResolutionMode::default(),
         ("tabulated", Some(path)) => {
-            let mut mode = ResolutionMode::default();
-            crate::widgets::design::apply_resolution_file(
-                &mut mode,
-                path.into(),
-                state.geometry.flight_path_m.unwrap_or_default(),
-            );
-            if let ResolutionMode::Tabulated { source, .. } = &mut mode {
-                *source = snap.sources.pulse.clone();
-            }
-            mode
+            ResolutionMode::restore_table(state, path.into(), snap.sources.pulse.clone())
         }
         _ if (snap.delta_t_us, snap.delta_l_m) == (Some(0.), Some(0.)) => ResolutionMode::default(),
         _ => ResolutionMode::Gaussian {

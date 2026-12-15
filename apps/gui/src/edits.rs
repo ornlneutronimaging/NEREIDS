@@ -216,7 +216,9 @@ impl Inputs {
             "Detected pixels"
         } else if self.path != b.path {
             "Fit path"
-        } else if self.pulse != b.pulse {
+        } else if self.pulse != b.pulse
+            || self.settings.extend_response_nearest != b.settings.extend_response_nearest
+        {
             "Pulse settings"
         } else if self.exposure != b.exposure {
             "Exposure"
