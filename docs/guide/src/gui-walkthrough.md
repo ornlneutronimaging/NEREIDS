@@ -126,7 +126,11 @@ Enter the reference free-gas effective temperature in kelvin and each known dens
 These fields start empty. Calibration holds them fixed and leaves the sample
 temperature and density starting values unchanged.
 Rebinning, reopening the same sample and failed file opens keep these entries.
-Loading a different sample clears them. Changing components requires new densities.
+Resuming settings checks saved source fingerprints in the background.
+A warning keeps the reference entries available. Successfully loading
+a different sample clears them, including a file replaced at the same
+path. An earlier session can establish a fingerprint only where it
+stored a readable path. Changing components requires new densities.
 
 The simulated pulse uses the **Gaussian** family, a timing width of 1 µs
 and a path width of 0.01 m. Choose the pulse model appropriate to your
