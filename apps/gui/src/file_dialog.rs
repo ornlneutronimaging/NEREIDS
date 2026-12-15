@@ -673,7 +673,6 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
                 SpectrumFile => state.tiff.axis = Some(path),
                 Hdf5OpenBeam { event_params } => {
                     state.angles.beam = Default::default();
-                    state.units.beam = None;
                     load::on_hdf5_ob_picked(state, path, event_params.as_ref());
                     if state.notices.latest.severity != crate::notice::Severity::Error {
                         state.clear_analyze_downstream();
