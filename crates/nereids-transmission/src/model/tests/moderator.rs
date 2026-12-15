@@ -49,6 +49,9 @@ fn storage_model<'a>(
         },
         shape,
     ));
+    if let Instrument::Moderator(m) = &mut pulse.instrument {
+        m.coverage = nereids_physics::resolution::KernelCoverage::nearest();
+    }
     TransmissionModel::at_level(mid, &[vec![(limited, 1.)]], pulse, level, Some(early), None)
         .unwrap()
 }

@@ -350,6 +350,14 @@ Every fit, map and calibration requires an instrument response. Supply a calibra
 
 During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. To fit Gaussian timing, supply a positive starting width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. A held time width may be zero when another Gaussian width is positive. For `family="tabulated"`, supply a table. The default `shape=(1, 0)` starts from the measured table. Scale varies from 0.1 to 10 and exponent from −1 to 1.
 
+With `family="moderator"` and no `grid`, the pulse rates are evaluated at
+each contributing energy, including those beyond the initial synthesis grid.
+An explicit grid must span the contributing energies, even when its limits
+equal the defaults.
+Use `extend_response_nearest=True` in the fit or `IkedaCarpenter`
+constructor to hold the nearest pulse outside the grid.
+`kernel_at` warns when it uses an endpoint beyond the grid.
+
 A bare `resolution=` object or `family="fixed"` holds the kernel. In `a.calibrate`, an existing calibration supplies the held kernel and the energy selection scale. Time origin and flight path start from the dataset. Any explicit geometry or pulse triple `(start, lower, upper)` holds all companion scalars. Three equal values pin that parameter. At least one geometry or pulse parameter must vary. Both paths accept `family="moderator"` with six starting values for the [moderator pulse](resolution-calibration.md#ikeda-carpenter-analytical-moderator-model). Optional `grid` sets the energy bounds and synthesis counts.
 
 A declared mask must match the detector dimensions. Supply a Boolean

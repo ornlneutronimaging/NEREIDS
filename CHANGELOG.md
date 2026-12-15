@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Moderator grids must cover the calculation unless you choose the nearest
+  pulse outside the grid. Results identify the affected energy ranges.
+
 - Tabulated responses require coverage or an explicit choice to use the
   nearest kernel. Results show the energy ranges using that extension.
 

@@ -68,6 +68,14 @@ T = nereids.forward_model(energies, [(hf, 5e-5)], temperature_k=300.0, resolutio
 `ic.kernel_at(energy_ev)` returns the `(tof_offsets_us, weights)` kernel at one
 energy for inspection.
 
+When you enter six moderator parameters, the program evaluates the pulse
+at every energy it needs. Editing the synthesis grid or supplying `grid`
+sets explicit limits. Cover the pulse tails and trial geometries too.
+To hold the nearest pulse outside an explicit grid,
+select **Use nearest pulse outside the grid** or pass
+`extend_response_nearest=True`. Results list the affected ranges in eV.
+A long emission tail can reach energies far above the detector window.
+
 A moderator calibration shares its pulse parameters and delay bounds across geometry probes, refinement levels and map pixels with the same shape and synthesis grid. Sampled tables are constructed on request. Their delay spacing depends on the prompt and storage rates and the requested sample count. Narrow folds interpolate in variance on this grid. Increase `n_tau` to resolve the leading edge more closely. Pass the returned calibration object to either fitter to retain the moderator law.
 
 ## Calibrate on a reference
