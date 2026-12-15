@@ -144,6 +144,13 @@ fn dispatch_spectrum_clears_derived_data() {
     dispatch_results(&mut state);
     crate::jobs::wait(&mut state);
     assert!(state.spectrum_path.is_none());
+    crate::jobs::start(&mut state, crate::notice::Operation::Export, |_| {});
+    crate::guided::load::tiff::confirm_format(
+        &mut state,
+        nereids_io::spectrum::SpectrumFormat::AxisValues,
+    );
+    assert!(state.tiff.axis.is_some());
+    crate::jobs::wait(&mut state);
     crate::guided::load::tiff::confirm_format(
         &mut state,
         nereids_io::spectrum::SpectrumFormat::AxisValues,
