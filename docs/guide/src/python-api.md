@@ -341,6 +341,11 @@ During reference calibration, scalar values are starting points. Time origin var
 
 A bare `resolution=` object or `family="fixed"` holds the kernel. In `a.calibrate`, an existing calibration supplies the held kernel and the energy selection scale. Time origin and flight path start from the dataset. Any explicit geometry or pulse triple `(start, lower, upper)` holds all companion scalars. Three equal values pin that parameter. At least one geometry or pulse parameter must vary. Both paths accept `family="moderator"` with six starting values for the [moderator pulse](resolution-calibration.md#ikeda-carpenter-analytical-moderator-model). Optional `grid` sets the energy bounds and synthesis counts.
 
+A declared mask must match the detector dimensions. Supply a Boolean
+for `detect_pixels`. Explicit `detect_pixels=True`
+requires paired count cubes. For a single spectrum or pre-normalized transmission,
+omit detection or pass `detect_pixels=False`.
+
 `map_counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset or map call to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source` (`explicit` or `charges`). Counts fits, calibrations and maps require both proton charges or an explicit `c` ratio, which takes precedence. Use `c=1.` for equal exposures. Pre-normalized transmission requires neither. When used, invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
 
 The module also exposes `predict`, `detectability` and `energy_grid`.

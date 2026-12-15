@@ -452,7 +452,7 @@ def process_resonance_dataset(
     ----------
     dataset_path: Dataset directory or manifest path.
     output_dir: Optional output directory. Defaults to `<dataset>/output`.
-    max_pixels: Maximum pixels allowed in a detector region.
+    max_pixels: Maximum pixels in a map or a region pooled into one spectrum.
     dry_run: Validate the fit without writing output files.
     crop_to_max_pixels: Allow cropping an oversized region at its origin.
 

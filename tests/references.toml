@@ -1803,17 +1803,17 @@ source = "A saturated (1,1) pixel remains detected after restoring the raw stack
 kind = "closed-form"
 source = "A changed detected mask differs by symmetric difference, while the saved mask determines the fit."
 
-["nereids-gui::bin/nereids-gui::project::tests::test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement"]
+["nereids-gui::bin/nereids-gui::project::tests::test_restore_rejects_conflicting_mask_shapes"]
 kind = "closed-form"
-source = "Union requires equal shapes and incompatible components produce a load notice."
+source = "A mask union requires equal shapes when no detector dimensions are recorded."
 
 ["nereids-gui::bin/nereids-gui::project::tests::test_restore_drops_wrong_geometry_detected_component_with_notice"]
 kind = "closed-form"
 source = "Only the declared mask matches restored detector dimensions."
 
-["nereids-gui::bin/nereids-gui::project::tests::test_restore_drops_both_wrong_geometry_mask_components"]
+["nereids-gui::bin/nereids-gui::project::tests::test_declared_mask_must_match_data"]
 kind = "closed-form"
-source = "Neither mask matches the detector dimensions, so both are absent in the restored session."
+source = "A declared mask must match the detector dimensions for project restore and normalization."
 
 ["nereids-gui::bin/nereids-gui::project::tests::independent_panel_settings_and_session_calibration"]
 kind = "closed-form"
@@ -1913,9 +1913,9 @@ source = "Standard tracing and log level correspondence with an error floor and 
 kind = "closed-form"
 source = "The first invalidated stage is min(Analyze, Normalize, Analyze) = Normalize."
 
-["nereids-gui::bin/nereids-gui::state::tests::test_set_detected_dead_pixels_dim_mismatch_uses_detected_and_returns_notice"]
+["nereids-gui::bin/nereids-gui::state::tests::test_mask_mismatch_keeps_the_active_mask"]
 kind = "closed-form"
-source = "Unequal detector shapes preclude a union; only the current detection mask is valid."
+source = "An invalid mask union leaves the active mask unchanged."
 
 ["nereids-gui::bin/nereids-gui::state::tests::test_set_detected_dead_pixels_failure_keeps_declared_only"]
 kind = "closed-form"
