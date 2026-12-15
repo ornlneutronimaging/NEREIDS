@@ -70,6 +70,7 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 &mut state.geometry.flight_path_m,
                 &mut state.file_geometry.flight_path_m,
                 state.calibration.is_some(),
+                "from file",
             );
             if previous != state.geometry {
                 state.before_calibration = None;
@@ -186,8 +187,14 @@ pub(crate) fn histogram_events(state: &mut AppState) {
         );
         return;
     };
-    match nereids_io::nexus::load_nexus_events(&path, &params) {
+    let result = match state.units.answer(&path, false, true) {
+        None => nereids_io::nexus::load_nexus_events(&path, &params),
+        unit => nereids_io::nexus::load_nexus_events_with_unit(&path, &params, unit),
+    };
+    match result {
         Ok(data) => {
+            state.units.clear_loaded();
+            let axis = state.units.describe(false, &data);
             state.invalidate_results();
             state.open_beam_data = None;
             state.open_beam_tof_axis = None;
@@ -239,6 +246,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
                 {
                     state.geometry.time_zero_us =
                         nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+                    state.offset_subtracted = Some(data.applied_offset_us.is_some());
                     state.file_geometry.time_zero_us = state.geometry.time_zero_us;
                 }
             }
@@ -251,7 +259,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             state.log_provenance(
                 ProvenanceEventKind::DataLoaded,
                 format!(
-                    "Histogrammed HDF5 events: {} frames ({}x{})",
+                    "Histogrammed HDF5 events: {} frames ({}x{}). {axis}",
                     shape[0], shape[1], shape[2]
                 ),
             );
@@ -260,6 +268,9 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             super::load::pair_open_beam(state, Some(&params));
             state.applied_window_entered = true;
             state.applied_event_params = Some(params);
+        }
+        Err(nereids_io::error::IoError::MissingTimeUnits) => {
+            state.units.require(false, Some(params))
         }
         Err(e) => {
             state.notices.io(crate::notice::Operation::Events, e);

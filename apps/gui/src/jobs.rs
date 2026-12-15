@@ -134,6 +134,7 @@ macro_rules! session {
                 axis,
                 geometry,
                 file_geometry,
+                offset_subtracted,
                 proton_charge_sample,
                 proton_charge_ob,
                 energies,
@@ -180,6 +181,7 @@ macro_rules! session {
                 rebin_applied,
                 hdf5_path,
                 hdf5_ob_path,
+                units,
                 angles,
                 nexus_metadata,
                 nexus_probe_error,
@@ -312,6 +314,9 @@ fn commit(
             s.angles.prompt = Some(prompt);
             s.notices.route(notices.latest);
         });
+    }
+    if !failed && matches!(op, Beam) && w.units.pending_beam.is_some() {
+        return apply!(w, units);
     }
     if !failed && w.tiff.question(op) {
         return apply!(w, tiff);
