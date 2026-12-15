@@ -226,3 +226,6 @@ pub(super) use solve::check_solve;
 
 mod covariance;
 pub(super) use covariance::check_covariance;
+
+mod support;
+pub(super) use support::check_support;
