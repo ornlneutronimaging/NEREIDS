@@ -183,3 +183,6 @@ pub(super) fn check_layout(mut data: CountsData, mut cfg: CountsConfig, cal: Cal
 
 mod score;
 pub(super) use score::check_score;
+
+mod local;
+pub(super) use local::check_local;
