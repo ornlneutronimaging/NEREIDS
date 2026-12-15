@@ -75,9 +75,9 @@
 "tests/test_nereids.py::test_doppler_broaden" = { kind = "published", source = "At zero temperature the Doppler kernel is the identity. ENDF-102 MF2 single-level Breit-Wigner. Vogel et al., M3NT-18LA020201016 §2.1 Eqs. 18–21, termwise integral at 64 decimal digits and per-line weak-binding ratios." }
 "tests/test_nereids.py::test_forward_model" = { kind = "closed-form", source = "Beer-Lambert exp(-n sigma) with the independently evaluated ENDF-102 SLBW cross section." }
 "tests/test_nereids.py::test_beer_lambert" = { kind = "closed-form", source = "Beer-Lambert, transmission = exp(-n sigma)." }
-"tests/test_nereids.py::test_resolution_broaden" = { kind = "closed-form", source = "Zero temporal and path widths give the identity convolution." }
+"tests/test_nereids.py::test_resolution_broaden" = { kind = "closed-form", source = "Zero widths give the identity. Kernels contained in the sample range are independent of endpoint treatment." }
 "tests/test_nereids.py::test_load_resolution" = { kind = "closed-form", source = "Two triangular kernels in the supplied text table have reference energies 50 and 100 eV." }
-"tests/test_nereids.py::test_apply_resolution" = { kind = "closed-form", source = "A normalized convolution preserves a constant 0.75." }
+"tests/test_nereids.py::test_apply_resolution" = { kind = "closed-form", source = "A normalized convolution preserves a constant 0.75 with nearest extension. Unsupported endpoints give NaN without extension." }
 "tests/test_nereids.py::test_trace_detectability" = { kind = "closed-form", source = "Beer-Lambert difference exp(-tau) (1-exp(-0.01 tau)), with ENDF-102 SLBW tau." }
 "tests/test_nereids.py::test_trace_detectability_survey" = { kind = "closed-form", source = "SNR = contrast / sqrt(T/I0), T=exp(-tau), with ENDF-102 SLBW tau." }
 "tests/test_nereids.py::test_load_tiff_stack" = { kind = "closed-form", source = "tests/data/io/generate.py writes integers 1 through 12 in (frame,row,column) order to pages.tif." }
@@ -1082,7 +1082,7 @@ source = "The MLE solves 1/4 + (7/4)t^2 - (13/64)t^4 = 2 inside [0,2]. Even symm
 
 ["nereids-counts::poisson::tests::correlated_score"]
 kind = "closed-form"
-source = "Exact saturation of two independent bins gives b=(10001-10000)/1e-5 and a=10000-10000.5-b. For observations 500000 and 1500000 with means m + 1e8 t² and m = 1e6 + 100t, the negative log likelihood is strictly convex on [-0.001,0.001]. Its minimum at t=0 has curvature 1e8 + 0.02 and Fisher information 0.02."
+source = "Counts 99 and 101 with common mean 100 + x give optimum x = 0 and variance 50. Exact saturation of two independent bins gives b=(10001-10000)/1e-5 and a=10000-10000.5-b. For observations 500000 and 1500000 with means m + 1e8 t² and m = 1e6 + 100t, the negative log likelihood is strictly convex on [-0.001,0.001]. Its minimum at t=0 has curvature 1e8 + 0.02 and Fisher information 0.02."
 
 ["nereids-counts::poisson::tests::singleton_box_and_overflow"]
 kind = "closed-form"
@@ -1403,7 +1403,7 @@ source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel 
 
 ["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
 kind = "closed-form"
-source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T)=1/S+1/O on each included interval. An empty open arm gives no finite n without a lower bound. The beam rate is O/width. Excluded bins contribute zero expected counts. Resolved flight times above L/c with positive open flux and finite attenuation yield positive means in both arms."
+source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T)=1/S+1/O on each included interval. An empty open arm gives no finite n without a lower bound. The beam rate is O/width. Excluded bins contribute zero expected counts. Resolved flight times above L/c with positive open flux and finite attenuation yield positive means in both arms. For paired [0,1], exposure 0.6 and sample background x[1,6], minimizing x+b−ln b+0.6b+6x−ln(0.6b+6x) gives b=10/9 and x=2/63. The profiled Fisher variance is 1/(1/x+36/(6/7+0.36b))."
 
 ["nereids-counts::model_tests::sample_normalization_and_group_density"]
 kind = "closed-form"
@@ -1964,7 +1964,7 @@ source = "For a constant one-barn cross section, Beer-Lambert density = -ln(50/1
 
 ["nereids-transmission::fit::tests::geometry::reference_geometry_termination"]
 kind = "closed-form"
-source = "Single-level Breit–Wigner total cross section with a 50 eV resonance, neutron and capture widths of 0.15 and 0.8 eV, a 10 m path and zero time offset; Beer–Lambert transmission at 0.00015 atoms/barn. A four-bin spectrum at 290 K tests temperature recovery from 300 K at the usable evaluation boundary for Gaussian and Ikeda–Carpenter pulses."
+source = "Single-level Breit–Wigner total cross section with a 50 eV resonance, neutron and capture widths of 0.15 and 0.8 eV, a 10 m path and zero time offset; Beer–Lambert transmission at 0.00015 atoms/barn. At fixed 10 m, generate E = mc²(γ−1) from the 41 times. Generate observations without potential scattering. For the fit use a scattering radius of 1e-5 fm. Split the quarter-unit √E mesh at √(50 + k·0.95) for k = −1, 0, 1. Bisect panels until four spans fit the larger of the distance to √50 and 0.95/(2√50). Interpolate √E σ through eight Gauss nodes per panel and minimize the squared transmission residuals. Exact and eight-decimal spectra give time offsets of 2.0684794e-8 and 1.8960508e-8 µs for starts at 0.01 or 0.0088 µs. A four-bin spectrum at 290 K tests temperature recovery from 300 K at the usable evaluation boundary for Gaussian and Ikeda–Carpenter pulses."
 
 ["nereids-transmission::fit::tests::noisy_thermometry_termination"]
 kind = "consistency"
@@ -2143,7 +2143,7 @@ source = "Erlang-3 emission mixed with its exponential storage convolution, α(E
 ["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
 tier = "slow"
 kind = "consistency"
-source = "tests/support/foil_calibration.py uses bounded SciPy least_squares with independent three-point differences for every column on the native detector model from the calibration start and returned iterate. Matched Gaussian data use bin-probability integration with seeded Poisson sampling."
+source = "tests/support/foil_calibration.py uses bounded SciPy least_squares with independent three-point differences for every column on the native detector model from the calibration start and returned iterate. Matched Gaussian data use bin-probability integration with seeded Poisson sampling. The full spectrum checks seven calibration errors within a factor of two of the fixed reference values and a zero timing width at its lower limit for transmission."
 generator = "tests/support/beam_reference.py"
 version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squares applied to signed deviance residuals using the fixed detector response and Beer-Lambert attenuation."
 
