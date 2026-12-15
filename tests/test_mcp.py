@@ -157,7 +157,11 @@ def _check_cube_mean(tmp_path, monkeypatch):
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2
     assert mapped["n_converged"] == 1 and mapped["errors_scaled_by_residual_variance"]
-    cropped = workflow._process_density_map(tmp_path, manifest, tmp_path, 1)
+    for process in (workflow._process_density_map, workflow._process_single_spectrum):
+        with pytest.raises(ValueError, match="crop_to_max_pixels"):
+            process(tmp_path, manifest, tmp_path, max_pixels=1)
+    cropped = workflow._process_density_map(tmp_path, manifest, tmp_path, 1, crop_to_max_pixels=True)
+    assert cropped["crop"]["original_shape"] == [3, 1, 3]
     assert cropped["density_maps"][0]["density_atoms_per_barn"]["shape"] == [1, 1]
     assert cropped["map_shape"] == [1, 1] and cropped["status_counts"]["masked"] == 0
     with np.load(cropped["output_npz"]) as out:
