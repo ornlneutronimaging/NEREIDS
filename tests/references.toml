@@ -1963,7 +1963,7 @@ source = "For a constant one-barn cross section, Beer-Lambert density = -ln(50/1
 
 ["nereids-transmission::fit::tests::geometry::reference_geometry_termination"]
 kind = "closed-form"
-source = "Single-level Breit–Wigner total cross section with a 50 eV resonance, neutron and capture widths of 0.15 and 0.8 eV, a 10 m path and zero time offset; Beer–Lambert transmission at 0.00015 atoms/barn."
+source = "Single-level Breit–Wigner total cross section with a 50 eV resonance, neutron and capture widths of 0.15 and 0.8 eV, a 10 m path and zero time offset; Beer–Lambert transmission at 0.00015 atoms/barn. At fixed 10 m, generate E = mc²(γ−1) from the 41 times. Interpolate √E σ with degree-seven Legendre polynomials through the eight Gaussian nodes on each velocity panel and minimize the squared transmission residuals. Exact and eight-decimal spectra give time offsets of 2.0684794e-8 and 1.8960508e-8 µs for starts at 0.01 or 0.0088 µs."
 
 ["nereids-transmission::fit::tests::noisy_thermometry_termination"]
 kind = "consistency"
@@ -1971,7 +1971,7 @@ source = "First seeded Gaussian draw of the density-temperature coverage fixture
 
 ["nereids-transmission::lm::tests::relative_step_uphill_bound"]
 kind = "closed-form"
-source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 yield uphill chi-square changes below and above the scaled-step bound."
+source = "At zero the two unit slopes give a scaled step of √2 × 1e-9, below √ε for an interior point only. Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 yield uphill chi-square changes below and above the scaled-step bound."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_steps"]
 kind = "other-implementation"
