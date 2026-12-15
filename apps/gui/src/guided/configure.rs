@@ -3,7 +3,7 @@ use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableT
 use crate::widgets::design::{self, ChipAction};
 use nereids_io::endf::EndfLibrary;
 
-fn geometry_field(
+pub(super) fn geometry_field(
     ui: &mut egui::Ui,
     label: &str,
     unit: &str,
