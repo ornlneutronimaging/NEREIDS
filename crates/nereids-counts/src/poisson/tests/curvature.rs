@@ -391,3 +391,45 @@ pub(super) fn empty_bin_shift() {
     assert!(change(1e-300) < 0.1);
     close(change(0.01), 0.2, 1e-14);
 }
+
+struct Offset(bool);
+
+impl PoissonModel for Offset {
+    fn trust_region(&self) -> bool {
+        self.0
+    }
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        Ok(vec![100. + p[0]; 2])
+    }
+    fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok(vec![vec![1.]; 2])
+    }
+}
+
+pub(super) fn offset() {
+    for trust in [false, true] {
+        let start = -5e-8;
+        let fit = |lower| {
+            fit_poisson(
+                &Offset(trust),
+                &[Some(99), Some(101)],
+                &[start],
+                &[(lower, 1.)],
+            )
+            .unwrap()
+        };
+        let interior = fit(-1.);
+        close(interior.parameters[0], 0., 2e-13);
+        close(interior.covariance[0][0].unwrap(), 50., 1e-12);
+        let bound = fit(start);
+        assert!(bound.iterations > 0);
+        close(bound.parameters[0], 0., 2e-13);
+    }
+}
+
+pub(super) fn close(actual: f64, expected: f64, tolerance: f64) {
+    assert!(
+        (actual - expected).abs() <= tolerance,
+        "{actual} vs {expected} (tol {tolerance})"
+    );
+}
