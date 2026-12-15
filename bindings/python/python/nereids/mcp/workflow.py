@@ -209,7 +209,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     return summary
 
 
-def _inputs(base, manifest, spatial, max_pixels=None):
+def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=False):
     config = _workflow_config(manifest)
     meta = _get_data_config(config)
     if any("mask_path" in section for section in (manifest["frontmatter"], config, meta)):
@@ -300,7 +300,8 @@ def _inputs(base, manifest, spatial, max_pixels=None):
     if kind.startswith("nexus"):
         from .inputs import declared_mask
         options["dead_pixels"] = declared_mask(sample, beam, options["dead_pixels"])
-    selection, crop = detector_selection(values.shape, meta.get("roi") or config.get("roi"), max_pixels)
+    selection, crop = detector_selection(values.shape, meta.get("roi") or config.get("roi"), max_pixels,
+                                         crop_to_max_pixels=crop_to_max_pixels)
     components, names = _components(config, _get_isotope_entries(config, manifest["frontmatter"]), base)
     if spatial:
         labels = {}
@@ -314,8 +315,8 @@ def _inputs(base, manifest, spatial, max_pixels=None):
     return args, names, path, input_kind, edges, fit_config, keep, crop
 
 
-def _process_single_spectrum(base, manifest, output_dir):
-    args, names, data_path, *_ = _inputs(base, manifest, False)
+def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, crop_to_max_pixels=False):
+    args, names, data_path, *_, crop = _inputs(base, manifest, False, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     result = legacy_fit(fit(*args))
     if output_dir is None:
         return {}
@@ -339,6 +340,7 @@ def _process_single_spectrum(base, manifest, output_dir):
     summary.update(
         {
             "mode": "single_spectrum",
+            "crop": crop,
             "data_path": str(data_path),
             "output_npz": str(result_npz),
             "energy_range_ev": [float(np.nanmin(energies)), float(np.nanmax(energies))],
@@ -348,8 +350,9 @@ def _process_single_spectrum(base, manifest, output_dir):
     return summary
 
 
-def _process_density_map(base, manifest, output_dir, max_pixels):
-    args, names, path, input_kind, edges, fit_config, keep, crop = _inputs(base, manifest, True, max_pixels)
+def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_pixels=False):
+    args, names, path, input_kind, edges, fit_config, keep, crop = _inputs(
+        base, manifest, True, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     data = args[0]
     result = legacy_map(fit_map(*args), keep, data)
     if output_dir is None:
@@ -463,7 +466,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
     return summary
 
 
-def _execute(manifest, output_dir, max_pixels=None):
+def _execute(manifest, output_dir, max_pixels=None, *, crop_to_max_pixels=False):
     base = Path(manifest["dataset_path"])
     config = _workflow_config(manifest)
     frontmatter = manifest["frontmatter"]
@@ -475,9 +478,9 @@ def _execute(manifest, output_dir, max_pixels=None):
             raise ValueError("choose the fitting path with data.kind")
     mode = _normalise_mode(config.get("mode", config.get("analysis_mode")))
     if mode in {"single_spectrum", "fit_spectrum", "spectrum"}:
-        return _process_single_spectrum(base, manifest, output_dir)
+        return _process_single_spectrum(base, manifest, output_dir, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     if mode in {"density_map", "spatial_map"}:
-        return _process_density_map(base, manifest, output_dir, max_pixels)
+        return _process_density_map(base, manifest, output_dir, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     raise ValueError(f"unsupported analysis mode {mode!r}")
 
 
@@ -494,7 +497,7 @@ def _output_directory(manifest, override=None):
     return out.resolve()
 
 
-def _validate_workflow(manifest, max_pixels=None, output_dir=None):
+def _validate_workflow(manifest, max_pixels=None, output_dir=None, *, crop_to_max_pixels=False):
     result = {"manifest_path": manifest["manifest_path"], "dataset_path": manifest["dataset_path"],
               "warnings": [], "errors": []}
     try:
@@ -509,7 +512,7 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None):
         result.update(mode=mode, data_kind=_normalise_kind(data.get("kind"), default), data_paths=paths,
                       isotopes=_get_isotope_entries(config, manifest["frontmatter"]))
         _output_directory(manifest, output_dir)
-        _execute(manifest, None, max_pixels)
+        _execute(manifest, None, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
         result["errors"].append(str(exc))
     result["valid"] = not result["errors"]
