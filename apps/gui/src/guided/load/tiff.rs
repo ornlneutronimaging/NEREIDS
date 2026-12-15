@@ -479,6 +479,14 @@ pub(super) fn reload(state: &mut AppState) {
         || state.hdf5_ob_path.is_some()
         || state.open_beam_path.is_some();
     if next.load_error || needs_beam && next.open_beam_data.is_none() {
+        if state.input_mode == InputMode::Hdf5Histogram
+            && state.hdf5_ob_path.is_some()
+            && next.notices.latest.operation == Some(Operation::Beam)
+        {
+            let mut note = next.notices.latest.clone();
+            note.detail.push_str(" To correct both units, select Clear open beam, change the sample unit, then choose the open beam and enter its unit.");
+            next.notices.route(note);
+        }
         state.notices = next.notices;
         return;
     }
