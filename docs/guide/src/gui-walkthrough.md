@@ -43,6 +43,15 @@ Make this choice separately for the sample and the open beam. The log
 records the choice. Reopening a project keeps embedded data. Reloading
 linked files without a recorded choice prompts again.
 
+For a NeXus event file, enter **Bins**, **Start** and **End** before
+choosing the open beam. The times are in microseconds. Check the detector
+size and use **Expert** to change the width or height. Enter the **Flight
+path** in metres to check the energy range before choosing **Bin events**.
+The preview subtracts any recorded time offset and labels a nominal zero
+time origin when the origin is unknown. At 25 m with zero time corrections,
+a start of 1000 µs excludes energies above 3.27 eV. A saved window matching
+the old preset requires confirmation by re-entering it before binning again.
+
 ## Set up
 
 The forward model and detectability tools start with no instrument response

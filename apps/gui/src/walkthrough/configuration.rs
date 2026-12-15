@@ -400,3 +400,9 @@ pub(super) fn event_window(gui: &mut Gui) {
     assert!(disabled(gui));
     number(gui, "Flight path", 0.);
 }
+
+pub(super) fn bin_window(gui: &mut Gui) {
+    number(gui, "Bins", 16.);
+    number(gui, "Start", 400.);
+    number(gui, "End", 560.);
+}
