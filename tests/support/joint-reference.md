@@ -231,3 +231,18 @@ reason. Shared terms count retained pixels only. Replay uses the recorded
 pixel mask, pooled incident rates and restored calibration and isotope
 inputs. Poisson errors assume independent counts. A bound has no error
 and the remaining errors carry a conditional flag.
+
+## Portable map records
+
+In a full map report each floating-point plane stores finite entries as
+numbers, missing entries as null and signed infinities as "Infinity" or
+"-Infinity". Reading a null restores NaN. An absent joint record carries
+no sharing or covariance information.
+
+The optional joint field uses the V1 tag in JSON. HDF5 stores this tagged
+record as compressed UTF-8 bytes in results/map_report/joint. Pixel rows
+follow increasing detector index. Columns within each role keep their
+parameter order. Local covariance is square in local terms. Loadings
+have one row per local term and one column per shared term. With one
+local variance 1, one loading −2 and shared variance 1/4, the marginal
+variance is 1 + (−2)²/4 = 2.

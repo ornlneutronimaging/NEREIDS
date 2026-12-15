@@ -116,6 +116,10 @@ fn check(m: &nereids_core::records::JointReport) -> bool { m.local_score < 2e-9 
 ```rust
 fn check(m: &nereids_core::records::JointReport) -> bool { m.shared_score < 2e-9 }
 ```
+## local_error
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.local_error(0, 0).is_some() }
+```
 ## conditional
 ```rust
 fn check(m: &nereids_core::records::JointReport) -> bool { m.conditional() }
@@ -123,4 +127,8 @@ fn check(m: &nereids_core::records::JointReport) -> bool { m.conditional() }
 ## bounds_changed
 ```rust
 fn check(m: &nereids_core::records::JointReport) -> bool { m.bounds_changed == Some(true) }
+```
+## JointArchive
+```rust
+fn record(a: &nereids_core::records::JointArchive) -> &nereids_core::records::JointReport { let nereids_core::records::JointArchive::V1(m) = a; m }
 ```

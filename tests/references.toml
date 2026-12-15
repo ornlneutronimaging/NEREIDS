@@ -1636,7 +1636,7 @@ source = "Required HDF5 meta, config, data, intermediate, results, cache and pro
 
 ["nereids-io::project::tests::test_save_with_results"]
 kind = "closed-form"
-source = "A 3 by 4 W map has density 0.001 at the first pixel."
+source = "A 3 by 4 W map has density 0.001 at the first pixel. A local variance of 1, loading of -2 and shared variance of 1/4 give marginal variance 2. The one-pixel archive has 16 observations and two free columns."
 
 ["nereids-io::project::tests::test_save_with_intermediate"]
 kind = "closed-form"
