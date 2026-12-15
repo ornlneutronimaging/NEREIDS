@@ -562,9 +562,8 @@ pub fn map_with_region(
         }
     }
     out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
-    let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
-    out.complete = unvisited == 0;
-    out.status_counts.insert("unvisited".into(), unvisited);
+    out.status_counts = counts_by_status(&out.status);
+    out.complete = out.status_counts["unvisited"] == 0;
     Ok((out, region))
 }
 pub fn predict_pixel(
