@@ -27,6 +27,20 @@ from .manifest import (
     _SAFE_KEY,
 )
 
+def _number(name, value, *, minimum=None, positive=False):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"Supply a finite number for {name}.") from None
+    if not np.isfinite(value):
+        raise ValueError(f"Supply a finite number for {name}.")
+    if positive and value <= 0:
+        raise ValueError(f"{name} must be positive.")
+    if minimum is not None and value < minimum:
+        raise ValueError(f"{name} must be at least {minimum}.")
+    return value
+
+
 def _load_isotopes(
     entries: list[Any],
     base: Path,
@@ -42,8 +56,8 @@ def _load_isotopes(
         entry = {"isotope": raw_entry} if isinstance(raw_entry, str) else dict(raw_entry)
         isotope = entry.get("isotope") or entry.get("name")
         library = entry.get("library", default_library)
-        initial_density = float(
-            entry.get("initial_density", entry.get("density", defaults.density))
+        initial_density = _number(
+            "initial_density", entry.get("initial_density", entry.get("density", defaults.density))
         )
         synthetic = entry.get("synthetic_resonance") or entry.get("resonance_data")
         endf_file = entry.get("endf_file") or entry.get("endf_path")
@@ -107,6 +121,9 @@ def _resolution_kwargs(base: Path, config: dict[str, Any]) -> dict[str, Any]:
     if kind in {"none", "disabled", "false"}:
         return {"family": "none"}
     if kind in {"gaussian", "sammy_gaussian"}:
+        for key in ("flight_path_m", "delta_t_us", "delta_l_m"):
+            if key not in resolution_config:
+                raise ValueError(f"Gaussian resolution requires {key}.")
         return {
             "flight_path_m": float(resolution_config["flight_path_m"]),
             "delta_t_us": float(resolution_config["delta_t_us"]),
@@ -142,7 +159,7 @@ def _components(config, entries, base):
         name = str(spec["name"])
         groups.append(nereids.IsotopeGroup.from_data(name, members))
         names.append(name)
-        initial.append(float(spec.get("initial_density", spec.get("density", defaults.density))))
+        initial.append(_number("initial_density", spec.get("initial_density", spec.get("density", defaults.density))))
     return {"groups": groups, "initial_densities": initial}, names
 
 
@@ -207,27 +224,82 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     return summary
 
 
+def _source_kind(meta, path, spatial):
+    text = not spatial and path is not None and path.suffix.lower() != ".npz"
+    default = "transmission_npz" if spatial else "counts_npz"
+    if text:
+        default = "transmission_text"
+    kind = _normalise_kind(meta.get("kind"), default)
+    aliases = {"counts": "counts_npz", "nexus": "nexus_histogram", "tiff": "transmission_tiff",
+               "transmission": "transmission_text" if text else "transmission_npz",
+               "spectrum": "transmission_text" if text else "transmission_npz"}
+    source = aliases.get(kind, kind)
+    keys = {"kind", "roi", "dead_pixels", "pixel_mask", "detected_dead_pixels", "detect_pixels",
+            "flight_path_m", "delay_us"}
+    if source in {"counts_npz", "nexus_histogram"}:
+        keys.update(("pc_ratio", "proton_charge_sample", "proton_charge_ob"))
+    elif source in {"transmission_npz", "transmission_text", "transmission_tiff"}:
+        keys.update(("uncertainty", "unweighted"))
+    else:
+        raise ValueError(f"Unsupported data kind: {kind}")
+    if source == "nexus_histogram":
+        keys.update(("sample_path", "open_beam_path", "sample_tof_unit", "open_beam_tof_unit"))
+    else:
+        keys.update(("path", "bin_edges_us"))
+        if path is None:
+            raise ValueError(f"Supply data.path for {source}.")
+        if source.endswith("_npz"):
+            if path.suffix.lower() != ".npz":
+                raise ValueError(f"{kind} requires an NPZ file. For a text table choose transmission_text.")
+            keys.update(("edges_key", "mask_key"))
+        if source == "counts_npz":
+            keys.update(("sample_key", "open_beam_key"))
+        elif source == "transmission_text":
+            if not text:
+                raise ValueError("transmission_text requires a single-spectrum text table.")
+            keys.update(("delimiter", "energy_column", "transmission_column", "uncertainty_column"))
+        else:
+            keys.update(("energy_grid", "energies", "energy_min_ev", "energy_max_ev", "n_points"))
+            if source == "transmission_tiff":
+                keys.add("uncertainty_path")
+            else:
+                keys.update(("transmission_key", "uncertainty_key", "energy_key", "energies_key"))
+    unused = sorted(set(meta) - keys)
+    if unused:
+        raise ValueError(f"{source} does not use data fields {', '.join(unused)}.")
+    return source
+
+
+def _counts_options(options):
+    unused = sorted(options.keys() & {"uncertainty", "uncertainty_key", "uncertainty_path", "unweighted"})
+    if unused:
+        raise ValueError(f"Paired counts do not use {', '.join(unused)}.")
+
+
 def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=False):
     config = _workflow_config(manifest)
     meta = _get_data_config(config)
     used = {}
     path = _resolve_path(base, meta.get("path"))
-    kind = _normalise_kind(meta.get("kind"), "transmission_npz" if spatial else "counts_npz")
-    arrays = _npz_arrays(path) if path and path.suffix == ".npz" else {}
+    kind = _source_kind(meta, path, spatial)
+    used["data_kind"] = kind
+    arrays = _npz_arrays(path) if kind.endswith("_npz") else {}
     for field in ("uncertainty_key", "mask_key"):
         if field in meta:
             if not isinstance(meta[field], str) or not meta[field]:
                 raise ValueError(f"Supply an array name for {field}. Available keys: {sorted(arrays)}")
             _require_npz_keys(arrays, [meta[field]], context=field)
-    if not spatial and path and path.suffix != ".npz":
+    if kind == "transmission_text":
         table = np.loadtxt(path, delimiter=meta.get("delimiter"))
         if table.ndim != 2 or table.shape[1] < 2:
             raise ValueError("Spectrum text input must have at least two columns.")
         arrays = dict(energies_ev=table[:, int(meta.get("energy_column", 0))],
                       transmission=table[:, int(meta.get("transmission_column", 1))])
-        if table.shape[1] > 2:
-            arrays["uncertainty"] = table[:, int(meta.get("uncertainty_column", 2))]
-        kind = "transmission"
+        if table.shape[1] > 2 or "uncertainty_column" in meta:
+            column = int(meta.get("uncertainty_column", 2))
+            if not 0 <= column < table.shape[1]:
+                raise ValueError("uncertainty_column must index a column of the text table.")
+            arrays["uncertainty"] = table[:, column]
     fit_config = _get_fit_config(config, base)
     options = _resolution_kwargs(base, config) | fit_config
     options.setdefault("endf_library", config.get("endf_library", config.get("library")))
@@ -235,8 +307,13 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
     if "fit_energy_range" in options:
         options["fit_energy_range"] = _fit_energy_range(options["fit_energy_range"])
     length = meta.get("flight_path_m")
+    if "edges_key" in meta:
+        if "bin_edges_us" in meta:
+            raise ValueError("Choose edges_key or bin_edges_us.")
+        _require_npz_keys(arrays, [meta["edges_key"]], context="edges_key")
     edges = _measured_edges(meta, arrays)
-    if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
+    if kind in {"nexus_histogram", "counts_npz"}:
+        _counts_options(options)
         input_kind = "counts"
         if kind.startswith("nexus"):
             for key, unit in meta.items():
@@ -276,9 +353,9 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
             raise ValueError("Supply both sample and open-beam proton charges.")
         if all(v is not None for v in charges):
             options.setdefault("proton_charges", tuple(float(v) for v in charges))
-    elif kind in {"transmission_npz", "transmission", "spectrum", "transmission_tiff", "tiff"}:
+    else:
         input_kind = "transmission"
-        tiff = kind in {"transmission_tiff", "tiff"}
+        tiff = kind == "transmission_tiff"
         if tiff:
             values = nereids.load_tiff_stack(str(path), pixel_policy="allow")
             sigma_path = _resolve_path(base, meta.get("uncertainty_path"))
@@ -290,9 +367,12 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
             key = meta.get("uncertainty_key", "uncertainty")
             other = arrays.get(key)
             if other is not None:
-                used["uncertainty_key"] = key
+                if kind == "transmission_text":
+                    used["uncertainty_column"] = int(meta.get("uncertainty_column", 2))
+                else:
+                    used["uncertainty_key"] = key
         if other is None and "uncertainty" in meta:
-            used["uncertainty_per_pixel_per_bin"] = float(meta["uncertainty"])
+            used["uncertainty_per_pixel_per_bin"] = _number("uncertainty", meta["uncertainty"], positive=True)
             other = np.full(values.shape, used["uncertainty_per_pixel_per_bin"])
         if "unweighted" in meta:
             options["unweighted"] = meta["unweighted"]
@@ -302,8 +382,6 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
         if tiff and edges is not None and any(a >= b for a, b in zip(edges, edges[1:])):
             raise ValueError("Supply ascending time-bin edges in frame order.")
         options.update(bin_edges_us=edges, energies_ev=energies)
-    else:
-        raise ValueError(f"Unsupported data kind: {kind}")
     if spatial and values.ndim != 3:
         raise ValueError("A density map requires a detector cube.")
     if "detect_pixels" in meta:
@@ -541,15 +619,15 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None, *, crop_to_ma
         config = _workflow_config(manifest)
         data = _get_data_config(config)
         mode = _normalise_mode(config.get("mode", config.get("analysis_mode")))
-        default = "counts_npz" if mode in {"single_spectrum", "fit_spectrum", "spectrum"} else "transmission_npz"
         paths = []
         for key in ("path", "sample_path", "open_beam_path", "uncertainty_path"):
             if path := _resolve_path(Path(manifest["dataset_path"]), data.get(key)):
                 paths.append({"key": key, "path": str(path), "exists": path.exists()})
-        result.update(mode=mode, data_kind=_normalise_kind(data.get("kind"), default), data_paths=paths,
+        result.update(mode=mode, data_paths=paths,
                       isotopes=_get_isotope_entries(config, manifest["frontmatter"]))
         _output_directory(manifest, output_dir)
         result.update(_execute(manifest, None, max_pixels, crop_to_max_pixels=crop_to_max_pixels))
+        result["data_kind"] = result["inputs_used"]["data_kind"]
     except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
         result["errors"].append(str(exc))
     result["valid"] = not result["errors"]
