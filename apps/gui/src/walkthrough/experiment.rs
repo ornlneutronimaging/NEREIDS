@@ -258,8 +258,8 @@ fn map(gui: &mut Gui, cancel: bool) {
         .as_ref()
         .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     assert_eq!(state.guided_step, GuidedStep::Results);
-    assert_eq!(results.n_total, fixture::SIDE * fixture::SIDE);
-    assert_eq!(results.n_converged, results.n_total);
+    assert_eq!(results.n_total.unwrap(), fixture::SIDE * fixture::SIDE);
+    assert_eq!(results.n_converged, results.n_total.unwrap());
     assert!(!results.partial());
     assert!(state.inspecting_map());
     assert_eq!(crate::edits::stale(state), None);
@@ -336,7 +336,8 @@ fn map(gui: &mut Gui, cancel: bool) {
     }
     eprintln!(
         "{:?} map: {} fits, max absolute standardized error {worst}",
-        state.fit_input, results.n_total
+        state.fit_input,
+        results.n_total.unwrap()
     );
     eprintln!("Outliers {outliers:?}, worst pixel (x,y,isotope,value,error) {worst_pixel:?}");
     let moments = pulls.map(|p| {
@@ -654,6 +655,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
         maps.density_plane(0, true).unwrap()[[0, 1]] > maps.density_plane(0, true).unwrap()[[0, 0]]
     );
     let previous = maps.report.clone().unwrap();
+    super::configuration::map_outcomes(gui, &previous);
     let mut empty = (*previous).clone();
     empty.complete = false;
     empty.estimates.clear();
