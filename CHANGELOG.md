@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Saved map pixels can be inspected without re-entering the original exposure.
+
 - Projects retain reports that assumed equal sample and open-beam exposure.
   Opening one shows the assumption without entering exposure for a new fit.
 
