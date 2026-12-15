@@ -527,9 +527,12 @@ pub(super) fn state_from_snapshot(
         let chi_squared_map = snap.chi_squared_map.unwrap_or_else(|| {
             ndarray::Array2::from_elem(density_maps.first().map_or((0, 0), |m| m.dim()), f64::NAN)
         });
-        let converged_map = snap
+        let n_converged = snap
             .converged_map
-            .unwrap_or_else(|| ndarray::Array2::from_elem((1, 1), false));
+            .as_ref()
+            .map(|mask| mask.iter().filter(|&&v| v).count())
+            .or(snap.n_converged);
+        let converged_map = snap.converged_map.unwrap_or_default();
         let result = MapDisplay {
             rois: regions(snap.reports.map_rois.as_deref().unwrap_or(&snap.rois)),
             metric: snap.saved_map_metric,
@@ -537,6 +540,7 @@ pub(super) fn state_from_snapshot(
             density_maps,
             uncertainty_maps,
             chi_squared_map,
+            n_converged,
             converged_map,
             grid: Default::default(),
             termination_map: Default::default(),
@@ -560,9 +564,8 @@ pub(super) fn state_from_snapshot(
             baseline_e_ref_ev: snap.baseline_e_ref_ev,
             baseline_maps: snap.baseline_maps.clone(),
             warnings: Vec::new(),
-            n_converged: snap.n_converged.unwrap_or(0),
-            n_total: snap.n_total.unwrap_or(0),
-            n_failed: snap.n_failed.unwrap_or(0),
+            n_total: snap.n_total,
+            n_failed: snap.n_failed,
         };
         state.init_tile_display(n_maps);
         state.spatial_result = Some(Arc::new(result));
