@@ -512,6 +512,7 @@ fn independent_panel_settings_and_session_calibration() {
         snapshot.fit_input = "raw_counts".into();
         snapshot.single_fit_densities = Some(vec![0.001]);
         snapshot.single_fit_labels = Some(vec!["Reference".into()]);
+        snapshot.saved_metric = nereids_io::project::settings::SavedMetric::Deviance;
         snapshot.single_fit_chi_squared = Some(1.);
         snapshot.single_fit_converged = Some(true);
         snapshot.uncertainty_is_estimated = Some(true);
@@ -547,7 +548,9 @@ fn independent_panel_settings_and_session_calibration() {
         );
         let summary = &loaded.last_fit_feedback.as_ref().unwrap().summary;
         assert!(
-            summary.contains("χ²") && summary.contains("Good") && !summary.contains("Unweighted"),
+            summary.contains("deviance per degree of freedom 1")
+                && summary.contains("degrees of freedom unknown")
+                && !summary.contains("Unweighted"),
             "{summary}"
         );
         assert_eq!(

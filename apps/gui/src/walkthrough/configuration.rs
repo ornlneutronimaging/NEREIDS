@@ -52,6 +52,7 @@ pub(super) fn estimate_labels() {
     estimate.standard_error = Some(0.013061009210389857);
     gui.run_steps(2);
     gui.get_by_label("0.000 ± 0.013");
+    statistics::fit(&mut gui);
     let density = crate::quantity::DENSITY;
     assert_eq!(
         density.estimate(7.695e141, Some(4e140)),
@@ -751,3 +752,5 @@ pub(super) fn event_origins(gui: &mut Gui, root: &std::path::Path) {
 
 mod units;
 pub(super) use units::event_units;
+
+mod statistics;

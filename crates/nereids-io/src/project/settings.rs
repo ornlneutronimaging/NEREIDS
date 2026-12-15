@@ -326,3 +326,25 @@ struct CountsSettings {
     nodes_per_bin: usize,
     max_iterations: usize,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SavedMetric {
+    ChiSquare,
+    Unweighted,
+    /// Unit weights without residual scaling.
+    Unscaled,
+    Deviance,
+    #[default]
+    Unknown,
+}
+
+impl SavedMetric {
+    pub fn from_solver(solver: &str, estimated: bool) -> Self {
+        match solver {
+            "lm" | "normalized_transmission" if estimated => Self::Unweighted,
+            "lm" | "normalized_transmission" => Self::ChiSquare,
+            "raw_counts" => Self::Deviance,
+            _ => Self::Unknown,
+        }
+    }
+}
