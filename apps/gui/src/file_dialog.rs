@@ -725,6 +725,7 @@ pub(crate) fn on_resolution_file_picked(
     let (mode, invalidate): (&mut ResolutionMode, fn(&mut AppState)) = match target {
         ResolutionTarget::Configure => (&mut state.resolution_mode, |s| {
             s.transmission_settings.instrument = None;
+            s.counts_settings.instrument = None;
             s.settings_changed();
         }),
         ResolutionTarget::ForwardModel => (&mut state.fm_resolution_mode, |s| {
@@ -734,6 +735,7 @@ pub(crate) fn on_resolution_file_picked(
             s.detect_stale = true;
         }),
     };
+    let previous = mode.clone();
     let replaced_gaussian = matches!(mode, ResolutionMode::Gaussian { .. });
     if crate::widgets::design::apply_resolution_file(mode, path, flight_path_m) {
         if let ResolutionMode::Tabulated {
@@ -741,12 +743,15 @@ pub(crate) fn on_resolution_file_picked(
             ..
         } = mode
         {
+            let message = message.clone();
+            *mode = previous;
             state.notices.io(
                 crate::notice::Operation::Pulse,
-                nereids_io::error::IoError::InvalidParameter(message.clone()),
+                nereids_io::error::IoError::InvalidParameter(message),
             );
             return;
         }
+        let changed = matches!(target, ResolutionTarget::Configure) && !previous.same_pulse(mode);
         invalidate(state);
         if replaced_gaussian {
             state.notices.info(
@@ -754,6 +759,9 @@ pub(crate) fn on_resolution_file_picked(
                  while the dialog was open"
                     .into(),
             );
+        }
+        if changed {
+            state.clear_calibration("the pulse");
         }
     }
 }

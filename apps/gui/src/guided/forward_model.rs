@@ -69,7 +69,7 @@ pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         crate::file_dialog::ResolutionTarget::ForwardModel,
         state.expert,
     );
-    if res.changed {
+    if res.changed || res.permission_changed {
         state.fm_resolution_enabled = Some(res.enabled);
         state.fm_stale = true;
     }
@@ -245,6 +245,11 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let Some(plot_energies) = state.fm_energies.as_ref() else {
         return;
     };
+    if let Some(p) = &state.fm_provenance {
+        for span in &p.extensions {
+            ui.label(span.to_string());
+        }
+    }
     if state.fm_spectrum_axis == SpectrumAxis::TofMicroseconds
         && let Some(reason) =
             nereids_analysis::FlightPathReason::MeasuredTime.missing(state.geometry)
@@ -354,9 +359,11 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
             || state.resolution_enabled != enabled
             || state.resolution_mode != state.fm_resolution_mode)
     {
-        state.before_calibration = None;
-        state.calibration = None;
-        state.calibration_report = None;
+        if state.resolution_enabled != enabled
+            || !state.resolution_mode.same_pulse(&state.fm_resolution_mode)
+        {
+            state.clear_calibration("the pulse");
+        }
         state.resolution_enabled = enabled;
         state.resolution_mode = state.fm_resolution_mode.clone();
         let response = if enabled {

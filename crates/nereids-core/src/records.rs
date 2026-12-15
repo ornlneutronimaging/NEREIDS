@@ -432,6 +432,8 @@ pub struct PredictionProvenance {
     pub evaluations: Vec<MemberEvaluation>,
     #[serde(default)]
     pub library_spread_assessed: bool,
+    #[serde(default)]
+    pub extensions: Vec<TableExtension>,
     pub instrument: TransmissionInstrument,
     pub flight_path_m: Option<f64>,
 }

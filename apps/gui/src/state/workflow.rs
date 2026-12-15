@@ -246,6 +246,44 @@ pub(crate) enum ResolutionMode {
 }
 
 impl ResolutionMode {
+    pub(crate) fn same_pulse(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Moderator {
+                    shape: a, grid: g, ..
+                },
+                Self::Moderator {
+                    shape: b, grid: h, ..
+                },
+            ) => a == b && g == h,
+            (Self::Tabulated { data: Some(a), .. }, Self::Tabulated { data: Some(b), .. }) => {
+                Arc::ptr_eq(a, b)
+                    || (a.flight_path_m() == b.flight_path_m()
+                        && a.ref_energies() == b.ref_energies()
+                        && a.kernels() == b.kernels())
+            }
+            _ => self == other,
+        }
+    }
+
+    pub(crate) fn restore_table(state: &crate::state::AppState, path: PathBuf) -> Self {
+        let mut mode = Self::default();
+        crate::widgets::design::apply_resolution_file(
+            &mut mode,
+            path,
+            state.geometry.flight_path_m.unwrap_or_default(),
+        );
+        if let Self::Tabulated { data, .. } = &mut mode {
+            if state.transmission_settings.extend_response_nearest
+                && let Some(tab) = data
+            {
+                Arc::make_mut(tab).coverage =
+                    nereids_physics::resolution::KernelCoverage::nearest();
+            }
+        }
+        mode
+    }
+
     pub(crate) fn moderator() -> Self {
         Self::Moderator {
             shape: [None; 6],

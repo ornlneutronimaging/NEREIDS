@@ -72,9 +72,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             state.offset_subtracted = Some(false);
         }
         if previous_beamline != state.geometry {
-            state.before_calibration = None;
-            state.calibration = None;
-            state.calibration_report = None;
+            state.clear_calibration("the geometry");
             super::normalize::beamline_changed(state);
         }
     });
@@ -278,9 +276,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.expert,
     );
     if res.changed {
-        state.before_calibration = None;
-        state.calibration = None;
-        state.calibration_report = None;
+        state.clear_calibration("the pulse");
         state.resolution_enabled = res.enabled;
         let instrument = if res.enabled {
             state.resolution_mode.instrument()
@@ -289,6 +285,8 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         };
         state.transmission_settings.instrument = instrument.clone();
         state.counts_settings.instrument = instrument;
+    }
+    if res.changed || res.permission_changed {
         state.settings_changed();
     }
     ui.collapsing("Calibrate from a reference sample", |ui| {

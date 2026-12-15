@@ -17,9 +17,12 @@ fn pulse(path: f64) -> Resolution {
 }
 
 fn triangle(path: f64) -> Resolution {
-    Resolution::Tabulated(Arc::new(
-        TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", path).unwrap(),
-    ))
+    Resolution::Tabulated(Arc::new({
+        let mut t =
+            TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", path).unwrap();
+        t.coverage = KernelCoverage::nearest();
+        t
+    }))
 }
 
 #[test]
@@ -688,6 +691,12 @@ fn tabulated_midpoint_preserves_delay_and_width() {
     assert!(resolution.with_flight_path(f64::MAX).is_err());
     let t = EnergyScale::nominal(25.0).tof_us(4.0);
     let edges = [t + 1.0, t + 2.0, t + 3.0, t + 4.0, t + 5.0];
+    let outside = EnergyScale::nominal(25.).tof_us(32.);
+    assert!(
+        resolution
+            .detector_bin_probabilities(&[outside], &[outside, outside + 6.])
+            .is_err()
+    );
     let masses = resolution.detector_bin_probabilities(&[t], &edges).unwrap();
     for (p, expected) in masses[0].iter().zip([0.125, 0.375, 0.375, 0.125]) {
         assert!((p - expected).abs() < 1e-13);

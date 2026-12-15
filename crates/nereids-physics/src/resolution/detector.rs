@@ -467,7 +467,7 @@ impl DetectorQuadrature {
                 interpolation.push((start, coefficients));
             }
         }
-        Ok(Self {
+        let q = Self {
             grid,
             max_pre_origin_fraction,
             pre_origin_limit,
@@ -479,7 +479,9 @@ impl DetectorQuadrature {
             response,
             source,
             interpolation,
-        })
+        };
+        resolution.check_detector(&q, scale)?;
+        Ok(q)
     }
 
     fn omitted_fraction(
