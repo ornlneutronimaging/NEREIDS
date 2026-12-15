@@ -79,3 +79,19 @@ An empty pair supplies no observation even with known detector templates.
 For a free density the map requires positive totals in both arms, including
 when a finite bound alone could constrain the optimum. Rank failures
 identify the dependent columns.
+
+## Detector templates
+
+With open and sample backgrounds a and d, incident mean b and odds r,
+the two means are u = b + a and v = rb + d. At an interior maximum
+O/u + rS/v = 1 + r. Bisect this monotone equation on [0, O + S],
+then difference the resulting loss with respect to density, amplitude
+and both template scales. Eliminating b from the expected information
+leaves (b dr + dd − r da)²/(v + r²u). At b = 0 with an outward score
+the constrained beam is fixed. Density then has zero information.
+
+At zero odds and sample mean, a positive beam absorbs an open template
+derivative entirely. Zero means with a nonzero free derivative have
+no regular Fisher error. For relative mean change t, compute the loss
+reduction as (y − μ)t + y[log(1 + t) − t] through fifth order for
+|t| < 0.0001. This retains the 5×10⁻¹⁷ reduction at y = 1, μ = 1 + 10⁻⁸.
