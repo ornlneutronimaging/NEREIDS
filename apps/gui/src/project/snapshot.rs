@@ -267,6 +267,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         data_type: data_type.into(),
         flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
         delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
+        offset_subtracted: state.offset_subtracted,
         proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
         proton_charge_ob: state.proton_charge_ob.unwrap_or_default(),
         exposure_entered: Some(state.exposure_entered()),
