@@ -54,79 +54,6 @@ impl Layout {
     }
 }
 
-struct Roster {
-    included: Vec<usize>,
-    excluded: Vec<(usize, CountsError)>,
-}
-
-impl Roster {
-    fn new(
-        pixels: &[Option<CountsData>],
-        config: &CountsConfig,
-        layout: &Layout,
-    ) -> Result<Self, CountsError> {
-        let mut included = Vec::new();
-        let mut excluded = Vec::new();
-        let first = pixels
-            .iter()
-            .flatten()
-            .next()
-            .ok_or(CountsError::NoCounts)?;
-        let mut remaining = 0;
-        for (index, pixel) in pixels.iter().enumerate() {
-            let Some(data) = pixel else { continue };
-            data.validate()?;
-            if data.bin_edges_us != first.bin_edges_us
-                || data.exposure_ratio != first.exposure_ratio
-                || data.background.each_ref().map(Option::is_some)
-                    != first.background.each_ref().map(Option::is_some)
-            {
-                return Err(CountsError::InvalidInput(
-                    "Map pixels need common edges, exposures and detector template roles.",
-                ));
-            }
-            let bins = data.informative_bins();
-            let populated = |arm: &[u64]| {
-                arm.iter()
-                    .enumerate()
-                    .any(|(i, &v)| data.included(i) && v > 0)
-            };
-            let open = populated(&data.open);
-            let sample = populated(&data.sample);
-            let problem = if !open && !sample {
-                Some(CountsError::NoCounts)
-            } else if config.groups.iter().any(|g| g.density.free()) && (!open || !sample) {
-                Some(CountsError::EmptyDensityArm(if open {
-                    "sample"
-                } else {
-                    "open-beam"
-                }))
-            } else if bins < layout.local.len() {
-                Some(CountsError::Unidentifiable(
-                    "pixel terms from the included bins",
-                ))
-            } else {
-                None
-            };
-            if let Some(error) = problem {
-                excluded.push((index, error));
-            } else {
-                included.push(index);
-                remaining += bins - layout.local.len();
-            }
-        }
-        if included.is_empty() {
-            return Err(CountsError::NoCounts);
-        }
-        if remaining < layout.shared.len() {
-            return Err(CountsError::Unidentifiable(
-                "shared terms from the included bins",
-            ));
-        }
-        Ok(Self { included, excluded })
-    }
-}
-
 fn inverse(info: &Matrix, columns: &[usize]) -> Result<Matrix, CountsError> {
     let block: Matrix = columns
         .iter()
@@ -180,37 +107,28 @@ pub(super) fn check_layout(mut data: CountsData, mut cfg: CountsConfig, cal: Cal
     let mut masked = data.clone();
     masked.excluded = Some([true; 3].into());
     let pixels = [None, Some(empty), Some(data.clone()), Some(masked)];
-    let roster = Roster::new(&pixels, &cfg, &layout).unwrap();
-    assert_eq!(roster.included, [2]);
-    assert!(matches!(
-        roster.excluded.as_slice(),
-        [
-            (1, CountsError::EmptyDensityArm("open-beam")),
-            (3, CountsError::NoCounts)
-        ]
-    ));
-    cfg.groups[0].density.lower = 0.;
-    let mut no_open = data.clone();
-    no_open.open.fill(0);
-    let mut blank = no_open.clone();
-    blank.sample.fill(0);
-    blank.background[0] = Some([1.; 3].into());
-    assert!(matches!(
-        Roster::new(&[Some(blank)], &cfg, &layout),
-        Err(CountsError::NoCounts)
-    ));
-    let roster = Roster::new(&[Some(no_open), Some(data.clone())], &cfg, &layout).unwrap();
-    assert_eq!(roster.included, [1]);
-    assert!(matches!(
-        roster.excluded[0].1,
-        CountsError::EmptyDensityArm("open-beam")
-    ));
-    data.excluded = Some([true, true, false].into());
-    assert!(matches!(
-        Roster::new(&[Some(data)], &cfg, &layout),
-        Err(CountsError::Unidentifiable(_))
-    ));
+    let roster = Roster::new(&pixels, &cfg).unwrap();
+    assert_eq!(roster.included, [1, 2]);
+    assert_eq!(roster.excluded[0].0, 0);
+    assert_eq!(roster.excluded[1].0, 3);
+    assert_eq!(layout.shared, [2]);
+    let mut bad = data;
+    bad.exposure_ratio = 0.;
+    let stop = Roster::new(&[None, Some(bad)], &cfg).err().unwrap();
+    assert_eq!(stop.excluded[0].0, 0);
+    assert_eq!(stop.pixel, Some(1));
+    assert_eq!(
+        Roster::new(&[None, None], &cfg)
+            .err()
+            .unwrap()
+            .excluded
+            .len(),
+        2
+    );
 }
+
+mod support;
+use support::Roster;
 
 mod score;
 pub(super) use score::check_score;
@@ -231,3 +149,5 @@ pub(super) use faces::check_faces;
 
 mod solve;
 pub(super) use solve::check_solve;
+
+pub(super) use support::check_support;
