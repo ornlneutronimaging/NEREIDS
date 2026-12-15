@@ -37,6 +37,10 @@ pub(crate) fn stop_message(distance: f64) -> String {
     )
 }
 
+pub fn stopped_early(termination: &str) -> bool {
+    matches!(termination, ROUNDOFF | SEARCH_STOP)
+}
+
 pub fn fit_caution(report: &FitReport) -> Option<&'static str> {
     if report.termination == SEARCH_STOP {
         Some(SEARCH_STOP)
@@ -222,7 +226,7 @@ pub(crate) fn store_pixel(
             out.termination[p] = match f.termination.as_str() {
                 STATISTICAL => 1,
                 STEP_SIZE => 2,
-                ROUNDOFF | SEARCH_STOP => ROUNDOFF_CODE,
+                stop if stopped_early(stop) => ROUNDOFF_CODE,
                 _ => 3,
             };
             if let Some(message) = f.stop_message {
@@ -358,4 +362,73 @@ pub(super) fn evaluation_library(
     } else {
         None
     }
+}
+
+/// Conditional mean and standard deviation of the counts deviance.
+pub struct DevianceReference {
+    pub mean: f64,
+    pub spread: f64,
+}
+
+/// Conditional deviance moments at the fitted probabilities, without a parameter-count correction.
+pub fn deviance_reference(report: &FitReport) -> Result<DevianceReference, &'static str> {
+    let missing = "counts spectra unavailable";
+    let counts = report.counts.as_ref().ok_or(missing)?;
+    let settings = &report.provenance.settings;
+    for (arm, name) in ["open background", "sample background"].iter().enumerate() {
+        if let Some(shape) = &settings.background_shapes[arm]
+            && shape.iter().any(|&v| v != 0.)
+            && report
+                .estimates
+                .iter()
+                .find(|e| e.name == *name)
+                .map(|e| e.value)
+                .or(match settings.background_scales[arm] {
+                    FitParameter::Fixed(x) => Some(x),
+                    _ => None,
+                })
+                != Some(0.)
+        {
+            return Err("additive detector background");
+        }
+    }
+    let len = counts.sample.len();
+    if len == 0
+        || [
+            counts.open.len(),
+            counts.expected_sample.len(),
+            counts.expected_open.len(),
+            report.residuals.values.len(),
+        ]
+        .iter()
+        .any(|&n| n != len)
+    {
+        return Err(missing);
+    }
+    let (mut mean, mut variance) = (0., 0.);
+    for i in 0..len {
+        if report.residuals.values[i].is_none() {
+            continue;
+        }
+        let n = counts.sample[i]
+            .checked_add(counts.open[i])
+            .ok_or("count total too large")?;
+        if n == 0 {
+            continue;
+        }
+        let (s, o) = (counts.expected_sample[i], counts.expected_open[i]);
+        let sum = s + o;
+        if !sum.is_finite() || s < 0. || o < 0. || (sum - n as f64).abs() > 8. * f64::EPSILON * sum
+        {
+            return Err("fitted means incompatible with bin totals");
+        }
+        let (m, v) =
+            nereids_counts::binomial_deviance(n, s.min(o) / sum).ok_or("count total too large")?;
+        mean += m;
+        variance += v;
+    }
+    Ok(DevianceReference {
+        mean,
+        spread: variance.sqrt(),
+    })
 }

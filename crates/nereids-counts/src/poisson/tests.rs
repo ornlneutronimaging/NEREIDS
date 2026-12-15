@@ -132,6 +132,7 @@ fn held_transmission() {
 
 #[test]
 fn deviance_values() {
+    crate::reference::enumeration();
     let y = [Some(0), Some(2), Some(4), None, Some(0)];
     let mu = [3.0, 1.0, 8.0, f64::NAN, 0.0];
     close(
