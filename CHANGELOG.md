@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Linked projects record SHA-256 source fingerprints. Opening a project
   warns about changed files and keeps the saved results and inputs.
+  Resuming settings checks sources too. Loading different sample content
+  at the same path clears the calibration reference entries.
 
 - Python predictions keep their response through pickling and explicit
   copies. Gathers, casts and NumPy outputs lose the original record.
