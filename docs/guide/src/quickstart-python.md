@@ -126,8 +126,10 @@ energies = nereids.tof_to_energy_centers(
 )
 ```
 
-NeXus counts are loaded in ascending TOF order. Reverse axis 0 before fitting
-against the ascending energy centers returned by `tof_to_energy_centers(...)`.
+Keep both count arms and their measured edges in ascending detector time
+for fitting. Call `nereids.require_matching_edges(sample.tof_edges_us,
+open_beam.tof_edges_us)` first. For an ascending energy plot only,
+reverse the frame axis to match `tof_to_energy_centers(...)`.
 The [Data I/O and NeXus/TOF](./data-io.md) chapter covers the full workflow.
 
 ## Detectability Analysis

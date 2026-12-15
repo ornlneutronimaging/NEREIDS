@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- The TIFF and spatial mapping examples fit paired counts in detector order.
+
 - MCP verifies measurement type before fitting and retains both count arms and exposure in spectrum exports.
 
 - Transmission reports disclose unchecked weights and residual scaling. Regional fits reject invalid uncertainties in included bins.
