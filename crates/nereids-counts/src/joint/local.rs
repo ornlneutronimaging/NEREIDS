@@ -56,7 +56,9 @@ pub(super) fn block(
         for (i, &j) in live.iter().enumerate() {
             strict[i][i] -= margin[j];
         }
-        invert_information(&strict, &ids)?;
+        invert_information(&strict, &ids).inspect_err(|_| {
+            super::coverage::RANK.set(Some(invert_information(&free, &ids).is_ok()));
+        })?;
     }
     let inv = invert_information(&free, &ids)?;
     for (row, &i) in live.iter().enumerate() {

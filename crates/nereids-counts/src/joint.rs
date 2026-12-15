@@ -231,3 +231,6 @@ pub(super) use grid::check_grid;
 pub(super) use grid::check_reference;
 
 pub(super) use grid::report::check_report;
+
+mod coverage;
+pub(super) use coverage::check_coverage;

@@ -72,6 +72,7 @@ fn joint(dt: f64, noisy: bool) -> CountsFit {
 #[test]
 #[ignore = "slow: free-gas quadrature across three detector widths"]
 fn joint_grid_recovery() {
+    crate::joint::check_coverage(material(26, 56, 55., 50., 0.00035), calibration());
     crate::joint::check_reference(
         material(26, 56, 55., 50., 0.00035),
         calibration(),
