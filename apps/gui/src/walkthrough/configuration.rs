@@ -444,3 +444,60 @@ pub(super) fn bin_window(gui: &mut Gui) {
     number(gui, "Start", 400.);
     number(gui, "End", 560.);
 }
+
+pub(super) fn check_statistics(report: &str) {
+    assert!(report.contains("| Hf | 1.000000e0 |"));
+    assert!(report.contains("Pixel errors may be correlated"));
+}
+pub(super) fn map_outcomes(gui: &mut Gui, original: &nereids_analysis::MapReport) {
+    use nereids_analysis::{PixelCounts, ROUNDOFF_CODE, pixel_counts, pixel_status};
+    press(gui, "Summary");
+    gui.get_by_label_contains("Converged: 2 · stopped at round-off: 0 · failed: 0");
+    gui.get_by_label_contains("Pixel errors may be correlated");
+    press(gui, "Fit");
+    let mut map = original.clone();
+    for m in map.estimates.values_mut() {
+        m.bound[[0, 0]] = 1;
+        m.determined[[0, 0]] = 0;
+        m.bound[[0, 1]] = 3;
+        m.determined[[0, 1]] = 1;
+    }
+    map.termination[[0, 1]] = ROUNDOFF_CODE;
+    assert_eq!(
+        pixel_counts(&map),
+        PixelCounts {
+            roundoff: 1,
+            on_bound: 1,
+            not_estimable: 1
+        }
+    );
+    let (view, _) = crate::fit_display::MapDisplay::from_report(std::sync::Arc::new(map.clone()));
+    assert!(
+        view.outcomes()
+            .contains("Converged: 1 · stopped at round-off: 1 · failed: 0")
+    );
+    let values = ndarray::arr2(&[[2., 12.]]);
+    assert_eq!(
+        nereids_analysis::map_mean(&values, &view.converged_map),
+        Some(2.)
+    );
+    let file = tempfile::NamedTempFile::new().unwrap();
+    nereids_io::export::export_markdown_summary(
+        file.path(),
+        &["Hf".to_string()],
+        &[values],
+        &view.converged_map,
+        &view.outcomes(),
+        &[],
+    )
+    .unwrap();
+    let summary = std::fs::read_to_string(file.path()).unwrap();
+    assert!(summary.contains("| Hf | 2.000000e0 |") && summary.contains("stopped at round-off: 1"));
+    map.status[[0, 0]] = pixel_status::MODEL;
+    let (view, _) = crate::fit_display::MapDisplay::from_report(std::sync::Arc::new(map));
+    assert!(view.outcomes().contains("failed: 1"));
+    assert!(
+        view.outcomes()
+            .contains("0 on a bound · 0 with a parameter not estimable")
+    );
+}
