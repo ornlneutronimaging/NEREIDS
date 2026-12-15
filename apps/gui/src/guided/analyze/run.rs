@@ -23,6 +23,7 @@ struct Panel {
 fn dataset(
     state: &AppState,
     norm: Option<&NormalizedData>,
+    replay: Option<&nereids_analysis::MapReport>,
 ) -> Result<Dataset, nereids_analysis::AnalysisError> {
     let measurement = if state.input_mode != crate::state::InputMode::TransmissionTiff
         && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
@@ -30,13 +31,16 @@ fn dataset(
         Measurement::Counts {
             sample: sample.clone(),
             open_beam: open_beam.clone(),
-            exposure: state.exposure()?,
+            exposure: match replay.and_then(|m| m.provenance.exposure) {
+                Some(stored) => stored.for_replay(),
+                None => state.exposure()?,
+            },
         }
     } else {
         let norm = norm.ok_or_else(crate::notice::operation::missing_spectrum)?;
         let uncertainty = nereids_analysis::transmission_uncertainty(
             (!state.uncertainty_is_estimated).then(|| norm.uncertainty.clone()),
-            state.unweighted,
+            replay.map_or(state.unweighted, |m| m.unweighted),
         )?;
         Measurement::Transmission {
             values: state
@@ -50,7 +54,10 @@ fn dataset(
             uncertainty,
         }
     };
-    let axis = measured_axis(state)?;
+    let axis = match replay {
+        Some(map) => map.provenance.axis.clone(),
+        None => measured_axis(state)?,
+    };
     Ok(Dataset {
         axis,
         geometry: state.geometry,
@@ -97,7 +104,7 @@ pub(crate) fn inspect(
         {
             return Err(crate::notice::operation::missing_uncertainties());
         }
-        let data = dataset(state, state.normalized.as_deref())?;
+        let data = dataset(state, state.normalized.as_deref(), Some(map))?;
         let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings)?;
         Arc::new((data, isotopes))
     };
@@ -135,7 +142,7 @@ impl Panel {
         };
         let settings = crate::panel_settings::settings(state, path)?;
         let isotopes = crate::panel_settings::isotopes(state, &settings)?;
-        let dataset = dataset(state, state.normalized.as_deref())?;
+        let dataset = dataset(state, state.normalized.as_deref(), None)?;
         Ok(Self {
             dataset,
             settings,
@@ -219,7 +226,7 @@ pub(crate) fn display_spectrum(
         )
         .map_err(|e| e.to_string());
     }
-    let data = dataset(state, Some(norm)).map_err(|e| e.to_string())?;
+    let data = dataset(state, Some(norm), None).map_err(|e| e.to_string())?;
     nereids_analysis::spectrum(&data, &selection).map_err(|e| e.to_string())
 }
 
