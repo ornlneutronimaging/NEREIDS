@@ -2147,7 +2147,7 @@ source = "E = m L²/(2(t-t0)²) evaluated at each measured time midpoint. Two in
 
 ["nereids-analysis::tests::defaults_and_quality"]
 kind = "consistency"
-source = "GUI design section 4, docs/guide/src/defaults.md. Reduced chi-square and deviance use their degrees of freedom and thresholds at 2 and 5."
+source = "A chi-square variate with n degrees of freedom has mean n and variance 2n. The reduced statistic has mean 1 and variance 2/n."
 
 ["nereids-analysis::tests::actionable_messages"]
 kind = "consistency"

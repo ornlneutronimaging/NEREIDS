@@ -503,6 +503,11 @@ pub fn markdown() -> String {
             "Transmission used the interior count for scaling",
         ),
         (
+            "Reduced fit statistic",
+            "For a weighted fit with n positive degrees of freedom the approximate reference is 1 ± √(2/n).".into(),
+            "Ratings at 2 and 5",
+        ),
+        (
             "Region transmission",
             "Sum both count arms before normalization. Without counts, warn about unchecked low-count bias when averaging multiple pixel transmissions.".into(),
             "Map nuisance fits averaged pixel transmissions",

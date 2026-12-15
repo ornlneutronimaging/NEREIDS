@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- The GUI compares the reduced fit statistic with its approximate expected
+  spread for the fit's degrees of freedom. Unweighted fits have no reference.
+
 - NeXus histogram and imaging event times require units in the file or
   from the user. The GUI identifies a subtracted file offset at zero origin.
 

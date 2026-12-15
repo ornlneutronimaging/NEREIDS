@@ -653,7 +653,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     ));
     gui.get_by_label_contains("deviance per degree of freedom");
     assert!(
-        gui.query_by_label_contains("Unweighted · not judged")
+        gui.query_by_label_contains("Unweighted, no reference")
             .is_none()
     );
     let restored = gui.state().state.pixel_fit_result.as_ref().unwrap();
