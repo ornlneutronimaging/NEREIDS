@@ -1982,7 +1982,7 @@ source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 
 
 ["nereids-gui::bin/nereids-gui::walkthrough::both_panels_fit_and_restore_a_pixel"]
 kind = "closed-form"
-source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. One zero open-beam bin reduces the usable observations from 16 to 15 in one pixel. Export labels Hf, Fe-56 and W correspond to map values 1, 2 and 3."
+source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. With one zero open-beam bin, all 800 sample counts enter the Poisson estimate ln(1500/800). Export labels Hf, Fe-56 and W correspond to map values 1, 2 and 3."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_region_on_measured_edges"]
 kind = "closed-form"

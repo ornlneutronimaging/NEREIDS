@@ -107,9 +107,11 @@ slider to check another frame. If you supplied transmission directly, use
 ## Analyze
 
 Choose **Pixel** as the fit target and click a pixel on the detector image.
-The spectrum follows your selection. **Counts** fits the sample and open beam
-together. **Transmission** fits their normalized ratio and also works when
-the original counts are unavailable.
+The spectrum follows your selection. The estimator follows the input.
+**Counts** fits the sample and open beam together, including bins with
+sample counts and zero open-beam counts. **Transmission** fits supplied
+transmission data. Saved fits of paired ratios remain visible. Fitting
+the pair again uses the counts likelihood.
 
 Enter **Temperature** in kelvin. Leave it fixed or select **Fit temperature** to use it as a starting value. Use **Limit fit window** to
 restrict the energy interval. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
