@@ -122,3 +122,12 @@ has variance 10⁶ after elimination. Four unit columns orthogonal to the
 local span yield variance 1/4096 over 4096 pixels, regardless of correlation
 within that span. If two local columns coincide, neither coefficient is
 separately determined. Retain the span and the shared residual rows.
+
+## Constrained covariance and mixed summaries
+
+For each of two pixels take local columns (2,0,0), (0,3,0) and
+shared column (1,−1,√2). Observations (3,2,√2) put every coefficient
+at one and the projected norm at √30. The dense covariance entries
+for first local and shared are 5/16, −1/8 and 1/4. Their sum has
+variance 5/16 and their difference 13/16. Constraining the first local
+coefficient reduces the shared variance from 1/4 to 1/5.
