@@ -37,6 +37,12 @@ For an already normalized stack, select **Pre-normalized transmission**.
 Supply uncertainties for each observation or explicitly choose an unweighted
 fit. Unweighted fits scale the reported errors by the residual variance.
 
+If a NeXus time axis lacks units, choose the detector time unit separately
+for the sample and open beam. **File offset subtracted** beside a zero
+origin means the reader subtracted the recorded offset from the axis.
+The origin was not measured. Earlier projects and sessions keep a saved
+zero and warn when the offset correction cannot be verified.
+
 For a NeXus histogram with multiple rotation angles, enter a zero-based
 **Angle index** and choose **Use this angle**, or choose **Sum all angles**.
 Make this choice separately for the sample and the open beam. The log

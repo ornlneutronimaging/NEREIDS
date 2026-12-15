@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- NeXus histogram and imaging event times require units in the file or
+  from the user. The GUI identifies a subtracted file offset at zero origin.
+
 - Enter the bin count and time window for NeXus events. The GUI shows the
   energy range for the flight path before binning.
 
