@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- MCP tools report the energy grid, concentration per trace, starting
+  densities, per-pixel input errors and effective spectrum errors. Named
+  uncertainty and mask arrays must exist.
+
 - MCP tools return parser and fit warnings. Read the isotope list from
   `isotopes` and the detectability survey from `results`.
 
