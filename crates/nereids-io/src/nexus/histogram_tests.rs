@@ -46,6 +46,22 @@ fn histogram_angles_and_axes() {
     }
     let data = load_histogram(&shifted, MultiAngleMode::Sum).unwrap();
     assert_eq!(data.tof_edges_us, [0.75, 2.75, 8.75]);
+    for offset in [1000., 1100.] {
+        hdf5::File::open_rw(&shifted)
+            .unwrap()
+            .group("entry")
+            .unwrap()
+            .attr("tof_offset_ns")
+            .unwrap()
+            .write_scalar(&offset)
+            .unwrap();
+        assert!(
+            load_histogram(&shifted, MultiAngleMode::Sum)
+                .unwrap_err()
+                .to_string()
+                .contains("positive")
+        );
+    }
 }
 
 #[test]

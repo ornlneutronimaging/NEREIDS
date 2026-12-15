@@ -7,7 +7,6 @@ use egui_kittest::{
 };
 use std::time::{Duration, Instant};
 type Gui = Harness<'static, NereidsApp>;
-
 pub(crate) fn copy_fixture(root: &std::path::Path, name: &str) -> std::path::PathBuf {
     let file = root.join(name);
     std::fs::copy(
@@ -181,6 +180,7 @@ fn accessible_workflow_steps() {
     assert!(gui.state().state.normalized.is_none());
     pick(&mut gui, "Choose open beam", &histogram);
     press(&mut gui, "Continue to Set up");
+    gui.get_by_label("file offset subtracted");
     gui.get(By::new().role(Role::SpinButton).label("Flight path"))
         .click();
     gui.run_steps(4);
@@ -671,12 +671,12 @@ fn both_panels_fit_and_restore_a_pixel() {
 }
 #[test]
 fn input_reports() {
+    configuration::event_units();
     let dir = tempfile::tempdir().unwrap();
     configuration::tiff_prompts(dir.path());
     configuration::event_origins(&mut start(), dir.path());
     failures::inputs(&mut start(), dir.path(), &mut |_, _| {});
 }
-
 fn select_no_broadening(gui: &mut Gui) {
     step(gui, GuidedStep::Configure);
     combo(gui, "Family", "None");

@@ -388,6 +388,24 @@ fn independent_panel_settings_and_session_calibration() {
     state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
     assert_eq!((restored.event_height, restored.event_width), (200, 300));
     assert!(restored.draft_binning().is_none());
+    for saved in [Some(false), Some(true), None] {
+        let mut snap = snapshot_from_state(&AppState::default());
+        snap.input_mode = "hdf5_event".into();
+        snap.delay_us = 0.;
+        snap.offset_subtracted = saved;
+        save_project(&path, &snap).unwrap();
+        let mut s = AppState::default();
+        state_from_snapshot(load_project(&path).unwrap(), &mut s, &path).unwrap();
+        assert_eq!(s.geometry.time_zero_us, Some(0.));
+        assert_eq!(s.offset_subtracted, saved);
+        assert_eq!(
+            s.notices.latest.detail.contains("file offset"),
+            saved.is_none()
+        );
+    }
+    let mut tiff = AppState::default();
+    tiff.geometry.time_zero_us = Some(0.);
+    assert!(tiff.restore_offset(None).is_none());
     for (entered, bins, expected) in [
         (false, 500, None),
         (false, 501, Some(501.)),

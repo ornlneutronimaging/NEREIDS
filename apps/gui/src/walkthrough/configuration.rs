@@ -290,6 +290,30 @@ pub(super) fn configure(gui: &mut Gui) {
 }
 
 pub(super) fn angle_selection() {
+    let events =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/events.h5");
+    let mut gui = start();
+    pick(&mut gui, "Open data", &events);
+    activate(&mut gui, Role::CheckBox, "Expert");
+    for (label, value) in [
+        ("Bins", 2.),
+        ("Start", 1.),
+        ("End", 3.),
+        ("Height", 1.),
+        ("Width", 2.),
+    ] {
+        number(&mut gui, label, value);
+    }
+    activate(&mut gui, Role::CheckBox, "Expert");
+    press(&mut gui, "Bin events");
+    assert!(gui.state().state.sample_data.is_none());
+    gui.get_by_label_contains("Sample time units are missing");
+    press(&mut gui, "ns");
+    assert_eq!(gui.state().state.sample_data.as_ref().unwrap().sum(), 3.);
+    pick(&mut gui, "Choose open beam", &events);
+    gui.get_by_label_contains("Open beam time units are missing");
+    press(&mut gui, "ns");
+    assert_eq!(gui.state().state.open_beam_data.as_ref().unwrap().sum(), 3.);
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5");
     let mut gui = start();
@@ -724,3 +748,6 @@ pub(super) fn event_origins(gui: &mut Gui, root: &std::path::Path) {
         );
     }
 }
+
+mod units;
+pub(super) use units::event_units;
