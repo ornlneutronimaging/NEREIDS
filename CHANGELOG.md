@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Fits and calibrations report the energy span of the selected bin centres
+  on the fitted scale. The selected bins stay fixed during optimization.
+
 - The GUI asks whether to select one angle or sum all angles before loading
   a multi-angle NeXus histogram, separately for the sample and open beam.
 

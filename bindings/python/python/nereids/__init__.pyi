@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 from typing import Any, Callable, Literal
-
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
@@ -71,6 +70,7 @@ class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
     bound_parameters: list[str]
     errors_conditional: bool
+    used_energy_range_ev: list[float] | None
     fitted_calibration: Calibration | None
     detected_count: int
     exposure_source: str | None
@@ -142,7 +142,6 @@ class CountsDidNotConverge(FitDidNotConverge):
     omission_repeats: int | None
     omission_limit_reached: bool
 class TransmissionDidNotConverge(FitDidNotConverge): ...
-
 
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
@@ -477,6 +476,7 @@ class TransmissionFit:
     """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
     bound_parameters: list[str]
     errors_conditional: bool
+    used_energy_range_ev: list[float] | None
     detected_count: int
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool

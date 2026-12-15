@@ -96,7 +96,7 @@ def test_weighted_normalization_and_fit_window():
     assert stats["provenance"]["used_energy_range_ev"] == pytest.approx(expected)
     shifted = nereids.fit_transmission(clock, y, errors, isotope, **geometry)
     assert shifted.used_energy_range_ev == pytest.approx(expected)
-    assert sum(r is not None for r in shifted._report.residuals.values) == 178
+    assert np.isfinite(shifted._report.residuals.values).sum() == 178
     isotope, times, _, sigma = _reference()
     times, sigma = times[:4], sigma[:4] * [2, 4, 1, 0]
     fit = nereids.fit_transmission(times, [1, 2, 3, np.nan], sigma, [(isotope[0][0], 0.)],
