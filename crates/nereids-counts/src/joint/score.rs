@@ -5,7 +5,7 @@ use crate::poisson::bin_deviance;
 pub(super) struct Terms {
     pub(super) loss: f64,
     pub(super) score: Vec<f64>,
-    pub(super) info: Matrix,
+    pub(super) rows: Matrix,
     pub(super) observations: Vec<(f64, f64)>,
 }
 
@@ -15,7 +15,7 @@ impl Terms {
             loss: 0.,
             observations: vec![],
             score: vec![0.; n],
-            info: vec![vec![0.; n]; n],
+            rows: vec![],
         }
     }
 
@@ -39,14 +39,20 @@ impl Terms {
         }
         self.observations.push((y, mu));
         self.loss += bin_deviance(y, mu);
-        let residual = if y == 0. { -1. } else { (y - mu) / mu };
-        for (i, &a) in jac.iter().enumerate() {
-            self.score[i] += a * residual;
-            if mu > 0. {
-                for (cell, &b) in self.info[i].iter_mut().zip(jac) {
-                    *cell += (a / mu.sqrt()) * (b / mu.sqrt());
-                }
+        if mu > 0. {
+            let root = mu.sqrt();
+            let residual = (y - mu) / root;
+            let mut row = Vec::with_capacity(jac.len() + 1);
+            for (s, &derivative) in self.score.iter_mut().zip(jac) {
+                let column = derivative / root;
+                *s += derivative * ((y - mu) / mu);
+                row.push(column);
             }
+            row.push(residual);
+            if row.iter().any(|x| !x.is_finite()) {
+                return Err(CountsError::NumericalRange);
+            }
+            self.rows.push(row);
         }
         Ok(())
     }
@@ -87,13 +93,7 @@ impl Terms {
                 )?;
             }
         }
-        if !out.loss.is_finite()
-            || out
-                .score
-                .iter()
-                .chain(out.info.iter().flatten())
-                .any(|x| !x.is_finite())
-        {
+        if !out.loss.is_finite() || out.score.iter().any(|x| !x.is_finite()) {
             return Err(CountsError::NumericalRange);
         }
         Ok(out)
@@ -119,12 +119,16 @@ fn independent_loss(r: f64, a: f64, d: f64) -> (f64, f64) {
 }
 
 pub(crate) fn check_score(mut data: CountsData, mut cfg: CountsConfig, cal: Calibration) {
+    let gram = |t: &Terms, i: usize, j: usize| t.rows.iter().map(|r| r[i] * r[j]).sum::<f64>();
     let p = [cfg.groups[0].density];
     let mut test = Terms::zero(1);
     assert!(test.observe(0., 0., &[1.], &p).is_err());
     test.observe(0., 0., &[0.], &p).unwrap();
     test.observe(0., 0., &[1.], &[Parameter::fixed(0.)])
         .unwrap();
+    assert!(test.rows.is_empty());
+    test.observe(13., 4., &[3.], &p).unwrap();
+    assert_eq!(test.rows, [vec![1.5, 4.5]]);
     let pair = crate::profile::Pair {
         b: 1.,
         r: 0.,
@@ -153,8 +157,8 @@ pub(crate) fn check_score(mut data: CountsData, mut cfg: CountsConfig, cal: Cali
     let p = odds / (1. + odds);
     let weight = 180. * p * (1. - p);
     assert!((terms.score[0] + 2. * (80. - 180. * p)).abs() < 1e-10);
-    assert!((terms.info[0][0] - 4. * weight).abs() < 1e-10);
-    assert!((terms.info[0][2] + 2. * weight).abs() < 1e-10);
+    assert!((gram(&terms, 0, 0) - 4. * weight).abs() < 1e-10);
+    assert!((gram(&terms, 0, 2) + 2. * weight).abs() < 1e-10);
     assert!((terms.loss + 80. * p.ln() + 100. * (1. - p).ln()).abs() < 1e-10);
 
     data.excluded = Some([true, true, false].into());
@@ -174,7 +178,7 @@ pub(crate) fn check_score(mut data: CountsData, mut cfg: CountsConfig, cal: Cali
     assert!((terms.loss - loss).abs() < 1e-11);
     let denom = b * odds + 37. + odds * odds * (b + 13.);
     let slope = -2. * b * odds;
-    assert!((terms.info[0][0] - slope * slope / denom).abs() < 1e-10);
+    assert!((gram(&terms, 0, 0) - slope * slope / denom).abs() < 1e-10);
     for i in [0, 2, start, start + 1] {
         let mut plus = x.clone();
         let mut minus = x.clone();
@@ -186,7 +190,12 @@ pub(crate) fn check_score(mut data: CountsData, mut cfg: CountsConfig, cal: Cali
     data.background = [Some([0., 0., 200.].into()), Some([0., 0., 200.].into())];
     let model = CountsModel::new(&data, &cal, &cfg).unwrap();
     let terms = Terms::counts(&model, &x).unwrap();
-    assert_eq!(terms.info[0][0], 0.);
+    assert_eq!(gram(&terms, 0, 0), 0.);
+    assert_eq!(terms.rows.len(), 2);
+    assert!((terms.rows[0][start] - 200_f64.sqrt()).abs() < 1e-12);
+    assert_eq!(terms.rows[0][start + 1], 0.);
+    assert_eq!(terms.rows[1][start], 0.);
+    assert!((terms.rows[1][start + 1] - 200_f64.sqrt()).abs() < 1e-12);
     assert_eq!(terms.score[start], -100.);
     assert_eq!(terms.score[start + 1], -120.);
 }
