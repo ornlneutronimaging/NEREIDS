@@ -222,6 +222,15 @@ impl<'a> Prepared<'a> {
                     "supply increasing detector times and finite nonnegative incident rates",
                 ));
             }
+            if !config.extend_flux_nearest
+                && runs.iter().any(|&(lo, hi)| {
+                    f[0].0 > data.bin_edges_us[lo] || f[f.len() - 1].0 < data.bin_edges_us[hi]
+                })
+            {
+                return Err(CountsError::InvalidInput(
+                    "Supply incident flux across the bins or set extend_flux_nearest.",
+                ));
+            }
             if f.windows(2).any(|w| w[0].1 != w[1].1) {
                 source_knots.extend(f.iter().map(|(t, _)| t - scale.t0_us));
             }
@@ -753,26 +762,7 @@ impl<'a> CountsModel<'a> {
     }
 }
 
-impl PoissonModel for CountsModel<'_> {
-    fn has_background(&self) -> bool {
-        self.data.background.iter().any(Option::is_some)
-    }
-    fn bins(&self, _: &[Option<u64>]) -> usize {
-        self.data.informative_bins()
-    }
-    fn singular_information(&self, columns: &[usize]) -> PoissonError {
-        let names = crate::fit::counts_parameter_names(self.config, self.data);
-        crate::fit::singular_parameters(&names, columns)
-    }
-    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
-        let (mut o, s) = self.predict(p).map_err(PoissonError::Model)?;
-        o.extend(s);
-        Ok(o)
-    }
-    fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
-        self.jacobian(p).map_err(PoissonError::Model)
-    }
-}
+mod poisson;
 
 impl CountsModel<'_> {
     pub(crate) fn reference_residuals(&self, p: &[f64]) -> Result<Vec<Option<f64>>, CountsError> {

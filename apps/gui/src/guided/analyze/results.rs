@@ -417,6 +417,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             ui.label("Adding statistical and calibration variances assumes independent data. A shared open beam violates this assumption.");
         }
     }
+    if let Some(r) = report {
+        for span in &r.provenance.extensions {
+            ui.label(span.to_string());
+        }
+    }
     if let Some(warning) = report.and_then(|r| r.region_warning.as_deref()) {
         ui.label(warning);
     }
