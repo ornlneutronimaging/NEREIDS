@@ -300,6 +300,7 @@ impl SessionCache {
         state.preparation_error = None;
         state.input_mode = self.input_mode;
         state.kind_override = None;
+        state.angles = Default::default();
         state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
         state.geometry.time_zero_us = self.delay_us;
         let message = nereids_io::project::settings::temperature_notice(

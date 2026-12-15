@@ -38,6 +38,7 @@ pub(crate) fn choose_sample(state: &mut AppState) {
 
 fn select_kind(state: &mut AppState, kind: InputMode) {
     state.cached_session = None;
+    state.angles = Default::default();
     state.applied_event_params = None;
     state.invalidate_results();
     state.target = super::analyze::Selection::Pixel;
@@ -185,6 +186,9 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             }
             ui.label(name);
         });
+        if angles::ask(ui, state) {
+            return;
+        }
         if kind != InputMode::TransmissionTiff {
             ui.horizontal(|ui| {
                 let selected = state.open_beam_path.is_some()
@@ -433,6 +437,7 @@ fn clear_beam(state: &mut AppState) {
     state.unsaved = true;
     state.invalidate_fit_results();
     state.hdf5_ob_path = None;
+    state.angles.beam = Default::default();
     state.open_beam_path = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
@@ -571,15 +576,15 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
 
     state.invalidate_results();
 
-    match nereids_io::nexus::load_histogram(&path, nereids_io::nexus::MultiAngleMode::Sum) {
+    if angles::needs_choice(state, &path, false) {
+        return;
+    }
+    let mode = state.angles.sample;
+    match nereids_io::nexus::load_histogram(&path, mode) {
         Ok(data) => {
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
-            let angle_note = if data.n_rotation_angles > 1 {
-                format!(" ({} rotation angles summed)", data.n_rotation_angles)
-            } else {
-                String::new()
-            };
+            let angle_note = angles::description(mode, data.n_rotation_angles);
             state.notices.info(format!(
                 "HDF5 histogram loaded: {} frames, {}×{} px{angle_note}",
                 shape[0], shape[1], shape[2]
@@ -618,7 +623,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
             state.log_provenance(
                 ProvenanceEventKind::DataLoaded,
                 format!(
-                    "Loaded HDF5 histogram: {} frames ({}x{})",
+                    "Loaded HDF5 histogram: {} frames ({}x{}){angle_note}",
                     shape[0], shape[1], shape[2]
                 ),
             );
@@ -633,6 +638,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
     }
 }
 
+pub(crate) mod angles;
 mod tiff;
 pub(crate) use tiff::load_all_data;
 use tiff::on_tiff_sample_picked;
@@ -698,19 +704,25 @@ pub(crate) fn on_hdf5_ob_picked(
     let result = if let Some(params) = event_params {
         nereids_io::nexus::load_nexus_events(&path, params)
     } else {
-        nereids_io::nexus::load_histogram(&path, nereids_io::nexus::MultiAngleMode::Sum)
+        if angles::needs_choice(state, &path, true) {
+            return;
+        }
+        nereids_io::nexus::load_histogram(&path, state.angles.beam)
     };
     match result {
         Ok(ob) => {
+            state.load_error = false;
             let n_rotation_angles = ob.n_rotation_angles;
             state.open_beam_data = Some(Arc::new(ob.counts));
             state.open_beam_tof_axis = Some(Arc::new(ob.tof_edges_us));
             state.hdf5_ob_path = Some(path);
-            let angle_note = if n_rotation_angles > 1 {
-                format!(" ({} rotation angles summed)", n_rotation_angles)
-            } else {
-                String::new()
-            };
+            let angle_note = angles::description(state.angles.beam, n_rotation_angles);
+            if !angle_note.is_empty() {
+                state.log_provenance(
+                    ProvenanceEventKind::DataLoaded,
+                    format!("Open beam{angle_note}"),
+                );
+            }
             state.notices.info(format!("Open beam loaded{angle_note}"));
             validate_open_beam(state);
         }

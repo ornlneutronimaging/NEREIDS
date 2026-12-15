@@ -158,6 +158,7 @@ fn check_job_wake() {
 
 #[test]
 fn accessible_workflow_steps() {
+    configuration::angle_selection();
     access::contracts();
     let mut gui = start();
     assert!(!gui.state().state.expert);
@@ -238,7 +239,7 @@ fn accessible_workflow_steps() {
     access::preferences();
 }
 
-mod configuration;
+pub(crate) mod configuration;
 pub(crate) mod fixture;
 
 use configuration::{add_iron, configure, finish_selection};

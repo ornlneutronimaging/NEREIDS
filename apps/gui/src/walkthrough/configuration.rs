@@ -288,3 +288,89 @@ pub(super) fn configure(gui: &mut Gui) {
         }
     ));
 }
+
+pub(super) fn angle_selection() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5");
+    let mut gui = start();
+    pick(&mut gui, "Open data", &path);
+    assert!(gui.state().state.sample_data.is_none());
+    gui.get_by_label("Sample has 2 rotation angles. Indices start at 0.");
+    number(&mut gui, "Angle index", 1.);
+    press(&mut gui, "Use this angle");
+    assert_eq!(
+        gui.state().state.sample_data.as_ref().unwrap()[[0, 0, 0]],
+        9.
+    );
+    pick(&mut gui, "Choose open beam", &path);
+    assert!(gui.state().state.open_beam_data.is_none());
+    gui.get_by_label("Open beam has 2 rotation angles. Indices start at 0.");
+    press(&mut gui, "Sum all angles");
+    assert_eq!(
+        gui.state().state.open_beam_data.as_ref().unwrap()[[0, 0, 0]],
+        10.
+    );
+}
+
+pub(crate) fn replace_beam(dir: &std::path::Path) {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io");
+    let sample = data.join("angles.h5");
+    let beam = dir.join("beam.h5");
+    let other = dir.join("other.h5");
+    std::fs::copy(&sample, &beam).unwrap();
+    std::fs::copy(&sample, &other).unwrap();
+    let mut gui = start();
+    pick(&mut gui, "Open data", &sample);
+    press(&mut gui, "Sum all angles");
+    pick(&mut gui, "Choose open beam", &beam);
+    press(&mut gui, "Sum all angles");
+    let s = &mut gui.state_mut().state;
+    s.geometry.flight_path_m = Some(25.);
+    s.geometry.time_zero_us = Some(0.);
+    s.counts_charge_ratio_override = Some(1.);
+    crate::guided::normalize::prepare_transmission(s);
+    assert_eq!(s.normalized.as_ref().unwrap().transmission[[0, 0, 0]], 1.);
+    s.expert = true;
+    gui.run_steps(3);
+    std::fs::copy(data.join("bad_time.h5"), &beam).unwrap();
+    dispatch(&mut gui, Role::Button, "Reload files");
+    dispatch(&mut gui, Role::Button, "Replace");
+    pick_path(&mut gui, "Choose another beam", &other);
+    dispatch(&mut gui, Role::Button, "Replace");
+    number(&mut gui, "Angle index", 1.);
+    dispatch(&mut gui, Role::Button, "Use this angle");
+    let s = &mut gui.state_mut().state;
+    assert_eq!(s.hdf5_ob_path.as_ref(), Some(&other));
+    assert_eq!(s.open_beam_data.as_ref().unwrap()[[0, 0, 0]], 9.);
+    assert_eq!(s.open_beam_tof_axis.as_deref().unwrap(), &[1., 3., 9.]);
+    assert!(
+        s.provenance_log
+            .last()
+            .unwrap()
+            .message
+            .contains("Open beam (rotation angle index 1")
+    );
+    assert!(s.normalized.is_none());
+    crate::guided::normalize::prepare_transmission(s);
+    assert_eq!(
+        s.normalized.as_ref().unwrap().transmission[[0, 0, 0]],
+        10. / 9.
+    );
+    let normalized = s.normalized.clone().unwrap();
+    s.angles = Default::default();
+    s.unsaved = false;
+    s.map_changed = Ok(true);
+    gui.run_steps(2);
+    dispatch(&mut gui, Role::Button, "Reload files");
+    dispatch(&mut gui, Role::Button, "Replace");
+    dispatch(&mut gui, Role::Button, "Sum all angles");
+    gui.get_by_label("Open beam has 2 rotation angles. Indices start at 0.");
+    dispatch(&mut gui, Role::Button, "Cancel");
+    let s = &gui.state().state;
+    assert!(!s.unsaved && s.map_changed == Ok(true));
+    assert!(std::sync::Arc::ptr_eq(
+        &normalized,
+        s.normalized.as_ref().unwrap()
+    ));
+    assert_eq!(s.angles.sample, nereids_io::nexus::MultiAngleMode::Error);
+}
