@@ -541,7 +541,9 @@ fn independent_panel_settings_and_session_calibration() {
         );
         let summary = &loaded.last_fit_feedback.as_ref().unwrap().summary;
         assert!(
-            summary.contains("χ²") && summary.contains("Good") && !summary.contains("Unweighted"),
+            summary.contains("deviance per degree of freedom 1")
+                && summary.contains("degrees of freedom unknown")
+                && !summary.contains("Unweighted"),
             "{summary}"
         );
         assert_eq!(
