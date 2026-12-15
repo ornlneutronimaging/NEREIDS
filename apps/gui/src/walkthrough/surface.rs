@@ -1,5 +1,8 @@
+mod recording;
 use super::*;
 use crate::state::{FitInput, InputMode};
+pub(super) use recording::Layout;
+pub(crate) use recording::{record_card, record_field, record_plot, record_title};
 use std::path::Path;
 use tiff::encoder::{TiffEncoder, colortype::Gray32Float};
 
@@ -767,34 +770,4 @@ fn extras(gui: &mut Gui) {
     press(gui, "Periodic table");
     press(gui, "Close");
     tools::tool_round_trip(gui, |_, _| {});
-}
-
-#[derive(Clone, Default)]
-pub(super) struct Layout {
-    title: Option<(egui::Rect, egui::Rect)>,
-    pub(super) fields: Vec<(egui::Rect, egui::Rect)>,
-    cards: Vec<egui::Rect>,
-    plot: Option<egui::Rect>,
-}
-
-fn record(ctx: &egui::Context, apply: impl FnOnce(&mut Layout)) {
-    ctx.data_mut(|d| apply(d.get_temp_mut_or_default(egui::Id::new("layout"))));
-}
-
-pub(crate) fn record_title(ctx: &egui::Context, label: egui::Rect, control: egui::Rect) {
-    record(ctx, |m| {
-        *m = Layout {
-            title: Some((label, control)),
-            ..Default::default()
-        }
-    });
-}
-pub(crate) fn record_field(ctx: &egui::Context, label: egui::Rect, control: egui::Rect) {
-    record(ctx, |m| m.fields.push((label, control)));
-}
-pub(crate) fn record_card(ctx: &egui::Context, card: egui::Rect) {
-    record(ctx, |m| m.cards.push(card));
-}
-pub(crate) fn record_plot(ctx: &egui::Context, rect: egui::Rect) {
-    record(ctx, |m| m.plot = Some(rect));
 }

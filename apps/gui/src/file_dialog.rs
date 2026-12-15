@@ -667,7 +667,7 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
                     crate::guided::configure::install_local_endf(state, &path, library)
                 }
                 TiffOpenBeam => load::on_tiff_open_beam_picked(state, path),
-                SpectrumFile => load::on_spectrum_picked(state, path),
+                SpectrumFile => state.tiff.axis = Some(path),
                 Hdf5OpenBeam { mode, event_params } => {
                     state.angles.beam = Default::default();
                     load::on_hdf5_ob_picked(
@@ -682,7 +682,7 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
                 ResolutionFile(target) => on_resolution_file_picked(state, target, path),
                 _ => unreachable!(),
             }
-            if matches!(op, Op::Axis | Op::Beam)
+            if op == Op::Beam
                 && state.sample_path.is_some()
                 && state.spectrum_path.is_some()
                 && (state.input_mode == InputMode::TransmissionTiff
