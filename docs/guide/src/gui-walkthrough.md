@@ -67,10 +67,18 @@ choosing the open beam. The times are in microseconds. Check the detector
 size and use **Expert** to change the width or height. Enter the **Flight
 path** in metres to check the energy range before choosing **Bin events**.
 The preview subtracts any recorded time offset and labels a nominal zero
-time origin before binning if the origin is unknown. A project keeps the
-detector dimensions even without a window. At 25 m with zero time corrections,
+time origin before binning if the origin is unknown. After binning a
+file with an offset, check the recorded correction and the time origin.
+Choose a start later than the file offset plus the displayed origin.
+If two files use the same window but their time axes differ, check the
+recorded offsets. A project keeps detector dimensions even if you have
+yet to enter a window. At 25 m with zero time corrections,
 a start of 1000 µs excludes energies above 3.27 eV. A saved window matching
 the old preset requires confirmation by re-entering it before binning again.
+
+Enter **Time origin** in **Bin** if the detector clock starts before zero.
+The first raw edge minus the file offset must be later than the time origin.
+Changing the origin leaves the selected raw window in place.
 
 ## Set up
 
