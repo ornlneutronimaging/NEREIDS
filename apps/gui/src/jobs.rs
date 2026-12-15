@@ -275,6 +275,9 @@ fn commit(
     log_len: usize,
     initial_view: (usize, Option<(usize, usize)>),
 ) -> Apply {
+    if let Some(recovery) = w.recovery.take() {
+        return Box::new(move |s| s.recovery = Some(recovery));
+    }
     let added = if matches!(
         op,
         Pixel | Region | Map | Normalize | Calibrate | Export | Fetch | Save
@@ -491,6 +494,9 @@ fn commit(
 }
 
 pub(crate) fn busy(s: &mut AppState) -> bool {
+    if s.recovery.is_some() {
+        return true;
+    }
     if let Some(job) = &s.job {
         s.notices.refuse(
             s.guided_step,
