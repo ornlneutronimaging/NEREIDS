@@ -164,13 +164,18 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
                      flight_path_m=nominal_path, sigma=None if counts else other, unweighted=unweighted,
                      open_beam=other if counts else None, pixel_mask=dead_pixels, detected_pixels=detected_pixels, proton_charges=proton_charges,
                      exposure_ratio=c, incident_flux=incident_flux, detect_pixels=detect_pixels, endf_library=endf_library)
-    items = groups if isotopes is None else isotopes
+    items = list(groups if isotopes is None else isotopes)
     settings = defaults.fit(data, items, path)
     spec = settings.spectrum
     n = len(spec.groups)
     for options in (density_bounds, density_free, initial_densities):
         if options is not None and len(options) != n:
             raise _input("Supply one density, bound pair and fit flag per component.")
+    if calibrating:
+        densities = [item[1] if isinstance(item, tuple) else None for item in items]
+        if initial_densities is not None:
+            densities = list(initial_densities)
+        settings.reference = a._Record(temperature_k=temperature_k, densities=densities)
     for i, group in enumerate(spec.groups):
         vary = density_free[i] if density_free is not None else group.density.vary and not fix_densities
         group.density = _edit(group.density, None if initial_densities is None else initial_densities[i],

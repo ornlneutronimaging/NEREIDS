@@ -144,6 +144,8 @@ macro_rules! session {
             resolution_enabled,
             resolution_mode,
             temperature_k,
+            reference,
+            reference_groups,
             counts_max_iterations,
             calibration_report,
             calibration,

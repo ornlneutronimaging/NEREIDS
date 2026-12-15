@@ -438,7 +438,32 @@ pub fn calibrate(
     if calibration.is_some() {
         settings.instrument = None;
     }
-    let settings = defaults::reference(settings, dataset.geometry)?;
+    let mut settings = defaults::reference(settings, dataset.geometry)?;
+    let known = settings.reference.take().unwrap_or_default();
+    let temperature = known
+        .temperature_k
+        .filter(|t| t.is_finite() && *t >= 0.)
+        .ok_or_else(|| AnalysisError::Input("Enter the reference temperature in kelvin.".into()))?;
+    settings.spectrum.temperature = Some(Param::Fixed(temperature));
+    let groups = &mut settings.spectrum.groups;
+    if known.densities.len() != groups.len() {
+        return Err(AnalysisError::Input(
+            "Supply one reference density per isotope or group.".into(),
+        ));
+    }
+    for (group, density) in groups.iter_mut().zip(known.densities) {
+        group.density = Param::Fixed(density.filter(|d| d.is_finite() && *d >= 0.).ok_or_else(
+            || {
+                AnalysisError::Input(
+                    format!(
+                        "Enter the reference density of {} in atoms/barn.",
+                        group.name
+                    )
+                    .into(),
+                )
+            },
+        )?);
+    }
     let inputs = Inputs::for_operation(
         dataset,
         reference,

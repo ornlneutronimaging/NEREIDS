@@ -1,5 +1,18 @@
 use super::*;
 
+pub(super) fn reference_inputs(gui: &mut Gui) {
+    gui.get_by_label("Calibrate from a reference sample")
+        .click_accesskit();
+    gui.run_steps(12);
+    let state = &gui.state().state;
+    assert_eq!(state.reference.temperature_k, None);
+    assert!(state.reference.densities.iter().all(Option::is_none));
+    let name = state.reference_groups[0].name.clone();
+    number(gui, "Reference temperature", 305.);
+    number(gui, &name, 0.02);
+    assert_eq!(gui.state().state.reference.densities[0], Some(0.02));
+}
+
 pub(super) fn estimate_labels() {
     use nereids_core::units::EnergyScale;
     use nereids_physics::calibration::{Calibration, CalibrationRole};
@@ -30,6 +43,75 @@ pub(super) fn estimate_labels() {
     gui.run_steps(12);
     gui.get_by_label("Time origin: 0.000 ± 0.020 µs");
     gui.get_by_label("Flight path: 25.12 ± 0.10 m");
+    if access::matrix() {
+        expanded_reference(&mut gui);
+    }
+}
+
+fn expanded_reference(gui: &mut Gui) {
+    use crate::theme::TextSize;
+    let ctx = gui.state().state.egui_ctx.clone().unwrap();
+    let controls = [
+        (Role::Button, "Calibrate from a reference sample"),
+        (Role::SpinButton, "Row"),
+        (Role::SpinButton, "Column"),
+        (Role::ComboBox, "Fit path"),
+        (Role::SpinButton, "Reference temperature"),
+        (Role::SpinButton, "Fe-56"),
+        (Role::CheckBox, "Calibrate time origin"),
+        (Role::CheckBox, "Calibrate flight path"),
+        (Role::Button, "Calibrate reference pixel"),
+        (Role::Button, "Clear reference calibration"),
+    ];
+    for size in [
+        TextSize::Small,
+        TextSize::Default,
+        TextSize::Large,
+        TextSize::Larger,
+    ] {
+        gui.state_mut().state.display.size = size;
+        for dims in [[1440., 1000.], [1440., 900.], [1024., 700.]] {
+            gui.set_size(dims.into());
+            gui.run_steps(4);
+            let page = ctx
+                .data(|d| d.get_temp::<egui::Rect>(egui::Id::new("page clip")))
+                .unwrap();
+            for (role, name) in controls {
+                let query = || By::new().role(role).label(name);
+                if !page.contains_rect(gui.get(query()).rect()) {
+                    gui.get(query()).scroll_to_me();
+                    gui.run_steps(3);
+                }
+                let rect = gui.get(query()).rect();
+                let mut bounds = rect;
+                if matches!(role, Role::SpinButton | Role::ComboBox) {
+                    let layout = ctx
+                        .data(|d| d.get_temp::<surface::Layout>(egui::Id::new("layout")))
+                        .unwrap();
+                    let (label, field) = layout
+                        .fields
+                        .iter()
+                        .find(|(_, f)| f.contains(rect.center()))
+                        .unwrap();
+                    assert!(label.right() <= field.left());
+                    bounds = label.union(*field);
+                }
+                assert!(
+                    rect.is_positive() && page.contains_rect(bounds),
+                    "{dims:?} {size:?} {name} {bounds:?} outside {page:?}"
+                );
+                for (other_role, other) in controls {
+                    if other != name {
+                        let r = gui.get(By::new().role(other_role).label(other)).rect();
+                        assert!(
+                            !bounds.shrink(0.5).intersects(r.shrink(0.5)),
+                            "{dims:?} {size:?} {name} overlaps {other}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn bound_parameter(gui: &mut Gui) {

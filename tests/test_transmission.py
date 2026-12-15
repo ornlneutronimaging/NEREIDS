@@ -296,10 +296,18 @@ def test_calibration_exchange():
     from nereids import analysis as a
     data = a.Dataset.transmission(values, sigma, times_us=times, t0_us=.02, flight_path_m=10.001)
     settings = a.defaults.calibration(data, isotope)
+    settings.reference.temperature_k = 0.
     with pytest.raises(a.AnalysisError, match="instrument response"):
         a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
     settings.instrument = "None"
+    settings.reference.temperature_k = None
+    with pytest.raises(a.AnalysisError, match="reference temperature"):
+        a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
+    with pytest.raises(a.AnalysisError, match="reference density"):
+        nereids.calibrate_transmission(times, values, sigma, [isotope[0][0]], temperature_k=0., family="none",
+                                      t0_us=.02, flight_path_m=10.001)
     settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.spectrum.groups[0].density = a.Param.fixed(.02)
     settings.time_zero_us = a.Param.free(.02, -.3, .3)
     settings.flight_path_m = a.Param.free(10.001, 9.9, 10.1)
     direct = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)

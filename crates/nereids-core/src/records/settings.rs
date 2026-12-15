@@ -145,8 +145,16 @@ pub enum FitPath {
     Counts,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReferenceValues {
+    pub temperature_k: Option<f64>,
+    pub densities: Vec<Option<f64>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FitSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<ReferenceValues>,
     #[serde(default)]
     pub region_nuisance: Option<RegionNuisance>,
     pub background_shapes: [Option<Vec<f64>>; 2],
@@ -261,6 +269,7 @@ impl FitSettings {
     pub fn empty(path: FitPath) -> Self {
         Self {
             path,
+            reference: None,
             region_nuisance: None,
             spectrum: SpectrumSettings::default(),
             instrument: None,

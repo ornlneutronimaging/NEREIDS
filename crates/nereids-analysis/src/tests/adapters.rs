@@ -95,6 +95,18 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         settings.spectrum.temperature = base.spectrum.temperature;
         let error = Inputs::new(d, isotopes, &settings, None).err().unwrap();
         assert!(error.to_string().contains("temperature"));
+        let mut settings = if path == FitPath::Counts { c } else { t }.clone();
+        settings.spectrum.calibrate_time_zero = true;
+        let error = calibrate(
+            d,
+            &Selection::Pixel(0, 0),
+            isotopes,
+            &settings,
+            None,
+            &|_, _, _| false,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("reference temperature"));
         calibration::select_instrument(&mut base, None, || {
             calibration::gaussian(d.geometry.flight_path_m.unwrap(), 1., 0.01).map(Some)
         })

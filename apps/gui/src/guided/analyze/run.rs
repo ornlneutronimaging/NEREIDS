@@ -155,7 +155,12 @@ pub(crate) fn calibrate_pixel(
     let (y, x) = state
         .selected_pixel
         .ok_or_else(crate::notice::operation::missing_reference_pixel)?;
-    let p = Panel::new(state)?;
+    let mut p = Panel::new(state)?;
+    let mut reference = state.reference.clone();
+    if !state.reference_matches(&p.settings.spectrum.groups) {
+        reference.densities.clear();
+    }
+    p.settings.reference = Some(reference);
     let r = nereids_analysis::calibrate(
         &p.dataset,
         &Target::Pixel(y, x),

@@ -410,6 +410,9 @@ fn independent_panel_settings_and_session_calibration() {
             true,
         ),
     ] {
+        let (t, density) = if fit { (293.6, 1e-3) } else { (312., 0.08) };
+        snapshot.counts.spectrum.temperature = Some(FitParameter::Fixed(t));
+        snapshot.counts.spectrum.groups[0].density = FitParameter::Fixed(density);
         snapshot.transmission.flight_path_m = Some(path_setting);
         snapshot.fit_input = "raw_counts".into();
         snapshot.single_fit_densities = Some(vec![0.001]);
@@ -427,9 +430,26 @@ fn independent_panel_settings_and_session_calibration() {
             }),
         )
         .unwrap();
+        hdf5::File::open_rw(&external)
+            .unwrap()
+            .unlink("config/temperature_entered")
+            .unwrap();
         let mut loaded = AppState::default();
         state_from_snapshot(load_project(&external).unwrap(), &mut loaded, &external).unwrap();
         assert!(loaded.exposure().is_err());
+        assert_eq!(loaded.temperature_k, (!fit).then_some(t));
+        assert_eq!(
+            loaded.counts_settings.spectrum.groups[0].density.start(),
+            density
+        );
+        assert_eq!(loaded.reference, Default::default());
+        assert!(
+            loaded
+                .notices
+                .latest
+                .detail
+                .contains(AppState::REFERENCE_REQUIRED)
+        );
         let summary = &loaded.last_fit_feedback.as_ref().unwrap().summary;
         assert!(
             summary.contains("χ²") && summary.contains("Good") && !summary.contains("Unweighted"),
@@ -444,14 +464,40 @@ fn independent_panel_settings_and_session_calibration() {
         );
         assert_eq!(loaded.fit_energy_scale, fit);
         assert_eq!(loaded.resolution_mode, ResolutionMode::default());
+        loaded.reference_groups = crate::panel_settings::counts(&loaded).spectrum.groups;
+        loaded.reference.temperature_k = Some(t);
+        loaded.reference.densities = vec![Some(density)];
+        let reference_file = dir.path().join("reference.h5");
+        save_project(&reference_file, &snapshot_from_state(&loaded)).unwrap();
+        let mut reopened = AppState::default();
+        state_from_snapshot(
+            load_project(&reference_file).unwrap(),
+            &mut reopened,
+            &reference_file,
+        )
+        .unwrap();
+        assert_eq!(reopened.reference, loaded.reference);
+        assert!(reopened.reference_matches(&loaded.reference_groups));
         let cache = crate::state::SessionCache::from_state(&loaded).unwrap();
         let mut legacy = serde_json::to_value(&cache).unwrap();
+        let current = crate::state::resume_session(&cache);
+        assert_eq!(current.reference, loaded.reference);
+        assert!(current.reference_matches(&loaded.reference_groups));
+        legacy.as_object_mut().unwrap().remove("reference");
         legacy.as_object_mut().unwrap().remove("widths_unset");
         let mut resumed = AppState::default();
         serde_json::from_value::<crate::state::SessionCache>(legacy)
             .unwrap()
             .apply_to(&mut resumed);
         assert_eq!(resumed.resolution_mode, ResolutionMode::default());
+        assert_eq!(resumed.reference, Default::default());
+        assert!(
+            resumed
+                .notices
+                .latest
+                .detail
+                .contains(AppState::REFERENCE_REQUIRED)
+        );
         assert_eq!(
             loaded
                 .notices
