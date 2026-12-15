@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   record an explicit choice of no broadening.
 - Predictions and detectability calculations require an instrument response.
   Select None to calculate without instrument broadening.
+- Both fit paths count every free parameter against the degrees of freedom.
+  Results name parameters at bounds and flag the remaining standard errors
+  as conditional on those values. Unweighted transmission scales covariance
+  by the reported reduced chi-square. At zero degrees of freedom the scaled
+  errors are unavailable.
 
 - Counts fits, maps and calibrations estimate the incident beam independently
   in each time bin. Response averages use measured open-beam rates by default.

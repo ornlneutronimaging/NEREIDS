@@ -58,6 +58,14 @@ For the two-resonance, 296 K example below, point-mode bias on noise-free bin-in
 | 0.25 | +3.03 | -0.043% | -0.120% |
 | 2 | +207.13 | -2.769% | -6.331% |
 
+A counts map returns a usable fit for a pixel that stops at round-off, but counts that pixel in neither `n_converged` nor `n_failed`.
+
+For both fitting paths, `bound_parameters` lists the names of free parameters that ended at a lower or upper bound. They have no standard error. When `errors_conditional` is true, the other errors assume those parameters are held at the reported values. These fields also appear on replayed pixels, analysis reports and in calibration statistics.
+
+`degrees_of_freedom` subtracts every declared free parameter from the included bin count, including parameters at bounds or with zero sensitivity. The minimum is zero. Counts use one observation per informative sample and open-beam pair. Without detector background templates, pairs with both counts zero contribute no information.
+
+Unweighted transmission scales covariance by chi-square divided by the reported `degrees_of_freedom`. Standard errors use the square root of that factor. With zero degrees of freedom, scaled errors and standardized residuals are unavailable.
+
 ### `TransmissionMap`
 
 `map_transmission` returns density and uncertainty maps in detector coordinates, per-pixel fits and errors, and a completion flag.

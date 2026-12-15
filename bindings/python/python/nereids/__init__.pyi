@@ -69,6 +69,8 @@ class Calibration:
 
 class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
+    bound_parameters: list[str]
+    errors_conditional: bool
     fitted_calibration: Calibration | None
     detected_count: int
     exposure_source: str | None
@@ -473,6 +475,8 @@ class TraceDetectabilityReport:
 
 class TransmissionFit:
     """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
+    bound_parameters: list[str]
+    errors_conditional: bool
     detected_count: int
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool

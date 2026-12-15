@@ -501,6 +501,16 @@ pub fn markdown() -> String {
             "GUI 1.0, MCP 0.01",
         ),
         (
+            "Degrees of freedom",
+            "Included bins minus all parameters declared free, floored at zero. Counts use informative bin pairs.".into(),
+            "Transmission subtracted only sensitive interior parameters",
+        ),
+        (
+            "Errors at bounds",
+            "A fitted parameter at either bound has no standard error. Remaining errors condition on its fitted value. Unweighted transmission scales covariance by the reported reduced chi-square.".into(),
+            "Transmission used the interior count for scaling",
+        ),
+        (
             "Dead and hot pixels",
             policy.mask_rule.into(),
             "MCP never applied them",
