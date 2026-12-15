@@ -98,7 +98,8 @@ Inspect the fitted curve and the densities in atoms/barn. The ± values give
 standard errors. A positive standard error sets the last displayed decimal
 place of the estimate. For example, **0.000 ± 0.013** can represent a small
 negative estimate consistent with zero. A shared exponent applies to both
-numbers. If matching the error would require more than 17 significant digits,
+numbers. Exact halfway values round to the nearest even last digit.
+If matching the error would require more than 17 significant digits,
 each number gets its own exponent to keep the label short without losing
 precision. Display rounding leaves stored results and exports unchanged.
 
@@ -116,6 +117,9 @@ reports convergence across the detector.
 
 ![Density map and the spectrum of the inspected pixel](images/counts-map-light-1440.png)
 
+If the fit recorded an exposure, entering a different ratio marks the
+result as changed. Equivalent charge pairs and ratios give the same check.
+
 If you change an input, the previous result stays visible. Here the flight
 path changed. Choose **Fit again** to use the new settings, or undo the
 edit with Cmd/Ctrl + Z. Exporting a stale fit retains its original settings.
@@ -125,6 +129,18 @@ edit with Cmd/Ctrl + Z. Exporting a stale fit retains its original settings.
 Choose **Export**, select a folder and choose **Export results**. Use
 **Save** to keep the project. Embed the data if the original files will
 be unavailable when you reopen it.
+
+A project with a map stored as text opens with a warning. The reader skips
+the text map and keeps readable fit and calibration reports. Run the map
+again and save it under a new name to keep the original file.
+
+If the saved fit inputs are missing or unreadable, **Results** and **Export**
+mark the inputs as unknown. Check the pulse, weighting and uncertainty
+settings before fitting again. Saving the project keeps the missing inputs
+unknown. The GUI checks the saved settings and compares exposure only
+when one was entered.
+To inspect a weighted transmission map pixel without a matching uncertainty
+revision, fit the map again.
 
 ## Regenerate the figures
 
