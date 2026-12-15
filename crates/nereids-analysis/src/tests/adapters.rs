@@ -752,3 +752,37 @@ fn damaged_checks(path: &std::path::Path) {
         assert!(map.pixel_checks.is_empty() && reports.fit.is_some());
     }
 }
+
+pub(super) fn ratio_plot(fit: &FitReport) {
+    let mut fit = fit.clone();
+    std::sync::Arc::make_mut(&mut fit.provenance).exposure = Some(RecordedExposure::Override(2.));
+    let arms = std::sync::Arc::make_mut(fit.counts.as_mut().unwrap());
+    arms.sample = vec![6, 12, 14, 0];
+    arms.open = vec![0, 8, 7, 4];
+    arms.expected_sample = vec![4., 10., 9., 2.];
+    arms.expected_open = vec![2., 8., 6., 0.];
+    fit.residuals.values = vec![Some(1.), Some(0.), None, Some(-1.)];
+    let saved = (
+        fit.estimates[0].value.to_bits(),
+        arms.half_deviance.to_bits(),
+    );
+    let view = count_ratios(&fit).unwrap();
+    assert_eq!(view.predicted, [Some(1.), Some(0.625), None, None]);
+    assert_eq!(view.differences.values, [None, Some(0.125), None, None]);
+    assert_eq!(view.differences.rms, Some(0.125));
+    let mut zero_prediction = fit.clone();
+    let arms = std::sync::Arc::make_mut(zero_prediction.counts.as_mut().unwrap());
+    arms.expected_sample.fill(0.);
+    arms.expected_open.fill(1.);
+    zero_prediction.residuals.values.fill(Some(0.));
+    let view = count_ratios(&zero_prediction).unwrap();
+    assert_eq!(
+        view.differences.values,
+        [None, Some(0.75), Some(1.), Some(0.)]
+    );
+    assert_eq!(fit.estimates[0].value.to_bits(), saved.0);
+    assert_eq!(
+        fit.counts.as_ref().unwrap().half_deviance.to_bits(),
+        saved.1
+    );
+}

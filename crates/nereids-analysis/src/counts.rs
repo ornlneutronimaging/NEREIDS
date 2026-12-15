@@ -364,6 +364,48 @@ fn report(
     report
 }
 
+/// Restore intact measured arms in acquisition order, including bins outside the fit.
+pub fn restore_observations(
+    dataset: &Dataset,
+    report: &mut FitReport,
+) -> Result<(), AnalysisError> {
+    let Some(arms) = report.counts.as_mut() else {
+        return Ok(());
+    };
+    let Measurement::Counts {
+        sample, open_beam, ..
+    } = &dataset.measurement
+    else {
+        return Err(AnalysisError::Input(
+            "Reload both measured count arrays.".into(),
+        ));
+    };
+    let exposure = report
+        .provenance
+        .exposure
+        .ok_or_else(|| AnalysisError::Input("The saved fit lacks its exposure.".into()))?
+        .for_replay()
+        .ratio();
+    let pixels = dataset::selected_pixels(dataset, &report.selection)?;
+    if sample.dim() != open_beam.dim() || sample.dim().0 != report.residuals.values.len() {
+        return Err(AnalysisError::Input(
+            "The measured counts do not match the saved fit.".into(),
+        ));
+    }
+    let sample = nereids_io::reduce::pool_counts_masked(sample.view(), &pixels, &[])?;
+    let open = nereids_io::reduce::pool_counts_masked(open_beam.view(), &pixels, &[])?;
+    let a = Arc::make_mut(arms);
+    a.scaled_open = open.iter().map(|&o| exposure * o as f64).collect();
+    a.observed_transmission = sample
+        .iter()
+        .zip(&open)
+        .map(|(&s, &o)| ratio(s as f64, o as f64, exposure))
+        .collect();
+    a.sample = sample;
+    a.open = open;
+    Ok(())
+}
+
 fn attach_spectra(
     input: &Inputs<'_>,
     data: &CountsData,
@@ -405,6 +447,12 @@ fn attach_spectra(
         open: data.open.clone(),
         sample: data.sample.clone(),
     }));
+    if !data.sample.is_empty()
+        && input.excluded.iter().any(|&x| x)
+        && restore_observations(input.dataset, report).is_err()
+    {
+        Arc::make_mut(report.counts.as_mut().unwrap()).clear_observations();
+    }
 }
 
 pub(super) fn replay(

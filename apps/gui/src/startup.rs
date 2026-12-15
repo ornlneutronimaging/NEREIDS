@@ -99,6 +99,7 @@ fn fits_embedded_project_in_both_panels() {
         assert!((sample - 50.).abs() < 1e-3 && (open - 100.).abs() < 1e-3);
     }
 
+    resave::masked_report(state);
     let region = crate::state::RoiSelection {
         y_start: 0,
         y_end: 1,
@@ -274,6 +275,8 @@ fn fits_embedded_project_in_both_panels() {
     state.map_cursor = Some((0, 0));
     assert!(state.export_kind().is_some());
 }
+
+mod resave;
 
 fn confirm_free_temperature(fixture: &std::path::Path) {
     use nereids_io::project::{save_project, settings::FitParameter::Free};
@@ -713,6 +716,29 @@ fn implicit_exposure(name: &str, counts: bool) {
                     .contains("open-beam")
             );
             state.open_beam_data = beam;
+            if counts {
+                state.map_cursor = None;
+                let display = state.pixel_fit_result.as_mut().unwrap();
+                let fit = Arc::make_mut(display.report.as_mut().unwrap());
+                let arms = Arc::make_mut(fit.counts.as_mut().unwrap());
+                for i in [0, 7, 15] {
+                    arms.sample[i] = 0;
+                    arms.open[i] = 0;
+                    fit.residuals.values[i] = None;
+                }
+                state.export_directory = Some(temp.path().into());
+                crate::jobs::start(
+                    state,
+                    crate::notice::Operation::Export,
+                    crate::guided::result_widgets::run_export,
+                );
+                crate::jobs::wait(state);
+                let file = std::fs::read(temp.path().join("fit.json")).unwrap();
+                let saved: serde_json::Value = serde_json::from_slice(&file).unwrap();
+                assert_eq!(saved["counts"]["sample"], serde_json::json!(vec![50; 16]));
+                assert_eq!(saved["counts"]["open"], serde_json::json!(vec![100; 16]));
+                assert!(saved["residuals"]["values"][7].is_null());
+            }
             assert_eq!(pixel.counts.is_some(), counts);
             assert_eq!(pixel.predicted.len(), 16);
             assert!(pixel.predicted.iter().all(|v| (v - 0.25).abs() < 1e-6));

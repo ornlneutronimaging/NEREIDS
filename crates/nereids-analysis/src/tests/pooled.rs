@@ -199,6 +199,9 @@ pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &
                 let path = dir.path().join("early.h5");
                 nereids_io::project::save_project(&path, &project).unwrap();
                 let saved = load_project(&path).unwrap().reports.fit.unwrap();
+                if let Some(arms) = &saved.counts {
+                    assert!(arms.sample.is_empty() && arms.open.is_empty());
+                }
                 assert_eq!(
                     saved.provenance.light_time_note,
                     result.provenance.light_time_note
