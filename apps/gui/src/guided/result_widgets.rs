@@ -13,6 +13,11 @@ pub(crate) fn summary_card(ui: &mut egui::Ui, result: &crate::fit_display::MapDi
             ui.label(crate::state::MAP_CANCELLED);
         }
         ui.label(result.outcomes().to_string());
+        if let Some(map) = &result.report {
+            for span in &map.provenance.extensions {
+                ui.label(span.to_string());
+            }
+        }
         ui.label(nereids_io::export::MAP_STATISTICS);
 
         if let Some(mean_chi2) =

@@ -590,6 +590,7 @@ pub fn map_counts(
                 *value /= count as f64;
             }
         }
+        regional.extend_flux_nearest = true;
         regional.incident_flux = Some(crate::profile::rates(&first.bin_edges_us, &sum, |i| {
             contributors[i] > 0
         }));
