@@ -24,6 +24,7 @@ let flat = Normalization { reference_ev: 10.0, coefficients: [Fixed(1.0), Fixed(
 ```rust
 use nereids_transmission::{Instrument, Layout, Normalization, Parameter::{self,Fixed}};
 let layout = Layout {
+    density_scales: vec![],
     densities: vec![Parameter::density(0.1)], temperature_k: Fixed(293.0),
     normalization: Normalization { reference_ev: 10.0, coefficients: [Fixed(1.0), Fixed(0.0), Fixed(0.0)] },
     background: [Fixed(0.0); 5], time_zero_us: Fixed(0.0), path_m: Fixed(25.0),

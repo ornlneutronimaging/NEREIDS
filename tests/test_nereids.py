@@ -152,9 +152,12 @@ def _check_subset(folder):
         edges = [100., 101., 102., 103.]
         options = dict(groups=[group], initial_densities=[.1], fix_densities=True, family="none",
                        temperature_k=0., flight_path_m=10., t0_us=0., normalization=[1., 0., 0.])
-        np.testing.assert_allclose(nr.predict_binned_transmission(edges, **options), expected)
-        _, sample = nr.predict_counts(edges, [100.] * 3, c=1., **options)
-        np.testing.assert_allclose(sample, 100. * expected)
+        transmission = nr.predict_binned_transmission(edges, **options)
+        counts = nr.predict_counts(edges, [100.] * 3, c=1., **options)
+        np.testing.assert_allclose(transmission, expected)
+        np.testing.assert_allclose(counts[1], 100. * expected)
+        for array in (transmission, counts):
+            assert array.provenance["settings"]["spectrum"]["groups"][0]["subset"] == group.subset_info
         data = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=E)
         settings = nr.analysis.defaults.fit(data, [(group, .09)])
         settings.instrument = "None"

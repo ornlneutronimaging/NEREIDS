@@ -65,7 +65,7 @@
 "tests/test_nereids.py::test_energy_to_tof" = { kind = "closed-form", source = "t = (L/c)(1+x)/sqrt(x(2+x)), x=E/(mc²), CODATA neutron mass and SI elementary charge." }
 "tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "(gamma-1) mc² at detector midpoints, ascending in eV." }
 "tests/test_nereids.py::test_create_resonance_data" = { kind = "closed-form", source = "One supplied Fe-56 s-wave level has L=0, isotope (26,56), and AWR=55." }
-"tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain. IAEA neutron listings for ENDF/B-VIII.1, JEFF-3.3 and JENDL-5 distinguish Fe-60." }
+"tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain. IAEA neutron listings for ENDF/B-VIII.1, JEFF-3.3 and JENDL-5 distinguish Fe-60. IUPAC 2016 Fe-54 fraction 0.05845 and T = exp(−0.1 × 5 × s) for a constant 5 b total, with s = 0.05845 or 1. Adding Fe-57 gives 0.05845 × 5 + 0.02119 × 11 barns in natural mode and that value divided by 0.07964 when renormalized." }
 "tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12. ENDF-102 §0.5.2.1 and §3.1 require ordered points in each reaction table. The synthetic Hf-178 fragment has one resonance and a decrease from 1.8 to 1.7 MeV. ENDF/B-VIII.1 K-40 and S-36 zero bounds and N-14 MT1 ZA=7014.001." }
 "tests/test_nereids.py::test_cross_sections" = { kind = "published", source = "ENDF-102 MF2, LRF=1 s-wave Breit-Wigner total cross section with negligible potential scattering." }
 "tests/test_nereids.py::test_imperfect_counts_calibration" = { kind = "other-implementation", source = "Two independent SLBW levels at 47 and 53 eV integrated with an Erlang-3 moderator on a 5 ns mesh. Check the Gaussian fit with a scalar Newton solve for amplitude and the conditional binomial score at a 1 µm flight-path displacement." }
@@ -220,7 +220,7 @@ source = "Layer domain: nonempty composition, finite areal density and absolute 
 
 ["nereids-core::types::tests::test_natural_group_w"]
 kind = "closed-form"
-source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0. Fe-54, Fe-57 and Fe-58 retain 0.05845 + 0.02119 + 0.00282 = 0.08246."
 
 ["nereids-core::types::tests::test_natural_group_au_monoisotopic"]
 kind = "closed-form"
@@ -1816,7 +1816,7 @@ source = "Neither mask matches the detector dimensions, so both are absent in th
 
 ["nereids-gui::bin/nereids-gui::project::tests::independent_panel_settings_and_session_calibration"]
 kind = "closed-form"
-source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. The first bin is the geometric mean of the energies at 400 and 410 µs."
+source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. Fe-56 at bulk density 0.4 contributes 0.4 × 0.91754 or 0.4 atoms/barn according to the subset mode. The mode must survive disabling a group and switching panels. A saved subset must match the members and only the first project member carries it. The first bin is the geometric mean of the energies at 400 and 410 µs."
 
 ["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
 kind = "other-implementation"
@@ -1982,7 +1982,7 @@ source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 
 
 ["nereids-gui::bin/nereids-gui::walkthrough::both_panels_fit_and_restore_a_pixel"]
 kind = "closed-form"
-source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. One zero open-beam bin reduces the usable observations from 16 to 15 in one pixel. Export labels Hf, Fe-56 and W correspond to map values 1, 2 and 3."
+source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. One zero open-beam bin reduces the usable observations from 16 to 15 in one pixel. The GUI preserves Hf (nat), Fe-56 and W as TIFF and HDF5 keys. A slash is invalid. Markdown records the subset mode and retained fraction. The labels correspond to bulk densities 1, 2 and 3 atoms/barn."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_region_on_measured_edges"]
 kind = "closed-form"

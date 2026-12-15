@@ -140,6 +140,24 @@ input energy grid. Pass either `isotopes=[(ResonanceData, density), ...]` or
 enabled by the `flight_path_m`, `delta_t_us`, and `delta_l_m` parameters.
 Tabulated resolution can be supplied with `resolution=load_resolution(...)`.
 
+### Isotope subsets
+
+`IsotopeGroup.subset(26, [54, 57, 58], mode="natural")` keeps the natural
+shares of these three isotopes. At a bulk density of 0.01 atoms/barn they
+contribute 0.0008246 atoms/barn in total. Fe-56 contributes nothing.
+With `mode="renormalized"` the same three isotopes account for all
+0.01 atoms/barn. Omitting the mode raises an error.
+
+In both cases `members` sums to one. `subset_info` gives the mode, omitted
+(Z, A) pairs and retained fraction. Fits return the bulk density and its
+uncertainty. The GUI Markdown export gives bulk densities and labels subset
+rows with the mode and retained fraction when fit settings are available.
+Fit, map and calibration reports retain the selection in
+`provenance.settings.spectrum.groups[i].subset`. Both binned prediction arrays
+use `provenance["settings"]["spectrum"]["groups"][i]["subset"]`. Direct `analysis.predict`
+reports use `provenance.groups[i].subset`. For `forward_model`, read the selection
+from the input group.
+
 ### Predictions on measured time bins
 
 Both predictors require a response. Supply Gaussian widths, a resolution object,
