@@ -29,7 +29,10 @@ The plan checks AP(E) at every incident energy and absolute pole energy that use
 and NAPS=2, the phase uses AP(E) while the
 penetrability and shift use constant AP, including at poles outside the table.
 With NAPS=1 the table also supplies the channel radius. A nonzero Reich–Moore APL
-sets the phase for that orbital and leaves the NAPS=2 channel radius at AP.
+sets the phase for that orbital. NEREIDS also uses APL as the channel radius
+for NAPS=0 and NAPS=1. This is an implementation convention. ENDF-102
+§2.2.1.2 defines APL without specifying how it combines with NAPS.
+For NAPS=2 the channel radius remains AP.
 Resolved levels require a positive channel radius. Active unresolved LRF=1 groups
 use the scattering radius for penetration. Where GN0 and D can both be positive,
 the plan checks both ends of the overlap between the range and AP(E) and all

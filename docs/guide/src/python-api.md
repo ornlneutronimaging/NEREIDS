@@ -152,6 +152,12 @@ In both cases `members` sums to one. `subset_info` gives the mode, omitted
 (Z, A) pairs and retained fraction. Fits return the bulk density and its
 uncertainty. The GUI Markdown export gives bulk densities and labels subset
 rows with the mode and retained fraction when fit settings are available.
+GUI map exports keep single-component names such as Hf (nat). Unsafe names
+such as Fe-54/57 and names with identical lowercase forms use numbered keys.
+TIFF exports include a key-to-label map in `tiff-labels.json`. If the file
+system treats two remaining names as identical, the GUI reports the duplicate
+and stops the export. Each HDF5 density and uncertainty dataset has a `label`
+attribute with the original name. HDF5 labels cannot contain a NUL character.
 Fit, map and calibration reports retain the selection in
 `provenance.settings.spectrum.groups[i].subset`. Both binned prediction arrays
 use `provenance["settings"]["spectrum"]["groups"][i]["subset"]`. Direct `analysis.predict`
