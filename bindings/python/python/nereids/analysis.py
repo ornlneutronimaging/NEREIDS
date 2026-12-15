@@ -3,6 +3,7 @@
 Fitted temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
 """
 
+import inspect
 import json
 from copy import deepcopy
 
@@ -405,6 +406,19 @@ class _Prediction(np.ndarray):
     resize = _mutating(np.ndarray.resize)
     flat = property(_Flat, _mutating(np.ndarray.flat.__set__))
 
+    @property
+    def imag(self):
+        return np.asarray(self).imag
+
+    def astype(self, *args, **kwargs):
+        return np.asarray(self).astype(*args, **kwargs)
+
+    def getfield(self, *args, **kwargs):
+        return np.asarray(self).getfield(*args, **kwargs)
+
+    def repeat(self, *args, **kwargs):
+        return np.asarray(self).repeat(*args, **kwargs)
+
     def byteswap(self, inplace=False):
         if not inplace:
             return np.asarray(self).byteswap()
@@ -433,7 +447,19 @@ class _Prediction(np.ndarray):
             self._record = source._record
             self._complete = source._complete and self.size == source.size
         else:
-            self.provenance = getattr(source, "provenance", None) if self.size == getattr(source, "size", None) else None
+            self.provenance = None
+
+    def copy(self, order="C"):
+        return _restore_prediction(np.asarray(self).copy(order), self.provenance)
+
+    def __copy__(self):
+        return self.copy("K")
+
+    def __deepcopy__(self, memo):
+        return _restore_prediction(np.asarray(self).copy("K"), deepcopy(self.provenance, memo))
+
+    def take(self, indices, axis=None, out=None, mode="raise"):
+        return np.take(self, indices, axis=axis, out=out, mode=mode)
 
     @property
     def provenance(self):
@@ -459,10 +485,10 @@ class _Prediction(np.ndarray):
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         outputs = kwargs.get("out", ())
-        result = getattr(ufunc, method)(*_values(inputs), **{k: _values(v) for k, v in kwargs.items()})
         for target in inputs[:1] if method == "at" else outputs:
             if isinstance(target, _Prediction):
                 target._record[0] = None
+        result = getattr(ufunc, method)(*_values(inputs), **{k: _values(v) for k, v in kwargs.items()})
         if not outputs:
             return result
         if len(outputs) == 1:
@@ -471,17 +497,39 @@ class _Prediction(np.ndarray):
 
     def __array_function__(self, func, types, args, kwargs):
         if func is np.copy:
-            kwargs.setdefault("subok", True)
+            if kwargs.get("subok", True):
+                return (args[0] if args else kwargs["a"]).copy(args[1] if len(args) > 1 else kwargs.get("order", "K"))
         if func in (np.copy, np.reshape, np.transpose, np.swapaxes, np.ravel,
                     np.moveaxis, np.expand_dims, np.squeeze, np.flip, np.split,
                     np.array_split, np.atleast_1d, np.atleast_2d, np.atleast_3d):
             return super().__array_function__(func, types, args, kwargs)
-        result = func(*_values(args), **{k: _values(v) for k, v in kwargs.items()})
         target = kwargs.get("out")
+        if func is np.nan_to_num:
+            copy = args[1] if len(args) > 1 else kwargs.get("copy", True)
+            if not copy:
+                target = args[0] if args else kwargs["x"]
         if func in (np.copyto, np.put, np.putmask, np.place, np.fill_diagonal, np.put_along_axis):
             target = args[0] if args else kwargs.get("dst", kwargs.get("a", kwargs.get("arr")))
+        values = _values(args)
+        possible = [(x, y) for x, y in zip(args[1:], values[1:]) if isinstance(x, _Prediction)]
+        if target is None and possible:
+            try:
+                target = inspect.signature(func).bind(*args, **kwargs).arguments.get("out")
+            except (TypeError, ValueError):
+                pass
         if isinstance(target, _Prediction):
             target._record[0] = None
+        # Some compiled functions have no signature. NumPy returns the destination itself.
+        try:
+            result = func(*values, **{k: _values(v) for k, v in kwargs.items()})
+        except Exception:
+            if target is None:
+                for original, _ in possible:
+                    original._record[0] = None
+            raise
+        for original, raw in possible:
+            if raw is result or (isinstance(result, tuple) and any(v is raw for v in result)):
+                original._record[0] = None
         return result
 
 
