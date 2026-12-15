@@ -36,6 +36,14 @@ For an already normalized stack, select **Pre-normalized transmission**.
 Supply uncertainties for each observation or explicitly choose an unweighted
 fit. Unweighted fits scale the reported errors by the residual variance.
 
+For a NeXus histogram with multiple rotation angles, enter a zero-based
+**Angle index** and choose **Use this angle**, or choose **Sum all angles**.
+Choose separately for the sample and open beam. If you use one sample
+angle and sum several beam angles, enter the exposure ratio for those
+selections. With equal exposure per angle, summing two beam angles doubles
+the beam exposure. The log records the choices. Projects keep embedded
+data and ask again when you reload linked files.
+
 ## Set up
 
 The forward model and detectability tools start with no instrument response

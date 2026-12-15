@@ -1333,7 +1333,7 @@ source = "T = (1+81)/(10+90) = 0.82; sigma = 0.82 sqrt(1/82 + 1/100) = 0.1221638
 
 ["nereids-gui::bin/nereids-gui::guided::load::tests::open_beam_grid_in_either_load_order"]
 kind = "closed-form"
-source = "After ns-to-us conversion the fixture axis is [1,3,9]. The next binary64 value above 3 first differs at index 1 in either load order."
+source = "The two first-bin counts are 1 and 9, with sum 10. Replacing the sum by angle 1 gives T=10/9 for a summed sample at equal exposure. After ns-to-us conversion the fixture axis is [1,3,9]. The next binary64 value above 3 first differs at index 1 in either load order."
 
 ["nereids-counts::flight_time::tests::composite_polynomial_moments"]
 kind = "closed-form"
@@ -1971,7 +1971,7 @@ source = "A unit column with zero gradient predicts a loss equal to the squared 
 
 ["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_steps"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3, AccessKit navigation and file pickers on Home and the five numbered steps. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=(gamma-1)mc² at flight time t-0.25 microseconds. A histogram and event fixture omits the flight path. After entry of 12.5 m, its first energy is the energy of the midpoint at 405 us."
+source = "egui_kittest 0.34.3, AccessKit navigation and file pickers on Home and the five numbered steps. Angle index 1 gives 9 counts and the summed beam gives 1+9=10. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=(gamma-1)mc² at flight time t-0.25 microseconds. A histogram and event fixture omits the flight path. After entry of 12.5 m, its first energy is the energy of the midpoint at 405 us."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::measured_tiff_axis_and_normalization"]
 kind = "closed-form"
