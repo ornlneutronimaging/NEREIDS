@@ -471,7 +471,9 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn export(ui: &mut egui::Ui, state: &mut AppState) {
-    if let Some(reason) = crate::edits::stale(state) {
+    if crate::edits::unknown_inputs(state) {
+        ui.strong("Saved fit inputs are unknown. Export includes only recorded settings.");
+    } else if let Some(reason) = crate::edits::stale(state) {
         ui.strong(format!(
             "{reason} changed. Export uses the settings saved with this fit."
         ));
