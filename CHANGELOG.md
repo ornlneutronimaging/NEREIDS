@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Projects and sessions keep the prompts for unconfirmed temperature and
+  charge presets and missing reference inputs across repeated saves.
+
 - MCP dry runs report the effective detector selection, crop, exposure,
   geometry, axis and fit settings. Completed summaries include warnings
   under both warning keys. A summary write error identifies the fit archive.
