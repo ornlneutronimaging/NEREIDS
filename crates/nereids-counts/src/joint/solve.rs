@@ -1,0 +1,252 @@
+use super::faces::TOL;
+use super::score::Terms;
+use super::step::{Step, dot};
+use super::*;
+use crate::{CountsTermination, FitControl};
+
+#[derive(Debug)]
+pub(super) enum Reason {
+    Limit,
+    NoProgress,
+    Cancelled,
+    Model(CountsError),
+}
+#[derive(Debug)]
+pub(super) struct Stop {
+    pub(super) reason: Reason,
+    pub(super) x: Matrix,
+    pub(super) iterations: usize,
+    pub(super) deviance: Option<f64>,
+    pub(super) pixel: Option<usize>,
+    pub(super) excluded: Vec<(usize, String)>,
+}
+
+impl From<CountsError> for Stop {
+    fn from(error: CountsError) -> Self {
+        Self {
+            reason: Reason::Model(error),
+            x: vec![],
+            iterations: 0,
+            deviance: None,
+            pixel: None,
+            excluded: vec![],
+        }
+    }
+}
+
+pub(super) struct Solution {
+    pub(super) x: Matrix,
+    pub(super) step: Step,
+    pub(super) termination: CountsTermination,
+    pub(super) iterations: usize,
+    pub(super) deviance: f64,
+    pub(super) losses: Vec<f64>,
+}
+
+fn resolution(t: &[Terms]) -> f64 {
+    let mut norm = 0_f64;
+    for &(y, mu) in t.iter().flat_map(|p| &p.observations) {
+        if mu > 0. {
+            norm = norm.hypot((1. - y / mu) * (mu.next_up() - mu));
+        }
+    }
+    4. * norm
+}
+
+impl Layout {
+    pub(super) fn solve(
+        &self,
+        mut x: Matrix,
+        control: &FitControl<'_>,
+        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError>,
+    ) -> Result<Solution, Stop> {
+        if x.is_empty()
+            || x.iter().any(|row| {
+                row.len() != self.parameters.len()
+                    || self.parameters.iter().enumerate().any(|(i, p)| {
+                        !row[i].is_finite()
+                            || row[i] < p.lower
+                            || row[i] > p.upper
+                            || (self.shared.contains(&i) && row[i] != x[0][i])
+                    })
+            })
+        {
+            return Err(CountsError::InvalidInput("Inconsistent map starts.").into());
+        }
+        let profile = |v: &Matrix| {
+            v.iter()
+                .enumerate()
+                .map(|(i, r)| evaluate(i, r).map_err(|e| (i, e)))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let mut t = profile(&x).map_err(|(i, e)| Stop {
+            x: x.clone(),
+            pixel: Some(i),
+            ..e.into()
+        })?;
+        for iterations in 0..=control.max_iterations {
+            let deviance = 2. * t.iter().map(|r| r.loss).sum::<f64>();
+            let fail = |reason, pixel| Stop {
+                reason,
+                pixel,
+                x: x.clone(),
+                iterations,
+                deviance: Some(deviance),
+                excluded: vec![],
+            };
+            if !deviance.is_finite() {
+                return Err(fail(Reason::Model(CountsError::NumericalRange), None));
+            }
+            let step = self
+                .step(&x, &t)
+                .map_err(|(i, e)| fail(Reason::Model(e), i))?;
+            if (control.progress)(iterations, deviance, step.lambda) {
+                return Err(fail(Reason::Cancelled, None));
+            }
+            let done = step.lambda <= TOL;
+            let full = self.trial(&x, &step, if done { 0. } else { 1. });
+            if full == x {
+                return Ok(Solution {
+                    x,
+                    step,
+                    iterations,
+                    deviance,
+                    losses: t.iter().map(|a| a.loss).collect(),
+                    termination: if done {
+                        CountsTermination::Stationary
+                    } else {
+                        CountsTermination::Roundoff
+                    },
+                });
+            }
+            if iterations == control.max_iterations {
+                return Err(fail(Reason::Limit, None));
+            }
+            if done {
+                t = profile(&full).map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?;
+                x = full;
+                continue;
+            }
+            let near = 0.5 * step.lambda.powi(2) <= resolution(&t);
+            let mut accepted = None;
+            let mut invalid = None;
+            for k in 0..if near { 1 } else { 40 } {
+                let v = self.trial(&x, &step, 0.5_f64.powi(k));
+                let slope = t
+                    .iter()
+                    .zip(&v)
+                    .zip(&x)
+                    .map(|((p, a), b)| {
+                        let d: Vec<_> = a.iter().zip(b).map(|(u, v)| u - v).collect();
+                        dot(&p.score, &d)
+                    })
+                    .sum::<f64>();
+                if slope <= 0. || !slope.is_finite() {
+                    break;
+                }
+                let next = match profile(&v) {
+                    Ok(next) => next,
+                    Err((i, CountsError::InvalidBin { .. } | CountsError::NumericalRange)) => {
+                        invalid = Some(i);
+                        continue;
+                    }
+                    Err((i, e)) => return Err(fail(Reason::Model(e), Some(i))),
+                };
+                let accept = if near {
+                    self.step(&v, &next)
+                        .map_err(|(i, e)| fail(Reason::Model(e), i))?
+                        .lambda
+                        <= 0.5 * step.lambda
+                } else {
+                    let gain: f64 = t.iter().zip(&next).map(|(a, b)| a.improvement(b)).sum();
+                    gain.is_finite() && gain >= 1e-4 * slope
+                };
+                if accept {
+                    accepted = Some((v, next));
+                    break;
+                }
+            }
+            (x, t) = accepted.ok_or_else(|| fail(Reason::NoProgress, invalid))?;
+        }
+        unreachable!()
+    }
+}
+
+pub(crate) fn check_solve() {
+    use Role::*;
+    let p = Parameter {
+        initial: 0.,
+        lower: f64::NEG_INFINITY,
+        upper: f64::INFINITY,
+    };
+    let l = Layout::new(&[p], 1, &[Pixel]).unwrap();
+    let ctl = FitControl::new(10);
+    let solve = |slope: f64| {
+        l.solve(vec![vec![0.]], &ctl, |_, x| {
+            let r = 2e-6 - slope * x[0];
+            Ok(Terms {
+                rows: vec![vec![1., r]],
+                score: vec![r],
+                loss: 1.,
+                observations: vec![(0., 1e6)],
+            })
+        })
+    };
+    let fit = solve(1.).unwrap();
+    assert_eq!(fit.iterations, 1);
+    assert_eq!(fit.termination, CountsTermination::Stationary);
+    assert_eq!(fit.x[0], [2e-6]);
+    let stop = solve(2.).err().unwrap();
+    assert!(matches!(stop.reason, Reason::NoProgress));
+    assert_eq!(stop.x[0], [0.]);
+    assert_eq!(stop.iterations, 0);
+    assert!(stop.excluded.is_empty() && stop.pixel.is_none());
+    assert_eq!(stop.deviance, Some(2.));
+    let stuck = l
+        .solve(vec![vec![1e20]], &ctl, |_, _| {
+            Ok(Terms {
+                rows: vec![vec![1., 1.]],
+                score: vec![1.],
+                ..Terms::zero(1)
+            })
+        })
+        .unwrap();
+    assert_eq!(stuck.termination, CountsTermination::Roundoff);
+    let layout = Layout::new(&[p, p], 1, &[Pixel, Pixel]).unwrap();
+    let valley = layout.solve(vec![vec![100.; 2]], &ctl, |_, x| {
+        let r = 1. - 1e-12_f64;
+        let a = 1e6 * ((1. - r) * (1. + r)).sqrt();
+        Ok(Terms {
+            rows: vec![vec![1e6, 1e6 * r, 1e-9], vec![0., a, -(1. + r) * 1e-3 / a]],
+            score: vec![0.001, -0.001],
+            loss: 1. + 1e18 * ((x[0] - 100.).powi(2) + (x[1] - 100.).powi(2))
+                - 1e-3 * (x[0] - x[1]),
+            observations: vec![],
+        })
+    });
+    assert!(matches!(
+        valley,
+        Err(Stop {
+            reason: Reason::NoProgress,
+            ..
+        })
+    ));
+    let failure = l.solve(vec![vec![0.]; 2], &ctl, |i, _| {
+        if i == 1 {
+            Err(CountsError::NoCounts)
+        } else {
+            Ok(Terms::zero(1))
+        }
+    });
+    assert!(matches!(
+        failure,
+        Err(Stop {
+            pixel: Some(1),
+            reason: Reason::Model(CountsError::NoCounts),
+            ..
+        })
+    ));
+    assert!(
+        matches!(solve(0.9),Ok(Solution{deviance:2., step:Step{lambda,..},losses,..}) if lambda<TOL && losses==[1.])
+    );
+}

@@ -69,7 +69,11 @@ impl Layout {
         }))
     }
 
-    pub(super) fn step(&self, x: &Matrix, t: &[Terms]) -> Result<Step, CountsError> {
+    pub(super) fn step(
+        &self,
+        x: &Matrix,
+        t: &[Terms],
+    ) -> Result<Step, (Option<usize>, CountsError)> {
         let mut faces = self.interior(t.len());
         let mut s = self.restricted(t, &faces)?;
         let count = self.shared.len() + t.len() * self.local.len();
@@ -104,7 +108,10 @@ impl Layout {
                 return Ok(s);
             }
         }
-        Err(CountsError::Unidentifiable("a stable set of active bounds"))
+        Err((
+            None,
+            CountsError::Unidentifiable("a stable set of active bounds"),
+        ))
     }
 
     pub(super) fn trial(&self, x: &Matrix, step: &Step, scale: f64) -> Matrix {

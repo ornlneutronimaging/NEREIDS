@@ -30,14 +30,19 @@ impl Layout {
         }
     }
 
-    pub(super) fn restricted(&self, terms: &[Terms], faces: &Faces) -> Result<Step, CountsError> {
+    pub(super) fn restricted(
+        &self,
+        terms: &[Terms],
+        faces: &Faces,
+    ) -> Result<Step, (Option<usize>, CountsError)> {
         let m = self.shared.len();
         let mut a = Projection::new(m);
-        for (pixel, active) in terms.iter().zip(&faces.local) {
-            a.extend(self, pixel, active.clone())?;
+        for (i, (pixel, active)) in terms.iter().zip(&faces.local).enumerate() {
+            a.extend(self, pixel, active.clone())
+                .map_err(|e| (Some(i), e))?;
         }
         let live: Vec<_> = (0..m).filter(|&j| faces.shared[j].is_none()).collect();
-        let f = a.shared(self, &live)?;
+        let f = a.shared(self, &live).map_err(|e| (None, e))?;
         let mut common = vec![vec![0.; m]; m];
         let mut shared = vec![0.; m];
         let cov = f.covariance();
@@ -58,19 +63,17 @@ impl Layout {
                 row[j] = v;
             }
         }
-        if !a.lambda.is_finite()
-            || delta
+        for (i, (row, l)) in delta.iter().zip(&a.local).enumerate() {
+            if row
                 .iter()
-                .flatten()
-                .chain(common.iter().flatten())
-                .chain(
-                    a.local
-                        .iter()
-                        .flat_map(|l| l.cov.iter().chain(&l.loading).flatten()),
-                )
-                .any(|x| !x.is_finite())
-        {
-            return Err(CountsError::NumericalRange);
+                .chain(l.cov.iter().chain(&l.loading).flatten())
+                .any(|v| !v.is_finite())
+            {
+                return Err((Some(i), CountsError::NumericalRange));
+            }
+        }
+        if !a.lambda.is_finite() || common.iter().flatten().any(|v| !v.is_finite()) {
+            return Err((None, CountsError::NumericalRange));
         }
         Ok(Step {
             local: a.local,

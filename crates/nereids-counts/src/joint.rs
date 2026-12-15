@@ -228,3 +228,6 @@ pub(super) use covariance::check_covariance;
 
 mod faces;
 pub(super) use faces::check_faces;
+
+mod solve;
+pub(super) use solve::check_solve;
