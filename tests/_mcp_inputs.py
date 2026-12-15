@@ -1,3 +1,4 @@
+from pathlib import Path
 import h5py
 import numpy as np
 import pytest
@@ -45,7 +46,14 @@ def check_nexus_masks(tmp_path, iron):
         meta["dead_pixels"] = None
         result = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
         assert result["normalization"][0] == pytest.approx(.4)
-        assert result["masked_pixels_on_detector"] == 1
+        used = result["inputs_used"]
+        assert result["data_path"] is None and used["masked_pixels_on_detector"] == 1
+        assert used["sample_tof_unit"] == "ns" and used["open_beam_tof_unit"] == "µs"
+        assert used["sample_offset_us"] == 2. and used["open_beam_offset_us"] is None
+        assert used["sample_tof_unit_override"] is None and used["open_beam_tof_unit_override"] is None
+        meta["sample_tof_unit"] = "ns"
+        assert workflow._inputs(tmp_path, manifest, False)[-1]["sample_tof_unit_override"] == "ns"
+        del meta["sample_tof_unit"]
         meta["dead_pixels"] = [[False, False]]
         mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
         assert mapped["status_counts"]["masked"] == 1
@@ -83,3 +91,67 @@ def check_roles(tmp_path, iron):
             workflow._inputs(tmp_path, manifest, False)
         field[key] = 1.
     assert workflow._process_single_spectrum(tmp_path, manifest, tmp_path)["normalization"][0] == pytest.approx(.4)
+
+
+def check_exclusions(tmp_path, iron):
+    import json
+    from pathlib import Path
+    from nereids.mcp import server
+
+    cube = np.broadcast_to(np.array([.2, .8, .8, .8])[:, None, None], (4, 1, 2))
+    np.savez(tmp_path / "excluded.npz", transmission=cube, uncertainty=np.ones_like(cube),
+             energies_ev=[53., 52., 51., 50.])
+    fit = dict(fix_densities=True, temperature_k=0., normalization=[(1., .1, 2.), 0., 0.])
+    config = dict(mode="density_map", fit=fit, isotopes=[iron], resolution="none",
+                  data=dict(kind="transmission", path="excluded.npz"))
+    path = tmp_path / "analysis.json"
+    fit["keep_map_spectra"] = "false"
+    path.write_text(json.dumps(config))
+    assert "Boolean" in server.process_resonance_dataset(str(path))["error"]
+    fit["keep_map_spectra"] = True
+    hashes = set()
+    for col in [0, 1]:
+        excluded = np.zeros_like(cube, dtype=bool)
+        excluded[0, 0, col] = True
+        fit["excluded"] = excluded.tolist()
+        path.write_text(json.dumps(config))
+        dry = server.validate_resonance_dataset(str(path))
+        run = server.process_resonance_dataset(str(path))
+        mapped = run["results"]
+        used = mapped["inputs_used"]
+        assert used["keep_map_spectra"] is False
+        record = used["pixel_exclusions"]
+        hashes.add(record["sha256"])
+        saved = json.loads(Path(run["summary_json"]).read_text())["results"]
+        assert record == dry["inputs_used"]["pixel_exclusions"] == saved["inputs_used"]["pixel_exclusions"]
+        assert record["shape"] == [4, 1, 2] and record["count"] == 1
+        with np.load(mapped["output_npz"]) as archive:
+            np.testing.assert_array_equal(archive[record["npz_key"]], excluded)
+            np.testing.assert_allclose(archive["normalization_map"][0, 0, [col, 1 - col]], [.8, .65])
+            assert "expected_open" not in archive
+    assert len(hashes) == 2
+
+
+def check_nexus_flight_path(tmp_path, monkeypatch, IRON):
+    from types import SimpleNamespace
+    from nereids.mcp import workflow
+    data = SimpleNamespace(counts=np.ones((1, 1, 1)), tof_edges_us=[1., 2.], flight_path_m=None,
+                           time_unit="ns", applied_offset_us=None)
+    units = []
+    def load(path, *, multi_angle_mode, tof_unit):
+        units.append((Path(path).name, tof_unit))
+        return data
+    monkeypatch.setattr(workflow.nereids, "load_nexus_histogram", load)
+    manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {
+        "sample_tof_unit": "ns", "open_beam_tof_unit": "us",
+        "kind": "nexus", "sample_path": "sample.h5", "open_beam_path": "beam.h5"}}}}
+    with pytest.raises(ValueError, match="flight_path_m"):
+        workflow._process_density_map(tmp_path, manifest, None, None)
+    assert units == [("sample.h5", "ns"), ("beam.h5", "us")]
+    meta = manifest["frontmatter"]["analysis"]["data"]
+    for key, value in [("beam_tof_unit", "ns"), ("sample_tof_unit", "ticks")]:
+        meta[key] = value
+        with pytest.raises(ValueError, match=key):
+            workflow._process_density_map(tmp_path, manifest, None, None)
+        del meta[key]
+    assert len(units) == 2
