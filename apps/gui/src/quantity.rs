@@ -302,13 +302,41 @@ pub(crate) fn judgement(q: Quality) -> &'static str {
         Quality::Unweighted => "Unweighted · not judged",
     }
 }
-pub(crate) fn quality(counts: bool, reduced: Option<f64>, unweighted: bool) -> String {
-    let verdict = judgement(Quality::from_reduced(reduced, unweighted));
-    let value = reduced.map_or_else(|| "—".into(), |x| QUALITY.value(x));
+pub(crate) fn quality(
+    counts: bool,
+    reduced: Option<f64>,
+    unweighted: bool,
+    dof: Option<usize>,
+) -> String {
+    let metric = metric(counts);
+    let Some(value) = reduced.filter(|v| v.is_finite() && *v >= 0.) else {
+        return format!("{metric} unavailable");
+    };
+    let measure = format!("{metric} {}", QUALITY.value(value));
+    if unweighted {
+        return format!("{measure} · Unweighted, no reference");
+    }
+    let Some(n) = dof else {
+        return format!("{measure} · degrees of freedom unknown");
+    };
+    let Some((spread, distance)) = nereids_analysis::statistic_reference(value, n) else {
+        return format!("{measure} · reference unavailable");
+    };
+    let offset = if distance == 0. {
+        "at the expected value".to_owned()
+    } else {
+        let direction = if distance < 0. { "below" } else { "above" };
+        let unit = if distance.abs() == 1. {
+            "standard deviation"
+        } else {
+            "standard deviations"
+        };
+        format!("{} {unit} {direction} 1", QUALITY.value(distance.abs()))
+    };
+    let degrees = if n == 1 { "degree" } else { "degrees" };
     format!(
-        "{}   {verdict}   ·   {}   {value}",
-        QUALITY.name,
-        metric(counts)
+        "{measure} · approximate reference 1 ± {} ({n} {degrees} of freedom) · {offset}",
+        QUALITY.value(spread)
     )
 }
 

@@ -599,16 +599,12 @@ pub(super) fn state_from_snapshot(
                 .zip(result.densities.iter())
                 .map(|(s, &d)| (s.clone(), d))
                 .collect();
-            let summary = if result.converged {
-                let counts = state.fit_input == crate::state::FitInput::RawCounts;
-                q::quality(
-                    false,
-                    snap.single_fit_chi_squared,
-                    state.uncertainty_is_estimated && !counts,
-                )
-            } else {
-                "Did not converge".into()
-            };
+            let summary = crate::guided::result_widgets::saved_summary(
+                state,
+                result.converged,
+                snap.single_fit_chi_squared,
+                snap.reports.fit.as_deref(),
+            );
             state.last_fit_feedback = Some(FitFeedback {
                 success: result.converged,
                 summary,

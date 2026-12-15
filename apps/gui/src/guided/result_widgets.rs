@@ -48,16 +48,11 @@ pub(crate) fn summary_card(
             if let Some(mean_chi2) =
                 nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
             {
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "Mean {}",
-                        q::quality(
-                            counts.is_some(),
-                            Some(mean_chi2),
-                            uncertainty_is_estimated && counts.is_none()
-                        )
-                    ));
-                });
+                ui.label(format!(
+                    "Mean {} {}",
+                    q::metric(counts.is_some()),
+                    q::QUALITY.value(mean_chi2)
+                ));
                 if uncertainty_is_estimated && counts.is_none() {
                     ui.label(
                         egui::RichText::new("Standard errors scaled by the residual variance")
@@ -688,5 +683,26 @@ pub(crate) fn quality(report: &nereids_analysis::FitReport) -> String {
         matches!(report.statistic, nereids_analysis::Statistic::Deviance(_)),
         report.statistic.reduced(report.degrees_of_freedom),
         report.errors_scaled_by_residual_variance,
+        Some(report.degrees_of_freedom),
     )
+}
+
+pub(crate) fn saved_summary(
+    state: &AppState,
+    converged: bool,
+    reduced: Option<f64>,
+    report: Option<&nereids_analysis::FitReport>,
+) -> String {
+    if !converged {
+        "Did not converge".into()
+    } else if let Some(fit) = report {
+        quality(fit)
+    } else {
+        q::quality(
+            false,
+            reduced,
+            state.uncertainty_is_estimated && state.fit_input != crate::state::FitInput::RawCounts,
+            None,
+        )
+    }
 }

@@ -11,24 +11,14 @@ pub enum Quality {
     Unweighted,
 }
 
-impl Quality {
-    pub fn from_reduced(value: Option<f64>, unweighted: bool) -> Self {
-        if unweighted {
-            return Self::Unweighted;
-        }
-        match value {
-            Some(v) if v.is_finite() && v >= 0. => {
-                if v < 2. {
-                    Self::Good
-                } else if v < 5. {
-                    Self::Caution
-                } else {
-                    Self::Poor
-                }
-            }
-            _ => Self::Unknown,
-        }
+/// Chi-square reference spread and signed distance from one for a reduced statistic.
+pub fn statistic_reference(reduced: f64, degrees_of_freedom: usize) -> Option<(f64, f64)> {
+    if degrees_of_freedom == 0 || !reduced.is_finite() || reduced < 0. {
+        return None;
     }
+    let spread = (2. / degrees_of_freedom as f64).sqrt();
+    let distance = (reduced - 1.) / spread;
+    distance.is_finite().then_some((spread, distance))
 }
 
 pub fn fit_caution(report: &FitReport) -> Option<&'static str> {
