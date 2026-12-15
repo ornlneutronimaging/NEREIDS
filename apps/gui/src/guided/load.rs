@@ -555,10 +555,9 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
         return;
     }
     let mode = state.angles.sample;
-    let result = match state.units.verified(&path, false, false) {
-        None => nereids_io::nexus::load_histogram(&path, mode),
-        unit => nereids_io::nexus::load_histogram_with_unit(&path, mode, unit),
-    };
+    let result = state.units.read(&path, false, false, |unit| {
+        nereids_io::nexus::load_histogram_with_unit(&path, mode, unit)
+    });
     match result {
         Ok(data) => {
             let shape = data.counts.shape();
@@ -687,12 +686,16 @@ pub(crate) fn on_hdf5_ob_picked(
     if event_params.is_none() && angles::needs_choice(state, &path, true) {
         return;
     }
-    let unit = state.units.verified(&path, true, event_params.is_some());
-    let result = if let Some(params) = event_params {
-        nereids_io::nexus::load_nexus_events_with_unit(&path, params, unit)
-    } else {
-        nereids_io::nexus::load_histogram_with_unit(&path, state.angles.beam, unit)
-    };
+    let origin = state.geometry.time_zero_us.unwrap_or_default();
+    let result = state
+        .units
+        .read(&path, true, event_params.is_some(), |unit| {
+            if let Some(params) = event_params {
+                nereids_io::nexus::load_nexus_events_at_origin(&path, params, unit, origin)
+            } else {
+                nereids_io::nexus::load_histogram_with_unit(&path, state.angles.beam, unit)
+            }
+        });
     match result {
         Ok(ob) => {
             if !units::accept(state, &ob) {

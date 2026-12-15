@@ -205,10 +205,14 @@ pub(crate) fn histogram_events(state: &mut AppState) {
         );
         return;
     };
-    let result = match state.units.verified(&path, false, true) {
-        None => nereids_io::nexus::load_nexus_events(&path, &params),
-        unit => nereids_io::nexus::load_nexus_events_with_unit(&path, &params, unit),
-    };
+    let result = state.units.read(&path, false, true, |unit| {
+        nereids_io::nexus::load_nexus_events_at_origin(
+            &path,
+            &params,
+            unit,
+            state.geometry.time_zero_us.unwrap_or_default(),
+        )
+    });
     match result {
         Ok(data) => {
             if data

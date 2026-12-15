@@ -12,6 +12,30 @@ use ndarray::{Array3, s};
 
 use crate::error::{IoError, format_shape};
 
+fn axis_scale(recorded: Option<&str>, supplied: Option<&str>) -> Result<f64, IoError> {
+    let fallback = supplied
+        .map(|raw| {
+            tof_scale_to_us(Some(raw)).map_err(|_| {
+                IoError::InvalidParameter(format!(
+                    "Supplied time unit '{raw}' is unsupported. Choose ns, µs, ms or s."
+                ))
+            })
+        })
+        .transpose()?;
+    let Some(unit) = recorded.filter(|u| !u.trim().is_empty()) else {
+        return fallback.ok_or(IoError::MissingTimeUnits);
+    };
+    let scale = tof_scale_to_us(Some(unit))?;
+    if let Some((raw, value)) = supplied.zip(fallback)
+        && value != scale
+    {
+        return Err(IoError::InvalidParameter(format!(
+            "Supplied time unit '{raw}' conflicts with file unit '{unit}'. Check the file and choose matching units."
+        )));
+    }
+    Ok(scale)
+}
+
 fn tof_scale_to_us(units: Option<&str>) -> Result<f64, IoError> {
     match units {
         None => Err(IoError::MissingTimeUnits),
@@ -305,7 +329,7 @@ pub fn load_histogram_with_unit(
     let n_tof = counts_f64.shape()[0];
 
     let (mut tof_edges_us, time_unit) = read_tof_axis(&hist_group, tof_unit)?;
-    let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us)?;
+    let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us, 0.)?;
 
     if tof_edges_us.len() != n_tof + 1 && tof_edges_us.len() != n_tof {
         return Err(IoError::InvalidParameter(format!(
@@ -364,6 +388,16 @@ pub fn load_nexus_events_with_unit(
     params: &EventBinningParams,
     tof_unit: Option<&str>,
 ) -> Result<NexusHistogramData, IoError> {
+    load_nexus_events_at_origin(path, params, tof_unit, 0.)
+}
+
+/// Bin events with a detector time origin in microseconds.
+pub fn load_nexus_events_at_origin(
+    path: &Path,
+    params: &EventBinningParams,
+    tof_unit: Option<&str>,
+    origin_us: f64,
+) -> Result<NexusHistogramData, IoError> {
     if params.n_bins == 0 {
         return Err(IoError::InvalidParameter("n_bins must be positive".into()));
     }
@@ -398,7 +432,7 @@ pub fn load_nexus_events_with_unit(
         IoError::InvalidParameter(format!("Missing event_time_offset dataset: {e}"))
     })?;
     let tof_units = read_string_attr(&tof_ds, "units")?;
-    let tof_scale = tof_scale_to_us(tof_units.as_deref().or(tof_unit))?;
+    let tof_scale = axis_scale(tof_units.as_deref(), tof_unit)?;
     let tof_raw = tof_ds
         .read_1d::<f64>()
         .map_err(|e| IoError::InvalidParameter(format!("Failed to read event_time_offset: {e}")))?;
@@ -469,7 +503,7 @@ pub fn load_nexus_events_with_unit(
         kept += 1;
     }
 
-    let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us)?;
+    let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us, origin_us)?;
     let flight_path_m = read_f64_attr(&neutrons, "flight_path_m")
         .or_else(|| read_f64_attr(&entry, "flight_path_m"));
 
@@ -567,7 +601,7 @@ fn read_tof_axis(
         .to_vec();
 
     let units = read_string_attr(&tof_ds, "units")?;
-    let scale = tof_scale_to_us(units.as_deref().or(tof_unit))?;
+    let scale = axis_scale(units.as_deref(), tof_unit)?;
 
     let edges: Vec<f64> = raw.iter().map(|&v| v * scale).collect();
 
@@ -583,7 +617,11 @@ fn read_tof_axis(
     Ok((edges, unit_name(scale)))
 }
 
-fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<Option<f64>, IoError> {
+fn correct_time_axis(
+    entry: &hdf5::Group,
+    times: &mut [f64],
+    origin_us: f64,
+) -> Result<Option<f64>, IoError> {
     let attrs = entry
         .attr_names()
         .map_err(|e| IoError::Hdf5Error(e.to_string()))?;
@@ -599,7 +637,7 @@ fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<Option<f6
         }
         for t in times {
             *t -= offset / 1000.;
-            if !t.is_finite() || *t <= 0. {
+            if !t.is_finite() || !origin_us.is_finite() || *t <= origin_us {
                 return Err(IoError::InvalidParameter(
                     "Corrected flight times must be finite and positive. Check the offset and time units.".into(),
                 ));

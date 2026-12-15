@@ -526,10 +526,8 @@ fn load_nexus_histogram(
 ///     NexusData with counts, tof_edges_us, flight_path_m, and event stats.
 #[pyfunction]
 #[pyo3(signature = (path, n_bins, tof_min_us, tof_max_us, height, width, *, tof_unit=None))]
-#[allow(clippy::too_many_arguments)]
 fn load_nexus_events(
-    py: Python<'_>,
-    path: &str,
+    path: &Bound<'_, pyo3::types::PyString>,
     n_bins: usize,
     tof_min_us: f64,
     tof_max_us: f64,
@@ -537,6 +535,8 @@ fn load_nexus_events(
     width: usize,
     tof_unit: Option<&str>,
 ) -> PyResult<PyNexusData> {
+    let py = path.py();
+    let path = path.extract::<&str>()?;
     let params = nereids_io::nexus::EventBinningParams {
         n_bins,
         tof_min_us,
