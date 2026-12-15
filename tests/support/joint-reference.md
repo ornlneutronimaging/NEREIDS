@@ -60,3 +60,22 @@ transmission rounded in units of 10⁻⁸. The recovery check uses rounded
 expectations with two local temperatures and all other nuisance terms
 shared except a fixed zero floor on the shallower line. This checks the
 optimum. Coverage requires repeated random maps.
+
+## Role and rank checks
+
+Each free group has its own density per pixel. All other free columns
+have an explicit pixel or shared role. A fixed column has equal bounds.
+After local parameters consume one observation apiece, the remaining
+observations across pixels must support the shared terms. This count
+is necessary but insufficient. The matrix with rows (1, 2) and (2, 4)
+has rank one even when there are two observations.
+
+An absent pixel is masked. Present pixels with insufficient counts
+are recorded separately. The two pairs (0, 80) and (100, 0) together
+identify one density even though each has only one populated arm.
+Masking the second removes the finite maximum for a signed density.
+
+An empty pair supplies no observation even with known detector templates.
+For a free density the map requires positive totals in both arms, including
+when a finite bound alone could constrain the optimum. Rank failures
+identify the dependent columns.
