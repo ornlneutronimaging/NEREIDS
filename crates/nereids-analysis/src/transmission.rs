@@ -336,6 +336,7 @@ fn report(
     let retry = f.temperature_retry;
     let mut result = FitReport {
         low_count_warning: None,
+        weight_warning: crate::report::weight_warning(input.settings.path, scaled),
         pixel_checks: PixelChecks::from_fit(f.shape, f.bound_effects, retry, &covariance),
         region_warning: f.region_warning.map(String::from),
         fitted_calibration: None,

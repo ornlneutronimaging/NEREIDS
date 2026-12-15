@@ -264,6 +264,7 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
             "max_pre_origin_fraction": report.grid.max_pre_origin_fraction,
             "refinement_level": report.grid.level, "max_grid_shift": report.grid.max_shift,
             "reference_energy_ev": report.reference_energy_ev,
+            "weight_warning": report.weight_warning,
             "errors_scaled_by_residual_variance": report.errors_scaled_by_residual_variance,
             "exposure_source": report.exposure_source, "detected_count": report.detected_count}
     if mode == "map":
@@ -324,6 +325,7 @@ def legacy_fit(report, keep=True):
 
     else:
         result.region_warning = report.region_warning
+        result.weight_warning = report.weight_warning
         result.low_count_warning = report.low_count_warning
         result.errors_scaled_by_residual_variance = report.errors_scaled_by_residual_variance
 

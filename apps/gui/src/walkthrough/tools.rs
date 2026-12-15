@@ -190,6 +190,8 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
         .spectrum
         .groups;
     groups[0].subset = subset.subset_info().cloned();
+    report.weight_warning =
+        Some("Supplied transmission weights cannot be checked against the original counts.".into());
     Arc::make_mut(&mut report.provenance).scattering_limit =
         nereids_core::records::ScatteringLimit::at(3.);
     let original = tempfile::tempdir().unwrap();
@@ -228,6 +230,7 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     }
     let report = std::fs::read_to_string(original.path().join("nereids_report.md")).unwrap();
     assert!(report.contains("(natural, F=0.91754"), "{report}");
+    assert_eq!(report.matches("weights cannot be checked").count(), 1);
     assert_eq!(
         report
             .matches("free-atom approximation for solids below 5 eV")

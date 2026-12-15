@@ -513,6 +513,13 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
                 crate::guided::warning_label(ui, note);
             }
         }
+        if let Some(warning) = state
+            .calibration_report
+            .as_ref()
+            .and_then(|r| r.weight_warning.as_deref())
+        {
+            ui.label(warning);
+        }
         results::calibration_summary(ui, c);
         if let Some(p) = state
             .calibration_report

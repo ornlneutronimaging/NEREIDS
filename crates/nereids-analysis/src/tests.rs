@@ -397,6 +397,10 @@ fn embedded_project_matches_library_calls() {
     };
     let unweighted = fit(&unit, &selection, &isotopes, t, None, &|_, _, _| false).unwrap();
     assert!(unweighted.errors_scaled_by_residual_variance);
+    let warning = unweighted.weight_warning.as_ref().unwrap();
+    assert!(warning.contains("residual variance"));
+    assert!(transmission_uncertainty(Some(observed.clone()), true).is_err());
+    assert!(cf.weight_warning.is_none());
     assert_eq!(unweighted.predicted, weighted.predicted);
     let variance = weighted
         .statistic
@@ -541,6 +545,7 @@ fn embedded_project_matches_library_calls() {
         default_bound_parameters: vec![],
         errors_conditional: false,
         region_warning: None,
+        weight_warning: None,
         flux_weighting: "uniform".into(),
         threads_used: Some(1),
         calibration: crate::calibration::save(&saved_cal),
@@ -708,6 +713,10 @@ fn embedded_project_matches_library_calls() {
         project.reports.map = saved_map;
         let reopened = load_project(&path).unwrap().reports.map.unwrap();
         assert_eq!(
+            reopened.weight_warning.is_some(),
+            settings.path == FitPath::Transmission
+        );
+        assert_eq!(
             predict_pixel(&d, &isotopes, &reopened, 0, 0).unwrap_err(),
             expected
         );
@@ -730,6 +739,7 @@ fn embedded_project_matches_library_calls() {
     }
     let saved = load_project(&path).unwrap();
     adapters::saved_reports(&path, &saved);
+    assert!(saved.reports.fit.as_ref().unwrap().weight_warning.is_some());
     assert_eq!(
         saved.reports.fit.unwrap().predicted,
         project.reports.fit.unwrap().predicted

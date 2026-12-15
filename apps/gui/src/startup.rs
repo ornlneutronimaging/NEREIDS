@@ -36,6 +36,7 @@ fn fits_embedded_project_in_both_panels() {
         .as_ref()
         .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     let transmission = result.report.clone().unwrap();
+    assert!(transmission.weight_warning.is_some());
     assert!(result.converged, "{result:?}");
     assert!(
         (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
@@ -50,7 +51,8 @@ fn fits_embedded_project_in_both_panels() {
     state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
     state.reference.densities = vec![Some(0.4)];
     let worker = crate::jobs::snapshot(state)();
-    crate::guided::analyze::calibrate_pixel(&worker).unwrap();
+    let (_, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
+    assert_eq!(report.weight_warning, transmission.weight_warning);
     state.transmission_settings.spectrum.calibrate_time_zero = false;
     state.transmission_settings.spectrum.calibrate_flight_path = false;
     let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
