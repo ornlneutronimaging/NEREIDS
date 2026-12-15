@@ -150,4 +150,54 @@ pub(in crate::walkthrough) fn event_units() {
     state.sample_data = None;
     crate::guided::bin::histogram_events(state);
     assert!(state.sample_data.is_none());
+
+    let sample = dir.path().join("sample.h5");
+    resumed.hdf5_ob_path = Some(beam.clone());
+    hdf5::File::open_rw(&beam)
+        .unwrap()
+        .group("entry")
+        .unwrap()
+        .new_attr::<f64>()
+        .create("tof_offset_ns")
+        .unwrap()
+        .write_scalar(&2000.)
+        .unwrap();
+    for (file, unit) in [(&sample, "us"), (&beam, "ns")] {
+        let f = hdf5::File::open_rw(file).unwrap();
+        f.dataset("entry/neutrons/event_time_offset")
+            .unwrap()
+            .new_attr::<hdf5::types::VarLenUnicode>()
+            .create("units")
+            .unwrap()
+            .write_scalar(&unit.parse::<hdf5::types::VarLenUnicode>().unwrap())
+            .unwrap();
+    }
+    for answer in resumed.units.answers.iter_mut().flatten() {
+        answer.unit = "ms".into();
+        answer.sha256 = nereids_io::project::SuppliedUnit::fingerprint(&answer.path);
+    }
+    resumed.sample_data = None;
+    resumed.open_beam_data = None;
+    crate::guided::bin::histogram_events(&mut resumed);
+    validate(&resumed);
+    assert!(resumed.units.answers.iter().all(Option::is_none));
+    let params = resumed.active_binning().unwrap();
+    assert!(nereids_io::nexus::load_nexus_events_with_unit(&sample, &params, Some("ms")).is_err());
+    for (file, scale) in [(&sample, 1.), (&beam, 1000.)] {
+        hdf5::File::open_rw(file)
+            .unwrap()
+            .dataset("entry/neutrons/event_time_offset")
+            .unwrap()
+            .write_raw(&[3. * scale, 4. * scale, 5. * scale])
+            .unwrap();
+    }
+    resumed.event_tof_max_us = Some(8.);
+    resumed.geometry.time_zero_us = Some(-1.);
+    resumed.event_tof_min_us = Some(2.);
+    resumed.sample_data = None;
+    resumed.open_beam_data = None;
+    crate::guided::bin::histogram_events(&mut resumed);
+    validate(&resumed);
+    assert_eq!(resumed.axis.values[0], 0.);
+    assert_eq!(resumed.geometry.time_zero_us, Some(-1.));
 }

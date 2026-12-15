@@ -21,7 +21,7 @@ fn histogram_angles_and_axes() {
             array![[[10., 14.], [18., 22.]], [[12., 16.], [20., 24.]]],
         ),
     ] {
-        let data = load_histogram(&path, mode).unwrap();
+        let data = load_histogram_with_unit(&path, mode, None).unwrap();
         assert_eq!(data.counts, expected);
         assert_eq!(data.tof_edges_us, [1., 3., 9.]);
         assert_eq!(data.n_rotation_angles, 2);
@@ -32,6 +32,25 @@ fn histogram_angles_and_axes() {
         );
     }
     let dir = tempfile::tempdir().unwrap();
+    let unlabelled = dir.path().join("unlabelled.h5");
+    {
+        let group = hdf5::File::create(&unlabelled)
+            .unwrap()
+            .create_group("entry/histogram")
+            .unwrap();
+        group
+            .new_dataset::<f64>()
+            .shape([1, 1, 1, 2])
+            .create("counts")
+            .unwrap();
+        group
+            .new_dataset_builder()
+            .with_data(&[1000., 2000., 3000.])
+            .create("time_of_flight")
+            .unwrap();
+    }
+    let meta = probe_nexus(&unlabelled).unwrap();
+    assert!(meta.has_histogram && meta.tof_edges_us.is_none());
     let shifted = dir.path().join("shifted.h5");
     std::fs::copy(&path, &shifted).unwrap();
     {
@@ -44,7 +63,7 @@ fn histogram_angles_and_axes() {
             .write_scalar(&250.)
             .unwrap();
     }
-    let data = load_histogram(&shifted, MultiAngleMode::Sum).unwrap();
+    let data = load_histogram_with_unit(&shifted, MultiAngleMode::Sum, None).unwrap();
     assert_eq!(data.tof_edges_us, [0.75, 2.75, 8.75]);
     for offset in [1000., 1100.] {
         hdf5::File::open_rw(&shifted)
@@ -56,7 +75,7 @@ fn histogram_angles_and_axes() {
             .write_scalar(&offset)
             .unwrap();
         assert!(
-            load_histogram(&shifted, MultiAngleMode::Sum)
+            load_histogram_with_unit(&shifted, MultiAngleMode::Sum, None)
                 .unwrap_err()
                 .to_string()
                 .contains("positive")
@@ -80,7 +99,7 @@ fn invalid_histogram_inputs() {
         ("empty_axis.h5", MultiAngleMode::Sum, "zero-sized y axis"),
         ("bad_counts.h5", MultiAngleMode::Sum, "Invalid count NaN"),
     ] {
-        let err = load_histogram(&fixture(name), mode).unwrap_err();
+        let err = load_histogram_with_unit(&fixture(name), mode, None).unwrap_err();
         assert!(err.to_string().contains(message), "{name}: {err}");
     }
 }

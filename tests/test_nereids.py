@@ -598,6 +598,19 @@ def test_load_nexus_histogram(tmp_path):
         h["time_of_flight"] = [1000., 3000.]
     with pytest.raises(ValueError, match="Missing NeXus time units"):
         nr.load_nexus_histogram(str(path))
+    assert nr.probe_nexus(str(path)).has_histogram
+    for units in ("", "  "):
+        with h5py.File(path, "r+") as f:
+            f["entry/histogram/time_of_flight"].attrs["units"] = units
+        with pytest.raises(ValueError, match="Missing NeXus time units"):
+            nr.load_nexus_histogram(str(path))
+        nr.load_nexus_histogram(str(path), tof_unit="ns")
+    with h5py.File(path, "r+") as f:
+        f["entry/histogram/time_of_flight"].attrs["units"] = "nanoseconds"
+    with pytest.raises(ValueError, match="conflicts"):
+        nr.load_nexus_histogram(str(path), tof_unit="us")
+    with pytest.raises(ValueError, match="Supplied"):
+        nr.load_nexus_histogram(str(path), tof_unit="foo")
     data = nr.load_nexus_histogram(str(path), tof_unit="ns")
     assert data.tof_axis_kind == "centers"
     assert data.tof_edges_us is None
@@ -618,6 +631,8 @@ def events():
 def test_load_nexus_events(events):
     with pytest.raises(ValueError, match="Missing NeXus time units"):
         nr.load_nexus_events(events, 2, 1., 3., 1, 2)
+    with pytest.raises(ValueError, match="Supplied"):
+        nr.load_nexus_events(events, 2, 1., 3., 1, 2, tof_unit="foo")
     data = nr.load_nexus_events(events, 2, 1., 3., 1, 2, tof_unit="ns")
     np.testing.assert_array_equal(data.counts, [[[1, 0]], [[0, 2]]])
     np.testing.assert_array_equal(data.tof_edges_us, [1., 2., 3.])

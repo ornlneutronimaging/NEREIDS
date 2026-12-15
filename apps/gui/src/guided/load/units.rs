@@ -115,6 +115,32 @@ impl Choices {
             .map(|a| a.unit.as_str())
     }
 
+    pub(in crate::guided) fn read(
+        &mut self,
+        path: &std::path::Path,
+        beam: bool,
+        events: bool,
+        load: impl Fn(
+            Option<&str>,
+        )
+            -> Result<nereids_io::nexus::NexusHistogramData, nereids_io::error::IoError>,
+    ) -> Result<nereids_io::nexus::NexusHistogramData, nereids_io::error::IoError> {
+        use nereids_io::error::IoError;
+        match load(None) {
+            Err(IoError::MissingTimeUnits) => {
+                let unit = self
+                    .verified(path, beam, events)
+                    .ok_or(IoError::MissingTimeUnits)?;
+                load(Some(unit))
+            }
+            Ok(data) => {
+                self.answers[beam as usize] = None;
+                Ok(data)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub(in crate::guided) fn verified(
         &self,
         path: &std::path::Path,
@@ -359,6 +385,31 @@ pub(super) fn histogram_units(root: &std::path::Path) {
     assert!(
         matches!(replacement.units.prompt, Some((true, None)))
             && replacement.open_beam_data.is_none()
+    );
+    let stale = crate::state::SessionCache::from_state(&pair).unwrap();
+    let ds = hdf5::File::open_rw(&path)
+        .unwrap()
+        .dataset("entry/histogram/time_of_flight")
+        .unwrap();
+    ds.new_attr::<hdf5::types::VarLenUnicode>()
+        .create("units")
+        .unwrap()
+        .write_scalar(&"ns".parse::<hdf5::types::VarLenUnicode>().unwrap())
+        .unwrap();
+    drop(ds);
+    let mut corrected = crate::state::resume_session(&stale);
+    for answer in corrected.units.answers.iter_mut().flatten() {
+        answer.sha256 = nereids_io::project::SuppliedUnit::fingerprint(&answer.path);
+    }
+    super::recognize(&mut corrected, path.clone());
+    assert_eq!(corrected.axis.values, [1., 2., 3.]);
+    super::on_hdf5_ob_picked(&mut corrected, path.clone(), None);
+    assert!(
+        corrected.open_beam_data.is_some() && corrected.units.answers.iter().all(Option::is_none)
+    );
+    assert!(
+        nereids_io::nexus::load_histogram_with_unit(&path, corrected.angles.sample, Some("ms"))
+            .is_err()
     );
 }
 
