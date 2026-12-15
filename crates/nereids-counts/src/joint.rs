@@ -220,3 +220,6 @@ pub(super) use local::check_local;
 
 mod step;
 pub(super) use step::check_step;
+
+mod solve;
+pub(super) use solve::check_solve;
