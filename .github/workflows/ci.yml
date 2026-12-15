@@ -53,6 +53,35 @@ jobs:
         with:
           fetch-depth: 0
       - run: python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'
+      - name: Require every local gate command in pull request CI
+        shell: ruby {0}
+        run: |
+          require "yaml"
+          workflow = YAML.safe_load(File.read(".github/workflows/ci.yml"))
+          commands = workflow.fetch("jobs").values.flat_map do |job|
+            next [] unless [nil, "github.ref_type != 'tag'"].include?(job["if"])
+            next [] if job["continue-on-error"]
+            job.fetch("steps", []).map do |step|
+              next if step.key?("if") || step["continue-on-error"]
+              step["run"]&.strip
+            end
+          end.compact
+          workflow.fetch("env", {}).each { |key, value| commands << "export #{key}=#{value}" }
+          setup = ['set -euo pipefail', 'echo "Python 3.11 or later is required." >&2',
+                   'exit 1', 'fi', 'cd "$(dirname "$0")/.."']
+          File.foreach("scripts/check.sh").with_index(1) do |line, number|
+            command = line.strip
+            next if command.empty? || command.start_with?("#") || setup.include?(command)
+            command = command.sub(/\Aif ! (python3 -c .+) 2>\/dev\/null; then\z/, '\1')
+            variants = [command, command.sub(/\Apython3 /, "python ")]
+            variants << command.sub(/ -j 2\z/, " -j 4") if command.start_with?("cargo ")
+            if command == "python3 scripts/check_python_stub.py"
+              variants << command + ' --wheel "$RUNNER_TEMP"/wheels/nereids-*.whl'
+            end
+            index = commands.index { |run| variants.include?(run) }
+            abort "scripts/check.sh:#{number}: missing from CI: #{command}" unless index
+            commands.delete_at(index)
+          end
       - run: python3 scripts/check_sources.py
       - run: python3 scripts/check_comments.py
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
