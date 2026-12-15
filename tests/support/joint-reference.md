@@ -112,3 +112,13 @@ all divided by 61. A single projected column of norm 10⁻¹³ from
 4,000 unit-scaled rows lies below the 4,000 ε rank threshold.
 Scale each column before projection so a negligible remainder
 cannot supply its own unit of comparison.
+
+## Local and shared rank
+
+At constant cross section 2 and amplitude 1.3 the amplitude derivative
+equals −1/2.6 times the density derivative. Additional counts and copies
+cannot separate them. A shared column with independent length 0.001
+has variance 10⁶ after elimination. Four unit columns orthogonal to the
+local span yield variance 1/4096 over 4096 pixels, regardless of correlation
+within that span. If two local columns coincide, neither coefficient is
+separately determined. Retain the span and the shared residual rows.
