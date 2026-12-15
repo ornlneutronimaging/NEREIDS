@@ -155,7 +155,7 @@ pub(super) fn capture() {
             since.elapsed()
         );
         visit(&mut gui, "map");
-        combo(&mut gui, "Map", "Fit quality");
+        combo(&mut gui, "Map", "Fit statistic");
         visit(&mut gui, "fit-quality");
         combo(&mut gui, "Map", "Fit status");
         visit(&mut gui, "fit-status");
