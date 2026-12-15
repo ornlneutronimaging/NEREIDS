@@ -1,3 +1,4 @@
+mod trial;
 use crate::CountsError;
 use nereids_core::solver::FitControl;
 use nereids_physics::resolution::ResolutionError;
@@ -169,63 +170,7 @@ fn bound_at(value: f64, (lower, upper): (f64, f64)) -> Option<ActiveBound> {
     }
 }
 
-const BISECTIONS: usize = 12;
-
-fn feasible_trial(
-    model: &impl PoissonModel,
-    p: &[f64],
-    trial: &mut [f64],
-) -> Result<(Vec<f64>, Option<ResolutionError>), PoissonError> {
-    let mut reason = match model.expected(trial) {
-        Err(PoissonError::Model(CountsError::Resolution(
-            e @ ResolutionError::PreOrigin { .. },
-        ))) => e,
-        result => return result.map(|mu| (mu, None)),
-    };
-    let end = trial.to_vec();
-    let length = p
-        .iter()
-        .zip(&end)
-        .map(|(x, y)| (y - x).abs() / x.abs().max(1.))
-        .fold(0., f64::max);
-    let mut high = 1.;
-    let mut low = f64::EPSILON.sqrt() / length;
-    if low >= high {
-        return Err(PoissonError::Model(CountsError::PreOriginLimit(reason)));
-    }
-    let point = |trial: &mut [f64], fraction: f64| {
-        for ((x, start), finish) in trial.iter_mut().zip(p).zip(&end) {
-            *x = start + fraction * (finish - start);
-        }
-    };
-    point(trial, low);
-    let mut feasible = match model.expected(trial) {
-        Err(PoissonError::Model(CountsError::Resolution(
-            e @ ResolutionError::PreOrigin { .. },
-        ))) => return Err(PoissonError::Model(CountsError::PreOriginLimit(e))),
-        other => other?,
-    };
-    // Bisect log length to resolve boundaries many orders below the proposed step.
-    for _ in 1..BISECTIONS {
-        let fraction = (low * high).sqrt();
-        point(trial, fraction);
-        match model.expected(trial) {
-            Ok(mu) => {
-                low = fraction;
-                feasible = mu;
-            }
-            Err(PoissonError::Model(CountsError::Resolution(
-                e @ ResolutionError::PreOrigin { .. },
-            ))) => {
-                high = fraction;
-                reason = e;
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    point(trial, low);
-    Ok((feasible, Some(reason)))
-}
+use trial::feasible_trial;
 
 fn negligible_gain(gain: f64, deviance: f64) -> bool {
     gain <= (GAIN_ROUNDOFF * deviance).max(0.5 * SCORE_TOLERANCE.powi(2))
@@ -426,10 +371,16 @@ impl Scoring {
         (total, magnitude)
     }
 
-    /// Tests the gain and relative size of a full projected quadratic step.
+    /// Tests the gain and Fisher-scaled size of a full projected quadratic step.
     ///
     /// For half deviance D in sensitive bins, the model bounds the projected score norm by √(128 ε D).
-    fn roundoff_gain(&self, point: &[f64], step: &[f64], h: &[Vec<f64>]) -> Option<f64> {
+    fn roundoff_gain(
+        &self,
+        point: &[f64],
+        step: &[f64],
+        bounds: &Bounds,
+        h: &[Vec<f64>],
+    ) -> Option<f64> {
         let gain = trust::predicted(&self.score, h, step);
         let mut scaled_step = 0_f64;
         let mut scaled_point = 0_f64;
@@ -437,6 +388,21 @@ impl Scoring {
             let scale = row[i].sqrt();
             scaled_step = scaled_step.hypot(scale * step[i]);
             scaled_point = scaled_point.hypot(scale * point[i]);
+        }
+        if scaled_point < 1.
+            && self.information.iter().enumerate().all(|(i, row)| {
+                let error = row[i].sqrt().recip();
+                let (lo, hi) = bounds[i];
+                let trial = nereids_core::solver::project_step(point[i], step[i], bounds[i]);
+                error.is_finite()
+                    && error > 0.
+                    && lo < point[i]
+                    && point[i] < hi
+                    && lo < trial
+                    && trial < hi
+            })
+        {
+            scaled_point = 1.;
         }
         (scaled_point.is_finite()
             && scaled_step <= f64::EPSILON.sqrt() * scaled_point
