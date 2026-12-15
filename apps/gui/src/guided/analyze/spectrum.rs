@@ -230,48 +230,84 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             _ => false,
         }
     };
-    let observed = state
-        .pixel_fit_result
+    let fit_result_for_overlay = match selection {
+        SpectrumSelection::Pixel { y, x } => selected_pixel_fit_result_for_overlay(state, y, x),
+        SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
+    }
+    .filter(|fit| {
+        fit.report.as_ref().is_none_or(|report| {
+            matches_selection(report) && (report.counts.is_some() == show_counts)
+        })
+    });
+    let report = fit_result_for_overlay
         .as_ref()
-        .filter(|_| !state.inspecting_map())
-        .and_then(|fit| fit.report.as_deref())
-        .filter(|r| matches_selection(r))
-        .and_then(|r| r.counts.as_ref());
-    let data = match selection {
-        SpectrumSelection::Pixel { y, x } => {
-            super::run::display_spectrum(state, norm, nereids_analysis::Selection::Pixel(y, x))
+        .and_then(|r| r.report.as_deref());
+    let arms = report.and_then(|r| r.counts.as_ref());
+    let mut ratios = false;
+    if state.expert && show_counts && arms.is_some() {
+        ratios = ui.data(|d| d.get_temp(egui::Id::new("ratio view")).unwrap_or_default());
+        if ui
+            .checkbox(&mut ratios, "Show transmission ratios from count fit")
+            .changed()
+        {
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("ratio view"), ratios));
         }
-        SpectrumSelection::Roi { .. } => super::run::region_data(state, norm),
-    };
-    let data = match data {
-        Ok(d) => d,
-        Err(e) => {
-            ui.label(e);
+    }
+    let view: Option<nereids_analysis::CountRatios> = if ratios {
+        let Some(view) = report.and_then(nereids_analysis::count_ratios) else {
+            ui.label("Recorded counts or exposure unavailable.");
             return;
-        }
+        };
+        Some(view)
+    } else {
+        None
     };
-    let (measured, counts_scale) = if show_counts && let Some([sample, open]) = &data.counts {
+    let show_counts = show_counts && !ratios;
+    let (measured, counts_scale) = if let Some(view) = &view {
         (
-            sample.clone(),
-            nereids_analysis::scaled_open(open, state.counts_charge_ratio()),
+            view.observed
+                .iter()
+                .map(|y| y.unwrap_or(f64::NAN))
+                .collect(),
+            vec![],
         )
-    } else if show_counts && let Some(f) = observed {
+    } else if show_counts && let Some(f) = arms {
         (
             f.sample.iter().map(|&v| v as f64).collect(),
             f.scaled_open.clone(),
         )
-    } else if show_counts {
-        ui.label(q::RELOAD_COUNTS);
-        return;
     } else {
-        (data.plot_values(), vec![])
+        let data = match selection {
+            SpectrumSelection::Pixel { y, x } => {
+                super::run::display_spectrum(state, norm, nereids_analysis::Selection::Pixel(y, x))
+            }
+            SpectrumSelection::Roi { .. } => super::run::region_data(state, norm),
+        };
+        let data = match data {
+            Ok(d) => d,
+            Err(e) => {
+                ui.label(e);
+                return;
+            }
+        };
+        if show_counts {
+            let Some([sample, open]) = data.counts else {
+                ui.label(q::RELOAD_COUNTS);
+                return;
+            };
+            (
+                sample,
+                nereids_analysis::scaled_open(&open, state.counts_charge_ratio()),
+            )
+        } else {
+            (data.plot_values(), vec![])
+        }
     };
     let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
     let measured_points: PlotPoints = x_values
         .iter()
         .zip(measured)
-        .filter(|(x, _)| x.is_finite())
-        .map(|(&x, y)| [x, y])
+        .filter_map(|(&x, y)| nereids_analysis::plot_point(x, y))
         .collect();
     let measured_points = Points::new(q::Series::Measured.name(), measured_points)
         .radius(1.4_f32)
@@ -291,23 +327,8 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         None
     };
 
-    let fit_result_for_overlay = match selection {
-        SpectrumSelection::Pixel { y, x } => selected_pixel_fit_result_for_overlay(state, y, x),
-        SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
-    }
-    .filter(|fit| {
-        fit.report.as_ref().is_none_or(|report| {
-            matches_selection(report)
-                && (report.provenance.settings.path == nereids_analysis::FitPath::Counts)
-                    == show_counts
-        })
-    });
     let fit_line = if show_counts {
-        let fitted = fit_result_for_overlay
-            .as_ref()
-            .and_then(|s| s.report.as_ref()?.counts.as_ref())
-            .or(observed);
-        fitted.map(|fit| {
+        arms.map(|fit| {
             Line::new(
                 q::Series::Fit.name(),
                 x_values
@@ -319,6 +340,17 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .color(palette.fit)
             .width(1.8_f32)
         })
+    } else if let Some(view) = &view {
+        let points = x_values
+            .iter()
+            .zip(&view.predicted)
+            .filter_map(|(&x, &v)| nereids_analysis::plot_point(x, v?))
+            .collect::<PlotPoints>();
+        Some(
+            Line::new(q::Series::Fit.name(), points)
+                .color(palette.fit)
+                .width(1.8_f32),
+        )
     } else {
         fit_result_for_overlay
             .as_ref()

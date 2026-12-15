@@ -411,6 +411,7 @@ fn embedded_project_matches_library_calls() {
     for (i, v) in points.iter().enumerate() {
         assert_eq!(*v, tf.residuals.values[i].map(|r| r / sigma[i]));
     }
+    adapters::ratio_plot(&cf);
     let spectra = cf.counts.as_ref().unwrap();
     let sum = cf
         .residuals
