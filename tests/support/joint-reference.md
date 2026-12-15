@@ -253,3 +253,14 @@ be determined. Record the sum of per-pixel deviances, the number of
 informative bins minus every declared free term, the undamped decrement
 and the number and maximum penalty of damped pixels on the last step.
 A nonpositive degree count does not define a reduced deviance.
+
+## Bound and identification diagnostics
+
+A term whose standard error with all faces released exceeds its entire
+allowed range is listed as undetermined by the data. The reported
+uncertainties retain the active faces and carry a conditional flag.
+The pixel indices and counts distinguish a local bound, either missing
+arm and an empty pair. A linear combination needs a determined estimate
+for every named pixel. Its variance includes the shared covariance.
+For two independent conditional variances of 2, loadings 2 and −1 and
+shared variance 4, the average has variance 2 and the difference 40.

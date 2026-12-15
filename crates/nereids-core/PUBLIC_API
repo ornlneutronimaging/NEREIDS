@@ -130,3 +130,44 @@ fn check(m: &nereids_core::records::JointReport) -> bool { m.bounds_changed == S
 use nereids_core::records::JointValue;
 assert!(matches!(JointValue::NoSampleCounts, JointValue::NoSampleCounts));
 ```
+
+## JointIndices
+```rust
+fn count(s: &nereids_core::records::JointIndices) -> usize { s.no_counts.0 }
+```
+## indices
+```rust
+fn check(m: &nereids_core::records::JointReport) -> usize { m.indices().on_bound.0 }
+```
+## no_sample_counts
+```rust
+fn check(m: &nereids_core::records::JointReport) -> usize { m.indices().no_sample_counts.0 }
+```
+## no_open_counts
+```rust
+fn check(m: &nereids_core::records::JointReport) -> usize { m.indices().no_open_counts.0 }
+```
+## no_counts
+```rust
+fn check(m: &nereids_core::records::JointReport) -> usize { m.no_counts.len() }
+```
+## on_bound
+```rust
+fn check(m: &nereids_core::records::JointReport) -> usize { m.indices().on_bound.1.len() }
+```
+## data_do_not_determine
+```rust
+fn check(m: &nereids_core::records::JointReport) -> usize { m.data_do_not_determine.len() }
+```
+## local_error
+```rust
+fn check(m: &nereids_core::records::JointReport) -> usize { m.local_error(0, 0).is_some() as usize }
+```
+## shared_error
+```rust
+fn check(m: &nereids_core::records::JointReport) -> usize { m.shared_error(0).is_some() as usize }
+```
+## spatial_estimate
+```rust
+fn check(m: &nereids_core::records::JointReport) -> usize { m.spatial_estimate(0, &[(0, 1.)]).is_some() as usize }
+```
