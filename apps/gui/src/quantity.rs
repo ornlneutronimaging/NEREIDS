@@ -72,8 +72,6 @@ pub(crate) const FIT_DIRECT: &str =
     "Fit transmission directly. Counts need raw sample and open beam data.";
 pub(crate) const FIT_PAIRED: &str =
     "Fit the sample and open beam counts together, including their counting noise.";
-pub(crate) const FIT_NORMALIZED: &str = "Fit the normalized transmission using its uncertainties.";
-pub(crate) const COUNTS_HINT: &str = "Fit paired sample and open-beam counts for each pixel.";
 pub(crate) const CHI_SQUARE: &str = "chi-square";
 pub(crate) const DEVIANCE: &str = "deviance";
 pub(crate) const INCIDENT: &str = "Incident counts";

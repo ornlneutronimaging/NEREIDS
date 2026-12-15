@@ -236,6 +236,7 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     );
     state.export_format = crate::state::ExportFormat::Tiff;
     state.export_directory = Some(dir.path().to_owned());
+    state.counts_spatial = None;
     state.spatial_result = Some(std::sync::Arc::new(crate::fit_display::MapDisplay {
         n_converged: Some(1),
         isotope_labels: ["Hf (nat)", "Fe-56", "W"].map(String::from).to_vec(),

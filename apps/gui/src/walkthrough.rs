@@ -528,24 +528,15 @@ fn configured_single_and_natural_group() {
     }
 }
 
-fn choose_panel(gui: &mut Gui, panel: &str) {
-    let item = By::new().role(Role::Button).label(panel);
-    if gui.query(item.clone()).is_none() {
-        gui.get(By::new().role(Role::ComboBox).label("Fit path"))
-            .click_accesskit();
-        gui.run_steps(2);
-    }
-    press(gui, panel);
-    if gui.query(item).is_some() {
-        gui.key_press(egui::Key::Escape);
-        gui.run_steps(2);
-    }
+fn supply(gui: &mut Gui) -> impl FnOnce(&mut crate::state::AppState) + use<> {
+    let restore = crate::startup::supplied_transmission(&mut gui.state_mut().state);
+    gui.run_steps(2);
     assert_eq!(
-        gui.get(By::new().role(Role::ComboBox).label("Fit path"))
-            .value()
-            .as_deref(),
-        Some(panel)
+        gui.state().state.fit_input,
+        crate::state::FitInput::NormalizedTransmission
     );
+    gui.get_by_label("Estimator — Transmission");
+    restore
 }
 
 fn save(gui: &mut Gui, saved: &std::path::Path) {
@@ -592,10 +583,10 @@ fn both_panels_fit_and_restore_a_pixel() {
     press(&mut gui, "Normalize");
     step(&mut gui, GuidedStep::Analyze);
     for panel in ["Transmission", "Counts"] {
-        if panel == "Counts" {
-            step(&mut gui, GuidedStep::Analyze);
-            choose_panel(&mut gui, panel);
-        }
+        step(&mut gui, GuidedStep::Analyze);
+        let restore = (panel == "Transmission").then(|| supply(&mut gui));
+        gui.run_steps(2);
+        gui.get_by_label(&format!("Estimator — {panel}"));
         shortcut(&mut gui, egui::Modifiers::COMMAND, egui::Key::Enter);
         let s = &gui.state().state;
         let fit = s
@@ -614,6 +605,9 @@ fn both_panels_fit_and_restore_a_pixel() {
         gui.get_by_label(reason);
         experiment::check_grid(&gui, grid);
         activate(&mut gui, Role::CheckBox, "Expert");
+        if let Some(restore) = restore {
+            restore(&mut gui.state_mut().state);
+        }
     }
     let dir = tempfile::tempdir().unwrap();
     tools::tool_round_trip(&mut gui, |_, _| {});

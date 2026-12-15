@@ -139,7 +139,7 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
                     None
                 };
             }
-            fit_input_picker(ui, state);
+            estimator(ui, state);
             let mut enabled = state.fit_energy_range.is_some();
             if ui.checkbox(&mut enabled, "Limit fit window").changed() {
                 state.fit_energy_range = if enabled {
@@ -154,12 +154,10 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
         fit_controls(ui, state);
-        if !counts_available(state) {
-            ui.label(q::FIT_DIRECT);
-        } else if display_as_counts(state) {
+        if display_as_counts(state) {
             ui.label(q::FIT_PAIRED);
         } else {
-            ui.label(q::FIT_NORMALIZED);
+            ui.label(q::FIT_DIRECT);
         }
         if state.target == Selection::Region && state.rois.is_empty() {
             ui.label("Shift-drag to draw a region first.");
@@ -201,38 +199,14 @@ fn ensure_selected_pixel(state: &mut AppState) {
     state.selected_pixel = Some((shape[1] / 2, shape[2] / 2));
 }
 
-pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
+fn estimator(ui: &mut egui::Ui, state: &mut AppState) {
     crate::panel_settings::initialize(state);
-    let has_counts = counts_available(state);
-    let selected = if has_counts {
-        state.fit_input
+    state.set_fit_input(FitInput::from_source(state.input_mode));
+    ui.label(if display_as_counts(state) {
+        "Estimator — Counts"
     } else {
-        FitInput::NormalizedTransmission
-    };
-    let mut choice = selected;
-    design::field(ui, "Fit path", "", "", |ui| {
-        egui::ComboBox::from_id_salt("fit_input")
-            .width(130.)
-            .selected_text(match selected {
-                FitInput::NormalizedTransmission => q::TRANSMISSION,
-                FitInput::RawCounts => q::COUNTS,
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut choice,
-                    FitInput::NormalizedTransmission,
-                    q::TRANSMISSION,
-                );
-                crate::theme::enabled_ui(ui, has_counts, |ui| {
-                    ui.selectable_value(&mut choice, FitInput::RawCounts, q::COUNTS)
-                        .on_hover_text(q::COUNTS_HINT);
-                });
-            })
-            .response
+        "Estimator — Transmission"
     });
-    if choice != state.fit_input {
-        state.set_fit_input(choice);
-    }
 }
 
 fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
@@ -419,7 +393,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             });
         });
     }
-    fit_input_picker(ui, state);
+    estimator(ui, state);
     let panel = if display_as_counts(state) {
         &state.counts_settings
     } else {
@@ -577,13 +551,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn display_as_counts(state: &AppState) -> bool {
-    state.fit_input == FitInput::RawCounts && counts_available(state)
-}
-
-fn counts_available(state: &AppState) -> bool {
-    state.sample_data.is_some()
-        && state.open_beam_data.is_some()
-        && !matches!(state.input_mode, InputMode::TransmissionTiff)
+    FitInput::from_source(state.input_mode) == FitInput::RawCounts
 }
 
 pub(crate) fn selected_pixel_fit_result_for_overlay(
@@ -681,14 +649,15 @@ mod fit_input_tests {
         assert!(saved["temperature_k"].is_null());
         crate::state::session_temperature_round_trip(&mut state);
         saved.as_object_mut().unwrap().remove("fit_input");
-        for (method, counts) in [("LevenbergMarquardt", false), ("PoissonKL", true)] {
+        for method in ["LevenbergMarquardt", "PoissonKL"] {
             saved["solver_method"] = method.into();
             let cache: SessionCache = serde_json::from_value(saved.clone()).unwrap();
             cache.apply_to(&mut state);
             assert!(state.response_missing());
             let notice = &state.notices.latest;
             assert!(notice.summary.contains("No instrument response"));
-            assert_eq!(display_as_counts(&state), counts);
+            assert!(display_as_counts(&state));
+            assert_eq!(state.fit_input, FitInput::RawCounts);
         }
         let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
         let mut state = AppState::default();
@@ -723,6 +692,18 @@ mod fit_input_tests {
         let mut restored = AppState::default();
         cache.apply_to(&mut restored);
         assert!(!restored.response_missing());
+        state.guided_step = crate::state::GuidedStep::Results;
+        state.pixel_fit_result = Some(SpectrumDisplay {
+            metric: nereids_io::project::settings::SavedMetric::ChiSquare,
+            ..Default::default()
+        });
+        assert!(!spectrum::plot_counts(&state));
+        assert!(
+            spectrum::overlay_problem(state.pixel_fit_result.as_ref().unwrap())
+                .unwrap()
+                .contains("axis and exposure")
+        );
+        assert!(display_as_counts(&state));
         state.input_mode = InputMode::TransmissionTiff;
         assert!(!display_as_counts(&state));
     }
