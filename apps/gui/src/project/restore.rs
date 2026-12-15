@@ -732,6 +732,9 @@ pub(super) fn state_from_snapshot(
         }
     }
     state.file_geometry = state.geometry;
+    if let Some(msg) = state.restore_offset(snap.offset_subtracted) {
+        geometry_notices.push(msg.into());
+    }
     let mut status = geometry_notices.join(" ");
     if !status.is_empty() {
         status.push(' ');
