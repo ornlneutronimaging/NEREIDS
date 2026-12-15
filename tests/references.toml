@@ -1816,7 +1816,7 @@ source = "A declared mask must match the detector dimensions for project restore
 
 ["nereids-gui::bin/nereids-gui::project::tests::independent_panel_settings_and_session_calibration"]
 kind = "closed-form"
-source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. The first bin is the geometric mean of the energies at 400 and 410 µs."
+source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. The first bin is the geometric mean of the energies at 400 and 410 µs. Only a NeXus zero origin without a saved offset record needs a notice. An edited origin clears the record."
 
 ["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
 kind = "other-implementation"
@@ -2184,7 +2184,7 @@ source = "Region snapshots and the original flight path in the exported report f
 
 ["nereids-gui::bin/nereids-gui::walkthrough::input_reports"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3 accessibility tree and filesystem errors for absent inputs, a truncated single-pixel.h5 project and mismatched TIFF frames of 1 by 1 and 2 by 2 pixels. Three unlabelled events per arm at 405, 415 and 425 µs have beam times in ns and sample times in µs."
+source = "egui_kittest 0.34.3 accessibility tree and filesystem errors for absent inputs, a truncated single-pixel.h5 project and mismatched TIFF frames of 1 by 1 and 2 by 2 pixels. Three unlabelled events per arm at 405, 415 and 425 µs have beam times in ns and sample times in µs. Reading the same three sample times as ns places all events outside 400 to 560 µs."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::fit_reports"]
 kind = "other-implementation"

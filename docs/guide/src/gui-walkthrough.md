@@ -43,6 +43,11 @@ for the sample and open beam. Load displays each entered unit and offers
 answer and the file. Projects and sessions reuse the answer for the same
 path, input kind and arm. Check both entries if a file was replaced in place.
 
+After loading, compare the time units and the number of events kept for
+each file. Different units are allowed. If the window keeps no open-beam
+events, check both time units, the binning window and the detector dimensions
+before trying again.
+
 **File offset subtracted** beside a zero
 origin means the reader subtracted the recorded offset from the axis.
 The origin was not measured. Earlier NeXus projects and sessions keep a saved
