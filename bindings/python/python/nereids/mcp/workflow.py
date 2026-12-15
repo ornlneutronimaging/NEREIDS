@@ -212,9 +212,15 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
 def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=False):
     config = _workflow_config(manifest)
     meta = _get_data_config(config)
+    used = {}
     path = _resolve_path(base, meta.get("path"))
     kind = _normalise_kind(meta.get("kind"), "transmission_npz" if spatial else "counts_npz")
     arrays = _npz_arrays(path) if path and path.suffix == ".npz" else {}
+    for field in ("uncertainty_key", "mask_key"):
+        if field in meta:
+            if not isinstance(meta[field], str) or not meta[field]:
+                raise ValueError(f"Supply an array name for {field}. Available keys: {sorted(arrays)}")
+            _require_npz_keys(arrays, [meta[field]], context=field)
     if not spatial and path and path.suffix != ".npz":
         table = np.loadtxt(path, delimiter=meta.get("delimiter"))
         if table.ndim != 2 or table.shape[1] < 2:
@@ -283,9 +289,13 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
             key = meta.get("transmission_key", "transmission")
             _require_npz_keys(arrays, [key], context="transmission")
             values = arrays[key]
-            other = arrays.get(meta.get("uncertainty_key", "uncertainty"))
+            key = meta.get("uncertainty_key", "uncertainty")
+            other = arrays.get(key)
+            if other is not None:
+                used["uncertainty_key"] = key
         if other is None and "uncertainty" in meta:
-            other = np.full(values.shape, float(meta["uncertainty"]))
+            used["uncertainty_per_pixel_per_bin"] = float(meta["uncertainty"])
+            other = np.full(values.shape, used["uncertainty_per_pixel_per_bin"])
         if "unweighted" in meta:
             options["unweighted"] = meta["unweighted"]
         energies = _load_energy_grid(base, meta, arrays, n_expected=len(values))
@@ -305,28 +315,51 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
     else:
         options.setdefault("flight_path_m", length)
         options.setdefault("t0_us", meta.get("delay_us"))
-    mask_key = meta.get("mask_key", "dead_pixels")
-    options.setdefault("dead_pixels", meta.get("dead_pixels", meta.get("pixel_mask",
-                       arrays.get(mask_key, arrays.get("pixel_mask")))))
+    mask_key = meta.get("mask_key", "dead_pixels" if "dead_pixels" in arrays else "pixel_mask")
+    inline = meta.get("dead_pixels", meta.get("pixel_mask", options.get("dead_pixels")))
+    if inline is not None and "mask_key" in meta:
+        raise ValueError("Choose mask_key or an inline pixel mask.")
+    if inline is None and mask_key in arrays:
+        used["mask_key"] = mask_key
+        inline = arrays[mask_key]
+    options["dead_pixels"] = inline
     options.setdefault("detected_pixels", meta.get("detected_dead_pixels", arrays.get("detected_dead_pixels")))
     selection, crop = detector_selection(values.shape, meta.get("roi") or config.get("roi"), max_pixels,
                                          crop_to_max_pixels=crop_to_max_pixels)
     components, names = _components(config, _get_isotope_entries(config, manifest["frontmatter"]), base)
     args = prepare("map" if spatial else "fit", input_kind, values, other,
                    edges if input_kind == "counts" else None, selection=selection, **(components | options))
-    return args, names, path, input_kind, edges, fit_config, keep, crop
+    used["initial_densities"] = [
+        {"component": name, "atoms_per_barn": group.density.start, "fixed": not group.density.vary}
+        for name, group in zip(names, args[3].spectrum.groups, strict=True)
+    ]
+    return args, names, path, input_kind, edges, fit_config, keep, crop, used
 
 
 def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, crop_to_max_pixels=False):
-    args, names, data_path, *_, crop = _inputs(base, manifest, False, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
+    args, names, data_path, *_, crop, used = _inputs(base, manifest, False, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     result = legacy_fit(fit(*args))
     if result._report.region_warning:
         warnings.warn(result._report.region_warning, stacklevel=2)
     if result.termination == "roundoff":
         warnings.warn(result._report.termination, stacklevel=2)
+    data, selection = args[:2]
+    observed = spectrum(data, selection)
+    if data.sigma is not None:
+        area = np.s_[:, :]
+        if hasattr(selection, "Region"):
+            rect, = selection.Region
+            area = np.s_[rect.y_start:rect.y_end, rect.x_start:rect.x_end]
+        counts = []
+        for values, sigma in zip(data.values, data.sigma, strict=True):
+            valid = np.isfinite(values[area]) & np.isfinite(sigma[area]) & (sigma[area] > 0)
+            if data.pixel_mask is not None:
+                valid &= ~data.pixel_mask[area]
+            counts.append(int(np.count_nonzero(valid)))
+        used["pixels_averaged"] = counts
+        used["spectrum_uncertainty"] = [_finite_float_or_none(v) for v in observed.uncertainty]
     if output_dir is None:
-        return {}
-    observed = spectrum(*args[:2])
+        return {"inputs_used": used}
     energies = args[0].energies_ev
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
@@ -345,6 +378,7 @@ def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, cro
     summary.update(
         {
             "mode": "single_spectrum",
+            "inputs_used": used,
             "crop": crop,
             "data_path": str(data_path),
             "output_npz": str(result_npz),
@@ -356,7 +390,7 @@ def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, cro
 
 
 def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_pixels=False):
-    args, names, path, input_kind, edges, fit_config, keep, crop = _inputs(
+    args, names, path, input_kind, edges, fit_config, keep, crop, used = _inputs(
         base, manifest, True, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     data = args[0]
     result = legacy_map(fit_map(*args), keep, data)
@@ -367,7 +401,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         unit = "pixel" if stopped == 1 else "pixels"
         warnings.warn(f"{stopped} {unit} stopped at deviance round-off before convergence.", stacklevel=2)
     if output_dir is None:
-        return {}
+        return {"inputs_used": used}
     energies = data.energies_ev
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
@@ -449,6 +483,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
     provenance = result._report.provenance.as_dict()
     summary: dict[str, Any] = {
         "mode": "density_map",
+        "inputs_used": used,
         "provenance": provenance,
         "scattering_limit": provenance["scattering_limit"],
         "detected_count": result.detected_count,
@@ -523,7 +558,7 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None, *, crop_to_ma
         result.update(mode=mode, data_kind=_normalise_kind(data.get("kind"), default), data_paths=paths,
                       isotopes=_get_isotope_entries(config, manifest["frontmatter"]))
         _output_directory(manifest, output_dir)
-        _execute(manifest, None, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
+        result.update(_execute(manifest, None, max_pixels, crop_to_max_pixels=crop_to_max_pixels))
     except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
         result["errors"].append(str(exc))
     result["valid"] = not result["errors"]
