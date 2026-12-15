@@ -164,6 +164,11 @@ fn saturated_detector_bins() {
     );
 }
 
+fn nearest<T>(grid: SynthesisGrid, shape: [T; 6]) -> Moderator<T> {
+    let mut m = Moderator::new(grid, shape);
+    m.coverage = nereids_physics::resolution::KernelCoverage::nearest();
+    m
+}
 pub(super) fn moderator_zero_weight_nodes() {
     let grid = SynthesisGrid {
         e_min_ev: 5.,
@@ -173,7 +178,7 @@ pub(super) fn moderator_zero_weight_nodes() {
     };
     let prompt = [0., 1., 0.1, 0., 0., 0.];
     let edges = [100., 100.25, 100.5, 100.75, 101.];
-    let pulse = Moderator::new(grid.clone(), prompt)
+    let pulse = nearest(grid.clone(), prompt)
         .resolution(&prompt, 25.)
         .unwrap();
     let q = pulse.stencil_response(&edges, &[], &[], 0, 4, 0.5).unwrap();
@@ -187,9 +192,7 @@ pub(super) fn moderator_zero_weight_nodes() {
         .stencil_response(&edges, &[], &[], 0, 4, 1e-6)
         .unwrap();
     let slow = [0., 0.25, 0.1, 0., 0., 0.];
-    let slower = Moderator::new(grid.clone(), slow)
-        .resolution(&slow, 25.)
-        .unwrap();
+    let slower = nearest(grid.clone(), slow).resolution(&slow, 25.).unwrap();
     let held = initial.translated_response(&slower, &edges, 0.).unwrap();
     let kept: Vec<_> = (0..held.grid.nodes().len())
         .map(|i| f64::from(held.first_receiving_bin(i).is_some()))
@@ -203,7 +206,7 @@ pub(super) fn moderator_zero_weight_nodes() {
         .unwrap();
     assert!(fresh.max_pre_origin_fraction <= 0.5e-6);
     let mut shape = [0.48, 0.27, 0.1, 0., 0., 0.];
-    let moderator = Moderator::new(grid.clone(), shape);
+    let moderator = nearest(grid.clone(), shape);
     let scale = EnergyScale::nominal(25.);
     let base = Calibration::new(scale, moderator.resolution(&shape, 25.).unwrap());
     shape[3] = f64::EPSILON.cbrt();
@@ -266,7 +269,7 @@ fn moderator_grid() -> SynthesisGrid {
 }
 
 pub(super) fn translated_moderator_stencil() {
-    let tail = Moderator::new(moderator_grid(), [0.48, 0.27, 0.1, 0.13, 0., 0.]);
+    let tail = nearest(moderator_grid(), [0.48, 0.27, 0.1, 0.13, 0., 0.]);
     let high = tail.resolution(&tail.shape, 25.).unwrap();
     let mut lower = tail.shape;
     lower[3] -= f64::EPSILON.cbrt();
@@ -352,7 +355,7 @@ pub(super) fn moderator_columns(start: f64, width: f64, bins: usize) {
         p.lower = 0.;
         p.upper = 1.;
     }
-    let kernel = CalibrationKernel::Moderator(Moderator::new(moderator_grid(), params));
+    let kernel = CalibrationKernel::Moderator(nearest(moderator_grid(), params));
     let mut d = data(bins);
     d.bin_edges_us = (0..=bins).map(|j| start + width * j as f64).collect();
     let peak = scale.energy_ev(start + width * bins as f64 / 2.);
