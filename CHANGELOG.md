@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Enter the bin count and time window for NeXus events. The GUI shows the
+  energy range for the flight path before binning.
+
 - Choose counts or pre-normalized transmission for TIFF data and state the
   spectrum file format. Load shows chunk summation and inconsistent chunks.
   Cancel a spectrum change to keep the current data and undo history.

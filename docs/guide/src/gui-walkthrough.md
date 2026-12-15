@@ -62,6 +62,16 @@ selections. With equal exposure per angle, summing two beam angles doubles
 the beam exposure. The log records the choices. Projects keep embedded
 data and ask again when you reload linked files.
 
+For a NeXus event file, enter **Bins**, **Start** and **End** before
+choosing the open beam. The times are in microseconds. Check the detector
+size and use **Expert** to change the width or height. Enter the **Flight
+path** in metres to check the energy range before choosing **Bin events**.
+The preview subtracts any recorded time offset and labels a nominal zero
+time origin before binning if the origin is unknown. A project keeps the
+detector dimensions even without a window. At 25 m with zero time corrections,
+a start of 1000 µs excludes energies above 3.27 eV. A saved window matching
+the old preset requires confirmation by re-entering it before binning again.
+
 ## Set up
 
 The forward model and detectability tools start with no instrument response
