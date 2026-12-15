@@ -142,3 +142,18 @@ and every shift at most 0.1 of its finer standard error. Level three
 is the last comparison. The sensitivity check concerns individual
 density directions at the initial grid. It cannot certify the absence
 of separation in arbitrary combinations of columns.
+
+## Joint count report
+
+Two pixels have two usable bins each. Each pixel fits its own density
+and the map fits one common baseline slope. The joint deviance sums the
+pixel contributions. Its denominator is 4 − 2 − 1 = 1 even with both
+densities at their upper bounds. A masked pixel has no entry. An
+excluded pixel has a reason and contributes no observations.
+
+The covariance of a pixel equals its local inverse information plus
+the shared covariance projected through its loading. An active column
+has no error. Errors assume independent Poisson observations, fixed
+calibration and incident shape. Pixel replay restores the union grid,
+pooled rates and recorded pixel exclusions using the archived calibration,
+isotope inputs and count arms. No iteration budget is needed.
