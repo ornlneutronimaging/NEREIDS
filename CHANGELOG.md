@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Fits, maps and calibration reject transmission settings for paired count data.
+
 - The GUI fits paired data with the counts likelihood and shows the estimator before fitting.
 
 - Count fits can display observed and fitted transmission ratios and their differences.

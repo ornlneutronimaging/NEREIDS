@@ -333,10 +333,14 @@ record = report.as_dict()
 
 For hand-built parameters or a local file, pass `endf_library="ENDF/B-VIII.1"` to `Dataset`, `Dataset.counts` or `Dataset.transmission` when you know the source. A loaded evaluation keeps its own library. Reports list distinct known libraries in sorted order, separated by commas, and use `None` when the source is unknown.
 
-Region spectra and regional nuisance fits sum the selected sample and open-beam
-counts in each bin before normalizing and propagating Poisson uncertainty.
-Both arms use the same exclusions. A pixel with zero open counts can still
-contribute sample counts. A zero summed open beam drops the bin.
+Paired counts require the counts likelihood for fits, maps and calibration.
+Contradictory settings raise `AnalysisError`. Provide integer counts and
+measured time-bin edges. Only supplied transmissions can use a regional
+nuisance fit. Inspecting a saved ratio fit keeps its recorded estimates.
+
+A region sums the selected counts in each arm. A zero summed open beam
+leaves the displayed ratio undefined. The likelihood still uses the sample
+counts in that bin.
 
 Without counts, a region uses the arithmetic mean of pixel transmissions in
 each bin. With more than one selected, unmasked pixel, `region_warning` on the
