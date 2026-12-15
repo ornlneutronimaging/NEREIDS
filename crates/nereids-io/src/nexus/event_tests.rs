@@ -137,7 +137,7 @@ fn test_filter_out_of_range_events() {
         width: 3,
     };
 
-    let data = load_nexus_events(&path, &params).unwrap();
+    let data = load_nexus_events_with_unit(&path, &params, Some("ns")).unwrap();
 
     let total: f64 = data.counts.iter().sum();
     assert_eq!(total, 1.0);
@@ -169,7 +169,7 @@ fn test_empty_events() {
         width: 4,
     };
 
-    let data = load_nexus_events(&path, &params).unwrap();
+    let data = load_nexus_events_with_unit(&path, &params, Some("ns")).unwrap();
     assert_eq!(data.counts.shape(), &[10, 4, 4]);
 
     let total: f64 = data.counts.iter().sum();
@@ -255,7 +255,7 @@ fn test_nan_xy_coords_dropped() {
         width: 3,
     };
 
-    let data = load_nexus_events(&path, &params).unwrap();
+    let data = load_nexus_events_with_unit(&path, &params, Some("ns")).unwrap();
 
     let total_counts: f64 = data.counts.iter().sum();
     assert_eq!(total_counts, 2.0);

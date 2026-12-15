@@ -1216,7 +1216,7 @@ source = "Only events with finite x and y have a valid detector coordinate: two 
 
 ["nereids-io::nexus::event_tests::test_tof_scale_to_us_table"]
 kind = "closed-form"
-source = "SI prefixes: 1 ns = 0.001 us, 1 ms = 1000 us, 1 s = 1e6 us. Missing units default to ns for imaging events and histograms."
+source = "SI prefixes: 1 ns = 0.001 us, 1 ms = 1000 us, 1 s = 1e6 us. Unlabelled imaging times require an explicit unit."
 
 ["nereids-io::nexus::event_tests::test_load_nexus_events_units_us_no_rescale"]
 kind = "closed-form"

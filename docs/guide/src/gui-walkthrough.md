@@ -34,6 +34,10 @@ On reopening a linked project, choose the spectrum format again to load the
 stacks, even if the project contains bin edges. If a normalization or fit is
 present, choose **Cancel** to keep it or **Replace** to reload the data.
 
+When a replacement needs a unit or angle, the current data stay in use until
+you finish the choice. Replacing the open beam clears the normalization,
+detected pixels, fit and map. The declared detector mask stays with the sample.
+
 **Input kind** applies to one TIFF sample. Choose again for another TIFF.
 A subsequent NeXus file can open as a histogram or as events.
 The current spectrum stays active while a replacement awaits its format.
@@ -53,6 +57,12 @@ If a file has moved, the report explains why the load stopped. Use
 For an already normalized stack, select **Pre-normalized transmission**.
 Supply uncertainties for each observation or explicitly choose an unweighted
 fit. Unweighted fits scale the reported errors by the residual variance.
+
+If a NeXus time axis lacks units, choose the detector time unit separately
+for the sample and open beam. **File offset subtracted** beside a zero
+origin means the reader subtracted the recorded offset from the axis.
+The origin was not measured. Earlier projects and sessions keep a saved
+zero and warn when the offset correction cannot be verified.
 
 For a NeXus histogram with multiple rotation angles, enter a zero-based
 **Angle index** and choose **Use this angle**, or choose **Sum all angles**.
