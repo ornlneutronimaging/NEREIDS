@@ -32,6 +32,25 @@ fn histogram_angles_and_axes() {
         );
     }
     let dir = tempfile::tempdir().unwrap();
+    let unlabelled = dir.path().join("unlabelled.h5");
+    {
+        let group = hdf5::File::create(&unlabelled)
+            .unwrap()
+            .create_group("entry/histogram")
+            .unwrap();
+        group
+            .new_dataset::<f64>()
+            .shape([1, 1, 1, 2])
+            .create("counts")
+            .unwrap();
+        group
+            .new_dataset_builder()
+            .with_data(&[1000., 2000., 3000.])
+            .create("time_of_flight")
+            .unwrap();
+    }
+    let meta = probe_nexus(&unlabelled).unwrap();
+    assert!(meta.has_histogram && meta.tof_edges_us.is_none());
     let shifted = dir.path().join("shifted.h5");
     std::fs::copy(&path, &shifted).unwrap();
     {
