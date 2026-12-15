@@ -53,9 +53,14 @@ Supply uncertainties for each observation or explicitly choose an unweighted
 fit. Unweighted fits scale the reported errors by the residual variance.
 
 If a NeXus time axis lacks units, choose the detector time unit separately
-for the sample and open beam. **File offset subtracted** beside a zero
+for the sample and open beam. Load displays each entered unit and offers
+**Change** to reload the data with a different unit. The log records the
+answer and the file. Projects and sessions reuse the answer for the same
+path, input kind and arm. Check both entries if a file was replaced in place.
+
+**File offset subtracted** beside a zero
 origin means the reader subtracted the recorded offset from the axis.
-The origin was not measured. Earlier projects and sessions keep a saved
+The origin was not measured. Earlier NeXus projects and sessions keep a saved
 zero and warn when the offset correction cannot be verified.
 
 For a NeXus histogram with multiple rotation angles, enter a zero-based
