@@ -229,3 +229,19 @@ with a positive penalty on an identifiable free local column and records
 the largest penalty used. On two unit-curvature pixels with shared targets
 0 and 4, a common displacement to 2 can lower one pixel’s likelihood
 even when its local step is exact. Neither pixel needs damping.
+
+## Empty arms
+
+Take the attenuation limit at each positive cross section before
+integration. An opaque sample retains the floor and insensitive nodes.
+For 100 open counts and no sample counts a finite ratio r contributes
+100 ln(1+r) to the half deviance without detector backgrounds. A fixed
+sample detector mean adds that mean. With an empty open arm and
+unbounded transmission the incident rate tends to zero and the
+profiled sample mean is the larger of its count and its detector floor.
+
+Generate edge.jsonl with tests/_joint_coverage.py. The dimmest quarter
+has 0.01 expected open counts per bin. With a stated lower density of
+zero and no upper bound, empty open arms reach the lower bound and
+empty samples have no finite estimate. A contrast including an
+unidentified density has no reported variance.
