@@ -339,9 +339,23 @@ def test_measured_histogram_requires_recorded_edges():
 
 
 def test_grouped_fixed_density_has_held_covariance():
+    from _joint_lines import EDGES, EXPOSURE, check_line
     from _joint_oracle import check_solution
 
     check_solution()
+    for saturated in (False, True):
+        row, expected = check_line(saturated)
+        n, a, linear, quadratic, floor, temperature = row
+        capture = .45 if saturated else .8
+        isotope = nereids.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, capture)],
+                                                formalism="slbw")
+        predicted = nereids.predict_counts(
+            EDGES, np.ones(64), [(isotope, n)], t0_us=0., flight_path_m=10., c=EXPOSURE,
+            uniform_flux=True, family="none", temperature_k=temperature,
+            normalization=[a, linear, quadratic], reference_energy_ev=50.,
+            background=[floor, 0., 0., 0., 0.],
+        )
+        np.testing.assert_allclose(np.asarray(predicted[1]) / EXPOSURE, expected, atol=1e-8, rtol=0.)
     group = nereids.IsotopeGroup.from_data("mixture", [(_isotope(), 0.25), (_isotope(), 0.75)])
     result = nereids.fit_counts([100], [100], [100, 101], family="none", groups=[group],
                                 initial_densities=[0.0], fix_densities=True,
