@@ -197,7 +197,18 @@ impl Quantity {
         let error_digits = mantissa.replace('.', "");
         let place = power.parse::<i32>().unwrap() - 1;
         let digits = if place > 0 {
-            format!("{:.0}", value.abs() / 10_f64.powi(place))
+            let places = place as usize;
+            let integer = format!("{:0width$.0}", value.abs().trunc(), width = places + 1);
+            let (kept, tail) = integer.split_at(integer.len() - places);
+            if kept.len() > 17 {
+                return format!("{value:e} ± {rounded}");
+            }
+            let n = kept.parse::<u64>().unwrap();
+            let up = match tail.as_bytes()[0] {
+                b'5' => n % 2 != 0 || value.fract() != 0. || tail[1..].bytes().any(|d| d != b'0'),
+                d => d > b'5',
+            };
+            (n + u64::from(up)).to_string()
         } else {
             format!("{:.*}", (-place) as usize, value.abs()).replace('.', "")
         };

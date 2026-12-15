@@ -43,6 +43,31 @@ pub(super) fn estimate_labels() {
     use nereids_physics::resolution::{GaussianParams, Resolution};
     let (mut gui, _dir) = fitted_project();
     let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
+    let estimate = std::sync::Arc::make_mut(fit.report.as_mut().unwrap())
+        .estimates
+        .iter_mut()
+        .find(|e| e.name.starts_with("density of "))
+        .unwrap();
+    estimate.value = -1.9407833702811745e-17;
+    estimate.standard_error = Some(0.013061009210389857);
+    gui.run_steps(2);
+    gui.get_by_label("0.000 ± 0.013");
+    let density = crate::quantity::DENSITY;
+    assert_eq!(
+        density.estimate(7.695e141, Some(4e140)),
+        "(7.70 ± 0.40) × 10^141"
+    );
+    assert_eq!(
+        density.estimate(1e186, Some(1e170)),
+        "(9.9999999999999998 ± 0.0000000000000010) × 10^185"
+    );
+    for (value, expected) in [(5., "0.0"), (15., "0.2"), (25., "0.2"), (25.01, "0.3")] {
+        assert_eq!(
+            density.estimate(value, Some(100.)),
+            format!("({expected} ± 1.0) × 10^2")
+        );
+    }
+    let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
     fit.report = None;
     fit.densities = vec![0.0006492];
     fit.uncertainties = Some(vec![0.000001733]);

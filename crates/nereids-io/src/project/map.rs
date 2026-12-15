@@ -114,6 +114,11 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
     if !file.link_exists("results/map_report") {
         return Ok(None);
     }
+    if file.loc_type_by_name("results/map_report").map_err(error)? == hdf5::LocationType::Dataset {
+        return Err(error(
+            "Could not read the saved text map. Keep the original file and rerun the map under a new name.",
+        ));
+    }
     let g = file.group("results/map_report").map_err(error)?;
     let provenance: Provenance = super::fields::read(&g, "provenance")?;
     let status = load(&g, "status", None)?;

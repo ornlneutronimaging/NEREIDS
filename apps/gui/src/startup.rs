@@ -9,6 +9,7 @@ fn fits_embedded_project_in_both_panels() {
     let temp = tempfile::tempdir().unwrap();
     let fixture = crate::walkthrough::copy_fixture(temp.path(), "single-pixel.h5");
     confirm_free_temperature(&fixture);
+    weighted_replay(&fixture);
     state.reference.temperature_k = Some(300.);
     crate::project::load_project_from_path(state, &fixture);
     crate::jobs::wait(state);
@@ -224,6 +225,23 @@ fn fits_embedded_project_in_both_panels() {
         path.provenance.settings
     );
 
+    damaged_inputs(&regional);
+    state.set_counts_charge_ratio_override(None);
+    crate::edits::restored(state, None, None);
+    for cursor in [None, Some((0, 0))] {
+        state.map_cursor = cursor;
+        assert_ne!(crate::edits::stale(state), Some("Exposure"));
+        state.set_counts_charge_ratio_override(Some(2.));
+        assert_eq!(crate::edits::stale(state), Some("Exposure"));
+        state.set_counts_charge_ratio_override(None);
+        state.proton_charge_sample = Some(3.);
+        state.proton_charge_ob = Some(3.);
+        assert_ne!(crate::edits::stale(state), Some("Exposure"));
+        state.proton_charge_sample = None;
+        state.proton_charge_ob = None;
+    }
+    state.set_counts_charge_ratio_override(Some(1.));
+
     state.guided_step = crate::state::GuidedStep::Results;
     state.map_cursor = None;
     state.pixel_fit_result.as_mut().unwrap().report = None;
@@ -306,4 +324,131 @@ fn confirm_free_temperature(fixture: &std::path::Path) {
             .temperature,
         Some(free(301.))
     );
+}
+
+fn damaged_inputs(path: &std::path::Path) {
+    use nereids_analysis::load_project;
+    use nereids_io::project::save_project;
+    let mut project = load_project(path).unwrap();
+    let inputs = project.reports.inputs.as_ref().unwrap();
+    for context in [&inputs.single, &inputs.map] {
+        let context = context.as_ref().unwrap();
+        assert!(context.pulse.is_none() && !context.unweighted);
+    }
+    project.unweighted = true;
+    project.resolution_enabled = true;
+    project.resolution_kind = "gaussian".into();
+    project.delta_t_us = Some(2.);
+    project.delta_l_m = Some(0.);
+    let copy = path.with_file_name("damaged.h5");
+    save_project(&copy, &project).unwrap();
+    let mut app = NereidsApp::new(&egui::Context::default(), None);
+    let state = &mut app.state;
+    for damaged in [false, true] {
+        if damaged {
+            let file = hdf5::File::open_rw(&copy).unwrap();
+            file.unlink("results/inputs/uncertainty_revision").unwrap();
+        }
+        crate::project::load_project_from_path(state, &copy);
+        crate::jobs::wait(state);
+        assert!(state.unweighted && state.resolution_enabled);
+        assert!(state.pixel_fit_result.as_ref().unwrap().report.is_some());
+        assert!(state.spatial_result.as_ref().unwrap().report.is_some());
+        state.guided_step = crate::state::GuidedStep::Results;
+        for cursor in [None, Some((0, 0))] {
+            state.map_cursor = cursor;
+            assert_eq!(crate::edits::unknown_inputs(state), damaged);
+            crate::edits::banner(state);
+            let expected = if damaged {
+                "Saved fit inputs are unknown."
+            } else {
+                "Pulse settings changed since this fit."
+            };
+            assert_eq!(state.notices.latest.summary, expected);
+        }
+    }
+    let reports = crate::project::snapshot_from_state(state).reports;
+    assert!(reports.fit.is_some() && reports.map.is_some());
+    let saved = reports.inputs.unwrap();
+    assert!(saved.single.is_none() && saved.map.is_none());
+}
+
+fn weighted_replay(fixture: &std::path::Path) {
+    use crate::guided::{analyze::run::inspect, load, normalize};
+    use crate::state::{InputMode, SaveDataMode};
+    let mut app = NereidsApp::new(&egui::Context::default(), None);
+    let state = &mut app.state;
+    let saved = fixture.with_file_name("weighted.nrd.h5");
+    let open = |s: &mut crate::state::AppState, path: &std::path::Path| {
+        crate::project::load_project_from_path(s, path);
+        crate::jobs::wait(s);
+        assert_eq!(s.project_file_path.as_deref(), Some(path));
+    };
+    open(state, fixture);
+    state.input_mode = InputMode::TransmissionTiff;
+    state.open_beam_data = None;
+    state.sample_data = Some(ndarray::Array3::from_elem((16, 1, 1), 0.5).into());
+    state.uncertainties = Some(ndarray::Array3::from_elem((16, 1, 1), 0.01).into());
+    state.unweighted = false;
+    state.transmission_settings.instrument =
+        Some(nereids_analysis::TransmissionInstrument::NoBroadening);
+    state.invalidate_fit_results();
+    normalize::prepare_transmission(state);
+    run(state, Selection::Map);
+    crate::jobs::wait(state);
+    let map = state
+        .spatial_result
+        .as_ref()
+        .unwrap()
+        .report
+        .as_ref()
+        .unwrap();
+    assert!(!map.unweighted && map.provenance.exposure.is_none());
+    crate::project::on_save_project_picked(state, saved.clone(), SaveDataMode::Embedded);
+    crate::jobs::wait(state);
+    open(state, &saved);
+    assert!(state.map_inputs.is_none());
+    state.map_cursor = Some((0, 0));
+    let ratio = state.counts_charge_ratio_override;
+    state.counts_charge_ratio_override = Some(1.7);
+    assert_ne!(crate::edits::stale(state), Some("Exposure"));
+    state.counts_charge_ratio_override = ratio;
+    inspect(state, 0, 0).unwrap();
+    hdf5::File::open_rw(&saved)
+        .unwrap()
+        .unlink("results/inputs/uncertainty_revision")
+        .unwrap();
+    open(state, &saved);
+    let sigma = fixture.with_file_name("sigma.tiff");
+    {
+        let mut stack =
+            tiff::encoder::TiffEncoder::new(std::fs::File::create(&sigma).unwrap()).unwrap();
+        for _ in 0..16 {
+            stack
+                .write_image::<tiff::encoder::colortype::Gray32Float>(1, 1, &[0.02])
+                .unwrap();
+        }
+    }
+    load::uncertainties(state, sigma);
+    normalize::prepare_transmission(state);
+    assert_eq!(
+        state.normalized.as_ref().unwrap().uncertainty[[0, 0, 0]],
+        0.02_f32 as f64
+    );
+    let resaved = fixture.with_file_name("resaved.nrd.h5");
+    crate::project::on_save_project_picked(state, resaved.clone(), SaveDataMode::Embedded);
+    crate::jobs::wait(state);
+    open(state, &resaved);
+    assert!(
+        state.map_inputs.is_none() && crate::guided::analyze::run::map_pixel(state, 0, 0).is_none()
+    );
+    assert!(
+        inspect(state, 0, 0)
+            .unwrap_err()
+            .to_string()
+            .contains("original uncertainties")
+    );
+    assert!(crate::edits::saved(state).map.is_none());
+    state.geometry.flight_path_m = Some(48.);
+    assert_eq!(crate::edits::stale(state), Some(crate::quantity::PATH.name));
 }
