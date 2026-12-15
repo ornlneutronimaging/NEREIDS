@@ -16,7 +16,7 @@ pub(super) fn state_from_snapshot(
     state.temperature_model = snap.temperature_model;
     state.before_calibration = None;
     state.kind_override = None;
-    state.units.reset_prompt();
+    state.units = Default::default();
     state.units.answers = snap.supplied_units;
     state.map_changed = Ok(false);
     state.pixel_changed = Ok(false);
