@@ -571,6 +571,29 @@ fn test_roundtrip_endf_cache() {
     assert_eq!(loaded.endf_cache[0].0, "W-182");
     assert_eq!(loaded.endf_cache[0].1.za, 74182);
     assert!((loaded.endf_cache[0].1.awr - 180.948).abs() < 1e-6);
+
+    let file = include_str!("../../../../tests/data/endf/Ta-181.endf");
+    let mut ta = nereids_endf::parser::parse_endf(file).unwrap();
+    let urr = ta.ranges.iter_mut().find_map(|r| r.urr.as_mut()).unwrap();
+    urr.self_shielding_only = true;
+    let groups = &mut urr.l_groups[0].j_groups;
+    groups[0].amux = Some(1.);
+    groups[1].amux = None;
+    groups[1].amug = None;
+    snap.endf_cache = vec![("Ta-181".into(), ta)];
+    for _ in 0..2 {
+        save_project(&path, &snap).unwrap();
+        snap = load_project(&path).unwrap();
+        assert!(snap.endf_cache_notices.is_empty());
+        assert_eq!(snap.endf_cache[0].0, "Ta-181");
+        let data = &snap.endf_cache[0].1;
+        let u = data.ranges.iter().find_map(|r| r.urr.as_ref()).unwrap();
+        let groups = &u.l_groups[0].j_groups;
+        assert_eq!((groups[0].amux, groups[0].amug), (Some(1.), Some(0.)));
+        assert_eq!((groups[1].amux, groups[1].amug), (None, None));
+        let record = serde_json::to_value(&groups[1]).unwrap();
+        assert!(record.get("amug").is_none() && record.get("amux").is_none());
+    }
 }
 
 #[test]

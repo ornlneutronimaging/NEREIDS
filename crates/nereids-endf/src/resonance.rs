@@ -124,6 +124,12 @@ pub struct UrrJGroup {
     pub j: f64,
     /// Neutron χ² degrees of freedom (AMUN).
     pub amun: f64,
+    /// Radiation χ² degrees of freedom (AMUG).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amug: Option<f64>,
+    /// Competitive χ² degrees of freedom (AMUX).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amux: Option<f64>,
     /// Fission χ² degrees of freedom (AMUF).
     pub amuf: f64,
     /// Tabulation energies (eV).
@@ -132,7 +138,7 @@ pub struct UrrJGroup {
     pub d: Vec<f64>,
     /// Competitive width GX (eV).
     pub gx: Vec<f64>,
-    /// Average neutron width (eV).
+    /// Average reduced neutron width GN0 (√eV).
     pub gn: Vec<f64>,
     /// Average gamma (capture) width GG (eV).
     pub gg: Vec<f64>,
@@ -164,7 +170,7 @@ pub struct UrrData {
     /// LSSF=1 assigns the infinitely dilute cross section to File 3.
     #[serde(default)]
     pub self_shielding_only: bool,
-    /// LRF flag: 1 = single-level BWR (energy-independent widths), 2 = multi-level BWR (energy-dependent width tables).
+    /// LRF=1 permits tabulated fission widths and LRF=2 permits all parameters to vary.
     pub lrf: u32,
     /// Target spin I.
     pub spi: f64,

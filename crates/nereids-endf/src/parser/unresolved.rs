@@ -55,6 +55,8 @@ fn fission_table(ctx: &mut RangeParseContext<'_>) -> Result<ResonanceRange, Endf
                 j: aj,
                 amun,
                 amuf: muf as f64,
+                amug: None,
+                amux: None,
                 energies: fission_energies.clone(),
                 d: vec![d],
                 gx: vec![0.0],
@@ -137,6 +139,8 @@ pub(super) fn read(
                 j_groups.push(UrrJGroup {
                     j: values[base + 1],
                     amun: values[base + 2],
+                    amug: None,
+                    amux: None,
                     amuf: 0.0,
                     energies: vec![],
                     d: vec![values[base]],
@@ -264,6 +268,8 @@ pub(super) fn read(
                 j_groups.push(UrrJGroup {
                     j: aj,
                     amun,
+                    amux: Some(values[2]),
+                    amug: Some(values[4]),
                     amuf,
                     energies,
                     d,
