@@ -445,6 +445,14 @@ The module also exposes `predict`, `detectability` and `energy_grid`.
 
 A truthy return from `progress(done, total, statistic)` requests cancellation. Inspect `AnalysisError.kind` and the exception's fields for details. Pass `sigma=None, unweighted=True` only to opt into residual-variance scaling. Check `errors_scaled_by_residual_variance` on the fit.
 
+A supplied transmission has no count arms to check its weights against.
+Fits, calibration and maps record this in `weight_warning`. An unweighted
+fit uses unit weights and estimates the error scale from the residuals.
+For a weighted fit, supply a positive uncertainty per observation. Positive
+infinity omits an observation. Zero, negative and NaN errors in the fit
+window invalidate the fit, including a region with other valid pixels.
+Inspecting a saved fit preserves the recorded uncertainty convention.
+
 Regenerate the defaults page from an installed build with `python -c 'from nereids.analysis import defaults; print(defaults.markdown(), end="")' > docs/guide/src/defaults.md`.
 
 ### Compare a map pixel with a separate fit

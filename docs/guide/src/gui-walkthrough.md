@@ -168,7 +168,9 @@ The spectrum follows your selection. The estimator follows the input.
 **Counts** fits the sample and open beam together, including bins with
 sample counts and zero open-beam counts. **Transmission** fits supplied
 transmission data. Saved fits of paired ratios remain visible. Fitting
-the pair again uses the counts likelihood.
+the pair again uses the counts likelihood. Supplied transmission reports
+state that the weights cannot be checked against counts. Choosing an
+unweighted fit scales the errors by the residual variance.
 
 A resumed session keeps each panel’s temperature and fit window separately.
 Confirming one temperature clears the reminder for that panel alone.
