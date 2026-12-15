@@ -92,12 +92,17 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
     settings
 }
 
+fn extend_response(state: &AppState) -> bool {
+    matches!(&state.resolution_mode,crate::state::ResolutionMode::Tabulated { data:Some(t),.. } if t.coverage.allows_nearest())
+}
+
 pub(crate) fn transmission(state: &AppState) -> FitSettings {
     let mut panel = if state.panels_initialized && state.fit_input == FitInput::RawCounts {
         state.transmission_settings.clone()
     } else {
         active_transmission(state)
     };
+    panel.extend_response_nearest = extend_response(state);
     sync_geometry(&mut panel, state.fit_energy_scale, state.geometry);
     panel
 }
@@ -125,6 +130,7 @@ fn active_transmission(state: &AppState) -> FitSettings {
 pub(crate) fn counts(state: &AppState) -> FitSettings {
     let mut panel = state.counts_settings.clone();
     panel.spectrum = spectrum(state, &panel.spectrum, state.counts_fit_anorm);
+    panel.extend_response_nearest = extend_response(state);
     panel.max_iterations = state.counts_max_iterations;
     panel
 }
@@ -296,6 +302,7 @@ pub(crate) fn settings(
     if state.resolution_enabled && settings.instrument.is_none() && state.calibration.is_none() {
         settings.instrument = state.resolution_mode.instrument();
     }
+    settings.extend_response_nearest = extend_response(state);
     nereids_analysis::calibration::select_instrument(
         &mut settings,
         state.calibration.as_ref(),

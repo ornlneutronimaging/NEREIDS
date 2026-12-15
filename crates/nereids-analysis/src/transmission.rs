@@ -100,6 +100,7 @@ pub fn predict(
     temp: f64,
     response: &InstrumentResponse,
 ) -> Result<PredictionReport, AnalysisError> {
+    let response = response.for_prediction();
     let resolution = response.resolution();
     let scale = EnergyScale::nominal(resolution.map_or(1., Resolution::flight_path_m));
     let times: Vec<_> = energies.iter().map(|&e| scale.tof_us(e)).collect();
@@ -252,6 +253,7 @@ pub(super) fn layout(input: &Inputs<'_>, missing: &[bool]) -> Result<Layout, Ana
     if let Some(c) = input.calibration {
         l.apply_calibration(c);
     }
+    input.track_instrument(&mut l.instrument);
     Ok(l)
 }
 
@@ -723,6 +725,7 @@ pub fn detectability<K>(
 ) -> (Vec<(K, DetectabilityReport)>, Vec<(K, AnalysisError)>) {
     use nereids_transmission::detectability::{TraceConfig, TraceWindow, trace_detectability};
     let members = matrix.iter().map(|(rd, n)| (rd, *n)).collect::<Vec<_>>();
+    let response = response.for_prediction();
     let window = TraceWindow {
         matrix: &members,
         energies,
