@@ -103,3 +103,12 @@ divided by √μ, followed by (y−μ)/√μ. At y = 13, μ = 4 and derivative 3
 this gives [1.5, 4.5]. At zero profiled beam with background mean 200
 in each arm, each detector column has its own row of length √200.
 Only the reference check forms products of derivative columns.
+
+## Orthogonal reduction
+
+For rows (3,0), (4,2), (0,1) with responses 6,6,−1 the solution is
+(2,−1). The covariance has diagonal (5,25) and off-diagonal −8,
+all divided by 61. A single projected column of norm 10⁻¹³ from
+4,000 unit-scaled rows lies below the 4,000 ε rank threshold.
+Scale each column before projection so a negligible remainder
+cannot supply its own unit of comparison.
