@@ -128,9 +128,9 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path) {
                 s.hdf5_path = Some(file);
                 s.event_height = 1;
                 s.event_width = 1;
-                s.event_n_bins = 16;
-                s.event_tof_min_us = 400.;
-                s.event_tof_max_us = 560.;
+                s.event_n_bins = Some(16.);
+                s.event_tof_min_us = Some(400.);
+                s.event_tof_max_us = Some(560.);
                 guided::bin::histogram_events(s);
             }
             Beam => guided::load::on_hdf5_ob_picked(s, file, None),
