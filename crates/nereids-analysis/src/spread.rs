@@ -134,7 +134,12 @@ fn project(
     let mask: Vec<_> = fit.residuals.values.iter().map(Option::is_none).collect();
     let mut weight = vec![0.; mask.len()];
     if let Some(counts) = &fit.counts {
-        let c = fit.provenance.exposure.ok_or("missing exposure")?.ratio();
+        let c = fit
+            .provenance
+            .exposure
+            .ok_or("missing exposure")?
+            .for_replay()
+            .ratio();
         for (k, w) in weight.iter_mut().enumerate().filter(|(k, _)| !mask[*k]) {
             let r = fit.predicted[k] * c;
             let total = counts.expected_open[k] + counts.expected_sample[k];
