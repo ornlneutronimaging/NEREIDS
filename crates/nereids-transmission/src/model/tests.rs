@@ -304,9 +304,12 @@ fn rebound_kernel_delay() {
     l.time_zero_us = Fixed(1.);
     l.densities = vec![Fixed(1.)];
     l.instrument = Instrument::Tabulated {
-        base: Arc::new(
-            TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap(),
-        ),
+        base: Arc::new({
+            let mut t =
+                TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap();
+            t.coverage = nereids_physics::resolution::KernelCoverage::nearest();
+            t
+        }),
         reference_ev: 8.,
         width: [Fixed(1.), Fixed(0.)],
     };
@@ -473,8 +476,12 @@ fn gaussian_geometry_columns() {
         lower: 77.,
         upper: 1000.,
     };
-    let tabulated =
-        TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap();
+    let tabulated = {
+        let mut t =
+            TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap();
+        t.coverage = nereids_physics::resolution::KernelCoverage::nearest();
+        t
+    };
     let moderator = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
         nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
             e_min_ev: 1.,
