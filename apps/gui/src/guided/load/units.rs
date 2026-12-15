@@ -175,7 +175,7 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut AppState) {
     ) {
         return;
     }
-    let summary = s.units.summary();
+    let summary = s.units.summary(s);
     if !summary.is_empty() {
         ui.label(summary);
     }
@@ -201,6 +201,14 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut AppState) {
             );
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn confirm_sample(state: &mut AppState) {
+    let (beam, params) = state.units.prompt.clone().unwrap();
+    assert!(!beam);
+    apply(state, false, params, "µs");
+    crate::jobs::wait(state);
 }
 
 fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, unit: &'static str) {
@@ -377,17 +385,32 @@ impl Choices {
         self.loaded[beam as usize] = Some((data.time_unit, message.clone()));
         message
     }
-    fn summary(&self) -> String {
-        let mut parts: Vec<_> = self
-            .loaded
-            .iter()
-            .flatten()
-            .map(|(_, line)| line.as_str())
-            .collect();
-        if let [Some((a, _)), Some((b, _))] = &self.loaded
+    fn summary(&self, s: &AppState) -> String {
+        let events = s.input_mode == InputMode::Hdf5Event;
+        let mut parts = Vec::new();
+        let mut units = [None; 2];
+        for (beam, arm, present) in [
+            (false, "Sample", s.sample_data.is_some()),
+            (true, "Open beam", s.open_beam_data.is_some()),
+        ] {
+            let i = beam as usize;
+            if let Some((unit, line)) = &self.loaded[i] {
+                units[i] = Some(*unit);
+                parts.push(line.clone());
+            } else if present {
+                if let Some(unit) = input(s, beam).and_then(|p| self.answer(p, beam, events)) {
+                    units[i] = Some(unit);
+                    parts.push(format!("{arm} time unit: {unit} (entered)"));
+                }
+                if events {
+                    parts.push(format!("{arm} events kept: not recorded"));
+                }
+            }
+        }
+        if let [Some(a), Some(b)] = units
             && a != b
         {
-            parts.push("The sample and beam use different time units. Check both units.");
+            parts.push("The sample and beam use different time units. Check both units.".into());
         }
         parts.join(". ")
     }
@@ -425,7 +448,7 @@ pub(super) fn accept(s: &mut AppState, data: &nereids_io::nexus::NexusHistogramD
         s.load_error = true;
         let summary = "No open-beam events in the window. Check the units, time range and detector size before normalization.";
         s.notices
-            .error(Operation::Beam, summary.into(), s.units.summary(), None);
+            .error(Operation::Beam, summary.into(), s.units.summary(s), None);
         return false;
     }
     true
@@ -494,6 +517,22 @@ pub(super) fn replacement(root: &std::path::Path) {
     data.counts.fill(0.);
     assert!(!accept(&mut s, &data));
     assert!(s.notices.latest.summary.contains("no counts"));
+}
+
+pub(super) fn mismatch(s: &mut AppState, error: nereids_io::error::IoError) {
+    if matches!(error, nereids_io::error::IoError::EdgeMismatch { .. }) {
+        s.notices.error(
+            Operation::Beam,
+            error
+                .summary_for(nereids_io::error::DataSource::OpenBeam)
+                .into(),
+            format!("{error}. {}", s.units.summary(s)),
+            Operation::Beam.file_action(),
+        );
+    } else {
+        s.notices.io(Operation::Beam, error);
+    }
+    s.units.clear_beam();
 }
 
 #[cfg(test)]

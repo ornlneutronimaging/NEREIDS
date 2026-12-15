@@ -768,7 +768,7 @@ fn validate_open_beam(state: &mut AppState) {
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
         state.invalidate_fit_results();
-        state.notices.io(crate::notice::Operation::Beam, error);
+        units::mismatch(state, error);
     }
 }
 

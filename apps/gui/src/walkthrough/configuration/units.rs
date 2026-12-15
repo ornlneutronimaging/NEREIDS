@@ -32,6 +32,21 @@ pub(in crate::walkthrough) fn event_units() {
     bin_window(&mut gui);
     press(&mut gui, "Bin events");
     press(&mut gui, "µs");
+    feedback::pick_path(&mut gui, "Choose open beam", &sample);
+    dispatch(&mut gui, Role::Button, "ns");
+    let state = &gui.state().state;
+    assert!(state.open_beam_data.is_none());
+    assert!(state.notices.latest.summary.contains("No open-beam events"));
+    let detail = &state.notices.latest.detail;
+    assert!(
+        detail.contains("Open beam time unit: ns, 0/3 events kept"),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("Sample time unit: µs, 3/3 events kept"),
+        "{detail}"
+    );
+    dispatch(&mut gui, Role::Button, "Cancel");
     feedback::pick_path(&mut gui, "Choose open beam", &beam);
     dispatch(&mut gui, Role::Button, "Cancel");
     feedback::pick_path(&mut gui, "Choose open beam", &beam);
@@ -41,6 +56,9 @@ pub(in crate::walkthrough) fn event_units() {
         assert_eq!(s.open_beam_data.as_ref().unwrap().sum(), 3.);
         assert!(!s.load_error);
     };
+    gui.get_by_label_contains("Open beam time unit: ns, 3/3 events kept");
+    gui.get_by_label_contains("Sample time unit: µs, 3/3 events kept");
+    gui.get_by_label_contains("The sample and beam use different time units");
     let state = &gui.state().state;
     validate(state);
     for (name, unit) in [("sample.h5", "µs"), ("beam.h5", "ns")] {
@@ -81,6 +99,23 @@ pub(in crate::walkthrough) fn event_units() {
     );
     assert!(restored.notices.latest.summary.contains("No sample events"));
 
+    let entry = hdf5::File::open_rw(&sample)
+        .unwrap()
+        .group("entry")
+        .unwrap();
+    entry
+        .new_attr::<f64>()
+        .create("tof_offset_ns")
+        .unwrap()
+        .write_scalar(&2000.)
+        .unwrap();
+    drop(entry);
+    resumed.geometry.time_zero_us = None;
+    resumed.hdf5_ob_path = None;
+    crate::guided::bin::histogram_events(&mut resumed);
+    crate::guided::load::units::confirm_sample(&mut resumed);
+    assert_eq!(resumed.offset_subtracted, Some(true));
+    assert_eq!(resumed.geometry.time_zero_us, Some(0.));
     gui.get_by_label_contains("Sample unit: µs")
         .click_accesskit();
     gui.run_steps(3);
@@ -97,6 +132,18 @@ pub(in crate::walkthrough) fn event_units() {
     press(&mut gui, "Cancel");
     validate(&gui.state().state);
     assert_eq!(gui.state().state.hdf5_ob_path.as_ref(), Some(&beam));
+    step(&mut gui, GuidedStep::Configure);
+    let s = &mut gui.state_mut().state;
+    s.geometry.time_zero_us = Some(0.);
+    s.file_geometry.time_zero_us = Some(0.);
+    s.offset_subtracted = None;
+    gui.run_steps(3);
+    gui.get_by_label("saved value");
+    gui.state_mut().state.offset_subtracted = Some(true);
+    gui.run_steps(3);
+    gui.get_by_label("file offset subtracted");
+    number(&mut gui, "Time origin", 3.);
+    assert_eq!(gui.state().state.offset_subtracted, Some(false));
     let other = write("other.h5", 1.);
     let state = &mut gui.state_mut().state;
     state.hdf5_path = Some(other);

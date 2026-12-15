@@ -403,6 +403,23 @@ fn independent_panel_settings_and_session_calibration() {
             saved.is_none()
         );
     }
+    for (kind, value, saved) in [
+        ("tiff_pair", 0., None),
+        ("transmission_tiff", 0., None),
+        ("hdf5_histogram", -5., Some(true)),
+        ("hdf5_event", 5., None),
+    ] {
+        let mut snap = snapshot_from_state(&AppState::default());
+        snap.input_mode = kind.into();
+        snap.delay_us = value;
+        snap.offset_subtracted = saved;
+        let mut s = AppState::default();
+        save_project(&path, &snap).unwrap();
+        state_from_snapshot(load_project(&path).unwrap(), &mut s, &path).unwrap();
+        assert_eq!(s.geometry.time_zero_us, Some(value));
+        assert_ne!(s.offset_subtracted, Some(true));
+        assert!(!s.notices.latest.detail.contains("file offset"));
+    }
     let mut tiff = AppState::default();
     tiff.geometry.time_zero_us = Some(0.);
     assert!(tiff.restore_offset(None).is_none());

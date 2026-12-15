@@ -279,7 +279,7 @@ impl FileError {
 }
 
 impl Operation {
-    pub(super) fn file_action(self) -> Option<Action> {
+    pub(crate) fn file_action(self) -> Option<Action> {
         Some(match self {
             Self::Tiff | Self::Nexus | Self::Events => Action::Sample,
             Self::Axis | Self::Rebin => Action::Spectrum,
