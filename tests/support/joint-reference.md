@@ -272,3 +272,11 @@ termination test and covariance dimensions. Signed degrees of freedom
 are the sum of included pixel bins minus all local and shared free
 parameters. Replay uses the stored parameters, flux, grid and masks.
 A missing local estimate prevents replay of that pixel.
+
+## Stored map planes
+
+The optional versioned joint payload is a compressed UTF-8 JSON byte
+dataset. An absent payload leaves the independent result intact.
+Portable floating-point planes encode missing values as null and
+infinities as signed strings. A missing density retains its explicit
+reason in the joint record, independently of the display plane.
