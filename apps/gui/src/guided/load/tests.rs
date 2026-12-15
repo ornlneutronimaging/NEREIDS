@@ -4,6 +4,7 @@ use super::*;
 fn open_beam_grid_in_either_load_order() {
     let dir = tempfile::tempdir().unwrap();
     reference_measurement(dir.path());
+    crate::walkthrough::configuration::replace_beam(dir.path());
     let path = dir.path().join("angles.h5");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),
@@ -17,7 +18,29 @@ fn open_beam_grid_in_either_load_order() {
         ..Default::default()
     };
     tiff::reload(&mut session);
+    assert!(session.sample_data.is_none() && session.angles.prompt.is_some());
+    let other = crate::walkthrough::copy_fixture(dir.path(), "offset-histogram.h5");
+    let mut pending = AppState {
+        input_mode: InputMode::Hdf5Histogram,
+        angles: session.angles.clone(),
+        ..Default::default()
+    };
+    pending.file_dialogs.test_picks = Some([other.clone()].into());
+    choose_beam(&mut pending);
+    crate::file_dialog::dispatch_results(&mut pending);
+    crate::jobs::wait(&mut pending);
+    assert!(pending.angles.prompt.is_none());
+    assert_eq!(pending.hdf5_ob_path.as_ref(), Some(&other));
+    assert!(pending.open_beam_data.is_some());
+    session.angles = angles::Choices {
+        sample: nereids_io::nexus::MultiAngleMode::SelectAngle(0),
+        beam: nereids_io::nexus::MultiAngleMode::Sum,
+        ..Default::default()
+    };
+    tiff::reload(&mut session);
     let sample = session.sample_data.clone().unwrap();
+    assert_eq!(sample[[0, 0, 0]], 1.);
+    assert_eq!(session.open_beam_data.as_ref().unwrap()[[0, 0, 0]], 10.);
     session.sample_data = Some(Arc::new(ndarray::Array3::zeros((sample.dim().0 + 1, 1, 1))));
     tiff::reload(&mut session);
     assert_eq!(session.sample_data.as_ref().unwrap().dim(), sample.dim());
@@ -43,6 +66,7 @@ fn open_beam_grid_in_either_load_order() {
     assert_eq!((session.rebin_factor, session.rois.len()), (2, 1));
     for beam_first in [true, false] {
         let mut state = AppState::default();
+        state.angles.beam = nereids_io::nexus::MultiAngleMode::Sum;
         if beam_first {
             on_hdf5_ob_picked(&mut state, path.clone(), None);
             assert!(state.open_beam_data.is_some());
