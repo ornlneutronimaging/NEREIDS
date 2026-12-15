@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Choose counts or pre-normalized transmission for TIFF data and state the
   spectrum file format. Load shows chunk summation and inconsistent chunks.
+  Cancel a spectrum change to keep the current data and undo history.
 
 - The GUI asks whether to select one angle or sum all angles before loading
   a multi-angle NeXus histogram, separately for the sample and open beam.

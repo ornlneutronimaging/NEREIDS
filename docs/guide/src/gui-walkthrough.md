@@ -34,6 +34,14 @@ On reopening a linked project, choose the spectrum format again to load the
 stacks, even if the project contains bin edges. If a normalization or fit is
 present, choose **Cancel** to keep it or **Replace** to reload the data.
 
+**Input kind** applies to one TIFF sample. Choose again for another TIFF.
+A subsequent NeXus file can open as a histogram or as events.
+The current spectrum stays active while a replacement awaits its format.
+For transmission centres, choose **Energy (eV)** before or after **Axis values**.
+Cancelling discards the pending file and its unit together.
+Choose **Cancel spectrum change** to keep the current axis or **Change
+format** to read the same file with a different interpretation.
+
 ![Load with a sample, spectrum axis and open beam](images/counts-load-light-1440.png)
 
 If a file has moved, the report explains why the load stopped. Use
