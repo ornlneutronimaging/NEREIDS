@@ -246,3 +246,33 @@ parameter order. Local covariance is square in local terms. Loadings
 have one row per local term and one column per shared term. With one
 local variance 1, one loading −2 and shared variance 1/4, the marginal
 variance is 1 + (−2)²/4 = 2.
+
+## Poisson map intervals
+
+The coverage.jsonl fixture contains sixteen independent maps of eight
+pixels at 30 expected open counts per bin. Each map shares amplitude.
+The slope, curvature, temperature and floor are fixed at truth. Truth
+varies by ±30% about 0.00035 atoms/barn. The last map puts its three
+densest pixels in a dim strip. Those pixels have sample counts but
+zero open counts and supply no shared information. Only the first
+128 estimates enter the interval checks.
+
+Run python tests/_joint_coverage.py to regenerate the rows. The wide
+one- and two-error bands and absolute mean standardized bias limit of
+0.4 detect large regressions. They do not certify nominal coverage.
+For larger samples set NEREIDS_JOINT_DRAWS to newline-delimited arrays
+of saturation flag, mode, sample and open planes and run the ignored
+joint_grid_recovery test with output capture disabled. Each joint-draw
+line carries a report or a failure. D shares amplitude and temperature,
+E fits local amplitudes and T fits local temperatures. Each shares both
+baseline slopes and a floor on the saturated line.
+
+### Added assumptions
+
+A fitted density requires both arms on sensitive support and identifiable
+starting local information. The shared rank margin grows with pixel count
+and the scale before elimination. A rejected shared inverse records whether
+the unshifted block passed the rank check. This diagnostic cannot establish
+identification by itself. Compare those rejections with an independent fit.
+Count exclusions by reason and compare shared estimates on paired bright
+centres with and without the dim strip.

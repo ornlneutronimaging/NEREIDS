@@ -2037,7 +2037,7 @@ tier = "slow"
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/grid_counts.csv"
 generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
-version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947. The joint map comparison uses thermal.jsonl from tests/_joint_thermal.py, two independent single-level Doppler lines and rounded expectations at 100 million open counts."
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947. The joint map comparison uses thermal.jsonl from tests/_joint_thermal.py, two independent single-level Doppler lines and rounded expectations at 100 million open counts. Independent Poisson coverage uses coverage.jsonl from tests/_joint_coverage.py."
 
 ["nereids-counts::model_tests::grid::poisson_grid_recovery"]
 tier = "slow"
