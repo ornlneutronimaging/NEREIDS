@@ -84,7 +84,11 @@ fn rates_on_emission_clock() {
         alpha: EnergyLaw::Const(1e-10),
         ..IkedaCarpenterParams::constant(1.0, 1.0, 0.0)
     };
-    let ic = IkedaCarpenter::new(p, 25.0, &grid).unwrap();
+    let mut ic = IkedaCarpenter::new(p, 25.0, &grid).unwrap();
+    assert!(ic.kernel_at(11.).is_err());
+    ic.coverage = KernelCoverage::nearest();
+    assert_eq!(ic.kernel_at(11.).unwrap(), ic.kernel_at(10.).unwrap());
+    assert_eq!(ic.coverage.extensions()[0].end, 11.);
     let (x, y) = ic.kernel_at(1.0).unwrap();
     let mode = y
         .iter()
@@ -369,7 +373,9 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
         burst_sigma_us: Some(0.3),
         ..IkedaCarpenterParams::constant(8., 0.1, 0.13)
     };
-    let pulse = Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(burst, 25., &g).unwrap()));
+    let mut pulse =
+        Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(burst, 25., &g).unwrap()));
+    pulse.set_coverage(KernelCoverage::nearest());
     let q = pulse
         .detector_quadrature_with_limit(&edges, &[], &[], 0, 4, 1e-6)
         .unwrap();
@@ -393,8 +399,9 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
             alpha,
             ..IkedaCarpenterParams::constant(0.1, 0.1, 0.41)
         };
-        let pulse =
+        let mut pulse =
             Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, 25., &g).unwrap()));
+        pulse.set_coverage(KernelCoverage::nearest());
         let edges = [127.8, 127.96, 128.12, 130.6, 158., 345., 568.];
         let project = |compact| {
             let grid =
@@ -439,7 +446,9 @@ fn moderator(r: f64, beta: f64, burst: f64, channel: f64) -> IkedaCarpenter {
         channel_fwhm_us: Some(channel),
         ..IkedaCarpenterParams::constant(1., beta, r)
     };
-    IkedaCarpenter::new(p, 25., &grid).unwrap()
+    let mut ic = IkedaCarpenter::new(p, 25., &grid).unwrap();
+    ic.coverage = KernelCoverage::nearest();
+    ic
 }
 
 fn check_moderator_bins(nested: bool) {
@@ -496,7 +505,8 @@ fn folded_moderator_quadrature_between_references() {
     let first = limit.next_up();
     let params = IkedaCarpenterParams::constant(1e9, 0.05, 0.);
     let grid = SynthesisGrid::new(1., 10.);
-    let ic = IkedaCarpenter::new(params, 30., &grid).unwrap();
+    let mut ic = IkedaCarpenter::new(params, 30., &grid).unwrap();
+    ic.coverage = KernelCoverage::nearest();
     let res = Resolution::IkedaCarpenter(Arc::new(ic));
     let near = res
         .stencil_response(&[first, first + 1.], &[], &[], 0, 4, 1e-6)
