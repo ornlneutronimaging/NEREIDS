@@ -40,6 +40,7 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     state.cached_session = None;
     state.angles = Default::default();
     state.units.reset_prompt();
+    state.units.clear_loaded();
     state.tiff = Default::default();
     state.clear_event_window();
     state.invalidate_results();
@@ -443,6 +444,7 @@ fn clear_beam(state: &mut AppState) {
     state.hdf5_ob_path = None;
     state.tiff.beam.clear();
     state.angles.beam = Default::default();
+    state.units.clear_beam();
     state.open_beam_path = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
@@ -579,6 +581,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
         Ok(data) => {
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
+            let axis = state.units.describe(false, &data);
             let angle_note = angles::description(mode, data.n_rotation_angles);
             state.notices.info(format!(
                 "HDF5 histogram loaded: {} frames, {}×{} px{angle_note}",
@@ -619,7 +622,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
             state.log_provenance(
                 ProvenanceEventKind::DataLoaded,
                 format!(
-                    "Loaded HDF5 histogram: {} frames ({}x{}){angle_note}",
+                    "Loaded HDF5 histogram: {} frames ({}x{}){angle_note}. {axis}",
                     shape[0], shape[1], shape[2]
                 ),
             );
@@ -700,25 +703,21 @@ pub(crate) fn on_hdf5_ob_picked(
     event_params: Option<&nereids_io::nexus::EventBinningParams>,
 ) {
     state.invalidate_fit_results();
+    if event_params.is_none() && angles::needs_choice(state, &path, true) {
+        state.hdf5_ob_path = Some(path);
+        return;
+    }
+    let unit = state.units.answer(&path, true, event_params.is_some());
     let result = if let Some(params) = event_params {
-        nereids_io::nexus::load_nexus_events_with_unit(
-            &path,
-            params,
-            state.units.answer(&path, true, true),
-        )
+        nereids_io::nexus::load_nexus_events_with_unit(&path, params, unit)
     } else {
-        if angles::needs_choice(state, &path, true) {
-            state.hdf5_ob_path = Some(path);
-            return;
-        }
-        nereids_io::nexus::load_histogram_with_unit(
-            &path,
-            state.angles.beam,
-            state.units.answer(&path, true, false),
-        )
+        nereids_io::nexus::load_histogram_with_unit(&path, state.angles.beam, unit)
     };
     match result {
         Ok(ob) => {
+            if !units::accept(state, &ob) {
+                return;
+            }
             state.load_error = false;
             let n_rotation_angles = ob.n_rotation_angles;
             state.open_beam_data = Some(Arc::new(ob.counts));
@@ -791,7 +790,7 @@ fn validate_open_beam(state: &mut AppState) {
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
         state.invalidate_fit_results();
-        state.notices.io(crate::notice::Operation::Beam, error);
+        units::mismatch(state, error);
     }
 }
 

@@ -447,6 +447,7 @@ pub(super) fn reload(state: &mut AppState) {
     }
     state.load_error = false;
     state.tiff = next.tiff;
+    state.units = next.units;
     state.sample_data = next.sample_data;
     state.sample_loaded();
     state.open_beam_data = next.open_beam_data;

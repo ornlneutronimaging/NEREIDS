@@ -4,6 +4,7 @@ use nereids_io::nexus::EventBinningParams;
 
 #[derive(Clone, Default)]
 pub(crate) struct Choices {
+    loaded: [Option<(&'static str, String)>; 2],
     pub(crate) answers: [Option<nereids_io::project::SuppliedUnit>; 2],
     prompt: Option<(bool, Option<EventBinningParams>)>,
     reload: bool,
@@ -128,6 +129,10 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut AppState) {
     ) {
         return;
     }
+    let summary = s.units.summary();
+    if !summary.is_empty() {
+        ui.label(summary);
+    }
     let events = s.input_mode == InputMode::Hdf5Event;
     for (beam, arm) in [(false, "Sample"), (true, "Open beam")] {
         if let Some(path) = input(s, beam)
@@ -234,4 +239,76 @@ pub(super) fn histogram_units(root: &std::path::Path) {
     apply(&mut resumed, false, None, "µs");
     crate::jobs::wait(&mut resumed);
     assert_eq!(resumed.axis.values, [1000., 2000., 3000.]);
+}
+
+impl Choices {
+    pub(crate) fn clear_loaded(&mut self) {
+        self.loaded = Default::default();
+    }
+    pub(super) fn clear_beam(&mut self) {
+        self.loaded[1] = None;
+    }
+
+    pub(in crate::guided) fn describe(
+        &mut self,
+        beam: bool,
+        data: &nereids_io::nexus::NexusHistogramData,
+    ) -> String {
+        let arm = if beam { "Open beam" } else { "Sample" };
+        let mut message = format!("{arm} time unit: {}", data.time_unit);
+        if let Some(stats) = &data.event_stats {
+            message.push_str(&format!(", {}/{} events kept", stats.kept, stats.total));
+        }
+        self.loaded[beam as usize] = Some((data.time_unit, message.clone()));
+        message
+    }
+    fn summary(&self) -> String {
+        let mut parts: Vec<_> = self
+            .loaded
+            .iter()
+            .flatten()
+            .map(|(_, line)| line.as_str())
+            .collect();
+        if let [Some((a, _)), Some((b, _))] = &self.loaded
+            && a != b
+        {
+            parts.push("The sample and beam use different time units. Check both units.");
+        }
+        parts.join(". ")
+    }
+}
+
+pub(super) fn accept(s: &mut AppState, data: &nereids_io::nexus::NexusHistogramData) -> bool {
+    let message = s.units.describe(true, data);
+    s.log_provenance(ProvenanceEventKind::DataLoaded, message);
+    if data
+        .event_stats
+        .as_ref()
+        .is_some_and(|stats| stats.kept == 0)
+    {
+        s.open_beam_data = None;
+        s.open_beam_tof_axis = None;
+        s.load_error = true;
+        let summary = "No open-beam events in the window. Check the units, time range and detector size before normalization.";
+        s.notices
+            .error(Operation::Beam, summary.into(), s.units.summary(), None);
+        return false;
+    }
+    true
+}
+
+pub(super) fn mismatch(s: &mut AppState, error: nereids_io::error::IoError) {
+    if matches!(error, nereids_io::error::IoError::EdgeMismatch { .. }) {
+        s.notices.error(
+            Operation::Beam,
+            error
+                .summary_for(nereids_io::error::DataSource::OpenBeam)
+                .into(),
+            format!("{error}. {}", s.units.summary()),
+            None,
+        );
+    } else {
+        s.notices.io(Operation::Beam, error);
+    }
+    s.units.clear_beam();
 }

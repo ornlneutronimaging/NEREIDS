@@ -133,6 +133,8 @@ pub enum Hdf5EntryKind {
 
 #[derive(Debug, Clone)]
 pub struct NexusHistogramData {
+    /// Source time unit before conversion to microseconds.
+    pub time_unit: &'static str,
     /// Recorded offset subtracted from the detector axis, in microseconds.
     pub applied_offset_us: Option<f64>,
     /// Counts in time, row and column order.
@@ -304,7 +306,7 @@ pub fn load_histogram_with_unit(
         .into_owned();
     let n_tof = counts_f64.shape()[0];
 
-    let mut tof_edges_us = read_tof_axis(&hist_group, tof_unit)?;
+    let (mut tof_edges_us, time_unit) = read_tof_axis(&hist_group, tof_unit)?;
     let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us)?;
 
     if tof_edges_us.len() != n_tof + 1 && tof_edges_us.len() != n_tof {
@@ -324,6 +326,7 @@ pub fn load_histogram_with_unit(
 
     Ok(NexusHistogramData {
         applied_offset_us,
+        time_unit,
         counts: counts_f64,
         tof_edges_us,
         flight_path_m,
@@ -482,6 +485,7 @@ pub fn load_nexus_events_with_unit(
 
     Ok(NexusHistogramData {
         applied_offset_us,
+        time_unit: unit_name(tof_scale),
         counts,
         tof_edges_us,
         flight_path_m,
@@ -539,7 +543,20 @@ fn probe_event_group(entry: &hdf5::Group) -> (bool, Option<usize>) {
     (n_events.is_some(), n_events)
 }
 
-fn read_tof_axis(hist_group: &hdf5::Group, tof_unit: Option<&str>) -> Result<Vec<f64>, IoError> {
+fn unit_name(scale: f64) -> &'static str {
+    match scale {
+        1e-3 => "ns",
+        1. => "µs",
+        1e3 => "ms",
+        1e6 => "s",
+        _ => unreachable!(),
+    }
+}
+
+fn read_tof_axis(
+    hist_group: &hdf5::Group,
+    tof_unit: Option<&str>,
+) -> Result<(Vec<f64>, &'static str), IoError> {
     let tof_ds = hist_group.dataset("time_of_flight").map_err(|e| {
         IoError::InvalidParameter(format!(
             "Missing /entry/histogram/time_of_flight dataset: {e}"
@@ -565,7 +582,7 @@ fn read_tof_axis(hist_group: &hdf5::Group, tof_unit: Option<&str>) -> Result<Vec
     }
     crate::spectrum::validate_monotonic(&edges)?;
 
-    Ok(edges)
+    Ok((edges, unit_name(scale)))
 }
 
 fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<Option<f64>, IoError> {
