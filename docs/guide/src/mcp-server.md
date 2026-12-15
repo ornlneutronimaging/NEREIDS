@@ -88,7 +88,10 @@ Workflow tools operate on a dataset directory or a manifest path:
   parsed metadata.
 - `validate_resonance_dataset(dataset_path)` loads the data and runs the configured fit without writing results.
 - `process_resonance_dataset(dataset_path, output_dir=None, max_pixels=None,
-  dry_run=False)` runs the analysis and writes compact result artifacts.
+  dry_run=False, crop_to_max_pixels=False)` runs the analysis and writes compact result artifacts.
+  A detector region larger than `max_pixels` raises an error. Set
+  `crop_to_max_pixels=True` to keep a rectangle starting at the region origin.
+  The result records the original and cropped shapes.
 
 ## Dataset Manifests
 
