@@ -125,6 +125,7 @@ fn forward_and_trace_tools() {
     state.resolution_mode = crate::state::ResolutionMode::Moderator {
         shape: [0.48, 0.27, 0.1, 0.13, 0., 0.].map(Some),
         grid: (0.001, 1000., 8, 32),
+        nearest: true,
     };
     state.fm_spectrum = None;
     press(&mut gui, "Copy from Set up");
