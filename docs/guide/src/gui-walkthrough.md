@@ -162,8 +162,21 @@ If matching the error would require more than 17 significant digits,
 each number gets its own exponent to keep the label short without losing
 precision. Display rounding leaves stored results and exports unchanged.
 
-**Fit quality** reports deviance per degree of freedom for
-counts or χ² per degree of freedom for transmission. Check **Residuals** for
+For older results the saved solver identifies the statistic. When its
+kind is unknown, the label reads “Fit statistic per degree of freedom”.
+Switching panels leaves the label unchanged.
+
+Counts fits show deviance and degrees of freedom. For sparse counts,
+deviance per degree of freedom can differ systematically from one even
+when the fitted model is correct.
+
+Transmission fits show χ² per degree of freedom. With supplied Gaussian
+errors and *n* positive degrees of freedom the approximate reference is
+1 with standard deviation √(2/*n*). For example, reduced χ² of 2 with
+8 degrees of freedom is two standard deviations above 1. This assumes
+independent observations and a suitable model. Bounds can affect the
+comparison. Unweighted fits, fits stopped at round-off and saved values
+without degrees of freedom have no reference. Check **Residuals** for
 structure the model missed and **Provenance** for the settings used.
 
 ![Results showing the fitted spectrum and parameter estimates](images/counts-results-light-1440.png)
