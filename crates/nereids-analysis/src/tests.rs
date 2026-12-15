@@ -142,23 +142,23 @@ fn defaults_and_quality() {
         assert_eq!(s.background, [Param::Fixed(0.); 5]);
         assert!(s.instrument.is_none());
     }
-    assert_eq!(Quality::from_reduced(Some(0.01), true), Quality::Unweighted);
-    for statistic in [
-        Statistic::ChiSquare as fn(f64) -> Statistic,
-        Statistic::Deviance,
+    use Statistic::{ChiSquare, Deviance};
+    assert!(Deviance(1.).reduced(0).is_none());
+    assert!(ChiSquare(1.).reduced(0).is_none());
+    for (v, dof, spread, distance) in [
+        (4., 2, 1., 1.),
+        (16., 8, 0.5, 2.),
+        (4., 8, 0.5, -1.),
+        (8., 8, 0.5, 0.),
     ] {
-        for (v, dof, expected) in [
-            (1., 0, Quality::Unknown),
-            (3.9, 2, Quality::Good),
-            (4., 2, Quality::Caution),
-            (10., 2, Quality::Poor),
-        ] {
-            assert_eq!(
-                Quality::from_reduced(statistic(v).reduced(dof), false),
-                expected
-            );
-        }
+        assert_eq!(statistic_reference(Deviance(v), dof), None);
+        assert_eq!(
+            statistic_reference(ChiSquare(v), dof),
+            Some(GaussianReference { spread, distance })
+        );
     }
+    assert_eq!(statistic_reference(Statistic::ChiSquare(1.), 0), None);
+    assert_eq!(statistic_reference(Statistic::ChiSquare(f64::NAN), 8), None);
 }
 
 #[test]
