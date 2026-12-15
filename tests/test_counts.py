@@ -126,7 +126,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     assert fit.degrees_of_freedom == 0
     with pytest.raises(nereids.AnalysisError, match="instrument response"):
         nereids.predict_counts(edges, [100.], [], t0_us=0., flight_path_m=10., c=2)
-    expected = nereids.predict_counts(edges, [100.], [], t0_us=0., flight_path_m=10.,
+    expected = nereids.predict_counts(edges, [100.], [], family="none", t0_us=0., flight_path_m=10.,
                                       c=2, normalization=(.4,0.,0.))
     assert expected.provenance["settings"]["instrument"] == "None"
     np.testing.assert_allclose(expected, [[100.], [80.]])

@@ -106,6 +106,9 @@ isotope and section. They never reorder energy points.
 
 ## Forward Modeling
 
+Forward models and detectability calculations require an instrument response.
+Pass `resolution="none"` to omit instrument broadening explicitly. A Gaussian needs all three of `flight_path_m`, `delta_t_us` and `delta_l_m` even when `delta_e_us` is supplied. Prediction arrays and detectability reports record the response in `.provenance`.
+
 ```python
 import numpy as np
 import nereids
@@ -131,6 +134,8 @@ Tabulated resolution can be supplied with `resolution=load_resolution(...)`.
 
 ### Predictions on measured time bins
 
+Both predictors require a response. Supply Gaussian widths, a resolution object,
+a calibration or `family="none"` for no broadening.
 Both predictors evaluate the supplied parameters without fitting. For N bins,
 pass N+1 detector times in microseconds as `bin_edges_us`. Supply either
 `isotopes=[(ResonanceData, density), ...]` or `groups=[(IsotopeGroup, density), ...]`.

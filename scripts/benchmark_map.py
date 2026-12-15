@@ -22,7 +22,7 @@ def main():
     mask = np.ones((args.side, args.side), dtype=bool)
     times = np.linspace(97., 107., args.bins)
     energies = .5 * 1.67492749804e-27 * (1e7 / times)**2 / 1.602176634e-19
-    values = nereids.forward_model(energies[::-1].copy(), [(isotope, .00015)], temperature_k=0.)[::-1]
+    values = nereids.forward_model(energies[::-1].copy(), [(isotope, .00015)], temperature_k=0., resolution="none")[::-1]
     cube = np.broadcast_to(values[:, None, None], (len(times), *mask.shape))
     dataset = analysis.Dataset.transmission(cube, np.full(cube.shape, .001),
                                             times_us=times, t0_us=0., flight_path_m=10.)

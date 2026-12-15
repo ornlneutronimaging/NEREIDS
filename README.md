@@ -178,6 +178,7 @@ transmission = nereids.forward_model(
     energies,
     isotopes=[(u238, 0.005), (fe56, 0.01)],  # (data, areal density in at/barn)
     temperature_k=293.6,
+    resolution="none",
 )
 
 # Spatial mapping with typed API

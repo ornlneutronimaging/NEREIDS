@@ -22,7 +22,8 @@ let check: fn(&Dataset, &FitSettings) -> Option<FlightPathReason> = requires_fli
 ## PredictionReport
 
 ```rust
-use nereids_analysis::PredictionReport;
-let result = PredictionReport { predicted: vec![1.0, 0.9] };
+use nereids_analysis::{InstrumentResponse, PredictionReport};
+let provenance = InstrumentResponse::NoBroadening.provenance();
+let result = PredictionReport { predicted: vec![1.0, 0.9], provenance };
 assert_eq!(result.predicted.len(), 2);
 ```

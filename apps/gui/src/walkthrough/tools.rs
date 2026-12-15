@@ -65,6 +65,8 @@ fn forward_and_trace_tools() {
     };
     gui.state_mut().state.isotope_groups.push(group);
     press(&mut gui, "Copy from Set up");
+    combo(&mut gui, "Family", "None");
+    feedback::settle(&mut gui);
     let state = &gui.state().state;
     for (&v, &e) in state
         .fm_spectrum

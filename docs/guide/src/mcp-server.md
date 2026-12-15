@@ -78,7 +78,9 @@ Low-level physics tools operate on an in-memory isotope registry:
 - `get_resonance_parameters(isotope)` returns loaded resonance metadata.
 - `compute_cross_sections(...)`, `compute_transmission(...)`,
   `forward_model(...)`, and `detect_isotopes(...)` run direct physics
-  calculations.
+  calculations. For transmission, forward modeling and detectability, pass
+  `resolution="none"` for no broadening or provide a Gaussian or tabulated
+  response object.
 
 Workflow tools operate on a dataset directory or a manifest path:
 

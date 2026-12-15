@@ -33,6 +33,10 @@ fit. Unweighted fits scale the reported errors by the residual variance.
 
 ## Set up
 
+The forward model and detectability tools start with no instrument response
+selected. Choose a **Pulse family** in each tool, including **None** for no
+instrument broadening.
+
 Enter the **Flight path** in metres and **Time origin** in microseconds.
 The example uses 25 m and 2 µs. Choose **Add Isotope...**, select Fe and
 Fe-56, then choose **Add selected**. Open **Add isotope or element** and choose

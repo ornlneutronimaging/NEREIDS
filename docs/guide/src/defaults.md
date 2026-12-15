@@ -14,6 +14,7 @@
 | Moderator calibration | prompt slope ≥ 0, intercept ≥ 0, positive prompt rate throughout the grid, storage rate positive, fraction [0, 1], burst σ ≥ 0 µs, channel FWHM ≥ 0 µs | — |
 | Moderator grid | 0.001 to 1000 eV, 64 energies, 600 delay samples, omission limit 1e-6 | — |
 | Resolution | required for fits, maps and calibration. Select None for no broadening | GUI starts with no selection |
+| Predictions and detectability | choose an instrument response, including None for no broadening | none unless chosen |
 | Flight path, time origin | no default; supply both for measured times, broadening, calibration or an energy-scale fit | 25 m in places |
 | Uncertainty of pre-normalized transmission | must be supplied, or the user chooses "unweighted", in which case reported errors are scaled by the residual variance and labelled so | GUI 1.0, MCP 0.01 |
 | Dead and hot pixels | detected and declared masks combined and applied in every front end | MCP never applied them |

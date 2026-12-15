@@ -44,7 +44,7 @@ def test_exact_two_group_densities():
         )
         groups.append(nereids.IsotopeGroup.from_data(f"Fe-{mass}", [(isotope, 1.)]))
     densities = [.00012, .00003]
-    observed = nereids.forward_model(energies, groups=list(zip(groups, densities)), temperature_k=0.)
+    observed = nereids.forward_model(energies, resolution="none", groups=list(zip(groups, densities)), temperature_k=0.)
     fit = nereids.fit_transmission(
         times, observed, np.full(times.shape, .002), family="none", groups=groups,
         initial_densities=[.0001, .0001], t0_us=0., flight_path_m=10., temperature_k=0.
@@ -195,7 +195,7 @@ def test_density_map_and_cancellation():
 
 def test_calibration_exchange():
     isotope, times, values, sigma = _reference()
-    np.testing.assert_allclose(nereids.predict_binned_transmission([100., 101.], [(isotope[0][0], 0.)], temperature_k=0., t0_us=0., flight_path_m=10.), [1.])
+    np.testing.assert_allclose(nereids.predict_binned_transmission([100., 101.], [(isotope[0][0], 0.)], family="none", temperature_k=0., t0_us=0., flight_path_m=10.), [1.])
     for calibrate in (False, True):
         func = nereids.calibrate_transmission if calibrate else nereids.fit_transmission
         material = isotope if calibrate else [(isotope[0][0], 2 * isotope[0][1])]

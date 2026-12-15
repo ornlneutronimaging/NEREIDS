@@ -474,6 +474,11 @@ pub fn markdown() -> String {
             "GUI starts with no selection",
         ),
         (
+            "Predictions and detectability",
+            "choose an instrument response, including None for no broadening".into(),
+            "none unless chosen",
+        ),
+        (
             "Flight path, time origin",
             format!(
                 "{input_geometry}; supply both for measured times, broadening, calibration or an energy-scale fit"
