@@ -336,6 +336,15 @@ impl<'a> CountsModel<'a> {
         config: &'a CountsConfig,
         prepared: std::sync::Arc<Prepared<'a>>,
     ) -> Result<Self, CountsError> {
+        Self::with_support(data, config, prepared, [true, true])
+    }
+
+    pub(crate) fn with_support(
+        data: &'a CountsData,
+        config: &'a CountsConfig,
+        prepared: std::sync::Arc<Prepared<'a>>,
+        [local_temperature, local_amplitude]: [bool; 2],
+    ) -> Result<Self, CountsError> {
         let mut parameters: Vec<_> = config.groups.iter().map(|g| g.density).collect();
         let mut in_resonance = false;
         let mut outside = false;
@@ -360,12 +369,12 @@ impl<'a> CountsModel<'a> {
         if !min.is_finite() {
             return Err(CountsError::NoCounts);
         }
-        if config.temperature.free() && !in_resonance {
+        if local_temperature && config.temperature.free() && !in_resonance {
             return Err(CountsError::Unidentifiable(
                 "temperature without a resolved resonance",
             ));
         }
-        if config.normalization[0].free() && !outside {
+        if local_amplitude && config.normalization[0].free() && !outside {
             return Err(CountsError::Unidentifiable(
                 "normalization without an off-resonance bin",
             ));

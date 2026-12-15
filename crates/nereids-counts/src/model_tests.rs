@@ -119,6 +119,7 @@ fn sample_normalization_and_group_density() {
     crate::joint::check_faces();
     crate::joint::check_solve();
     crate::joint::check_support(data(3), config(), calibration());
+    crate::joint::check_grid(data(3), config(), calibration());
     crate::joint::check_score(data(3), config(), calibration());
     crate::joint::check_layout(data(3), config(), calibration());
     let d = data(1);

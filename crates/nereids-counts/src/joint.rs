@@ -151,3 +151,6 @@ mod solve;
 pub(super) use solve::check_solve;
 
 pub(super) use support::check_support;
+
+mod grid;
+pub(super) use grid::check_grid;
