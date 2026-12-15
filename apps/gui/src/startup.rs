@@ -4,7 +4,8 @@ use crate::state::FitInput;
 
 #[test]
 fn fits_embedded_project_in_both_panels() {
-    implicit_exposure();
+    implicit_exposure("implicit-counts.nrd.h5", true);
+    implicit_exposure("implicit-transmission.nrd.h5", false);
     let mut app = NereidsApp::new(&egui::Context::default(), None);
     let state = &mut app.state;
     let temp = tempfile::tempdir().unwrap();
@@ -573,9 +574,9 @@ fn parsed_pixel_checks(state: &crate::state::AppState, dir: &std::path::Path) {
     );
 }
 
-fn implicit_exposure() {
+fn implicit_exposure(name: &str, counts: bool) {
     let temp = tempfile::tempdir().unwrap();
-    let original = crate::walkthrough::copy_fixture(temp.path(), "implicit-counts.nrd.h5");
+    let original = crate::walkthrough::copy_fixture(temp.path(), name);
     let saved = temp.path().join("saved.nrd.h5");
     for path in [&original, &saved] {
         let state = &mut crate::state::AppState::default();
@@ -610,7 +611,27 @@ fn implicit_exposure() {
         }
         assert!((fit.estimates[0].value - std::f64::consts::LN_2).abs() < 1e-5);
         assert!((map.estimates[&map.names[0]].value[[0, 0]] - std::f64::consts::LN_2).abs() < 1e-5);
-        if path == &original {
+        if path == &saved {
+            use std::sync::Arc;
+            let display = Arc::make_mut(state.spatial_result.as_mut().unwrap());
+            let recorded = Arc::make_mut(display.report.as_mut().unwrap());
+            let density = std::f64::consts::LN_2 * 2.;
+            recorded
+                .estimates
+                .get_mut(&recorded.names[0])
+                .unwrap()
+                .value[[0, 0]] = density;
+            recorded.iterations[[0, 0]] = 317;
+            assert!(state.map_inputs.is_none());
+            run::inspect(state, 0, 0).unwrap();
+            let pixel = run::map_pixel(state, 0, 0).unwrap();
+            assert_eq!(pixel.estimates[0].value, density);
+            assert_eq!(pixel.iterations, 317);
+            assert_eq!(pixel.counts.is_some(), counts);
+            assert_eq!(pixel.predicted.len(), 16);
+            assert!(pixel.predicted.iter().all(|v| (v - 0.25).abs() < 1e-6));
+            assert!(state.exposure().is_err());
+        } else {
             crate::project::on_save_project_picked(
                 state,
                 saved.clone(),
