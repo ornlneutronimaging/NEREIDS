@@ -479,18 +479,18 @@ def test_moderator_pre_origin_limit():
     isotope, _, _, _ = _reference()
     edges = 127.8 + .16 * np.arange(7)
     counts = np.full(6, 1000)
-    pulse = dict(family="moderator", shape=(.48, .27, .1, .13, 0., 0.), grid=(5., 300., 3, 32), temperature_k=293.6)
+    pulse = dict(family="moderator", extend_response_nearest=True, shape=(.48, .27, .1, .13, 0., 0.), grid=(5., 300., 3, 32), temperature_k=293.6)
     c, stats = nereids.calibrate_counts(counts, counts, edges, [], c=1., t0_us=(0., 0., 1.), flight_path_m=25.,
                                         **pulse)
     assert stats["max_pre_origin_fraction"] == pytest.approx(4.995099348963058e-7, rel=1e-10, abs=0.)
     with pytest.raises(nereids.CountsFitError, match="Too much of the pulse") as rejected:
-        nereids.fit_counts(counts, counts, edges, [], c=1., calibration=c, temperature_k=293.6, pre_origin_limit=1e-8)
+        nereids.fit_counts(counts, counts, edges, [], c=1., calibration=c, extend_response_nearest=True, temperature_k=293.6, pre_origin_limit=1e-8)
     assert "pre_origin_limit" in rejected.value.detail
-    fitted_beam = nereids.fit_counts(counts, counts, edges, [], c=1., calibration=c, temperature_k=293.6, pre_origin_limit=2e-6)
+    fitted_beam = nereids.fit_counts(counts, counts, edges, [], c=1., calibration=c, extend_response_nearest=True, temperature_k=293.6, pre_origin_limit=2e-6)
     assert fitted_beam.expected_open == pytest.approx(counts)
     assert c.as_dict()["moderator"] == [["sqrt_energy", [.48, .27]], .1, ["constant", [.13]], 0., 0.]
     flat = nereids.fit_transmission(None, np.full(6, .8), np.ones(6), [(isotope[0][0], 0.)],
-                                    bin_edges_us=edges, calibration=c, fix_densities=True,
+                                    bin_edges_us=edges, calibration=c, extend_response_nearest=True, fix_densities=True,
                                     temperature_k=0., normalization=[(1., .1, 2.), 0., 0.])
     assert flat.normalization[0] == pytest.approx(.8)
     assert flat.max_pre_origin_fraction == pytest.approx(3.79384167575198e-7, rel=1e-10)
@@ -508,7 +508,7 @@ def storage_fraction_data():
     isotope, _, _, _ = _reference()
     e = np.arange(97., 112., .75)
     initial = np.full(len(e) - 1, 3_000_000)
-    sample_options = dict(c=1., temperature_k=0., t0_us=0., flight_path_m=10., family="moderator",
+    sample_options = dict(c=1., temperature_k=0., t0_us=0., flight_path_m=10., family="moderator", extend_response_nearest=True,
                           grid=(5., 300., 4, 32), fix_densities=True)
     opened, sample = nereids.predict_counts(e, initial, isotope, **sample_options,
                                 shape=(.48, .27, .2, .13, 0., 0.))
@@ -577,7 +577,7 @@ def test_mcp_reference_calibration(tmp_path):
 def _moderator_calibration(counts_path, index, truth, *, precise=True):
     isotopes, _, _, _ = _reference()
     edges = np.arange(100., 105.01, .5)
-    common = dict(family="moderator", temperature_k=0., flight_path_m=10., grid=(5., 300., 2, 32))
+    common = dict(family="moderator", extend_response_nearest=True, temperature_k=0., flight_path_m=10., grid=(5., 300., 2, 32))
     shape = [.48, .27, .2, 0., 0., 0.]
     shape[index] = truth
     if counts_path:
@@ -761,7 +761,7 @@ def _pre_origin_calibration():
     edges = 127.8 + .16*np.arange(12)
     dummy = np.full(11, 1_600_000)
     sigma = np.full(11, 1e-5)
-    options = dict(family="moderator", flight_path_m=25., temperature_k=0., grid=(5., 300., 3, 32))
+    options = dict(family="moderator", extend_response_nearest=True, flight_path_m=25., temperature_k=0., grid=(5., 300., 3, 32))
     limit = 3.79384167575198e-7 * (1 + 1e-6)
     for rate in [.102, .098]:
         truth = (.48, .27, rate, .13, 0., 0.)
