@@ -93,7 +93,12 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
 }
 
 fn extend_response(state: &AppState) -> bool {
-    matches!(&state.resolution_mode,crate::state::ResolutionMode::Tabulated { data:Some(t),.. } if t.coverage.allows_nearest())
+    use crate::state::ResolutionMode;
+    match &state.resolution_mode {
+        ResolutionMode::Tabulated { data: Some(t), .. } => t.coverage.allows_nearest(),
+        ResolutionMode::Moderator { nearest, .. } => *nearest,
+        _ => false,
+    }
 }
 
 pub(crate) fn transmission(state: &AppState) -> FitSettings {

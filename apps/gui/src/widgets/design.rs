@@ -486,7 +486,14 @@ pub(crate) fn resolution_card(
             ui.label(crate::state::BROADENING_PATH_REQUIRED);
         }
         match mode {
-            ResolutionMode::Moderator { shape, grid } => {
+            ResolutionMode::Moderator {
+                shape,
+                grid,
+                nearest,
+            } => {
+                changed |= ui
+                    .checkbox(nearest, "Use nearest pulse outside the grid")
+                    .changed();
                 let before = (*shape, *grid);
                 for (value, (label, unit, lower, upper)) in shape.iter_mut().zip([
                     ("Prompt slope", "µs⁻¹ eV⁻½", f64::MIN, f64::MAX),
