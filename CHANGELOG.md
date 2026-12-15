@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Incident flux tables must cover the bins unless you request the nearest
+  rate beyond the ends. Reports include the extended intervals, including
+  the outer half-bins of rates derived from open counts.
+
 - Linked projects record SHA-256 source fingerprints. Opening a project
   warns about changed files and keeps the saved results and inputs.
   Resuming settings checks sources too. Loading different sample content

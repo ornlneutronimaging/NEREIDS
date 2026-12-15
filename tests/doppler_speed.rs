@@ -85,6 +85,7 @@ fn seeded_multilevel_detector_timing() {
         instrument: Instrument::Gaussian([Fixed(0.12), Fixed(0.), Fixed(0.)]),
     };
     let mut config = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &groups,
         layout,
@@ -304,6 +305,7 @@ fn moderator_window_calibration() {
         let mut config = TransmissionConfig {
             groups: &groups,
             layout,
+            extend_flux_nearest: false,
             pre_origin_limit: 1e-6,
         };
         let y = predict_sampled_transmission(&times, Some(edges), None, &config).unwrap();
