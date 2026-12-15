@@ -224,6 +224,7 @@ fn fits_embedded_project_in_both_panels() {
         path.provenance.settings
     );
 
+    damaged_inputs(&regional);
     state.guided_step = crate::state::GuidedStep::Results;
     state.map_cursor = None;
     state.pixel_fit_result.as_mut().unwrap().report = None;
@@ -306,4 +307,51 @@ fn confirm_free_temperature(fixture: &std::path::Path) {
             .temperature,
         Some(free(301.))
     );
+}
+
+fn damaged_inputs(path: &std::path::Path) {
+    use nereids_analysis::load_project;
+    use nereids_io::project::save_project;
+    let mut project = load_project(path).unwrap();
+    let inputs = project.reports.inputs.as_ref().unwrap();
+    for context in [&inputs.single, &inputs.map] {
+        let context = context.as_ref().unwrap();
+        assert!(context.pulse.is_none() && !context.unweighted);
+    }
+    project.unweighted = true;
+    project.resolution_enabled = true;
+    project.resolution_kind = "gaussian".into();
+    project.delta_t_us = Some(2.);
+    project.delta_l_m = Some(0.);
+    let copy = path.with_file_name("damaged.h5");
+    save_project(&copy, &project).unwrap();
+    let mut app = NereidsApp::new(&egui::Context::default(), None);
+    let state = &mut app.state;
+    for damaged in [false, true] {
+        if damaged {
+            let file = hdf5::File::open_rw(&copy).unwrap();
+            file.unlink("results/inputs/uncertainty_revision").unwrap();
+        }
+        crate::project::load_project_from_path(state, &copy);
+        crate::jobs::wait(state);
+        assert!(state.unweighted && state.resolution_enabled);
+        assert!(state.pixel_fit_result.as_ref().unwrap().report.is_some());
+        assert!(state.spatial_result.as_ref().unwrap().report.is_some());
+        state.guided_step = crate::state::GuidedStep::Results;
+        for cursor in [None, Some((0, 0))] {
+            state.map_cursor = cursor;
+            assert_eq!(crate::edits::unknown_inputs(state), damaged);
+            crate::edits::banner(state);
+            let expected = if damaged {
+                "Saved fit inputs are unknown."
+            } else {
+                "Pulse settings changed since this fit."
+            };
+            assert_eq!(state.notices.latest.summary, expected);
+        }
+    }
+    let reports = crate::project::snapshot_from_state(state).reports;
+    assert!(reports.fit.is_some() && reports.map.is_some());
+    let saved = reports.inputs.unwrap();
+    assert!(saved.single.is_none() && saved.map.is_none());
 }
