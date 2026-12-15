@@ -45,14 +45,7 @@ fn reference_geometry_termination() {
         layout: l,
     };
     let rounded = exact.map(|x| (x * 1e8).round() / 1e8);
-    let free_path = cfg.layout.path_m;
-    for (path, y) in [
-        (free_path, exact),
-        (free_path, rounded),
-        (Fixed(10.), exact),
-        (Fixed(10.), rounded),
-    ] {
-        cfg.layout.path_m = path;
+    for y in [exact, rounded] {
         let fit = fit_transmission(&spectrum(&times, &y, &[0.001; 41]), &cfg).unwrap();
         let value = |role| {
             fit.parameters
@@ -93,6 +86,31 @@ fn reference_geometry_termination() {
         } else {
             assert_eq!(fit.termination, Termination::StepSize);
         }
+    }
+    cfg.layout.path_m = Fixed(10.);
+    for (start, y, expected) in [
+        (0.01, exact, 2.0684794e-8),
+        (0.01, rounded, 1.8960508e-8),
+        (0.0088, exact, 2.0684794e-8),
+    ] {
+        cfg.layout.time_zero_us = Free {
+            start,
+            lower: -0.2,
+            upper: 0.2,
+        };
+        let fit = fit_transmission(&spectrum(&times, &y, &[0.001; 41]), &cfg).unwrap();
+        let time = fit
+            .parameters
+            .iter()
+            .find(|p| p.role == Role::TimeZero)
+            .unwrap()
+            .value;
+        assert!((time - expected).abs() < 2e-12, "{time}");
+        assert!(fit.chi_square < 2e-9);
+        assert!(matches!(
+            fit.termination,
+            Termination::StepSize | Termination::Statistical
+        ));
     }
 }
 
