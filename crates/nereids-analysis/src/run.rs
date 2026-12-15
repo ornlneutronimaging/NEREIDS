@@ -595,9 +595,8 @@ pub fn map_with_region(
         crate::transfer::attach(&inputs, fit);
     }
     out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
-    let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
-    out.complete = unvisited == 0;
-    out.status_counts.insert("unvisited".into(), unvisited);
+    out.status_counts = counts_by_status(&out.status);
+    out.complete = out.status_counts["unvisited"] == 0;
     crate::spread::attach(&inputs, &mut out, region.fit.as_mut(), excluded.is_some());
     Ok((out, region))
 }

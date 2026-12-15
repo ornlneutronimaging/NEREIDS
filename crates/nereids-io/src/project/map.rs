@@ -133,14 +133,7 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
             return Err(error("duplicate estimate name"));
         }
     }
-    let counts = g.group("status_counts").map_err(error)?;
-    let mut status_counts = BTreeMap::new();
-    for k in counts.attr_names().map_err(error)? {
-        status_counts.insert(
-            k.clone(),
-            usize::try_from(super::read_u64_attr(&counts, &k)?).map_err(error)?,
-        );
-    }
+    let status_counts = crate::records::counts_by_status(&status);
     Ok(Some(MapReport {
         region_warning: super::optional_attr(&g, "region_warning", read_str_attr)?,
         complete: super::read_bool_attr(&g, "complete")?,
