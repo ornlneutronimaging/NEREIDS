@@ -46,6 +46,16 @@ pub(in crate::joint) fn fit(
             .collect::<Vec<_>>()
     };
     let shared = values(&s.x[0], Role::Shared);
+    let names = crate::fit::counts_parameter_names(cfg, first);
+    let mut unresolved = vec![vec![]; s.x.len()];
+    let mut shared_unresolved = vec![];
+    for (pixel, j) in s.unresolved {
+        if let Some(i) = pixel {
+            unresolved[i].push(names[j].clone());
+        } else {
+            shared_unresolved.push(names[j].clone());
+        }
+    }
     let mut rows = Vec::new();
     let mut remaining = 0;
     for ((&index, x), block) in r.roster.included.iter().zip(&s.x).zip(s.step.local) {
@@ -75,6 +85,7 @@ pub(in crate::joint) fn fit(
         rows.push(JointPixel {
             index,
             local,
+            data_do_not_determine: std::mem::take(&mut unresolved[rows.len()]),
             observations,
             bound: bounds(&block.active),
             covariance: block.cov,
@@ -84,7 +95,18 @@ pub(in crate::joint) fn fit(
         });
     }
     Ok(JointReport {
-        names: crate::fit::counts_parameter_names(cfg, first),
+        names,
+        data_do_not_determine: shared_unresolved,
+        no_counts: pixels
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| {
+                let d = d.as_ref()?;
+                (0..d.open.len())
+                    .all(|j| !d.included(j) || (d.open[j] == 0 && d.sample[j] == 0))
+                    .then_some(i)
+            })
+            .collect(),
         shared_pixel_count: if shared.is_empty() { 0 } else { rows.len() },
         bounds_changed,
         roles: roles.to_vec(),
@@ -159,6 +181,14 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     let m: JointReport = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(m.degrees_of_freedom, 4);
     assert_eq!(m.shared_pixel_count, 3);
+    assert_eq!(m.indices().no_counts, (1, vec![4]));
+    assert_eq!(m.indices().no_sample_counts, (1, vec![3]));
+    assert_eq!(m.indices().no_open_counts, (1, vec![2]));
+    assert!(m.spatial_estimate(0, &[(0, 0.5), (3, 0.5)]).is_none());
+    assert!(m.spatial_estimate(0, &[(0, 1.), (2, -1.)]).is_none());
+    assert!(m.spatial_estimate(0, &[(0, 1.)]).unwrap().1.unwrap().0 > 0.);
+    assert_eq!(m.data_do_not_determine, [m.names[3].clone()]);
+    assert!(m.local_error(3, 0).is_none());
     assert_eq!(m.excluded.len(), 2);
     assert!(matches!(m.pixels[1].local[0], JointValue::NoOpenCounts));
     assert!(matches!(m.pixels[2].local[0], JointValue::NoSampleCounts));
@@ -174,5 +204,40 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     let b = fit(&pixels, &cfg, &cal, &roles, &FitControl::new(100)).unwrap();
     assert_eq!(b.pixels[2].bound, [Bound::Upper]);
     assert!(b.conditional());
+    assert_eq!(b.indices().on_bound.1, [3]);
+    assert!(b.local_error(0, 0).unwrap().1);
+    assert!(b.shared_error(0).unwrap().1);
     assert_eq!(b.parameters(3).unwrap()[0], 1.);
+
+    let mut weak = cfg.clone();
+    weak.groups[0].density.upper = f64::INFINITY;
+    weak.normalization[1] = Parameter {
+        initial: 0.01,
+        lower: 0.01,
+        upper: 0.02,
+    };
+    let w = fit(&pixels, &weak, &cal, &roles, &FitControl::new(100)).unwrap();
+    assert_eq!(w.shared_bounds, [Bound::Lower]);
+    assert!(w.shared_error(0).is_none());
+    assert_eq!(w.data_do_not_determine, [w.names[3].clone()]);
+    assert!(w.local_error(0, 0).unwrap().1);
+    let mut dense = m.clone();
+    let mut second = dense.pixels[0].clone();
+    second.index = 2;
+    dense.pixels[1] = second;
+    dense.shared_covariance[0][0] = 4.;
+    for (p, loading) in dense.pixels.iter_mut().zip([2., -1.]) {
+        p.loading[0][0] = loading;
+        p.covariance[0][0] = 2.;
+    }
+    let spread = |a, b| {
+        dense
+            .spatial_estimate(0, &[(0, a), (2, b)])
+            .unwrap()
+            .1
+            .unwrap()
+            .0
+    };
+    assert_eq!(spread(0.5, 0.5), 2_f64.sqrt());
+    assert_eq!(spread(1., -1.), 40_f64.sqrt());
 }

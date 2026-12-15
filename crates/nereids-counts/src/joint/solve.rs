@@ -43,6 +43,7 @@ pub(super) struct Solution {
     pub(super) deviance: f64,
     pub(super) damped_pixels: usize,
     pub(super) max_damping: f64,
+    pub(super) unresolved: Vec<(Option<usize>, usize)>,
     pub(super) damping: Vec<f64>,
     pub(super) losses: Vec<f64>,
 }
@@ -121,7 +122,11 @@ impl Layout {
             let done = step.lambda <= TOL;
             let full = self.trial(&x, &step, if done { 0. } else { 1. });
             if full == x {
+                let unresolved = self
+                    .unresolved(&t)
+                    .map_err(|(i, e)| fail(Reason::Model(e), i))?;
                 return Ok(Solution {
+                    unresolved,
                     x,
                     step,
                     iterations,

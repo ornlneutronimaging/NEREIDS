@@ -69,6 +69,20 @@ impl Layout {
         }))
     }
 
+    pub(super) fn unresolved(
+        &self,
+        t: &[Terms],
+    ) -> Result<Vec<(Option<usize>, usize)>, (Option<usize>, CountsError)> {
+        let free = self.restricted(t, &self.interior(t.len()))?;
+        Ok(self
+            .columns(t.len())
+            .filter_map(|c| {
+                let p = self.parameters[c.index];
+                (c.error(&free)? > p.upper - p.lower).then_some((c.pixel, c.index))
+            })
+            .collect())
+    }
+
     pub(super) fn step(
         &self,
         x: &Matrix,
