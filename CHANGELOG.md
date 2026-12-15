@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Transmission fits, maps and calibrations identify point predictions and
+  bin averages. Paired counts and transmission declared with `binned=True`
+  require measured edges.
+
 - Fits and calibrations report the energy span of the selected bin centres
   on the fitted scale. The selected bins stay fixed during optimization.
 

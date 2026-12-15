@@ -23,5 +23,6 @@
 | Errors at bounds | A fitted parameter at either bound has no standard error. Remaining errors condition on its fitted value. Unweighted transmission scales covariance by the reported reduced chi-square. | Transmission used the interior count for scaling |
 | Region transmission | Sum both count arms before normalization. Without counts, average pixel transmissions and label the unchecked low-count bias. | Map nuisance fits averaged pixel transmissions |
 | Dead and hot pixels | detected and declared masks combined and applied in every front end | MCP never applied them |
+| Transmission sampling | Bin averages for measured edges. Paired counts require edges. Centres alone specify point observations. | Centres accepted for paired counts |
 | Fit window mask | select bin centres once on the supplied calibration or input scale and report the selected centre range on the fitted scale | two rules |
 | Reported energy scale | absolute time origin and flight path | GUI reported offset and ratio |

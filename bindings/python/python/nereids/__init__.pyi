@@ -4,7 +4,6 @@ from __future__ import annotations
 from typing import Any, Callable, Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-
 class BankSpectrum:
     """A 1-D TOF spectrum from one NXevent_data bank, with pulse/event retention statistics."""
     @property
@@ -471,7 +470,6 @@ class TraceDetectabilityReport:
     def peak_snr(self) -> float:
         """Estimated peak SNR at the given concentration and I₀."""
         ...
-
 class TransmissionFit:
     """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
     bound_parameters: list[str]
@@ -481,6 +479,7 @@ class TransmissionFit:
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool
     region_warning: str | None
+    sampling: str
     @property
     def undetermined(self) -> list[str]: ...
     @property
@@ -531,9 +530,10 @@ class TransmissionFit:
     def uncertainties(self) -> list[float | None]: ...
     @property
     def values(self) -> list[float]: ...
-
 class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
+    @property
+    def sampling(self) -> str | None: ...
     @property
     def errors_scaled_by_residual_variance(self) -> bool: ...
     def __init__(self, fits: np.ndarray, errors: np.ndarray, complete: bool, n_groups: int, region_fit: TransmissionFit | None=None, held_nuisance: tuple[tuple[str, str, bool], ...]=()) -> None: ...

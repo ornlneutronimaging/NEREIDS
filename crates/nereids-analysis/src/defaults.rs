@@ -512,6 +512,11 @@ pub fn markdown() -> String {
             policy.mask_rule.into(),
             "MCP never applied them",
         ),
+        (
+            "Transmission sampling",
+            "Bin averages for measured edges. Paired counts require edges. Centres alone specify point observations.".into(),
+            "Centres accepted for paired counts",
+        ),
         ("Fit window mask", policy.window_rule.into(), "two rules"),
         (
             "Reported energy scale",

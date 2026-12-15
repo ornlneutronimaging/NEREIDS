@@ -48,7 +48,7 @@ Important properties:
 
 `fit_energy_range` selects bin centres on the input scale or a supplied calibration. The fit keeps that selection fixed. `used_energy_range_ev` on the fit, calibration statistics and report provenance gives the smallest and largest included centre energies on the final scale. Excluded bins can leave gaps. The range is `None` without a requested window or when replay lacks the required mask.
 
-Supply measured `bin_edges_us` for transmission obtained by dividing sample counts by open-beam counts. Use N+1 edges in the same order as the N observations. Passing `times_us=None` takes the bin midpoints. With edges, `fit.bin_averaged` is true. Without edges the model evaluates each supplied time as a point.
+Supply measured `bin_edges_us` for transmission obtained by dividing sample counts by open-beam counts. Use N+1 edges in the same order as the N observations. Passing `times_us=None` takes the bin midpoints. With edges, `fit.bin_averaged` is true. For pre-normalized bin averages, pass `binned=True` to require edges. Paired count arms require edges on both paths. With only centre times or energies, pre-normalized input is treated as point observations. The result, map and calibration statistics give `sampling` as `point` or `bin average`. The point model still applies the selected instrument response.
 
 The default incident flux is constant per microsecond of flight time. Supply `incident_flux=[(time_us, rate), ...]` to weight the detector-bin average by the incident spectrum. Times are on the detector clock before broadening. Rates are linearly interpolated, with constant endpoint values. The overall rate scale cancels in the ratio.
 
