@@ -2156,7 +2156,7 @@ source = "GUI design section 3.2: input, geometry, model, convergence and file e
 ["nereids-analysis::tests::embedded_project_matches_library_calls"]
 kind = "other-implementation"
 fixture = "apps/gui/tests/data/single-pixel.h5"
-generator = "apps/gui/tests/data/generate_project.py, 50 and 100 counts per detector bin with a constant 1 barn cross section; direct fitting library calls under the same configuration."
+generator = "apps/gui/tests/data/generate_project.py, 50 and 100 counts per detector bin with a constant 1 barn cross section; direct fitting library calls under the same configuration. At exposure ratio 2, measured counts (12,8) and expected counts (10,8) give ratios 0.75 and 0.625 with difference 0.125."
 version = "h5py 3.16.0 and NumPy 2.5.5"
 
 ["nereids-gui::walkthrough_equivalence::seeded_walkthrough_fits"]
