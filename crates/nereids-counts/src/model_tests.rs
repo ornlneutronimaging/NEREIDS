@@ -113,6 +113,7 @@ fn density_gain_and_log_transmission_variance() {
 
 #[test]
 fn sample_normalization_and_group_density() {
+    crate::joint::check_covariance();
     crate::joint::check_solve();
     crate::joint::check_step();
     crate::joint::check_local();

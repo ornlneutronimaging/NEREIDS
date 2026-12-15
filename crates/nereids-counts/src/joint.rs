@@ -223,3 +223,6 @@ pub(super) use step::check_step;
 
 mod solve;
 pub(super) use solve::check_solve;
+
+mod covariance;
+pub(super) use covariance::check_covariance;
