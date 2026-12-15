@@ -8,7 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 - The map summary and Markdown export give pixel counts and identify
-  the pixels included in unweighted statistics.
+  the pixels included in unweighted statistics. The Markdown section is
+  **Pixel counts**. In Rust, use `pixel_counts` and `PixelCounts` in place
+  of `Quality` and `convergence_count`. The Markdown summary accepts
+  `PixelSummary` for detailed or partial counts.
 
 - The GUI compares the reduced fit statistic with its approximate expected
   spread for the fit's degrees of freedom. Unweighted fits have no reference.
