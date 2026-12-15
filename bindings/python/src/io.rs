@@ -93,7 +93,8 @@ fn read_tof_sidecar<'py>(
 /// Normalize raw sample and open-beam data to transmission.
 ///
 /// Computes T = (C_sample / C_ob) × (PC_ob / PC_sample) with Poisson
-/// uncertainty propagation.
+/// uncertainty propagation for display. Fit paired counts directly. Use
+/// transmission fits for data normalized elsewhere.
 ///
 /// # Arguments
 /// - `sample` — 3D numpy array of raw sample counts (n_tof, height, width).

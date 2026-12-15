@@ -43,6 +43,8 @@ def collect_stub_symbols(stub_path: Path) -> set[str]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             if not node.name.startswith("_"):
                 names.add(node.name)
+        if isinstance(node, ast.ImportFrom) and node.level == 1:
+            names.update(item.name for item in node.names if item.asname == item.name)
     return names
 
 
@@ -51,10 +53,7 @@ def collect_documented_symbols(doc_path: Path, candidates: set[str]) -> set[str]
     text = doc_path.read_text(encoding="utf-8")
     documented: set[str] = set()
     for name in candidates:
-        # Match: heading (`# name`), inline `name`, `name(`, `nereids.name`,
-        # or `nereids.name(` — all forms readers actually use to refer to a
-        # symbol.  ``\b`` boundaries keep ``normalize`` from matching
-        # ``normalized``.
+        # Word boundaries distinguish a name from a longer identifier.
         pattern = re.compile(
             r"(?:^#+[^\n]*\b" + re.escape(name) + r"\b)"
             r"|(?:`" + re.escape(name) + r"[`(])"

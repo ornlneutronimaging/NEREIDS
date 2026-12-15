@@ -21,6 +21,9 @@ pub fn transmission_uncertainty(
     unweighted: bool,
 ) -> Result<Uncertainty, AnalysisError> {
     match supplied {
+        Some(_) if unweighted => Err(AnalysisError::Input(
+            "Supply uncertainties or choose an unweighted fit.".into(),
+        )),
         Some(cube) => Ok(Uncertainty::Supplied(cube)),
         None if unweighted && crate::defaults::EXPLICIT_UNWEIGHTED => Ok(Uncertainty::Unweighted),
         None => Err(AnalysisError::Input(
@@ -158,6 +161,31 @@ pub(crate) fn masked_spectrum(
             })
         }
     }
+}
+
+pub(crate) fn fit_spectrum(
+    input: &crate::run::Inputs<'_>,
+    selection: &Selection,
+) -> Result<SpectrumData, AnalysisError> {
+    let data = masked_spectrum(input.dataset, selection, &input.excluded)?;
+    if !matches!(selection, Selection::Pixel(..))
+        && let Measurement::Transmission {
+            uncertainty: Uncertainty::Supplied(sigma),
+            ..
+        } = &input.dataset.measurement
+    {
+        for (y, x) in selected_pixels(input.dataset, selection)? {
+            for (i, &excluded) in input.excluded.iter().enumerate() {
+                let error = sigma[[i, y, x]];
+                if !excluded && (error.is_nan() || error <= 0.) {
+                    return Err(AnalysisError::Input(format!(
+                        "Supply a positive uncertainty at pixel ({y}, {x}), bin {} or use positive infinity to omit it.", i+1
+                    ).into()));
+                }
+            }
+        }
+    }
+    Ok(data)
 }
 
 pub fn normalized_spectrum(
