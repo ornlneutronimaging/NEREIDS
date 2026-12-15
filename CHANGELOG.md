@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Linked projects record SHA-256 source fingerprints. Opening a project
+  warns about changed files and keeps the saved results and inputs.
+
 - Python prediction arrays keep their response through pickling and
   copying. Arithmetic and combinations return unlabelled arrays.
 
