@@ -539,6 +539,9 @@ fn independent_panel_settings_and_session_calibration() {
                 .detail
                 .contains(AppState::REFERENCE_REQUIRED)
         );
+        if fit {
+            confirm_presets(&external, dir.path());
+        }
         let summary = &loaded.last_fit_feedback.as_ref().unwrap().summary;
         assert!(
             summary.contains("deviance per degree of freedom 1")
@@ -790,4 +793,136 @@ fn independent_panel_settings_and_session_calibration() {
         panic!()
     };
     assert_eq!((g.delta_t_us(), g.delta_l_m()), (3., 0.01));
+}
+
+fn confirm_presets(source: &std::path::Path, dir: &std::path::Path) {
+    let open = |path: &Path| {
+        let mut s = AppState::default();
+        load_project_from_path(&mut s, path);
+        crate::jobs::wait(&mut s);
+        s
+    };
+    let path = dir.join("confirm.nrd.h5");
+    let save = |s: &mut AppState| {
+        on_save_project_picked(s, path.clone(), SaveDataMode::Linked);
+        crate::jobs::wait(s);
+        open(&path)
+    };
+    let legacy = dir.join("solver.nrd.h5");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/nereids-io/tests/data/project-v1.h5"
+        ),
+        &legacy,
+    )
+    .unwrap();
+    {
+        let file = hdf5::File::open_rw(&legacy).unwrap();
+        file.group("config/solver")
+            .unwrap()
+            .attr("temperature_k")
+            .unwrap()
+            .write_scalar(&296.)
+            .unwrap();
+    }
+    let mut shared = open(&legacy);
+    for _ in 0..2 {
+        shared = save(&mut shared);
+        assert_eq!(shared.unconfirmed.temperatures, [Some(296.); 2]);
+        let detail = &shared.notices.latest.detail;
+        assert!(detail.contains("Transmission held 296 K") && detail.contains("Counts held 296 K"));
+    }
+    hdf5::File::open_rw(&path)
+        .unwrap()
+        .unlink("config/unconfirmed_inputs/unit_charges")
+        .unwrap();
+    let damaged = open(&path);
+    let detail = &damaged.notices.latest.detail;
+    assert!(detail.contains("config/unconfirmed_inputs"), "{detail}");
+    assert!(detail.contains("Confirm missing"));
+    assert_eq!(damaged.counts_max_iterations, 125);
+    assert!(damaged.temperature_k.is_none());
+    assert!(damaged.unconfirmed.temperatures.iter().all(Option::is_none));
+    let mut state = open(source);
+    let resume = |s: &AppState| {
+        crate::state::resume_session(&crate::state::SessionCache::from_state(s).unwrap())
+    };
+    let cache = crate::state::SessionCache::from_state(&state).unwrap();
+    let mut saved = serde_json::to_value(cache).unwrap();
+    for field in [
+        "unconfirmed",
+        "temperature_entered",
+        "exposure_entered",
+        "reference",
+    ] {
+        saved.as_object_mut().unwrap().remove(field);
+    }
+    saved["temperature_k"] = 293.6.into();
+    saved["proton_charge_sample"] = 1.0.into();
+    saved["proton_charge_ob"] = 1.0.into();
+    let mut session = crate::state::resume_session(&serde_json::from_value(saved).unwrap());
+    for _ in 0..2 {
+        state = save(&mut state);
+        session = resume(&session);
+        for s in [&state, &session] {
+            assert_eq!(s.temperature_k, None);
+            assert!(s.exposure().is_err());
+            assert_eq!(s.reference, Default::default());
+            let detail = &s.notices.latest.detail;
+            assert!(
+                detail.contains("Counts") && detail.contains("293.6 K"),
+                "{detail}"
+            );
+            assert!(detail.contains("1 and 1"), "{detail}");
+            assert!(detail.contains(AppState::REFERENCE_REQUIRED), "{detail}");
+        }
+    }
+    for s in [&mut state, &mut session] {
+        s.reference.temperature_k = Some(311.);
+    }
+    assert!(
+        save(&mut state)
+            .notices
+            .latest
+            .detail
+            .contains(AppState::REFERENCE_REQUIRED)
+    );
+    assert!(
+        resume(&session)
+            .notices
+            .latest
+            .detail
+            .contains(AppState::REFERENCE_REQUIRED)
+    );
+    state.reference.densities = vec![Some(0.05)];
+    state.reference_groups.clear();
+    let mismatched = save(&mut state);
+    assert!(mismatched.reference.densities.is_empty());
+    assert!(
+        mismatched
+            .notices
+            .latest
+            .detail
+            .contains(AppState::REFERENCE_REQUIRED)
+    );
+    for s in [&mut state, &mut session] {
+        s.temperature_k = Some(293.6);
+        s.set_counts_charge_ratio_override(Some(1.));
+        s.reference_groups = crate::panel_settings::counts(s).spectrum.groups;
+        s.reference.temperature_k = Some(293.6);
+        s.reference.densities = vec![Some(1e-3)];
+    }
+    for s in [save(&mut state), resume(&session)] {
+        assert_eq!(s.temperature_k, Some(293.6));
+        assert_eq!(s.exposure().unwrap().ratio(), 1.);
+        assert_eq!(s.reference, state.reference);
+        let detail = &s.notices.latest.detail;
+        assert!(
+            !detail.contains("Counts held")
+                && !detail.contains("1 and 1")
+                && !detail.contains(AppState::REFERENCE_REQUIRED),
+            "{detail}"
+        );
+    }
 }
