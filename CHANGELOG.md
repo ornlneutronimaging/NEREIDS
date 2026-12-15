@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Projects retain reports that assumed equal sample and open-beam exposure.
+  Opening one shows the assumption without entering exposure for a new fit.
+
 - MCP tools return parser and fit warnings. Read the isotope list from
   `isotopes` and the detectability survey from `results`.
 
