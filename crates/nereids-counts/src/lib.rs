@@ -3,6 +3,8 @@ mod flight_time;
 mod model;
 mod poisson;
 mod profile;
+mod reference;
+pub use reference::binomial_deviance;
 mod types;
 
 pub use fit::{
