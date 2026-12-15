@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- When a declared pixel mask has incompatible dimensions, the GUI opens
+  saved reports and settings read-only and leaves the current session intact.
+
 - Normalization and project loading reject a declared mask with incompatible
   dimensions. Python rejects explicit pixel detection without paired count
   cubes and requires a Boolean for `detect_pixels`. MCP applies `max_pixels`
