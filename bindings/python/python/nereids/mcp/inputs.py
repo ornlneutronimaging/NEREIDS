@@ -7,3 +7,34 @@ def declared_mask(sample, beam, inline):
     if any(m.shape != sample.counts.shape[1:] for m in masks):
         raise ValueError("Pixel masks must match the detector dimensions.")
     return np.logical_or.reduce(masks) if masks else None
+
+
+def text_columns(table, meta):
+    roles = ["energy", "transmission"]
+    if table.shape[1] > 2 or "uncertainty_column" in meta:
+        roles.append("uncertainty")
+    columns = {}
+    for default, role in enumerate(roles):
+        key = f"{role}_column"
+        index = meta.get(key, default)
+        if type(index) is not int or not 0 <= index < table.shape[1]:
+            raise ValueError(f"{key} must be an integer from 0 through {table.shape[1] - 1}.")
+        if index in columns.values():
+            raise ValueError("Choose different columns for energy, transmission and uncertainty.")
+        columns[role] = index
+    return {("energies_ev" if key == "energy" else key): table[:, i] for key, i in columns.items()}
+
+
+def count_roles(meta, arrays, options):
+    ratios = []
+    for source, key in [(meta, "pc_ratio"), (arrays, "pc_ratio"), (options, "c")]:
+        if source.get(key) is None:
+            continue
+        value = np.asarray(source[key])
+        if value.ndim or value.dtype.kind not in "iuf" or not np.isfinite(value) or value <= 0:
+            raise ValueError(f"{key} must be a positive, finite exposure ratio.")
+        ratios.append(float(value))
+    if len(set(ratios)) > 1:
+        raise ValueError("Supply the same exposure ratio in data.pc_ratio, the archive and fit.c.")
+    if ratios:
+        options["c"] = ratios[0]

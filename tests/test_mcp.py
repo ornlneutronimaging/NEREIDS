@@ -32,6 +32,9 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         sections = Path(__file__).parent / "data/endf/sections"
         with pytest.warns(UserWarning, match="K-40 MF=2 MT=151"):
             server._components({}, [{"endf_file": "K-40.endf"}], sections)
+        _check_source_kind(tmp_path)
+        from _mcp_inputs import check_roles
+        check_roles(tmp_path, IRON)
         with pytest.raises(ValueError, match=r"Be-10 .*JEFF-3.3.*JENDL-5"):
             server.load_endf("Be-10", library="jeff3.3")
     if "transmission" in cases:
@@ -72,6 +75,15 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
                     ppm, counts, 0., threshold)
                 assert row["peak_snr"] == pytest.approx(snr, rel=1e-8)
                 assert row["detectable"] == (snr > threshold)
+        with pytest.raises(ValueError, match="matrix_density"):
+            server.detect_isotopes("Fe-56", 0., [], **grid, resolution="none")
+        with pytest.raises(ValueError, match="thickness"):
+            server.forward_model([dict(isotope="Fe-56", thickness=-.002)], **grid, resolution="none")
+        for key, value in (("temperature_k", np.inf), ("temperature_k", -5.), ("thickness", -.02), ("n_points", -1)):
+            with pytest.raises(ValueError, match=key):
+                server.compute_transmission("Fe-56", **(dict(grid, thickness=.02, resolution="none") | {key: value}))
+        with pytest.raises(ValueError, match="delta_t_us"):
+            server.compute_transmission("Fe-56", .02, **grid, resolution=dict(kind="gaussian", flight_path_m=10.))
         width = dict(kind="gaussian", flight_path_m=10., delta_t_us=.12, delta_l_m=.01)
         broad = server.compute_transmission("Fe-56", .00015, **grid, resolution=width)
         assert not np.allclose(direct["transmission"], broad["transmission"])
@@ -533,3 +545,51 @@ def _check_calibration_warnings():
                                            dict(t0_us=.02, flight_path_m=10.001, temperature_k=0., c=1., resolution="none"))
         assert response["fit_statistics"]["termination"] == stop
         assert any("Calibration stopped" in w for w in response["warnings"]) == (stop == "roundoff")
+
+
+def _check_source_kind(tmp_path):
+    config = dict(mode="single_spectrum", isotopes=[IRON], resolution="none",
+                  fit=dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.),
+                  data=dict(path="input.txt"))
+    path = tmp_path / "nereids_manifest.md"
+
+    def check(error=None):
+        path.write_text("---\n" + json.dumps({"tool": "nereids", "analysis": config}) + "\n---\n")
+        dry = server.process_resonance_dataset(str(path), dry_run=True)["validation"]
+        run = server.process_resonance_dataset(str(path))
+        if error:
+            assert not dry["valid"] and not run["success"], error
+            assert error in run["error"] and dry["errors"] == [run["error"]]
+            return
+        assert dry["valid"] and run["success"], (dry, run)
+        assert dry["data_kind"] == run["results"]["inputs_used"]["data_kind"]
+        return dry["data_kind"], run["results"]["normalization"][0]
+
+    np.savetxt(tmp_path / "input.txt", [[52., .6, .01], [51., .75, .02], [50., 1., .01]])
+    kind, estimate = check()
+    assert kind == "transmission_text"
+    assert estimate == pytest.approx((4 * .6 + .75 + 4 * 1.) / 9)
+    config["isotopes"] = [dict(IRON, initial_density=None)]
+    check("initial_density")
+    config["isotopes"] = [IRON]
+    np.savetxt(tmp_path / "input.txt", [[52., .6], [51., .8], [50., .9]])
+    for sigma in (None, 0., float("inf")):
+        config["data"]["uncertainty"] = sigma
+        check("uncertainty")
+    del config["data"]["uncertainty"]
+    config["data"]["kind"] = "counts"
+    check("NPZ")
+    np.savez(tmp_path / "counts.npz", sample_counts=[30, 40, 50], open_beam_counts=[100] * 3,
+             tof_edges_us=[100., 101., 102., 103.])
+    config["data"] = dict(kind="counts", path="counts.npz", pc_ratio=1., flight_path_m=10., delay_us=0.)
+    kind, estimate = check()
+    assert kind == "counts_npz"
+    assert estimate == pytest.approx((30 + 40 + 50) / 300)
+    for field in ("uncertainty", "unweighted"):
+        for section in ("data", "fit"):
+            config[section][field] = True if field == "unweighted" else .02
+            check(field)
+            with pytest.raises(ValueError, match=field):
+                server.calibrate_counts([30], [100], [100., 101.], [IRON], {field: config[section].pop(field)})
+    config["data"]["uncertainy"] = .5
+    check("uncertainy")
