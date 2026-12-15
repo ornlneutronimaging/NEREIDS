@@ -89,9 +89,7 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 state.offset_subtracted = Some(false);
             }
             if previous != state.geometry {
-                state.before_calibration = None;
-                state.calibration = None;
-                state.calibration_report = None;
+                state.clear_calibration("the geometry");
                 super::normalize::beamline_changed(state);
             }
             energy_range(ui, state);

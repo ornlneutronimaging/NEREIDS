@@ -136,7 +136,8 @@ def _resolution_kwargs(base: Path, config: dict[str, Any]) -> dict[str, Any]:
         if path is None:
             raise ValueError("tabulated resolution requires a path")
         flight_path_m = float(resolution_config["flight_path_m"])
-        return {"resolution": nereids.load_resolution(str(path), flight_path_m)}
+        return {"resolution": nereids.load_resolution(
+            str(path), flight_path_m, extend_response_nearest=resolution_config.get("extend_response_nearest", False))}
     raise ValueError(f"unknown resolution kind: {kind}")
 
 

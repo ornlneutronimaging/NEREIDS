@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct TabulatedResolution {
+    pub coverage: super::KernelCoverage,
     ref_energies: Arc<[f64]>,
     kernels: Arc<[(Vec<f64>, Vec<f64>)]>,
     integrals: Arc<[Integral]>,
@@ -200,6 +201,7 @@ impl TabulatedResolution {
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {
+            coverage: Default::default(),
             ref_energies: ref_energies.into(),
             kernels: kernels.into(),
             integrals: integrals.into(),
@@ -226,7 +228,9 @@ impl TabulatedResolution {
                 )
             })
             .collect();
-        Self::from_kernels(self.ref_energies.to_vec(), kernels, self.flight_path_m)
+        let mut t = Self::from_kernels(self.ref_energies.to_vec(), kernels, self.flight_path_m)?;
+        t.coverage = self.coverage.clone();
+        Ok(t)
     }
 
     pub(super) fn kernel(&self, energy: f64) -> TableKernel<'_> {

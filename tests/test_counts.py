@@ -189,6 +189,10 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     table = tmp_path / "delay.txt"
     table.write_text("triangular\n-----\n50.0 0\n-1 0\n0 1\n1 0\n\n100.0 0\n-1 0\n0 1\n1 0\n")
     resolution = nereids.load_resolution(str(table), 10.)
+    with pytest.raises(nereids.AnalysisError, match="Use nearest kernel outside the table.*extend_response_nearest"):
+        nereids.predict_counts([105., 106.], [100], [(_isotope(), .00015)], c=1.,
+                               temperature_k=0., t0_us=0., resolution=resolution)
+    resolution = nereids.load_resolution(str(table), 10., extend_response_nearest=True)
     record = _counts_calibration(resolution=resolution)
     assert record == _counts_calibration(resolution=resolution, family="fixed")
     assert record["covariance_roles"] == ["TimeZero"]
@@ -204,7 +208,10 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
                  family="tabulated", normalization=[1., 0., 0.], width_reference_ev=70.)
     reference = nereids.fit_transmission(times, np.ones_like(times), sigma, fix_densities=True,
                                          shape=(1., 0.), **pulse)
-    table_fit, _ = nereids.calibrate_transmission(times, reference.predicted, sigma, **pulse)
+    assert [span["table"] for span in reference.extensions] == ["tabulated response"] * 2
+    assert reference.extensions[0]["end"] == 50. and reference.extensions[1]["start"] == 100.
+    table_fit, stats = nereids.calibrate_transmission(times, reference.predicted, sigma, **pulse)
+    assert stats["provenance"]["extensions"][0]["unit"] == "eV"
     explicit, _ = nereids.calibrate_transmission(times, reference.predicted, sigma, shape=(1., 0.), **pulse)
     assert table_fit.covariance_roles == ["time origin", "flight path", "width scale", "width exponent"]
     assert table_fit.as_dict() == explicit.as_dict()

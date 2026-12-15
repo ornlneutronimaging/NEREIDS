@@ -241,6 +241,7 @@ fn accessible_workflow_steps() {
 pub(crate) mod configuration;
 pub(crate) mod fixture;
 mod input_axis;
+mod pulse;
 use configuration::{add_iron, configure, finish_selection};
 use feedback::{pick, pick_path};
 
@@ -697,6 +698,7 @@ fn fitted_project() -> (Gui, tempfile::TempDir) {
 
 #[test]
 fn fit_reports() {
+    pulse::calibrated_pulse();
     let (mut gui, dir) = fitted_project();
     let original = gui.state().state.pixel_fit_result.clone().unwrap();
     configuration::linked_axis(Some(original.clone()));

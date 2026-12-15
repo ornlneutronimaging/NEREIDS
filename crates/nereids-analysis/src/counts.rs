@@ -494,7 +494,7 @@ pub(super) fn calibrate(
         .instrument
         .as_ref()
         .filter(|_| input.calibration.is_none());
-    let kernel = match (explicit, &c.resolution) {
+    let mut kernel = match (explicit, &c.resolution) {
         (Some(TransmissionInstrument::Gaussian(p)), _) => {
             CalibrationKernel::Gaussian(p.map(parameter))
         }
@@ -522,6 +522,9 @@ pub(super) fn calibrate(
         }
         _ => CalibrationKernel::Fixed(c.resolution.clone()),
     };
+    if let CalibrationKernel::Tabulated { table, .. } = &mut kernel {
+        Arc::make_mut(table).coverage = input.coverage.clone();
+    }
     let mut composition = config.groups.clone();
     for g in &mut composition {
         g.density = Parameter::fixed(g.density.initial);

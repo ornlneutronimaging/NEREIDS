@@ -123,7 +123,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             bin_edges_us=None, incident_flux=None, region_mask=None, region_parameters=None,
             baseline=False, fit_b0=True, fit_b1=True, fit_b2=True, b0_init=None, b1_init=None, b2_init=None,
             b0_bounds=None, b1_bounds=None, b2_bounds=None, fit_energy_scale=False, c=None,
-            uniform_flux=None, extend_flux_nearest=None, max_iter=None, threads=None, nodes_per_bin=None,
+            uniform_flux=None, extend_flux_nearest=None, extend_response_nearest=None, max_iter=None, threads=None, nodes_per_bin=None,
             open_beam_background_shape=None, open_beam_background_scale=None, sample_background_shape=None,
             sample_background_scale=None, unweighted=False, energies_ev=None, proton_charges=None,
             detect_pixels=None, selection=None, nominal_time=None, nominal_path=None, endf_library=None):
@@ -216,6 +216,8 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
                              nodes_per_bin=nodes_per_bin).items():
         if value is not None:
             setattr(settings, field, value)
+    settings.extend_response_nearest = (getattr(resolution, "extend_response_nearest", False)
+                                        if extend_response_nearest is None else extend_response_nearest)
     _instrument(settings, t0_us, flight_path_m, resolution, family, shape, grid,
                 width_reference_ev, widths, calibrating)
     if region_mask is not None:

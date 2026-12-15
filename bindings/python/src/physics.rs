@@ -20,6 +20,11 @@ pub(super) struct PyTabulatedResolution {
 
 #[pymethods]
 impl PyTabulatedResolution {
+    #[getter]
+    fn extend_response_nearest(&self) -> bool {
+        self.inner.coverage.allows_nearest()
+    }
+
     /// Number of reference energies.
     #[getter]
     fn n_energies(&self) -> usize {
@@ -551,16 +556,24 @@ fn sampled_resolution(
 ///     TabulatedResolution object for use with ``forward_model()`` or
 ///     ``fit_spectrum()``.
 #[pyfunction]
-fn load_resolution(path: &str, flight_path_m: f64) -> PyResult<PyTabulatedResolution> {
+#[pyo3(signature=(path,flight_path_m,*,extend_response_nearest=false))]
+fn load_resolution(
+    path: &str,
+    flight_path_m: f64,
+    extend_response_nearest: bool,
+) -> PyResult<PyTabulatedResolution> {
     if !flight_path_m.is_finite() || flight_path_m <= 0.0 {
         return Err(pyo3::exceptions::PyValueError::new_err(
             "flight_path_m must be finite and positive",
         ));
     }
 
-    let tab = TabulatedResolution::from_text(&std::fs::read_to_string(path)?, flight_path_m)
+    let mut tab = TabulatedResolution::from_text(&std::fs::read_to_string(path)?, flight_path_m)
         .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("{}", e)))?;
 
+    if extend_response_nearest {
+        tab.coverage = resolution::KernelCoverage::nearest();
+    }
     Ok(PyTabulatedResolution {
         inner: Arc::new(tab),
     })

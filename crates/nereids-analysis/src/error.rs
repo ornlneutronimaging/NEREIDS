@@ -243,6 +243,7 @@ impl From<nereids_physics::resolution::ResolutionError> for AnalysisError {
                     ..Default::default()
                 }),
             },
+            Coverage(message) => AnalysisError::Input(message.into()),
             InvalidFlightPath => {
                 AnalysisError::Geometry("Supply a finite positive flight path.".into())
             }

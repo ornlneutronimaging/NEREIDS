@@ -12,6 +12,7 @@ pub use flight::{FlightPathReason, flight_path_reason, has_broadening, requires_
 
 #[derive(Clone)]
 pub(crate) struct Inputs<'a> {
+    pub(crate) coverage: nereids_physics::resolution::KernelCoverage,
     pub(crate) dataset: &'a Dataset,
     pub(crate) isotopes: &'a Isotopes,
     pub(crate) settings: &'a FitSettings,
@@ -215,6 +216,11 @@ impl<'a> Inputs<'a> {
             calibration: calibration.map(crate::calibration::save),
         });
         Ok(Self {
+            coverage: if settings.extend_response_nearest {
+                nereids_physics::resolution::KernelCoverage::nearest()
+            } else {
+                Default::default()
+            },
             dataset,
             isotopes,
             settings,
@@ -246,10 +252,12 @@ impl<'a> Inputs<'a> {
 
     pub(crate) fn counts_calibration(&self) -> Result<Calibration, AnalysisError> {
         if let Some(c) = self.calibration {
-            return Ok(c.clone());
+            let mut copy = c.clone();
+            copy.resolution.set_coverage(self.coverage.clone());
+            return Ok(copy);
         }
         let path = self.scale.flight_path_m;
-        let resolution = match &self.settings.instrument {
+        let mut resolution = match &self.settings.instrument {
             None | Some(crate::TransmissionInstrument::NoBroadening) => {
                 Resolution::Gaussian(GaussianParams::new(path, 0., 0., 0.)?)
             }
@@ -288,6 +296,7 @@ impl<'a> Inputs<'a> {
                 calibration::moderator(path, shape.map(Param::start), *energy_bounds, *grid_shape)?
             }
         };
+        resolution.set_coverage(self.coverage.clone());
         Ok(Calibration::new(self.scale, resolution))
     }
 }
@@ -302,11 +311,12 @@ pub fn predict_bins(
     level: usize,
 ) -> Result<PredictionReport<Arc<Provenance>>, AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
-    let provenance = inputs.provenance.clone();
+    let mut provenance = inputs.provenance.clone();
     let (predicted, minimum) = match settings.path {
         FitPath::Transmission => transmission::predict_bins(&inputs, level),
         FitPath::Counts => counts::predict(&inputs, selection, beam, level),
     }?;
+    inputs.record_extensions(&mut provenance);
     Ok(PredictionReport {
         predicted,
         provenance: crate::report::with_support(&provenance, minimum),
@@ -339,6 +349,7 @@ pub fn fit(
         FitPath::Counts => counts::fit(&inputs, selection, &control),
     }?;
     crate::transfer::attach(&inputs, &mut result, Some(&control));
+    inputs.record_extensions(&mut result.provenance);
     Ok(result)
 }
 
@@ -444,12 +455,14 @@ pub(super) fn calibrate_once(
         }
     }
     cal.reference_support = crate::support::reference(&inputs, &cal, &stats.residuals, unweighted);
+    let mut provenance = inputs.provenance.clone();
+    inputs.record_extensions(&mut provenance);
     Ok(crate::report::calibration_report(
         (cal, stats),
         region_warning,
         inputs.edges.is_some(),
         unweighted,
-        inputs.provenance,
+        provenance,
     ))
 }
 
@@ -501,11 +514,13 @@ pub fn map_with_region(
             FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
         }
     }
+    inputs.record_extensions(&mut out.provenance);
     Arc::make_mut(&mut out.provenance).calibration_coverage =
         crate::support::coverage(&inputs, |i| {
             !inputs.excluded[i] && out.domain_excluded.get(i) != Some(&true)
         });
     if let Some(fit) = &mut region.fit {
+        inputs.record_extensions(&mut fit.provenance);
         crate::transfer::attach(&inputs, fit, None);
     }
     out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
@@ -641,6 +656,7 @@ pub fn predict_pixel_with_exclusions(
     let mut settings = provenance.settings.clone();
     // Replay reproduces the constant endpoints used by the saved map.
     settings.extend_flux_nearest = true;
+    settings.extend_response_nearest = true;
     if cal.is_none() && settings.instrument.is_none() {
         settings.instrument = Some(crate::TransmissionInstrument::NoBroadening);
     }
@@ -722,6 +738,9 @@ pub fn predict_pixel_with_exclusions(
     }
     if observed {
         crate::transfer::attach(&inputs, &mut report, None);
+    }
+    if !provenance.extensions.iter().any(|x| x.unit == "eV") {
+        inputs.record_extensions(&mut report.provenance);
     }
     Ok(report)
 }

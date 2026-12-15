@@ -416,9 +416,10 @@ class RunLog:
     def values(self) -> NDArray[np.float64]:
         """Value taking effect at the matching `times` entry."""
         ...
-
 class TabulatedResolution:
     """Resolution kernels tabulated at reference energies."""
+    @property
+    def extend_response_nearest(self) -> bool: ...
     @property
     def energy_range(self) -> tuple[float, float]:
         """Energy range (min, max) of the reference kernels in eV."""
@@ -435,7 +436,6 @@ class TabulatedResolution:
     def points_per_kernel(self) -> int:
         """Number of points per kernel."""
         ...
-
 class TraceDetectabilityReport:
     """Result of a trace-detectability analysis."""
     @property
@@ -705,7 +705,7 @@ def load_nexus_events(
 def load_nexus_histogram(path: str, multi_angle_mode: str = 'error', angle_index: int = 0, *, tof_unit: str | None = None) -> NexusData:
     """Load detector histograms and measured time-bin edges from NeXus."""
     ...
-def load_resolution(path: str, flight_path_m: float) -> TabulatedResolution:
+def load_resolution(path: str, flight_path_m: float, *, extend_response_nearest: bool = False) -> TabulatedResolution:
     """Load a tabulated resolution function from a VENUS/FTS-format file."""
     ...
 def load_tiff_folder(

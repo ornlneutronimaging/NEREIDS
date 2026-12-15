@@ -410,6 +410,7 @@ pub(crate) fn group_chip(
 pub(crate) struct ResolutionCardResult {
     pub(crate) enabled: bool,
     pub(crate) changed: bool,
+    pub(crate) permission_changed: bool,
 }
 
 /// Edit a parametric or tabulated resolution for the selected panel.
@@ -422,6 +423,7 @@ pub(crate) fn resolution_card(
     target: crate::file_dialog::ResolutionTarget,
     expert: bool,
 ) -> ResolutionCardResult {
+    let mut permission_changed = false;
     let mut changed = false;
 
     card_with_header(ui, "Pulse family", None, |ui| {
@@ -564,6 +566,18 @@ pub(crate) fn resolution_card(
                     }
                 });
                 if let Some(tab) = data {
+                    let mut extend = tab.coverage.allows_nearest();
+                    if ui
+                        .checkbox(&mut extend, "Use nearest kernel outside the table")
+                        .changed()
+                    {
+                        Arc::make_mut(tab).coverage = if extend {
+                            nereids_physics::resolution::KernelCoverage::nearest()
+                        } else {
+                            Default::default()
+                        };
+                        permission_changed = true;
+                    }
                     let n = tab.ref_energies().len();
                     let e_min = tab.ref_energies().first().copied().unwrap_or(0.0);
                     let e_max = tab.ref_energies().last().copied().unwrap_or(0.0);
@@ -588,6 +602,7 @@ pub(crate) fn resolution_card(
 
     ResolutionCardResult {
         changed,
+        permission_changed,
         enabled: enabled == Some(true),
     }
 }
