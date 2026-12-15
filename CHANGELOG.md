@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Python prediction arrays keep their response through pickling and
+  copying. Arithmetic and combinations return unlabelled arrays.
+
 - Projects and sessions keep the prompts for unconfirmed temperature and
   charge presets and missing reference inputs across repeated saves.
 
