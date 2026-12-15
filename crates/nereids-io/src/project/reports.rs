@@ -13,7 +13,7 @@ pub enum PulseInput {
     Tabulated(String),
 }
 
-#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct FitContext {
     pub pulse: Option<PulseInput>,
     pub unweighted: bool,
