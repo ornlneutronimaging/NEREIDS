@@ -25,6 +25,7 @@ pub enum CalibrationKernel {
 #[derive(Clone, Debug)]
 pub struct Reference {
     pub composition: Vec<CountsGroup>,
+    /// Free-gas effective temperature in kelvin.
     pub temperature_k: f64,
     pub t0_us: Parameter,
     pub flight_path_m: Parameter,

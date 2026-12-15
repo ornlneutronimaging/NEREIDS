@@ -15,7 +15,7 @@ use pyo3::prelude::*;
 /// # Arguments
 /// - `energies` — Energy grid in eV (1D numpy array).
 /// - `isotopes` — List of (ResonanceData, areal_density) tuples (mutually exclusive with groups).
-/// - `temperature_k` — Sample temperature in Kelvin (default 293.6).
+/// - `temperature_k` — Free-gas effective temperature in kelvin (default 293.6).
 /// - `flight_path_m` — Flight path in meters for Gaussian resolution (optional).
 /// - `delta_t_us` — Gaussian timing W in microseconds (optional).
 /// - `delta_l_m` — Gaussian path W in meters (optional).
@@ -169,7 +169,7 @@ impl PyTraceDetectabilityReport {
 /// - `trace_ppm` — Trace concentration in ppm by atom.
 /// - `energies` — Energy grid in eV (1D numpy array, sorted ascending).
 /// - `i0` — Expected counts per energy bin (for Poisson noise estimate).
-/// - `temperature_k` — Sample temperature in Kelvin (default 293.6).
+/// - `temperature_k` — Free-gas effective temperature in kelvin (default 293.6).
 /// - `flight_path_m` — Flight path for Gaussian resolution (optional).
 /// - `delta_t_us` — Timing W in microseconds for Gaussian resolution (optional).
 /// - `delta_l_m` — Path W in meters for Gaussian resolution (optional).
@@ -234,7 +234,7 @@ fn py_trace_detectability(
 /// - `trace_ppm` — Trace concentration in ppm by atom.
 /// - `energies` — Energy grid in eV (1D numpy array, sorted ascending).
 /// - `i0` — Expected counts per energy bin (for Poisson noise estimate).
-/// - `temperature_k` — Sample temperature in Kelvin (default 293.6).
+/// - `temperature_k` — Free-gas effective temperature in kelvin (default 293.6).
 /// - `flight_path_m` — Flight path for Gaussian resolution (optional).
 /// - `delta_t_us` — Timing W in microseconds for Gaussian resolution (optional).
 /// - `delta_l_m` — Path W in meters for Gaussian resolution (optional).

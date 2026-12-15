@@ -121,7 +121,7 @@ pub fn predict(
     )
     .map(|predicted| PredictionReport {
         predicted,
-        provenance: response.provenance(),
+        provenance: response.at_temperature(temp),
     })
     .map_err(analysis_error)
 }
@@ -760,7 +760,7 @@ pub fn detectability<K>(
             Ok(m) => results.push((
                 name,
                 DetectabilityReport {
-                    provenance: response.provenance(),
+                    provenance: response.at_temperature(temperature_k),
                     energies: m.energies,
                     delta_t_spectrum: m.delta_t_spectrum,
                     peak_delta_t_per_ppm: m.peak_delta_t_per_ppm,

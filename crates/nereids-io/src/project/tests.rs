@@ -21,6 +21,7 @@ fn minimal_snapshot() -> ProjectSnapshot {
         },
         calibration: None,
         measured_edges_us: None,
+        temperature_model: nereids_core::records::TEMPERATURE_MODEL.into(),
         load_notice: None,
         schema_version: PROJECT_SCHEMA_VERSION.to_string(),
         created_utc: "2026-03-07T12:00:00Z".into(),

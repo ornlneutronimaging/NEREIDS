@@ -169,6 +169,9 @@ def _check_subset(folder):
         assert fit.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
         fitted = nr.analysis.map(data, [[True]], [group], settings)
         assert fitted.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
+        for report in (fit, fitted, fitted.pixel(0, 0), prediction):
+            assert report.provenance.temperature_model == "free-gas effective temperature"
+        assert prediction.provenance.temperature_k == 0.
         assert fitted.pixel(0, 0).estimates[0].value == pytest.approx(.1)
         settings.spectrum.groups[0].subset.retained_fraction = .9
         with pytest.raises(nr.AnalysisError):

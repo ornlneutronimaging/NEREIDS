@@ -13,6 +13,7 @@ pub(super) fn state_from_snapshot(
         .map(crate::project_calibration::load)
         .transpose()
         .map_err(|e| nereids_io::error::IoError::Hdf5Error(format!("calibration: {e}")))?;
+    state.temperature_model = snap.temperature_model;
     state.before_calibration = None;
     state.kind_override = None;
     state.map_changed = Ok(false);

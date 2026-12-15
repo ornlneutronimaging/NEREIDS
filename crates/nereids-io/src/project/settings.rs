@@ -10,7 +10,7 @@ pub type TemperatureBounds = [Option<(Option<f64>, Option<f64>)>; 2];
 pub fn temperature_notice(value: Option<f64>, panel: &str) -> Option<String> {
     let t = value.filter(|t| [293.6, 296.].contains(t))?;
     Some(format!(
-        "{panel} held {t} K, a preset in earlier builds. Enter the sample temperature to confirm or change it."
+        "{panel} held {t} K, a preset in earlier builds. Enter the free-gas effective temperature to confirm or change it."
     ))
 }
 
@@ -33,6 +33,7 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<T, IoError
 
 pub(super) fn write_analysis(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
     validate(snap)?;
+    super::write_str_attr(file, "temperature_model", &snap.temperature_model)?;
     store(file, "config/fit", &[&snap.transmission, &snap.counts])?;
     store(
         file,

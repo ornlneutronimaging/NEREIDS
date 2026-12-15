@@ -257,6 +257,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         measured_edges_us: (spectrum_kind == "bin_edges" && spectrum_unit == "tof_us")
             .then(|| state.spectrum_values().cloned())
             .flatten(),
+        temperature_model: state.temperature_model.clone(),
         load_notice: None,
         schema_version: PROJECT_SCHEMA_VERSION.to_string(),
         created_utc: chrono_utc_now(),

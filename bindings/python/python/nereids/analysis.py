@@ -1,4 +1,7 @@
-"""Analysis of detector spectra and maps in acquisition order."""
+"""Analysis of detector spectra and maps in acquisition order.
+
+All temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
+"""
 
 import json
 from copy import deepcopy
