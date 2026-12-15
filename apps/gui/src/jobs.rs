@@ -183,6 +183,7 @@ macro_rules! session {
                 angles,
                 nexus_metadata,
                 nexus_probe_error,
+                applied_window_entered,
                 applied_event_params,
                 event_n_bins,
                 event_tof_min_us,
