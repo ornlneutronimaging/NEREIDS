@@ -142,3 +142,18 @@ pixels with local column (1,0), shared column (1,10⁻⁵) and residual
 a standardized shared move of 0.019. For correlation r = 1−10⁻¹⁵
 and scores (1.9×10⁻⁹,0), the inward move of the first term is
 1.9×10⁻⁹/√(1−r²) standard errors.
+
+## Termination and ascent
+
+In the local quadratic model the Euclidean norm of the projected
+working residual is the maximum predicted move of a linear contrast
+in units of its error. Stationary requires at most 10⁻⁶. This criterion
+alone cannot rule out a stationary saddle of the nonlinear likelihood.
+
+The numerical resolution estimate is four times the root sum of squared
+products of each mean's ULP and its absolute loss derivative. Below
+that scale a full step must at least halve the projected norm. At
+residual 2×10⁻⁶ and unit slope it removes the error. With slope two
+the residual changes sign without contracting and the fit stops with
+NoProgress. A unit step at 10²⁰ leaves the represented value unchanged.
+Only this latter condition above tolerance permits Roundoff.
