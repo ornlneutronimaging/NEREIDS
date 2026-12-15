@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Normalization and project loading reject a declared mask with incompatible
+  dimensions. Python rejects explicit pixel detection without paired count
+  cubes and requires a Boolean for `detect_pixels`. MCP applies `max_pixels`
+  to maps and single-spectrum pooling. Oversized regions require
+  `crop_to_max_pixels=True` to crop.
+
 - Narrow energy cells retain exponential-tail moments. The inverse-wavelength
   pulse law uses the neutron wavelength from CODATA 2018. An empty counts
   bin that gains a small predicted population can pass the grid check when
