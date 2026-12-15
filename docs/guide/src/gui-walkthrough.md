@@ -47,6 +47,13 @@ Wait for both entries to say **Loaded**.
 only when you intend to fit without broadening. If a project or session has
 no recorded response, choose one again when reopening it.
 
+For a reference measurement, open **Calibrate from a reference sample**.
+Enter the reference temperature in kelvin and each known density in atoms/barn.
+These fields start empty. Calibration holds them fixed and leaves the sample
+temperature and density starting values unchanged.
+Rebinning, reopening the same sample and failed file opens keep these entries.
+Loading a different sample clears them. Changing components requires new densities.
+
 The simulated pulse uses the **Gaussian** family, a timing width of 1 µs
 and a path width of 0.01 m. Choose the pulse model appropriate to your
 instrument. Continue to **Normalize**.

@@ -323,11 +323,7 @@ fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
         settings.spectrum.calibrate_flight_path = false;
     }
     gui.run_steps(3);
-    if gui.query_by_label("Calibrate reference pixel").is_none() {
-        gui.get_by_label("Calibrate from a reference sample")
-            .click_accesskit();
-        gui.run_steps(16);
-    }
+    configuration::reference_for_failure(gui);
     dispatch(gui, Role::Button, "Calibrate reference pixel");
     check(
         gui,

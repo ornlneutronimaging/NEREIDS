@@ -10,7 +10,7 @@
 | Normalization | amplitude free in [0.5, 1.5]; slope terms fixed at 0 unless "baseline" is on, then ±0.05 | GUI and Python fixed at 1 |
 | Background | fixed at 0; each term freed individually | GUI froze D and F and tied the rest to the amplitude |
 | Time origin and flight path in a fit | fixed | same |
-| Calibration | time origin free within ±10 µs of the entered value; flight path within ±5 %; pulse family as chosen with its documented bounds; density and temperature held at the reference values | GUI only |
+| Calibration | time origin free within ±10 µs of the entered value; flight path within ±5 %; pulse family as chosen with its documented bounds; enter reference temperature and each density separately and hold them fixed | GUI only |
 | Gaussian calibration | timing width [0, 20] µs, path width and decay time held | — |
 | Tabulated calibration | scale [0.1, 10], exponent [-1, 1] | — |
 | Moderator calibration | prompt slope ≥ 0, intercept ≥ 0, positive prompt rate throughout the grid, storage rate positive, fraction [0, 1], burst σ ≥ 0 µs, channel FWHM ≥ 0 µs | — |

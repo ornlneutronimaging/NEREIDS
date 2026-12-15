@@ -312,8 +312,13 @@ fn compare_calibration(
         nereids_physics::calibration::CalibrationStatistics,
     ),
 ) {
+    let mut settings = settings.clone();
+    settings.reference = Some(nereids_analysis::ReferenceValues {
+        temperature_k: Some(fixture::TEMPERATURE_K),
+        densities: fixture::REFERENCE.map(Some).to_vec(),
+    });
     let r =
-        nereids_analysis::calibrate(dataset, selection, isotopes, settings, None, &|_, _, _| {
+        nereids_analysis::calibrate(dataset, selection, isotopes, &settings, None, &|_, _, _| {
             false
         })
         .unwrap();
