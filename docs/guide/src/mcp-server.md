@@ -199,7 +199,8 @@ and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` 
 - `nexus_histogram` or `nexus`: sample and open-beam NeXus histogram files,
   configured with `sample_path` and `open_beam_path`. For missing time
   units, set `sample_tof_unit` or `open_beam_tof_unit` in `data` to
-  `ns`, `us`, `ms` or `s` for each affected file.
+  `ns`, `us`, `ms` or `s` for each affected file. A supplied unit must agree
+  with the unit in that file when present. The two files can use different units.
 
 Supply transmission uncertainties or choose `"unweighted": true` in `data` for errors scaled by residual variance. Supply `delay_us` and `flight_path_m` for measured times or resolution unless a calibration provides them. NPZ masks `dead_pixels` and `detected_dead_pixels` combine with detection on raw count cubes. True excludes the pixel. Set `data.detect_pixels=false` to disable automatic detection. Summaries include `detected_count` and `exposure_source` (`explicit` or `charges`). For counts, supply `proton_charge_sample` and `proton_charge_ob` or an explicit `pc_ratio` in `data` or the NPZ file. The ratio takes precedence. Use `pc_ratio=1` for equal exposures. When used, both charges must be positive and finite.
 
