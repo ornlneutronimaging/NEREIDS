@@ -227,11 +227,13 @@ Choose **Fit status** and select a pixel to read its status. **Summary**
 counts converged fits, stops at round-off, failures, masked pixels and
 cancelled or unvisited pixels separately. Older maps without detailed
 outcomes use a convergence mask of the same shape as the density map,
-then a saved count. The total is omitted if it is zero or smaller than
-the number of known outcomes.
-If neither is available, the count is unknown. Among
-fitted pixels, a pixel may have both a parameter on a bound and one that
-cannot be estimated. A pixel counts once in each applicable category.
+then a saved count. If neither is available, the count is unknown.
+The total is omitted if it is zero or smaller than the number of known
+outcomes. The bound
+and undetermined counts include both converged fits and stops at round-off.
+A pixel counts once in each applicable category. A transmission fit may
+have undetermined parameters. A singular information matrix in a counts
+fit instead counts as a failed pixel.
 
 The summary and its Markdown export use finite values at converged pixels,
 including those on a bound and excluding stops at round-off. Each pixel
