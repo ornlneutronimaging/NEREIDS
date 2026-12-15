@@ -111,3 +111,22 @@ A projected move snaps to the nearest bound within eight machine
 epsilons times the larger magnitude of the initial and final coordinate.
 A resolvable inward score releases the bound. At stationarity a coordinate
 on the bound has no marginal error.
+
+## Shared rank
+
+For local information A, coupling B and shared information G, sum
+S = G − BᵀA⁻¹B across pixels. Require positive pivots on the free
+block of S after subtracting a diagonal round-off allowance. Invert
+the unshifted block only. With P pixels, d local and m shared terms,
+use n = (P + 8)(d + 1) and γ = nε/(1 − nε). Each diagonal allowance
+is mγ times the sum of Gᵢᵢ[1 + tr(diag(A) A⁻¹)] over interior local
+blocks. Sequential accumulation adds d + 1 terms per pixel.
+The trace bounds the inverse norm of the unit-diagonal local block.
+The factor m allows coherent entry errors across shared columns.
+This is a conservative numerical rank criterion, not a statistical cutoff.
+
+With local correlation 0.99 and unit variances, the sum of the local
+columns has diagonal 3.98 and zero residual information. Adding 10⁻⁶
+independent information per pixel gives shared variance 10⁶/P.
+Compute gain from local and reduced score quadratics separately to
+avoid cancellation of opposite pixel contributions to one shared step.
