@@ -7,6 +7,7 @@ pub(super) fn state_from_snapshot(
     path: &Path,
 ) -> Result<(), nereids_io::error::IoError> {
     use nereids_io::project::settings::FitParameter;
+    let recorded_ratio = super::recorded_ratio_fit(&snap);
     let compositions = snap.isotope_compositions()?;
     let calibration = snap
         .calibration
@@ -213,10 +214,10 @@ pub(super) fn state_from_snapshot(
         }
     }
 
-    state.fit_input = match snap.fit_input.as_str() {
-        "normalized_transmission" => FitInput::NormalizedTransmission,
-        _ => FitInput::RawCounts,
-    };
+    state.fit_input = FitInput::from_source(state.input_mode);
+    if recorded_ratio {
+        geometry_notices.push(super::RATIO_REFIT.into());
+    }
     state.counts_max_iterations = snap.max_iter as usize;
     state.temperature_k = snap.temperature_k;
     state.fit_temperature = snap.fit_temperature;

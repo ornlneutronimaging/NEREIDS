@@ -54,6 +54,40 @@ pub(super) fn region_transmission(
     Ok(super::run::region_data(state, norm)?.plot_values())
 }
 
+pub(super) fn overlay_problem(fit: &SpectrumDisplay) -> Option<&'static str> {
+    fit.report.is_none().then_some(
+        "The saved report lacks the measurement axis and exposure. The fit overlay is unavailable.",
+    )
+}
+
+pub(super) fn plot_counts(state: &AppState) -> bool {
+    use nereids_io::project::settings::SavedMetric::*;
+    if state.guided_step == crate::state::GuidedStep::Results {
+        let saved = if state.inspecting_map() {
+            state.spatial_result.as_ref().map(|r| {
+                (
+                    r.metric,
+                    r.report.as_ref().map(|m| m.provenance.settings.path),
+                )
+            })
+        } else {
+            state.pixel_fit_result.as_ref().map(|r| {
+                (
+                    r.metric,
+                    r.report.as_ref().map(|m| m.provenance.settings.path),
+                )
+            })
+        };
+        match saved {
+            Some((_, Some(path))) => return path == nereids_analysis::FitPath::Counts,
+            Some((ChiSquare | Unweighted | Unscaled, None)) => return false,
+            Some((Deviance, None)) => return true,
+            _ => {}
+        }
+    }
+    display_as_counts(state)
+}
+
 pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let selection = active_spectrum_selection(state);
 
@@ -175,25 +209,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    let show_counts = if state.guided_step == crate::state::GuidedStep::Results {
-        let path = if state.inspecting_map() {
-            state
-                .spatial_result
-                .as_ref()
-                .and_then(|m| m.report.as_ref().map(|r| r.provenance.settings.path))
-        } else {
-            state
-                .pixel_fit_result
-                .as_ref()
-                .and_then(|f| f.report.as_ref().map(|r| r.provenance.settings.path))
-        };
-        path.map_or_else(
-            || display_as_counts(state),
-            |p| p == nereids_analysis::FitPath::Counts,
-        )
-    } else {
-        display_as_counts(state)
-    };
+    let show_counts = plot_counts(state);
 
     let matches_selection = |report: &nereids_analysis::FitReport| {
         use nereids_analysis::Selection;
@@ -218,6 +234,10 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     == show_counts
         })
     });
+    if let Some(reason) = fit_result_for_overlay.as_ref().and_then(overlay_problem) {
+        ui.label(reason);
+        return;
+    }
     let report = fit_result_for_overlay
         .as_ref()
         .and_then(|r| r.report.as_deref());
@@ -318,8 +338,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let measured_points: PlotPoints = x_values
         .iter()
         .zip(measured)
-        .filter(|(x, _)| x.is_finite())
-        .map(|(&x, y)| [x, y])
+        .filter_map(|(&x, y)| nereids_analysis::plot_point(x, y))
         .collect();
     let measured_points = Points::new(q::Series::Measured.name(), measured_points)
         .radius(1.4_f32)

@@ -438,3 +438,36 @@ fn ymd_to_days(y: u64, m: u64, d: u64) -> u64 {
 
 #[cfg(test)]
 mod tests;
+
+const RATIO_REFIT: &str = "Saved fit used transmission ratios. Refit uses the counts likelihood.";
+
+fn recorded_ratio_fit(snap: &ProjectSnapshot) -> bool {
+    use nereids_io::project::settings::SavedMetric::{ChiSquare, Unscaled, Unweighted};
+    let reports = &snap.reports;
+    let paired = if snap.input_mode.is_empty() {
+        snap.data_type != "transmission"
+    } else {
+        snap.input_mode != "transmission_tiff"
+    };
+    if paired
+        && ((reports.fit.is_none()
+            && snap.single_fit_densities.is_some()
+            && matches!(snap.saved_metric, ChiSquare | Unweighted | Unscaled))
+            || (reports.map.is_none()
+                && snap.density_maps.is_some()
+                && matches!(snap.saved_map_metric, ChiSquare | Unweighted | Unscaled)))
+    {
+        return true;
+    }
+    [
+        reports.fit.as_ref().map(|f| &f.provenance),
+        reports.map.as_ref().map(|m| &m.provenance),
+        reports
+            .calibration
+            .as_ref()
+            .and_then(|c| c.provenance.as_ref()),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|p| p.exposure.is_some() && p.settings.path == nereids_analysis::FitPath::Transmission)
+}

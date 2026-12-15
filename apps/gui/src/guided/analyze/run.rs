@@ -155,8 +155,18 @@ impl Panel {
             return Err(nereids_analysis::AnalysisError::Geometry(reason.into()));
         }
         let path = if display_as_counts(state) {
+            if state.sample_data.is_none() || state.open_beam_data.is_none() {
+                return Err(nereids_analysis::AnalysisError::Input(
+                    "Load both sample and open-beam counts before fitting.".into(),
+                ));
+            }
             FitPath::Counts
         } else {
+            if state.open_beam_data.is_some() {
+                return Err(nereids_analysis::AnalysisError::Input(
+                    "Load a sample and open beam as paired counts.".into(),
+                ));
+            }
             FitPath::Transmission
         };
         let settings = crate::panel_settings::settings(state, path)?;

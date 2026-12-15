@@ -105,7 +105,6 @@ fn expanded_reference(gui: &mut Gui) {
         (Role::Button, "Calibrate from a reference sample"),
         (Role::SpinButton, "Row"),
         (Role::SpinButton, "Column"),
-        (Role::ComboBox, "Fit path"),
         (Role::SpinButton, "Reference free-gas effective temperature"),
         (Role::SpinButton, "Fe-56"),
         (Role::CheckBox, "Calibrate time origin"),

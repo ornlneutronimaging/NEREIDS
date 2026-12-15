@@ -54,11 +54,7 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
         InputMode::TransmissionTiff => DataType::Transmission,
         _ => DataType::PreNormalized,
     });
-    state.fit_input = if kind == InputMode::TransmissionTiff {
-        FitInput::NormalizedTransmission
-    } else {
-        FitInput::RawCounts
-    };
+    state.fit_input = FitInput::from_source(kind);
     state.panels_initialized = false;
     state.project_file_path = None;
     state.sample_data = None;

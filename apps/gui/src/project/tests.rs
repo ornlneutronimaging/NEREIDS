@@ -485,8 +485,11 @@ fn independent_panel_settings_and_session_calibration() {
             legacy.density_maps = Some(vec![Array2::from_elem((1, 1), 0.001)]);
             legacy.converged_map = Some(Array2::from_elem((1, 1), true));
             legacy.reports.map = None;
+            legacy.saved_map_metric = nereids_io::project::settings::SavedMetric::Unweighted;
+            assert!(super::recorded_ratio_fit(&legacy));
             let mut restored = AppState::default();
             state_from_snapshot(legacy, &mut restored, &external).unwrap();
+            assert!(restored.notices.latest.detail.contains(super::RATIO_REFIT));
             let display = restored.spatial_result.as_deref().unwrap();
             let mut card = Harness::builder()
                 .build_ui(|ui| crate::guided::result_widgets::summary_card(ui, display));
@@ -611,6 +614,9 @@ fn independent_panel_settings_and_session_calibration() {
         );
         restored.isotope_group_members_json[0] = valid;
         state_from_snapshot(restored, &mut enabled, &path).unwrap();
+        assert_eq!(enabled.fit_input, FitInput::RawCounts);
+        assert!(enabled.isotope_groups[0].enabled);
+        enabled.set_fit_input(FitInput::NormalizedTransmission);
         assert!(!enabled.isotope_groups[0].enabled);
         enabled.isotope_groups[0].enabled = true;
         crate::guided::forward_model::copy_config_to_fm(&mut enabled);
