@@ -353,6 +353,7 @@ fn report(
         }
     }
     FitReport {
+        weight_warning: crate::report::weight_warning(input.settings.path, scaled),
         region_warning: f.region_warning.map(String::from),
         fitted_calibration: None,
         parameter_names: f.parameters.iter().map(|p| p.name.clone()).collect(),

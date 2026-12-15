@@ -407,9 +407,11 @@ pub fn fit(
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let control = settings.control(&notify);
     match settings.path {
-        FitPath::Transmission => {
-            transmission::fit(&inputs, &spectrum(dataset, selection)?, &control)
-        }
+        FitPath::Transmission => transmission::fit(
+            &inputs,
+            &dataset::fit_spectrum(&inputs, selection)?,
+            &control,
+        ),
         FitPath::Counts => counts::fit(&inputs, selection, &control),
     }
 }
@@ -496,7 +498,7 @@ pub fn calibrate(
     let mut region_warning = None;
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
-            let data = spectrum(dataset, selection)?;
+            let data = dataset::fit_spectrum(&inputs, selection)?;
             let fit = transmission::calibrate(&inputs, &data, &control)?;
             region_warning = data.region_warning;
             fit
@@ -720,6 +722,7 @@ pub fn predict_pixel_with_exclusions(
     }
     let mut report = FitReport {
         region_warning: map.region_warning.clone(),
+        weight_warning: map.weight_warning.clone(),
         fitted_calibration: None,
         parameter_names: map.parameter_names.clone(),
         selection: Selection::Pixel(row, column),

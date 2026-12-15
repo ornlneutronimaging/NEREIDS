@@ -481,6 +481,7 @@ class TransmissionFit:
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool
     region_warning: str | None
+    weight_warning: str | None
     @property
     def undetermined(self) -> list[str]: ...
     @property
@@ -534,6 +535,8 @@ class TransmissionFit:
 
 class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
+    @property
+    def weight_warning(self) -> str | None: ...
     @property
     def errors_scaled_by_residual_variance(self) -> bool: ...
     def __init__(self, fits: np.ndarray, errors: np.ndarray, complete: bool, n_groups: int, region_fit: TransmissionFit | None=None, held_nuisance: tuple[tuple[str, str, bool], ...]=()) -> None: ...
@@ -606,7 +609,6 @@ def calibrate_transmission(
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
     """Fit energy scale and resolution to a reference of known density and temperature."""
-    ...
 def create_resonance_data(
     z: int, a: int, awr: float, scattering_radius: float, resonances: list[tuple[float, float, float, float]],
     target_spin: float = 0.0, l_groups: list[tuple[int, list[tuple[float, float, float, float]]]] | None = None,
@@ -667,7 +669,6 @@ def fit_transmission(
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
 ) -> TransmissionFit:
     """Fit a transmission spectrum with its measured standard deviations."""
-    ...
 def forward_model(
     energies: NDArray[np.float64], isotopes: list[tuple[ResonanceData, float]] | None = None,
     temperature_k: float = ..., flight_path_m: float | None = None, delta_t_us: float | None = None,
@@ -732,7 +733,6 @@ def map_transmission(
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, None], bool] | Callable[[int, int], bool] | None=None, **kwargs: Any,
 ) -> TransmissionMap:
     """Fit a (time, row, column) cube with optional progress and cancellation."""
-    ...
 def natural_abundance(z: int, a: int) -> float | None:
     """Get the natural isotopic abundance for a specific isotope."""
     ...

@@ -368,10 +368,13 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     {
         conditional_errors(ui, &r.bound_parameters().collect::<Vec<_>>().join(", "));
     }
+    if let Some(warning) = report.and_then(|r| r.weight_warning.as_deref()) {
+        ui.label(warning);
+    }
     if let Some(warning) = report.and_then(|r| r.region_warning.as_deref()) {
         ui.label(warning);
     }
-    if report.is_some_and(|r| r.errors_scaled_by_residual_variance) {
+    if report.is_some_and(|r| r.errors_scaled_by_residual_variance && r.weight_warning.is_none()) {
         ui.label("Standard errors scaled by the residual variance");
     }
     if state.expert {
