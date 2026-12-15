@@ -308,6 +308,9 @@ fn commit(
         _ => false,
     };
     let notices = w.notices;
+    if !failed && w.tiff.question(op) {
+        return apply!(w, tiff);
+    }
     let publish = !failed || partial;
     let update: Apply = if !publish {
         Box::new(|_| {})
