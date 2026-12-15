@@ -182,5 +182,5 @@ def predict_binned_transmission(bin_edges_us, isotopes=None, *, refinement_level
     transmission within each bin.
     """
     bins = np.ones(len(bin_edges_us) - 1)
-    return np.asarray(run("predict", "transmission", bins, bins, None, isotopes,
-                          prediction=([], refinement_level), bin_edges_us=bin_edges_us, **kwargs))
+    return run("predict", "transmission", bins, bins, None, isotopes,
+               prediction=([], refinement_level), bin_edges_us=bin_edges_us, **kwargs)

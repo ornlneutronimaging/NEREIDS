@@ -351,18 +351,27 @@ pub(super) fn require_non_empty_energy_grid(e: &[f64]) -> PyResult<()> {
     validate_energy_grid(e)
 }
 
-/// Build a `Resolution` from Python arguments.
+#[derive(FromPyObject)]
+pub(super) enum PredictionResponse {
+    Measured(PyResolution),
+    Named(String),
+}
+
+/// Build an instrument response from Python arguments.
 ///
 /// Validates mutual exclusivity (Gaussian vs. tabulated) and completeness
-/// of Gaussian parameters. Returns `None` when no resolution is requested.
+/// of Gaussian parameters.
 pub(super) fn build_resolution(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyResolution>,
+    resolution: Option<PredictionResponse>,
     delta_e_us: Option<f64>,
-) -> PyResult<Option<Resolution>> {
-    let has_gaussian = flight_path_m.is_some() || delta_t_us.is_some() || delta_l_m.is_some();
+) -> PyResult<nereids_analysis::InstrumentResponse> {
+    use nereids_analysis::InstrumentResponse::*;
+    let has_gaussian = [flight_path_m, delta_t_us, delta_l_m, delta_e_us]
+        .iter()
+        .any(Option::is_some);
     if has_gaussian && resolution.is_some() {
         return Err(pyo3::exceptions::PyValueError::new_err(
             "Cannot specify both Gaussian resolution parameters and a resolution object",
@@ -374,15 +383,25 @@ pub(super) fn build_resolution(
             "Gaussian resolution requires all three parameters: flight_path_m, delta_t_us, and delta_l_m",
         ));
     }
-    if let Some(tab) = resolution {
-        Ok(Some(tab.into()))
+    if let Some(response) = resolution {
+        match response {
+            PredictionResponse::Measured(tab) => Ok(Measured(tab.into())),
+            PredictionResponse::Named(name) if name.eq_ignore_ascii_case("none") => {
+                Ok(NoBroadening)
+            }
+            _ => Err(pyo3::exceptions::PyValueError::new_err(
+                "Choose a measured instrument response, Gaussian widths or 'none'.",
+            )),
+        }
     } else if let (Some(fp), Some(dt), Some(dl)) = (flight_path_m, delta_t_us, delta_l_m) {
         let de = delta_e_us.unwrap_or(0.0);
         let rp = GaussianParams::new(fp, dt, dl, de)
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-        Ok(Some(Resolution::Gaussian(rp)))
+        Ok(Measured(Resolution::Gaussian(rp)))
     } else {
-        Ok(None)
+        Err(pyo3::exceptions::PyValueError::new_err(
+            "Supply the instrument response or specify resolution='none' for no broadening.",
+        ))
     }
 }
 

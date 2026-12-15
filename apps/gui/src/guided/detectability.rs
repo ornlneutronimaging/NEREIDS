@@ -37,10 +37,9 @@ pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     detect_trace_card(ui, state, isotope_locked);
     ui.add_space(8.0);
 
+    detect_resolution_card(ui, state);
     if state.expert {
-        detect_resolution_card(ui, state);
         ui.add_space(8.0);
-
         detect_advanced_config(ui, state);
     }
     ui.add_space(8.0);
@@ -214,7 +213,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
 pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
     let res = design::resolution_card(
         ui,
-        Some(state.detect_resolution_enabled),
+        state.detect_resolution_enabled,
         &mut state.detect_resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
@@ -222,7 +221,7 @@ pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         state.expert,
     );
     if res.changed {
-        state.detect_resolution_enabled = res.enabled;
+        state.detect_resolution_enabled = Some(res.enabled);
         state.detect_stale = true;
     }
 }
@@ -309,14 +308,18 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     ui.horizontal(|ui| {
-        let can_run = tool_groups::detect_ready(state) && state.job.is_none();
+        let can_run = state.detect_resolution_enabled.is_some()
+            && tool_groups::detect_ready(state)
+            && state.job.is_none();
 
         crate::theme::enabled_ui(ui, can_run, |ui| {
             if design::btn_primary(ui, "Run Analysis").clicked() {
                 crate::jobs::start(state, crate::notice::Operation::Detect, run_detectability);
             }
         });
-        if !can_run && state.job.is_none() {
+        if state.detect_resolution_enabled.is_none() {
+            ui.label("Choose an instrument response to run.");
+        } else if !can_run && state.job.is_none() {
             ui.label("Load nuclear data for the matrix and a trace isotope to run.");
         }
     });
@@ -550,7 +553,8 @@ pub(crate) fn run_detectability(state: &mut AppState) {
         &state.detect_resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
     ) {
-        Ok(rf) => rf,
+        Ok(Some(r)) => nereids_analysis::InstrumentResponse::Measured(r),
+        Ok(None) => nereids_analysis::InstrumentResponse::NoBroadening,
         Err(msg) => {
             state
                 .notices
@@ -578,7 +582,7 @@ pub(crate) fn run_detectability(state: &mut AppState) {
         traces,
         &energies,
         state.detect_temperature_k,
-        res_fn.as_ref(),
+        &res_fn,
         state.detect_i0,
         state.detect_snr_threshold,
     );

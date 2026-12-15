@@ -42,6 +42,7 @@ pub(super) fn state_from_snapshot(
     state.detected_dead_pixels = None;
     state.detected_total = None;
     state.fm_spectrum = None;
+    state.fm_provenance = None;
     state.fm_per_isotope_spectra.clear();
     state.detect_results.clear();
     state.load_error = false;

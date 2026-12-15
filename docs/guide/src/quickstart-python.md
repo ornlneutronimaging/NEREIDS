@@ -145,6 +145,7 @@ report = nereids.trace_detectability(
     trace_ppm=100.0,
     energies=energies,
     i0=1e6,
+    resolution="none",
 )
 
 print(f"Detectable: {report.detectable}")

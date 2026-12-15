@@ -229,9 +229,9 @@ fn advanced_count(state: &AppState) -> usize {
                 .iter()
                 .any(|t| t.colormap != crate::state::Colormap::Viridis),
         ]),
-        GuidedStep::ForwardModel => usize::from(state.fm_resolution_enabled),
+        GuidedStep::ForwardModel => usize::from(state.fm_resolution_enabled == Some(true)),
         GuidedStep::Detectability => count(&[
-            state.detect_resolution_enabled,
+            state.detect_resolution_enabled == Some(true),
             state.detect_snr_threshold != defaults::TRACE_THRESHOLD,
             state.detect_i0 != defaults::INCIDENT_COUNTS,
             state.detect_energy_min != defaults::TOOL_ENERGY_RANGE.0,

@@ -371,7 +371,7 @@ fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     s.notices = Default::default();
     s.guided_step = GuidedStep::ForwardModel;
     guided::forward_model::copy_config_to_fm(s);
-    s.fm_resolution_enabled = true;
+    s.fm_resolution_enabled = Some(true);
     s.fm_resolution_mode = Default::default();
     s.fm_stale = true;
     gui.run_steps(3);
@@ -399,6 +399,7 @@ fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     assert!(s.job.is_none() && s.detect_stale);
     assert!(s.notices.latest.action == Some(crate::notice::Action::Repeat));
     s.detect_matrix_entries[0].endf_status = EndfStatus::Loaded;
+    s.detect_resolution_enabled = Some(false);
     s.detect_energy_min = 20.;
     s.detect_energy_max = 10.;
     gui.run_steps(3);

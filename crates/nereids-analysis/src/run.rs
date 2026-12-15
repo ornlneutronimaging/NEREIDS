@@ -97,7 +97,6 @@ pub(crate) struct Inputs<'a> {
 enum Operation {
     Fit,
     Calibration,
-    Prediction,
 }
 
 impl<'a> Inputs<'a> {
@@ -117,10 +116,7 @@ impl<'a> Inputs<'a> {
         calibration: Option<&'a Calibration>,
         operation: Operation,
     ) -> Result<Self, AnalysisError> {
-        if !matches!(operation, Operation::Prediction)
-            && settings.instrument.is_none()
-            && calibration.is_none()
-        {
+        if settings.instrument.is_none() && calibration.is_none() {
             return Err(AnalysisError::Input(
                 "Choose an instrument response or explicitly select None for no broadening.".into(),
             ));
@@ -362,18 +358,16 @@ pub fn predict_bins(
     calibration: Option<&Calibration>,
     beam: &[f64],
     level: usize,
-) -> Result<Vec<f64>, AnalysisError> {
-    let inputs = Inputs::for_operation(
-        dataset,
-        isotopes,
-        settings,
-        calibration,
-        Operation::Prediction,
-    )?;
-    match settings.path {
+) -> Result<PredictionReport<Arc<Provenance>>, AnalysisError> {
+    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    let predicted = match settings.path {
         FitPath::Transmission => transmission::predict_bins(&inputs, level),
         FitPath::Counts => counts::predict(&inputs, selection, beam, level),
-    }
+    }?;
+    Ok(PredictionReport {
+        predicted,
+        provenance: inputs.provenance,
+    })
 }
 
 pub fn fit(

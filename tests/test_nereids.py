@@ -250,9 +250,14 @@ def test_doppler_broaden(iron):
 
 
 def test_forward_model(iron):
-    direct = nr.analysis.predict(E, [(iron, .00015)], temperature_k=0.)
-    np.testing.assert_array_equal(direct.predicted, nr.forward_model(E, [(iron, .00015)], temperature_k=0.))
-    np.testing.assert_allclose(nr.forward_model(E, [(iron, .00015)], temperature_k=0.),
+    with pytest.raises(ValueError, match="instrument response"):
+        nr.analysis.predict(E, [(iron, .00015)], temperature_k=0.)
+    with pytest.raises(ValueError, match="Gaussian resolution"):
+        nr.forward_model(E, [(iron, .00015)], delta_e_us=.2)
+    direct = nr.analysis.predict(E, [(iron, .00015)], temperature_k=0., resolution="none")
+    assert direct.provenance.instrument == "None"
+    np.testing.assert_array_equal(direct.predicted, nr.forward_model(E, [(iron, .00015)], temperature_k=0., resolution="none"))
+    np.testing.assert_allclose(nr.forward_model(E, [(iron, .00015)], temperature_k=0., resolution="none"),
                                np.exp(-.00015 * slbw(E)), rtol=1e-6)
 
 
@@ -286,9 +291,11 @@ def _trace_contrast():
 
 
 def test_trace_detectability(iron):
+    with pytest.raises(ValueError, match="instrument response"):
+        nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, 100.)], E)
     def detect(ppm, incident, threshold):
         return nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, ppm)], E,
-                                         i0=incident, snr_threshold=threshold)
+                                         i0=incident, snr_threshold=threshold, resolution="none")
 
     for invalid in (-1., np.nan, np.inf):
         with pytest.raises(nr.AnalysisError, match="concentration"):
@@ -306,16 +313,16 @@ def test_trace_detectability(iron):
     for n in (2, 10, 99, 50_001):
         assert len(nr.analysis.energy_grid(1., 100., n)) == n
 
-    report = nr.trace_detectability(iron, .00015, iron, 10000., E, 1e6, temperature_k=0.)
+    report = nr.trace_detectability(iron, .00015, iron, 10000., E, 1e6, temperature_k=0., resolution="none")
     (_, direct), = nr.analysis.detectability([(iron, .00015)], [("Fe-56", iron, 10000.)],
-                                             E, i0=1e6, temperature_k=0.)
+                                             E, i0=1e6, temperature_k=0., resolution="none")
     np.testing.assert_array_equal(direct.delta_t_spectrum, report.delta_t_spectrum)
     assert direct.peak_snr == report.peak_snr
     np.testing.assert_allclose(report.delta_t_spectrum, _trace_contrast(), rtol=1e-6)
 
 
 def test_trace_detectability_survey(iron):
-    (name, report), = nr.trace_detectability_survey(iron, .00015, [iron], 10000., E, 1e6, temperature_k=0.)
+    (name, report), = nr.trace_detectability_survey(iron, .00015, [iron], 10000., E, 1e6, temperature_k=0., resolution="none")
     assert name == "Fe-56"
     snr = _trace_contrast() / np.sqrt(np.exp(-.00015 * slbw(E)) / 1e6)
     assert report.peak_snr == pytest.approx(snr.max())

@@ -441,6 +441,8 @@ class TabulatedResolution:
 class TraceDetectabilityReport:
     """Result of a trace-detectability analysis."""
     @property
+    def provenance(self) -> dict: ...
+    @property
     def delta_t_spectrum(self) -> NDArray[np.float64]:
         """Energy-resolved |ΔT| spectrum for the given concentration."""
         ...
@@ -664,7 +666,7 @@ def fit_transmission(
 def forward_model(
     energies: NDArray[np.float64], isotopes: list[tuple[ResonanceData, float]] | None = None,
     temperature_k: float = ..., flight_path_m: float | None = None, delta_t_us: float | None = None,
-    delta_l_m: float | None = None, resolution: TabulatedResolution | IkedaCarpenter | None = None,
+    delta_l_m: float | None = None, resolution: TabulatedResolution | IkedaCarpenter | Literal["none"] | None = None,
     delta_e_us: float | None = None, groups: list[tuple[IsotopeGroup, float]] | None = None,
 ) -> NDArray[np.float64]:
     """Compute transmission for a sample of isotopes or isotope groups."""
@@ -777,7 +779,7 @@ def trace_detectability(
     matrix: ResonanceData, matrix_density: float, trace: ResonanceData, trace_ppm: float,
     energies: NDArray[np.float64], i0: float, temperature_k: float = ..., flight_path_m: float | None = None,
     delta_t_us: float | None = None, delta_l_m: float | None = None,
-    resolution: TabulatedResolution | IkedaCarpenter | None = None, delta_e_us: float | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | Literal["none"] | None = None, delta_e_us: float | None = None,
     snr_threshold: float = ...,
 ) -> TraceDetectabilityReport:
     """Estimate the detectability of a trace isotope in a matrix."""
@@ -786,7 +788,7 @@ def trace_detectability_survey(
     matrix: ResonanceData, matrix_density: float, trace_candidates: list[ResonanceData], trace_ppm: float,
     energies: NDArray[np.float64], i0: float, temperature_k: float = ..., flight_path_m: float | None = None,
     delta_t_us: float | None = None, delta_l_m: float | None = None,
-    resolution: TabulatedResolution | IkedaCarpenter | None = None, delta_e_us: float | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | Literal["none"] | None = None, delta_e_us: float | None = None,
     snr_threshold: float = ...,
 ) -> list[tuple[str, TraceDetectabilityReport]]:
     """Estimate detectability for each trace isotope in a common matrix."""

@@ -92,7 +92,6 @@ fn source(op: Operation) -> GuidedStep {
         _ => GuidedStep::Load,
     }
 }
-
 fn submit(s: &mut AppState, op: Operation, root: &std::path::Path) {
     let root = root.to_owned();
     let file = root.join("missing-flight-path.h5");
@@ -167,6 +166,7 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path) {
             }
             Forward => {
                 guided::forward_model::copy_config_to_fm(s);
+                s.fm_resolution_enabled = Some(false);
                 guided::forward_model::predict_spectrum(s);
             }
             Detect => {
@@ -180,7 +180,7 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path) {
                     endf_status: crate::state::EndfStatus::Loaded,
                 });
                 s.detect_n_energy_points = 100;
-
+                s.detect_resolution_enabled = Some(false);
                 guided::detectability::run_detectability(s);
             }
             Fetch => crate::jobs::receive(
@@ -278,7 +278,6 @@ pub(super) fn held_frame(gui: &mut Gui, deadline: Option<Instant>) {
     frame(gui, deadline);
     assert!(gui.state().state.job.is_some());
 }
-
 fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Option<Duration>, operations: &[Operation]) {
     let _ = copy_fixture(root, "missing-flight-path.h5");
     let s = &mut gui.state_mut().state;
@@ -292,6 +291,7 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Option<Duration>, operatio
     s.detect_results.push((
         crate::theme::Curve::new("Fe-56", 26, 56),
         nereids_analysis::DetectabilityReport {
+            provenance: nereids_analysis::InstrumentResponse::NoBroadening.provenance(),
             energies: vec![1.],
             delta_t_spectrum: vec![0.],
             peak_delta_t_per_ppm: 0.,

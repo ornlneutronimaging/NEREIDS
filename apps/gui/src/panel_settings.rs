@@ -265,7 +265,7 @@ pub(crate) fn settings(
         state.calibration.as_ref(),
         || {
             crate::widgets::design::build_resolution_function(
-                state.resolution_enabled,
+                Some(state.resolution_enabled),
                 &state.resolution_mode,
                 state.geometry.flight_path_m.unwrap_or_default(),
             )

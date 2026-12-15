@@ -198,6 +198,13 @@ def compute_cross_sections(
     }
 
 
+def _prediction_response(resolution):
+    options = _resolution_kwargs(Path.cwd(), {"resolution": resolution})
+    if "family" in options:
+        options["resolution"] = options.pop("family")
+    return options
+
+
 @mcp.tool()
 def compute_transmission(
     isotope: str,
@@ -206,6 +213,7 @@ def compute_transmission(
     energy_max: float = defaults.energy_max,
     n_points: int = defaults.points,
     temperature_k: float = defaults.temperature_k,
+    resolution: str | dict | None = None,
 ) -> dict:
     """Compute transmission spectrum for a single isotope.
 
@@ -217,6 +225,7 @@ def compute_transmission(
     energy_max: Maximum energy in eV.
     n_points: Number of energy points.
     temperature_k: Sample temperature in Kelvin (0 = no Doppler broadening).
+    resolution: Gaussian or tabulated response settings, or "none" for no broadening.
 
     Returns
     -------
@@ -226,11 +235,12 @@ def compute_transmission(
         raise ValueError(f"Isotope {isotope!r} not loaded. Call load_endf first.")
     energies = energy_grid(energy_min, energy_max, n_points)
     t = nereids.forward_model(
-        energies, [(data, thickness)], temperature_k=temperature_k
+        energies, [(data, thickness)], temperature_k=temperature_k, **_prediction_response(resolution)
     )
     return {
         "energies": energies.tolist(),
         "transmission": t.tolist(),
+        "provenance": t.provenance,
     }
 
 
@@ -241,6 +251,7 @@ def forward_model(
     energy_max: float = defaults.energy_max,
     n_points: int = defaults.points,
     temperature_k: float = defaults.temperature_k,
+    resolution: str | dict | None = None,
 ) -> dict:
     """Compute multi-isotope transmission forward model.
 
@@ -253,6 +264,7 @@ def forward_model(
     energy_max: Maximum energy in eV.
     n_points: Number of energy points.
     temperature_k: Sample temperature in Kelvin (0 = no Doppler broadening).
+    resolution: Gaussian or tabulated response settings, or "none" for no broadening.
 
     Returns
     -------
@@ -270,10 +282,11 @@ def forward_model(
             raise ValueError(f"Isotope {key!r} not loaded. Call load_endf first.")
         iso_list.append((data, thickness))
     energies = energy_grid(energy_min, energy_max, n_points)
-    t = nereids.forward_model(energies, iso_list, temperature_k=temperature_k)
+    t = nereids.forward_model(energies, iso_list, temperature_k=temperature_k, **_prediction_response(resolution))
     return {
         "energies": energies.tolist(),
         "transmission": t.tolist(),
+        "provenance": t.provenance,
     }
 
 
@@ -289,6 +302,7 @@ def detect_isotopes(
     i0: float = defaults.incident,
     temperature_k: float = defaults.temperature_k,
     snr_threshold: float = defaults.threshold,
+    resolution: str | dict | None = None,
 ) -> list[dict]:
     """Analyze detectability of trace isotopes in a matrix.
 
@@ -304,6 +318,7 @@ def detect_isotopes(
     i0: Neutron fluence (counts per bin).
     temperature_k: Sample temperature in Kelvin.
     snr_threshold: Minimum SNR for "detectable" verdict.
+    resolution: Gaussian or tabulated response settings, or "none" for no broadening.
 
     Returns
     -------
@@ -330,10 +345,12 @@ def detect_isotopes(
         i0,
         temperature_k=temperature_k,
         snr_threshold=snr_threshold,
+        **_prediction_response(resolution),
     )
     return [
         {
             "isotope": name,
+            "provenance": report.provenance,
             "detectable": report.detectable,
             "peak_snr": report.peak_snr,
             "peak_energy_ev": report.peak_energy_ev,

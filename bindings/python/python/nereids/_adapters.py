@@ -227,7 +227,10 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
         except (TypeError, ValueError):
             callback = lambda done, total, statistic: progress(done, total)
     if mode == "predict":
-        return a._run(mode, data, selection, items, settings, calibration, callback, prediction)
+        values, provenance = a._run(mode, data, selection, items, settings, calibration, callback, prediction)
+        result = np.asarray(values).view(a._Prediction)
+        result.provenance = provenance
+        return result
     if mode == "calibrate":
         report = a.calibrate(data, selection, items, settings, callback, calibration=calibration)
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"

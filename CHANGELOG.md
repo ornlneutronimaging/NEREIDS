@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Fits, maps and calibrations require an instrument response. The GUI starts
   with no selection. Choose **None** or pass `family="none"` in Python to
   record an explicit choice of no broadening.
+- Predictions and detectability calculations require an instrument response.
+  Select None to calculate without instrument broadening.
 
 - Counts fits, maps and calibrations estimate the incident beam independently
   in each time bin. Response averages use measured open-beam rates by default.

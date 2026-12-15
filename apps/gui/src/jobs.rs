@@ -312,7 +312,13 @@ fn commit(
                 spatial_result,
                 counts_spatial
             ),
-            Forward => apply!(w, fm_spectrum, fm_per_isotope_spectra, fm_energies),
+            Forward => apply!(
+                w,
+                fm_spectrum,
+                fm_provenance,
+                fm_per_isotope_spectra,
+                fm_energies
+            ),
             Detect => apply!(w, detect_results),
             Fetch => apply!(
                 w,
@@ -356,6 +362,7 @@ fn commit(
                 let tools = apply!(
                     w,
                     fm_spectrum,
+                    fm_provenance,
                     fm_per_isotope_spectra,
                     fm_energies,
                     fm_isotope_entries,

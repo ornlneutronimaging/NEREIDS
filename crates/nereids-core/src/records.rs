@@ -244,12 +244,20 @@ impl MapReport {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PredictionReport {
+pub struct PredictionProvenance {
+    pub instrument: TransmissionInstrument,
+    pub flight_path_m: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PredictionReport<P = PredictionProvenance> {
     pub predicted: Vec<f64>,
+    pub provenance: P,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DetectabilityReport {
+    pub provenance: PredictionProvenance,
     pub energies: Vec<f64>,
     pub delta_t_spectrum: Vec<f64>,
     pub peak_delta_t_per_ppm: f64,
