@@ -84,6 +84,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         status[p] = UNVISITED;
     }
     MapReport {
+        region_warning: None,
         complete: false,
         threads_used: Some(0),
         provenance: input.provenance.clone(),
@@ -218,12 +219,14 @@ pub(crate) fn calibration_report(
         nereids_physics::calibration::Calibration,
         nereids_physics::calibration::CalibrationStatistics,
     ),
+    region_warning: Option<String>,
     bin_averaged: bool,
     errors_scaled_by_residual_variance: bool,
     provenance: std::sync::Arc<Provenance>,
 ) -> CalibrationReport {
     use nereids_physics::calibration::FitStatistic;
     CalibrationReport {
+        region_warning,
         errors_conditional: !s.bound_parameters.is_empty(),
         bound_parameters: s.bound_parameters,
         flux_weighting: provenance.flux_weighting.clone(),

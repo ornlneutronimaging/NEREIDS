@@ -139,6 +139,8 @@ fn write<T: Serialize>(file: &hdf5::File, path: &str, value: Option<&T>) -> Resu
 #[serde(remote = "FitReport")]
 struct TextFields {
     #[serde(default)]
+    region_warning: Option<String>,
+    #[serde(default)]
     fitted_calibration: Option<SavedCalibration>,
     #[serde(default)]
     parameter_names: Vec<String>,

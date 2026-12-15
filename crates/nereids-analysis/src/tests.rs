@@ -579,6 +579,7 @@ fn embedded_project_matches_library_calls() {
         provenance: None,
         bound_parameters: vec![],
         errors_conditional: false,
+        region_warning: None,
         flux_weighting: "uniform".into(),
         threads_used: Some(1),
         calibration: crate::calibration::save(&saved_cal),

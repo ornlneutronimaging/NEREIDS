@@ -36,6 +36,8 @@ pub struct Dataset {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SpectrumData {
+    #[serde(default)]
+    pub region_warning: Option<String>,
     pub selection: Selection,
     pub axis: Axis,
     pub values: Vec<f64>,
@@ -44,6 +46,8 @@ pub struct SpectrumData {
     pub counts: Option<[Vec<f64>; 2]>,
     pub pixels: usize,
 }
+
+pub const PIXEL_MEAN_WARNING: &str = "Region spectrum is a mean of pixel transmissions. Without counts, low-count bias cannot be checked.";
 
 impl Dataset {
     pub fn shape(&self) -> (usize, usize, usize) {

@@ -61,6 +61,7 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub region_warning: Option<&'static str>,
     pub max_pre_origin_fraction: f64,
     pub undetermined: Vec<Role>,
     pub dropped_infinite_sigma: usize,
@@ -393,6 +394,7 @@ impl<'a> Prepared<'a> {
                 max_pre_origin_fraction.max(model.pre_origin_fraction(p, mask)?);
         }
         Ok(TransmissionFit {
+            region_warning: None,
             max_pre_origin_fraction,
             undetermined: self
                 .entries
@@ -565,9 +567,9 @@ fn fit_cached<'a>(
 mod estimates;
 mod map;
 pub use map::{
-    PixelAxis, Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
-    map_transmission_with_control, map_transmission_with_region, visit_transmission_map,
-    visit_transmission_pixels,
+    PixelAxis, Progress, RegionNuisance, RegionSpectrum, TransmissionCube, TransmissionMap,
+    map_transmission, map_transmission_with_control, map_transmission_with_region,
+    visit_transmission_map, visit_transmission_pixels, visit_transmission_pixels_with_spectrum,
 };
 
 pub struct Reference<'a> {
