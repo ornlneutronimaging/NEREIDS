@@ -696,7 +696,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     state.export_format = crate::state::ExportFormat::Markdown;
     feedback::export(state);
     let report = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
-    assert!(report.contains("| Hf | 1.000000e0 |"));
+    configuration::check_statistics(&report);
     assert!(report.contains("| Fe-56 | 2.000000e0 |"));
     assert!(report.contains("| W | 3.000000e0 |"));
     state.export_format = crate::state::ExportFormat::Hdf5;

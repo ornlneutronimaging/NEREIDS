@@ -50,6 +50,7 @@ pub(crate) struct MapDisplay {
     pub(crate) baseline_e_ref_ev: Option<f64>,
     pub(crate) baseline_maps: Option<[Array2<f64>; 3]>,
     pub(crate) warnings: Vec<String>,
+    pub(crate) pixel_counts: Option<nereids_analysis::PixelCounts>,
     pub(crate) n_converged: usize,
     pub(crate) n_total: usize,
     pub(crate) n_failed: usize,
@@ -110,6 +111,23 @@ impl SpectrumDisplay {
 }
 
 impl MapDisplay {
+    pub(crate) fn outcomes(&self) -> String {
+        let Some(c) = self.pixel_counts else {
+            return format!(
+                "Converged: {}. Other pixel outcomes unavailable.",
+                self.converged_map.iter().filter(|&&v| v).count()
+            );
+        };
+        let masked = self.converged_map.len().saturating_sub(self.n_total);
+        let unfinished = self
+            .n_total
+            .saturating_sub(self.n_converged + c.roundoff + self.n_failed);
+        format!(
+            "Converged: {} · stopped at round-off: {} · failed: {} · masked: {masked} · cancelled or unvisited: {}\nAmong fitted pixels: {} on a bound · {} with a parameter not estimable. These counts can overlap.",
+            self.n_converged, c.roundoff, self.n_failed, unfinished, c.on_bound, c.not_estimable
+        )
+    }
+
     pub(crate) fn has_fit(&self, p: (usize, usize)) -> bool {
         match &self.report {
             Some(map) => map.status.get(p) == Some(&nereids_analysis::FITTED),
@@ -170,12 +188,8 @@ impl MapDisplay {
             map.status[p] == code::FITTED && map.termination[p] != nereids_analysis::ROUNDOFF_CODE
         });
         let n_converged = converged_map.iter().filter(|&&v| v).count();
-        let roundoff = map
-            .status_counts
-            .get("fitted")
-            .copied()
-            .unwrap_or(0)
-            .saturating_sub(n_converged);
+        let counts_by_pixel = nereids_analysis::pixel_counts(&map);
+        let roundoff = counts_by_pixel.roundoff;
         let n_total = map.status.len() - map.status_counts.get("masked").copied().unwrap_or(0);
         let counts = (map.provenance.settings.path == nereids_analysis::FitPath::Counts)
             .then(|| map.clone());
@@ -196,6 +210,7 @@ impl MapDisplay {
             }),
             n_total,
             n_converged,
+            pixel_counts: Some(counts_by_pixel),
             n_failed: map
                 .status
                 .iter()
