@@ -326,6 +326,7 @@ impl Resolution {
             });
         }
         let clamp = match self {
+            Self::IkedaCarpenter(ic) if ic.automatic => light,
             Self::IkedaCarpenter(ic) => floor.min(scale.tof_us(*ic.ref_energies().last().unwrap())),
             _ => floor,
         };

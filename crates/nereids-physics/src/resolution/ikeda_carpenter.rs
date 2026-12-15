@@ -242,6 +242,8 @@ impl SynthesisGrid {
 
 #[derive(Debug, Clone)]
 pub struct IkedaCarpenter {
+    pub coverage: super::KernelCoverage,
+    pub automatic: bool,
     params: IkedaCarpenterParams,
     grid: SynthesisGrid,
     pub(super) flight_path_m: f64,
@@ -252,7 +254,7 @@ pub struct IkedaCarpenter {
 impl IkedaCarpenter {
     /// Construct a moderator with positive finite rates and a storage fraction in [0, 1].
     ///
-    /// Endpoint rates apply outside the reference energies. Burst and channel widths are symmetric folds of the emission delay.
+    /// Outside the synthesis grid, endpoint rates require explicit nearest coverage. Burst and channel widths are symmetric folds of the emission delay.
     pub fn new(
         params: IkedaCarpenterParams,
         flight_path_m: f64,
@@ -324,6 +326,8 @@ impl IkedaCarpenter {
         }
 
         let mut result = Self {
+            coverage: Default::default(),
+            automatic: false,
             params,
             grid: grid.clone(),
             flight_path_m,
@@ -344,9 +348,14 @@ impl IkedaCarpenter {
         let kernels = self
             .refs
             .iter()
-            .map(|&e| self.kernel_at(e))
+            .map(|&e| synth_kernel(&self.params, self.grid.n_tau, e))
             .collect::<Result<_, _>>()?;
-        TabulatedResolution::from_kernels(self.refs.to_vec(), kernels, self.flight_path_m)
+        let mut table =
+            TabulatedResolution::from_kernels(self.refs.to_vec(), kernels, self.flight_path_m)?;
+        if self.coverage.allows_nearest() {
+            table.coverage = super::KernelCoverage::nearest();
+        }
+        Ok(table)
     }
 
     #[must_use]
@@ -368,8 +377,44 @@ impl IkedaCarpenter {
         margin_of(&self.params) == 0.
     }
 
+    pub(super) fn check_range(&self, low: f64, high: f64) -> Result<(), ResolutionError> {
+        if self.automatic {
+            for e in [low, high] {
+                let p = self.pulse(e);
+                if !p.alpha.is_finite() || p.alpha <= 0. {
+                    return Err(ResolutionError::InvalidRate);
+                }
+                if !(0.0..=1.0).contains(&p.r) {
+                    return Err(ResolutionError::InvalidFormat(
+                        "Choose a storage fraction between zero and one.".into(),
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        self.coverage.check(
+            "moderator grid",
+            &[self.grid.e_min_ev, self.grid.e_max_ev],
+            low,
+            high,
+        )
+    }
+
     pub(super) fn energy(&self, energy: f64) -> f64 {
         let refs = self.ref_energies();
+        if self.automatic {
+            // The diagnostic below light arrival holds the last representable pulse.
+            let e = if energy == f64::MAX {
+                let scale = nereids_core::units::EnergyScale::nominal(self.flight_path_m());
+                scale.energy_ev(scale.light_time_us().next_up())
+            } else {
+                energy
+            };
+            let p = self.pulse(e);
+            if p.alpha.is_finite() && p.alpha > 0. && (0.0..=1.0).contains(&p.r) {
+                return e;
+            }
+        }
         energy.clamp(refs[0], refs[refs.len() - 1])
     }
 
@@ -398,7 +443,7 @@ impl IkedaCarpenter {
     pub(super) fn decreasing_after(&self) -> f64 {
         let refs = self.ref_energies();
         let a = self.pulse(refs[0]);
-        let b = self.pulse(refs[refs.len() - 1]);
+        let b = self.pulse(self.energy(f64::MAX));
         let slow = Pulse {
             alpha: a.alpha.min(b.alpha),
             beta: a.beta,
@@ -453,7 +498,20 @@ impl IkedaCarpenter {
         for j in 0..=refs.len() {
             let a = j.saturating_sub(1);
             let b = j.min(refs.len() - 1);
-            let (lo, hi) = self.delay_bounds[j];
+            let (lo, mut hi) = self.delay_bounds[j];
+            if self.automatic && (j == 0 || j == refs.len()) {
+                let e = if j == 0 {
+                    scale.energy_ev(late - lo)
+                } else {
+                    f64::MAX
+                };
+                let e = self.energy(e);
+                let pulse = self.pulse(e);
+                let endpoint = self.pulse(refs[b]);
+                if pulse.alpha < endpoint.alpha || pulse.r > endpoint.r {
+                    hi = hi.max(pulse.tail_quantile(f64::EPSILON) - lo);
+                }
+            }
             let first = if j == refs.len() {
                 0.0
             } else {
@@ -476,6 +534,10 @@ impl IkedaCarpenter {
 
     /// Sample the emission delay in microseconds and its density per microsecond.
     pub fn kernel_at(&self, energy_ev: f64) -> Result<(Vec<f64>, Vec<f64>), ResolutionError> {
+        if !energy_ev.is_finite() || energy_ev <= 0. {
+            return Err(ResolutionError::UnsortedEnergies);
+        }
+        self.check_range(energy_ev, energy_ev)?;
         synth_kernel(&self.params, self.grid.n_tau, self.energy(energy_ev))
     }
 }

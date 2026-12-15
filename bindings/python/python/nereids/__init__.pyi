@@ -208,14 +208,15 @@ class EnergyLaw:
     def sqrt_e(a0: float, a1: float) -> EnergyLaw:
         """`a0·√(E[eV]) + a1` — leading epithermal scaling of the fast rate α(E)."""
         ...
-
 class IkedaCarpenter:
     """Moderator resolution on the emission clock, with optional burst and channel broadening."""
     def __init__(
         self, flight_path_m: float, e_min_ev: float, e_max_ev: float, alpha: EnergyLaw, beta: float,
         r: EnergyLaw, n_energies: int = 64, n_tau: int = 600, burst_sigma_us: float | None = None,
-        channel_fwhm_us: float | None = None,
+        channel_fwhm_us: float | None = None, *, extend_response_nearest: bool = False,
     ) -> None: ...
+    @property
+    def extend_response_nearest(self) -> bool: ...
     def as_tabulated(self, /) -> TabulatedResolution:
         """The synthesized tabulated kernel — pass this anywhere a loaded resolution file (`TabulatedResolution`) is accepted."""
         ...
@@ -230,7 +231,6 @@ class IkedaCarpenter:
     def n_energies(self) -> int:
         """Number of synthesized reference energies."""
         ...
-
 class IsotopeGroup:
     """Isotopes sharing one areal density in specified fractional proportions."""
     @staticmethod

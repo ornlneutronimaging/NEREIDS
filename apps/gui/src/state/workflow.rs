@@ -230,6 +230,8 @@ pub(crate) enum ResolutionMode {
     Moderator {
         shape: [Option<f64>; 6],
         grid: (f64, f64, usize, usize),
+        automatic: bool,
+        nearest: bool,
     },
     /// Analytical Gaussian: Δt (μs) and ΔL (m).
     Gaussian {
@@ -246,6 +248,16 @@ pub(crate) enum ResolutionMode {
 }
 
 impl ResolutionMode {
+    pub(crate) fn automatic_grid(&self) -> bool {
+        matches!(
+            self,
+            Self::Moderator {
+                automatic: true,
+                ..
+            }
+        )
+    }
+
     pub(crate) fn same_pulse(&self, other: &Self) -> bool {
         match (self, other) {
             (
@@ -288,12 +300,15 @@ impl ResolutionMode {
         Self::Moderator {
             shape: [None; 6],
             grid: nereids_analysis::defaults::MODERATOR_GRID,
+            automatic: true,
+            nearest: false,
         }
     }
     pub(crate) fn instrument(&self) -> Option<nereids_analysis::TransmissionInstrument> {
         let Self::Moderator {
             shape,
             grid: (lo, hi, ne, nt),
+            ..
         } = self
         else {
             return None;
@@ -311,9 +326,20 @@ impl ResolutionMode {
 impl PartialEq for ResolutionMode {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Moderator { shape: a, grid: x }, Self::Moderator { shape: b, grid: y }) => {
-                a == b && x == y
-            }
+            (
+                Self::Moderator {
+                    shape: a,
+                    grid: x,
+                    automatic: i,
+                    nearest: p,
+                },
+                Self::Moderator {
+                    shape: b,
+                    grid: y,
+                    automatic: j,
+                    nearest: q,
+                },
+            ) => a == b && x == y && p == q && i == j,
             (
                 Self::Gaussian {
                     delta_t_us: dt1,

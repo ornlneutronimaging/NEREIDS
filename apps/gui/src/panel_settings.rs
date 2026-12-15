@@ -1,4 +1,4 @@
-use crate::state::{AppState, FitInput};
+use crate::state::{AppState, FitInput, ResolutionMode};
 use FitParameter::Free;
 use nereids_io::project::settings::{FitGroup, FitParameter, FitSettings, SpectrumSettings};
 
@@ -92,8 +92,17 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
     settings
 }
 
+fn pulse_settings(state: &AppState, panel: &mut FitSettings) {
+    panel.automatic_moderator_grid = state.resolution_mode.automatic_grid();
+    panel.extend_response_nearest = extend_response(state);
+}
+
 fn extend_response(state: &AppState) -> bool {
-    matches!(&state.resolution_mode,crate::state::ResolutionMode::Tabulated { data:Some(t),.. } if t.coverage.allows_nearest())
+    match &state.resolution_mode {
+        ResolutionMode::Tabulated { data: Some(t), .. } => t.coverage.allows_nearest(),
+        ResolutionMode::Moderator { nearest, .. } => *nearest,
+        _ => false,
+    }
 }
 
 pub(crate) fn transmission(state: &AppState) -> FitSettings {
@@ -102,7 +111,7 @@ pub(crate) fn transmission(state: &AppState) -> FitSettings {
     } else {
         active_transmission(state)
     };
-    panel.extend_response_nearest = extend_response(state);
+    pulse_settings(state, &mut panel);
     sync_geometry(&mut panel, state.fit_energy_scale, state.geometry);
     panel
 }
@@ -130,7 +139,7 @@ fn active_transmission(state: &AppState) -> FitSettings {
 pub(crate) fn counts(state: &AppState) -> FitSettings {
     let mut panel = state.counts_settings.clone();
     panel.spectrum = spectrum(state, &panel.spectrum, state.counts_fit_anorm);
-    panel.extend_response_nearest = extend_response(state);
+    pulse_settings(state, &mut panel);
     panel.max_iterations = state.counts_max_iterations;
     panel
 }
@@ -302,7 +311,7 @@ pub(crate) fn settings(
     if state.resolution_enabled && settings.instrument.is_none() && state.calibration.is_none() {
         settings.instrument = state.resolution_mode.instrument();
     }
-    settings.extend_response_nearest = extend_response(state);
+    pulse_settings(state, &mut settings);
     nereids_analysis::calibration::select_instrument(
         &mut settings,
         state.calibration.as_ref(),

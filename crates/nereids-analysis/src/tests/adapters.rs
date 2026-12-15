@@ -1,7 +1,7 @@
 mod errors;
 use super::*;
 use crate::run::Inputs;
-pub(super) use errors::{error_details, solver_errors};
+pub(super) use errors::{error_details, file_errors, solver_errors};
 use nereids_core::units::EnergyScale;
 use nereids_transmission::{Instrument, Parameter as T};
 

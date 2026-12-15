@@ -41,6 +41,7 @@ pub fn save_resolution(resolution: &Resolution) -> SavedResolution {
             let p = ic.params();
             let g = ic.synthesis_grid();
             SavedResolution::Moderator {
+                automatic: ic.automatic,
                 alpha: save_law(&p.alpha),
                 beta: p.beta,
                 storage: save_law(&p.r),
@@ -86,6 +87,7 @@ pub(crate) fn resolution(stored: SavedResolution, path: f64) -> Result<Resolutio
                 .map(|t| Resolution::Tabulated(t.into()))
         }
         SavedResolution::Moderator {
+            automatic,
             alpha,
             beta,
             storage,
@@ -109,7 +111,10 @@ pub(crate) fn resolution(stored: SavedResolution, path: f64) -> Result<Resolutio
                 n_tau,
             },
         )
-        .map(|ic| Resolution::IkedaCarpenter(ic.into())),
+        .map(|mut ic| {
+            ic.automatic = automatic;
+            Resolution::IkedaCarpenter(ic.into())
+        }),
     }
     .map_err(AnalysisError::from)
 }
@@ -219,6 +224,7 @@ pub fn moderator(
     }
     resolution(
         SavedResolution::Moderator {
+            automatic: false,
             alpha: SavedLaw::SqrtE(a, b),
             beta,
             storage: SavedLaw::Constant(storage),
@@ -274,6 +280,10 @@ impl crate::run::Inputs<'_> {
         use nereids_transmission::Instrument;
         match instrument {
             Instrument::Fixed(r) => r.set_coverage(self.coverage.clone()),
+            Instrument::Moderator(m) => {
+                m.automatic = self.settings.automatic_moderator_grid;
+                m.coverage = self.coverage.clone();
+            }
             Instrument::Tabulated { base, .. } => {
                 std::sync::Arc::make_mut(base).coverage = self.coverage.clone()
             }

@@ -66,6 +66,7 @@ def _instrument(settings, time, path, resolution, family, shape, grid, reference
     elif family == "moderator":
         if shape is None or len(shape) != 6 or any(v is None for v in shape):
             raise _input(_policy["moderator_input"])
+        settings.automatic_moderator_grid = grid is None
         if grid is None:
             grid = defaults.moderator_grid
         if len(grid) != 4:

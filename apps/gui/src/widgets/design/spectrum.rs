@@ -156,13 +156,23 @@ pub(crate) fn build_resolution_function(
         ResolutionMode::Moderator {
             shape,
             grid: (lo, hi, ne, nt),
+            automatic,
+            nearest,
         } if shape.iter().all(Option::is_some) => nereids_analysis::calibration::moderator(
             flight_path_m,
             shape.map(Option::unwrap),
             [*lo, *hi],
             [*ne, *nt],
         )
-        .map(Some),
+        .map(|mut r| {
+            if let Resolution::IkedaCarpenter(ic) = &mut r {
+                std::sync::Arc::make_mut(ic).automatic = *automatic;
+            }
+            if *nearest {
+                r.set_coverage(nereids_physics::resolution::KernelCoverage::nearest());
+            }
+            Some(r)
+        }),
         ResolutionMode::Moderator { .. } => Err(nereids_analysis::AnalysisError::Input(
             crate::notice::operation::MISSING_MODERATOR.into(),
         )),

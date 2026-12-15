@@ -125,6 +125,8 @@ pub enum SavedResolution {
         kernels: Vec<(Vec<f64>, Vec<f64>)>,
     },
     Moderator {
+        #[serde(default)]
+        automatic: bool,
         alpha: SavedLaw,
         beta: f64,
         storage: SavedLaw,
@@ -217,6 +219,8 @@ pub struct FitSettings {
     pub extend_flux_nearest: bool,
     #[serde(default)]
     pub extend_response_nearest: bool,
+    #[serde(default)]
+    pub automatic_moderator_grid: bool,
     pub nodes_per_bin: usize,
     pub max_iterations: usize,
     #[serde(default)]
@@ -335,6 +339,7 @@ impl FitSettings {
             background_scales: [FitParameter::Fixed(0.); 2],
             extend_flux_nearest: false,
             extend_response_nearest: false,
+            automatic_moderator_grid: false,
             uniform_flux: false,
             nodes_per_bin: 0,
             max_iterations: 0,

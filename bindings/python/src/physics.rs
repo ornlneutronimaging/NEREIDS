@@ -162,6 +162,7 @@ impl PyIkedaCarpenter {
         n_tau = 600,
         burst_sigma_us = None,
         channel_fwhm_us = None,
+        *,extend_response_nearest=false,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -175,6 +176,7 @@ impl PyIkedaCarpenter {
         n_tau: usize,
         burst_sigma_us: Option<f64>,
         channel_fwhm_us: Option<f64>,
+        extend_response_nearest: bool,
     ) -> PyResult<Self> {
         for (name, v) in [
             ("burst_sigma_us", burst_sigma_us),
@@ -201,13 +203,20 @@ impl PyIkedaCarpenter {
             n_energies,
             n_tau,
         };
-        let ic = IkedaCarpenter::new(params, flight_path_m, &grid)
+        let mut ic = IkedaCarpenter::new(params, flight_path_m, &grid)
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+        if extend_response_nearest {
+            ic.coverage = resolution::KernelCoverage::nearest();
+        }
         Ok(Self {
             inner: Arc::new(ic),
         })
     }
 
+    #[getter]
+    fn extend_response_nearest(&self) -> bool {
+        self.inner.coverage.allows_nearest()
+    }
     /// The synthesized tabulated kernel — pass this anywhere a loaded
     /// resolution file (`TabulatedResolution`) is accepted.
     fn as_tabulated(&self) -> PyResult<PyTabulatedResolution> {
@@ -223,10 +232,22 @@ impl PyIkedaCarpenter {
     /// Sample emission delays in microseconds and densities in inverse microseconds.
     ///
     /// Symmetric burst or channel broadening can give negative offsets.
-    fn kernel_at(&self, energy_ev: f64) -> PyResult<(Vec<f64>, Vec<f64>)> {
-        self.inner
+    fn kernel_at(&self, py: Python<'_>, energy_ev: f64) -> PyResult<(Vec<f64>, Vec<f64>)> {
+        let values = self
+            .inner
             .kernel_at(energy_ev)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+        let g = self.inner.synthesis_grid();
+        let used = energy_ev.clamp(g.e_min_ev, g.e_max_ev);
+        if used != energy_ev {
+            py.import("warnings")?.call_method1(
+                "warn",
+                (format!(
+                    "Moderator grid extended from {used} to {energy_ev} eV."
+                ),),
+            )?;
+        }
+        Ok(values)
     }
 
     /// Flight path length in meters.

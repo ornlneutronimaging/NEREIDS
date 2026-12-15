@@ -231,10 +231,32 @@ def _counts_calibration(t0_us=(0., -.2, .2), **instrument):
 def test_moderator_roles():
     moderator = nereids.IkedaCarpenter(
         10., 1., 200., nereids.EnergyLaw.const(1.), .25, nereids.EnergyLaw.const(.25), 2, 400)
-    held = _counts_calibration(resolution=moderator, family="fixed")
+    with pytest.raises(ValueError, match="Use nearest pulse outside the grid.*extend_response_nearest"):
+        moderator.kernel_at(201.)
+    nearest = nereids.IkedaCarpenter(
+        10., 1., 200., nereids.EnergyLaw.const(1.), .25, nereids.EnergyLaw.const(.25),
+        2, 400, extend_response_nearest=True)
+    with pytest.warns(UserWarning, match="200 to 201 eV"):
+        assert nearest.kernel_at(201.) == nearest.kernel_at(200.)
+    short = dict(family="moderator", flight_path_m=10., grid=(5., 45., 8, 150),
+                 shape=[.48, .27, .2, 0., 0., 0.], temperature_k=0., t0_us=0.)
+    for path in ("counts", "transmission"):
+        def predict(**choice):
+            edges = [102., 103., 104.]
+            isotopes = [(_isotope(), .00015)]
+            if path == "counts":
+                return nereids.predict_counts(edges, [100, 100], isotopes, c=1., **short, **choice)
+            return nereids.predict_binned_transmission(edges, isotopes, **short, **choice)
+        with pytest.raises(nereids.AnalysisError, match="Use nearest pulse outside the grid.*extend_response_nearest"):
+            predict()
+        spans = predict(extend_response_nearest=True).provenance["extensions"]
+        span, = [x for x in spans if x["unit"] == "eV"]
+        assert (span["table"], span["unit"], span["start"]) == ("moderator grid", "eV", 45.)
+        assert span["end"] > 50.
+    held = _counts_calibration(resolution=moderator, family="fixed", extend_response_nearest=True)
     assert held["covariance_roles"] == ["TimeZero"] and held["moderator"][1] == .25
     fitted = _counts_calibration(
-        flight_path_m=10., family="moderator", grid=(1., 200., 2, 400), normalization=(1.,0.,0.),
+        flight_path_m=10., family="moderator", extend_response_nearest=True, grid=(1., 200., 2, 400), normalization=(1.,0.,0.),
         shape=[(.2, .1, .3), 1., .25, .25, 0., 0.])
     assert fitted["covariance_roles"] == ["TimeZero", "AlphaSqrt"]
 
