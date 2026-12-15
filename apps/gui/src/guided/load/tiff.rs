@@ -43,6 +43,7 @@ fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
     suffix
 }
 
+use crate::notice::Operation;
 use nereids_io::spectrum::SpectrumFormat;
 
 #[derive(Clone, Default)]
@@ -54,6 +55,36 @@ pub(crate) struct Inputs {
     sample: String,
     pub(super) beam: String,
     pub(super) uncertainty: String,
+}
+
+impl Inputs {
+    pub(crate) fn question(&self, op: Operation) -> bool {
+        match op {
+            Operation::Tiff => self.pending.is_some() || self.reload,
+            Operation::Axis => self.axis.is_some(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn choosing(&self) -> bool {
+        self.pending.is_some() || self.axis.is_some() || self.reload
+    }
+}
+
+fn start_choice(
+    state: &mut AppState,
+    op: Operation,
+    load: impl FnOnce(&mut AppState) + Send + 'static,
+) {
+    if crate::jobs::busy(state) {
+        return;
+    }
+    crate::jobs::start(state, op, load);
+    if state.job.is_some() {
+        state.tiff.pending = None;
+        state.tiff.axis = None;
+        state.tiff.reload = false;
+    }
 }
 
 pub(super) fn choose_kind(ui: &mut egui::Ui, state: &mut AppState) -> bool {
@@ -69,8 +100,7 @@ pub(super) fn choose_kind(ui: &mut egui::Ui, state: &mut AppState) -> bool {
         (InputMode::TransmissionTiff, q::PRE_NORMALIZED),
     ] {
         if ui.button(label).clicked() {
-            state.tiff.pending = None;
-            crate::jobs::start(state, crate::notice::Operation::Tiff, move |s| {
+            start_choice(state, Operation::Tiff, move |s| {
                 s.kind_override = Some(kind);
                 recognize(s, path)
             });
@@ -84,24 +114,42 @@ pub(super) fn choose_kind(ui: &mut egui::Ui, state: &mut AppState) -> bool {
 }
 
 pub(super) fn choose_format(ui: &mut egui::Ui, state: &mut AppState) {
-    if state.tiff.axis.is_none()
-        && (state.spectrum_path.is_none()
-            || state.tiff.format.is_some()
-            || !state.tiff.reload && state.sample_data.is_some())
-    {
+    let label = |format| match format {
+        SpectrumFormat::AxisValues => "Axis values",
+        SpectrumFormat::FrameStartsSeconds => "Frame starts in seconds",
+    };
+    if let Some(path) = &state.tiff.axis {
+        ui.label(format!(
+            "Pending spectrum: {}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ));
+    } else if let Some(format) = state.tiff.format {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Format: {}", label(format)));
+            if !state.tiff.reload
+                && state.spectrum_path.is_some()
+                && ui.button("Change format").clicked()
+            {
+                state.tiff.reload = true;
+            }
+        });
+        if !state.tiff.reload {
+            return;
+        }
+    } else if state.spectrum_path.is_none() || !state.tiff.reload && state.sample_data.is_some() {
         return;
     }
     ui.horizontal_wrapped(|ui| {
         ui.label("Spectrum format");
-        for (format, label) in [
-            (SpectrumFormat::AxisValues, "Axis values"),
-            (
-                SpectrumFormat::FrameStartsSeconds,
-                "Frame starts in seconds",
-            ),
+        for format in [
+            SpectrumFormat::AxisValues,
+            SpectrumFormat::FrameStartsSeconds,
         ] {
-            if ui.button(label).clicked() {
-                if !state.tiff.reload && (state.normalized.is_some() || state.has_results()) {
+            if ui.button(label(format)).clicked() {
+                if state.tiff.axis.is_none()
+                    && (!state.tiff.reload || state.tiff.format.is_some())
+                    && (state.normalized.is_some() || state.has_results() || !state.rois.is_empty())
+                {
                     crate::edits::replace(state, "reload the selected files".into(), move |s| {
                         confirm_format(s, format);
                     });
@@ -110,13 +158,17 @@ pub(super) fn choose_format(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             }
         }
+        if state.tiff.choosing() && ui.button("Cancel spectrum change").clicked() {
+            state.tiff.axis = None;
+            state.tiff.reload = false;
+        }
     });
 }
 
 pub(crate) fn confirm_format(state: &mut AppState, format: SpectrumFormat) {
-    let axis = state.tiff.axis.take();
-    let reloading = std::mem::take(&mut state.tiff.reload);
-    crate::jobs::start(state, crate::notice::Operation::Axis, move |s| {
+    start_choice(state, Operation::Axis, move |s| {
+        let axis = s.tiff.axis.take();
+        let reloading = std::mem::take(&mut s.tiff.reload);
         s.tiff.format = Some(format);
         if let Some(path) = axis {
             on_spectrum_picked(s, path);
@@ -448,6 +500,7 @@ pub(super) fn reload(state: &mut AppState) {
         );
     }
     state.load_error = false;
+    next.tiff.uncertainty.clear();
     state.tiff = next.tiff;
     state.sample_data = next.sample_data;
     state.sample_loaded();

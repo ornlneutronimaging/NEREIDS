@@ -1,11 +1,8 @@
 use crate::notice::Operation::{self, *};
 use crate::notice::Severity;
 use crate::state::{AppState, EndfFetchResult, EndfStatus, FetchTarget, GuidedStep};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering::Relaxed},
-    mpsc,
-};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 const RUNNING: usize = 0;
 const PUBLISHING: usize = 1;
@@ -296,11 +293,8 @@ fn commit(
         };
     }
     let destination = w.guided_step;
-    let failed = w
-        .notices
-        .active
-        .iter()
-        .any(|n| n.severity == Severity::Error);
+    let notices = w.notices;
+    let failed = notices.active.iter().any(|n| n.severity == Severity::Error);
     let partial = match op {
         Map => w.spatial_result.as_ref().is_some_and(|m| {
             m.report.as_ref().map_or(m.n_converged > 0, |r| {
@@ -311,15 +305,15 @@ fn commit(
         Fetch => true,
         _ => false,
     };
-    let notices = w.notices;
-    if !failed
-        && matches!(op, Tiff | Beam)
-        && let Some(prompt) = w.angles.prompt
-    {
+    let ask_angle = !failed && matches!(op, Tiff | Beam);
+    if let Some(prompt) = w.angles.prompt.take_if(|_| ask_angle) {
         return Box::new(move |s| {
             s.angles.prompt = Some(prompt);
             s.notices.route(notices.latest);
         });
+    }
+    if !failed && w.tiff.question(op) {
+        return apply!(w, tiff);
     }
     let publish = !failed || partial;
     let update: Apply = if !publish {
