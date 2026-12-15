@@ -527,9 +527,13 @@ pub(super) fn state_from_snapshot(
         let chi_squared_map = snap.chi_squared_map.unwrap_or_else(|| {
             ndarray::Array2::from_elem(density_maps.first().map_or((0, 0), |m| m.dim()), f64::NAN)
         });
-        let converged_map = snap
-            .converged_map
-            .unwrap_or_else(|| ndarray::Array2::from_elem((1, 1), false));
+        let (converged_map, n_converged, n_total) = crate::fit_display::legacy_counts(
+            density_maps.first(),
+            snap.converged_map,
+            snap.n_converged,
+            snap.n_failed,
+            snap.n_total,
+        );
         let result = MapDisplay {
             rois: regions(snap.reports.map_rois.as_deref().unwrap_or(&snap.rois)),
             metric: snap.saved_map_metric,
@@ -537,6 +541,7 @@ pub(super) fn state_from_snapshot(
             density_maps,
             uncertainty_maps,
             chi_squared_map,
+            n_converged,
             converged_map,
             grid: Default::default(),
             termination_map: Default::default(),
@@ -550,19 +555,15 @@ pub(super) fn state_from_snapshot(
                     .map(|e| e.symbol.clone())
                     .collect()
             }),
-
             anorm_map: snap.anorm_map,
             background_maps: snap.background_maps,
-
             energy_scale_flight_path_m: None,
-
             baseline_global: snap.baseline_global,
             baseline_e_ref_ev: snap.baseline_e_ref_ev,
             baseline_maps: snap.baseline_maps.clone(),
             warnings: Vec::new(),
-            n_converged: snap.n_converged.unwrap_or(0),
-            n_total: snap.n_total.unwrap_or(0),
-            n_failed: snap.n_failed.unwrap_or(0),
+            n_total,
+            n_failed: snap.n_failed,
         };
         state.init_tile_display(n_maps);
         state.spatial_result = Some(Arc::new(result));

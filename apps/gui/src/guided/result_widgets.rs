@@ -1,85 +1,62 @@
 use crate::notice::operation::FileError;
 use crate::quantity as q;
 use crate::state::{AppState, Colormap, ExportFormat, ProvenanceEventKind, TileDisplayState};
-use crate::widgets::design::{self, BadgeVariant};
+use crate::widgets::design;
 use crate::widgets::image_view::{apply_colormap, data_range, render_to_rgba};
 use nereids_io::error::IoError;
 use nereids_io::project::settings::SavedMetric;
 
 /// Summary statistics card showing convergence and density stats.
-///
-/// When uncertainty is estimated from residuals, the fit has no quality judgement.
 pub(crate) fn summary_card(ui: &mut egui::Ui, result: &crate::fit_display::MapDisplay) {
-    let (pct, convergence) =
-        nereids_analysis::convergence_count(result.n_converged, result.n_total);
-    let badge = |q| match q {
-        nereids_analysis::Quality::Good => BadgeVariant::Green,
-        nereids_analysis::Quality::Caution => BadgeVariant::Orange,
-        _ => BadgeVariant::Red,
-    };
-    let conv_badge = badge(convergence);
+    design::card_with_header(ui, "Summary Statistics", None, |ui| {
+        if result.partial() {
+            ui.label(crate::state::MAP_CANCELLED);
+        }
+        ui.label(result.outcomes());
+        ui.label(nereids_io::export::MAP_STATISTICS);
 
-    design::card_with_header(
-        ui,
-        "Summary Statistics",
-        Some((
-            &format!("{} · {}%", q::judgement(convergence), q::NUMBER.value(pct)),
-            conv_badge,
-        )),
-        |ui| {
-            if result.partial() {
-                ui.label(crate::state::MAP_CANCELLED);
-            }
+        if let Some(mean_chi2) =
+            nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
+        {
             ui.label(format!(
-                "Converged: {} / {} ({}%)",
-                result.n_converged,
-                result.n_total,
-                q::NUMBER.value(pct)
+                "Mean {} {}",
+                q::saved_metric(result.metric),
+                q::QUALITY.value(mean_chi2)
             ));
-
-            if let Some(mean_chi2) =
-                nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
-            {
-                ui.label(format!(
-                    "Mean {} {}",
-                    q::saved_metric(result.metric),
-                    q::QUALITY.value(mean_chi2)
-                ));
-                if result.metric == SavedMetric::Unscaled {
-                    ui.label("Unweighted, no reference");
-                } else if result.metric == SavedMetric::Unweighted {
-                    ui.label(
-                        egui::RichText::new("Standard errors scaled by the residual variance")
-                            .small()
-                            .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),
-                    );
-                }
+            if result.metric == SavedMetric::Unscaled {
+                ui.label("Unweighted, no reference");
+            } else if result.metric == SavedMetric::Unweighted {
+                ui.label(
+                    egui::RichText::new("Standard errors scaled by the residual variance")
+                        .small()
+                        .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),
+                );
             }
+        }
 
-            if let Some(mean_t) = result
-                .temperature_plane()
+        if let Some(mean_t) = result
+            .temperature_plane()
+            .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
+        {
+            ui.label(format!(
+                "Mean {} {}",
+                q::TEMPERATURE.name,
+                q::TEMPERATURE.with_unit(mean_t)
+            ));
+        }
+        for (i, label) in result.isotope_labels.iter().enumerate() {
+            if let Some(mean) = result
+                .density_plane(i, false)
                 .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
             {
                 ui.label(format!(
-                    "Mean {} {}",
-                    q::TEMPERATURE.name,
-                    q::TEMPERATURE.with_unit(mean_t)
+                    "{label} · Mean {} {}",
+                    q::DENSITY.name,
+                    q::DENSITY.with_unit(mean)
                 ));
             }
-            for (i, label) in result.isotope_labels.iter().enumerate() {
-                if let Some(mean) = result
-                    .density_plane(i, false)
-                    .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
-                {
-                    ui.label(format!(
-                        "{label} · Mean {} {}",
-                        q::DENSITY.name,
-                        q::DENSITY.with_unit(mean)
-                    ));
-                }
-            }
-        },
-    );
+        }
+    });
 }
 
 /// Per-tile toolbelt: colormap selector, colorbar toggle, save PNG.
@@ -478,15 +455,7 @@ fn write_export(
                     }
                 }
             }
-            export_markdown(
-                stage,
-                &names,
-                &density,
-                &maps.converged_map,
-                maps.n_converged,
-                maps.n_total,
-                &state.provenance_log,
-            )?
+            export_markdown(stage, &names, &density, maps, &state.provenance_log)?
         }
     }
     if let Some(report) = &maps.report {
@@ -654,30 +623,33 @@ pub(crate) fn export_hdf5(
     Ok(())
 }
 
-fn export_markdown(
+pub(crate) fn export_markdown(
     dir: &std::path::Path,
     labels: &[String],
     density_maps: &[ndarray::Array2<f64>],
-    converged_map: &ndarray::Array2<bool>,
-    n_converged: usize,
-    n_total: usize,
+    maps: &crate::fit_display::MapDisplay,
     provenance_log: &[crate::state::ProvenanceEvent],
 ) -> Result<(), IoError> {
     let path = dir.join("nereids_report.md");
-    let provenance: Vec<(String, String)> = provenance_log
+    let mut provenance: Vec<(String, String)> = provenance_log
         .iter()
         .map(|ev| (ev.formatted_timestamp(), ev.message.clone()))
         .collect();
-    nereids_io::export::export_markdown_report(
+    if let Some(limit) = maps
+        .report
+        .as_ref()
+        .and_then(|m| m.provenance.scattering_limit.as_ref())
+    {
+        provenance.push(("Scattering".into(), limit.warning.clone()));
+    }
+    nereids_io::export::export_markdown_summary(
         &path,
         labels,
         density_maps,
-        converged_map,
-        n_converged,
-        n_total,
+        &maps.converged_map,
+        &maps.outcomes(),
         &provenance,
-    )?;
-    Ok(())
+    )
 }
 
 pub(crate) fn fit_status(
