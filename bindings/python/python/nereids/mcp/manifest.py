@@ -281,6 +281,8 @@ def _require_npz_keys(
     *,
     context: str,
 ) -> None:
+    if any(not isinstance(key, str) or not key for key in keys):
+        raise ValueError(f"Supply an array name for {context}. Available keys: {sorted(arrays)}")
     missing = [key for key in keys if key not in arrays]
     if missing:
         available = ", ".join(sorted(arrays)) or "<none>"
@@ -294,8 +296,14 @@ def _require_npz_keys(
 
 def _measured_edges(data, arrays):
     available = {} if arrays is None else arrays
-    key = data.get("edges_key", "tof_edges_us")
-    edges = data.get("bin_edges_us", available.get(key, available.get("bin_edges_us")))
+    if "edges_key" in data:
+        key = data["edges_key"]
+        _require_npz_keys(available, [key], context="edges_key")
+        if "bin_edges_us" in data:
+            raise ValueError("Choose edges_key or bin_edges_us.")
+        edges = available[key]
+    else:
+        edges = data.get("bin_edges_us", available.get("tof_edges_us", available.get("bin_edges_us")))
     return None if edges is None else _validate_array("bin_edges_us", edges, ndim=1)
 
 
@@ -312,15 +320,14 @@ def _load_energy_grid(
     if not isinstance(grid_config, dict):
         raise ValueError("energy_grid/energies must be an object or path string")
 
-    key = (
-        grid_config.get("key")
-        or data_config.get("energy_key")
-        or data_config.get("energies_key")
-    )
-    if key and arrays is not None:
-        if key not in arrays:
-            raise ValueError(f"energy key {key!r} not found in data file")
-        return _validate_array("energies", arrays[key], ndim=1)
+    keys = [section[field] for section, field in (
+        (grid_config, "key"), (data_config, "energy_key"), (data_config, "energies_key")
+    ) if field in section]
+    if keys:
+        _require_npz_keys(arrays or {}, keys, context="energy key")
+        if len(set(keys)) > 1:
+            raise ValueError("Choose one energy key.")
+        return _validate_array("energies", arrays[keys[0]], ndim=1)
 
     if arrays is not None and "energies_ev" in arrays:
         return _validate_array("energies", arrays["energies_ev"], ndim=1)
