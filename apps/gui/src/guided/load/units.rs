@@ -140,6 +140,28 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut AppState) {
     if !summary.is_empty() {
         ui.label(summary);
     }
+    let events = s.input_mode == InputMode::Hdf5Event;
+    for (beam, arm) in [(false, "Sample"), (true, "Open beam")] {
+        if let Some(path) = input(s, beam)
+            && let Some(unit) = s.units.answer(path, beam, events)
+            && ui
+                .button(format!("{arm} unit: {unit} (entered) · Change"))
+                .clicked()
+        {
+            if events && s.draft_binning().is_none() {
+                s.notices.info(q::INVALID_TIME.into());
+                return;
+            }
+            crate::edits::replace(
+                s,
+                format!("change the {arm} time unit and reload"),
+                move |s| {
+                    s.units.require(beam, s.draft_binning().filter(|_| events));
+                    s.units.reload = !events;
+                },
+            );
+        }
+    }
 }
 
 fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, unit: &'static str) {
@@ -187,6 +209,48 @@ fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, u
             _ => super::load_hdf5_histogram(s),
         }
     });
+}
+
+#[cfg(test)]
+pub(super) fn histogram_units(root: &std::path::Path) {
+    let path = root.join("unlabelled.h5");
+    {
+        let group = hdf5::File::create(&path)
+            .unwrap()
+            .create_group("entry/histogram")
+            .unwrap();
+        group
+            .new_dataset::<f64>()
+            .shape([1, 1, 1, 2])
+            .create("counts")
+            .unwrap()
+            .write_raw(&[1., 2.])
+            .unwrap();
+        group
+            .new_dataset_builder()
+            .with_data(&[1000., 2000., 3000.])
+            .create("time_of_flight")
+            .unwrap();
+    }
+    let mut s = AppState::default();
+    super::recognize(&mut s, path.clone());
+    assert!(s.units.prompt.is_some());
+    crate::jobs::start(&mut s, Operation::Export, |_| {});
+    apply(&mut s, false, None, "ns");
+    assert!(s.units.prompt.is_some() && s.units.answers[0].is_none());
+    crate::jobs::wait(&mut s);
+    apply(&mut s, false, None, "ns");
+    crate::jobs::wait(&mut s);
+    assert_eq!(s.axis.values, [1., 2., 3.]);
+    assert_eq!(s.units.answer(&path, false, true), None);
+    let cache = crate::state::SessionCache::from_state(&s).unwrap();
+    let mut resumed = crate::state::resume_session(&cache);
+    super::recognize(&mut resumed, path.clone());
+    assert_eq!(resumed.axis.values, [1., 2., 3.]);
+    resumed.units.reload = true;
+    apply(&mut resumed, false, None, "µs");
+    crate::jobs::wait(&mut resumed);
+    assert_eq!(resumed.axis.values, [1000., 2000., 3000.]);
 }
 
 impl Choices {
