@@ -14,10 +14,16 @@ shortcuts and lets you change text size, contrast, motion and theme.
 
 ## Load
 
-Select the sample TIFF stack. In **Spectrum file**, select the time axis.
+Select the sample TIFF stack and choose **Sample counts**. In **Spectrum
+file**, select the time axis and choose **Axis values**. For a file of
+frame start times in seconds, choose **Frame starts in seconds**. This
+converts the times to microseconds and extends the final interval using the
+preceding width.
 The example has 241 bin edges for its 240 frames. Use **Choose open beam**
 and select the open-beam stack taken on the same grid. Check the file names
-before choosing **Continue to Set up**.
+and any chunk messages before choosing **Continue to Set up**. Matching
+acquisition chunks are summed for counts. Pre-normalized TIFF files are
+concatenated and the panel identifies inconsistent chunks.
 
 ![Load with a sample, spectrum axis and open beam](images/counts-load-light-1440.png)
 
