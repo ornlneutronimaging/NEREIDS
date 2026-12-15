@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Transmission fits can stop near zero when the step is at most about
+  1.5e-8 of a conditional standard error and the observed reduction passes
+  the convergence check. A step from or to a bound keeps the relative test.
+
 - For sampled spectra, choose whether to mark unsupported points with NaN
   or extend the nearest endpoint. Broadening reports the affected count.
 
