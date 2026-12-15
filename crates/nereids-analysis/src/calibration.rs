@@ -268,3 +268,23 @@ pub fn select_instrument(
     }
     Ok(())
 }
+
+impl crate::run::Inputs<'_> {
+    pub(crate) fn track_instrument(&self, instrument: &mut nereids_transmission::Instrument) {
+        use nereids_transmission::Instrument;
+        match instrument {
+            Instrument::Fixed(r) => r.set_coverage(self.coverage.clone()),
+            Instrument::Tabulated { base, .. } => {
+                std::sync::Arc::make_mut(base).coverage = self.coverage.clone()
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn record_extensions(&self, record: &mut std::sync::Arc<crate::Provenance>) {
+        let spans = self.coverage.extensions();
+        if !spans.is_empty() {
+            std::sync::Arc::make_mut(record).extensions.extend(spans);
+        }
+    }
+}
