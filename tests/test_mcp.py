@@ -275,11 +275,17 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from nereids.mcp import workflow
     data = SimpleNamespace(counts=np.ones((1, 1, 1)), tof_edges_us=[1., 2.], flight_path_m=None)
-    monkeypatch.setattr(workflow.nereids, "load_nexus_histogram", lambda *a, **kw: data)
+    units = []
+    def load(path, *, multi_angle_mode, tof_unit):
+        units.append((Path(path).name, tof_unit))
+        return data
+    monkeypatch.setattr(workflow.nereids, "load_nexus_histogram", load)
     manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {
+        "sample_tof_unit": "ns", "open_beam_tof_unit": "us",
         "kind": "nexus", "sample_path": "sample.h5", "open_beam_path": "beam.h5"}}}}
     with pytest.raises(ValueError, match="flight_path_m"):
         workflow._process_density_map(tmp_path, manifest, None, None)
+    assert units == [("sample.h5", "ns"), ("beam.h5", "us")]
 
 
 def _check_reference_density():

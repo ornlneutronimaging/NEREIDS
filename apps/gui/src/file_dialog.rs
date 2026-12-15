@@ -677,9 +677,6 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
                 Hdf5OpenBeam { event_params } => {
                     state.angles.beam = Default::default();
                     load::on_hdf5_ob_picked(state, path, event_params.as_ref());
-                    if state.notices.latest.severity != crate::notice::Severity::Error {
-                        state.clear_analyze_downstream();
-                    }
                 }
                 ResolutionFile(target) => on_resolution_file_picked(state, target, path),
                 _ => unreachable!(),

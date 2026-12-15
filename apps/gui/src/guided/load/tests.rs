@@ -4,6 +4,7 @@ use super::*;
 fn open_beam_grid_in_either_load_order() {
     let dir = tempfile::tempdir().unwrap();
     reference_measurement(dir.path());
+    units::replacement(dir.path());
     crate::walkthrough::configuration::replace_beam(dir.path());
     let mut events = AppState {
         input_mode: InputMode::Hdf5Event,

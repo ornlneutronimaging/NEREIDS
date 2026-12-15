@@ -16,14 +16,14 @@ pub(super) fn state_from_snapshot(
     state.temperature_model = snap.temperature_model;
     state.before_calibration = None;
     state.kind_override = None;
+    state.units = Default::default();
+    state.units.answers = snap.supplied_units;
     state.map_changed = Ok(false);
     state.pixel_changed = Ok(false);
     state.calibration = calibration;
     state.calibration_report = snap.reports.calibration;
     state.unweighted = snap.unweighted;
-
     state.is_saving = false;
-
     state.counts_spatial = None;
     state.counts_pixel = None;
     state.spatial_result = None;
@@ -721,7 +721,6 @@ pub(super) fn state_from_snapshot(
     } else {
         GuidedStep::Load
     };
-
     if state.guided_step == GuidedStep::Load
         && let Some(source) = &state.hdf5_path
     {
@@ -731,6 +730,8 @@ pub(super) fn state_from_snapshot(
         }
     }
     state.file_geometry = state.geometry;
+    let offset = state.restore_offset(snap.offset_subtracted);
+    geometry_notices.extend(offset.map(String::from));
     let mut status = geometry_notices.join(" ");
     if !status.is_empty() {
         status.push(' ');

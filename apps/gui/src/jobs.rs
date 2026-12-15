@@ -134,6 +134,7 @@ macro_rules! session {
                 axis,
                 geometry,
                 file_geometry,
+                offset_subtracted,
                 proton_charge_sample,
                 proton_charge_ob,
                 energies,
@@ -180,6 +181,7 @@ macro_rules! session {
                 rebin_applied,
                 hdf5_path,
                 hdf5_ob_path,
+                units,
                 angles,
                 nexus_metadata,
                 nexus_probe_error,
@@ -306,12 +308,22 @@ fn commit(
         Fetch => true,
         _ => false,
     };
-    let ask_angle = !failed && matches!(op, Tiff | Beam);
+    if !failed && matches!(op, Nexus | Tiff) && w.units.defer_sample(w.hdf5_path.clone(), &w.angles)
+    {
+        return Box::new(move |s| {
+            s.units.defer_from(w.units);
+            s.angles.prompt = None;
+        });
+    }
+    let ask_angle = !failed && matches!(op, Tiff | Beam | Nexus);
     if let Some(prompt) = w.angles.prompt.take_if(|_| ask_angle) {
         return Box::new(move |s| {
             s.angles.prompt = Some(prompt);
             s.notices.route(notices.latest);
         });
+    }
+    if !failed && matches!(op, Beam) && w.units.pending_beam.is_some() {
+        return apply!(w, units);
     }
     if !failed && w.tiff.question(op) {
         return apply!(w, tiff);
