@@ -45,6 +45,28 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         grid = dict(energy_min=45., energy_max=55., n_points=65)
         direct = server.compute_transmission("Fe-56", .00015, **grid, resolution={"kind": "none"})
         assert direct["provenance"]["instrument"] == "None"
+        assert direct["energy_grid"] == dict(start_ev=45., stop_ev=55., n_points=65, spacing="linear")
+        xs = server.compute_cross_sections("Fe-56")
+        assert xs["energy_grid"] == dict(start_ev=1., stop_ev=100., n_points=2000, spacing="linear")
+        trace = server.detect_isotopes("Fe-56", .001, ["Fe-56"], resolution="none", **grid)
+        assert len(trace["results"]) == 1
+        assert trace["trace_ppm"] == 100. and trace["energy_grid"] == direct["energy_grid"]
+        xs = server.compute_cross_sections("Fe-56", **grid)
+        np.testing.assert_allclose(xs["energies"], np.linspace(45., 55., 65))
+        tau = .001 * np.array(xs["total"])
+        matrix = np.exp(-tau)
+        for ppm, counts in ((5., 1600.), (25., 6400.)):
+            contrast = matrix * -np.expm1(-tau * ppm * 1e-6)
+            snr = np.max(contrast * np.sqrt(counts / np.maximum(matrix, 1e-15)))
+            for threshold in (.5 * snr, 1.5 * snr):
+                survey = server.detect_isotopes("Fe-56", .001, ["Fe-56"], ppm, i0=counts, temperature_k=0.,
+                                                 snr_threshold=threshold, resolution="none", **grid)
+                row, = survey["results"]
+                assert survey["energy_grid"] == xs["energy_grid"]
+                assert (survey["trace_ppm"], survey["i0"], survey["temperature_k"], survey["snr_threshold"]) == (
+                    ppm, counts, 0., threshold)
+                assert row["peak_snr"] == pytest.approx(snr, rel=1e-8)
+                assert row["detectable"] == (snr > threshold)
         width = dict(kind="gaussian", flight_path_m=10., delta_t_us=.12, delta_l_m=.01)
         broad = server.compute_transmission("Fe-56", .00015, **grid, resolution=width)
         assert not np.allclose(direct["transmission"], broad["transmission"])
@@ -104,6 +126,8 @@ def _check_manifest(tmp_path, case, monkeypatch):
     if accepted:
         result = run["results"]
         assert validation["mode"] == mode
+        assert result["inputs_used"] == validation["inputs_used"] == dry["validation"]["inputs_used"]
+        assert result["inputs_used"]["initial_densities"][0] == dict(component="Fe-56", atoms_per_barn=0., fixed=True)
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
         if case == "transmission":
@@ -162,6 +186,84 @@ def _check_cube_mean(tmp_path, monkeypatch):
         "path": "roi.npz", "kind": "transmission", "flight_path_m": 10.}}}}
     args, *_ = workflow._inputs(tmp_path, manifest, False)
     observed = workflow.spectrum(*args[:2])
+    np.savez(tmp_path / "scalar.npz", energies_ev=[52., 51., 50.], transmission=[.8, .8, .8])
+    component = dict(IRON)
+    del component["initial_density"]
+    spec = {"frontmatter": {"analysis": {"isotopes": [component], "resolution": "none",
+            "fit": {"temperature_k": 0., "fix_densities": True},
+            "data": {"path": "scalar.npz", "kind": "transmission", "uncertainty": .02}}}}
+    scalar, *_, used = workflow._inputs(tmp_path, spec, False)
+    assert used["initial_densities"] == [dict(component="Fe-56", atoms_per_barn=.001, fixed=True)]
+    assert used["uncertainty_per_pixel_per_bin"] == .02
+    np.testing.assert_array_equal(workflow.spectrum(*scalar[:2]).uncertainty, [.02] * 3)
+    config = spec["frontmatter"]["analysis"]
+    config["fit"]["fix_densities"] = False
+    config["mode"] = "single_spectrum"
+    spec["frontmatter"]["tool"] = "nereids"
+    path = tmp_path / "nereids_manifest.md"
+
+    def check():
+        path.write_text("---\n" + json.dumps(spec["frontmatter"]) + "\n---\n")
+        dry = server.process_resonance_dataset(str(path), dry_run=True)["validation"]
+        run = server.process_resonance_dataset(str(path), str(tmp_path))
+        assert dry["valid"] == run["success"], (dry, run)
+        if not run["success"]:
+            assert dry["errors"] == [run["error"]]
+            return run["error"]
+        info = run["results"]["inputs_used"]
+        assert info == dry["inputs_used"]
+        assert not info["initial_densities"][0]["fixed"]
+        with np.load(run["results"]["output_npz"]) as out:
+            np.testing.assert_allclose(info["spectrum_uncertainty"], out["uncertainty"])
+        return info
+
+    cube = dict(energies_ev=[52., 51., 50.], transmission=np.full((3, 2, 2), .8))
+    np.savez(tmp_path / "scalar.npz", **cube)
+    info = check()
+    assert info["uncertainty_per_pixel_per_bin"] == .02
+    assert info["pixels_averaged"] == [4] * 3
+    np.testing.assert_allclose(info["spectrum_uncertainty"], [.01] * 3)
+    mask = [[True, False], [True, False]]
+    sigma = np.full((3, 2, 2), .2)
+    sigma[0, 1, 1] = np.inf
+    np.savez(tmp_path / "scalar.npz", **cube, sigma_alt=sigma, keep=mask, pixel_mask=np.zeros_like(mask))
+    config["data"].update(uncertainty_key="sigma_alt", mask_key="keep")
+    info = check()
+    assert "uncertainty_per_pixel_per_bin" not in info
+    assert info["uncertainty_key"] == "sigma_alt" and info["mask_key"] == "keep"
+    assert info["pixels_averaged"] == [1, 2, 2]
+    np.testing.assert_allclose(info["spectrum_uncertainty"], [.2, .2 / np.sqrt(2), .2 / np.sqrt(2)])
+    for name in ("uncertainty_key", "mask_key"):
+        key = config["data"][name]
+        config["data"][name] = key + "x"
+        error = check()
+        assert key + "x" in error and "sigma_alt" in error and "pixel_mask" in error
+        config["data"][name] = key
+    data = config["data"]
+    data.pop("mask_key")
+    data.pop("uncertainty_key")
+    data["dead_pixels"] = None
+    np.savez(tmp_path / "scalar.npz", **cube, pixel_mask=mask)
+    assert check()["pixels_averaged"] == [4] * 3
+    for section, name in ((config["fit"], "dead_pixels"), (data, "pixel_mask")):
+        section[name] = mask
+        assert "Choose one" in check()
+        del section[name]
+    np.savez(tmp_path / "edges.npz", bin_edges_us=[198., 199., 200., 201.],
+             my_edges=[98., 99., 100., 101.], sample_counts=[8.] * 3, open_beam_counts=[10.] * 3,
+             transmission=[.8] * 3)
+    for kind in ("transmission", "counts"):
+        config["data"] = dict(kind=kind, path="edges.npz", edges_key="my_edgess", flight_path_m=10.)
+        assert "my_edgess" in check()
+    config["data"].update(edges_key="my_edges", pc_ratio=1.)
+    args = workflow._inputs(tmp_path, spec, False)
+    np.testing.assert_array_equal(args[4], [98., 99., 100., 101.])
+    np.savetxt(tmp_path / "table.txt", [[e, .8, .02] for e in (52., 51., 50.)])
+    config["data"] = dict(kind="transmission", path="table.txt", uncertainty_key="uncertainty")
+    assert "uncertainty_column" in check()
+    del config["data"]["uncertainty_key"]
+    info = check()
+    assert info["uncertainty_column"] == 2 and "uncertainty_key" not in info
     np.testing.assert_allclose(observed.values[:2], [3., 5.])
     np.testing.assert_allclose(observed.uncertainty[:2], [2.5, 7.])
     np.testing.assert_array_equal(observed.missing, [False, False, True])
