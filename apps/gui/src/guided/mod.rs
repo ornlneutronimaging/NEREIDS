@@ -26,6 +26,9 @@ pub(crate) fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str
     if matches!(step, Landing | Load | ForwardModel | Detectability) {
         return None;
     }
+    if state.tiff.choosing() {
+        return Some("Finish or cancel the file choice on Load.");
+    }
     if !load::has_required_data(state) && state.normalized.is_none() {
         return Some(
             if state.sample_data.is_none() && state.input_mode == crate::state::InputMode::Hdf5Event
