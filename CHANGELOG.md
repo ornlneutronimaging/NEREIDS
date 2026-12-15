@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- The GUI asks whether to select one angle or sum all angles before loading
+  a multi-angle NeXus histogram, separately for the sample and open beam.
+
 - Normalization and project loading reject a declared mask with incompatible
   dimensions. Python rejects explicit pixel detection without paired count
   cubes. MCP requires `crop_to_max_pixels=True` to crop oversized regions.
