@@ -119,6 +119,9 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
             )
         );
     }
+    let step = check(vec![(1000., 0.), (1000., 9.), (30000., 9.)], 4242.640687).unwrap();
+    assert!((step.total - control).abs() < 1e-12);
+    assert!(check(vec![(4242., 9.)], 4242.).is_ok());
     let outside = check(vec![(1., 0.), (2., 0.)], 1500.).unwrap_err();
     assert!(outside.to_string().contains("AP(E) does not cover 1500 eV"));
     let interior = check(vec![(1000., 9.), (5000., -0.), (20000., 9.)], 4242.64).unwrap_err();

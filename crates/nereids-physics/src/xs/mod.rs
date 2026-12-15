@@ -3,6 +3,7 @@
 mod breit_wigner;
 pub(crate) mod channel;
 mod charged;
+mod interpolation;
 mod limited;
 pub(crate) mod penetrability;
 mod reich;
@@ -245,7 +246,7 @@ fn group_resonances<R>(
 enum Formalism<'a> {
     Resolved(Vec<Orbital>),
     Limited(limited::Limited<'a>),
-    Unresolved(Unresolved),
+    Unresolved(interpolation::Averages),
     SmoothOnly,
     Unsupported,
 }
@@ -344,7 +345,7 @@ impl<'a> CrossSectionPlan<'a> {
                             Formalism::SmoothOnly
                         } else {
                             validate_unresolved_channel(data, range)?;
-                            Formalism::Unresolved(Unresolved::new(urr)?)
+                            Formalism::Unresolved(interpolation::Averages::new(urr, range, data)?)
                         }
                     }
                     ResonanceFormalism::RMatrixLimited => {
@@ -383,7 +384,8 @@ impl<'a> CrossSectionPlan<'a> {
         for table in self.material.smooth.values() {
             breaks.extend(table.points.iter().map(|p| p.0));
         }
-        for range in &self.material.ranges {
+        for plan in &self.ranges {
+            let range = plan.data;
             breaks.extend([range.energy_low, range.energy_high]);
             if let Some(table) = &range.ap_table {
                 breaks.extend(table.points.iter().map(|p| p.0));
@@ -391,7 +393,9 @@ impl<'a> CrossSectionPlan<'a> {
             for background in &range.r_external {
                 breaks.extend([background.e_low, background.e_up]);
             }
-            if let Some(urr) = &range.urr {
+            if let Formalism::Unresolved(tables) = &plan.formalism {
+                breaks.extend(tables.energies());
+            } else if let Some(urr) = &range.urr {
                 for l in &urr.l_groups {
                     for group in &l.j_groups {
                         breaks.extend(&group.energies);
@@ -520,7 +524,10 @@ impl<'a> CrossSectionPlan<'a> {
                     xs.other_reactions += limited.other_reactions;
                 }
                 Formalism::Unresolved(urr) => {
-                    let (components, competitive) = urr.evaluate(energy_ev, r).map_err(context)?;
+                    if let Some(ap) = &r.ap_table {
+                        ap.evaluate_named(energy_ev, "AP(E)").map_err(&context)?;
+                    }
+                    let (components, competitive) = urr.evaluate(energy_ev).map_err(context)?;
                     add(components);
                     xs.other_reactions += competitive;
                 }

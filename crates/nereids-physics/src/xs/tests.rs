@@ -286,10 +286,7 @@ fn file_two_table_limits() {
         "{error}"
     );
     data.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups[0].energies[0] = 1500.0;
-    let error = CrossSectionPlan::new(&data)
-        .unwrap()
-        .evaluate_one(1000.0)
-        .unwrap_err();
+    let error = CrossSectionPlan::new(&data).err().unwrap();
     assert!(error.to_string().contains("D does not cover 1000 eV"));
 
     let mut data = parse_endf(include_str!(
@@ -299,10 +296,8 @@ fn file_two_table_limits() {
     let group = &mut data.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups[0];
     group.energies.truncate(1);
     group.gf.truncate(1);
-    let plan = CrossSectionPlan::new(&data).unwrap();
-    assert!(plan.evaluate_one(600.0).is_ok());
-    let error = plan.evaluate_one(601.0).unwrap_err();
-    assert!(error.to_string().contains("GF does not cover 601 eV"));
+    let error = CrossSectionPlan::new(&data).err().unwrap();
+    assert!(error.to_string().contains("GF does not cover"));
 }
 
 #[test]
@@ -339,8 +334,11 @@ fn thermal_capture_hafnium_and_tantalum() {
 fn unresolved_file_three_ownership() {
     use nereids_endf::resonance::{UrrData, UrrJGroup, UrrLGroup};
     europium_competitive_width();
+    unresolved_interpolation();
     let mut data = synthetic_swave_slbw(4.0, 4.0, 0.12, 0.08, 5.0);
     let r = &mut data.ranges[0];
+    r.energy_low = 4.0;
+    r.energy_high = 10.0;
     r.resolved = false;
     r.formalism = ResonanceFormalism::Unresolved;
     r.l_groups.clear();
@@ -360,7 +358,7 @@ fn unresolved_file_three_ownership() {
                 amug: Some(0.0),
                 amuf: 0.0,
                 amux: Some(0.0),
-                energies: vec![4.0],
+                energies: vec![],
                 d: vec![10.0],
                 gn: vec![0.5],
                 gg: vec![1.0],
@@ -401,6 +399,13 @@ fn unresolved_file_three_ownership() {
         for shielded in [false, true] {
             let urr = data.ranges[0].urr.as_mut().unwrap();
             urr.lrf = lrf;
+            if lrf == 2 {
+                let g = &mut urr.l_groups[0].j_groups[0];
+                g.energies = vec![4., 10.];
+                for values in [&mut g.d, &mut g.gn, &mut g.gg, &mut g.gf, &mut g.gx] {
+                    values.resize(2, values[0]);
+                }
+            }
             urr.self_shielding_only = shielded;
             let xs = at_four(&data);
             let add = if shielded { 0.0 } else { 1.0 };
@@ -458,6 +463,104 @@ fn europium_competitive_width() {
     group.amux = Some(2.5);
     let error = CrossSectionPlan::new(&data).err().unwrap();
     assert_eq!(error.to_string(), "invalid AMUX=2.5 for l=0, J=3");
+}
+
+fn unresolved_interpolation() {
+    let ge = parse_endf(include_str!("../../../../tests/data/endf/Ge-76-urr.endf")).unwrap();
+    let plan = CrossSectionPlan::new(&ge).unwrap();
+    for (energy, exact) in [
+        (90_000.0, 0.013_798_510_796),
+        (100_000.0, 0.013_041_221_310),
+    ] {
+        let capture = plan.evaluate_one(energy).unwrap().capture;
+        assert!((capture / exact - 1.0).abs() < 0.0025, "{capture}");
+    }
+
+    let text = include_str!("../../../../tests/data/synthetic/lrf2_urr_int3_roundtrip.endf");
+    let mut data = parse_endf(text).unwrap();
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let mut stepped = data.clone();
+    let jump = 20_000.5_f64;
+    stepped.ranges[0].ap_table = Some(Tab1 {
+        boundaries: vec![3],
+        interp_codes: vec![1],
+        points: vec![(1000., 9.), (jump, 9.6), (100_000., 9.6)],
+    });
+    let step = CrossSectionPlan::new(&stepped).unwrap();
+    let before = step.evaluate_one(jump.next_down()).unwrap();
+    let after = step.evaluate_one(jump).unwrap();
+    // ENDF-102 D.86, D.99. Only the potential and interference terms jump.
+    let k = 0.000_219_680_768_908_492_65 * (236.006 / 237.006) * jump.sqrt();
+    let t = (jump / 1000.).ln() / 100_f64.ln();
+    let gn = 0.001 * (1. + t) * jump.sqrt();
+    let delta = 4. * PI / (100. * k * k)
+        * (1. - PI * gn / (20. + 2. * t))
+        * ((9.6 * k).sin().powi(2) - (9. * k).sin().powi(2));
+    assert!((after.elastic - before.elastic - delta).abs() < 1e-10);
+    assert!((after.capture - before.capture).abs() < 1e-12);
+    let breaks = plan.integration_breaks();
+    for i in 0..=20 {
+        let seed = 1000.0 * 10.0_f64.powf(f64::from(i) / 10.0);
+        assert!(breaks.iter().any(|&e| (e / seed - 1.0).abs() < 1e-13));
+    }
+    let left = breaks[0];
+    let right = breaks[1];
+    let capture = |e| plan.evaluate_one(e).unwrap().capture;
+    let expected = 0.5 * (capture(left) + capture(right));
+    assert!((capture((left * right).sqrt()) / expected - 1.0).abs() < 1e-13);
+
+    let r = &mut data.ranges[0];
+    r.energy_high = 3000.0;
+    let urr = r.urr.as_mut().unwrap();
+    urr.e_high = 3000.0;
+    let group = &mut urr.l_groups[0].j_groups[0];
+    group.energies[1] = 3000.0;
+    group.int_code = 5;
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let grid = plan.integration_breaks();
+    let (left, right) = (grid[0], grid[1]);
+    let capture = |e| plan.evaluate_one(e).unwrap().capture;
+    let expected = (capture(left) * capture(right)).sqrt();
+    assert!((capture((left * right).sqrt()) / expected - 1.0).abs() < 1e-13);
+
+    let urr = data.ranges[0].urr.as_mut().unwrap();
+    urr.lrf = 1;
+    let group = &mut urr.l_groups[0].j_groups[0];
+    group.d.truncate(1);
+    group.gn.truncate(1);
+    group.gg.truncate(1);
+    group.gx.truncate(1);
+    group.gf.truncate(1);
+    for (knots, count) in [
+        (vec![], 6),
+        (vec![1000.0, 3000.0], 2),
+        (vec![1000.0, 1500.0, 3000.0], 3),
+    ] {
+        let urr = data.ranges[0].urr.as_mut().unwrap();
+        let group = &mut urr.l_groups[0].j_groups[0];
+        group.energies = knots.clone();
+        group.gf.resize(knots.len().max(1), 0.0);
+        let grid = CrossSectionPlan::new(&data).unwrap().integration_breaks();
+        assert!(grid.len() >= count);
+        assert!(knots.iter().all(|e| grid.contains(e)));
+    }
+
+    for text in [
+        include_str!("../../../../tests/data/synthetic/lrf1_urr_roundtrip.endf"),
+        include_str!("../../../../tests/data/synthetic/lfw1_urr_gracefully_skipped.endf"),
+    ] {
+        let data = parse_endf(text).unwrap();
+        let plan = CrossSectionPlan::new(&data).unwrap();
+        let grid: Vec<_> = plan
+            .integration_breaks()
+            .into_iter()
+            .filter(|&e| e >= 600.0)
+            .collect();
+        assert!(grid.len() >= 18);
+        let capture = |e| plan.evaluate_one(e).unwrap().capture;
+        let expected = 0.5 * (capture(grid[0]) + capture(grid[1]));
+        assert!((capture((grid[0] + grid[1]) / 2.0) / expected - 1.0).abs() < 1e-13);
+    }
 }
 
 #[test]
