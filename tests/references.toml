@@ -1009,9 +1009,14 @@ source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher varianc
 kind = "closed-form"
 source = "At T = 1/2 both arm means equal phi. The reduced MLE is (O+S)/2 and its variance is phi/2."
 
+["nereids-counts::reference::fitted_probabilities"]
+tier = "slow"
+kind = "consistency"
+source = "512 simulations of 4000 Poisson pairs with means 0.4 and 0.5, seed 301. Conditional likelihood maximized by each group sample fraction for 1, 4 and 16 groups."
+
 ["nereids-counts::poisson::tests::deviance_values"]
 kind = "closed-form"
-source = "D/2 = sum(mu-y+y ln(y/mu)). For y=1 and mu=1+2^-30 use the Taylor series of t-ln(1+t)."
+source = "Binomial(2, 1/4) gives probabilities 9/16, 6/16 and 1/16. At Poisson total mean 0.9 and sample fraction 4/9, direct enumeration gives 1.364723776 per nonempty pair. D/2 = sum(mu-y+y ln(y/mu)). For y=1 and mu=1+2^-30 use the Taylor series of t-ln(1+t)."
 
 ["nereids-counts::poisson::tests::invalid_acquisition_and_domain"]
 kind = "closed-form"
