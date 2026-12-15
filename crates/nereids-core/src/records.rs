@@ -282,6 +282,8 @@ pub enum RecordError {
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, thiserror::Error)]
 pub enum PixelFailure {
+    #[error("Unknown pixel status {0}.")]
+    InvalidStatus(u8),
     #[error("Check the pixel inputs.")]
     Input,
     #[error("Check the flight path and time origin.")]

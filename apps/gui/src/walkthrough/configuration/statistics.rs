@@ -151,10 +151,56 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
         stale.status_counts = masked.into_iter().map(|n| ("masked".into(), n)).collect();
         let (view, _) = crate::fit_display::MapDisplay::from_report(stale.clone().into());
         assert_eq!(
-            view.outcomes().lines().next().unwrap(),
+            view.outcomes().to_string().lines().next().unwrap(),
             "Converged: 0 · stopped at round-off: 0 · failed: 0 · masked: 1 · cancelled or unvisited: 1"
         );
     }
+    let mut sample = original.clone();
+    use pixel_status::{CANCELLED, FITTED, MASKED, MODEL, UNVISITED};
+    sample.status = ndarray::Array2::from_shape_fn((1, 21), |(_, i)| match i {
+        0..9 => FITTED,
+        9..12 => MODEL,
+        12..16 => MASKED,
+        16 => CANCELLED,
+        _ => UNVISITED,
+    });
+    let shape = sample.status.dim();
+    sample.statistic = ndarray::Array2::zeros(shape);
+    sample.degrees_of_freedom = ndarray::Array2::zeros(shape);
+    sample.iterations = ndarray::Array2::zeros(shape);
+    sample.refinement_level = ndarray::Array2::zeros(shape);
+    sample.dropped_bins = ndarray::Array2::zeros(shape);
+    sample.uniform_fallback_bins = ndarray::Array2::zeros(shape);
+    sample.max_shift = ndarray::Array2::zeros(shape);
+    sample.reference_ev = ndarray::Array2::zeros(shape);
+    sample.max_pre_origin_fraction = None;
+    sample.termination =
+        ndarray::Array2::from_shape_fn(
+            (1, 21),
+            |(_, i)| if i == 7 || i == 8 { ROUNDOFF_CODE } else { 0 },
+        );
+    for m in sample.estimates.values_mut() {
+        m.value = ndarray::Array2::zeros(shape);
+        m.standard_error = ndarray::Array2::zeros(shape);
+        m.bound = ndarray::Array2::from_shape_fn((1, 21), |(_, i)| match i {
+            0..5 => 1,
+            7 => 2,
+            _ => 3,
+        });
+        m.determined = ndarray::Array2::from_shape_fn((1, 21), |(_, i)| u8::from(i >= 8));
+    }
+    let counts = pixel_counts(&sample).unwrap();
+    let display = crate::fit_display::MapDisplay {
+        pixel_counts: Some(counts),
+        n_total: Some(17),
+        n_converged: Some(7),
+        n_failed: Some(3),
+        ..Default::default()
+    };
+    assert_eq!(
+        display.outcomes().to_string(),
+        "Converged: 7 · stopped at round-off: 2 · failed: 3 · masked: 4 · cancelled or unvisited: 5\nAmong converged and round-off fits: 6 on a bound · 8 with undetermined parameters. These counts can overlap."
+    );
     let legacy = crate::fit_display::MapDisplay {
         n_converged: Some(7),
         n_total: Some(17),
@@ -189,7 +235,10 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
         crate::project::load_project_from_path(&mut state, &path);
         crate::jobs::wait(&mut state);
         let result = state.spatial_result.as_ref().unwrap();
-        assert_eq!(result.outcomes().contains("unknown"), expected.is_none());
+        assert_eq!(
+            result.outcomes().to_string().contains("unknown"),
+            expected.is_none()
+        );
         let saved = crate::project::snapshot_from_state(&state);
         assert_eq!(saved.n_converged, expected);
         assert_eq!(saved.converged_map, mask.filter(|m| m.dim() == (1, 2)));
@@ -212,7 +261,7 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
     }
     map.termination[[0, 1]] = ROUNDOFF_CODE;
     assert_eq!(
-        pixel_counts(&map),
+        pixel_counts(&map).unwrap(),
         PixelCounts {
             roundoff: 1,
             on_bound: 1,
@@ -224,6 +273,7 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
     let (view, _) = crate::fit_display::MapDisplay::from_report(std::sync::Arc::new(map.clone()));
     assert!(
         view.outcomes()
+            .to_string()
             .contains("Converged: 1 · stopped at round-off: 1 · failed: 0")
     );
     let values = ndarray::arr2(&[[2., 12.]]);
@@ -237,17 +287,23 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
         &["Hf".to_string()],
         &[values],
         &view.converged_map,
-        &view.outcomes(),
+        view.outcomes(),
         &[],
     )
     .unwrap();
     let summary = std::fs::read_to_string(file.path()).unwrap();
     assert!(summary.contains("| Hf | 2.000000e0 |") && summary.contains("stopped at round-off: 1"));
+    assert!(
+        summary.contains("- Converged: 1")
+            && summary.contains("\n- Among converged and round-off fits: 1 on a bound")
+    );
+    assert!(summary.contains("Equal-weight statistics"));
     map.status[[0, 0]] = pixel_status::MODEL;
     let (view, _) = crate::fit_display::MapDisplay::from_report(std::sync::Arc::new(map));
-    assert!(view.outcomes().contains("failed: 1"));
+    assert!(view.outcomes().to_string().contains("failed: 1"));
     assert!(
         view.outcomes()
-            .contains("0 on a bound · 0 with a parameter not estimable")
+            .to_string()
+            .contains("0 on a bound · 0 with undetermined parameters")
     );
 }
