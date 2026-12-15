@@ -669,11 +669,11 @@ fn both_panels_fit_and_restore_a_pixel() {
     experiment::zero_open_beam_map(&mut gui);
     tools::density_exports(&mut gui, &dir);
 }
-
 #[test]
 fn input_reports() {
     let dir = tempfile::tempdir().unwrap();
     configuration::tiff_prompts(dir.path());
+    configuration::event_origins(&mut start(), dir.path());
     failures::inputs(&mut start(), dir.path(), &mut |_, _| {});
 }
 

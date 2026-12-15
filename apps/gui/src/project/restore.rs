@@ -93,22 +93,36 @@ pub(super) fn state_from_snapshot(
         }
     };
 
-    state.applied_event_params = None;
-    if snap.event_n_bins > 0 {
-        state.event_n_bins = snap.event_n_bins as usize;
-        state.event_tof_min_us = snap.event_tof_min_us;
-        state.event_tof_max_us = snap.event_tof_max_us;
+    let mut geometry_notices = Vec::new();
+    state.clear_event_window();
+    if state.input_mode == InputMode::Hdf5Event && snap.event_height > 0 && snap.event_width > 0 {
         state.event_height = snap.event_height as usize;
         state.event_width = snap.event_width as usize;
-        if state.input_mode == InputMode::Hdf5Event {
-            state.applied_event_params = Some(state.draft_binning());
+    }
+    if state.input_mode == InputMode::Hdf5Event && snap.event_n_bins > 0 {
+        let params = nereids_io::nexus::EventBinningParams {
+            n_bins: snap.event_n_bins as usize,
+            tof_min_us: snap.event_tof_min_us,
+            tof_max_us: snap.event_tof_max_us,
+            height: state.event_height,
+            width: state.event_width,
+        };
+        let entered = snap.event_window_entered
+            || (params.n_bins, params.tof_min_us, params.tof_max_us) != (500, 1000., 20000.);
+        if entered {
+            state.event_n_bins = Some(params.n_bins as f64);
+            state.event_tof_min_us = Some(params.tof_min_us);
+            state.event_tof_max_us = Some(params.tof_max_us);
+        } else {
+            geometry_notices.push("The saved event window matches the old default. Enter the bins and times before binning again.".into());
         }
-    } else if matches!(state.input_mode, InputMode::Hdf5Event) {
-        state.event_n_bins = 0;
-        state.event_tof_min_us = 0.0;
-        state.event_tof_max_us = 0.0;
-        state.event_height = 0;
-        state.event_width = 0;
+        if snap.sample_data.is_some()
+            || snap.normalized.is_some()
+            || snap.measured_edges_us.is_some()
+        {
+            state.applied_event_params = Some(params);
+            state.applied_window_entered = entered;
+        }
     }
 
     let saved_time = snap.transmission.time_zero_us;
@@ -230,7 +244,6 @@ pub(super) fn state_from_snapshot(
         state.fit_energy_scale,
         state.geometry,
     );
-    let mut geometry_notices = Vec::new();
     if missing_reference {
         geometry_notices.push(AppState::REFERENCE_REQUIRED.into());
     }
