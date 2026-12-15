@@ -191,7 +191,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
         None => nereids_io::nexus::load_nexus_events(&path, &params),
         unit => nereids_io::nexus::load_nexus_events_with_unit(&path, &params, unit),
     };
-    match result {
+    match nereids_io::project::sources::Source::record(&mut state.sources.sample, &path, result) {
         Ok(data) => {
             if data
                 .event_stats
