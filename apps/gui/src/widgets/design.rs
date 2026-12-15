@@ -46,7 +46,7 @@ pub(crate) fn field(
         ui.spacing_mut().interact_size.y = height;
         ui.set_min_height(height);
         let width = match label {
-            "Fit target" | "Fit path" => 68.,
+            "Fit target" => 68.,
             "Z" | "A" => 16.,
             q::VIEW => 36.,
             "Row"

@@ -652,18 +652,23 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
                                       endf_library=project["endf_library"],
                                       exposure_ratio=1., proton_charges=project["charges"])
     pixel = analysis.Selection.pixel(0, 0)
+    observed = analysis.spectrum(dataset, pixel)
+    supplied = analysis.Dataset.transmission(
+        observed.values, observed.uncertainty, bin_edges_us=project["edges"],
+        t0_us=project["time"], flight_path_m=project["path"], endf_library=project["endf_library"])
     reports = os.getenv("NEREIDS_GUI_REPORTS")
     gui = json.loads(Path(reports).read_text()) if reports else None
     for i, path in enumerate(("transmission", "counts")):
         settings = analysis.FitSettings.from_dict(project[path])
         settings.instrument = "None"
-        result = analysis.fit(dataset, pixel, project["isotopes"], settings)
+        data = dataset if path == "counts" else supplied
+        result = analysis.fit(data, pixel, project["isotopes"], settings)
         assert result.provenance.endf_library == project["endf_library"]
         embedded = result.provenance.evaluations[0].evaluation
         assert embedded.embedded and embedded.source == "Unknown" and embedded.library is None
         if gui is not None:
             np.testing.assert_equal(result.as_dict(), analysis.FitReport(**gui[i]).as_dict())
-        mapped = analysis.map(dataset, analysis.Selection.region([]), project["isotopes"], settings)
+        mapped = analysis.map(data, analysis.Selection.region([]), project["isotopes"], settings)
         check = mapped.pixel(0, 0)
         assert check.pixel_checks.temperature == "Held"
         variance = 1 / 800 + 1 / 1600
@@ -691,7 +696,6 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
             np.testing.assert_equal(wrapped.expected_sample, result.counts.expected_sample)
             np.testing.assert_equal(wrapped.expected_open, result.counts.expected_open)
         else:
-            observed = analysis.spectrum(dataset, pixel)
             wrapped = nereids.fit_transmission(None, observed.values, observed.uncertainty,
                                                bin_edges_us=project["edges"], **options)
             np.testing.assert_equal(wrapped.predicted, result.predicted)

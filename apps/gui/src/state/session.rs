@@ -363,11 +363,13 @@ impl SessionCache {
         state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
         state.geometry.time_zero_us = self.delay_us;
         let origin = state.restore_offset(self.offset_subtracted);
-        let active = usize::from(self.fit_input == FitInput::RawCounts);
+        state.fit_input = FitInput::from_source(state.input_mode);
+        let active = usize::from(state.fit_input == FitInput::RawCounts);
+        let recorded = usize::from(self.fit_input == FitInput::RawCounts);
         let held = &mut state.unconfirmed.temperatures;
-        held[active] = match self.temperature_entered {
+        held[recorded] = match self.temperature_entered {
             None => self.temperature_k,
-            Some(false) => held[active],
+            Some(false) => held[recorded],
             Some(true) => None,
         };
         let mut messages = Vec::new();
@@ -380,9 +382,11 @@ impl SessionCache {
         }
         let message = messages.join("\n");
         let temperature = (!message.is_empty()).then_some(message.as_str());
-        state.temperature_k = self
-            .temperature_k
-            .filter(|_| held[active].is_none() && self.temperature_entered != Some(false));
+        state.temperature_k = self.temperature_k.filter(|_| {
+            held[active].is_none()
+                && held[recorded].is_none()
+                && self.temperature_entered != Some(false)
+        });
 
         state.isotope_entries = self
             .isotopes
@@ -424,8 +428,6 @@ impl SessionCache {
 
         state.endf_library =
             nereids_io::endf::EndfLibrary::from_name(&self.endf_library_name).unwrap_or_default();
-
-        state.fit_input = self.fit_input;
 
         state.resolution_enabled = self.resolution_enabled;
         state.transmission_settings.instrument = (!self.resolution_enabled
@@ -696,8 +698,21 @@ pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
         cache.panels = None;
         cache.temperature_entered = Some(false);
         cache.fit_input = first;
+        cache.input_mode = if first == RawCounts {
+            InputMode::TiffPair
+        } else {
+            InputMode::TransmissionTiff
+        };
         let held = [Some(296.), Some(293.6)];
         cache.unconfirmed.temperatures = held;
+        let mut other_panel = cache.clone();
+        other_panel.fit_input = second;
+        other_panel.temperature_entered = Some(true);
+        other_panel.temperature_k = Some(321.);
+        let restored = resume_session(&other_panel);
+        assert_eq!(restored.fit_input, first);
+        assert_eq!(restored.temperature_k, None);
+        assert_eq!(restored.unconfirmed.temperatures[i], held[i]);
         let mut s = resume_session(&cache);
         s.temperature_k = Some(321.);
         let mut resumed = resume_session(&SessionCache::from_state(&s).unwrap());
