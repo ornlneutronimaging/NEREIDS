@@ -385,7 +385,14 @@ pub(super) fn tiff_choices() {
     let sample = root.join("normalized.tif");
     std::fs::rename(root.join("sample.tif"), &sample).unwrap();
     let mut gui = start();
+    let state = &mut gui.state_mut().state;
+    state.hdf5_path = Some(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),
+    );
+    crate::guided::load::load_hdf5_histogram(state);
+    assert!(state.angles.prompt.is_some());
     pick(&mut gui, "Open data", &sample);
+    assert!(gui.state().state.angles.prompt.is_none());
     assert!(gui.state().state.sample_data.is_none());
     press(&mut gui, "Sample counts");
     pick(&mut gui, "Choose open beam", &root.join("open.tif"));
@@ -504,8 +511,15 @@ pub(super) fn linked_axis(result: Option<crate::fit_display::SpectrumDisplay>) {
         assert_eq!(s.sample_data.as_ref().unwrap()[[0, 0, 0]], 50.);
         assert_eq!(s.open_beam_data.as_ref().unwrap()[[0, 0, 0]], 100.);
     } else {
+        gui.get_by_label("Spectrum units");
         let data = gui.state().state.normalized.clone().unwrap();
         gui.state_mut().state.pixel_fit_result = result;
+        gui.state_mut().state.unsaved = false;
+        gui.state_mut().state.pixel_changed = Ok(true);
+        press(&mut gui, "Reload files");
+        press(&mut gui, "Replace");
+        press(&mut gui, "Cancel spectrum change");
+        assert!(!gui.state().state.unsaved && gui.state().state.pixel_changed == Ok(true));
         dispatch(&mut gui, Role::Button, "Axis values");
         gui.get_by_label("Replace");
         dispatch(&mut gui, Role::Button, "Cancel");
@@ -522,5 +536,78 @@ pub(super) fn linked_axis(result: Option<crate::fit_display::SpectrumDisplay>) {
         let s = &gui.state().state;
         assert!(s.normalized.is_none() && s.pixel_fit_result.is_none());
         assert_eq!(s.axis.values.len(), 4);
+        press(&mut gui, "Change format");
+        press(&mut gui, "Frame starts in seconds");
+        assert_eq!(gui.state().state.axis.values.len(), 5);
+        gui.get_by_label_contains("Format: Frame starts in seconds");
     }
+}
+
+pub(super) fn tiff_prompts(root: &std::path::Path) {
+    use tiff::encoder::{TiffEncoder, colortype::Gray32};
+    let axis = fixture::normalization_files(root);
+    let chunks = root.join("chunks");
+    std::fs::create_dir(&chunks).unwrap();
+    for (i, v) in [2, 3, 4, 5].into_iter().enumerate() {
+        let name = format!("data_{}_{}.tif", 1 + i / 2, 1 + i % 2);
+        TiffEncoder::new(std::fs::File::create(chunks.join(name)).unwrap())
+            .unwrap()
+            .write_image::<Gray32>(1, 1, &[v])
+            .unwrap();
+    }
+    let mut gui = start();
+    step(&mut gui, GuidedStep::Load);
+    gui.state_mut().state.unsaved = false;
+    gui.state_mut().state.map_changed = Ok(true);
+    pick(&mut gui, "Sample folder", &chunks);
+    press(&mut gui, "Cancel");
+    assert!(!gui.state().state.unsaved && gui.state().state.map_changed == Ok(true));
+    pick(&mut gui, "Sample folder", &chunks);
+    press(&mut gui, "Sample counts");
+    pick(&mut gui, "Open beam folder", &chunks);
+    let edges = root.join("two.txt");
+    std::fs::write(&edges, "1\n2\n3\n").unwrap();
+    configuration::axis(&mut gui, &edges);
+    gui.get_by_label_contains("Open beam, summed 2 DAQ chunks");
+    let mut gui = start();
+    step(&mut gui, GuidedStep::Load);
+    input_axis::energy(root, &chunks);
+    pick(&mut gui, "Sample folder", &chunks);
+    press(&mut gui, "Pre-normalized transmission");
+    configuration::axis(&mut gui, &axis);
+    assert_eq!(
+        gui.state()
+            .state
+            .sample_data
+            .as_ref()
+            .unwrap()
+            .as_slice()
+            .unwrap(),
+        &[2., 3., 4., 5.]
+    );
+    pick(&mut gui, "Supply uncertainties", &chunks);
+    gui.get_by_label_contains("Uncertainties, detected 2 DAQ chunks");
+    gui.state_mut().state.unsaved = false;
+    gui.state_mut().state.pixel_changed = Ok(true);
+    pick(&mut gui, "Spectrum file", &edges);
+    press(&mut gui, "Replace");
+    gui.get_by_label_contains("Pending spectrum");
+    assert_eq!(gui.state().state.spectrum_path.as_ref(), Some(&axis));
+    assert!(crate::guided::blocked(&gui.state().state, GuidedStep::Configure).is_some());
+    press(&mut gui, "Cancel spectrum change");
+    assert!(!gui.state().state.unsaved && gui.state().state.pixel_changed == Ok(true));
+    gui.get_by_label_contains("Format: Axis values");
+    let s = &mut gui.state_mut().state;
+    s.geometry.flight_path_m = Some(25.);
+    s.geometry.time_zero_us = Some(0.);
+    crate::guided::normalize::prepare_transmission(s);
+    assert!(s.normalized.is_some());
+    gui.run_steps(3);
+    press(&mut gui, "Reload files");
+    press(&mut gui, "Replace");
+    assert!(gui.state().state.uncertainties.is_none());
+    assert!(
+        gui.query_by_label_contains("Uncertainties, detected")
+            .is_none()
+    );
 }

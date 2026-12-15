@@ -667,7 +667,14 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
                     crate::guided::configure::install_local_endf(state, &path, library)
                 }
                 TiffOpenBeam => load::on_tiff_open_beam_picked(state, path),
-                SpectrumFile => state.tiff.axis = Some(path),
+                SpectrumFile => {
+                    let unit = if state.spectrum_path.is_none() {
+                        state.axis.unit
+                    } else {
+                        nereids_io::spectrum::SpectrumUnit::TofMicroseconds
+                    };
+                    state.tiff.axis = Some((path, unit));
+                }
                 Hdf5OpenBeam { mode, event_params } => {
                     state.angles.beam = Default::default();
                     load::on_hdf5_ob_picked(
