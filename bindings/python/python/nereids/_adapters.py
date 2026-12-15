@@ -242,7 +242,8 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
     if mode == "calibrate":
         report = a.calibrate(data, selection, items, settings, callback, calibration=calibration)
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
-        return report.calibration, {"provenance": report.provenance.as_dict(), key: report.statistic,
+        return report.calibration, {"used_energy_range_ev": report.used_energy_range_ev,
+            "provenance": report.provenance.as_dict(), key: report.statistic,
             "degrees_of_freedom": report.degrees_of_freedom,
             "bound_parameters": report.bound_parameters, "errors_conditional": report.errors_conditional,
             "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
@@ -276,6 +277,7 @@ def legacy_fit(report, keep=True):
     counts = report.counts
     result = CountsFit() if counts else TransmissionFit()
     result._report = report
+    result.used_energy_range_ev = report.used_energy_range_ev
     groups = report.provenance.settings.spectrum.groups
     estimates = report.estimates
     result.roles = report.parameter_names or [e.name for e in estimates]

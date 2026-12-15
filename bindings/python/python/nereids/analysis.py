@@ -292,7 +292,13 @@ class _Result(_Record):
         return "explicit" if hasattr(exposure, "Override") else "charges"
 
 
-class FitReport(_Result):
+class _Window:
+    @property
+    def used_energy_range_ev(self):
+        return getattr(self.provenance, "used_energy_range_ev", None)
+
+
+class FitReport(_Result, _Window):
     def __init__(self, **fields):
         saved = fields.pop("fitted_calibration", None)
         self.fitted_calibration = Calibration.from_dict(saved) if saved else None
@@ -332,7 +338,7 @@ class MapReport(_Result):
         return FitReport(**self._replay.pixel(row, column, dataset._data if dataset is not None else None))
 
 
-class CalibrationReport(_Record):
+class CalibrationReport(_Record, _Window):
     def __init__(self, **fields):
         self.calibration = Calibration.from_dict(fields.pop("calibration"))
         self.statistic_kind, self.statistic = next(iter(fields.pop("statistic").items()))

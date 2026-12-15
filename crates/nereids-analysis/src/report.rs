@@ -31,6 +31,46 @@ impl Quality {
     }
 }
 
+impl crate::run::Inputs<'_> {
+    pub(super) fn centre_range(
+        &self,
+        scale: nereids_core::units::EnergyScale,
+        missing: impl Fn(usize) -> bool,
+    ) -> Option<(f64, f64)> {
+        self.settings.spectrum.energy_range_ev?;
+        let mut energies = self
+            .times
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !self.excluded[*i] && !missing(*i))
+            .map(|(_, &t)| scale.energy_ev(t));
+        let first = energies.next()?;
+        Some(energies.fold((first, first), |(lo, hi), e| (lo.min(e), hi.max(e))))
+    }
+
+    pub(super) fn record_window(&self, report: &mut FitReport, missing: Option<&[bool]>) {
+        if self.settings.spectrum.energy_range_ev.is_none() {
+            return;
+        }
+        let mut scale = self.calibration.map_or(self.scale, |c| c.energy_scale);
+        if let Some(t) = report.estimate(EstimateRole::TimeOrigin) {
+            scale.t0_us = t.value;
+        }
+        if let Some(path) = report.estimate(EstimateRole::FlightPath) {
+            scale.flight_path_m = path.value;
+        }
+        let values = &report.residuals.values;
+        if values.is_empty() && report.dropped_bins > 0 && missing.is_none() {
+            return;
+        }
+        let range = self.centre_range(scale, |i| {
+            values.get(i).is_some_and(Option::is_none)
+                || missing.is_some_and(|m| m.get(i) == Some(&true))
+        });
+        std::sync::Arc::make_mut(&mut report.provenance).used_energy_range_ev = range;
+    }
+}
+
 pub fn fit_caution(report: &FitReport) -> Option<&'static str> {
     if report.termination == ROUNDOFF {
         Some(ROUNDOFF)

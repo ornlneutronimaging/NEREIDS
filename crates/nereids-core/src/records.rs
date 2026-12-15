@@ -10,6 +10,9 @@ pub use settings::*;
 use std::sync::Arc;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
+    /// Extreme included bin centres on the fitted scale for a requested energy window.
+    #[serde(default)]
+    pub used_energy_range_ev: Option<(f64, f64)>,
     #[serde(default)]
     pub flux_weighting: String,
     #[serde(default)]

@@ -269,6 +269,7 @@ impl<'a> Inputs<'a> {
             )
         })?;
         let provenance = Arc::new(Provenance {
+            used_energy_range_ev: None,
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
             } else if settings.path == FitPath::Counts && !settings.uniform_flux {
@@ -393,12 +394,14 @@ pub fn fit(
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let control = settings.control(&notify);
-    match settings.path {
+    let mut report = match settings.path {
         FitPath::Transmission => {
             transmission::fit(&inputs, &spectrum(dataset, selection)?, &control)
         }
         FitPath::Counts => counts::fit(&inputs, selection, &control),
-    }
+    }?;
+    inputs.record_window(&mut report, None);
+    Ok(report)
 }
 
 pub(super) fn parallel_control<'a>(
@@ -464,7 +467,7 @@ pub fn calibrate(
             },
         )?);
     }
-    let inputs = Inputs::for_operation(
+    let mut inputs = Inputs::for_operation(
         dataset,
         reference,
         &settings,
@@ -480,11 +483,13 @@ pub fn calibrate(
         settings.control(&notify)
     };
     let mut region_warning = None;
+    let mut missing = None;
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
             let data = spectrum(dataset, selection)?;
             let fit = transmission::calibrate(&inputs, &data, &control)?;
             region_warning = data.region_warning;
+            missing = Some(data.missing);
             fit
         }
         FitPath::Counts => counts::calibrate(&inputs, selection, &control)?,
@@ -504,6 +509,8 @@ pub fn calibrate(
             *v = v.zip(variance).map(|(c, f)| c * f);
         }
     }
+    let range = inputs.centre_range(cal.energy_scale, |i| missing.as_ref().is_some_and(|m| m[i]));
+    Arc::make_mut(&mut inputs.provenance).used_energy_range_ev = range;
     Ok(crate::report::calibration_report(
         (cal, stats),
         region_warning,
@@ -560,6 +567,9 @@ pub fn map_with_region(
             }
             FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
         }
+    }
+    if let Some(fit) = region.fit.as_mut() {
+        inputs.record_window(fit, None);
     }
     out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
@@ -753,5 +763,6 @@ pub fn predict_pixel_with_exclusions(
         }
         FitPath::Counts => counts::replay(&inputs, &mut report, observed)?,
     }
+    inputs.record_window(&mut report, missing);
     Ok(report)
 }

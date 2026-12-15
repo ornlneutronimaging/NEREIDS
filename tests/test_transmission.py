@@ -76,6 +76,27 @@ def test_exact_two_group_densities():
 
 
 def test_weighted_normalization_and_fit_window():
+    line = nereids.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, 40.)], formalism="slbw")
+    isotope = [(line, .00015)]
+    clock = np.arange(20.5, 251.)
+    geometry = dict(nominal_time=0., nominal_path=10., t0_us=(0., -10., 10.),
+                    flight_path_m=(10., 9.5, 10.5), family="none", temperature_k=0.,
+                    fit_energy_range=(10., 200.))
+    energy = 0.5 * 1.67492749804e-27 * (10.5e6 / (clock - 10.))**2 / 1.602176634e-19
+    k2 = 2 * 939565420.52 * (55 / 56)**2 * energy / 197326980.4**2
+    neutron = .15 * np.sqrt(energy / 50.)
+    total = neutron + 40.
+    xs = np.pi / (100 * k2) * neutron * total / ((energy - 50.)**2 + (total / 2)**2)
+    y = np.exp(-.00015 * xs)
+    errors = np.full_like(y, .001)
+    cal, stats = nereids.calibrate_transmission(clock, y, errors, isotope, **geometry)
+    expected = (12.07066894, 334.60931583)
+    assert (cal.t0_us, cal.flight_path_m) == pytest.approx((10., 10.5))
+    assert stats["used_energy_range_ev"] == pytest.approx(expected)
+    assert stats["provenance"]["used_energy_range_ev"] == pytest.approx(expected)
+    shifted = nereids.fit_transmission(clock, y, errors, isotope, **geometry)
+    assert shifted.used_energy_range_ev == pytest.approx(expected)
+    assert sum(r is not None for r in shifted._report.residuals.values) == 178
     isotope, times, _, sigma = _reference()
     times, sigma = times[:4], sigma[:4] * [2, 4, 1, 0]
     fit = nereids.fit_transmission(times, [1, 2, 3, np.nan], sigma, [(isotope[0][0], 0.)],
