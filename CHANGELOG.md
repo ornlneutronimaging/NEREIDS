@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Calibration requires a reference temperature and a known density for each
   isotope or group. The GUI starts these fields empty and keeps them separate
   from sample fit settings.
+- Transmission maps estimate regional nuisance parameters from summed sample
+  and open-beam counts. When averaging multiple pixel transmissions without
+  counts, region results warn that low-count bias in the mean cannot be checked.
 
 - Counts fits, maps and calibrations estimate the incident beam independently
   in each time bin. Response averages use measured open-beam rates by default.

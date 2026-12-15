@@ -640,3 +640,16 @@ fn held_count(cube: &TransmissionCube, config: &TransmissionConfig, region: &Reg
     Ok(held.len())
 }
 ```
+
+## visit_transmission_pixels
+
+```rust
+use nereids_transmission::fit::*;
+fn fit_pixels(axis: PixelAxis, config: &TransmissionConfig, values: &[Vec<f64>], sigma: &[Vec<f64>])
+    -> Result<(), TransmissionError> {
+    let progress = Progress { cancel: &|_, _| false };
+    visit_transmission_pixels(axis, config, &progress, None, &FitControl::new(500),
+        |i| Ok((&values[i], &sigma[i], None::<&[bool]>)), |_, _, _| {})?;
+    Ok(())
+}
+```

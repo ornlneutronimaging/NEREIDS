@@ -480,6 +480,7 @@ class TransmissionFit:
     detected_count: int
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool
+    region_warning: str | None
     @property
     def undetermined(self) -> list[str]: ...
     @property
