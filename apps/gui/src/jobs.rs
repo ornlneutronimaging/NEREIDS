@@ -119,6 +119,7 @@ macro_rules! session {
                 uncertainty_revision,
                 input_mode,
                 kind_override,
+                tiff,
                 before_calibration,
                 sample_path,
                 open_beam_path,
@@ -466,6 +467,9 @@ fn commit(
                 _ => {}
             }
             if matches!(op, Tiff | Nexus | Events | Beam | Axis | Open) {
+                if matches!(s.paused, Some(Tiff | Nexus | Axis | Beam | Events)) && !s.load_error {
+                    s.paused = None;
+                }
                 s.history = Default::default();
                 s.cached_session = None;
                 s.unsaved = op != Open;
