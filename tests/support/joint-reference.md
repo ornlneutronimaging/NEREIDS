@@ -196,3 +196,19 @@ sections are zero and two. The bright counts (100,100) and (100,80)
 give shared amplitude 0.5. Adding a pixel with samples ten in both
 bins and zero open counts puts its density on zero. The common
 amplitude is then 120/200 = 0.6 and bright density log(0.6/0.4)/2.
+
+## Thermal joint fits
+
+Generate thermal.jsonl with tests/_joint_thermal.py using rounded
+expectations at 10⁸ open counts per bin. Both capture widths exercise
+shared and individual amplitudes, common and per-pixel temperatures,
+and fully local fits. The deeper line includes an additive floor.
+The thermal cases require at least two refinement levels and compare
+changes at 10⁻⁶ standard errors. The low-count cases use 0.1.
+
+Generate the masked count pairs with tests/_joint_mask.py. The timing
+density is proportional to exp(−Δt²) for Δt in microseconds. Integrate
+its exact detector-bin mass against piecewise-linear incident flux and
+log-energy baseline using 24-point Gauss–Legendre panels. The two
+masks overlap on four bins. Each density must agree with the generating
+value to 2×10⁻⁷ atoms/barn.
