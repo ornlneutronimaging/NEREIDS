@@ -95,3 +95,19 @@ derivative entirely. Zero means with a nonzero free derivative have
 no regular Fisher error. For relative mean change t, compute the loss
 reduction as (y − μ)t + y[log(1 + t) − t] through fifth order for
 |t| < 0.0001. This retains the 5×10⁻¹⁷ reduction at y = 1, μ = 1 + 10⁻⁸.
+
+## Pixel steps
+
+For a flat reference bin and a unit-depth bin with open counts 100,
+sample counts u and v give amplitude u/200 and density log(u/v).
+A zero lower bound clips the negative solution for (50, 80). Both
+amplitudes and densities are local in this case. With a shared
+amplitude a, holding the line odds constant gives dn/da = 1/a.
+
+For local density and temperature the symmetric information with rows
+(4, 0.02) and (0.02, 0.0005) sends (0.25, 50) to (2, 0.03). Replacing
+0.0005 by 0.0001 makes the determinant vanish.
+A projected move snaps to the nearest bound within eight machine
+epsilons times the larger magnitude of the initial and final coordinate.
+A resolvable inward score releases the bound. At stationarity a coordinate
+on the bound has no marginal error.
