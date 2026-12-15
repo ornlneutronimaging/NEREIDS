@@ -509,6 +509,12 @@ pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
             saved.is_none()
         );
     }
+    let mut cache = SessionCache::from_state(state).unwrap();
+    cache.input_mode = InputMode::TiffPair;
+    cache.offset_subtracted = None;
+    let resumed = resume_session(&cache);
+    assert_eq!(resumed.geometry.time_zero_us, Some(0.));
+    assert!(!resumed.notices.latest.detail.contains("file offset"));
     state.geometry.time_zero_us = previous;
     for value in [None, Some(293.6), Some(296.), Some(307.5)] {
         state.temperature_k = value;

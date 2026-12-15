@@ -17,6 +17,17 @@ fn open_beam_grid_in_either_load_order() {
     validate_open_beam(&mut events);
     assert!(events.open_beam_data.is_none());
     assert!(events.notices.latest.summary.contains("offset"));
+    assert!(matches!(
+        events.notices.latest.action,
+        Some(crate::notice::Action::Beam)
+    ));
+    assert!(
+        events
+            .notices
+            .latest
+            .detail
+            .contains("events kept: not recorded")
+    );
     units::histogram_units(dir.path());
     let path = dir.path().join("angles.h5");
     std::fs::copy(
