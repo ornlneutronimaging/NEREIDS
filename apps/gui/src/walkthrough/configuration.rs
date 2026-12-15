@@ -501,3 +501,9 @@ pub(super) fn map_outcomes(gui: &mut Gui, original: &nereids_analysis::MapReport
             .contains("0 on a bound · 0 with a parameter not estimable")
     );
 }
+
+pub(super) fn pulse_table(gui: &mut Gui, pulse: &std::path::Path) {
+    combo(gui, "Family", "From file");
+    pick(gui, "Load resolution file…", pulse);
+    activate(gui, Role::CheckBox, "Use nearest kernel outside the table");
+}
