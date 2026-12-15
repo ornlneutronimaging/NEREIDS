@@ -720,11 +720,11 @@ fn both_panels_fit_and_restore_a_pixel() {
     assert!(state.notices.latest.detail.contains("duplicate"));
     assert_eq!(std::fs::read_dir(clean.path()).unwrap().count(), 0);
 }
-
 #[test]
 fn input_reports() {
     let dir = tempfile::tempdir().unwrap();
     fixture::normalization_files(dir.path());
+    configuration::event_origins(&mut start(), dir.path());
     failures::inputs(&mut start(), dir.path(), &mut |_, _| {});
 }
 
