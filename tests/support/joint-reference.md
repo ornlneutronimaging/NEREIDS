@@ -245,3 +245,11 @@ has 0.01 expected open counts per bin. With a stated lower density of
 zero and no upper bound, empty open arms reach the lower bound and
 empty samples have no finite estimate. A contrast including an
 unidentified density has no reported variance.
+
+## Joint count record
+
+Each local term records a finite estimate or an explicit reason it cannot
+be determined. Record the sum of per-pixel deviances, the number of
+informative bins minus every declared free term, the undamped decrement
+and the number and maximum penalty of damped pixels on the last step.
+A nonpositive degree count does not define a reduced deviance.
