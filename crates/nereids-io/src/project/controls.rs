@@ -48,8 +48,8 @@ fn instrument_controls(s: &ProjectSnapshot) -> (bool, &str, Option<f64>, Option<
             TransmissionInstrument::Tabulated { .. }
             | TransmissionInstrument::Measured(SavedResolution::Tabulated { .. }),
         ) => (true, "tabulated", None, None),
+        None | Some(TransmissionInstrument::NoBroadening) => (false, "none", None, None),
         Some(_) => (true, "moderator", None, None),
-        None => (false, "none", None, None),
     }
 }
 

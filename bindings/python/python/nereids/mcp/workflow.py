@@ -102,9 +102,9 @@ def _resolution_kwargs(base: Path, config: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(resolution_config, dict):
         raise ValueError("resolution must be an object")
 
-    kind = _normalise_kind(resolution_config.get("kind", "none"), "none")
+    kind = _normalise_kind(resolution_config.get("kind"), "")
     if kind in {"none", "disabled", "false"}:
-        return {}
+        return {"family": "none"}
     if kind in {"gaussian", "sammy_gaussian"}:
         return {
             "flight_path_m": float(resolution_config["flight_path_m"]),
@@ -176,7 +176,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         )
     summary: dict[str, Any] = {
         "density_fits": entries,
-        "provenance": {"endf_library": result._report.provenance.endf_library},
+        "provenance": result._report.provenance.as_dict(),
         "converged": bool(getattr(result, "converged", True)),
         "iterations": int(result.iterations),
         "refinement_level": result.refinement_level,
@@ -408,7 +408,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
 
     summary: dict[str, Any] = {
         "mode": "density_map",
-        "provenance": {"endf_library": result._report.provenance.endf_library},
+        "provenance": result._report.provenance.as_dict(),
         "detected_count": result.detected_count,
         "exposure_source": result.exposure_source,
         "complete": result.complete,

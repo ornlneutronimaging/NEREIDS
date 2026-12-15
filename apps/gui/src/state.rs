@@ -325,6 +325,14 @@ impl AppState {
         None
     }
 
+    pub(crate) const RESPONSE_REQUIRED: &str = "No instrument response was recorded. Choose a response in Set up or select None for no broadening.";
+
+    pub(crate) fn response_missing(&self) -> bool {
+        !self.resolution_enabled
+            && self.calibration.is_none()
+            && self.transmission_settings.instrument.is_none()
+    }
+
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
         self.exposure().map_or(f64::NAN, |e| e.ratio())
     }

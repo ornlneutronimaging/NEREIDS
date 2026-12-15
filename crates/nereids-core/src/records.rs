@@ -128,6 +128,8 @@ pub use map::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationReport {
     #[serde(default)]
+    pub provenance: Option<Arc<Provenance>>,
+    #[serde(default)]
     pub flux_weighting: String,
     #[serde(default)]
     pub threads_used: Option<usize>,

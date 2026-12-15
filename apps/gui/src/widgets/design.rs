@@ -408,13 +408,14 @@ pub(crate) fn group_chip(
 
 /// Result from the resolution card widget.
 pub(crate) struct ResolutionCardResult {
+    pub(crate) enabled: bool,
     pub(crate) changed: bool,
 }
 
 /// Edit a parametric or tabulated resolution for the selected panel.
 pub(crate) fn resolution_card(
     ui: &mut Ui,
-    enabled: &mut bool,
+    mut enabled: Option<bool>,
     mode: &mut ResolutionMode,
     flight_path_m: f64,
     dialogs: &mut crate::file_dialog::FileDialogs,
@@ -431,19 +432,21 @@ pub(crate) fn resolution_card(
             Family::Gaussian => "Gaussian",
             Family::Tabulated => "From file",
         };
-        let mut choice = if !*enabled {
-            Family::None
-        } else if matches!(mode, ResolutionMode::Moderator { .. }) {
-            Family::Moderator
-        } else if matches!(mode, ResolutionMode::Gaussian { .. }) {
-            Family::Gaussian
-        } else {
-            Family::Tabulated
-        };
+        let mut choice = enabled.map(|on| {
+            if !on {
+                Family::None
+            } else if matches!(mode, ResolutionMode::Moderator { .. }) {
+                Family::Moderator
+            } else if matches!(mode, ResolutionMode::Gaussian { .. }) {
+                Family::Gaussian
+            } else {
+                Family::Tabulated
+            }
+        });
         let previous = choice;
         field(ui, "Family", "", "", |ui| {
             egui::ComboBox::from_id_salt("family")
-                .selected_text(name(choice))
+                .selected_text(choice.map_or("Choose response", name))
                 .show_ui(ui, |ui| {
                     for item in PULSE_FAMILIES {
                         if item == Family::Moderator
@@ -451,13 +454,15 @@ pub(crate) fn resolution_card(
                         {
                             continue;
                         }
-                        ui.selectable_value(&mut choice, item, name(item));
+                        ui.selectable_value(&mut choice, Some(item), name(item));
                     }
                 })
                 .response
         });
-        if choice != previous {
-            *enabled = choice != Family::None;
+        if choice != previous
+            && let Some(choice) = choice
+        {
+            enabled = Some(choice != Family::None);
             if choice == Family::Moderator {
                 *mode = ResolutionMode::moderator();
             }
@@ -473,7 +478,7 @@ pub(crate) fn resolution_card(
             }
             changed = true;
         }
-        if !*enabled {
+        if enabled != Some(true) {
             return;
         }
         if !flight_path_m.is_finite() || flight_path_m <= 0. {
@@ -580,7 +585,10 @@ pub(crate) fn resolution_card(
         }
     });
 
-    ResolutionCardResult { changed }
+    ResolutionCardResult {
+        changed,
+        enabled: enabled == Some(true),
+    }
 }
 
 /// Replace the tabulated resolution with the selected file.

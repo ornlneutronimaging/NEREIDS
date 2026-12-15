@@ -37,6 +37,7 @@ fn parameter(p: FitParameter) -> Parameter {
 fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, AnalysisError> {
     use nereids_physics::resolution::{TabulatedResolution, ikeda_carpenter::SynthesisGrid};
     Ok(match saved {
+        TransmissionInstrument::NoBroadening => Instrument::Gaussian([Fixed(0.); 3]),
         TransmissionInstrument::Measured(res) => {
             Instrument::Fixed(crate::calibration::resolution(res, path)?)
         }

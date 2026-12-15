@@ -203,6 +203,8 @@ fn accessible_workflow_steps() {
             .text_edit_focused()
     );
     add_iron(&mut gui);
+    gui.get_by_label("Choose an instrument response in Set up.");
+    combo(&mut gui, "Family", "None");
     press(&mut gui, "Continue to Normalize");
     for label in ["Sample charge", "Open beam charge", "Exposure ratio"] {
         assert_eq!(

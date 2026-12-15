@@ -38,7 +38,7 @@ pub(crate) struct SessionCache {
     pub(crate) endf_library_name: String,
     #[serde(default)]
     resolution_enabled: bool,
-    /// Resolution broadening: "gaussian" or "tabulated".
+    /// Pulse family or explicit no broadening.
     pub(crate) resolution_kind: String,
     #[serde(default)]
     moderator: Option<([Option<f64>; 6], (f64, f64, usize, usize))>,
@@ -157,6 +157,13 @@ impl SessionCache {
                 _ => None,
             },
             resolution_kind: match &state.resolution_mode {
+                _ if matches!(
+                    state.transmission_settings.instrument,
+                    Some(nereids_analysis::TransmissionInstrument::NoBroadening)
+                ) =>
+                {
+                    "no_broadening".into()
+                }
                 ResolutionMode::Moderator { .. } => "moderator".into(),
                 ResolutionMode::Gaussian { .. } => "gaussian".to_string(),
                 ResolutionMode::Tabulated { .. } => "tabulated".to_string(),
@@ -268,6 +275,10 @@ impl SessionCache {
         state.fit_input = self.fit_input;
 
         state.resolution_enabled = self.resolution_enabled;
+        state.transmission_settings.instrument = (!self.resolution_enabled
+            && self.resolution_kind == "no_broadening")
+            .then_some(nereids_analysis::TransmissionInstrument::NoBroadening);
+        state.counts_settings.instrument = state.transmission_settings.instrument.clone();
         let dt = self.resolution_delta_t_us;
         let dl = self.resolution_delta_l_m;
         let unset = self.widths_unset.unwrap_or([dt == 0. && dl == 0.; 2]);
@@ -305,15 +316,24 @@ impl SessionCache {
         let ratio = self
             .counts_charge_ratio_override
             .or_else(|| self.legacy_charge_ratio.filter(|&c| c != 1.0));
-        if let Some(message) = state.restore_exposure(
+        let exposure = state.restore_exposure(
             self.proton_charge_sample,
             self.proton_charge_ob,
             ratio,
             self.exposure_entered,
-        ) {
+        );
+        let response = state
+            .response_missing()
+            .then_some(AppState::RESPONSE_REQUIRED);
+        if let Some(summary) = response.or(exposure) {
+            let detail = [exposure, response]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("\n");
             state
                 .notices
-                .warn(message, message.into(), crate::notice::Action::Review);
+                .warn(summary, detail, crate::notice::Action::Review);
         }
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;

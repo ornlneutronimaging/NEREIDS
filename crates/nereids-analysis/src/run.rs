@@ -66,7 +66,10 @@ pub fn flight_path_reason(
 }
 
 pub fn has_broadening(settings: &FitSettings) -> bool {
-    settings.instrument.is_some()
+    !matches!(
+        settings.instrument,
+        None | Some(crate::TransmissionInstrument::NoBroadening)
+    )
 }
 
 pub fn requires_flight_path(dataset: &Dataset, settings: &FitSettings) -> Option<FlightPathReason> {
@@ -91,6 +94,12 @@ pub(crate) struct Inputs<'a> {
     pub(crate) excluded: Vec<bool>,
 }
 
+enum Operation {
+    Fit,
+    Calibration,
+    Prediction,
+}
+
 impl<'a> Inputs<'a> {
     pub(super) fn new(
         dataset: &'a Dataset,
@@ -98,7 +107,7 @@ impl<'a> Inputs<'a> {
         settings: &'a FitSettings,
         calibration: Option<&'a Calibration>,
     ) -> Result<Self, AnalysisError> {
-        Self::for_operation(dataset, isotopes, settings, calibration, false)
+        Self::for_operation(dataset, isotopes, settings, calibration, Operation::Fit)
     }
 
     fn for_operation(
@@ -106,8 +115,17 @@ impl<'a> Inputs<'a> {
         isotopes: &'a Isotopes,
         settings: &'a FitSettings,
         calibration: Option<&'a Calibration>,
-        calibrating: bool,
+        operation: Operation,
     ) -> Result<Self, AnalysisError> {
+        if !matches!(operation, Operation::Prediction)
+            && settings.instrument.is_none()
+            && calibration.is_none()
+        {
+            return Err(AnalysisError::Input(
+                "Choose an instrument response or explicitly select None for no broadening.".into(),
+            ));
+        }
+        let calibrating = matches!(operation, Operation::Calibration);
         defaults::validate_pulse(settings)?;
         if !(settings.pre_origin_limit > 0. && settings.pre_origin_limit < 1.) {
             return Err(AnalysisError::Input(
@@ -294,7 +312,9 @@ impl<'a> Inputs<'a> {
         }
         let path = self.scale.flight_path_m;
         let resolution = match &self.settings.instrument {
-            None => Resolution::Gaussian(GaussianParams::new(path, 0., 0., 0.)?),
+            None | Some(crate::TransmissionInstrument::NoBroadening) => {
+                Resolution::Gaussian(GaussianParams::new(path, 0., 0., 0.)?)
+            }
             Some(nereids_io::settings::TransmissionInstrument::Measured(saved)) => {
                 calibration::resolution(saved.clone(), path)?
             }
@@ -343,7 +363,13 @@ pub fn predict_bins(
     beam: &[f64],
     level: usize,
 ) -> Result<Vec<f64>, AnalysisError> {
-    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    let inputs = Inputs::for_operation(
+        dataset,
+        isotopes,
+        settings,
+        calibration,
+        Operation::Prediction,
+    )?;
     match settings.path {
         FitPath::Transmission => transmission::predict_bins(&inputs, level),
         FitPath::Counts => counts::predict(&inputs, selection, beam, level),
@@ -412,7 +438,13 @@ pub fn calibrate(
         settings.instrument = None;
     }
     let settings = defaults::reference(settings, dataset.geometry)?;
-    let inputs = Inputs::for_operation(dataset, reference, &settings, calibration, true)?;
+    let inputs = Inputs::for_operation(
+        dataset,
+        reference,
+        &settings,
+        calibration,
+        Operation::Calibration,
+    )?;
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let control = if settings.path == FitPath::Counts
         && dataset.shape().0 >= nereids_counts::MIN_PARALLEL_CALIBRATION_BINS
@@ -446,7 +478,7 @@ pub fn calibrate(
         (cal, stats),
         inputs.edges.is_some(),
         unweighted,
-        inputs.provenance.flux_weighting.clone(),
+        inputs.provenance,
     ))
 }
 
@@ -624,7 +656,11 @@ pub fn predict_pixel_with_exclusions(
         .clone()
         .map(calibration::load)
         .transpose()?;
-    let mut inputs = Inputs::new(&dataset, isotopes, &provenance.settings, cal.as_ref())?;
+    let mut settings = provenance.settings.clone();
+    if cal.is_none() && settings.instrument.is_none() {
+        settings.instrument = Some(crate::TransmissionInstrument::NoBroadening);
+    }
+    let mut inputs = Inputs::new(&dataset, isotopes, &settings, cal.as_ref())?;
     if let Some(mask) = excluded {
         if mask.len() != bins {
             return Err(AnalysisError::Input(

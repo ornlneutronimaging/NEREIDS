@@ -214,7 +214,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
 pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
     let res = design::resolution_card(
         ui,
-        &mut state.detect_resolution_enabled,
+        Some(state.detect_resolution_enabled),
         &mut state.detect_resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
@@ -222,6 +222,7 @@ pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         state.expert,
     );
     if res.changed {
+        state.detect_resolution_enabled = res.enabled;
         state.detect_stale = true;
     }
 }

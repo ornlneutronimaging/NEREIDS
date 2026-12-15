@@ -55,6 +55,9 @@ def test_exact_two_group_densities():
     data = a.Dataset.transmission(observed, np.full(times.shape, .002), times_us=times,
                                   t0_us=0., flight_path_m=10.)
     settings = a.defaults.fit(data, groups)
+    with pytest.raises(a.AnalysisError, match="instrument response"):
+        a.fit(data, a.Selection.pixel(0, 0), groups, settings)
+    settings.instrument = "None"
     settings.spectrum.temperature = a.Param.fixed(0.)
     for group in settings.spectrum.groups:
         group.density.start = .0001
@@ -115,6 +118,9 @@ def test_density_map_and_cancellation():
     data = a.Dataset.transmission(cube, np.broadcast_to(sigma[:, None, None], cube.shape),
                                   times_us=times, t0_us=0., flight_path_m=10.)
     settings = a.defaults.fit(data, isotope)
+    with pytest.raises(a.AnalysisError, match="instrument response"):
+        a.map(data, np.ones((2, 2), bool), isotope, settings)
+    settings.instrument = "None"
     settings.spectrum.temperature = a.Param.fixed(0.)
     direct = a.map(data, np.ones((2, 2), bool), isotope, settings, progress=lambda done, total, stat: done == 2)
     limited = nereids.map_transmission(times, cube, np.broadcast_to(sigma[:, None, None], cube.shape),
@@ -216,6 +222,7 @@ def test_calibration_exchange():
             func(times, values, sigma, material, temperature_k=0., **geometry, progress=interrupt)
     c, stats = nereids.calibrate_transmission(times, values, sigma, isotope, temperature_k=0.,
                                       t0_us=(.02, -.3, .3), flight_path_m=(10.001, 9.9, 10.1))
+    assert stats["provenance"]["settings"]["instrument"] == "None"
     assert stats["chi_square"] >= 0 and stats["degrees_of_freedom"] == len(times)-3
     fixed, quality = nereids.calibrate_transmission(
         times, values, sigma, isotope, temperature_k=0., normalization=(1., 0., 0.),
@@ -226,6 +233,9 @@ def test_calibration_exchange():
     from nereids import analysis as a
     data = a.Dataset.transmission(values, sigma, times_us=times, t0_us=.02, flight_path_m=10.001)
     settings = a.defaults.calibration(data, isotope)
+    with pytest.raises(a.AnalysisError, match="instrument response"):
+        a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
+    settings.instrument = "None"
     settings.spectrum.temperature = a.Param.fixed(0.)
     settings.time_zero_us = a.Param.free(.02, -.3, .3)
     settings.flight_path_m = a.Param.free(10.001, 9.9, 10.1)

@@ -219,11 +219,12 @@ pub(crate) fn calibration_report(
     ),
     bin_averaged: bool,
     errors_scaled_by_residual_variance: bool,
-    flux_weighting: String,
+    provenance: std::sync::Arc<Provenance>,
 ) -> CalibrationReport {
     use nereids_physics::calibration::FitStatistic;
     CalibrationReport {
-        flux_weighting,
+        flux_weighting: provenance.flux_weighting.clone(),
+        provenance: Some(provenance),
         threads_used: Some(s.threads_used),
         errors_scaled_by_residual_variance,
         standard_errors: crate::calibration::standard_errors(&c),
