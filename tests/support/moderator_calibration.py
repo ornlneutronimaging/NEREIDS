@@ -8,7 +8,7 @@ from support.transmission_reference import _reference
 def _moderator_calibration(counts_path, index, truth, *, precise=True):
     isotopes, _, _, _ = _reference()
     edges = np.arange(100., 105.01, .5)
-    common = dict(family="moderator", temperature_k=0., flight_path_m=10., grid=(5., 300., 2, 32))
+    common = dict(family="moderator", extend_response_nearest=True, temperature_k=0., flight_path_m=10., grid=(5., 300., 2, 32))
     shape = [.48, .27, .2, 0., 0., 0.]
     shape[index] = truth
     if counts_path:
@@ -48,7 +48,7 @@ def _pre_origin_calibration(storage_tail):
     edges = 127.8 + .16*np.arange(12)
     dummy = np.full(11, 1_600_000)
     sigma = np.full(11, 1e-5)
-    options = dict(family="moderator", flight_path_m=25., temperature_k=0., grid=(5., 300., 3, 32))
+    options = dict(family="moderator", extend_response_nearest=True, flight_path_m=25., temperature_k=0., grid=(5., 300., 3, 32))
     limit = storage_tail * (1 + 1e-6)
     for rate in [.102, .098]:
         truth = (.48, .27, rate, .13, 0., 0.)
