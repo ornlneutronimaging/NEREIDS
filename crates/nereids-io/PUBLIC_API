@@ -27,3 +27,9 @@ assert_eq!(data.za, 26056);
 use nereids_io::endf::load_endf;
 let _load_from_library = load_endf;
 ```
+
+## export_markdown_report
+
+```rust
+let _export = nereids_io::export::export_markdown_report;
+```
