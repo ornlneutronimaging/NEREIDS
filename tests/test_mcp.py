@@ -25,6 +25,9 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         _check_manifest(directory, case)
 
     if "bad_mode" in cases:
+        sections = Path(__file__).parent / "data/endf/sections"
+        with pytest.warns(UserWarning, match="K-40 MF=2 MT=151"):
+            server._components({}, [{"endf_file": "K-40.endf"}], sections)
         with pytest.raises(ValueError, match=r"Be-10 .*JEFF-3.3.*JENDL-5"):
             server.load_endf("Be-10", library="jeff3.3")
     if "transmission" in cases:

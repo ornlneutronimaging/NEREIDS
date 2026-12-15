@@ -22,7 +22,7 @@ pub fn parse_endf(text: &str) -> Result<ResonanceData, EndfParseError> {
     parse_endf_with_warnings(text, |message| eprintln!("Warning: {message}"))
 }
 
-/// Read one material and report each omitted File 3 section outside resonance reconstruction.
+/// Read one material and report accepted header discrepancies and omitted File 3 sections.
 pub fn parse_endf_with_warnings(
     text: &str,
     mut warn: impl FnMut(String),
@@ -57,6 +57,7 @@ pub fn parse_endf_with_warnings(
         return Err(invalid("LRP=2 reconstructed evaluations are unsupported"));
     }
     let mut ranges = Vec::new();
+    let has_material_headers = info.is_some() && sections.contains_key(&(2, 151));
     let head = if let Some(lines) = sections.remove(&(2, 151)) {
         let mut pos = 0;
         let head = parse_cont(&lines, &mut pos)?;
@@ -64,11 +65,24 @@ pub fn parse_endf_with_warnings(
             return Err(invalid("MF=2 requires one isotope"));
         }
         let iso = parse_cont(&lines, &mut pos)?;
+        if iso.c1 != head.c1 {
+            return Err(invalid("MF=2 MT=151 ZAI differs from material ZA"));
+        }
+        if iso.c2 != 1.0 {
+            return Err(invalid("MF=2 MT=151 requires ABN=1 for one isotope"));
+        }
         if !matches!(iso.l2, 0 | 1) {
             return Err(invalid("unsupported LFW"));
         }
+        let radius_only = (info
+            .as_ref()
+            .is_some_and(|meta| meta.l1 == 0 && meta.c1 == head.c1)
+            && iso.n1 == 1
+            && iso.l2 == 0)
+            .then(|| Isotope::from_za(head.c1 as u32))
+            .transpose()?;
         for _ in 0..checked_count(iso.n1, "NER")? {
-            if let Some(range) = read_range(&lines, &mut pos, iso.l2)? {
+            if let Some(range) = read_range(&lines, &mut pos, iso.l2, radius_only, &mut warn)? {
                 ranges.push(range);
             }
         }
@@ -91,7 +105,12 @@ pub fn parse_endf_with_warnings(
     let mut smooth = SmoothCrossSections::new();
     for ((_, mt), rows) in sections {
         let mt = mt as u32;
-        match read_cross_section(&rows, head.c1) {
+        match read_cross_section(
+            &rows,
+            head.c1,
+            (mt == 1 && has_material_headers).then_some(isotope),
+            &mut warn,
+        ) {
             Ok(table) => {
                 smooth.insert(mt, table);
             }
@@ -120,10 +139,30 @@ pub fn parse_endf_with_warnings(
 /// File 3 reactions used for total, elastic, nonelastic, fission and capture cross sections.
 pub const RECONSTRUCTION_MTS: [u32; 5] = [1, 2, 3, 18, 102];
 
-fn read_cross_section(rows: &[&str], za: f64) -> Result<Tab1, EndfParseError> {
+fn isotope_label(isotope: Isotope) -> String {
+    format!(
+        "{}-{}",
+        isotope.element_symbol().unwrap_or("?"),
+        isotope.a()
+    )
+}
+
+fn read_cross_section(
+    rows: &[&str],
+    za: f64,
+    redundant_total: Option<Isotope>,
+    warn: &mut impl FnMut(String),
+) -> Result<Tab1, EndfParseError> {
     let mut pos = 0;
-    if parse_cont(rows, &mut pos)?.c1 != za {
-        return Err(invalid("File 3 ZA differs from material ZA"));
+    let section_za = parse_cont(rows, &mut pos)?.c1;
+    if section_za != za {
+        let Some(isotope) = redundant_total.filter(|_| section_za == za + 0.001) else {
+            return Err(invalid("File 3 ZA differs from material ZA"));
+        };
+        warn(format!(
+            "{} MF=3 MT=1 ZA={section_za} differs from File 1 and File 2 ZA={za}",
+            isotope_label(isotope)
+        ));
     }
     let table = parse_tab1(rows, &mut pos)?;
     if pos != rows.len() {
@@ -136,9 +175,16 @@ fn read_range(
     lines: &[&str],
     pos: &mut usize,
     lfw: i32,
+    radius_only: Option<Isotope>,
+    warn: &mut impl FnMut(String),
 ) -> Result<Option<ResonanceRange>, EndfParseError> {
     let header = parse_cont(lines, pos)?;
-    if header.c1 >= header.c2 || !matches!(header.n1, 0 | 1) {
+    let zero_bounds = radius_only.filter(|_| {
+        header.c1 == 0.0
+            && header.c2 == 0.0
+            && [header.l1, header.l2, header.n1, header.n2] == [0; 4]
+    });
+    if (header.c1 >= header.c2 && zero_bounds.is_none()) || !matches!(header.n1, 0 | 1) {
         return Err(invalid("invalid resonance interval or NRO"));
     }
     let ap_table = if header.n1 == 1 {
@@ -163,6 +209,12 @@ fn read_range(
             let radius = parse_cont(lines, pos)?;
             if [radius.l1, radius.l2, radius.n1, radius.n2] != [0; 4] {
                 return Err(invalid("invalid scattering-radius record"));
+            }
+            if let Some(isotope) = zero_bounds {
+                warn(format!(
+                    "{} MF=2 MT=151 has EL=EH=0 for a scattering radius only",
+                    isotope_label(isotope)
+                ));
             }
             return Ok(None);
         }

@@ -509,6 +509,7 @@ fn configured_single_and_natural_group() {
         assert_eq!(lower, expected);
     }
     step(&mut gui, GuidedStep::Configure);
+    configuration::endf_warning(&mut gui);
     press(&mut gui, "Add Element...");
     press(&mut gui, "He");
     gui.get(By::new().role(Role::Button).label("Add He Group"))

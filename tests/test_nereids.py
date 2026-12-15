@@ -66,6 +66,9 @@ def test_create_resonance_data(iron):
 def test_load_endf_file(tmp_path):
     data = nr.load_endf_file(str(DATA / "endf/parameters/Fe-56.endf"))
     assert (data.z, data.a, data.awr) == (26, 56, 55.45443)
+    for isotope, section in (("K-40", "MF=2 MT=151"), ("S-36", "MF=2 MT=151"), ("N-14", "MF=3 MT=1")):
+        with pytest.warns(UserWarning, match=f"{isotope} {section}"):
+            nr.load_endf_file(str(DATA / f"endf/sections/{isotope}.endf"))
     source = DATA / "synthetic/mf3_mt91_decreasing.endf"
     with pytest.warns(UserWarning, match=r"MF=3 MT=91.*1800000 eV.*1700000 eV"):
         data = nr.load_endf_file(str(source))

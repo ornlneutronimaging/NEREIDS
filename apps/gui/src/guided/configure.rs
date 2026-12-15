@@ -573,16 +573,18 @@ pub(crate) fn install_local_endf(
 ) {
     use nereids_io::endf::EndfRetriever;
 
-    let (data, endf_text) = match EndfRetriever::read_local(path) {
-        Ok(v) => v,
-        Err(e) => {
-            state.notices.io(
-                crate::notice::Operation::Fetch,
-                crate::notice::operation::FileError::LocalEvaluation(e.to_string()),
-            );
-            return;
-        }
-    };
+    let mut warnings = Vec::new();
+    let (data, endf_text) =
+        match EndfRetriever::read_local_with_warnings(path, |w| warnings.push(w)) {
+            Ok(v) => v,
+            Err(e) => {
+                state.notices.io(
+                    crate::notice::Operation::Fetch,
+                    crate::notice::operation::FileError::LocalEvaluation(e.to_string()),
+                );
+                return;
+            }
+        };
     let isotope = data.isotope;
     let (z, a) = (isotope.z(), isotope.a());
     let label = format!("{}-{a}", isotope.element_symbol().unwrap_or("?"));
@@ -609,6 +611,7 @@ pub(crate) fn install_local_endf(
 
     mark_isotope_pending(state, z, a);
     state.notices.info(format!("Loaded local ENDF for {label}"));
+    state.notices.endf_warnings(&warnings);
 }
 
 #[cfg(test)]

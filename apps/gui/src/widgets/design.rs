@@ -636,14 +636,22 @@ pub(crate) fn endf_fetch_worker(
     work: Vec<EndfWorkItem>,
     progress: crate::jobs::Progress,
     tx: mpsc::Sender<EndfFetchResult>,
-) {
+) -> Vec<String> {
+    let retriever = nereids_io::endf::EndfRetriever::new();
+    let mut warnings = Vec::new();
     for (idx, item) in work.iter().enumerate() {
         progress.update(idx, work.len());
         if progress.stopped() {
             break;
         }
-        let result = match nereids_io::endf::load_endf(&item.isotope, item.library) {
-            Ok(data) => Ok(data),
+        let mut messages = Vec::new();
+        let result = match retriever
+            .load_with_warnings(&item.isotope, item.library, None, |w| messages.push(w))
+        {
+            Ok(data) => {
+                warnings.extend(messages);
+                Ok(data)
+            }
             Err(e) => {
                 let blocked = e.is_remote_access_blocked();
                 let msg = format!("Fetch error for {}: {e}", item.symbol);
@@ -686,6 +694,7 @@ pub(crate) fn endf_fetch_worker(
             result,
         });
     }
+    warnings
 }
 
 mod spectrum;

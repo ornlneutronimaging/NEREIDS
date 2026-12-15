@@ -747,7 +747,7 @@ pub(crate) fn fetch(
     }
     start(s, Fetch, move |w| {
         let (tx, rx) = mpsc::channel();
-        crate::widgets::design::endf_fetch_worker(work, w.progress.clone(), tx);
+        let warnings = crate::widgets::design::endf_fetch_worker(work, w.progress.clone(), tx);
         let mut detail = vec![];
         let mut partial = loaded;
         for f in rx {
@@ -760,6 +760,7 @@ pub(crate) fn fetch(
             }
             receive(w, f);
         }
+        w.notices.endf_warnings(&warnings);
         if !missing.is_empty() {
             if detail.is_empty() {
                 w.notices.unavailable(&unavailable, partial, None);
