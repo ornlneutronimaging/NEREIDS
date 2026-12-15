@@ -2,7 +2,7 @@
 
 A measured resonance dip is broadened by several largely separate effects: the
 **instrument resolution** (moderator pulse + flight-path + detector timing — a
-*beamline* property), **Doppler** broadening (sample temperature), the
+*beamline* property), **Doppler** broadening (free-gas effective temperature), the
 **background / normalization** (the measurement), and **self-shielding /
 multiple scattering** in optically-thick (black) resonances (the sample). On a
 single spectrum these trade off — too narrow a resolution looks like too hot a
@@ -72,7 +72,7 @@ A moderator calibration shares its pulse parameters and delay bounds across geom
 
 ## Calibrate on a reference
 
-Pass measured detector times, a known reference composition and its temperature. Supply the starting time offset and flight path with bounds. For the Gaussian family the three shape parameters are the timing width in microseconds, path width in metres and decay time in microseconds.
+Pass measured detector times, a known reference composition and its free-gas effective temperature. Supply the starting time offset and flight path with bounds. For the Gaussian family the three shape parameters are the timing width in microseconds, path width in metres and decay time in microseconds.
 
 ```python
 calibration, statistics = nereids.calibrate_transmission(

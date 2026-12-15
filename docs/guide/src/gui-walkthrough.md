@@ -48,7 +48,7 @@ only when you intend to fit without broadening. If a project or session has
 no recorded response, choose one again when reopening it.
 
 For a reference measurement, open **Calibrate from a reference sample**.
-Enter the reference temperature in kelvin and each known density in atoms/barn.
+Enter the reference free-gas effective temperature in kelvin and each known density in atoms/barn.
 These fields start empty. Calibration holds them fixed and leaves the sample
 temperature and density starting values unchanged.
 Rebinning, reopening the same sample and failed file opens keep these entries.
@@ -86,7 +86,7 @@ If a saved input has no entry marker and holds a preset of 296 K or
 value to confirm it or supply another temperature. A free start stays free
 with its saved bounds. Completed fits retain their recorded temperatures.
 
-Enter **Temperature** in kelvin. Leave it fixed or select **Fit temperature** to use it as a starting value. Use **Limit fit window** to
+Enter **Free-gas effective temperature** in kelvin. Leave it fixed or select **Fit free-gas effective temperature** to use it as a starting value. Use **Limit fit window** to
 restrict the energy interval. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
 Esc cancels a running job.
 
