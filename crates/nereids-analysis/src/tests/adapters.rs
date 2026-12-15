@@ -535,6 +535,7 @@ pub(super) fn descending_spectra(
                 excluded: Some(&excluded),
             },
             &TransmissionConfig {
+                extend_flux_nearest: false,
                 pre_origin_limit: defaults::PRE_ORIGIN_LIMIT,
                 groups: &materials,
                 layout,

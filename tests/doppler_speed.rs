@@ -86,6 +86,7 @@ fn seeded_multilevel_detector_timing() {
         instrument: Instrument::Gaussian([Fixed(0.12), Fixed(0.), Fixed(0.)]),
     };
     let mut config = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &groups,
         layout,
@@ -317,12 +318,14 @@ fn moderator_window_calibration() {
         let mut config = TransmissionConfig {
             groups: &groups,
             layout,
+            extend_flux_nearest: false,
             pre_origin_limit: 1e-6,
         };
         if size == 2773 {
             let short_groups = [vec![(&short, 1.)]];
             let truncated = TransmissionConfig {
                 groups: &short_groups,
+                extend_flux_nearest: false,
                 layout: config.layout.clone(),
                 pre_origin_limit: 1e-6,
             };

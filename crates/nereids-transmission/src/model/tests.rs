@@ -758,6 +758,7 @@ fn gaussian_geometry_columns() {
     let edges = [83., 84., 85., 86., 87.];
     let times = [83.5, 84.5, 85.5, 86.5];
     let cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout,

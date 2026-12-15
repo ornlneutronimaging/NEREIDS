@@ -37,7 +37,7 @@ class Objective:
                                                     **self.common, **geometry)
             return (self.ratio - mu) / self.sigma
         _, r = nereids.predict_counts(self.edges, np.ones_like(self.open), c=1.0, refinement_level=self.level,
-                                      incident_flux=list(zip((self.edges[1:] + self.edges[:-1]) / 2,
+                                      extend_flux_nearest=True, incident_flux=list(zip((self.edges[1:] + self.edges[:-1]) / 2,
                                                              self.open / np.diff(self.edges))),
                                       normalization=(point[-1], 0., 0.), **self.common, **geometry)
         beam = (self.open + self.sample) / (1 + r)

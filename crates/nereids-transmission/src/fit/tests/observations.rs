@@ -3,6 +3,7 @@ use super::*;
 pub(super) fn excluded_times_and_bin_edges() {
     let m = flat(1.);
     let cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
@@ -37,6 +38,7 @@ pub(super) fn excluded_times_and_bin_edges() {
 pub(super) fn infinite_sigma_per_pixel() {
     let m = material(vec![(0.01, 1.), (1e9, 1.)]);
     let cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
@@ -209,6 +211,7 @@ pub(super) fn infinite_sigma_per_pixel() {
 pub(super) fn difference_failure_keeps_its_role() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
@@ -236,6 +239,7 @@ fn nonnegative_density(mut layout: Layout) -> Layout {
 pub(super) fn unidentified_exponent_keeps_initial_value() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),
@@ -264,6 +268,7 @@ pub(super) fn unidentified_exponent_keeps_initial_value() {
     assert_eq!(one.degrees_of_freedom, 0);
     let m = resonance();
     let cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: nonnegative_density(thermometry()),
@@ -325,6 +330,7 @@ pub(super) fn zero_trace_and_pinned_grid_shift() {
     assert!(r.delta_t_spectrum.iter().all(|&v| v == 0.));
     let m = flat(1.);
     let cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: nonnegative_density(layout()),
@@ -432,6 +438,7 @@ pub(super) fn resolved_bin_jacobian() {
 pub(super) fn region_mean_normalization() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
+        extend_flux_nearest: false,
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout: layout(),

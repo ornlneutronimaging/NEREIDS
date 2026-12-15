@@ -343,6 +343,7 @@ fn imperfect_foil_solver_recovery() {
             upper,
         };
         let config = TransmissionConfig {
+            extend_flux_nearest: false,
             pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: &groups,
             layout: Layout {
