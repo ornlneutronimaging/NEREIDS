@@ -24,6 +24,8 @@ from .manifest import (
 )
 from .workflow import (
     _components,
+    _counts_options,
+    _number,
     _execute,
     _output_directory,
     _resolution_kwargs,
@@ -136,6 +138,7 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
     Supply initial_density or density in atoms/barn. Fit scalar geometry and widths. Triples hold companion
     scalars. Gaussian timing requires positive starts. Tables start as measured. Resolution objects stay
     constant. Vary a parameter. Moderator calibration is unavailable."""
+    _counts_options(config)
     calibration, statistics = nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
                                    **_reference_options(isotopes, config))
     return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
@@ -276,6 +279,8 @@ def compute_cross_sections(
 
 
 def _grid(low, high, n):
+    if not isinstance(n, int) or n < 2:
+        raise ValueError("n_points must be an integer of at least 2.")
     spacing = "linear"
     energies = energy_grid(low, high, n, spacing)
     return energies, {"spacing": spacing, "start_ev": float(energies[0]), "stop_ev": float(energies[-1]),
@@ -318,6 +323,8 @@ def compute_transmission(
     if data is None:
         raise ValueError(f"Isotope {isotope!r} not loaded. Call load_endf first.")
     energies, grid = _grid(energy_min, energy_max, n_points)
+    temperature_k = _number("temperature_k", temperature_k, minimum=0)
+    thickness = _number("thickness", thickness, minimum=0)
     t = nereids.forward_model(
         energies, [(data, thickness)], temperature_k=temperature_k, **_prediction_response(resolution)
     )
@@ -366,8 +373,9 @@ def forward_model(
         data = _registry.get(key)
         if data is None:
             raise ValueError(f"Isotope {key!r} not loaded. Call load_endf first.")
-        iso_list.append((data, thickness))
+        iso_list.append((data, _number("thickness", thickness, minimum=0)))
     energies, grid = _grid(energy_min, energy_max, n_points)
+    temperature_k = _number("temperature_k", temperature_k, minimum=0)
     t = nereids.forward_model(energies, iso_list, temperature_k=temperature_k, **_prediction_response(resolution))
     return {
         "energy_grid": grid,
@@ -425,6 +433,8 @@ def detect_isotopes(
         traces.append(data)
 
     energies, grid = _grid(energy_min, energy_max, n_points)
+    matrix_density = _number("matrix_density", matrix_density, positive=True)
+    temperature_k = _number("temperature_k", temperature_k, minimum=0)
     results = nereids.trace_detectability_survey(
         matrix,
         matrix_density,
