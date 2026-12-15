@@ -229,3 +229,6 @@ pub(super) use covariance::check_covariance;
 
 mod support;
 pub(super) use support::check_support;
+
+mod grid;
+pub(super) use grid::check_grid;
