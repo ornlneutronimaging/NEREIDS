@@ -264,7 +264,8 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         number(gui, "End", 560.);
     }
     if matches!(kind, InputMode::TransmissionTiff | InputMode::TiffPair) {
-        pick(gui, "Spectrum file", &axis);
+        configuration::tiff_kind(gui, !is_transmission);
+        configuration::axis(gui, &axis);
     }
     if is_transmission {
         let error = stack("uncertainty.tif", 0.01);
@@ -522,6 +523,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         drop(writer);
         dispatch(gui, Role::Button, "Reload files");
         dispatch(gui, Role::Button, "Replace");
+        dispatch(gui, Role::Button, "Axis values");
         assert!(
             gui.state()
                 .state
@@ -533,6 +535,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         std::fs::write(&sample, b"invalid TIFF").unwrap();
         dispatch(gui, Role::Button, "Reload files");
         dispatch(gui, Role::Button, "Replace");
+        dispatch(gui, Role::Button, "Axis values");
         let state = &gui.state().state;
         assert!(state.notices.latest.operation == Some(crate::notice::Operation::Tiff));
         assert!(std::sync::Arc::ptr_eq(
