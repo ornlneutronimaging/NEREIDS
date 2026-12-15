@@ -2801,6 +2801,7 @@ dependencies = [
  "nereids-core",
  "nereids-endf",
  "reqwest",
+ "ring",
  "ron",
  "serde",
  "serde-value",

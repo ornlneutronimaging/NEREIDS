@@ -11,7 +11,7 @@ categories = ["science"]
 
 [features]
 default = []
-hdf5 = ["dep:hdf5", "dep:serde_json", "dep:ron", "dep:serde-value"]
+hdf5 = ["dep:hdf5", "dep:ring", "dep:serde_json", "dep:ron", "dep:serde-value"]
 
 [dependencies]
 endf-mat = { workspace = true }
@@ -24,6 +24,7 @@ thiserror = { workspace = true }
 ron = { version = "0.12", optional = true }
 serde-value = { version = "0.7", optional = true }
 tiff = { workspace = true }
+ring = { version = "0.17", optional = true }
 hdf5 = { workspace = true, optional = true }
 serde = {workspace=true, features=["rc"]}
 serde_json = { workspace = true, features = ["float_roundtrip"], optional = true }
