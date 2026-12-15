@@ -59,3 +59,68 @@ let corrected = EnergyScale::calibrate_grid(&[4., 9.], 0., 1.5, 20.).unwrap();
 assert!((corrected[0] - 9.).abs() < 1e-12);
 assert!((corrected[1] - 20.25).abs() < 1e-12);
 ```
+
+## JointRole
+```rust
+assert_ne!(nereids_core::records::JointRole::Shared, nereids_core::records::JointRole::Pixel);
+```
+## JointStop
+```rust
+assert_ne!(nereids_core::records::JointStop::Stationary, nereids_core::records::JointStop::Roundoff);
+```
+## JointPixel
+```rust
+fn location(p: &nereids_core::records::JointPixel) -> usize { p.index }
+```
+## loading
+```rust
+fn shared_terms(p: &nereids_core::records::JointPixel) -> Option<usize> { Some(p.loading.first()?.len()) }
+```
+## excluded_bins
+```rust
+fn includes(p: &nereids_core::records::JointPixel, i: usize) -> bool { p.excluded_bins.binary_search(&i).is_err() }
+```
+## JointReport
+```rust
+fn fitted(m: &nereids_core::records::JointReport) -> usize { m.pixels.len() }
+```
+## shared_bounds
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.shared_bounds.len() == m.shared.len() }
+```
+## shared_covariance
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.shared_covariance.len() == m.shared.len() }
+```
+## pixel_count
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.pixel_count >= m.pixels.len() }
+```
+## shared_pixel_count
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.shared_pixel_count <= m.pixels.len() }
+```
+## edges_us
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.edges_us.windows(2).all(|v| v[1] > v[0]) }
+```
+## inferred_flux
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { !m.inferred_flux || m.incident_flux.is_some() }
+```
+## local_score
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.local_score < 2e-9 }
+```
+## shared_score
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.shared_score < 2e-9 }
+```
+## conditional
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.conditional() }
+```
+## bounds_changed
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.bounds_changed == Some(true) }
+```

@@ -221,3 +221,13 @@ individual amplitudes, common and per-pixel temperatures, and fully
 local fits. The deeper line has a fitted floor. The thermal check requests order one (the detector uses at least four)
 and a 10⁻⁶ error comparison to exercise a second refinement. The ordinary
 0.1 error tolerance is used for the paired low-count spectra.
+
+## Joint count report
+
+Two pixels each fit density from two bins with complementary masks
+and one common slope. The denominator is 4 − 2 − 1 even on a bound.
+Masked pixels have no row. Exclusions retain the original index and
+reason. Shared terms count retained pixels only. Replay uses the recorded
+pixel mask, pooled incident rates and restored calibration and isotope
+inputs. Poisson errors assume independent counts. A bound has no error
+and the remaining errors carry a conditional flag.
