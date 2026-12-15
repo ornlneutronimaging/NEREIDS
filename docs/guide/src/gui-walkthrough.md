@@ -151,7 +151,8 @@ charges and keeps any explicit ratio. Without a ratio it asks for exposure.
 Enter both proton charges or the sample-to-open-beam **Exposure ratio**.
 A saved analysis can record an assumption of equal exposure. The project
 keeps those results and warns about the assumption. Check the exposure
-inputs before fitting again.
+inputs before fitting again. Inspecting a saved map pixel uses the recorded
+exposure and parameter values. It leaves the fit and exposure controls unchanged.
 
 The ratio takes precedence. Enter **1** for this equal-exposure example.
 Choose **Normalize**. Inspect the transmission preview and move the time-bin
