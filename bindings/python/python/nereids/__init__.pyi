@@ -269,6 +269,8 @@ class IsotopeGroup:
 
 class NexusData:
     """Result of loading NeXus histogram or event data."""
+    time_unit: str
+    applied_offset_us: float | None
     @property
     def counts(self) -> NDArray[np.float64]:
         """3D counts array with shape (n_tof, height, width)."""

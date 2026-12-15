@@ -28,6 +28,8 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         directory.mkdir()
         _check_manifest(directory, case, monkeypatch)
 
+    if "bad_edges" in cases:
+        _check_dry_choices(tmp_path)
     if "bad_mode" in cases:
         sections = Path(__file__).parent / "data/endf/sections"
         with pytest.warns(UserWarning, match="K-40 MF=2 MT=151"):
@@ -35,18 +37,21 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         _check_source_kind(tmp_path)
         from _mcp_inputs import check_roles
         check_roles(tmp_path, IRON)
+        from _mcp_inputs import check_exclusions
+        check_exclusions(tmp_path, IRON)
         with pytest.raises(ValueError, match=r"Be-10 .*JEFF-3.3.*JENDL-5"):
             server.load_endf("Be-10", library="jeff3.3")
     if "transmission" in cases:
         _check_cube_mean(tmp_path, monkeypatch)
         _check_tiff_frame_order(tmp_path, monkeypatch)
-        from _mcp_inputs import check_nexus_masks
+        from _mcp_inputs import check_nexus_masks, check_nexus_flight_path
         check_nexus_masks(tmp_path, IRON)
-        _check_nexus_flight_path(tmp_path, monkeypatch)
+        check_nexus_flight_path(tmp_path, monkeypatch, IRON)
         _check_reference_density()
         _check_tool_warnings(monkeypatch, tmp_path)
         iron = server._components({}, [IRON], tmp_path)[0]["isotopes"][0][0]
         monkeypatch.setitem(server._registry, "Fe-56", iron)
+        assert server.get_resonance_parameters("Fe-56")["endf_library"] == iron.endf_library
         with pytest.raises(ValueError, match="instrument response"):
             server.compute_transmission("Fe-56", .00015, n_points=3)
         _check_calibration_warnings()
@@ -146,6 +151,11 @@ def _check_manifest(tmp_path, case, monkeypatch):
     if accepted:
         result = run["results"]
         assert validation["mode"] == mode
+        for key in ("provenance", "crop", "data_kind", "n_energy", "energy_range_ev"):
+            assert validation[key] == dry["validation"][key] == result[key]
+        assert dry["validation"]["output_dir"] == run["output_dir"] == str(tmp_path / "output")
+        assert result["inputs_used"]["detect_pixels"] == (case == "counts_map")
+        assert result["inputs_used"]["keep_map_spectra"] == (case == "counts_map")
         assert result["inputs_used"] == validation["inputs_used"] == dry["validation"]["inputs_used"]
         assert result["inputs_used"]["initial_densities"][0] == dict(component="Fe-56", atoms_per_barn=0., fixed=True)
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
@@ -218,6 +228,7 @@ def _check_cube_mean(tmp_path, monkeypatch):
     np.testing.assert_array_equal(workflow.spectrum(*scalar[:2]).uncertainty, [.02] * 3)
     config = spec["frontmatter"]["analysis"]
     config["fit"]["fix_densities"] = False
+    config["fit"]["density_bounds"] = [[0., .02]]
     config["mode"] = "single_spectrum"
     spec["frontmatter"]["tool"] = "nereids"
     path = tmp_path / "nereids_manifest.md"
@@ -230,6 +241,9 @@ def _check_cube_mean(tmp_path, monkeypatch):
         if not run["success"]:
             assert dry["errors"] == [run["error"]]
             return run["error"]
+        assert dry["provenance"] == run["results"]["provenance"]
+        bounds = dry["provenance"]["settings"]["spectrum"]["groups"][0]["density"]["Free"]
+        assert bounds == dict(start=.001, lower=0., upper=.02)
         info = run["results"]["inputs_used"]
         assert info == dry["inputs_used"]
         assert not info["initial_densities"][0]["fixed"]
@@ -340,6 +354,16 @@ def _check_cube_mean(tmp_path, monkeypatch):
     np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.], transmission=values)
     averaged = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
     assert averaged["results"]["region_warning"] in averaged["warnings"]
+    assert averaged["validation_warnings"] == averaged["warnings"]
+    saved = json.loads(Path(averaged["summary_json"]).read_text())
+    assert saved["validation_warnings"] == saved["warnings"] == averaged["warnings"]
+    blocked = tmp_path / "blocked"
+    (blocked / "nereids_mcp_result.json").mkdir(parents=True)
+    failed = server.process_resonance_dataset(dataset_path=str(manifest_path), output_dir=str(blocked))
+    assert not failed["success"] and "nereids_mcp_result.json" in failed["error"]
+    assert failed["dataset_path"] == str(manifest_path)
+    assert failed["warnings"] == averaged["warnings"]
+    assert Path(failed["output_npz"]).is_file()
     samples = np.broadcast_to([[[80, 0, 50]]], (3, 1, 3))
     np.savez(tmp_path / "counts.npz", sample_counts=samples, open_beam_counts=np.full_like(samples, 100),
              tof_edges_us=[98., 99., 100., 101.], dead_pixels=[[False, False, True]])
@@ -418,30 +442,6 @@ def _check_tiff_frame_order(tmp_path, monkeypatch):
     data["energy_grid"] = dict(start_ev=2., stop_ev=1.)
     args, *_ = workflow._inputs(tmp_path, manifest, True)
     np.testing.assert_array_equal(args[0].energies_ev, [2., 1.])
-
-
-def _check_nexus_flight_path(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from nereids.mcp import workflow
-    data = SimpleNamespace(counts=np.ones((1, 1, 1)), tof_edges_us=[1., 2.], flight_path_m=None)
-    units = []
-    def load(path, *, multi_angle_mode, tof_unit):
-        units.append((Path(path).name, tof_unit))
-        return data
-    monkeypatch.setattr(workflow.nereids, "load_nexus_histogram", load)
-    manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {
-        "sample_tof_unit": "ns", "open_beam_tof_unit": "us",
-        "kind": "nexus", "sample_path": "sample.h5", "open_beam_path": "beam.h5"}}}}
-    with pytest.raises(ValueError, match="flight_path_m"):
-        workflow._process_density_map(tmp_path, manifest, None, None)
-    assert units == [("sample.h5", "ns"), ("beam.h5", "us")]
-    meta = manifest["frontmatter"]["analysis"]["data"]
-    for key, value in [("beam_tof_unit", "ns"), ("sample_tof_unit", "ticks")]:
-        meta[key] = value
-        with pytest.raises(ValueError, match=key):
-            workflow._process_density_map(tmp_path, manifest, None, None)
-        del meta[key]
-    assert len(units) == 2
 
 
 def _check_reference_density():
@@ -593,3 +593,47 @@ def _check_source_kind(tmp_path):
                 server.calibrate_counts([30], [100], [100., 101.], [IRON], {field: config[section].pop(field)})
     config["data"]["uncertainy"] = .5
     check("uncertainy")
+
+def _check_dry_choices(tmp_path):
+    manifest = tmp_path / "nereids_manifest.md"
+    values = np.broadcast_to([[[.6, .8, .9, .7]]], (5, 1, 4))
+    np.savez(tmp_path / "crop.npz", sample_counts=(100 * values).astype(int),
+             open_beam_counts=np.full(values.shape, 100), tof_edges_us=np.arange(100., 106.))
+    data = dict(kind="counts", path="crop.npz", flight_path_m=10., delay_us=1., pc_ratio=1.,
+                detect_pixels=False, roi=dict(x=1, width=3))
+    fit = dict(fix_densities=True, temperature_k=310., normalization=[(1., .01, 2.), 0., 0.],
+               nodes_per_bin=8, threads=1, max_iter=50)
+    config = dict(mode="single_spectrum", isotopes=[IRON], fit=fit, resolution="none", data=data)
+    for limit, ratio, mean in ((1, 1., .8), (2, 2., .425)):
+        data["pc_ratio"] = ratio
+        manifest.write_text("---\n" + json.dumps({"tool": "nereids", "analysis": config}) + "\n---\n")
+        kwargs = dict(max_pixels=limit, crop_to_max_pixels=True)
+        dry = server.process_resonance_dataset(str(manifest), dry_run=True, **kwargs)["validation"]
+        run = server.process_resonance_dataset(str(manifest), **kwargs)
+        assert dry["valid"] and run["success"], (dry, run)
+        result = run["results"]
+        for key in ("inputs_used", "crop", "provenance"):
+            assert dry[key] == result[key]
+        assert dry["crop"]["cropped_shape"] == [5, 1, limit]
+        assert dry["inputs_used"]["selection"]["Region"][0]["x_start"] == 1
+        assert dry["inputs_used"]["max_pixels"] == limit
+        assert not dry["inputs_used"]["detect_pixels"]
+        record = dry["provenance"]
+        assert record["geometry"] == dict(time_zero_us=1., flight_path_m=10.)
+        assert record["exposure"] == {"Override": ratio}
+        settings = record["settings"]
+        assert settings["spectrum"]["temperature"] == {"Fixed": 310.}
+        assert settings["spectrum"]["normalization"][0]["Free"]["lower"] == .01
+        assert (settings["max_iterations"], settings["nodes_per_bin"], settings["threads"]) == (50, 8, 1)
+        assert result["normalization"][0] == pytest.approx(mean)
+    np.savez(tmp_path / "crop.npz", sample_counts=np.full((4000, 1, 4), 50),
+             open_beam_counts=np.full((4000, 1, 4), 100), tof_edges_us=np.arange(100., 4101.))
+    brief = server.validate_resonance_dataset(str(manifest))
+    assert brief["valid"] and len(json.dumps(brief)) < 16000
+    full = server.process_resonance_dataset(str(manifest), dry_run=True, details=True)["validation"]
+    assert full["valid"] and 4000 in brief["omitted_arrays"].values()
+    for path, length in brief["omitted_arrays"].items():
+        value = full
+        for key in path.split("."):
+            value = value[key]
+        assert len(value) == length

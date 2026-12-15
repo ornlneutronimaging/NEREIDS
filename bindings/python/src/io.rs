@@ -334,6 +334,8 @@ impl PyNexusMetadata {
 /// Result of loading NeXus histogram or event data.
 #[pyclass(name = "NexusData", get_all)]
 struct PyNexusData {
+    time_unit: &'static str,
+    applied_offset_us: Option<f64>,
     /// 3D counts array with shape (n_tof, height, width).
     counts: Py<PyArray3<f64>>,
     /// Measured TOF bin edges in microseconds when present.
@@ -743,11 +745,7 @@ fn load_nexus_bank_spectrum(
 }
 
 fn nexus_data_to_py(py: Python<'_>, data: nereids_io::nexus::NexusHistogramData) -> PyNexusData {
-    let (event_total, event_kept) = data
-        .event_stats
-        .as_ref()
-        .map(|s| (Some(s.total), Some(s.kept)))
-        .unwrap_or((None, None));
+    let stats = data.event_stats.as_ref();
     let edges = data.tof_edges_us.len() == data.counts.dim().0 + 1;
     let axis = PyArray1::from_vec(py, data.tof_edges_us).unbind();
     let (tof_edges_us, tof_centers_us) = if edges {
@@ -765,8 +763,10 @@ fn nexus_data_to_py(py: Python<'_>, data: nereids_io::nexus::NexusHistogramData)
             .dead_pixels
             .map(|dp| PyArray2::from_owned_array(py, dp).unbind()),
         n_rotation_angles: data.n_rotation_angles,
-        event_total,
-        event_kept,
+        event_total: stats.map(|s| s.total),
+        event_kept: stats.map(|s| s.kept),
+        time_unit: data.time_unit,
+        applied_offset_us: data.applied_offset_us,
     }
 }
 
