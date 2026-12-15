@@ -25,7 +25,8 @@ pub(crate) const SIGNAL_TO_NOISE: RangeInclusive<f64> = 0.1..=10.;
 pub(crate) const INCIDENT_RANGE: RangeInclusive<f64> = 1.0..=1e8;
 pub(crate) const ENERGY_POINT_RANGE: RangeInclusive<usize> = 100..=50_000;
 pub(crate) const FLIGHT_TIME: &str = "time of flight";
-pub(crate) const INVALID_TIME: &str = "Minimum time of flight must be less than the maximum.";
+pub(crate) const INVALID_TIME: &str =
+    "Enter a whole bin count from 1 to 10000 and a start time before the end time.";
 pub(crate) const DENSITY: Quantity = quantity("Density", "atoms/barn", 4, 0.);
 pub(crate) const TEMPERATURE: Quantity = quantity(
     "Free-gas effective temperature",

@@ -35,8 +35,7 @@ pub(crate) enum DialogIntent {
     SpectrumFile,
     /// Select an open beam with the sample mode and binning captured at request time.
     Hdf5OpenBeam {
-        mode: InputMode,
-        event_params: nereids_io::nexus::EventBinningParams,
+        event_params: Option<nereids_io::nexus::EventBinningParams>,
     },
     /// Tabulated instrument-resolution file for one of the three
     /// resolution cards.
@@ -675,13 +674,9 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
                     };
                     state.tiff.axis = Some((path, unit));
                 }
-                Hdf5OpenBeam { mode, event_params } => {
+                Hdf5OpenBeam { event_params } => {
                     state.angles.beam = Default::default();
-                    load::on_hdf5_ob_picked(
-                        state,
-                        path,
-                        (mode == InputMode::Hdf5Event).then_some(&event_params),
-                    );
+                    load::on_hdf5_ob_picked(state, path, event_params.as_ref());
                     if state.notices.latest.severity != crate::notice::Severity::Error {
                         state.clear_analyze_downstream();
                     }

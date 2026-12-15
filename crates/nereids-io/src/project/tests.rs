@@ -44,6 +44,7 @@ fn minimal_snapshot() -> ProjectSnapshot {
         isotope_group_density: vec![],
         isotope_group_enabled: vec![],
         input_mode: String::new(),
+        event_window_entered: false,
         event_n_bins: 0,
         event_tof_min_us: 0.0,
         event_tof_max_us: 0.0,

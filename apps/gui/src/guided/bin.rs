@@ -21,23 +21,64 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
         design::card_with_header(ui, "Event binning", None, |ui| {
             ui.horizontal_wrapped(|ui| {
                 design::field(ui, "Bins", "", "", |ui| {
-                    ui.add(q::NUMBER.input(&mut state.event_n_bins).range(1..=10000))
+                    design::optional_number(
+                        ui,
+                        &mut state.event_n_bins,
+                        1.,
+                        q::NUMBER,
+                        q::NUMBER.range(),
+                    )
                 });
                 design::field(ui, "Start", q::ORIGIN.unit, "", |ui| {
-                    ui.add(q::NUMBER.input(&mut state.event_tof_min_us).speed(10.))
+                    design::optional_number(
+                        ui,
+                        &mut state.event_tof_min_us,
+                        10.,
+                        q::ORIGIN,
+                        q::ORIGIN.range(),
+                    )
                 });
                 design::field(ui, "End", q::ORIGIN.unit, "", |ui| {
-                    ui.add(q::NUMBER.input(&mut state.event_tof_max_us).speed(10.))
+                    design::optional_number(
+                        ui,
+                        &mut state.event_tof_max_us,
+                        10.,
+                        q::ORIGIN,
+                        q::ORIGIN.range(),
+                    )
                 });
-                design::field(ui, "Height", "px", "", |ui| {
-                    ui.add(q::NUMBER.input(&mut state.event_height).range(1..=4096))
-                });
-                design::field(ui, "Width", "px", "", |ui| {
-                    ui.add(q::NUMBER.input(&mut state.event_width).range(1..=4096))
-                });
+                if state.expert {
+                    design::field(ui, "Height", "px", "", |ui| {
+                        ui.add(q::NUMBER.input(&mut state.event_height).range(1..=4096))
+                    });
+                    design::field(ui, "Width", "px", "", |ui| {
+                        ui.add(q::NUMBER.input(&mut state.event_width).range(1..=4096))
+                    });
+                } else {
+                    ui.label(format!(
+                        "Detector: {} × {} px (edit in Expert)",
+                        state.event_width, state.event_height
+                    ));
+                }
             });
             ui.add_space(4.0);
-            let valid_range = state.event_tof_min_us < state.event_tof_max_us;
+            let previous = state.geometry;
+            super::configure::geometry_field(
+                ui,
+                q::PATH.name,
+                q::PATH.unit,
+                &mut state.geometry.flight_path_m,
+                &mut state.file_geometry.flight_path_m,
+                state.calibration.is_some(),
+            );
+            if previous != state.geometry {
+                state.before_calibration = None;
+                state.calibration = None;
+                state.calibration_report = None;
+                super::normalize::beamline_changed(state);
+            }
+            energy_range(ui, state);
+            let valid_range = state.draft_binning().is_some();
             crate::theme::enabled_ui(ui, valid_range, |ui| {
                 if ui.button("Bin events").clicked() {
                     crate::edits::replace(state, "bin the events".into(), |s| {
@@ -56,6 +97,47 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
+fn energy_range(ui: &mut egui::Ui, state: &AppState) {
+    let (Some(start), Some(end)) = (state.event_tof_min_us, state.event_tof_max_us) else {
+        return;
+    };
+    if start >= end {
+        return;
+    }
+    let Some(flight_path_m) = state.geometry.flight_path_m else {
+        ui.label("Enter the flight path to see the energy range.");
+        return;
+    };
+    let offset = state
+        .nexus_metadata
+        .as_ref()
+        .and_then(|m| m.tof_offset_ns)
+        .unwrap_or_default()
+        / 1000.;
+    let scale = nereids_core::units::EnergyScale {
+        flight_path_m,
+        t0_us: state.geometry.time_zero_us.unwrap_or_default(),
+    };
+    let (lo, hi) = (
+        scale.energy_ev(end - offset),
+        scale.energy_ev(start - offset),
+    );
+    if lo.is_finite() && hi.is_finite() {
+        let origin = if state.geometry.time_zero_us.is_some() {
+            ""
+        } else {
+            " (nominal time origin 0 µs)"
+        };
+        ui.label(format!(
+            "Energy range {} to {} eV{origin}",
+            q::ENERGY.value(lo),
+            q::ENERGY.value(hi)
+        ));
+    } else {
+        ui.label("Energy range requires positive flight times after time corrections.");
+    }
+}
+
 /// Histogram raw events from HDF5 file using configured bin parameters.
 pub(crate) fn histogram_events(state: &mut AppState) {
     let path = match state.hdf5_path {
@@ -63,7 +145,13 @@ pub(crate) fn histogram_events(state: &mut AppState) {
         None => return,
     };
 
-    let params = state.draft_binning();
+    let Some(params) = state.draft_binning() else {
+        state.notices.io(
+            crate::notice::Operation::Events,
+            nereids_io::error::IoError::InvalidParameter(q::INVALID_TIME.into()),
+        );
+        return;
+    };
     match nereids_io::nexus::load_nexus_events(&path, &params) {
         Ok(data) => {
             state.invalidate_results();
@@ -105,13 +193,20 @@ pub(crate) fn histogram_events(state: &mut AppState) {
                 if let Some(fp) = data.flight_path_m
                     && fp.is_finite()
                     && fp > 0.0
+                    && (state.geometry.flight_path_m.is_none()
+                        || state.geometry.flight_path_m == state.file_geometry.flight_path_m)
                 {
                     state.geometry.flight_path_m = Some(fp);
+                    state.file_geometry.flight_path_m = Some(fp);
                 }
 
-                state.geometry.time_zero_us =
-                    nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
-                state.file_geometry = state.geometry;
+                if state.geometry.time_zero_us.is_none()
+                    || state.geometry.time_zero_us == state.file_geometry.time_zero_us
+                {
+                    state.geometry.time_zero_us =
+                        nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+                    state.file_geometry.time_zero_us = state.geometry.time_zero_us;
+                }
             }
 
             state.file_dead_pixels = data.dead_pixels.clone();
@@ -129,6 +224,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             state.sample_data = Some(Arc::new(data.counts));
             state.sample_loaded();
             super::load::pair_open_beam(state, Some(&params));
+            state.applied_window_entered = true;
             state.applied_event_params = Some(params);
         }
         Err(e) => {

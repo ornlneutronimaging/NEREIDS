@@ -257,6 +257,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     pick(gui, "Open data", &sample);
     if kind == InputMode::Hdf5Event {
         replace_kind(gui, "Event file");
+        configuration::event_window(gui);
         if access::matrix() {
             number(gui, "Start", 400.123456789);
             number(gui, "End", 560.987654321);
