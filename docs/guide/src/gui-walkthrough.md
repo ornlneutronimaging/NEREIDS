@@ -191,6 +191,13 @@ Esc cancels a running job.
 
 ## Results
 
+In **Expert**, **Show transmission ratios from count fit** divides each sample count by
+the exposure-scaled open beam. The fitted curve uses the two predicted
+counts, including detector backgrounds. A zero denominator leaves the
+ratio undefined. **Show transmission differences** plots the observed
+ratio minus the predicted ratio for included bins. Both views keep the
+count likelihood, fitted parameters and deviance unchanged.
+
 Inspect the fitted curve and the densities in atoms/barn. The ± values give
 standard errors. A positive standard error sets the last displayed decimal
 place of the estimate. For example, **0.000 ± 0.013** can represent a small
