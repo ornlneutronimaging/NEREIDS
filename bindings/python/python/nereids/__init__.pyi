@@ -266,9 +266,12 @@ class IsotopeGroup:
     @property
     def subset_info(self) -> dict[str, Any] | None:
         """Subset mode, omitted (Z, A) pairs and retained natural fraction."""
-
 class NexusData:
     """Result of loading NeXus histogram or event data."""
+    @property
+    def time_unit(self) -> str: ...
+    @property
+    def applied_offset_us(self) -> float | None: ...
     @property
     def counts(self) -> NDArray[np.float64]:
         """3D counts array with shape (n_tof, height, width)."""

@@ -16,6 +16,7 @@ from .manifest import (
     _get_data_config,
     _get_fit_config,
     _get_isotope_entries,
+    _json_safe,
     _load_energy_grid,
     _measured_edges,
     _normalise_kind,
@@ -192,13 +193,10 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
                 else None,
             }
         )
-    provenance = result._report.provenance.as_dict()
     summary: dict[str, Any] = {
         "density_fits": entries,
         "bound_parameters": result.bound_parameters,
         "errors_conditional": result.errors_conditional,
-        "provenance": provenance,
-        "scattering_limit": provenance["scattering_limit"],
         **({"stop_message": result.stop_message} if getattr(result, "stop_message", None) else {}),
         "termination": result.termination,
         "converged": result.termination != "roundoff",
@@ -214,7 +212,6 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
                    statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
                    reference_energy_ev=result.reference_energy_ev, background=result.background)
     if hasattr(result, "half_deviance"):
-        summary["provenance"]["flux_weighting"] = result.flux_weighting
         summary.update(flux_weighting=result.flux_weighting, uniform_fallback_bins=result.uniform_fallback_bins,
                        half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
@@ -308,10 +305,17 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
     options = _resolution_kwargs(base, config) | fit_config
     options.setdefault("endf_library", config.get("endf_library", config.get("library")))
     keep = options.pop("keep_map_spectra", False)
+    if not isinstance(keep, bool):
+        raise ValueError("keep_map_spectra must be a Boolean.")
+    keep = keep and spatial and kind in {"counts_npz", "nexus_histogram"}
     if "fit_energy_range" in options:
         options["fit_energy_range"] = _fit_energy_range(options["fit_energy_range"])
     length = meta.get("flight_path_m")
     edges = _measured_edges(meta, arrays)
+    if kind.endswith("_npz") and "bin_edges_us" not in meta:
+        key = meta.get("edges_key", "tof_edges_us" if "tof_edges_us" in arrays else "bin_edges_us")
+        if key in arrays:
+            used["edges_key"] = key
     if kind in {"nexus_histogram", "counts_npz"}:
         _counts_options(options)
         input_kind = "counts"
@@ -335,6 +339,12 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
                     multi_angle_mode="error", tof_unit=meta.get(f"{key}_tof_unit"),
                 ) for key in ("sample", "open_beam")
             ]
+            used["multi_angle_mode"] = "error"
+            for role, arm in [("sample", sample), ("open_beam", beam)]:
+                used[f"{role}_path"] = str(_resolve_path(base, meta[f"{role}_path"]))
+                used[f"{role}_tof_unit"] = arm.time_unit
+                used[f"{role}_offset_us"] = arm.applied_offset_us
+                used[f"{role}_tof_unit_override"] = meta.get(f"{role}_tof_unit")
             edges = sample.tof_edges_us
             if edges is None or beam.tof_edges_us is None:
                 raise ValueError("NeXus counts require measured time-bin edges.")
@@ -349,6 +359,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
             if keys[0] == keys[1]:
                 raise ValueError("Supply distinct sample and open-beam keys.")
             _require_npz_keys(arrays, keys, context="paired counts")
+            used.update(sample_key=keys[0], open_beam_key=keys[1])
             values, other = [arrays[k] for k in keys]
         count_roles(meta, arrays, options)
         charges = [meta.get(k, arrays.get(k)) for k in ("proton_charge_sample", "proton_charge_ob")]
@@ -362,10 +373,16 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
         if tiff:
             values = nereids.load_tiff_stack(str(path), pixel_policy="allow")
             sigma_path = _resolve_path(base, meta.get("uncertainty_path"))
+            used["uncertainty_path"] = str(sigma_path) if sigma_path else None
             other = nereids.load_tiff_stack(str(sigma_path), pixel_policy="allow") if sigma_path else None
         else:
             key = meta.get("transmission_key", "transmission")
             _require_npz_keys(arrays, [key], context="transmission")
+            if kind == "transmission_text":
+                used.update(energy_column=int(meta.get("energy_column", 0)),
+                            transmission_column=int(meta.get("transmission_column", 1)))
+            else:
+                used["transmission_key"] = key
             values = arrays[key]
             key = meta.get("uncertainty_key", "uncertainty")
             if key == meta.get("transmission_key", "transmission"):
@@ -424,6 +441,13 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
             labels[key] = name
     args = prepare("map" if spatial else "fit", input_kind, values, other,
                    edges if input_kind == "counts" else None, selection=selection, **(components | options))
+    data = args[0]
+    mask = data.pixel_mask
+    used.update(selection=selection.as_dict(), crop=crop, max_pixels=max_pixels,
+                crop_to_max_pixels=crop_to_max_pixels, keep_map_spectra=keep,
+                masked_pixels_on_detector=int(np.count_nonzero(mask)), detected_count=data.detected_count,
+                detect_pixels=data._detect_pixels, exposure_source=data.exposure_source,
+                unweighted=data.unweighted)
     used["initial_densities"] = [
         {"component": name, "atoms_per_barn": group.density.start, "fixed": not group.density.vary}
         for name, group in zip(names, args[3].spectrum.groups, strict=True)
@@ -431,8 +455,15 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
     return args, names, path, input_kind, edges, fit_config, keep, crop, used
 
 
+def _choices(energies, result, used):
+    provenance = result._report.provenance.as_dict()
+    return _json_safe(dict(inputs_used=used, data_kind=used["data_kind"], crop=used["crop"],
+                           provenance=provenance, scattering_limit=provenance["scattering_limit"],
+                           n_energy=len(energies), energy_range_ev=[np.nanmin(energies), np.nanmax(energies)]))
+
+
 def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, crop_to_max_pixels=False):
-    args, names, data_path, *_, crop, used = _inputs(base, manifest, False, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
+    args, names, data_path, *_, used = _inputs(base, manifest, False, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     result = legacy_fit(fit(*args))
     if result._report.region_warning:
         warnings.warn(result._report.region_warning, stacklevel=2)
@@ -453,9 +484,10 @@ def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, cro
             counts.append(int(np.count_nonzero(valid)))
         used["pixels_averaged"] = counts
         used["spectrum_uncertainty"] = [_finite_float_or_none(v) for v in observed.uncertainty]
+    energies = data.energies_ev
+    choices = _choices(energies, result, used)
     if output_dir is None:
-        return {"inputs_used": used}
-    energies = args[0].energies_ev
+        return choices
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
     limit = result._report.provenance.scattering_limit
@@ -470,16 +502,12 @@ def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, cro
         isotope_names=np.asarray(names),
     )
     summary = _fit_result_summary(result, names)
-    summary["masked_pixels_on_detector"] = int(np.count_nonzero(args[0].pixel_mask))
     summary.update(
         {
             "mode": "single_spectrum",
-            "inputs_used": used,
-            "crop": crop,
-            "data_path": str(data_path),
+            **choices,
+            "data_path": None if data_path is None else str(data_path),
             "output_npz": str(result_npz),
-            "energy_range_ev": [float(np.nanmin(energies)), float(np.nanmax(energies))],
-            "n_energy": int(energies.size),
         }
     )
     return summary
@@ -490,15 +518,23 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         base, manifest, True, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     data = args[0]
     result = legacy_map(fit_map(*args), keep, data)
+    exclusions = getattr(args[3], "_pixel_exclusions", None)
+    if exclusions is not None:
+        from hashlib import sha256
+        used["pixel_exclusions"] = dict(shape=list(exclusions.shape), axes=["bin", "row", "column"],
+                                        count=int(exclusions.sum()), npz_key="pixel_exclusions",
+                                        sha256=sha256(exclusions.tobytes(order="C")).hexdigest())
     if result._report.region_warning:
         warnings.warn(result._report.region_warning, stacklevel=2)
     stopped = int(np.count_nonzero(result._report.fitted & ~result.converged_map))
     if stopped:
         unit = "pixel" if stopped == 1 else "pixels"
         warnings.warn(f"{stopped} {unit} stopped at deviance round-off before convergence.", stacklevel=2)
-    if output_dir is None:
-        return {"inputs_used": used}
     energies = data.energies_ev
+    choices = _choices(energies, result, used)
+    choices["threads_used"] = result.threads_used
+    if output_dir is None:
+        return choices
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
     arrays_to_save: dict[str, Any] = {
@@ -542,6 +578,8 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
     for key, plane in arrays_to_save.items():
         if isinstance(plane, np.ndarray) and plane.ndim >= 2:
             arrays_to_save[key] = crop_plane(plane)
+    if exclusions is not None:
+        arrays_to_save["pixel_exclusions"] = exclusions
     density_stats = []
     for name, density_map, uncertainty_map in zip(
         names, result.density_maps, result.uncertainty_maps
@@ -576,32 +614,24 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
     counts["masked"] -= result._report.status.size - status.size
     np.savez_compressed(result_npz, **arrays_to_save)
 
-    provenance = result._report.provenance.as_dict()
     summary: dict[str, Any] = {
         "mode": "density_map",
-        "inputs_used": used,
-        "provenance": provenance,
-        "scattering_limit": provenance["scattering_limit"],
+        **choices,
         "detected_count": result.detected_count,
         "exposure_source": result.exposure_source,
         "complete": result.complete,
-        "threads_used": result.threads_used,
         "errors_scaled_by_residual_variance": result._report.unweighted,
         "status_counts": counts,
         "input_kind": input_kind,
         "data_path": None if path is None else str(path),
         "output_npz": str(result_npz),
-        "energy_range_ev": [float(np.nanmin(energies)), float(np.nanmax(energies))],
-        "n_energy": int(energies.size),
         "map_shape": list(status.shape),
         "n_converged": int(result.n_converged),
         "n_total": int(result.n_total),
         "n_failed": int(result.n_failed),
         "density_maps": density_stats,
-        "crop": crop,
     }
     if input_kind == "counts":
-        summary["provenance"]["flux_weighting"] = result.flux_weighting
         summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins_map))
     if fit_param_stats:
         summary["fit_param_stats"] = fit_param_stats
@@ -652,9 +682,8 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None, *, crop_to_ma
                 paths.append({"key": key, "path": str(path), "exists": path.exists()})
         result.update(mode=mode, data_paths=paths,
                       isotopes=_get_isotope_entries(config, manifest["frontmatter"]))
-        _output_directory(manifest, output_dir)
+        result["output_dir"] = str(_output_directory(manifest, output_dir))
         result.update(_execute(manifest, None, max_pixels, crop_to_max_pixels=crop_to_max_pixels))
-        result["data_kind"] = result["inputs_used"]["data_kind"]
     except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
         result["errors"].append(str(exc))
     result["valid"] = not result["errors"]

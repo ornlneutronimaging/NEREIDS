@@ -69,11 +69,14 @@ def _tool(function):
         if "validation" in response:
             response["validation"]["warnings"] = response["warnings"]
         if "summary_json" in response:
+            response["validation_warnings"] = response["warnings"]
             path = Path(response.pop("summary_json"))
             try:
                 path.write_text(json.dumps(response, indent=2, allow_nan=False))
             except (OSError, ValueError, TypeError) as exc:
-                return {"success": False, "error": str(exc), "warnings": messages}
+                dataset = args[0] if args else kwargs["dataset_path"]
+                return {"success": False, "error": str(exc), "dataset_path": str(Path(dataset).expanduser()),
+                        "warnings": response["warnings"], "output_npz": response["results"]["output_npz"]}
             response["summary_json"] = str(path)
         return response
 
@@ -225,13 +228,14 @@ def get_resonance_parameters(isotope: str) -> dict:
     Returns
     -------
     Dict with keys: isotope, z, a, awr, target_spin, scattering_radius,
-    n_resonances, l_values."""
+    n_resonances, l_values, endf_library."""
     data = _registry.get(isotope)
     if data is None:
         raise ValueError(f"Isotope {isotope!r} not loaded. Call load_endf first.")
     return {
         "isotope": isotope,
         "evaluation": data.evaluation,
+        "endf_library": data.endf_library,
         "z": data.z,
         "a": data.a,
         "awr": data.awr,
@@ -489,8 +493,32 @@ def extract_resonance_manifest(dataset_path: str) -> dict:
     }
 
 
+def _validation(report, details):
+    if details:
+        return report
+    series = {}
+
+    def compact(value, path):
+        if isinstance(value, dict):
+            return {k: compact(v, f"{path}.{k}") for k, v in value.items()}
+        if isinstance(value, list):
+            if len(value) > 128 and all(v is None or isinstance(v, (int, float)) for v in value):
+                series[path] = len(value)
+                return None
+            return [compact(v, f"{path}[{i}]") for i, v in enumerate(value)]
+        return value
+
+    for key in ("inputs_used", "provenance"):
+        if key in report:
+            report[key] = compact(report[key], key)
+    if series:
+        report["omitted_arrays"] = series
+        report["details_hint"] = "Set details=true for all per-bin values."
+    return report
+
+
 @_tool
-def validate_resonance_dataset(dataset_path: str) -> dict:
+def validate_resonance_dataset(dataset_path: str, details: bool = False) -> dict:
     """Validate a NEREIDS sMCP dataset before processing.
 
     Supply transmission uncertainties or explicitly select data.unweighted=true for residual-scaled errors.
@@ -498,13 +526,14 @@ def validate_resonance_dataset(dataset_path: str) -> dict:
     Parameters
     ----------
     dataset_path: Dataset directory or manifest path.
+    details: Include numeric arrays longer than 128 entries.
 
     Returns
     -------
     Validation report with errors, warnings, mode, paths and inputs_used."""
     try:
         manifest = _read_manifest(dataset_path)
-        return _validate_workflow(manifest)
+        return _validation(_validate_workflow(manifest), details)
     except Exception as exc:
         return {
             "valid": False,
@@ -521,6 +550,7 @@ def process_resonance_dataset(
     max_pixels: int | None = None,
     dry_run: bool = False,
     crop_to_max_pixels: bool = False,
+    details: bool = False,
 ) -> dict:
     """Run a manifest-driven NEREIDS resonance analysis workflow.
 
@@ -533,6 +563,7 @@ def process_resonance_dataset(
     max_pixels: Maximum pixels in a map or a region pooled into one spectrum.
     dry_run: Validate the fit without writing output files.
     crop_to_max_pixels: Allow cropping an oversized region at its origin.
+    details: Include long numeric arrays in dry runs.
 
     Returns
     -------
@@ -542,7 +573,7 @@ def process_resonance_dataset(
         manifest = _read_manifest(dataset_path)
         if dry_run:
             validation = _validate_workflow(manifest, max_pixels, output_dir, crop_to_max_pixels=crop_to_max_pixels)
-            return {"success": validation["valid"], "dry_run": True, "validation": validation}
+            return {"success": validation["valid"], "dry_run": True, "validation": _validation(validation, details)}
 
         out = _output_directory(manifest, output_dir)
         result = _execute(manifest, out, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
@@ -552,7 +583,7 @@ def process_resonance_dataset(
             "success": True,
             "message": "NEREIDS resonance workflow completed",
             "manifest_path": manifest["manifest_path"],
-            "validation_warnings": [],
+            "output_dir": str(out),
             "results": result,
         })
         summary["summary_json"] = str(summary_path)
