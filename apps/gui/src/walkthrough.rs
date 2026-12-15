@@ -157,7 +157,6 @@ fn check_job_wake() {
 #[test]
 fn accessible_workflow_steps() {
     configuration::angle_selection();
-    configuration::tiff_choices();
     access::contracts();
     let mut gui = start();
     assert!(!gui.state().state.expert);
@@ -247,6 +246,7 @@ use feedback::{pick, pick_path};
 
 #[test]
 fn measured_tiff_axis_and_normalization() {
+    configuration::tiff_choices();
     let mut gui = start();
     let state = &mut gui.state_mut().state;
     state.fitting_type = Some(crate::state::FittingType::Spatial);
