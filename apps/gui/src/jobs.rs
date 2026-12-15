@@ -119,6 +119,7 @@ macro_rules! session {
                 uncertainty_revision,
                 input_mode,
                 kind_override,
+                tiff,
                 before_calibration,
                 sample_path,
                 open_beam_path,

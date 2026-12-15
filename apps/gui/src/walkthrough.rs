@@ -6,7 +6,6 @@ use egui_kittest::{
     kittest::{By, NodeT, Queryable},
 };
 use std::time::{Duration, Instant};
-
 type Gui = Harness<'static, NereidsApp>;
 
 pub(crate) fn copy_fixture(root: &std::path::Path, name: &str) -> std::path::PathBuf {
@@ -159,6 +158,7 @@ fn check_job_wake() {
 #[test]
 fn accessible_workflow_steps() {
     configuration::angle_selection();
+    configuration::tiff_choices();
     access::contracts();
     let mut gui = start();
     assert!(!gui.state().state.expert);
@@ -241,7 +241,6 @@ fn accessible_workflow_steps() {
 
 pub(crate) mod configuration;
 pub(crate) mod fixture;
-
 use configuration::{add_iron, configure, finish_selection};
 use feedback::{pick, pick_path};
 
@@ -458,6 +457,7 @@ fn number(gui: &mut Gui, label: &str, value: f64) {
 #[test]
 fn configured_single_and_natural_group() {
     use crate::state::FitInput;
+    configuration::linked_axis(None);
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = fixture::normalization_files(dir.path());
@@ -699,6 +699,7 @@ fn fitted_project() -> (Gui, tempfile::TempDir) {
 fn fit_reports() {
     let (mut gui, dir) = fitted_project();
     let original = gui.state().state.pixel_fit_result.clone().unwrap();
+    configuration::linked_axis(Some(original.clone()));
     let mut report = original.report.as_deref().unwrap().clone();
     report.termination = "Deviance reached round-off before convergence".into();
     let display = crate::fit_display::SpectrumDisplay::from_report(report.into());
@@ -723,7 +724,6 @@ mod experiment;
 mod failures;
 mod feedback;
 mod gallery;
-
 pub(crate) mod surface;
 mod tools;
 
