@@ -198,6 +198,10 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     assert!(m.inferred_flux && !m.conditional());
     assert_eq!(m.deviance, m.pixels.iter().map(|r| r.deviance).sum::<f64>());
     assert!(m.pixels[0].loading[0][0] != 0.);
+    let local = m.pixels[0].covariance[0][0];
+    let common = m.pixels[0].loading[0][0].powi(2) * m.shared_covariance[0][0];
+    assert!((m.local_error(0, 0).unwrap().0.powi(2) - local - common).abs() < 1e-14);
+    assert!(m.local_error(1, 0).is_none());
     let expected = -(0.4_f64).ln() / 2.;
     assert!((m.parameters(3).unwrap()[0] - expected).abs() < 1e-8);
     cfg.max_iterations = 0;
@@ -211,6 +215,7 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     let b = fit(&pixels, &cfg, &cal, &roles, &FitControl::new(100)).unwrap();
     assert_eq!(b.degrees_of_freedom, 1);
     assert!(b.conditional());
+    assert!(b.local_error(0, 0).is_none());
     assert_eq!(b.pixels[1].bound, [Bound::Upper]);
     assert_eq!(b.pixels[0].covariance[0][0], 0.);
 }

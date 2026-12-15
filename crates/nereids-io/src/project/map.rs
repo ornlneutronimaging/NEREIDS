@@ -34,6 +34,14 @@ fn load<T: H5Type>(
 
 pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
     let g = file.create_group("results/map_report").map_err(error)?;
+    if let Some(joint) = &m.joint {
+        let bytes = serde_json::to_vec(joint).map_err(error)?;
+        g.new_dataset_builder()
+            .with_data(&bytes)
+            .deflate(4)
+            .create("joint")
+            .map_err(error)?;
+    }
     super::write_bool_attr(&g, "complete", m.complete)?;
     if let Some(warning) = &m.region_warning {
         write_str_attr(&g, "region_warning", warning)?;
@@ -142,6 +150,15 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
         );
     }
     Ok(Some(MapReport {
+        joint: if g.link_exists("joint") {
+            let bytes = g
+                .dataset("joint")
+                .and_then(|d| d.read_raw::<u8>())
+                .map_err(error)?;
+            Some(serde_json::from_slice(&bytes).map_err(error)?)
+        } else {
+            None
+        },
         region_warning: super::optional_attr(&g, "region_warning", read_str_attr)?,
         complete: super::read_bool_attr(&g, "complete")?,
         threads_used: super::optional_attr(&g, "threads_used", super::read_u64_attr)?

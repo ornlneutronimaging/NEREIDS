@@ -1,0 +1,132 @@
+use super::*;
+use crate::records::{
+    Bound, GridDiagnostics, JointArchive, JointPixel, JointReport, JointRole, JointStop, MapReport,
+};
+
+pub(super) fn round_trip() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/project-v21.h5");
+    let mut snap = load_project(&path).unwrap();
+    let m = std::sync::Arc::make_mut(snap.reports.map.as_mut().unwrap());
+    assert!(m.joint.is_none());
+    let key = m.names[0].clone();
+    m.estimates
+        .get_mut(&key)
+        .unwrap()
+        .standard_error
+        .fill(f64::NAN);
+    m.statistic.fill(f64::NAN);
+    m.max_shift.fill(f64::INFINITY);
+    m.max_pre_origin_fraction = Some(Array2::from_elem((1, 1), f64::NEG_INFINITY));
+    let raw = serde_json::to_vec(m).unwrap();
+    let decoded: MapReport = serde_json::from_slice(&raw).unwrap();
+    assert!(decoded.estimates[&key].standard_error[[0, 0]].is_nan());
+    assert!(decoded.statistic[[0, 0]].is_nan());
+    assert_eq!(decoded.max_shift[[0, 0]], f64::INFINITY);
+    assert_eq!(
+        decoded.max_pre_origin_fraction.unwrap()[[0, 0]],
+        f64::NEG_INFINITY
+    );
+    m.statistic.fill(2.);
+    m.max_shift.fill(0.);
+    m.max_pre_origin_fraction = None;
+    let joint = JointReport {
+        names: vec![key, "slope".into()],
+        roles: vec![JointRole::Pixel, JointRole::Shared],
+        fixed: vec![],
+        shared: vec![0.],
+        shared_bounds: vec![Bound::Free],
+        shared_covariance: vec![vec![0.25]],
+        pixels: vec![JointPixel {
+            index: 0,
+            local: vec![0.5],
+            bound: vec![Bound::Free],
+            covariance: vec![vec![1.]],
+            loading: vec![vec![-2.]],
+            excluded_bins: vec![],
+            observations: 16,
+            deviance: 2.,
+        }],
+        pixel_count: 1,
+        shared_pixel_count: 1,
+        bounds_changed: None,
+        excluded: Default::default(),
+        flight_path_m: 10.,
+        time_zero_us: 0.,
+        nodes_per_bin: 4,
+        pre_origin_limit: 0.01,
+        exposure_ratio: 1.,
+        edges_us: m.provenance.axis.values.clone(),
+        excluded_bins: vec![],
+        incident_flux: None,
+        inferred_flux: false,
+        reference_ev: 4.,
+        grid: GridDiagnostics {
+            uniform_fallback_bins: 0,
+            bin_averaged: true,
+            level: 1,
+            max_shift: None,
+            max_pre_origin_fraction: Some(0.),
+        },
+        termination: JointStop::Roundoff,
+        iterations: 5,
+        score_norm: 1.,
+        local_score: 1.,
+        shared_score: 0.,
+        deviance: 2.,
+        degrees_of_freedom: 14,
+    };
+    let mut partial = joint.clone();
+    partial.pixel_count = 5;
+    partial.excluded = [
+        (1, "singular start"),
+        (2, "empty open arm"),
+        (4, "no sensitive counts"),
+    ]
+    .map(|(i, why)| (i, why.to_owned()))
+    .into();
+    let bytes = serde_json::to_vec(&JointArchive::V1(partial.clone())).unwrap();
+    let JointArchive::V1(again) = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(again.excluded, partial.excluded);
+    assert_eq!(again.shared_pixel_count, 1);
+    partial.shared_pixel_count = 4;
+    assert!(partial.validate().is_err());
+    partial.shared_pixel_count = 1;
+    partial.excluded.insert(1, String::new());
+    assert!(partial.validate().is_err());
+    m.joint = Some(JointArchive::V1(joint));
+    let bytes = serde_json::to_vec(m).unwrap();
+    let from_text: MapReport = serde_json::from_slice(&bytes).unwrap();
+    let mut invalid = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+    invalid["joint"]["V1"]["pixels"][0]["loading"] = serde_json::json!([]);
+    assert!(serde_json::from_value::<MapReport>(invalid).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("joint.h5");
+    save_project(&out, &snap).unwrap();
+    let disk = load_project(&out).unwrap().reports.map.unwrap();
+    for m in [&from_text, disk.as_ref()] {
+        let Some(JointArchive::V1(j)) = &m.joint else {
+            panic!()
+        };
+        assert_eq!(j.local_error(0, 0), Some((2_f64.sqrt(), false)));
+        assert_eq!(j.degrees_of_freedom, 14);
+        assert_eq!(j.shared_pixel_count, 1);
+        assert_eq!(j.bounds_changed, None);
+        assert_eq!(j.termination, JointStop::Roundoff);
+    }
+    let mut bad = snap.reports.map.take().unwrap();
+    let Some(JointArchive::V1(j)) = &mut std::sync::Arc::make_mut(&mut bad).joint else {
+        panic!()
+    };
+    j.pixels[0].loading.clear();
+    snap.reports.map = Some(bad);
+    assert!(save_project(&out, &snap).is_err());
+    assert!(
+        load_project(&out)
+            .unwrap()
+            .reports
+            .map
+            .unwrap()
+            .joint
+            .is_some()
+    );
+}
