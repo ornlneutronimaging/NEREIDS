@@ -2,7 +2,7 @@ use super::step::Step;
 use super::step::dot;
 use super::*;
 
-fn quadratic(cov: &Matrix, w: &[f64]) -> f64 {
+pub(super) fn quadratic(cov: &Matrix, w: &[f64]) -> f64 {
     cov.iter().zip(w).map(|(row, a)| a * dot(row, w)).sum()
 }
 

@@ -225,3 +225,6 @@ mod step;
 
 mod covariance;
 pub(super) use covariance::check_covariance;
+
+mod faces;
+pub(super) use faces::check_faces;
