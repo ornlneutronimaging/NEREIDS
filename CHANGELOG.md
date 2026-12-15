@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Projects retain reports that assumed equal sample and open-beam exposure.
+  Opening one shows the assumption without entering exposure for a new fit.
+
 - Fit, calibration and map reports distinguish user limits from policy
   limits and identify estimates held by a default bound.
 
