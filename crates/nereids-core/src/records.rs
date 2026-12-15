@@ -132,7 +132,7 @@ pub struct Provenance {
     #[serde(default)]
     pub endf_library: Option<String>,
     #[serde(default)]
-    pub exposure: Option<Exposure>,
+    pub exposure: Option<RecordedExposure>,
     pub axis: Axis,
     pub settings: FitSettings,
     pub geometry: Geometry,
@@ -335,6 +335,37 @@ pub enum PixelFailure {
 pub enum Exposure {
     Override(f64),
     ProtonCharges { sample: f64, open: f64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum RecordedExposure {
+    /// Equal exposures assumed without a user-supplied ratio.
+    Equal,
+    Override(f64),
+    ProtonCharges {
+        sample: f64,
+        open: f64,
+    },
+}
+
+impl From<Exposure> for RecordedExposure {
+    fn from(value: Exposure) -> Self {
+        match value {
+            Exposure::Override(ratio) => Self::Override(ratio),
+            Exposure::ProtonCharges { sample, open } => Self::ProtonCharges { sample, open },
+        }
+    }
+}
+
+impl RecordedExposure {
+    /// Reconstruct the exposure used for a stored prediction.
+    pub fn for_replay(self) -> Exposure {
+        match self {
+            Self::Equal => Exposure::Override(1.),
+            Self::Override(ratio) => Exposure::Override(ratio),
+            Self::ProtonCharges { sample, open } => Exposure::ProtonCharges { sample, open },
+        }
+    }
 }
 
 impl Exposure {

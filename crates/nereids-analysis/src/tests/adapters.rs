@@ -155,7 +155,7 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
         let group = file.group("results/fit_report/provenance").unwrap();
         group.unlink("exposure").unwrap();
         let exposure = group.create_group("exposure").unwrap();
-        for (name, text) in [("kind", "string"), ("value", "Equal")] {
+        for (name, text) in [("kind", "string"), ("value", "UnrecognizedExposure")] {
             let attr = exposure.new_attr::<VarLenUnicode>().create(name).unwrap();
             attr.write_scalar(&text.parse::<VarLenUnicode>().unwrap())
                 .unwrap();
@@ -167,7 +167,7 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
         notice.contains("Saved analysis results could not be read"),
         "{notice}"
     );
-    assert!(notice.contains("Equal"), "{notice}");
+    assert!(notice.contains("UnrecognizedExposure"), "{notice}");
     let reports = loaded.reports;
     assert!(reports.fit.is_none() && reports.map.is_some() && reports.calibration.is_some());
     assert_eq!(loaded.sample_data, saved.sample_data);
