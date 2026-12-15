@@ -365,7 +365,7 @@ pub fn markdown() -> String {
         ),
         (
             "Counts response weighting",
-            "Measured open rate, pooled across mapped pixels".into(),
+            "Measured open rate, pooled across mapped pixels. Warn on uniform averaging for zero integrated flux. Reject supplied zero flux in bins with counts.".into(),
             "—",
         ),
         (

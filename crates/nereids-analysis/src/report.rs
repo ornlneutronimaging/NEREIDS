@@ -31,6 +31,13 @@ impl Quality {
     }
 }
 
+pub(super) fn flux_warning(bins: usize) -> Option<String> {
+    (bins > 0).then(|| {
+        let unit = if bins == 1 { "bin" } else { "bins" };
+        format!("Uniform averaging used in {bins} {unit} with zero integrated incident flux.")
+    })
+}
+
 impl crate::run::Inputs<'_> {
     pub(super) fn centre_range(
         &self,
@@ -48,7 +55,11 @@ impl crate::run::Inputs<'_> {
         Some(energies.fold((first, first), |(lo, hi), e| (lo.min(e), hi.max(e))))
     }
 
-    pub(super) fn record_window(&self, report: &mut FitReport, missing: Option<&[bool]>) {
+    pub(super) fn record_diagnostics(&self, report: &mut FitReport, missing: Option<&[bool]>) {
+        let warning = flux_warning(report.grid.uniform_fallback_bins);
+        if warning != report.provenance.flux_warning {
+            std::sync::Arc::make_mut(&mut report.provenance).flux_warning = warning;
+        }
         if self.settings.spectrum.energy_range_ev.is_none() {
             return;
         }

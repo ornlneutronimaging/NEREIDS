@@ -387,6 +387,12 @@ def test_grouped_fixed_density_has_held_covariance():
         fit = nereids.fit_counts([0, 0, 4, 0], [0] * 4, edges, sample_background_shape=background, **fixed)
         np.testing.assert_allclose(fit._report.predicted, uniform, rtol=1e-7)
         assert fit.uniform_fallback_bins == 4 and fit.degrees_of_freedom == dof
+        assert "Uniform" in fit.flux_warning and "4 bins" in fit.flux_warning
+    sparse = np.array([0, 0, 4, 0], dtype=np.uint64)[:, None, None]
+    pooled = nereids.map_counts(sparse, np.zeros_like(sparse), edges, detect_pixels=False, **fixed)
+    assert "Uniform" in pooled.flux_warning
+    assert pooled.fits[0, 0].flux_warning == fit.flux_warning
+    assert pooled._report.pixel(0, 0).provenance.flux_warning == fit.flux_warning
 
     edges = np.arange(99., 108.)
     energy = lambda t: .5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * t**2)

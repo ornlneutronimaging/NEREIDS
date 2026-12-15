@@ -194,7 +194,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
                    reference_energy_ev=result.reference_energy_ev, background=result.background)
     if hasattr(result, "half_deviance"):
         summary["provenance"]["flux_weighting"] = result.flux_weighting
-        summary.update(flux_weighting=result.flux_weighting, uniform_fallback_bins=result.uniform_fallback_bins,
+        summary.update(flux_warning=result.flux_warning, flux_weighting=result.flux_weighting, uniform_fallback_bins=result.uniform_fallback_bins,
                        half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
         if result.region_warning:
@@ -441,6 +441,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
     }
     if input_kind == "counts":
         summary["provenance"]["flux_weighting"] = result.flux_weighting
+        summary["flux_warning"] = result.flux_warning
         summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins_map))
     if fit_param_stats:
         summary["fit_param_stats"] = fit_param_stats

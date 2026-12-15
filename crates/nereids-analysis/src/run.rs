@@ -276,6 +276,7 @@ impl<'a> Inputs<'a> {
             )
         })?;
         let provenance = Arc::new(Provenance {
+            flux_warning: None,
             used_energy_range_ev: None,
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
@@ -407,7 +408,7 @@ pub fn fit(
         }
         FitPath::Counts => counts::fit(&inputs, selection, &control),
     }?;
-    inputs.record_window(&mut report, None);
+    inputs.record_diagnostics(&mut report, None);
     Ok(report)
 }
 
@@ -517,7 +518,9 @@ pub fn calibrate(
         }
     }
     let range = inputs.centre_range(cal.energy_scale, |i| missing.as_ref().is_some_and(|m| m[i]));
-    Arc::make_mut(&mut inputs.provenance).used_energy_range_ev = range;
+    let provenance = Arc::make_mut(&mut inputs.provenance);
+    provenance.used_energy_range_ev = range;
+    provenance.flux_warning = crate::report::flux_warning(stats.uniform_fallback_bins);
     Ok(crate::report::calibration_report(
         (cal, stats),
         region_warning,
@@ -576,7 +579,14 @@ pub fn map_with_region(
         }
     }
     if let Some(fit) = region.fit.as_mut() {
-        inputs.record_window(fit, None);
+        inputs.record_diagnostics(fit, None);
+    }
+    let affected = out.uniform_fallback_bins.iter().filter(|&&n| n > 0).count();
+    if affected > 0 {
+        let unit = if affected == 1 { "pixel" } else { "pixels" };
+        Arc::make_mut(&mut out.provenance).flux_warning = Some(format!(
+            "Uniform averaging used for bins with zero integrated incident flux in {affected} {unit}."
+        ));
     }
     out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
@@ -770,6 +780,6 @@ pub fn predict_pixel_with_exclusions(
         }
         FitPath::Counts => counts::replay(&inputs, &mut report, observed)?,
     }
-    inputs.record_window(&mut report, missing);
+    inputs.record_diagnostics(&mut report, missing);
     Ok(report)
 }

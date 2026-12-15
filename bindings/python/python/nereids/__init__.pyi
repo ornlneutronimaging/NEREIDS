@@ -42,7 +42,6 @@ class BankSpectrum:
     def tof_edges_us(self) -> NDArray[np.float64]:
         """TOF bin edges in microseconds (length = n_bins + 1)."""
         ...
-
 class Calibration:
     """Reference geometry, instrument resolution and their fitted covariance."""
     @property
@@ -64,7 +63,6 @@ class Calibration:
     def t0_us(self) -> float: ...
     @property
     def values(self) -> list[float]: ...
-
 class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
     bound_parameters: list[str]
@@ -79,6 +77,7 @@ class CountsFit:
     def refinement_level(self) -> int: ...
     @property
     def max_grid_shift(self) -> float | None: ...
+    flux_warning: str | None
     flux_weighting: str
     @property
     def termination(self) -> str: ...
@@ -165,6 +164,7 @@ class CountsMap:
     errors: np.ndarray
     complete: bool
     threads_used: int | None
+    flux_warning: str | None
     flux_weighting: str
     uniform_fallback_bins_map: np.ndarray
     @property

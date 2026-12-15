@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Counts fits warn when a bin uses uniform averaging because the inferred
+  incident flux integrates to zero. Supplied zero flux in an included bin
+  with counts produces an error identifying the bin.
+
 - Transmission fits, maps and calibrations identify point predictions and
   bin averages. Paired counts and transmission declared with `binned=True`
   require measured edges.

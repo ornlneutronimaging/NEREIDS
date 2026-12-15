@@ -369,7 +369,7 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             }
         });
     if let Some(r) = report {
-        fitted_window(ui, &r.provenance);
+        fit_diagnostics(ui, &r.provenance);
     }
     if let Some(r) = report
         && r.errors_conditional()
@@ -423,7 +423,10 @@ pub(super) fn sampling(ui: &mut egui::Ui, averaged: bool) {
     });
 }
 
-pub(super) fn fitted_window(ui: &mut egui::Ui, source: &nereids_analysis::Provenance) {
+pub(super) fn fit_diagnostics(ui: &mut egui::Ui, source: &nereids_analysis::Provenance) {
+    if let Some(warning) = &source.flux_warning {
+        ui.label(warning);
+    }
     if let Some((lo, hi)) = source.used_energy_range_ev {
         ui.label(format!("Fitted bin centres {lo:.6}–{hi:.6} eV"));
     }

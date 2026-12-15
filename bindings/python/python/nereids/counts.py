@@ -11,7 +11,7 @@ from .analysis import defaults, _policy
 class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
     __slots__ = (
-        "bound_parameters", "errors_conditional", "used_energy_range_ev",
+        "bound_parameters", "errors_conditional", "flux_warning", "used_energy_range_ev",
         "max_pre_origin_fraction", "fitted_calibration", "_report", "detected_count", "exposure_source", "refinement_level", "max_grid_shift", "flux_weighting",
         "active_bounds", "uniform_fallback_bins", "residuals", "covariance", "roles",
         "statistic", "degrees_of_freedom", "densities", "expected_open",
@@ -36,6 +36,7 @@ class CountsMap(_Map):
     converged_map: np.ndarray
     exposure_source: str | None = field(init=False, default=None)
     detected_count: int = field(init=False, default=0)
+    flux_warning: str | None = field(init=False, default=None)
     flux_weighting: str = field(init=False, default="open")
     uniform_fallback_bins_map: np.ndarray = field(init=False, default=None)
     threads_used: int | None = field(init=False, default=None)
@@ -46,6 +47,7 @@ class CountsMap(_Map):
     @classmethod
     def _from_report(cls, report, keep):
         obj = super()._from_report(report, keep)
+        obj.flux_warning = report.provenance.flux_warning
         obj.flux_weighting = report.provenance.flux_weighting
         obj.uniform_fallback_bins_map = report.uniform_fallback_bins
         obj.half_deviance_map = report.half_deviance

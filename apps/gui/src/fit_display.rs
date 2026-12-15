@@ -185,6 +185,7 @@ impl MapDisplay {
             warnings: (roundoff > 0)
                 .then(|| format!("{roundoff} pixels stopped at deviance round-off"))
                 .into_iter()
+                .chain(map.provenance.flux_warning.clone())
                 .collect(),
             grid: Array2::from_shape_fn(shape, |p| {
                 (map.status[p] == nereids_analysis::FITTED).then(|| GridDiagnostics {

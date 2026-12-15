@@ -247,6 +247,7 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
             "degrees_of_freedom": report.degrees_of_freedom,
             "bound_parameters": report.bound_parameters, "errors_conditional": report.errors_conditional,
             "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
+            "flux_warning": report.provenance.flux_warning,
             "flux_weighting": report.flux_weighting, "uniform_fallback_bins": report.grid.uniform_fallback_bins,
             "max_pre_origin_fraction": report.grid.max_pre_origin_fraction,
             "refinement_level": report.grid.level, "max_grid_shift": report.grid.max_shift,
@@ -302,6 +303,7 @@ def legacy_fit(report, keep=True):
         result.fitted_calibration = report.fitted_calibration
         result.half_deviance = counts.half_deviance
         result.flux_weighting = report.provenance.flux_weighting
+        result.flux_warning = report.provenance.flux_warning
         result.uniform_fallback_bins = report.grid.uniform_fallback_bins
         result.residuals = report.residuals.values.tolist() if keep else []
         result.expected_open = counts.expected_open.tolist() if keep else []
