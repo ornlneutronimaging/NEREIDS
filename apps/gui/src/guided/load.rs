@@ -10,7 +10,7 @@ use crate::widgets::design;
 use ndarray::Axis;
 
 const KINDS: [(InputMode, &str); 4] = [
-    (InputMode::TiffPair, "Image stack"),
+    (InputMode::TiffPair, "Sample counts"),
     (InputMode::TransmissionTiff, q::PRE_NORMALIZED),
     (InputMode::Hdf5Histogram, "Histogram file"),
     (InputMode::Hdf5Event, "Event file"),
@@ -223,6 +223,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
         }
         let protected = state.normalized.is_some() || state.has_results();
         if protected
+            && !state.tiff.choosing()
             && kind != InputMode::Hdf5Event
             && (state.sample_path.is_some() || state.hdf5_path.is_some())
             && ui.button("Reload files").clicked()
@@ -351,13 +352,13 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
                 },
             );
         }
-        if let Some(path) = state.tiff.axis.as_ref().or(state.spectrum_path.as_ref()) {
+        if let Some(path) = state.spectrum_path.as_ref() {
             ui.label(path.file_name().unwrap_or_default().to_string_lossy());
         }
     });
     tiff::choose_format(ui, state);
     if state.input_mode == InputMode::TransmissionTiff
-        && state.tiff.format == Some(nereids_io::spectrum::SpectrumFormat::AxisValues)
+        && state.tiff.format != Some(nereids_io::spectrum::SpectrumFormat::FrameStartsSeconds)
     {
         use nereids_io::spectrum::SpectrumUnit;
         let previous = state.axis.unit;
