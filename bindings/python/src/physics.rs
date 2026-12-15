@@ -407,7 +407,7 @@ pub(super) fn build_resolution(
 
 /// Integrate the free-gas cross section for one isotope and reaction channel.
 ///
-/// Energies are positive, increasing values in eV. The temperature is in kelvin.
+/// Energies are positive, increasing values in eV. The free-gas effective temperature is in kelvin.
 /// The result contains one cross section in barns per energy.
 #[pyfunction]
 #[pyo3(signature = (energies, data, temperature_k, channel="total"))]

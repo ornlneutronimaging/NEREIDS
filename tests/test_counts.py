@@ -57,7 +57,7 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
                 fit(*args, calibration=calibration, **conflict)
     for fit, args in [(nereids.calibrate_counts, (spectrum, spectrum, [100., 101.], [])),
                       (nereids.calibrate_transmission, ([100.], [1.], [.01], []))]:
-        with pytest.raises(ValueError, match="known temperature"):
+        with pytest.raises(ValueError, match="known free-gas effective temperature"):
             fit(*args, t0_us=0., flight_path_m=10., fit_temperature=True)
 
     gaussian = _counts_calibration(flight_path_m=10., delta_t_us=.6, delta_l_m=.01, delta_e_us=.7)
@@ -244,6 +244,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
                    sample_background_scale=3.)
     args = ([100., 101., 102., 103.], [(_isotope(), 0.)])
     single = nereids.fit_counts(sample, beam, *args, **options)
+    assert single._report.provenance.temperature_model == "free-gas effective temperature"
     assert single._report.provenance.endf_library is None
     options["endf_library"] = "jeff3.3"
     lean = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, **options)

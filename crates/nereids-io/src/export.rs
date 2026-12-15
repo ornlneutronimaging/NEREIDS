@@ -75,7 +75,7 @@ pub fn density_tiff_keys(labels: &[String]) -> Vec<String> {
 ///
 /// Density and uncertainty datasets carry a `label` attribute. Unsafe or
 /// colliding names use numbered keys. Convergence is stored as zero or one.
-/// Optional temperature values are in kelvin.
+/// Optional free-gas effective temperatures are in kelvin.
 #[cfg(feature = "hdf5")]
 pub fn export_fit_maps_hdf5(
     path: &Path,
@@ -85,6 +85,28 @@ pub fn export_fit_maps_hdf5(
     converged_map: &Array2<bool>,
     labels: &[String],
     temperature_map: Option<&Array2<f64>>,
+) -> Result<(), IoError> {
+    export_labeled_maps_hdf5(
+        path,
+        density_maps,
+        uncertainty_maps,
+        statistics,
+        converged_map,
+        labels,
+        temperature_map.map(|map| (map, nereids_core::records::TEMPERATURE_MODEL)),
+    )
+}
+
+/// Write maps with the temperature model recorded by the fit.
+#[cfg(feature = "hdf5")]
+pub fn export_labeled_maps_hdf5(
+    path: &Path,
+    density_maps: &[Array2<f64>],
+    uncertainty_maps: &[Array2<f64>],
+    statistics: &[(&str, &Array2<f64>)],
+    converged_map: &Array2<bool>,
+    labels: &[String],
+    temperature_map: Option<(&Array2<f64>, &str)>,
 ) -> Result<(), IoError> {
     let names: Vec<_> = (0..density_maps.len().max(uncertainty_maps.len()))
         .map(|i| {
@@ -145,13 +167,22 @@ pub fn export_fit_maps_hdf5(
             .map_err(|e| IoError::Hdf5Error(format!("write /converged: {e}")))?;
     }
 
-    if let Some(t_map) = temperature_map {
+    if let Some((t_map, model)) = temperature_map {
+        let model = model
+            .parse::<hdf5::types::VarLenUnicode>()
+            .map_err(|e| IoError::Hdf5Error(format!("invalid temperature model: {e}")))?;
         let shape = [t_map.shape()[0], t_map.shape()[1]];
         let data: Vec<f64> = t_map.iter().copied().collect();
         file.new_dataset::<f64>()
             .shape(shape)
             .create("temperature")
-            .and_then(|ds| ds.write_raw(&data))
+            .and_then(|ds| {
+                ds.write_raw(&data)?;
+                ds.new_attr::<hdf5::types::VarLenUnicode>()
+                    .shape(())
+                    .create("temperature_model")?
+                    .write_scalar(&model)
+            })
             .map_err(|e| IoError::Hdf5Error(format!("write /temperature: {e}")))?;
     }
 

@@ -46,12 +46,21 @@ impl InstrumentResponse {
         }
     }
 
+    fn at_temperature(&self, temperature_k: f64) -> PredictionProvenance {
+        PredictionProvenance {
+            temperature_k: Some(temperature_k),
+            ..self.provenance()
+        }
+    }
+
     pub fn provenance(&self) -> PredictionProvenance {
         let instrument = match self {
             Self::NoBroadening => TransmissionInstrument::NoBroadening,
             Self::Measured(r) => TransmissionInstrument::Measured(calibration::save_resolution(r)),
         };
         PredictionProvenance {
+            temperature_model: TEMPERATURE_MODEL.into(),
+            temperature_k: None,
             instrument,
             flight_path_m: self.resolution().map(Resolution::flight_path_m),
         }

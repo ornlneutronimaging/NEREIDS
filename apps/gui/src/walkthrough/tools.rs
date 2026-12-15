@@ -200,6 +200,7 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
         isotope_labels: ["Hf (nat)", "Fe-56", "W"].map(String::from).to_vec(),
         density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
         uncertainty_maps: [0.1, 0.2, 0.3].map(|v| ndarray::arr2(&[[v]])).to_vec(),
+        temperature_map: Some(ndarray::arr2(&[[310.]])),
         chi_squared_map: ndarray::arr2(&[[1.]]),
         converged_map: ndarray::arr2(&[[true]]),
         ..Default::default()
@@ -253,6 +254,16 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     let json = std::fs::read(named.path().join("tiff-labels.json")).unwrap();
     let names: serde_json::Value = serde_json::from_slice(&json).unwrap();
     let file = hdf5::File::open(named.path().join("nereids_results.hdf5")).unwrap();
+    assert_eq!(
+        file.dataset("temperature")
+            .unwrap()
+            .attr("temperature_model")
+            .unwrap()
+            .read_scalar::<hdf5::types::VarLenUnicode>()
+            .unwrap()
+            .as_str(),
+        "free-gas effective temperature"
+    );
     for (key, label, density, uncertainty) in [
         ("Hf (nat)", "Hf (nat)", 1., 0.1),
         ("group-2", "Fe-54/57", 2., 0.2),

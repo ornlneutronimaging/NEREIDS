@@ -194,7 +194,7 @@ fn fit_blocked(state: &AppState) -> Option<&'static str> {
         state
             .temperature_k
             .is_none()
-            .then_some("Enter the sample temperature in kelvin.")
+            .then_some("Enter the free-gas effective temperature in kelvin.")
     })
 }
 
@@ -354,12 +354,15 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 )
             })
             .changed();
-            changed |= ui
-                .checkbox(&mut state.fit_temperature, q::FIT_TEMPERATURE)
-                .changed();
+            let fit = ui
+                .checkbox(&mut state.fit_temperature, "Fit")
+                .on_hover_text(q::FIT_TEMPERATURE);
+            ui.ctx()
+                .accesskit_node_builder(fit.id, |node| node.set_label(q::FIT_TEMPERATURE));
+            changed |= fit.changed();
         };
         if settings.spectrum.groups.len() > 1 && !state.expert {
-            let caption = format!("{}   {value} ▾", q::TEMPERATURE.name);
+            let caption = format!("{}\n{value} ▾", q::TEMPERATURE.name);
             let menu = ui.menu_button(caption, temperature);
             menu.response.clone().on_hover_text(&value);
             ui.ctx().accesskit_node_builder(menu.response.id, |node| {
@@ -454,15 +457,21 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         state.reference.densities = vec![None; groups.len()];
         state.reference_groups = groups;
     }
-    design::field(ui, "Reference temperature", q::TEMPERATURE.unit, "", |ui| {
-        design::optional_number(
-            ui,
-            &mut state.reference.temperature_k,
-            0.1,
-            q::TEMPERATURE,
-            0.0..=f64::MAX,
-        )
-    });
+    design::field(
+        ui,
+        "Reference free-gas effective temperature",
+        q::TEMPERATURE.unit,
+        "A thermometer measures the reference material's physical temperature. Enter the effective temperature that reproduces its Doppler width. Lattice motion can make these differ in a solid.",
+        |ui| {
+            design::optional_number(
+                ui,
+                &mut state.reference.temperature_k,
+                0.1,
+                q::TEMPERATURE,
+                0.0..=f64::MAX,
+            )
+        },
+    );
     for (group, value) in state
         .reference_groups
         .iter()
@@ -479,7 +488,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     let complete = state.reference.temperature_k.is_some()
         && state.reference.densities.iter().all(Option::is_some);
     if !complete {
-        ui.label("Enter the reference temperature and each reference density.");
+        ui.label("Enter the reference free-gas effective temperature and each reference density.");
     }
     let settings = if display_as_counts(state) {
         &mut state.counts_settings.spectrum

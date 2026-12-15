@@ -1,4 +1,5 @@
 use super::*;
+use crate::quantity as q;
 use crate::state::FitInput;
 use std::path::Path;
 
@@ -37,12 +38,12 @@ fn load_beam(gui: &mut Gui, directory: &Path, open: &str) {
 }
 
 pub(super) fn set_temperature(gui: &mut Gui, value: f64) {
-    let menu = By::new().role(Role::Button).label("Temperature");
+    let menu = By::new().role(Role::Button).label(q::TEMPERATURE.name);
     let compact = gui.query(menu.clone()).is_some();
     if compact {
-        press(gui, "Temperature");
+        press(gui, q::TEMPERATURE.name);
     }
-    number(gui, "Temperature", value);
+    number(gui, q::TEMPERATURE.name, value);
     if compact {
         shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);
         assert!(
@@ -202,7 +203,11 @@ fn reference(gui: &mut Gui) {
             .click_accesskit();
         gui.run_steps(12);
     }
-    number(gui, "Reference temperature", fixture::TEMPERATURE_K);
+    number(
+        gui,
+        "Reference free-gas effective temperature",
+        fixture::TEMPERATURE_K,
+    );
     let groups = gui.state().state.reference_groups.clone();
     assert_eq!(groups.len(), fixture::REFERENCE.len());
     for (group, density) in groups.iter().zip(fixture::REFERENCE) {
@@ -445,7 +450,7 @@ fn panel_settings_and_region_temperature() {
     let (mut gui, _dir) = ready();
     choose_panel(&mut gui, "Transmission");
     advanced(&mut gui);
-    activate(&mut gui, Role::CheckBox, "Fit temperature");
+    activate(&mut gui, Role::CheckBox, q::FIT_TEMPERATURE);
     choose_panel(&mut gui, "Counts");
     assert!(!gui.state().state.fit_temperature);
     choose_panel(&mut gui, "Transmission");
@@ -458,7 +463,7 @@ fn panel_settings_and_region_temperature() {
 fn counts_region_temperature() {
     let (mut gui, _dir) = ready();
     advanced(&mut gui);
-    activate(&mut gui, Role::CheckBox, "Fit temperature");
+    activate(&mut gui, Role::CheckBox, q::FIT_TEMPERATURE);
     region_temperature(&mut gui);
 }
 

@@ -224,7 +224,7 @@ def compute_transmission(
     energy_min: Minimum energy in eV.
     energy_max: Maximum energy in eV.
     n_points: Number of energy points.
-    temperature_k: Sample temperature in Kelvin (0 = no Doppler broadening).
+    temperature_k: Free-gas effective temperature in kelvin (0 = no Doppler broadening).
     resolution: Gaussian or tabulated response settings, or "none" for no broadening.
 
     Returns
@@ -263,7 +263,7 @@ def forward_model(
     energy_min: Minimum energy in eV.
     energy_max: Maximum energy in eV.
     n_points: Number of energy points.
-    temperature_k: Sample temperature in Kelvin (0 = no Doppler broadening).
+    temperature_k: Free-gas effective temperature in kelvin (0 = no Doppler broadening).
     resolution: Gaussian or tabulated response settings, or "none" for no broadening.
 
     Returns
@@ -316,7 +316,7 @@ def detect_isotopes(
     energy_max: Maximum energy in eV.
     n_points: Number of energy points.
     i0: Neutron fluence (counts per bin).
-    temperature_k: Sample temperature in Kelvin.
+    temperature_k: Free-gas effective temperature in kelvin.
     snr_threshold: Minimum SNR for "detectable" verdict.
     resolution: Gaussian or tabulated response settings, or "none" for no broadening.
 

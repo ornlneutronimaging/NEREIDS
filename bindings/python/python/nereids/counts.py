@@ -1,4 +1,7 @@
-"""Fit raw counts on measured detector time bins."""
+"""Fit raw counts on measured detector time bins.
+
+All temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
+"""
 
 from dataclasses import dataclass, field
 
@@ -9,7 +12,10 @@ from .analysis import defaults, _policy
 
 
 class CountsFit:
-    """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
+    """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay.
+
+    The temperature and its uncertainty are in kelvin for the free-gas model.
+    """
     __slots__ = (
         "bound_parameters", "errors_conditional",
         "provenance",
@@ -24,7 +30,10 @@ class CountsFit:
 
 @dataclass(repr=False, eq=False)
 class CountsMap(_Map):
-    """Spatial estimates and the fit or failure for each included pixel."""
+    """Spatial estimates and the fit or failure for each included pixel.
+
+    The temperature and its uncertainty are in kelvin for the free-gas model.
+    """
 
     density_maps: np.ndarray
     uncertainty_maps: np.ndarray

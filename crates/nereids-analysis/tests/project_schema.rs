@@ -78,6 +78,14 @@ fn settings_calibration_and_edges() {
         assert_eq!(reloaded.counts, old.counts);
         assert_eq!(reloaded.calibration, old.calibration);
         let file = hdf5::File::open(&migrated).unwrap();
+        assert_eq!(
+            file.attr("temperature_model")
+                .unwrap()
+                .read_scalar::<hdf5::types::VarLenUnicode>()
+                .unwrap()
+                .as_str(),
+            "free-gas effective temperature"
+        );
         assert!(!file.link_exists("config/transmission") && !file.link_exists("config/counts"));
         assert!(
             !file

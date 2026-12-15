@@ -60,6 +60,7 @@ pub struct CountsConfig {
     /// Maximum flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.
     pub pre_origin_limit: f64,
     pub groups: Vec<CountsGroup>,
+    /// Free-gas effective temperature in kelvin.
     pub temperature: Parameter,
     pub uniform_flux: bool,
     /// Incident rates at detector times in microseconds.
@@ -127,7 +128,9 @@ pub struct CountsFit {
     pub expected_sample: Vec<f64>,
     pub densities: Vec<f64>,
     pub density_errors: Vec<Option<f64>>,
+    /// Free-gas effective temperature in kelvin.
     pub temperature_k: f64,
+    /// Standard error of the free-gas effective temperature in kelvin.
     pub temperature_error: Option<f64>,
     pub normalization: [f64; 3],
     pub reference_energy_ev: f64,

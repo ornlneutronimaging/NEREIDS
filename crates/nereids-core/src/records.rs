@@ -8,8 +8,17 @@ use ndarray::Array2;
 use serde::{Deserialize, Serialize};
 pub use settings::*;
 use std::sync::Arc;
+
+pub const TEMPERATURE_MODEL: &str = "free-gas effective temperature";
+
+fn temperature_model() -> String {
+    TEMPERATURE_MODEL.into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
+    #[serde(default = "temperature_model")]
+    pub temperature_model: String,
     #[serde(default)]
     pub flux_weighting: String,
     #[serde(default)]
@@ -217,6 +226,7 @@ impl Exposure {
 #[derive(Clone, Copy)]
 pub enum EstimateRole<'a> {
     Density(&'a FitGroup),
+    /// Free-gas effective temperature in kelvin.
     Temperature,
     Normalization(usize),
     Background(usize),
@@ -302,6 +312,10 @@ impl MapReport {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PredictionProvenance {
+    #[serde(default)]
+    pub temperature_k: Option<f64>,
+    #[serde(default = "temperature_model")]
+    pub temperature_model: String,
     pub instrument: TransmissionInstrument,
     pub flight_path_m: Option<f64>,
 }

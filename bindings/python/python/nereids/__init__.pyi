@@ -1,4 +1,7 @@
-"""Neutron resonance imaging and isotope density fitting."""
+"""Neutron resonance imaging and isotope density fitting.
+
+All temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
+"""
 
 from __future__ import annotations
 from typing import Any, Callable, Literal
@@ -602,7 +605,7 @@ def calibrate_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
-    """Fit energy scale and resolution to a reference of known density and temperature."""
+    """Fit energy scale and resolution to a reference of known density and free-gas effective temperature."""
     ...
 def create_resonance_data(
     z: int, a: int, awr: float, scattering_radius: float, resonances: list[tuple[float, float, float, float]],
