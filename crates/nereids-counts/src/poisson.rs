@@ -668,4 +668,19 @@ pub(crate) fn fit_poisson(
 }
 
 #[cfg(test)]
+pub(crate) fn invert_information(
+    matrix: &[Vec<f64>],
+    columns: &[usize],
+) -> Result<Vec<Vec<f64>>, crate::CountsError> {
+    Ok(Cholesky::factor(matrix, 0.)
+        .map_err(|bad| {
+            let ids: Vec<_> = bad.iter().map(|&k| columns[k]).collect();
+            CountsError::UnidentifiableParameters(format!(
+                "singular information for columns {ids:?}"
+            ))
+        })?
+        .inverse()?)
+}
+
+#[cfg(test)]
 mod tests;
