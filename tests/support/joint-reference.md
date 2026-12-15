@@ -74,3 +74,13 @@ An absent pixel is masked. Present pixels with insufficient counts
 are recorded separately. The two pairs (0, 80) and (100, 0) together
 identify one density even though each has only one populated arm.
 Masking the second removes the finite maximum for a signed density.
+
+## Detector templates
+
+With open and sample backgrounds a and d, incident mean b and odds r,
+the two means are u = b + a and v = rb + d. At an interior maximum
+O/u + rS/v = 1 + r. Bisect this monotone equation on [0, O + S],
+then difference the resulting loss with respect to density, amplitude
+and both template scales. Eliminating b from the expected information
+leaves (b dr + dd − r da)²/(v + r²u). At b = 0 with an outward score
+the constrained beam is fixed. Density then has zero information.
