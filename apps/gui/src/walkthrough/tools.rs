@@ -199,7 +199,7 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     state.spatial_result = Some(std::sync::Arc::new(crate::fit_display::MapDisplay {
         isotope_labels: ["Hf (nat)", "Fe-56", "W"].map(String::from).to_vec(),
         density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
-        uncertainty_maps: vec![ndarray::arr2(&[[0.1]]); 3],
+        uncertainty_maps: [0.1, 0.2, 0.3].map(|v| ndarray::arr2(&[[v]])).to_vec(),
         chi_squared_map: ndarray::arr2(&[[1.]]),
         converged_map: ndarray::arr2(&[[true]]),
         ..Default::default()
@@ -241,10 +241,78 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
             );
         }
     }
-    Arc::make_mut(state.spatial_result.as_mut().unwrap()).isotope_labels[1] = "Fe-54/57".into();
-    let clean = tempfile::tempdir().unwrap();
-    state.export_directory = Some(clean.path().to_owned());
+    let named = tempfile::tempdir().unwrap();
+    state.export_directory = Some(named.path().to_owned());
+    Arc::make_mut(state.spatial_result.as_mut().unwrap()).isotope_labels =
+        ["Hf (nat)", "Fe-54/57", "group-1"]
+            .map(String::from)
+            .to_vec();
     feedback::export(state);
-    assert!(state.notices.latest.detail.contains("Fe-54/57"));
-    assert_eq!(std::fs::read_dir(clean.path()).unwrap().count(), 0);
+    state.export_format = crate::state::ExportFormat::Tiff;
+    feedback::export(state);
+    let json = std::fs::read(named.path().join("tiff-labels.json")).unwrap();
+    let names: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    let file = hdf5::File::open(named.path().join("nereids_results.hdf5")).unwrap();
+    for (key, label, density, uncertainty) in [
+        ("Hf (nat)", "Hf (nat)", 1., 0.1),
+        ("group-2", "Fe-54/57", 2., 0.2),
+        ("group-1", "group-1", 3., 0.3),
+    ] {
+        let image = std::fs::File::open(named.path().join(format!("{key}_density.tiff"))).unwrap();
+        let mut decoder = tiff::decoder::Decoder::new(image).unwrap();
+        let tiff::decoder::DecodingResult::F32(values) = decoder.read_image().unwrap() else {
+            panic!()
+        };
+        assert_eq!(values, [density as f32]);
+        assert_eq!(names[key], label);
+        for (kind, expected) in [("density", density), ("uncertainty", uncertainty)] {
+            let ds = file.dataset(&format!("{kind}/{key}")).unwrap();
+            assert_eq!(ds.read_raw::<f64>().unwrap(), [expected]);
+            let value = ds
+                .attr("label")
+                .unwrap()
+                .read_scalar::<hdf5::types::VarLenUnicode>()
+                .unwrap();
+            assert_eq!(value.as_str(), label);
+        }
+    }
+    assert_eq!(
+        nereids_io::export::density_tiff_keys(&["Fe".into(), "fe".into(), "..".into()]),
+        ["Fe", "group-1", "group-2"]
+    );
+    let invalid = tempfile::tempdir().unwrap();
+    state.export_directory = Some(invalid.path().to_owned());
+    state.export_format = crate::state::ExportFormat::Hdf5;
+    Arc::make_mut(state.spatial_result.as_mut().unwrap()).isotope_labels[1] = "Fe\0".into();
+    feedback::export(state);
+    let detail = &state.notices.latest.detail;
+    assert!(detail.contains("invalid label for group-2"), "{detail}");
+    assert!(!invalid.path().join("nereids_results.hdf5").exists());
+    let direct = invalid.path().join("direct.h5");
+    let maps = state.spatial_result.as_ref().unwrap();
+    let error = nereids_io::export::export_fit_maps_hdf5(
+        &direct,
+        &maps.density_maps,
+        &maps.uncertainty_maps,
+        &[],
+        &maps.converged_map,
+        &maps.isotope_labels,
+        None,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("invalid label for group-2"));
+    assert!(!direct.exists());
+    let composed = invalid.path().join("é_density.tiff");
+    std::fs::write(&composed, []).unwrap();
+    if invalid.path().join("e\u{301}_density.tiff").exists() {
+        let target = tempfile::tempdir().unwrap();
+        state.export_directory = Some(target.path().to_owned());
+        state.export_format = crate::state::ExportFormat::Tiff;
+        Arc::make_mut(state.spatial_result.as_mut().unwrap()).isotope_labels =
+            ["é", "e\u{301}", "W"].map(String::from).to_vec();
+        feedback::export(state);
+        let detail = &state.notices.latest.detail;
+        assert!(detail.contains("Duplicate density filename"), "{detail}");
+        assert!(target.path().read_dir().unwrap().next().is_none());
+    }
 }

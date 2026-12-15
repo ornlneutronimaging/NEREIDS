@@ -110,6 +110,21 @@ fn file_two_table_limits() {
             );
         }
         let mut data = parse_endf(&file).unwrap();
+        for naps in [3, 2] {
+            let mut decoded = data.clone();
+            decoded.ranges[0].naps = naps;
+            if naps == 2 {
+                decoded.ranges[0].ap_table = None;
+            }
+            let error = CrossSectionPlan::new(&decoded)
+                .err()
+                .expect("decoded NAPS")
+                .to_string();
+            assert!(
+                error.contains("unsupported resolved NRO and NAPS"),
+                "{error}"
+            );
+        }
         let plan = CrossSectionPlan::new(&data).unwrap();
         for e in [25., 1000.] {
             plan.evaluate_one(e).unwrap();
@@ -223,6 +238,20 @@ fn file_two_table_limits() {
                 (xs.elastic / elastic - 1.).abs() < 1e-9,
                 "{xs:?} vs {elastic}"
             );
+            let n = 0.15 * p(9. * k) / p(9. * k * 2.0_f64.sqrt());
+            let capture = scale * n * 0.8 / (2500. + ((n + 0.8) / 2.).powi(2));
+            let elastic = 12. * scale * phi.sin().powi(2)
+                + capture / 0.8
+                    * (n - 2. * (n + 0.8) * phi.sin().powi(2) - 100. * (2. * phi).sin());
+            for naps in [0, 1] {
+                data.ranges[0].naps = naps;
+                let xs = CrossSectionPlan::new(&data)
+                    .unwrap()
+                    .evaluate_one(50.)
+                    .unwrap();
+                assert!((xs.capture / capture - 1.).abs() < 1e-11);
+                assert!((xs.elastic / elastic - 1.).abs() < 1e-9);
+            }
             data.ranges[0].l_groups[0].apl = 0.;
         }
         for pole in [-10.0_f64, 1500.] {

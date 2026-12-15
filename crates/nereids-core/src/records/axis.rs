@@ -39,6 +39,13 @@ impl Axis {
                 "Supply a spectrum axis for every detector bin.".into(),
             ));
         }
+        let limit = scale.t0_us + scale.light_time_us();
+        if !limit.is_finite() || scale.flight_path_m <= 0. {
+            return Err(RecordError::Geometry(format!(
+                "Invalid flight path {} m or time zero {} µs. Supply a finite positive path and a finite detector threshold.",
+                scale.flight_path_m, scale.t0_us
+            )));
+        }
         self.values
             .iter()
             .map(|&v| {
@@ -49,7 +56,6 @@ impl Axis {
                 if scale.energy_ev(t).is_finite() {
                     Ok(t)
                 } else {
-                    let limit = scale.t0_us + scale.light_time_us();
                     let input = match self.unit {
                         SpectrumUnit::EnergyEv => format!("Detector time {t} µs for {v} eV"),
                         SpectrumUnit::TofMicroseconds => format!("Detector time {t} µs"),

@@ -164,6 +164,20 @@ mod tests {
         };
         let error = axis.detector_times(scale).unwrap_err().to_string();
         assert!(error.contains("137.05 µs") && error.contains(&format!("{limit} µs")));
+        for invalid in [
+            EnergyScale::nominal(f64::NAN),
+            EnergyScale::nominal(0.),
+            EnergyScale {
+                t0_us: f64::INFINITY,
+                ..scale
+            },
+        ] {
+            let message = axis.detector_times(invalid).unwrap_err().to_string();
+            assert!(
+                message.contains("Invalid flight path") && !message.contains("exceed"),
+                "{message}"
+            );
+        }
         let e = scale.energy_ev(10137.0);
         assert!((e - 0.0253).abs() < 0.00005);
         assert!((scale.tof_us(e) - 10137.0).abs() < 1e-10);
