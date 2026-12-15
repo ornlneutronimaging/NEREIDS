@@ -318,3 +318,6 @@ pub(crate) fn check_grid(mut d: CountsData, mut cfg: CountsConfig, cal: Calibrat
     ));
     assert_eq!(fail.excluded[0].0, 1);
 }
+
+mod reference;
+pub(crate) use reference::{boundary, check_reference};
