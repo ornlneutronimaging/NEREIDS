@@ -69,11 +69,14 @@ def _tool(function):
         if "validation" in response:
             response["validation"]["warnings"] = response["warnings"]
         if "summary_json" in response:
+            response["validation_warnings"] = response["warnings"]
             path = Path(response.pop("summary_json"))
             try:
                 path.write_text(json.dumps(response, indent=2, allow_nan=False))
             except (OSError, ValueError, TypeError) as exc:
-                return {"success": False, "error": str(exc), "warnings": messages}
+                dataset = args[0] if args else kwargs["dataset_path"]
+                return {"success": False, "error": str(exc), "dataset_path": str(Path(dataset).expanduser()),
+                        "warnings": response["warnings"], "output_npz": response["results"]["output_npz"]}
             response["summary_json"] = str(path)
         return response
 
@@ -211,13 +214,14 @@ def get_resonance_parameters(isotope: str) -> dict:
     Returns
     -------
     Dict with keys: isotope, z, a, awr, target_spin, scattering_radius,
-    n_resonances, l_values."""
+    n_resonances, l_values, endf_library."""
     data = _registry.get(isotope)
     if data is None:
         raise ValueError(f"Isotope {isotope!r} not loaded. Call load_endf first.")
     return {
         "isotope": isotope,
         "evaluation": data.evaluation,
+        "endf_library": data.endf_library,
         "z": data.z,
         "a": data.a,
         "awr": data.awr,
@@ -538,7 +542,7 @@ def process_resonance_dataset(
             "success": True,
             "message": "NEREIDS resonance workflow completed",
             "manifest_path": manifest["manifest_path"],
-            "validation_warnings": [],
+            "output_dir": str(out),
             "results": result,
         })
         summary["summary_json"] = str(summary_path)
