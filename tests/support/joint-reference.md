@@ -96,3 +96,15 @@ amplitude a, holding the line odds constant gives dn/da = 1/a.
 For local density and temperature the symmetric information with rows
 (4, 0.02) and (0.02, 0.0005) sends (0.25, 50) to (2, 0.03). Replacing
 0.0005 by 0.0001 makes the determinant vanish.
+
+## Joint stopping
+
+The score test uses the sum of pixel score products with the joint
+Fisher step. The shared step is identical in each product. The norm
+must be below 10⁻⁴. The largest absolute interior score divided by
+its information diagonal's square root must also be below 2×10⁻⁹
+locally and 2×10⁻⁶ for shared terms. A projected trial must recover at least
+10⁻⁴ of the predicted first-order gain. A change and predicted gain within four machine
+epsilons of the deviance after exhausting the line search has a separate round-off
+label. A rejected search without that evidence, cancellation or an
+exhausted iteration budget returns no covariance.
