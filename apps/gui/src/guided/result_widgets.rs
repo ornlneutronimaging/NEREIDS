@@ -12,7 +12,7 @@ pub(crate) fn summary_card(ui: &mut egui::Ui, result: &crate::fit_display::MapDi
         if result.partial() {
             ui.label(crate::state::MAP_CANCELLED);
         }
-        ui.label(result.outcomes());
+        ui.label(result.outcomes().to_string());
         ui.label(nereids_io::export::MAP_STATISTICS);
 
         if let Some(mean_chi2) =
@@ -647,7 +647,7 @@ pub(crate) fn export_markdown(
         labels,
         density_maps,
         &maps.converged_map,
-        &maps.outcomes(),
+        maps.outcomes(),
         &provenance,
     )
 }

@@ -94,6 +94,46 @@ pub struct FitStop {
     pub iterations: usize,
 }
 
+/// Mutually exclusive outcomes and overlapping bound and uncertainty counts.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PixelCounts {
+    pub converged: usize,
+    pub failed: usize,
+    pub masked: usize,
+    pub unfinished: usize,
+    pub roundoff: usize,
+    pub on_bound: usize,
+    pub not_estimable: usize,
+}
+
+/// Rebuild the saved status totals from the individual pixel codes.
+pub fn counts_by_status(status: &Array2<u8>) -> BTreeMap<String, usize> {
+    use pixel_status::*;
+    let mut totals = [0; 9];
+    for &code in status {
+        if let Some(n) = totals.get_mut(usize::from(code)) {
+            *n += 1;
+        }
+    }
+    [
+        (MASKED, "masked"),
+        (FITTED, "fitted"),
+        (INPUT, "input"),
+        (GEOMETRY, "geometry"),
+        (MODEL, "model"),
+        (IO, "io"),
+        (CONVERGENCE, "convergence"),
+        (CANCELLED, "cancelled"),
+        (UNVISITED, "unvisited"),
+    ]
+    .into_iter()
+    .filter_map(|(code, name)| {
+        let n = totals[usize::from(code)];
+        (n != 0 || matches!(code, MASKED | UNVISITED)).then(|| (name.to_owned(), n))
+    })
+    .collect()
+}
+
 pub mod pixel_status {
     pub const MASKED: u8 = 0;
     pub const FITTED: u8 = 1;
