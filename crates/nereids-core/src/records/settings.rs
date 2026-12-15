@@ -213,6 +213,8 @@ pub struct FitSettings {
     pub background_scales: [FitParameter; 2],
     #[serde(default)]
     pub uniform_flux: bool,
+    #[serde(default)]
+    pub extend_flux_nearest: bool,
     pub nodes_per_bin: usize,
     pub max_iterations: usize,
     #[serde(default)]
@@ -329,6 +331,7 @@ impl FitSettings {
             flight_path_m: None,
             background: [FitParameter::Fixed(0.); 5],
             background_scales: [FitParameter::Fixed(0.); 2],
+            extend_flux_nearest: false,
             uniform_flux: false,
             nodes_per_bin: 0,
             max_iterations: 0,

@@ -380,11 +380,7 @@ fn embedded_project_matches_library_calls() {
         sigma: &sigma,
         excluded: None,
     };
-    let trans_config = TransmissionConfig {
-        pre_origin_limit: defaults::PRE_ORIGIN_LIMIT,
-        groups: &groups,
-        layout,
-    };
+    let trans_config = TransmissionConfig::new(&groups, layout);
     let direct = fit_transmission(&td, &trans_config).unwrap();
     use nereids_transmission::fit::{Progress, TransmissionCube, map_transmission};
     let direct_map = map_transmission(
@@ -569,8 +565,12 @@ fn embedded_project_matches_library_calls() {
         assert_eq!(pixel.estimates[0].value, single.estimates[0].value);
         project.reports.map = Some(Arc::new(m.clone()));
         Arc::make_mut(&mut m.provenance).settings.instrument = None;
+        Arc::make_mut(&mut m.provenance).extensions.clear();
         let legacy = predict_pixel(&d, &isotopes, &m, 0, 0).unwrap();
         assert_eq!(legacy.predicted, pixel.predicted);
+        let spans = if config.path == FitPath::Counts { 2 } else { 0 };
+        assert_eq!(legacy.provenance.extensions.len(), spans);
+        assert_eq!(pixel.provenance.extensions.len(), spans);
         assert!(legacy.provenance.settings.instrument.is_none());
     }
     let mut saved_cal = cal.clone();

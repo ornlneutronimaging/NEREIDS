@@ -123,7 +123,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             bin_edges_us=None, incident_flux=None, region_mask=None, region_parameters=None,
             baseline=False, fit_b0=True, fit_b1=True, fit_b2=True, b0_init=None, b1_init=None, b2_init=None,
             b0_bounds=None, b1_bounds=None, b2_bounds=None, fit_energy_scale=False, c=None,
-            uniform_flux=None, max_iter=None, threads=None, nodes_per_bin=None,
+            uniform_flux=None, extend_flux_nearest=None, max_iter=None, threads=None, nodes_per_bin=None,
             open_beam_background_shape=None, open_beam_background_scale=None, sample_background_shape=None,
             sample_background_scale=None, unweighted=False, energies_ev=None, proton_charges=None,
             detect_pixels=None, selection=None, nominal_time=None, nominal_path=None, endf_library=None):
@@ -211,7 +211,8 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
     for i, scale in enumerate((open_beam_background_scale, sample_background_scale)):
         if scale is not None:
             settings.background_scales[i] = _parameter(scale)
-    for field, value in dict(pre_origin_limit=pre_origin_limit, uniform_flux=uniform_flux, max_iterations=max_iter, threads=threads,
+    for field, value in dict(pre_origin_limit=pre_origin_limit, uniform_flux=uniform_flux,
+                             extend_flux_nearest=extend_flux_nearest, max_iterations=max_iter, threads=threads,
                              nodes_per_bin=nodes_per_bin).items():
         if value is not None:
             setattr(settings, field, value)
@@ -284,6 +285,7 @@ def legacy_fit(report, keep=True):
     result = CountsFit() if counts else TransmissionFit()
     result._report = report
     result.provenance = report.provenance
+    result.extensions = [x.as_dict() for x in report.provenance.extensions]
     groups = report.provenance.settings.spectrum.groups
     estimates = report.estimates
     result.roles = report.parameter_names or [e.name for e in estimates]
@@ -360,6 +362,7 @@ class _Map:
         obj = cls.__new__(cls)
         obj._report, obj._keep = report, keep
         obj.provenance = report.provenance
+        obj.extensions = [x.as_dict() for x in report.provenance.extensions]
         obj.complete = report.complete
         obj.threads_used = report.threads_used
         obj.exposure_source = report.exposure_source

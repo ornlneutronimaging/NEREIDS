@@ -209,6 +209,7 @@ impl<'a> TransmissionModel<'a> {
             edges,
             flux,
             nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
+            false,
             None,
         )
     }
@@ -221,20 +222,11 @@ impl<'a> TransmissionModel<'a> {
         edges: Option<&[f64]>,
         flux: Option<&[(f64, f64)]>,
         pre_origin_limit: f64,
+        extend_flux_nearest: bool,
         shared: Option<&Plans<'a>>,
     ) -> Result<Self, ModelError> {
         let reversed = validate_axis(times_us, edges)?;
-        if let Some(f) = flux
-            && (edges.is_none()
-                || f.is_empty()
-                || f.iter()
-                    .any(|&(t, v)| !t.is_finite() || !v.is_finite() || v < 0.)
-                || f.windows(2).any(|w| w[0].0 >= w[1].0))
-        {
-            return Err(ModelError::InvalidConfiguration(
-                "incident flux requires bins and an increasing finite time axis with nonnegative rates",
-            ));
-        }
+        bins::validate_flux(edges, flux, extend_flux_nearest)?;
         let edges = edges.map(|e| {
             let mut v = e.to_vec();
             if e[0] > e[1] {

@@ -295,11 +295,7 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
         fit.region_warning = averaged.then_some(nereids_core::records::PIXEL_MEAN_WARNING);
         region_fit = Some((fit, data));
     }
-    let config = &TransmissionConfig {
-        pre_origin_limit: config.pre_origin_limit,
-        groups: config.groups,
-        layout,
-    };
+    let config = &TransmissionConfig { layout, ..*config };
     let shared = Mutex::default();
     fn data<'a, V: AsRef<[f64]>, M: AsRef<[bool]>>(
         axis: &'a PixelAxis<'_>,

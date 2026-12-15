@@ -1,6 +1,7 @@
 use super::*;
 pub(crate) fn predict_bins(input: &Inputs, level: usize) -> Result<(Vec<f64>, f64), AnalysisError> {
     let config = TransmissionConfig {
+        extend_flux_nearest: input.settings.extend_flux_nearest,
         pre_origin_limit: input.settings.pre_origin_limit,
         groups: &groups(input)?,
         layout: layout(input, &[])?,

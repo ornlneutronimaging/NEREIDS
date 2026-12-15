@@ -20,6 +20,8 @@ pub use support::{predict_at_level, predict_transmission_at_level, replay_with_s
 pub struct TransmissionConfig<'a> {
     /// Maximum fraction of a flat-flux bin originating before zero flight time.
     pub pre_origin_limit: f64,
+    /// Hold the nearest incident rate beyond the supplied times.
+    pub extend_flux_nearest: bool,
     /// Isotopes and atom fractions within each density group.
     pub groups: &'a [Vec<(&'a ResonanceData, f64)>],
     pub layout: Layout,
@@ -29,6 +31,7 @@ impl<'a> TransmissionConfig<'a> {
     /// Configure a fit allowing up to one part per million of a bin's response before the time origin.
     pub fn new(groups: &'a [Vec<(&'a ResonanceData, f64)>], layout: Layout) -> Self {
         Self {
+            extend_flux_nearest: false,
             pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups,
             layout,
@@ -147,6 +150,7 @@ impl<'a> Prepared<'a> {
                 edges.map(|e| &e[start..=i]),
                 flux,
                 config.pre_origin_limit,
+                config.extend_flux_nearest,
                 previous
                     .and_then(|p| p.segments.first())
                     .or_else(|| segments.first())
@@ -640,6 +644,7 @@ pub fn predict_with_support(
         bin_edges_us,
         incident_flux,
         config.pre_origin_limit,
+        config.extend_flux_nearest,
         None,
     )
     .map_err(TransmissionError::from)?;
@@ -689,15 +694,8 @@ pub fn calibrate_transmission_with_control(
         .map(Parameter::Fixed)
         .collect();
     layout.temperature_k = Parameter::Fixed(reference.temperature_k);
-    let fit = fit_transmission_with_control(
-        data,
-        &TransmissionConfig {
-            pre_origin_limit: config.pre_origin_limit,
-            groups: config.groups,
-            layout,
-        },
-        control,
-    )?;
+    let fit =
+        fit_transmission_with_control(data, &TransmissionConfig { layout, ..*config }, control)?;
     let mut scale = EnergyScale::nominal(config.layout.path_m.value());
     let mut widths = Vec::new();
     for p in &fit.parameters {

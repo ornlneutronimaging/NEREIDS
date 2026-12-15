@@ -25,6 +25,7 @@ impl CountsConfig {
         }
         if !config.uniform_flux && config.incident_flux.is_none() {
             let open: Vec<_> = data.open.iter().map(|&x| x as f64).collect();
+            config.extend_flux_nearest = true;
             config.incident_flux = Some(rates(&data.bin_edges_us, &open, |i| data.included(i)));
         }
         Ok(config)

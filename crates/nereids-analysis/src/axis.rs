@@ -186,3 +186,73 @@ pub(crate) fn fit_axis(
         light_time_note,
     })
 }
+
+pub(crate) fn flux_extensions(
+    dataset: &crate::Dataset,
+    settings: &crate::FitSettings,
+    edges: Option<&[f64]>,
+    excluded: &[bool],
+) -> Result<Vec<crate::TableExtension>, AnalysisError> {
+    let Some(edges) = edges else {
+        return Ok(vec![]);
+    };
+    let mut bins = edges
+        .windows(2)
+        .zip(excluded)
+        .filter_map(|(pair, &skip)| (!skip).then_some(pair));
+    let Some(first) = bins.next() else {
+        return Ok(vec![]);
+    };
+    let last = bins.next_back().unwrap_or(first);
+    let lo = first[0].min(last[1]);
+    let hi = first[0].max(last[1]);
+    let (a, b) = match dataset.incident_flux.as_deref() {
+        Some([]) => {
+            return Err(AnalysisError::Input(
+                "Supply a nonempty incident flux table.".into(),
+            ));
+        }
+        Some(f) => {
+            let (a, b) = (f[0].0, f[f.len() - 1].0);
+            if !settings.extend_flux_nearest && (lo < a || hi > b) {
+                return Err(AnalysisError::Input(
+                    format!(
+                        "The flux table covers {a} to {b} µs. Cover the bins from {lo} to {hi} µs or set extend_flux_nearest."
+                    )
+                    .into(),
+                ));
+            }
+            (a, b)
+        }
+        None if settings.path == crate::FitPath::Counts && !settings.uniform_flux => {
+            (first[0].midpoint(first[1]), last[0].midpoint(last[1]))
+        }
+        None => return Ok(vec![]),
+    };
+    let mut spans: Vec<crate::TableExtension> = Vec::new();
+    for (i, pair) in edges.windows(2).enumerate() {
+        if excluded[i] {
+            continue;
+        }
+        let (lo, hi) = (pair[0].min(pair[1]), pair[0].max(pair[1]));
+        for (start, end) in [(lo, a.min(hi)), (b.max(lo), hi)] {
+            if start >= end {
+                continue;
+            }
+            if let Some(last) = spans.last_mut()
+                && (last.end == start || last.start == end)
+            {
+                last.start = last.start.min(start);
+                last.end = last.end.max(end);
+            } else {
+                spans.push(crate::TableExtension {
+                    table: "incident flux".into(),
+                    start,
+                    end,
+                    unit: "µs".into(),
+                });
+            }
+        }
+    }
+    Ok(spans)
+}

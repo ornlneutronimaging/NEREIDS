@@ -678,6 +678,13 @@ def test_bin_flux_and_orientation():
         y = expected(flux)[::1 if bins[0] < bins[-1] else -1]
         fit = nereids.fit_transmission(times, y, np.full(3, .001), isotopes,
                                        bin_edges_us=bins, incident_flux=flux, **args)
+        assert not fit.extensions
+        with pytest.raises(nereids.AnalysisError, match="extend_flux_nearest"):
+            nereids.predict_binned_transmission(bins, isotopes, incident_flux=[(100., 1.)], **args)
+        inside = np.nextafter(max(bins), 0.)
+        with pytest.raises(nereids.AnalysisError, match="extend_flux_nearest") as refusal:
+            nereids.predict_binned_transmission(bins, isotopes, incident_flux=[(98., 1.), (inside, 1.)], **args)
+        assert str(inside) in str(refusal.value) and f"{max(bins):g} µs" in str(refusal.value)
         assert fit.bin_averaged and fit.normalization[0] == pytest.approx(.5, abs=1e-12)
         np.testing.assert_allclose(fit.predicted, y, atol=1e-12, rtol=0)
     y = expected([(98., 1.), (107., 1.)])

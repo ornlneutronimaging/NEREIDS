@@ -180,41 +180,9 @@ pub(super) fn spectrum_view(ui: &mut egui::Ui, state: &mut AppState, height: f32
     isotope_track_picker(ui.ctx(), state);
 }
 
-fn target_name(target: Selection) -> &'static str {
-    match target {
-        Selection::Pixel => "Pixel",
-        Selection::Region => "Region",
-        Selection::Map => q::MAP,
-    }
-}
-
-fn fit_blocked(state: &AppState) -> Option<&'static str> {
-    super::blocked(state, crate::state::GuidedStep::Analyze).or_else(|| {
-        state
-            .temperature_k
-            .is_none()
-            .then_some("Enter the free-gas effective temperature in kelvin.")
-    })
-}
-
-pub(crate) fn run_selected(state: &mut AppState) {
-    if crate::jobs::busy(state) {
-        return;
-    }
-    if let Some(message) = fit_blocked(state) {
-        state
-            .notices
-            .refuse(state.guided_step, None, message.into());
-    } else if state.target == Selection::Region && state.rois.is_empty() {
-        state.notices.refuse(
-            state.guided_step,
-            None,
-            "Shift-drag on the image to draw a region.".into(),
-        );
-    } else {
-        run(state, state.target);
-    }
-}
+mod selection;
+pub(crate) use selection::run_selected;
+use selection::{fit_blocked, target_name};
 
 fn ensure_selected_pixel(state: &mut AppState) {
     if state.selected_pixel.is_some() {
@@ -557,6 +525,15 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         results::calibration_summary(ui, c);
+        if let Some(p) = state
+            .calibration_report
+            .as_ref()
+            .and_then(|r| r.provenance.as_ref())
+        {
+            for span in &p.extensions {
+                ui.label(span.to_string());
+            }
+        }
         if let Some(r) = &state.calibration_report
             && r.termination == "roundoff"
         {
