@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- For sampled spectra, choose whether to mark unsupported points with NaN
+  or extend the nearest endpoint. Broadening reports the affected count.
+
 - Moderator grids must cover the calculation unless you choose the nearest
   pulse outside the grid. Results identify the affected energy ranges.
 
