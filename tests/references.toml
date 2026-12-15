@@ -772,7 +772,7 @@ source = "SAMMY tr157a original listing, extracted by scripts/sammy_lpt_referenc
 
 ["nereids-endf::parser::parameters::unresolved_fission_flag_layouts"]
 kind = "published"
-source = "ENDF-102 section 2.3, LRU=2 LRF=1, cases A and B. LSSF occupies L1 of the spin and radius record."
+source = "ENDF-102 section 2.3, LRU=2 cases A–C. LSSF occupies L1 of the spin and radius record. Case C lists AMUX, AMUN, AMUG, AMUF in order."
 
 ["nereids-physics::xs::channel::tests::test_wave_number_u238"]
 kind = "closed-form"
@@ -1704,7 +1704,7 @@ source = "An unsupported version of the detected mask does not contribute to the
 
 ["nereids-io::project::tests::test_roundtrip_endf_cache"]
 kind = "closed-form"
-source = "One synthetic W-182 cache entry with Z=74 and A=182."
+source = "Synthetic W-182 with ZA 74182. Ta-181 LSSF=1 control with AMUX=1 and AMUG=0 (ENDF/B-VIII.1 MF2 MT151 record 575) and a second group missing both fields."
 
 ["nereids-io::project::tests::test_roundtrip_provenance"]
 kind = "closed-form"
