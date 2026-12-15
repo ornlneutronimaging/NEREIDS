@@ -339,7 +339,7 @@ impl AppState {
             && self.transmission_settings.instrument.is_none()
     }
 
-    pub(crate) const REFERENCE_REQUIRED: &str = "No separate reference values were recorded. Enter the reference temperature and densities before calibration.";
+    pub(crate) const REFERENCE_REQUIRED: &str = "No separate reference values were recorded. Enter the reference free-gas effective temperature and densities before calibration.";
 
     pub(crate) fn reference_matches(&self, groups: &[nereids_analysis::FitGroup]) -> bool {
         self.reference.densities.len() == groups.len()

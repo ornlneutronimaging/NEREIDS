@@ -1,4 +1,7 @@
-"""Fit transmission spectra on detector time axes in microseconds."""
+"""Fit transmission spectra on detector time axes in microseconds.
+
+All temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
+"""
 
 from dataclasses import dataclass, field
 
@@ -11,7 +14,10 @@ _limit = _policy["transmission"]["max_iterations"]
 
 
 class TransmissionFit:
-    """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
+    """Transmission estimates with covariance for a spectrum and None for a replayed map pixel.
+
+    The temperature and its uncertainty are in kelvin for the free-gas model.
+    """
     __slots__ = (
         "bound_parameters", "errors_conditional",
         "provenance",
@@ -27,7 +33,10 @@ class TransmissionFit:
 
 @dataclass(repr=False, eq=False)
 class TransmissionMap(_Map):
-    """Per-pixel fits, failures and cancellation status in detector coordinates."""
+    """Per-pixel fits, failures and cancellation status in detector coordinates.
+
+    The temperature and its uncertainty are in kelvin for the free-gas model.
+    """
 
     provenance: object = field(init=False, default=None)
     exposure_source: str | None = field(init=False, default=None)
@@ -174,7 +183,7 @@ def map_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=_
 
 
 def calibrate_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=_limit, progress=None, **kwargs):
-    """Fit energy scale and resolution to a reference of known density and temperature."""
+    """Fit energy scale and resolution to a reference of known density and free-gas effective temperature."""
     return run("calibrate", "transmission", transmission, sigma, times_us, isotopes, max_iter=max_iter, progress=progress, **kwargs)
 
 

@@ -385,7 +385,7 @@ pub fn markdown() -> String {
             "—",
         ),
         (
-            "Temperature",
+            "Free-gas effective temperature",
             format!(
                 "supply a value in K, fixed unless varied, with free bounds [{} K, {}]",
                 bound(temp_low),
@@ -434,7 +434,7 @@ pub fn markdown() -> String {
         (
             "Calibration",
             format!(
-                "time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; enter reference temperature and each density separately and hold them fixed",
+                "time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; enter reference free-gas effective temperature and each density separately and hold them fixed",
                 status(time)
             ),
             "GUI only",

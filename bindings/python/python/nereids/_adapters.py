@@ -138,7 +138,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
     if fix_densities and density_free is not None:
         raise _input("Specify fix_densities or density_free.")
     if calibrating and fit_temperature:
-        raise _input("Reference calibration requires a known temperature.")
+        raise _input("Reference calibration requires a known free-gas effective temperature.")
     widths = delta_t_us, delta_l_m, delta_e_us
     if calibration is not None:
         if calibrating or any(v is not None for v in (t0_us, flight_path_m, resolution, family, shape, grid, *widths)):

@@ -575,6 +575,7 @@ pub use map::{
 pub struct Reference<'a> {
     /// Known areal densities in configuration group order, in atoms per barn.
     pub densities: &'a [f64],
+    /// Free-gas effective temperature in kelvin.
     pub temperature_k: f64,
 }
 

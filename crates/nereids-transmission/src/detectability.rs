@@ -9,6 +9,7 @@ pub struct TraceWindow<'a> {
     /// Matrix isotopes with their areal densities in atoms per barn.
     pub matrix: &'a [(&'a ResonanceData, f64)],
     pub energies: &'a [f64],
+    /// Free-gas effective temperature in kelvin.
     pub temperature_k: f64,
     pub resolution: Option<&'a Resolution>,
     /// Incident counts per bin.

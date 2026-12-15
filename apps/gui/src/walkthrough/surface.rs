@@ -160,7 +160,11 @@ pub(super) fn layout(gui: &Gui) {
         let wrapped = screen.width() < 1100.
             && state.display.size.scale() > 1.
             && gui
-                .query(By::new().role(Role::Button).label("Temperature"))
+                .query(
+                    By::new()
+                        .role(Role::Button)
+                        .label("Free-gas effective temperature"),
+                )
                 .is_some();
         let limit = if wrapped { 3 } else { 2 };
         assert!(
@@ -419,10 +423,10 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     if kind == InputMode::Hdf5Event {
         let saved = root.join("edited.nrd.h5");
         shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
-        number(gui, "Temperature", 311.);
+        number(gui, "Free-gas effective temperature", 311.);
         save(gui, &saved);
         pick(gui, "Open project", &saved);
-        gui.get_by_label("Temperature changed since this fit.");
+        gui.get_by_label("Free-gas effective temperature changed since this fit.");
         assert_eq!(gui.state().state.temperature_k, Some(311.));
         let roi = crate::state::RoiSelection {
             y_start: 0,
@@ -707,8 +711,8 @@ fn extras(gui: &mut Gui) {
         access::walk(gui);
     }
     prev(gui);
-    number(gui, "Temperature", 315.);
-    let label = "Temperature changed since this fit.";
+    number(gui, "Free-gas effective temperature", 315.);
+    let label = "Free-gas effective temperature changed since this fit.";
     gui.get_by_label(label);
     assert!(gui.state().state.spatial_result.is_some());
     shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowRight);

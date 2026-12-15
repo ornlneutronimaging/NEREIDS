@@ -349,6 +349,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         "max_grid_shift_map": result.max_grid_shift_map,
         "fit_errors": np.asarray([str(e) if e is not None else "" for e in result.errors.flat]).reshape(result.errors.shape),
         "isotope_names": np.asarray(names),
+        "temperature_model": result._report.provenance.temperature_model,
     }
     if input_kind == "transmission":
         arrays_to_save["bin_averaged"] = edges is not None

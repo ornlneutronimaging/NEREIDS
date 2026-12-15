@@ -75,7 +75,7 @@ pub fn density_tiff_keys(labels: &[String]) -> Vec<String> {
 ///
 /// Density and uncertainty datasets carry a `label` attribute. Unsafe or
 /// colliding names use numbered keys. Convergence is stored as zero or one.
-/// Optional temperature values are in kelvin.
+/// Optional free-gas effective temperatures are in kelvin.
 #[cfg(feature = "hdf5")]
 pub fn export_fit_maps_hdf5(
     path: &Path,
@@ -151,7 +151,13 @@ pub fn export_fit_maps_hdf5(
         file.new_dataset::<f64>()
             .shape(shape)
             .create("temperature")
-            .and_then(|ds| ds.write_raw(&data))
+            .and_then(|ds| {
+                ds.write_raw(&data)?;
+                ds.new_attr_builder()
+                    .with_data(nereids_core::records::TEMPERATURE_MODEL)
+                    .create("temperature_model")?;
+                Ok(())
+            })
             .map_err(|e| IoError::Hdf5Error(format!("write /temperature: {e}")))?;
     }
 

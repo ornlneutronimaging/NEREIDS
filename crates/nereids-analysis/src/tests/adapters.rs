@@ -24,6 +24,10 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
     let record = include_str!("fit-report.ron");
     let fit = read_fit(record);
     assert_eq!(
+        fit.provenance.temperature_model,
+        "free-gas effective temperature"
+    );
+    assert_eq!(
         fit.provenance.settings.spectrum.temperature,
         Some(Param::Fixed(0.))
     );

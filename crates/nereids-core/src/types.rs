@@ -465,7 +465,7 @@ impl SampleComponent {
 pub struct SampleLayer {
     /// Isotopes present and their areal densities (atoms/barn).
     components: Vec<SampleComponent>,
-    /// Sample temperature in Kelvin.
+    /// Free-gas effective temperature in Kelvin.
     temperature_k: f64,
 }
 
@@ -498,7 +498,7 @@ impl SampleLayer {
         &self.components
     }
 
-    /// Returns the sample temperature in Kelvin.
+    /// Returns the free-gas effective temperature in Kelvin.
     #[must_use]
     pub fn temperature_k(&self) -> f64 {
         self.temperature_k

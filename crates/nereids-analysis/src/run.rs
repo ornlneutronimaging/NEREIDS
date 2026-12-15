@@ -265,10 +265,11 @@ impl<'a> Inputs<'a> {
         settings.validate()?;
         let temperature = spec.temperature.ok_or_else(|| {
             AnalysisError::Input(
-                "Supply the temperature in kelvin or its starting value for a free fit.".into(),
+                "Supply the free-gas effective temperature in kelvin or its starting value for a free fit.".into(),
             )
         })?;
         let provenance = Arc::new(Provenance {
+            temperature_model: crate::TEMPERATURE_MODEL.into(),
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
             } else if settings.path == FitPath::Counts && !settings.uniform_flux {
@@ -443,7 +444,12 @@ pub fn calibrate(
     let temperature = known
         .temperature_k
         .filter(|t| t.is_finite() && *t >= 0.)
-        .ok_or_else(|| AnalysisError::Input("Enter the reference temperature in kelvin.".into()))?;
+        .ok_or_else(|| {
+            AnalysisError::Input(
+                "Enter the reference temperature in kelvin (free-gas effective temperature)."
+                    .into(),
+            )
+        })?;
     settings.spectrum.temperature = Some(Param::Fixed(temperature));
     let groups = &mut settings.spectrum.groups;
     if known.densities.len() != groups.len() {

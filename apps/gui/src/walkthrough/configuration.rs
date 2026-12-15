@@ -18,7 +18,7 @@ pub(super) fn reference_for_failure(gui: &mut Gui) {
             .click_accesskit();
         gui.run_steps(16);
     }
-    number(gui, "Reference temperature", 296.);
+    number(gui, "Reference free-gas effective temperature", 296.);
     for group in gui.state().state.reference_groups.clone() {
         number(gui, &group.name, 0.4);
     }
@@ -32,7 +32,7 @@ pub(super) fn reference_inputs(gui: &mut Gui) {
     assert_eq!(state.reference.temperature_k, None);
     assert!(state.reference.densities.iter().all(Option::is_none));
     let name = state.reference_groups[0].name.clone();
-    number(gui, "Reference temperature", 305.);
+    number(gui, "Reference free-gas effective temperature", 305.);
     number(gui, &name, 0.02);
     assert_eq!(gui.state().state.reference.densities[0], Some(0.02));
 }
@@ -80,7 +80,7 @@ fn expanded_reference(gui: &mut Gui) {
         (Role::SpinButton, "Row"),
         (Role::SpinButton, "Column"),
         (Role::ComboBox, "Fit path"),
-        (Role::SpinButton, "Reference temperature"),
+        (Role::SpinButton, "Reference free-gas effective temperature"),
         (Role::SpinButton, "Fe-56"),
         (Role::CheckBox, "Calibrate time origin"),
         (Role::CheckBox, "Calibrate flight path"),

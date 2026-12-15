@@ -600,6 +600,11 @@ fn export_tiff(
         nereids_io::export::export_density_tiff(dir, map, label)?;
     }
     if let Some(t_map) = temperature_map {
+        std::fs::write(
+            dir.join("temperature-model.txt"),
+            nereids_analysis::TEMPERATURE_MODEL,
+        )
+        .map_err(FileError::Destination)?;
         nereids_io::export::export_map_tiff(dir, t_map, "temperature")?;
     }
     Ok(())

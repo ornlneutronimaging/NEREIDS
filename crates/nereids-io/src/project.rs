@@ -96,8 +96,11 @@ pub struct ProjectSnapshot {
 
     pub fit_input: String,
     pub max_iter: u32,
+    /// Free-gas effective temperature in kelvin.
     pub temperature_k: Option<f64>,
+    /// Fit the free-gas effective temperature.
     pub fit_temperature: bool,
+    /// Free-gas effective temperature bounds in kelvin.
     pub temperature_bounds: settings::TemperatureBounds,
     /// Vary detector time zero and flight path.
     pub fit_energy_scale: Option<bool>,
@@ -148,7 +151,9 @@ pub struct ProjectSnapshot {
     pub uncertainty_maps: Option<Vec<Array2<f64>>>,
     pub chi_squared_map: Option<Array2<f64>>,
     pub converged_map: Option<Array2<bool>>,
+    /// Free-gas effective temperature in kelvin.
     pub temperature_map: Option<Array2<f64>>,
+    /// Standard error of the free-gas effective temperature in kelvin.
     pub temperature_uncertainty_map: Option<Array2<f64>>,
     pub n_converged: Option<usize>,
     pub n_total: Option<usize>,
@@ -168,7 +173,9 @@ pub struct ProjectSnapshot {
     pub single_fit_densities: Option<Vec<f64>>,
     pub single_fit_uncertainties: Option<Vec<f64>>,
     pub single_fit_chi_squared: Option<f64>,
+    /// Free-gas effective temperature in kelvin.
     pub single_fit_temperature: Option<f64>,
+    /// Standard error of the free-gas effective temperature in kelvin.
     pub single_fit_temperature_unc: Option<f64>,
     pub single_fit_converged: Option<bool>,
     pub single_fit_iterations: Option<usize>,
