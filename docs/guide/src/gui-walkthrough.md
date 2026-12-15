@@ -91,7 +91,8 @@ Inspect the fitted curve and the densities in atoms/barn. The ± values give
 standard errors. A positive standard error sets the last displayed decimal
 place of the estimate. For example, **0.000 ± 0.013** can represent a small
 negative estimate consistent with zero. A shared exponent applies to both
-numbers. If matching the error would require more than 17 significant digits,
+numbers. Exact halfway values round to the nearest even last digit.
+If matching the error would require more than 17 significant digits,
 each number gets its own exponent to keep the label short without losing
 precision. Display rounding leaves stored results and exports unchanged.
 
@@ -118,6 +119,15 @@ edit with Cmd/Ctrl + Z. Exporting a stale fit retains its original settings.
 Choose **Export**, select a folder and choose **Export results**. Use
 **Save** to keep the project. Embed the data if the original files will
 be unavailable when you reopen it.
+
+A project with a map stored as text opens with a warning. The reader skips
+the text map and keeps readable fit and calibration reports. Run the map
+again to save it in the supported format.
+
+If the saved fit inputs are missing or unreadable, **Results** and **Export**
+mark the inputs as unknown. Check the pulse, weighting and uncertainty
+settings before fitting again. Saving the project keeps the missing inputs
+unknown.
 
 ## Regenerate the figures
 
