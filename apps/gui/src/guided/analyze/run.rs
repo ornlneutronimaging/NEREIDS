@@ -23,20 +23,39 @@ struct Panel {
 fn dataset(
     state: &AppState,
     norm: Option<&NormalizedData>,
+    replay: Option<(&nereids_analysis::Provenance, bool)>,
 ) -> Result<Dataset, nereids_analysis::AnalysisError> {
+    if let Some((p, _)) = replay {
+        let paired = state.input_mode != crate::state::InputMode::TransmissionTiff
+            && state.sample_data.is_some()
+            && state.open_beam_data.is_some();
+        if p.exposure.is_some() != paired || (p.settings.path == FitPath::Counts && !paired) {
+            return Err(nereids_analysis::AnalysisError::Input(
+                if paired {
+                    "The saved result lacks its exposure. Reload the original measurement."
+                } else {
+                    "Reload the sample and open-beam counts for this result."
+                }
+                .into(),
+            ));
+        }
+    }
     let measurement = if state.input_mode != crate::state::InputMode::TransmissionTiff
         && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
     {
         Measurement::Counts {
             sample: sample.clone(),
             open_beam: open_beam.clone(),
-            exposure: state.exposure()?,
+            exposure: match replay.and_then(|(p, _)| p.exposure) {
+                Some(stored) => stored.for_replay(),
+                None => state.exposure()?,
+            },
         }
     } else {
         let norm = norm.ok_or_else(crate::notice::operation::missing_spectrum)?;
         let uncertainty = nereids_analysis::transmission_uncertainty(
             (!state.uncertainty_is_estimated).then(|| norm.uncertainty.clone()),
-            state.unweighted,
+            replay.map_or(state.unweighted, |(_, unweighted)| unweighted),
         )?;
         Measurement::Transmission {
             values: state
@@ -50,10 +69,13 @@ fn dataset(
             uncertainty,
         }
     };
-    let axis = measured_axis(state)?;
+    let axis = match replay {
+        Some((p, _)) => p.axis.clone(),
+        None => measured_axis(state)?,
+    };
     Ok(Dataset {
         axis,
-        geometry: state.geometry,
+        geometry: replay.map_or(state.geometry, |(p, _)| p.geometry),
         incident_flux: None,
         measurement,
         endf_library: Some(crate::widgets::design::library_name(state.endf_library).into()),
@@ -97,7 +119,11 @@ pub(crate) fn inspect(
         {
             return Err(crate::notice::operation::missing_uncertainties());
         }
-        let data = dataset(state, state.normalized.as_deref())?;
+        let data = dataset(
+            state,
+            state.normalized.as_deref(),
+            Some((&map.provenance, map.unweighted)),
+        )?;
         let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings)?;
         Arc::new((data, isotopes))
     };
@@ -135,7 +161,7 @@ impl Panel {
         };
         let settings = crate::panel_settings::settings(state, path)?;
         let isotopes = crate::panel_settings::isotopes(state, &settings)?;
-        let dataset = dataset(state, state.normalized.as_deref())?;
+        let dataset = dataset(state, state.normalized.as_deref(), None)?;
         Ok(Self {
             dataset,
             settings,
@@ -190,6 +216,22 @@ pub(super) fn selected_region(state: &AppState) -> Target {
     )
 }
 
+pub(crate) fn result_spectrum(
+    state: &AppState,
+    report: &nereids_analysis::FitReport,
+) -> Result<nereids_analysis::SpectrumData, String> {
+    let data = dataset(
+        state,
+        state.normalized.as_deref(),
+        Some((
+            &report.provenance,
+            report.errors_scaled_by_residual_variance,
+        )),
+    )
+    .map_err(|e| e.to_string())?;
+    nereids_analysis::spectrum(&data, &report.selection).map_err(|e| e.to_string())
+}
+
 pub(crate) fn region_data(
     state: &AppState,
     norm: &NormalizedData,
@@ -219,7 +261,7 @@ pub(crate) fn display_spectrum(
         )
         .map_err(|e| e.to_string());
     }
-    let data = dataset(state, Some(norm)).map_err(|e| e.to_string())?;
+    let data = dataset(state, Some(norm), None).map_err(|e| e.to_string())?;
     nereids_analysis::spectrum(&data, &selection).map_err(|e| e.to_string())
 }
 
