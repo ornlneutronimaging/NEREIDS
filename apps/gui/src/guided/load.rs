@@ -39,7 +39,7 @@ pub(crate) fn choose_sample(state: &mut AppState) {
 fn select_kind(state: &mut AppState, kind: InputMode) {
     state.cached_session = None;
     state.angles = Default::default();
-    state.units = Default::default();
+    state.units.reset_prompt();
     state.tiff = Default::default();
     state.clear_event_window();
     state.invalidate_results();
@@ -311,6 +311,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         load_status_ui(ui, state);
+        units::show(ui, state);
         show_loaded_info(ui, state);
     });
     let kind = state.input_mode;
@@ -571,7 +572,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
         return;
     }
     let mode = state.angles.sample;
-    let result = match state.units.sample {
+    let result = match state.units.answer(&path, false, false) {
         None => nereids_io::nexus::load_histogram(&path, mode),
         unit => nereids_io::nexus::load_histogram_with_unit(&path, mode, unit),
     };
@@ -701,12 +702,20 @@ pub(crate) fn on_hdf5_ob_picked(
 ) {
     state.invalidate_fit_results();
     let result = if let Some(params) = event_params {
-        nereids_io::nexus::load_nexus_events_with_unit(&path, params, state.units.beam)
+        nereids_io::nexus::load_nexus_events_with_unit(
+            &path,
+            params,
+            state.units.answer(&path, true, true),
+        )
     } else {
         if angles::needs_choice(state, &path, true) {
             return;
         }
-        nereids_io::nexus::load_histogram_with_unit(&path, state.angles.beam, state.units.beam)
+        nereids_io::nexus::load_histogram_with_unit(
+            &path,
+            state.angles.beam,
+            state.units.answer(&path, true, false),
+        )
     };
     match result {
         Ok(ob) => {
