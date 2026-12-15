@@ -97,7 +97,7 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
     let compact = ui.ctx().content_rect().height() < 800.;
-    if mapped && ui.available_width() >= 940. {
+    if mapped && ui.available_width() >= crate::theme::size(ui, 940.) {
         ui.horizontal_top(|ui| {
             let width = (ui.available_width() * 0.36).min(540.);
             ui.allocate_ui_with_layout(
@@ -296,7 +296,10 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
     for (quantity, value) in [
         (q::PATH, p.geometry.flight_path_m),
         (q::ORIGIN, p.geometry.time_zero_us),
-        (q::TEMPERATURE, Some(settings.spectrum.temperature.start())),
+        (
+            q::TEMPERATURE,
+            settings.spectrum.temperature.map(|t| t.start()),
+        ),
     ] {
         if let Some(value) = value {
             ui.label(format!("{}   {}", quantity.name, quantity.with_unit(value)));

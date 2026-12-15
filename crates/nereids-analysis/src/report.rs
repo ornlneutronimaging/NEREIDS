@@ -36,11 +36,7 @@ pub fn fit_caution(report: &FitReport) -> Option<&'static str> {
         Some(ROUNDOFF)
     } else if !report.undetermined.is_empty() {
         Some("Fit has undetermined parameters")
-    } else if report
-        .estimates
-        .iter()
-        .any(|e| matches!(e.bound, Bound::Lower | Bound::Upper))
-    {
+    } else if report.errors_conditional() {
         Some("Fit reached a parameter bound")
     } else if report.dropped_bins > 0 {
         Some("Fit excluded bins with missing uncertainty")
@@ -88,6 +84,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         status[p] = UNVISITED;
     }
     MapReport {
+        region_warning: None,
         complete: false,
         threads_used: Some(0),
         provenance: input.provenance.clone(),
@@ -222,12 +219,16 @@ pub(crate) fn calibration_report(
         nereids_physics::calibration::Calibration,
         nereids_physics::calibration::CalibrationStatistics,
     ),
+    region_warning: Option<String>,
     bin_averaged: bool,
     errors_scaled_by_residual_variance: bool,
     provenance: std::sync::Arc<Provenance>,
 ) -> CalibrationReport {
     use nereids_physics::calibration::FitStatistic;
     CalibrationReport {
+        region_warning,
+        errors_conditional: !s.bound_parameters.is_empty(),
+        bound_parameters: s.bound_parameters,
         flux_weighting: provenance.flux_weighting.clone(),
         provenance: Some(provenance),
         threads_used: Some(s.threads_used),

@@ -102,6 +102,37 @@ def test_weighted_normalization_and_fit_window():
     summary = _fit_result_summary(diagnostic, ["Fe"])
     assert summary["undetermined"] == ["background coefficient 5"]
     assert summary["dropped_infinite_sigma"] == 1
+    assert diagnostic.degrees_of_freedom == 1
+    assert not diagnostic.errors_conditional and diagnostic.bound_parameters == []
+
+    options = dict(family="none", t0_us=0., flight_path_m=10., fix_densities=True, temperature_k=0.,
+                   normalization=[(1., .5, 2.), (0., -.01, .01), 0.])
+    material = [(isotope[0][0], 0.)]
+    y = np.array([.8, 1., 1.2, 1.4])
+    slope = "normalization coefficient 2"
+    constrained = nereids.fit_transmission(times, y, None, material, unweighted=True, **options)
+    counts = nereids.fit_counts([80, 100, 120, 140], [100]*4, np.arange(97., 102.), material, c=1., **options)
+    replay = nereids.map_transmission(times, y[:, None, None], None, material, unweighted=True, **options)
+    for fitted in (constrained, counts, replay.fits[0, 0]):
+        assert fitted.degrees_of_freedom == 2
+        assert fitted.errors_conditional and fitted.bound_parameters == [slope]
+        assert fitted._report.errors_conditional and fitted._report.bound_parameters == [slope]
+        assert fitted._report.estimates[fitted.roles.index(slope)].standard_error is None
+    density = nereids.fit_transmission(times, np.full(4, 1.1), np.ones(4), material,
+                                       family="none", t0_us=0., flight_path_m=10., temperature_k=0.,
+                                       normalization=(1., 0., 0.), density_bounds=[(0., None)])
+    assert density.bound_parameters == density._report.bound_parameters == ["density of Fe-56"]
+    variance = constrained.chi_square / constrained.degrees_of_freedom
+    assert constrained.covariance[i][i] == pytest.approx(variance / 4)
+    data = nereids.analysis.Dataset.transmission(y[:, None, None], times_us=times,
+                                                unweighted=True, t0_us=0., flight_path_m=10.)
+    pixel = replay._report.pixel(0, 0, dataset=data)
+    assert pixel.estimates[i].standard_error == pytest.approx(np.sqrt(variance / 4))
+    np.testing.assert_allclose(pixel.standardized_residuals.values, pixel.residuals.values / np.sqrt(variance))
+    saturated = nereids.fit_transmission(times[:2], y[:2], None, material, unweighted=True, **options)
+    assert saturated.degrees_of_freedom == 0 and saturated._report.estimates[i].standard_error is None
+    assert np.isnan(constrained.covariance[i + 1]).all()
+    assert _fit_result_summary(constrained, ["Fe"])["bound_parameters"] == [slope]
     assert diagnostic.reference_energy_ev == fit.reference_energy_ev
     assert fit.reference_energy_ev == pytest.approx(0.5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * times[0] * times[2]))
 
@@ -113,6 +144,38 @@ def test_weighted_normalization_and_fit_window():
 
 def test_density_map_and_cancellation():
     isotope, times, values, sigma = _reference()
+    arms = dict(isotopes=isotope, family="none", temperature_k=0., t0_us=0., flight_path_m=10.,
+                normalization=(1., 0., 0.), detect_pixels=False)
+    edge_pair = [102.15, 102.25, 102.35]
+    sample = np.array([[[2, 2, 0]], [[1, 1, 0]]])
+    opened = np.array([[[0, 0, 2]], [[0, 1, 1]]])
+    sparse = nereids.map_counts(sample, opened, edge_pair, c=1., **arms)
+    assert sparse.n_failed == 2 and sparse.density_maps[0, 0, 1] < 0.
+    for col, arm in [(0, "open-beam"), (2, "sample")]:
+        assert arm in sparse.errors[0, col] and sparse.fits[0, col] is None
+        assert np.isnan(sparse.density_maps[0, 0, col])
+    values_t, errors_t = nereids.normalize(sample.astype(float), opened.astype(float), 1., 1.)
+    ratios = nereids.map_transmission(None, values_t, errors_t, bin_edges_us=edge_pair, **arms)
+    assert ratios.n_failed == 2 and np.isnan(ratios.density_maps[0, 0, [0, 2]]).all()
+    assert "positive transmission" in ratios.errors[0, 2]
+    edges = np.array([102.2, 102.3])
+    ratio, error = np.array([1.01]), np.array([.01])
+    for bounded in (False, True):
+        options = dict(isotopes=isotope, family="none", temperature_k=0., t0_us=0., flight_path_m=10.,
+                       normalization=(1., 0., 0.))
+        if bounded:
+            options["density_bounds"] = [(0., None)]
+        counts = nereids.fit_counts([10100], [10000], edges, c=1., **options)
+        transmission = nereids.fit_transmission(None, ratio, error, bin_edges_us=edges, **options)
+        mapped = nereids.map_counts([[[10100]]], [[[10000]]], edges, c=1., **options)
+        image = nereids.map_transmission(None, ratio[:, None, None], error[:, None, None],
+                                        bin_edges_us=edges, **options)
+        for fitted, result in [(counts, mapped), (transmission, image)]:
+            value = fitted.densities[0]
+            assert value == 0. if bounded else value < 0.
+            assert fitted._report.estimates[0].value == result.density_maps[0, 0, 0] == value
+            assert result.fits[0, 0]._report.estimates[0].value == value
+
     cube = np.tile(values[:, None, None], (1, 2, 2))
     from nereids import analysis as a
     data = a.Dataset.transmission(cube, np.broadcast_to(sigma[:, None, None], cube.shape),
@@ -185,12 +248,94 @@ def test_density_map_and_cancellation():
     assert region.held_nuisance == (("normalization coefficient 1", "free", True),)
     assert region.region_fit.normalization[0] == pytest.approx(.75)
     np.testing.assert_allclose(region.normalization_maps[0], .75)
+    sample = np.broadcast_to([[[2., 7., 25.]]], flat.shape).copy()
+    beam = np.broadcast_to([[[0., 6., 3.]]], flat.shape)
+    sample[1, 0, 0] = 20.
+    counts = a.Dataset(sample, open_beam=beam, times_us=times, exposure_ratio=2.,
+                              t0_us=0., flight_path_m=10., detect_pixels=False)
+    settings = a.defaults.fit(counts, isotope, path="transmission")
+    settings.instrument = "None"
+    settings.spectrum.groups[0].density = a.Param.fixed(0.)
+    settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.region_nuisance = dict(included=a.Selection.map([[True, True, False]]).Map,
+                                    normalization=True, background=False, temperature=False)
+    settings._pixel_exclusions = np.zeros(flat.shape, bool)
+    settings._pixel_exclusions[1, 0, 0] = True
+    settings._pixel_exclusions[2, 0, :] = True
+    mapped = a.map(counts, np.ones((1, 3), bool), isotope, settings)
+    pooled = mapped.region_fit
+    total = np.full(len(times), 9.)
+    total[1] = 7.
+    weight = 144. / (total + total**2 / 6.)
+    weight[2] = 0.
+    expected = np.average(total / 12., weights=weight)
+    assert pooled.estimates[2].value == pytest.approx(expected)
+    assert pooled.estimates[2].standard_error == pytest.approx(1. / np.sqrt(weight.sum()))
+    np.testing.assert_allclose(mapped.estimates["normalization coefficient 1"].value[0, 1:], expected)
+    assert np.isnan(pooled.residuals.values[2])
+    assert pooled.residuals.values[1] == pytest.approx(7. / 12. - expected)
+    assert pooled.region_warning is None
+    warning = region.region_fit.region_warning
+    assert "low-count bias" in warning and "cannot be checked" in warning
+    assert region._report.region_warning == warning
+    roi = a.Selection.region([(0, 1, 0, 2)])
+    ratios = a.Dataset.transmission(flat, errors, times_us=times, t0_us=0., flight_path_m=10.)
+    settings.region_nuisance = None
+    assert a.spectrum(ratios, roi).region_warning == warning
+    assert a.fit(ratios, roi, isotope, settings).region_warning == warning
+    assert a.spectrum(ratios, a.Selection.pixel(0, 0)).region_warning is None
     levels = np.array([[1., 2.], [3., 4.]])
     sparse = nereids.map_transmission(times, np.broadcast_to(levels, (len(times), 2, 2)),
                                       np.ones((len(times), 2, 2)), [(isotope[0][0], 0.)],
                                       family="none", temperature_k=0., fix_densities=True, t0_us=0., flight_path_m=10.,
                                       normalization=[(1., 0., 10.), 0., 0.], dead_pixels=[[True, False], [False, True]])
     np.testing.assert_allclose(sparse.normalization_maps[0], [[np.nan, 2.], [3., np.nan]])
+
+
+@pytest.mark.skipif(os.getenv("NEREIDS_REGION_COUNTS") != "1", reason="slow: paired Poisson regions")
+def test_regional_poisson_spectra():
+    from nereids import analysis as a
+    truth, charge = .00035, 1.5
+    edges = np.linspace(99.05, 105.45, 65)
+    times = edges[:-1, None] + .1 * (np.arange(1024) + .5) / 1024
+    energy = .5 * 1.67492749804e-27 * 1.e12 / 1.602176634e-19 * (10 / times)**2
+    k2 = 2 * 939565420.52 * (55 / 56)**2 * energy / 197326980.4**2
+    neutron = .15 * np.sqrt(energy / 50.)
+    total = neutron + .8
+    xs = np.pi / (100 * k2) * neutron * total / ((energy - 50.)**2 + (total / 2)**2)
+    transmission = np.exp(-truth * xs).mean(1)
+    [(iron, _)], *_ = _reference()
+    isotopes = [(iron, truth)]
+    axis = dict(bin_edges_us=edges, t0_us=0., flight_path_m=10., detect_pixels=False)
+    mask = np.ones((8, 8), bool)
+    settings = a.defaults.fit(None, isotopes, path="transmission")
+    settings.instrument = "None"
+    settings.spectrum.groups[0].density = a.Param.free(truth, 0., None)
+    settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.spectrum.normalization = [a.Param.fixed(v) for v in (1., 0., 0.)]
+    settings.region_nuisance = dict(included=a.Selection.map(mask).Map, normalization=True,
+                                    background=False, temperature=False)
+
+    def regional(data):
+        return a.map(data, mask, isotopes, settings, progress=lambda *_: True).region_fit.estimates[0].value
+
+    for level in (1, 3, 10, 30, 100, 300, 1000, 10000):
+        rng = np.random.default_rng([20261215, level])
+        beam = rng.poisson(level, (157, 8, 8, 64)).transpose(0, 3, 1, 2)
+        sample = rng.poisson(charge * level * transmission, (157, 8, 8, 64)).transpose(0, 3, 1, 2)
+        means, sums = [], []
+        for s, o in zip(sample, beam):
+            y, sigma = nereids.normalize(s.astype(float), o.astype(float), charge, 1.)
+            means.append(regional(a.Dataset.transmission(y, sigma, **axis)))
+            sums.append(regional(a.Dataset(s, open_beam=o, exposure_ratio=charge, **axis)))
+        s, o = (arm.sum((2, 3)).T[:, None, :].astype(float) for arm in (sample, beam))
+        y, sigma = nereids.normalize(s, o, charge, 1.)
+        expected = nereids.map_transmission(None, y, sigma, isotopes, normalization=(1., 0., 0.),
+                                            family="none", density_bounds=[(0., None)],
+                                            temperature_k=0., **axis)
+        np.testing.assert_allclose(sums, expected.density_maps[0].ravel(), rtol=1e-9, atol=0.)
+        if level <= 10:
+            assert abs(np.mean(sums) - truth) < abs(np.mean(means) - truth)
 
 
 def test_calibration_exchange():
@@ -233,10 +378,18 @@ def test_calibration_exchange():
     from nereids import analysis as a
     data = a.Dataset.transmission(values, sigma, times_us=times, t0_us=.02, flight_path_m=10.001)
     settings = a.defaults.calibration(data, isotope)
+    settings.reference.temperature_k = 0.
     with pytest.raises(a.AnalysisError, match="instrument response"):
         a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
     settings.instrument = "None"
-    settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.reference.temperature_k = None
+    with pytest.raises(a.AnalysisError, match="reference temperature"):
+        a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
+    with pytest.raises(a.AnalysisError, match="reference density"):
+        nereids.calibrate_transmission(times, values, sigma, [isotope[0][0]], temperature_k=0., family="none",
+                                      t0_us=.02, flight_path_m=10.001)
+    settings.reference.temperature_k = 0.
+    settings.spectrum.groups[0].density = a.Param.fixed(.02)
     settings.time_zero_us = a.Param.free(.02, -.3, .3)
     settings.flight_path_m = a.Param.free(10.001, 9.9, 10.1)
     direct = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
@@ -259,7 +412,7 @@ def test_calibration_exchange():
     assert direct.statistic == stats["chi_square"]
     assert c.t0_us == pytest.approx(0., abs=.002)
     assert c.flight_path_m == pytest.approx(10., abs=.0002)
-    args = dict(calibration=nereids.Calibration.from_dict(c.as_dict()),
+    args = dict(calibration=nereids.Calibration.from_dict(c.as_dict()), temperature_k=293.6,
                 normalization=[(1., .01, 3.), (0.,)*3, (0.,)*3])
     fit = nereids.fit_counts([80], [100], [100., 101.], [], c=1., **args)
     assert fit.normalization[0] == pytest.approx(.8)
@@ -269,7 +422,7 @@ def test_calibration_exchange():
                                 nodes_per_bin=4, incident_flux=flux, c=1.3)
     data = a.Dataset.counts(sample, beam, edges, exposure_ratio=1.3, t0_us=.04, flight_path_m=10., incident_flux=flux)
     settings = a.defaults.calibration(data, isotope)
-    settings.spectrum.temperature = a.Param.fixed(0.)
+    settings.reference.temperature_k = 0.
     settings.time_zero_us = a.Param.free(.04, -.3, .3)
     settings.flight_path_m = a.Param.fixed(10.)
     settings.nodes_per_bin = 4
@@ -294,14 +447,14 @@ def test_moderator_pre_origin_limit():
     isotope, _, _, _ = _reference()
     edges = 127.8 + .16 * np.arange(7)
     counts = np.full(6, 1000)
-    pulse = dict(family="moderator", shape=(.48, .27, .1, .13, 0., 0.), grid=(5., 300., 3, 32))
+    pulse = dict(family="moderator", shape=(.48, .27, .1, .13, 0., 0.), grid=(5., 300., 3, 32), temperature_k=293.6)
     c, stats = nereids.calibrate_counts(counts, counts, edges, [], c=1., t0_us=(0., 0., 1.), flight_path_m=25.,
                                         **pulse)
     assert stats["max_pre_origin_fraction"] == pytest.approx(4.995099348963058e-7, rel=1e-10, abs=0.)
     with pytest.raises(nereids.CountsFitError, match="Too much of the pulse") as rejected:
-        nereids.fit_counts(counts, counts, edges, [], c=1., calibration=c, pre_origin_limit=1e-8)
+        nereids.fit_counts(counts, counts, edges, [], c=1., calibration=c, temperature_k=293.6, pre_origin_limit=1e-8)
     assert "pre_origin_limit" in rejected.value.detail
-    fitted_beam = nereids.fit_counts(counts, counts, edges, [], c=1., calibration=c, pre_origin_limit=2e-6)
+    fitted_beam = nereids.fit_counts(counts, counts, edges, [], c=1., calibration=c, temperature_k=293.6, pre_origin_limit=2e-6)
     assert fitted_beam.expected_open == pytest.approx(counts)
     assert c.as_dict()["moderator"] == [["sqrt_energy", [.48, .27]], .1, ["constant", [.13]], 0., 0.]
     flat = nereids.fit_transmission(None, np.full(6, .8), np.ones(6), [(isotope[0][0], 0.)],
@@ -420,6 +573,9 @@ def _moderator_calibration(counts_path, index, truth, *, precise=True):
         tolerance = 2e-6 if precise else 2e-5
         assert cal.as_dict()["values"][-1] == pytest.approx(truth if bound == "free" else 0., abs=tolerance)
         assert cal.active_bounds == (["free", bound] if truth == 0. else [bound])
+        if bound == "lower":
+            assert stats["errors_conditional"] and cal.covariance_roles[-1] in stats["bound_parameters"]
+            assert stats["degrees_of_freedom"] == len(edges) - 4
         assert abs(cal.t0_us) < 1e-6
 
     return recover

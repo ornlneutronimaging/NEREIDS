@@ -183,6 +183,50 @@ impl Quantity {
             x.to_string()
         }
     }
+    pub(crate) fn estimate(self, value: f64, error: Option<f64>) -> String {
+        let Some(error) = error.filter(|x| x.is_finite() && *x > 0. && value.is_finite()) else {
+            let error = error.map_or_else(|| "—".into(), |x| self.value(x));
+            return format!("{} ± {error}", self.value(value));
+        };
+        let rounded = format!("{error:.1e}");
+        let (mantissa, power) = rounded.split_once('e').unwrap();
+        let error_digits = mantissa.replace('.', "");
+        let place = power.parse::<i32>().unwrap() - 1;
+        let digits = if place > 0 {
+            format!("{:.0}", value.abs() / 10_f64.powi(place))
+        } else {
+            format!("{:.*}", (-place) as usize, value.abs()).replace('.', "")
+        };
+        let digits = digits.trim_start_matches('0');
+        if digits.len() > 17 {
+            return format!("{value:e} ± {rounded}");
+        }
+        let magnitude = place + digits.len().max(2) as i32 - 1;
+        let exponent = if place > 0 || !(-2..self.digits as i32).contains(&magnitude) {
+            magnitude
+        } else {
+            0
+        };
+        let decimals = (exponent - place) as usize;
+        let decimal = |s: &str| {
+            let mut text = format!("{s:0>width$}", width = decimals + 1);
+            if decimals > 0 {
+                text.insert(text.len() - decimals, '.');
+            }
+            text
+        };
+        let sign = if value < 0. && !digits.is_empty() {
+            "-"
+        } else {
+            ""
+        };
+        let pair = format!("{sign}{} ± {}", decimal(digits), decimal(&error_digits));
+        if exponent == 0 {
+            pair
+        } else {
+            format!("({pair}) × 10^{exponent}")
+        }
+    }
     pub(crate) fn value(self, x: f64) -> String {
         if !x.is_finite() {
             return "—".into();

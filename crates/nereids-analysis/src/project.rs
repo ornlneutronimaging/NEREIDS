@@ -18,7 +18,12 @@ pub fn load_project(path: &std::path::Path) -> Result<ProjectSnapshot, AnalysisE
         .into();
     }
     let mut spectrum = snap.transmission.spectrum.clone();
-    spectrum.temperature = defaults::temperature(snap.temperature_k, snap.fit_temperature);
+    spectrum.temperature = snap
+        .temperature_k
+        .map(|t| defaults::temperature(t, snap.fit_temperature));
+    if spectrum.temperature.is_none() && snap.fit_temperature {
+        snap.temperature_bounds = [Some((Some(defaults::MIN_TEMPERATURE_K), None)); 2];
+    }
     spectrum.normalization = defaults::normalization(true, snap.baseline_enabled.unwrap_or(false));
     spectrum.energy_range_ev = snap.fit_energy_range;
     for i in 0..snap.isotope_z.len() {

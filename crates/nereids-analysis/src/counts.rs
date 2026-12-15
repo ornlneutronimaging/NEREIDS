@@ -60,7 +60,9 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
             .with_remedy(Remedy::WidenFitRange),
         ),
         CountsError::WorkerStopped(worker) => worker.into(),
-        CountsError::FreeModeratorMap => AnalysisError::Input(detail.into()),
+        CountsError::EmptyDensityArm(_) | CountsError::FreeModeratorMap => {
+            AnalysisError::Input(detail.into())
+        }
         CountsError::InvalidInput(reason) => AnalysisError::Input(Diagnostic::explained(
             "Check the counts and fit settings.",
             reason,
@@ -173,7 +175,7 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
         groups,
         reference_energy_ev: s.spectrum.reference_ev,
         max_iterations: s.max_iterations,
-        temperature: parameter(s.spectrum.temperature),
+        temperature: parameter(input.temperature),
         normalization: s.spectrum.normalization.map(parameter),
         background: s.background.map(parameter),
         background_scales: s.background_scales.map(parameter),
@@ -279,6 +281,7 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
         })
         .collect();
     let mut report = FitReport {
+        region_warning: None,
         fitted_calibration: f.fitted_calibration.as_ref().map(calibration::save),
         parameter_names: f.parameter_names,
         selection,

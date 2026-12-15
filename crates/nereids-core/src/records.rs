@@ -83,11 +83,14 @@ pub struct Residuals {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FitReport {
     #[serde(default)]
+    pub region_warning: Option<String>,
+    #[serde(default)]
     pub fitted_calibration: Option<SavedCalibration>,
     #[serde(default)]
     pub parameter_names: Vec<String>,
     pub selection: Selection,
     pub provenance: Arc<Provenance>,
+    #[serde(flatten, with = "fit_estimates")]
     pub estimates: Vec<Estimate>,
     pub statistic: Statistic,
     pub degrees_of_freedom: usize,
@@ -128,7 +131,13 @@ pub use map::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationReport {
     #[serde(default)]
+    pub region_warning: Option<String>,
+    #[serde(default)]
     pub provenance: Option<Arc<Provenance>>,
+    #[serde(default)]
+    pub bound_parameters: Vec<String>,
+    #[serde(default)]
+    pub errors_conditional: bool,
     #[serde(default)]
     pub flux_weighting: String,
     #[serde(default)]
@@ -230,7 +239,55 @@ impl EstimateRole<'_> {
     }
 }
 
+mod fit_estimates {
+    use super::*;
+
+    pub(super) fn bound_names(estimates: &[Estimate]) -> impl Iterator<Item = &str> {
+        estimates
+            .iter()
+            .filter(|e| matches!(e.bound, Bound::Lower | Bound::Upper))
+            .map(|e| e.name.as_str())
+    }
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        estimates: &[Estimate],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Fields<'a> {
+            estimates: &'a [Estimate],
+            bound_parameters: Vec<&'a str>,
+            errors_conditional: bool,
+        }
+        let bound_parameters = bound_names(estimates).collect::<Vec<_>>();
+        Fields {
+            estimates,
+            errors_conditional: !bound_parameters.is_empty(),
+            bound_parameters,
+        }
+        .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Estimate>, D::Error> {
+        #[derive(Deserialize)]
+        struct Fields {
+            estimates: Vec<Estimate>,
+        }
+        Ok(Fields::deserialize(deserializer)?.estimates)
+    }
+}
+
 impl FitReport {
+    pub fn bound_parameters(&self) -> impl Iterator<Item = &str> {
+        fit_estimates::bound_names(&self.estimates)
+    }
+
+    pub fn errors_conditional(&self) -> bool {
+        self.bound_parameters().next().is_some()
+    }
+
     pub fn estimate(&self, role: EstimateRole<'_>) -> Option<&Estimate> {
         let name = role.name();
         self.estimates.iter().find(|e| e.name == name)

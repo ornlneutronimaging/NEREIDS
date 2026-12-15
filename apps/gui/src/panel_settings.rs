@@ -2,8 +2,21 @@ use crate::state::{AppState, FitInput};
 use FitParameter::Free;
 use nereids_io::project::settings::{FitGroup, FitParameter, FitSettings, SpectrumSettings};
 
-fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSettings {
-    let mut settings = old.clone();
+fn panel(state: &AppState) -> usize {
+    usize::from(state.fit_input == FitInput::RawCounts)
+}
+
+pub(crate) fn temperature_bounds(
+    state: &AppState,
+) -> nereids_io::project::settings::TemperatureBounds {
+    let mut bounds = state.temperature_bounds;
+    if !state.fit_temperature || state.temperature_k.is_some() {
+        bounds[panel(state)] = None;
+    }
+    bounds
+}
+
+pub(crate) fn groups(state: &AppState, old: &SpectrumSettings) -> Vec<FitGroup> {
     let density = |name: &str, start| {
         let prior = old
             .groups
@@ -18,7 +31,7 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
             nereids_analysis::defaults::density(start),
         )
     };
-    settings.groups = state
+    let mut groups: Vec<_> = state
         .isotope_entries
         .iter()
         .filter(|e| e.enabled)
@@ -39,18 +52,34 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
                 }),
         )
         .collect();
-    settings.groups.sort_by_key(|g| {
+    groups.sort_by_key(|g| {
         old.groups
             .iter()
             .position(|old| old.name == g.name)
             .unwrap_or(usize::MAX)
     });
-    settings.temperature = nereids_analysis::defaults::edit_parameter(
-        old.temperature,
-        state.temperature_k,
-        state.fit_temperature,
-        nereids_analysis::defaults::temperature(state.temperature_k, true),
-    );
+    groups
+}
+
+fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSettings {
+    let mut settings = old.clone();
+    settings.groups = groups(state, old);
+    settings.temperature = state.temperature_k.map(|t| {
+        let free = match state.temperature_bounds[panel(state)] {
+            Some((lower, upper)) => Free {
+                start: t,
+                lower,
+                upper,
+            },
+            None => nereids_analysis::defaults::temperature(t, true),
+        };
+        nereids_analysis::defaults::edit_parameter(
+            old.temperature.unwrap_or(free),
+            t,
+            state.fit_temperature,
+            free,
+        )
+    });
     settings.energy_range_ev = state.fit_energy_range;
     settings.reference_ev = state.normalization_reference_ev;
     settings.normalization = nereids_analysis::defaults::edited_normalization(
@@ -107,10 +136,12 @@ pub(crate) fn initialize(state: &mut AppState) {
 }
 
 pub(crate) fn capture(state: &mut AppState) {
+    let bounds = temperature_bounds(state);
     match state.fit_input {
         FitInput::RawCounts => state.counts_settings = counts(state),
         FitInput::NormalizedTransmission => state.transmission_settings = transmission(state),
     }
+    state.temperature_bounds = bounds;
 }
 
 pub(crate) fn apply(state: &mut AppState) {
@@ -118,8 +149,9 @@ pub(crate) fn apply(state: &mut AppState) {
         FitInput::RawCounts => &state.counts_settings.spectrum,
         FitInput::NormalizedTransmission => &state.transmission_settings.spectrum,
     };
-    state.temperature_k = s.temperature.start();
-    state.fit_temperature = matches!(s.temperature, Free { .. });
+    state.temperature_k = s.temperature.map(FitParameter::start);
+    state.fit_temperature = matches!(s.temperature, Some(Free { .. }))
+        || state.temperature_bounds[panel(state)].is_some();
     state.fit_energy_range = s.energy_range_ev;
     state.normalization_reference_ev = s.reference_ev;
     state.baseline_enabled = s.normalization[1..]

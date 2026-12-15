@@ -102,6 +102,9 @@ def _check_manifest(tmp_path, case):
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
         if case == "transmission":
             assert result["bin_averaged"]
+            del fit["temperature_k"]
+            path.write_text("---\n" + json.dumps({"tool": "nereids", "analysis": config}) + "\n---\n")
+            assert "temperature" in server.validate_resonance_dataset(str(path))["errors"][0]
         if mode == "density_map":
             with np.load(result["output_npz"]) as archive:
                 assert result["complete"]
@@ -217,6 +220,11 @@ def _check_reference_density():
     del entry["initial_density"]
     for tool, args in [(server.calibrate_transmission, ([1.], [1.], [1.])),
                        (server.calibrate_counts, ([100], [100], [1., 2.]))]:
+        with pytest.raises(server.nereids.AnalysisError, match="reference temperature"):
+            options = {"t0_us": 0., "flight_path_m": 10., "resolution": "none"}
+            if tool is server.calibrate_counts:
+                options["c"] = 1.
+            tool(*args, [IRON], options)
         with pytest.raises(ValueError, match="initial_density.*density"):
             tool(*args, [entry], {})
         with pytest.raises(ValueError, match="initial_density.*density"):

@@ -13,13 +13,14 @@ _limit = _policy["transmission"]["max_iterations"]
 class TransmissionFit:
     """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
     __slots__ = (
+        "bound_parameters", "errors_conditional",
         "max_pre_origin_fraction", "_report", "detected_count", "exposure_source", "errors_scaled_by_residual_variance", "undetermined", "dropped_infinite_sigma", "bin_averaged",
         "refinement_level", "max_grid_shift", "active_bounds", "background",
         "statistic", "chi_square", "covariance", "degrees_of_freedom",
         "densities", "flight_path_m", "iterations", "normalization",
         "predicted", "reference_energy_ev", "roles", "t0_us",
         "temperature_k", "temperature_uncertainty", "termination", "uncertainties",
-        "values",
+        "values", "region_warning",
     )
 
 

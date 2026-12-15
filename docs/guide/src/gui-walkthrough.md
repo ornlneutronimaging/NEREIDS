@@ -47,6 +47,13 @@ Wait for both entries to say **Loaded**.
 only when you intend to fit without broadening. If a project or session has
 no recorded response, choose one again when reopening it.
 
+For a reference measurement, open **Calibrate from a reference sample**.
+Enter the reference temperature in kelvin and each known density in atoms/barn.
+These fields start empty. Calibration holds them fixed and leaves the sample
+temperature and density starting values unchanged.
+Rebinning, reopening the same sample and failed file opens keep these entries.
+Loading a different sample clears them. Changing components requires new densities.
+
 The simulated pulse uses the **Gaussian** family, a timing width of 1 µs
 and a path width of 0.01 m. Choose the pulse model appropriate to your
 instrument. Continue to **Normalize**.
@@ -74,7 +81,12 @@ The spectrum follows your selection. **Counts** fits the sample and open beam
 together. **Transmission** fits their normalized ratio and also works when
 the original counts are unavailable.
 
-Start with free densities and fixed temperature. Use **Limit fit window** to
+If a saved input has no entry marker and holds a preset of 296 K or
+293.6 K, the notice identifies the panel and the saved value. Enter that
+value to confirm it or supply another temperature. A free start stays free
+with its saved bounds. Completed fits retain their recorded temperatures.
+
+Enter **Temperature** in kelvin. Leave it fixed or select **Fit temperature** to use it as a starting value. Use **Limit fit window** to
 restrict the energy interval. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
 Esc cancels a running job.
 
@@ -83,7 +95,14 @@ Esc cancels a running job.
 ## Results
 
 Inspect the fitted curve and the densities in atoms/barn. The ± values give
-standard errors. **Fit quality** reports deviance per degree of freedom for
+standard errors. A positive standard error sets the last displayed decimal
+place of the estimate. For example, **0.000 ± 0.013** can represent a small
+negative estimate consistent with zero. A shared exponent applies to both
+numbers. If matching the error would require more than 17 significant digits,
+each number gets its own exponent to keep the label short without losing
+precision. Display rounding leaves stored results and exports unchanged.
+
+**Fit quality** reports deviance per degree of freedom for
 counts or χ² per degree of freedom for transmission. Check **Residuals** for
 structure the model missed and **Provenance** for the settings used.
 

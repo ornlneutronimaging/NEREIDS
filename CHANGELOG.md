@@ -7,12 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- The GUI shows positive standard errors with two significant digits and
+  rounds each estimate to the same decimal place. Saved and exported values
+  keep their existing precision.
+
 - Paired counts require both proton charges or an explicit sample-to-open-beam exposure ratio. Enter 1 for equal exposures. Pre-normalized transmission needs neither.
 - Fits, maps and calibrations require an instrument response. The GUI starts
   with no selection. Choose **None** or pass `family="none"` in Python to
   record an explicit choice of no broadening.
 - Predictions and detectability calculations require an instrument response.
   Select None to calculate without instrument broadening.
+- Both fit paths count every free parameter against the degrees of freedom.
+  Results name parameters at bounds and flag the remaining standard errors
+  as conditional on those values. Unweighted transmission scales covariance
+  by the reported reduced chi-square. At zero degrees of freedom the scaled
+  errors are unavailable.
+- Counts and transmission fits and maps retain negative density estimates by
+  default. They can reflect noise near zero or a poor fit. To impose a zero
+  lower bound, select ≥ 0 in Expert mode or supply `density_bounds` in Python.
+- Fits, maps and predictions on measured bins require a temperature in kelvin.
+  Enter a starting value when fitting temperature. The GUI starts with a blank field.
+- Calibration requires a reference temperature and a known density for each
+  isotope or group. The GUI starts these fields empty and keeps them separate
+  from sample fit settings.
+- Transmission maps estimate regional nuisance parameters from summed sample
+  and open-beam counts. When averaging multiple pixel transmissions without
+  counts, region results warn that low-count bias in the mean cannot be checked.
 
 - Counts fits, maps and calibrations estimate the incident beam independently
   in each time bin. Response averages use measured open-beam rates by default.

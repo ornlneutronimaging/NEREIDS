@@ -139,6 +139,7 @@ pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData
             ];
             let (values, uncertainty, missing) = reduce::normalize_pooled(&arms, exposure.ratio())?;
             Ok(SpectrumData {
+                region_warning: None,
                 selection: selection.clone(),
                 axis: dataset.axis.clone(),
                 values,
@@ -196,6 +197,7 @@ fn transmission_spectrum(
         }
     }
     Ok(SpectrumData {
+        region_warning: (pixels.len() > 1).then(|| crate::PIXEL_MEAN_WARNING.into()),
         selection: selection.clone(),
         axis: axis.clone(),
         values: means,
@@ -295,4 +297,46 @@ pub fn effective_pixel_mask(
         }
         Err(error) => (None, Some(error.to_string())),
     }
+}
+
+pub(crate) fn pooled_region(
+    input: &crate::run::Inputs<'_>,
+    valid: &[(usize, usize)],
+    included: Option<&[bool]>,
+    omitted: Option<&Array3<bool>>,
+) -> Result<Option<nereids_transmission::fit::RegionSpectrum>, AnalysisError> {
+    let Measurement::Counts {
+        sample,
+        open_beam,
+        exposure,
+    } = &input.dataset.measurement
+    else {
+        return Ok(None);
+    };
+    let Some(included) = included else {
+        return Ok(None);
+    };
+    let global = &input.excluded;
+    let mut arms = [vec![0.; global.len()], vec![0.; global.len()]];
+    let mut excluded = vec![true; global.len()];
+    for (&(y, x), &selected) in valid.iter().zip(included) {
+        if !selected {
+            continue;
+        }
+        for (i, flag) in excluded.iter_mut().enumerate() {
+            let p = [i, y, x];
+            if global[i] || omitted.is_some_and(|mask| mask[p]) {
+                continue;
+            }
+            *flag = false;
+            arms[0][i] += sample[p];
+            arms[1][i] += open_beam[p];
+        }
+    }
+    let (values, sigma, _) = reduce::normalize_pooled(&arms, exposure.ratio())?;
+    Ok(Some(nereids_transmission::fit::RegionSpectrum {
+        values,
+        sigma,
+        excluded,
+    }))
 }

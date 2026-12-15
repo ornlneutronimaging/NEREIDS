@@ -72,7 +72,7 @@ fn upper_bound_covariance() {
         fit.state.active_bounds,
         [ActiveBound::Free, ActiveBound::Upper]
     );
-    assert_eq!(fit.degrees_of_freedom, 2);
+    assert_eq!(fit.degrees_of_freedom, 1);
     assert_eq!(fit.covariance.len(), 1);
     assert_eq!(fit.covariance[0].len(), 1);
     close(fit.covariance[0][0], 4.0 / 9.0);

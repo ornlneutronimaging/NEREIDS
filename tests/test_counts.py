@@ -119,6 +119,10 @@ def test_moderator_roles():
 def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     edges = [100.0, 101.0]
     kwargs = dict(family="none", t0_us=0., flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0))
+    for vary in (False, True):
+        with pytest.raises(nereids.AnalysisError, match="temperature"):
+            nereids.fit_counts([80], [100], edges, [], fit_temperature=vary, **kwargs)
+    kwargs["temperature_k"] = 293.6
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
     assert fit.normalization[0] == pytest.approx(0.4)
     assert fit.termination == "stationary"
@@ -126,7 +130,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     sample = np.array([500_000_000, 1_500_000_016])
     beam = np.full(2, 1_000_000_000)
     args = ([100., 101., 102.], [])
-    geometry = dict(t0_us=0., flight_path_m=10., c=1., family="none")
+    geometry = dict(t0_us=0., flight_path_m=10., c=1., family="none", temperature_k=293.6)
     stopped_fit = nereids.fit_counts(sample, beam, *args, **geometry)
     assert (stopped_fit.termination, stopped_fit.iterations, stopped_fit.normalization[0]) == ("roundoff", 0, 1.)
     mapped = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, **geometry)
@@ -136,9 +140,9 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     assert fit.half_deviance == pytest.approx(0.0, abs=1e-11)
     assert fit.degrees_of_freedom == 0
     with pytest.raises(nereids.AnalysisError, match="instrument response"):
-        nereids.predict_counts(edges, [100.], [], t0_us=0., flight_path_m=10., c=2)
+        nereids.predict_counts(edges, [100.], [], t0_us=0., flight_path_m=10., c=2, temperature_k=293.6)
     expected = nereids.predict_counts(edges, [100.], [], family="none", t0_us=0., flight_path_m=10.,
-                                      c=2, normalization=(.4,0.,0.))
+                                      c=2, temperature_k=293.6, normalization=(.4,0.,0.))
     assert expected.provenance["settings"]["instrument"] == "None"
     np.testing.assert_allclose(expected, [[100.], [80.]])
     with pytest.raises(nereids.AnalysisError):
@@ -164,7 +168,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
         assert err.moving and len(err.parameters) == len(err.parameter_names) == len(err.active_bounds)
     with pytest.raises(nereids.CountsFitError) as invalid:
         nereids.fit_counts([80], [100], edges, [], t0_us=0., flight_path_m=10.,
-                          c=1., family="none", normalization=[-1., 0., 0.])
+                          c=1., family="none", temperature_k=293.6, normalization=[-1., 0., 0.])
     assert (invalid.value.arm, invalid.value.time_us, invalid.value.value) == ("sample", 100.5, -1.)
     limited = nereids.map_counts([[[80]]], [[[100]]], edges, [], max_iter=0, **kwargs)
     with pytest.raises(nereids.CountsDidNotConverge) as stopped:
@@ -210,6 +214,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     data = a.Dataset.counts([[[80, 0]]], [[[100, 0]]], edges, exposure_ratio=2., t0_us=0., flight_path_m=10.)
     settings = a.defaults.fit(data)
     settings.instrument = "None"
+    settings.spectrum.temperature = a.Param.fixed(293.6)
     settings.spectrum.normalization[0] = a.Param.free(1., .01, 2.)
     direct = a.map(data, [[True, True]], [], settings)
     np.testing.assert_equal(result._report.as_dict(), direct.as_dict())
@@ -271,7 +276,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     def stop(done, total):
         seen.append((done, total))
         return done == 1
-    options = dict(c=1., family="none", t0_us=0., flight_path_m=10.)
+    options = dict(c=1., family="none", temperature_k=293.6, t0_us=0., flight_path_m=10.)
     result = nereids.map_counts(beam, beam, [100., 101.], [], progress=stop, **options)
     assert seen == [(0, 3), (1, 3)]
     assert not result.complete and result.n_converged == 1 and result.n_failed == 0
@@ -313,7 +318,7 @@ def test_measured_counts_cube():
         isotope = nereids.load_endf_file(str(cube["endf_file"].item()))
         result = nereids.map_counts(cube["sample_counts"], cube["open_beam_counts"],
                                     cube["tof_edges_us"], [(isotope, float(cube["density_start"]))],
-                                    family="none", c=float(cube["exposure_ratio"]), t0_us=0., flight_path_m=float(cube["flight_path_m"]))
+                                    family="none", temperature_k=293.6, c=float(cube["exposure_ratio"]), t0_us=0., flight_path_m=float(cube["flight_path_m"]))
     assert result.n_converged > 0
     assert np.all(result.half_deviance_map[result.converged_map] >= 0)
 
@@ -328,7 +333,7 @@ def test_measured_histogram_requires_recorded_edges():
             measured_edges = np.load(edges_file, allow_pickle=False)
             isotope = nereids.load_endf_file(str(Path(__file__).parent / "data/endf/Hf-177.endf"))
             result = nereids.fit_counts(sample[::-1], beam[::-1], measured_edges,
-                                        [(isotope, 1e-5)], c=float(archive["pc_ratio"]),
+                                        [(isotope, 1e-5)], c=float(archive["pc_ratio"]), temperature_k=293.6,
                                         t0_us=0., flight_path_m=25, delta_t_us=0.5, delta_l_m=0.005)
             assert 1e-5 < result.densities[0] < 1e-4
 
@@ -407,7 +412,7 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
 
     monkeypatch.setattr(analysis._native, "_Dataset", capture)
     y = np.arange(1, 7, dtype=np.uint64)[::2]
-    options = dict(c=1., family="none", t0_us=0., flight_path_m=10.)
+    options = dict(c=1., family="none", temperature_k=293.6, t0_us=0., flight_path_m=10.)
     edges = range(100, 104)
     nereids.fit_counts(y, y, edges, [], **options)
     with pytest.raises(nereids.AnalysisError, match="Free at least one"):

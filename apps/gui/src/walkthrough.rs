@@ -239,7 +239,7 @@ fn accessible_workflow_steps() {
 }
 
 mod configuration;
-mod fixture;
+pub(crate) mod fixture;
 
 use configuration::{add_iron, configure, finish_selection};
 use feedback::{pick, pick_path};
@@ -456,6 +456,7 @@ fn number(gui: &mut Gui, label: &str, value: f64) {
 
 #[test]
 fn configured_single_and_natural_group() {
+    use crate::state::FitInput;
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = fixture::normalization_files(dir.path());
@@ -495,6 +496,18 @@ fn configured_single_and_natural_group() {
     experiment::set_temperature(&mut gui, 299.);
     gui.set_size(egui::vec2(1440., 1000.));
     activate(&mut gui, Role::CheckBox, "Expert");
+    for expected in [Some(0.), None] {
+        activate(&mut gui, Role::CheckBox, "Nonnegative Fe-56 density");
+        let state = &gui.state().state;
+        let panel = match state.fit_input {
+            FitInput::RawCounts => crate::panel_settings::counts(state),
+            FitInput::NormalizedTransmission => crate::panel_settings::transmission(state),
+        };
+        let nereids_analysis::Param::Free { lower, .. } = panel.spectrum.groups[0].density else {
+            panic!()
+        };
+        assert_eq!(lower, expected);
+    }
     step(&mut gui, GuidedStep::Configure);
     press(&mut gui, "Add Element...");
     press(&mut gui, "He");
@@ -649,6 +662,7 @@ fn both_panels_fit_and_restore_a_pixel() {
         gui.state().state.fit_input,
         crate::state::FitInput::RawCounts
     );
+    configuration::bound_parameter(&mut gui);
     experiment::zero_open_beam_map(&mut gui);
     let state = &mut gui.state_mut().state;
     state.export_directory = Some(dir.path().to_owned());
@@ -746,6 +760,7 @@ fn fit_reports() {
     gui.state_mut().state.pixel_fit_result = Some(original);
     gui.run_steps(2);
     failures::exercise(&mut gui, dir.path(), |_, _| {});
+    configuration::estimate_labels();
 }
 
 #[test]

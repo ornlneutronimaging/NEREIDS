@@ -72,7 +72,7 @@ pub(crate) fn free(start: f64, lower: Option<f64>, upper: Option<f64>) -> Param 
 }
 
 pub fn density(start: f64) -> Param {
-    free(start, Some(0.), None)
+    free(start, None, None)
 }
 
 pub fn temperature(start: f64, vary: bool) -> Param {
@@ -137,7 +137,6 @@ pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
         group.density = density(INITIAL_DENSITY);
     }
     settings.spectrum.groups = groups;
-    settings.spectrum.temperature = temperature(TEMPERATURE_K, false);
     settings.spectrum.normalization = normalization(true, false);
     settings
 }
@@ -268,10 +267,6 @@ pub fn reference(
             "Free at least one geometry or pulse parameter for calibration.".into(),
         ));
     }
-    for group in &mut spec.groups {
-        group.density = Param::Fixed(group.density.start());
-    }
-    spec.temperature = Param::Fixed(spec.temperature.start());
     Ok(settings)
 }
 
@@ -319,11 +314,9 @@ pub fn markdown() -> String {
         Param::Free { lower, upper, .. } => (lower, upper),
         Param::Fixed(n) => (Some(n), Some(n)),
     };
-    let temp = fit.spectrum.temperature;
-    let (temp_low, temp_high) = bounds(temperature(temp.start(), true));
+    let (temp_low, temp_high) = bounds(temperature(TEMPERATURE_K, true));
     let density = fit.spectrum.groups[0].density;
     let (density_low, density_high) = bounds(density);
-    let density_high = density_high.map_or_else(|| "no upper".into(), |v| format!("upper {v}"));
     let [amp, slope, _] = fit.spectrum.normalization;
     let (amp_low, amp_high) = bounds(amp);
     let (_, slope_limit) = bounds(normalization(true, true)[1]);
@@ -393,23 +386,22 @@ pub fn markdown() -> String {
         (
             "Temperature",
             format!(
-                "{} K {}; when free, bounds [{} K, {}]",
-                temp.start(),
-                status(temp),
+                "supply a value in K, fixed unless varied, with free bounds [{} K, {}]",
                 bound(temp_low),
                 bound(temp_high)
             ),
-            "GUI 296 K; Python lower bound 0",
+            "296 K fixed in 0.3.0, 293.6 K fixed in pre-release builds",
         ),
         (
             "Density",
             format!(
-                "{}, start {:e} atoms/barn, lower {}, {density_high}",
+                "{}, start {:e} atoms/barn, bounds [{}, {}]. Negative estimates can reflect noise near zero or a poor fit. Select ≥ 0 in Analyze with Expert enabled to impose a zero lower bound.",
                 status(density),
                 density.start(),
-                bound(density_low)
+                bound(density_low),
+                bound(density_high)
             ),
-            "same",
+            "lower 0",
         ),
         (
             "Normalization",
@@ -441,7 +433,7 @@ pub fn markdown() -> String {
         (
             "Calibration",
             format!(
-                "time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; density and temperature held at the reference values",
+                "time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; enter reference temperature and each density separately and hold them fixed",
                 status(time)
             ),
             "GUI only",
@@ -499,6 +491,21 @@ pub fn markdown() -> String {
             "Uncertainty of pre-normalized transmission",
             uncertainty_rule.into(),
             "GUI 1.0, MCP 0.01",
+        ),
+        (
+            "Degrees of freedom",
+            "Included bins minus all parameters declared free, floored at zero. Counts use informative bin pairs.".into(),
+            "Transmission subtracted only sensitive interior parameters",
+        ),
+        (
+            "Errors at bounds",
+            "A fitted parameter at either bound has no standard error. Remaining errors condition on its fitted value. Unweighted transmission scales covariance by the reported reduced chi-square.".into(),
+            "Transmission used the interior count for scaling",
+        ),
+        (
+            "Region transmission",
+            "Sum both count arms before normalization. Without counts, warn about unchecked low-count bias when averaging multiple pixel transmissions.".into(),
+            "Map nuisance fits averaged pixel transmissions",
         ),
         (
             "Dead and hot pixels",

@@ -52,7 +52,7 @@ pub(super) fn set_temperature(gui: &mut Gui, value: f64) {
                 .starts_with(&format!("{value} K"))
         );
     }
-    assert_eq!(gui.state().state.temperature_k, value);
+    assert_eq!(gui.state().state.temperature_k, Some(value));
 }
 
 pub(super) fn ready() -> (Gui, tempfile::TempDir) {
@@ -201,6 +201,12 @@ fn reference(gui: &mut Gui) {
         gui.get_by_label("Calibrate from a reference sample")
             .click_accesskit();
         gui.run_steps(12);
+    }
+    number(gui, "Reference temperature", fixture::TEMPERATURE_K);
+    let groups = gui.state().state.reference_groups.clone();
+    assert_eq!(groups.len(), fixture::REFERENCE.len());
+    for (group, density) in groups.iter().zip(fixture::REFERENCE) {
+        number(gui, &group.name, density);
     }
 }
 
@@ -523,9 +529,8 @@ fn reference_calibration_in_both_panels() {
             ("Flight path", "m")
         };
         gui.get_by_label(&format!(
-            "{label}: {} ± {} {unit}",
-            crate::quantity::for_unit(unit).value(estimate),
-            crate::quantity::for_unit(unit).value(error)
+            "{label}: {} {unit}",
+            crate::quantity::for_unit(unit).estimate(estimate, Some(error))
         ));
         if time {
             assert_eq!(calibration.energy_scale.flight_path_m, fixture::PATH_M);

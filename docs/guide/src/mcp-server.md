@@ -105,6 +105,8 @@ delimiters. Pure JSON manifests must contain the frontmatter object directly.
 The workflow configuration may be placed under `analysis`, `workflow`, or
 `processing`; otherwise the root object is treated as the workflow.
 
+Set `fit.temperature_k` in kelvin for all fits and maps. With `fit.fit_temperature` enabled, the value is the starting temperature.
+
 Minimal single-spectrum manifest:
 
 ```markdown
@@ -127,7 +129,7 @@ Minimal single-spectrum manifest:
         "library": "endf8.1"
       }
     ],
-    "fit": {},
+    "fit": {"temperature_k": 293.6},
     "resolution": {
       "kind": "gaussian",
       "flight_path_m": 25.0,
@@ -190,7 +192,7 @@ Supply transmission uncertainties or choose `"unweighted": true` in `data` for e
 
 Paired arrays must have matching shapes. A transmission spectrum has one energy or time coordinate per plane. Raw counts require one more detector time-bin edge than planes. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
 
-The `calibrate_counts` and `calibrate_transmission` tools fit a reference sample of known density and temperature. A resolution object or `family="fixed"` holds the kernel. Choose a parametric family for free widths. Explicit instrument triples hold companion scalar settings constant. Each tool returns a `calibration` record and `fit_statistics` containing the fit quality. Set `fit.calibration` to the calibration record or to its JSON filename relative to the manifest. Both sample fitting paths accept a calibration from either reference path. Without a calibration, provide the instrument geometry. NeXus files can supply the nominal flight path in their metadata.
+The `calibrate_counts` and `calibrate_transmission` tools require `temperature_k` in `config` and `density` or `initial_density` on each reference component. Calibration holds these values fixed. A resolution object or `family="fixed"` holds the kernel. Choose a parametric family for free widths. Explicit instrument triples hold companion scalar settings constant. Each tool returns a `calibration` record and `fit_statistics` containing the fit quality. Set `fit.calibration` to the calibration record or to its JSON filename relative to the manifest. Both sample fitting paths accept a calibration from either reference path. Without a calibration, provide the instrument geometry. NeXus files can supply the nominal flight path in their metadata.
 
 Example NeXus density-map manifest:
 
@@ -213,6 +215,7 @@ Example NeXus density-map manifest:
       {"isotope": "U-238", "initial_density": 0.001}
     ],
     "fit": {
+      "temperature_k": 293.6,
       "max_iter": 100
     },
     "resolution": {

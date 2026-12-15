@@ -84,12 +84,16 @@ pub(crate) struct AppState {
     pub(crate) resolution_enabled: bool,
     pub(crate) resolution_mode: ResolutionMode,
 
-    pub(crate) temperature_k: f64,
+    pub(crate) temperature_k: Option<f64>,
+    pub(crate) reference: nereids_analysis::ReferenceValues,
+    pub(crate) reference_source: Option<(InputMode, PathBuf)>,
+    pub(crate) reference_groups: Vec<nereids_analysis::FitGroup>,
     pub(crate) counts_max_iterations: usize,
     pub(crate) calibration_report: Option<nereids_analysis::CalibrationReport>,
     pub(crate) calibration: Option<nereids_physics::calibration::Calibration>,
     pub(crate) normalization_reference_ev: Option<f64>,
     pub(crate) fit_temperature: bool,
+    pub(crate) temperature_bounds: nereids_io::project::settings::TemperatureBounds,
     /// Fit residual time-zero (μs) and flight-path scale.
     pub(crate) fit_energy_scale: bool,
     /// Optional energy interval in eV for fitted detector bins.
@@ -207,6 +211,7 @@ pub(crate) struct AppState {
     pub(crate) fm_groups: Vec<IsotopeGroupEntry>,
     pub(crate) is_fetching_fm_endf: bool,
     pub(crate) fm_temperature_k: f64,
+    pub(crate) fm_temperature_entered: bool,
     pub(crate) fm_spectrum_axis: SpectrumAxis,
     pub(crate) fm_spectrum: Option<Vec<f64>>,
     pub(crate) fm_provenance: Option<nereids_analysis::PredictionProvenance>,
@@ -332,6 +337,18 @@ impl AppState {
         !self.resolution_enabled
             && self.calibration.is_none()
             && self.transmission_settings.instrument.is_none()
+    }
+
+    pub(crate) const REFERENCE_REQUIRED: &str = "No separate reference values were recorded. Enter the reference temperature and densities before calibration.";
+
+    pub(crate) fn reference_matches(&self, groups: &[nereids_analysis::FitGroup]) -> bool {
+        self.reference.densities.len() == groups.len()
+            && self.reference_groups.len() == groups.len()
+            && self
+                .reference_groups
+                .iter()
+                .zip(groups)
+                .all(|(a, b)| a.name == b.name && a.members == b.members)
     }
 
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
@@ -599,12 +616,16 @@ impl Default for AppState {
             resolution_enabled: false,
             resolution_mode: ResolutionMode::default(),
 
-            temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
+            temperature_k: None,
+            reference: Default::default(),
+            reference_source: None,
+            reference_groups: Vec::new(),
             counts_max_iterations: nereids_analysis::defaults::COUNTS_ITERATIONS,
             calibration_report: None,
             calibration: None,
             normalization_reference_ev: None,
             fit_temperature: false,
+            temperature_bounds: [None; 2],
             fit_energy_scale: false,
             fit_energy_range: None,
             unweighted: false,
@@ -688,6 +709,7 @@ impl Default for AppState {
             fm_groups: Vec::new(),
             is_fetching_fm_endf: false,
             fm_temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
+            fm_temperature_entered: false,
             fm_spectrum_axis: SpectrumAxis::EnergyEv,
             fm_spectrum: None,
             fm_provenance: None,

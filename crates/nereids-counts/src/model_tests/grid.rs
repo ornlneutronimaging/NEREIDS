@@ -369,3 +369,36 @@ pub(super) fn moderator_columns(start: f64, width: f64, bins: usize) {
         assert!((direct - score).abs() < 1e-6 * direct.abs());
     }
 }
+
+pub(super) fn empty_arm_density() {
+    let mut empty = data(2);
+    empty.exposure_ratio = 1.;
+    empty.open = vec![0, 0];
+    empty.sample = vec![2, 1];
+    for group in [group(2.), resonance()] {
+        let cfg = CountsConfig {
+            groups: vec![group],
+            ..config()
+        };
+        assert_eq!(
+            fit_counts(&empty, &calibration(), &cfg).unwrap_err(),
+            CountsError::EmptyDensityArm("open-beam")
+        );
+    }
+    empty.open[1] = 1;
+    let mixed = fit_counts(&empty, &calibration(), &config()).unwrap();
+    close(mixed.densities[0], -3_f64.ln() / 2., 1e-8);
+    empty.excluded = Some(vec![false, true].into());
+    assert_eq!(
+        fit_counts(&empty, &calibration(), &config()).unwrap_err(),
+        CountsError::EmptyDensityArm("open-beam")
+    );
+    let mut bounded = config();
+    bounded.groups[0].density.lower = 0.;
+    assert_eq!(
+        fit_counts(&empty, &calibration(), &bounded)
+            .unwrap()
+            .densities[0],
+        0.
+    );
+}

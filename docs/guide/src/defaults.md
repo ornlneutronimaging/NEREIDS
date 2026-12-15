@@ -5,12 +5,12 @@
 | Iteration limit | Transmission 500, counts 200 | — |
 | Counts convergence | Fisher-scaled score norm ≤ 1e-4. A full step at deviance round-off before this test passes returns `roundoff`. | — |
 | Transmission convergence | Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. Both tests also check the actual reduction. | — |
-| Temperature | 293.6 K fixed; when free, bounds [1 K, none] | GUI 296 K; Python lower bound 0 |
-| Density | free, start 1e-3 atoms/barn, lower 0, no upper | same |
+| Temperature | supply a value in K, fixed unless varied, with free bounds [1 K, none] | 296 K fixed in 0.3.0, 293.6 K fixed in pre-release builds |
+| Density | free, start 1e-3 atoms/barn, bounds [none, none]. Negative estimates can reflect noise near zero or a poor fit. Select ≥ 0 in Analyze with Expert enabled to impose a zero lower bound. | lower 0 |
 | Normalization | amplitude free in [0.5, 1.5]; slope terms fixed at 0 unless "baseline" is on, then ±0.05 | GUI and Python fixed at 1 |
 | Background | fixed at 0; each term freed individually | GUI froze D and F and tied the rest to the amplitude |
 | Time origin and flight path in a fit | fixed | same |
-| Calibration | time origin free within ±10 µs of the entered value; flight path within ±5 %; pulse family as chosen with its documented bounds; density and temperature held at the reference values | GUI only |
+| Calibration | time origin free within ±10 µs of the entered value; flight path within ±5 %; pulse family as chosen with its documented bounds; enter reference temperature and each density separately and hold them fixed | GUI only |
 | Gaussian calibration | timing width [0, 20] µs, path width and decay time held | — |
 | Tabulated calibration | scale [0.1, 10], exponent [-1, 1] | — |
 | Moderator calibration | prompt slope ≥ 0, intercept ≥ 0, positive prompt rate throughout the grid, storage rate positive, fraction [0, 1], burst σ ≥ 0 µs, channel FWHM ≥ 0 µs | — |
@@ -19,6 +19,9 @@
 | Predictions and detectability | choose an instrument response, including None for no broadening | none unless chosen |
 | Flight path, time origin | no default; supply both for measured times, broadening, calibration or an energy-scale fit | 25 m in places |
 | Uncertainty of pre-normalized transmission | must be supplied, or the user chooses "unweighted", in which case reported errors are scaled by the residual variance and labelled so | GUI 1.0, MCP 0.01 |
+| Degrees of freedom | Included bins minus all parameters declared free, floored at zero. Counts use informative bin pairs. | Transmission subtracted only sensitive interior parameters |
+| Errors at bounds | A fitted parameter at either bound has no standard error. Remaining errors condition on its fitted value. Unweighted transmission scales covariance by the reported reduced chi-square. | Transmission used the interior count for scaling |
+| Region transmission | Sum both count arms before normalization. Without counts, warn about unchecked low-count bias when averaging multiple pixel transmissions. | Map nuisance fits averaged pixel transmissions |
 | Dead and hot pixels | detected and declared masks combined and applied in every front end | MCP never applied them |
 | Fit window mask | a bin is in the window if the energy of its time on the scale in use is inside it | two rules |
 | Reported energy scale | absolute time origin and flight path | GUI reported offset and ratio |

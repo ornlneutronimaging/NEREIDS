@@ -296,16 +296,12 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     } else {
                         continue;
                     };
-                    let format = |x| q::for_unit(unit).value(x);
+                    let quantity = q::for_unit(unit);
                     let fixed = e.bound == Bound::Fixed;
                     let value = if fixed {
-                        format(e.value)
+                        quantity.value(e.value)
                     } else {
-                        let error = e
-                            .standard_error
-                            .filter(|v| v.is_finite())
-                            .map_or_else(|| "—".into(), format);
-                        format!("{} ± {error}", format(e.value))
+                        quantity.estimate(e.value, e.standard_error)
                     };
                     ui.label(name);
                     ui.monospace(value);
@@ -324,8 +320,9 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     });
                     ui.end_row();
                 }
-                if report.estimate(EstimateRole::Temperature).is_none() {
-                    let t = report.provenance.settings.spectrum.temperature;
+                if report.estimate(EstimateRole::Temperature).is_none()
+                    && let Some(t) = report.provenance.settings.spectrum.temperature
+                {
                     ui.label(q::TEMPERATURE.name);
                     ui.monospace(q::TEMPERATURE.value(t.start()));
                     ui.label(q::TEMPERATURE.unit);
@@ -355,9 +352,9 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                         .uncertainties
                         .as_ref()
                         .and_then(|u| u.get(i))
-                        .map_or_else(|| "—".into(), |v| q::DENSITY.value(*v));
+                        .copied();
                     ui.label(label.map_or(q::DENSITY.name, String::as_str));
-                    ui.monospace(format!("{} ± {err}", q::DENSITY.value(d)));
+                    ui.monospace(q::DENSITY.estimate(d, err));
                     ui.label(q::DENSITY.unit);
                     ui.label("—");
                     ui.label("—");
@@ -365,6 +362,14 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 }
             }
         });
+    if let Some(r) = report
+        && r.errors_conditional()
+    {
+        conditional_errors(ui, &r.bound_parameters().collect::<Vec<_>>().join(", "));
+    }
+    if let Some(warning) = report.and_then(|r| r.region_warning.as_deref()) {
+        ui.label(warning);
+    }
     if report.is_some_and(|r| r.errors_scaled_by_residual_variance) {
         ui.label("Standard errors scaled by the residual variance");
     }
@@ -403,6 +408,10 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     }
 }
 
+pub(super) fn conditional_errors(ui: &mut egui::Ui, names: &str) {
+    ui.label(format!("Parameters at a bound ({names}) have no standard error. Other errors assume these values are held constant."));
+}
+
 pub(super) fn calibration_summary(
     ui: &mut egui::Ui,
     cal: &nereids_physics::calibration::Calibration,
@@ -423,16 +432,14 @@ pub(super) fn calibration_summary(
             q::PATH.unit,
         ),
     ] {
+        let quantity = q::for_unit(unit);
         let detail = match cal.covariance_roles.iter().position(|r| *r == role) {
-            None => " (fixed)".into(),
+            None => format!("{} (fixed)", quantity.value(value)),
             Some(i) => match errors.get(i).copied().flatten() {
-                Some(error) => format!(" ± {}", q::for_unit(unit).value(error)),
-                _ => " (uncertainty unavailable)".into(),
+                Some(error) => quantity.estimate(value, Some(error)),
+                None => format!("{} (uncertainty unavailable)", quantity.value(value)),
             },
         };
-        ui.label(format!(
-            "{label}: {}{detail} {unit}",
-            q::for_unit(unit).value(value)
-        ));
+        ui.label(format!("{label}: {detail} {unit}"));
     }
 }

@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -160,6 +161,50 @@ def test_structured_beam_floor(iron):
                                      normalization=[.93, 0., 0.], sample_background_shape=np.ones(24),
                                      sample_background_scale=17., **options)
     np.testing.assert_allclose(predicted, c * beam * (.93 * bare + additive.mean(axis=1)) + 17., rtol=1.e-6)
+
+
+@pytest.mark.skipif(os.getenv("NEREIDS_DENSITY_BIAS") != "1",
+                    reason="slow: 10000 paired Poisson pixels per spectral grid on both fit paths")
+def test_weak_density_maps(iron):
+    truth = 1e-6
+    options = dict(isotopes=[(iron, truth)], family="none", flight_path_m=10., t0_us=0., temperature_k=0.,
+                   normalization=(1., 0., 0.), detect_pixels=False, threads=1)
+    rng = np.random.default_rng(20261214)
+    for bins, beam in [(1, 28000), (3, 9500)]:
+        edges = np.linspace(102.25 - bins * .05, 102.25 + bins * .05, bins + 1)
+        time = edges[:-1, None] + (np.arange(1024) + .5) * .1 / 1024
+        xs = slbw(ENERGY_TIME * (10. / time)**2)
+        signal = np.exp(-truth * xs)
+        trans = signal.mean(axis=1)
+        opened = rng.poisson(beam, (bins, 100, 100))
+        sample = rng.poisson(beam * trans[:, None, None], opened.shape)
+        ratio = sample / opened
+        sigma = ratio * np.sqrt(1 / sample + 1 / opened)
+
+        # The linearized density fluctuation has zero expectation under the generating Poisson laws.
+        slope = (xs * signal).mean(axis=1) / trans
+        info = beam * np.sum(slope**2 * trans / (1 + trans))
+        noise = np.einsum("i,ijk->jk", -slope / (1 + trans), sample - trans[:, None, None] * opened) / info
+
+        for path in ("counts", "transmission"):
+            estimates = []
+            for bounds in [dict(density_bounds=[(0., None)]), {}]:
+                if path == "counts":
+                    result = nr.map_counts(sample, opened, edges, c=1., **options, **bounds)
+                else:
+                    result = nr.map_transmission(None, ratio, sigma, bin_edges_us=edges, **options, **bounds)
+                assert result.n_converged == result.n_total == 10000
+                estimates.append(result.density_maps[0])
+            bounded, signed = estimates
+            sem = signed.std(ddof=1) / np.sqrt(signed.size)
+            bias = (signed - truth - noise) / truth
+            print(f"{path} {bins} bins, truth {truth:g}, bounded {bounded.mean():.8g}, "
+                  f"signed {signed.mean():.8g} ± {sem:.3g}, "
+                  f"estimated bias {bias.mean():.4%} ± {bias.std(ddof=1)/np.sqrt(signed.size):.4%}")
+            assert .009 < sem / truth < .011
+            assert bounded.min() == 0. and signed.min() < 0.
+            assert bounded.mean() - signed.mean() > 5 * sem
+            assert abs(signed.mean() - truth) < 4 * sem
 
 
 def test_imperfect_counts_calibration():

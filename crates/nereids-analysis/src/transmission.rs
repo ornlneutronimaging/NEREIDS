@@ -228,14 +228,14 @@ fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
 
 pub(super) fn layout(input: &Inputs<'_>, missing: &[bool]) -> Result<Layout, AnalysisError> {
     let s = input.settings;
-    let mut l = blank_layout(input.scale, s.spectrum.temperature.start(), None);
+    let mut l = blank_layout(input.scale, input.temperature.start(), None);
     l.densities = s
         .spectrum
         .groups
         .iter()
         .map(|g| parameter(g.density))
         .collect();
-    l.temperature_k = parameter(s.spectrum.temperature);
+    l.temperature_k = parameter(input.temperature);
     l.background = s.background.map(parameter);
     if let Some(p) = s.time_zero_us {
         l.time_zero_us = parameter(p);
@@ -353,6 +353,7 @@ fn report(
         }
     }
     FitReport {
+        region_warning: f.region_warning.map(String::from),
         fitted_calibration: None,
         parameter_names: f.parameters.iter().map(|p| p.name.clone()).collect(),
         selection,
@@ -504,7 +505,8 @@ pub(super) fn fit(
         layout: layout(input, &data.missing)?,
     };
     fit_transmission_with_control(&observations(input, data), &config, control)
-        .map(|f| {
+        .map(|mut f| {
+            f.region_warning = data.region_warning.as_ref().map(|_| PIXEL_MEAN_WARNING);
             report(
                 input,
                 data.selection.clone(),
@@ -634,10 +636,11 @@ pub(super) fn map(
             temperature: r.temperature,
         }
     });
+    let pooled = dataset::pooled_region(input, &valid, active.as_deref(), excluded)?;
     let invalid = coords.len() - valid.len();
     let domain = out.domain_excluded.clone();
     let control = crate::run::parallel_control(input.settings, &|_, _, _| false);
-    let (regional, held) = visit_transmission_pixels(
+    let (regional, held) = visit_transmission_pixels_with_spectrum(
         PixelAxis {
             count: valid.len(),
             times: &input.times,
@@ -649,7 +652,7 @@ pub(super) fn map(
         &nereids_transmission::fit::Progress {
             cancel: &|d, _| progress(invalid + d, coords.len(), None),
         },
-        nuisance.as_ref(),
+        nuisance.as_ref().map(|r| (r, pooled)),
         &control,
         |i| {
             let (y, x) = valid[i];
@@ -683,23 +686,20 @@ pub(super) fn map(
         },
     )
     .map_err(|e| fit_failure(input, e))?;
-    let fit = regional
-        .map(|fit| -> Result<_, AnalysisError> {
-            let selected = region.expect("regional fit requires a selection");
-            let mut included = ndarray::Array2::from_elem(selected.included.dim(), false);
-            for &p in &valid {
-                included[p] = selected.included[p];
-            }
-            let data = spectrum(input.dataset, &Selection::Map(included))?;
-            Ok(report(
-                input,
-                data.selection,
-                &data.values,
-                &data.uncertainty,
-                fit,
-            ))
-        })
-        .transpose()?;
+    let fit = regional.map(|(fit, data)| {
+        let selected = region.expect("regional fit requires a selection");
+        let mut included = ndarray::Array2::from_elem(selected.included.dim(), false);
+        for &p in &valid {
+            included[p] = selected.included[p];
+        }
+        report(
+            input,
+            Selection::Map(included),
+            &data.values,
+            &data.sigma,
+            fit,
+        )
+    });
     let held = held
         .into_iter()
         .map(|(role, bound, determined)| {

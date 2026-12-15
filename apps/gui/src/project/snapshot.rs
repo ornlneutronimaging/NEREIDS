@@ -229,7 +229,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
     };
 
     let binning = state.active_binning();
-    ProjectSnapshot {
+    let mut snapshot = ProjectSnapshot {
         reports: nereids_io::project::ProjectReports {
             inputs: Some(crate::edits::saved(state)),
             fit: state
@@ -295,6 +295,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         max_iter: state.counts_max_iterations.min(u32::MAX as usize) as u32,
         temperature_k: state.temperature_k,
         fit_temperature: state.fit_temperature,
+        temperature_bounds: crate::panel_settings::temperature_bounds(state),
         fit_energy_scale: Some(state.fit_energy_scale),
         fit_energy_range: state.fit_energy_range,
         uncertainty_is_estimated: Some(state.uncertainty_is_estimated),
@@ -375,5 +376,15 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         endf_cache,
         endf_cache_notices: Vec::new(),
         provenance,
+    };
+    let panel = match state.fit_input {
+        FitInput::RawCounts => &mut snapshot.counts,
+        FitInput::NormalizedTransmission => &mut snapshot.transmission,
+    };
+    let mut reference = state.reference.clone();
+    if !state.reference_matches(&panel.spectrum.groups) {
+        reference.densities.clear();
     }
+    panel.reference = Some(reference);
+    snapshot
 }

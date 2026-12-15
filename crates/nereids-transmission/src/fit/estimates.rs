@@ -1,6 +1,46 @@
 use super::*;
 
+impl TransmissionFit {
+    pub fn bound_parameters(&self) -> impl Iterator<Item = &str> {
+        self.parameters
+            .iter()
+            .filter(|p| matches!(p.bound, ActiveBound::Lower | ActiveBound::Upper))
+            .map(|p| p.name.as_str())
+    }
+
+    pub fn errors_conditional(&self) -> bool {
+        self.bound_parameters().next().is_some()
+    }
+}
+
 impl Prepared<'_> {
+    pub(super) fn unbounded_at_zero(&self) -> bool {
+        let mut unbounded = false;
+        for &(role, parameter) in &self.entries {
+            let lower = match parameter {
+                Parameter::Fixed(value) => value,
+                Parameter::Free { lower, .. } => lower,
+            };
+            match role {
+                Role::Density(_) => {
+                    unbounded |= matches!(
+                        parameter,
+                        Parameter::Free {
+                            upper: f64::INFINITY,
+                            ..
+                        }
+                    );
+                }
+                Role::Normalization(0) | Role::Background(0..=3) if lower < 0. => return false,
+                Role::Normalization(1..=2) if !matches!(parameter, Parameter::Fixed(0.)) => {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        unbounded
+    }
+
     pub(super) fn estimates(
         &self,
         state: &LmState,

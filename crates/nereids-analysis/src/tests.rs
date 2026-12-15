@@ -1,5 +1,6 @@
 use super::*;
 mod adapters;
+mod pooled;
 use ndarray::{Array2, arr3};
 use nereids_core::units::EnergyScale;
 use nereids_io::spectrum::{SpectrumUnit::*, SpectrumValueKind::*};
@@ -116,7 +117,8 @@ fn defaults_and_quality() {
             }],
             path,
         );
-        assert_eq!(s.spectrum.temperature, Param::Fixed(293.6));
+        assert!(s.spectrum.temperature.is_none());
+        assert!(FitSettings::empty(path).spectrum.temperature.is_none());
         assert_eq!(
             s.spectrum.normalization,
             [
@@ -133,7 +135,7 @@ fn defaults_and_quality() {
             s.spectrum.groups[0].density,
             Param::Free {
                 start: 0.001,
-                lower: Some(0.),
+                lower: None,
                 upper: None
             }
         );
@@ -297,6 +299,7 @@ fn embedded_project_matches_library_calls() {
     let isotopes = Isotopes::from([((26, 56), rd.clone())]);
     let t = &project.transmission;
     let c = &project.counts;
+    pooled::check(&isotopes, t.clone());
     adapters::configurations(&d, &isotopes, t, c);
     adapters::descending_spectra(&d, &isotopes, t, &times);
     let selection = Selection::Pixel(0, 0);
@@ -490,9 +493,8 @@ fn embedded_project_matches_library_calls() {
                 upper: 2.,
             },
         }],
-        temperature: C::fixed(0.),
         reference_energy_ev: c.spectrum.reference_ev,
-        ..Default::default()
+        ..CountsConfig::new(C::fixed(0.))
     };
     let mut map_cfg = cfg.clone();
     map_cfg.keep_map_spectra = true;
@@ -577,6 +579,9 @@ fn embedded_project_matches_library_calls() {
     saved_cal.covariance = vec![vec![Some(0.25)]];
     project.reports.calibration = Some(CalibrationReport {
         provenance: None,
+        bound_parameters: vec![],
+        errors_conditional: false,
+        region_warning: None,
         flux_weighting: "uniform".into(),
         threads_used: Some(1),
         calibration: crate::calibration::save(&saved_cal),
@@ -750,7 +755,7 @@ fn embedded_project_matches_library_calls() {
         std::fs::copy(&path, output).unwrap();
     }
     let saved = load_project(&path).unwrap();
-    adapters::legacy_equal(&path, &saved);
+    adapters::saved_reports(&path, &saved);
     assert_eq!(
         saved.reports.fit.unwrap().predicted,
         project.reports.fit.unwrap().predicted
@@ -788,4 +793,6 @@ fn embedded_project_matches_library_calls() {
             .contains("results could not be read")
     );
     assert!(partial.sample_data.is_some());
+    assert!(partial.reports.map.is_none());
+    assert!(partial.reports.fit.is_some() && partial.reports.calibration.is_some());
 }

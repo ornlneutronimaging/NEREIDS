@@ -12,7 +12,7 @@ impl Parameter {
     pub fn density(start: f64) -> Self {
         Self::Free {
             start,
-            lower: 0.0,
+            lower: f64::NEG_INFINITY,
             upper: f64::INFINITY,
         }
     }

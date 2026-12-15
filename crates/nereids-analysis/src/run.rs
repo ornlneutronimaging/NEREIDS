@@ -86,6 +86,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) dataset: &'a Dataset,
     pub(crate) isotopes: &'a Isotopes,
     pub(crate) settings: &'a FitSettings,
+    pub(crate) temperature: Param,
     pub(crate) calibration: Option<&'a Calibration>,
     pub(crate) provenance: Arc<Provenance>,
     pub(crate) scale: nereids_core::units::EnergyScale,
@@ -262,6 +263,11 @@ impl<'a> Inputs<'a> {
             }
         }
         settings.validate()?;
+        let temperature = spec.temperature.ok_or_else(|| {
+            AnalysisError::Input(
+                "Supply the temperature in kelvin or its starting value for a free fit.".into(),
+            )
+        })?;
         let provenance = Arc::new(Provenance {
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
@@ -287,6 +293,7 @@ impl<'a> Inputs<'a> {
             dataset,
             isotopes,
             settings,
+            temperature,
             calibration,
             provenance,
             scale,
@@ -431,7 +438,32 @@ pub fn calibrate(
     if calibration.is_some() {
         settings.instrument = None;
     }
-    let settings = defaults::reference(settings, dataset.geometry)?;
+    let mut settings = defaults::reference(settings, dataset.geometry)?;
+    let known = settings.reference.take().unwrap_or_default();
+    let temperature = known
+        .temperature_k
+        .filter(|t| t.is_finite() && *t >= 0.)
+        .ok_or_else(|| AnalysisError::Input("Enter the reference temperature in kelvin.".into()))?;
+    settings.spectrum.temperature = Some(Param::Fixed(temperature));
+    let groups = &mut settings.spectrum.groups;
+    if known.densities.len() != groups.len() {
+        return Err(AnalysisError::Input(
+            "Supply one reference density per isotope or group.".into(),
+        ));
+    }
+    for (group, density) in groups.iter_mut().zip(known.densities) {
+        group.density = Param::Fixed(density.filter(|d| d.is_finite() && *d >= 0.).ok_or_else(
+            || {
+                AnalysisError::Input(
+                    format!(
+                        "Enter the reference density of {} in atoms/barn.",
+                        group.name
+                    )
+                    .into(),
+                )
+            },
+        )?);
+    }
     let inputs = Inputs::for_operation(
         dataset,
         reference,
@@ -447,9 +479,13 @@ pub fn calibrate(
     } else {
         settings.control(&notify)
     };
+    let mut region_warning = None;
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
-            transmission::calibrate(&inputs, &spectrum(dataset, selection)?, &control)?
+            let data = spectrum(dataset, selection)?;
+            let fit = transmission::calibrate(&inputs, &data, &control)?;
+            region_warning = data.region_warning;
+            fit
         }
         FitPath::Counts => counts::calibrate(&inputs, selection, &control)?,
     };
@@ -470,6 +506,7 @@ pub fn calibrate(
     }
     Ok(crate::report::calibration_report(
         (cal, stats),
+        region_warning,
         inputs.edges.is_some(),
         unweighted,
         inputs.provenance,
@@ -524,6 +561,7 @@ pub fn map_with_region(
             FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
         }
     }
+    out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);
@@ -666,6 +704,7 @@ pub fn predict_pixel_with_exclusions(
         }
     }
     let mut report = FitReport {
+        region_warning: map.region_warning.clone(),
         fitted_calibration: None,
         parameter_names: map.parameter_names.clone(),
         selection: Selection::Pixel(row, column),

@@ -282,13 +282,6 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.settings_changed();
     }
     ui.collapsing("Calibrate from a reference sample", |ui| {
-        if design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
-            ui.add(q::temperature_input(&mut state.temperature_k))
-        })
-        .changed()
-        {
-            state.settings_changed();
-        }
         super::analyze::reference(ui, state);
     });
 }

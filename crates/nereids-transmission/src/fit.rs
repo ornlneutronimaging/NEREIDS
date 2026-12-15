@@ -61,6 +61,7 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub region_warning: Option<&'static str>,
     pub max_pre_origin_fraction: f64,
     pub undetermined: Vec<Role>,
     pub dropped_infinite_sigma: usize,
@@ -223,6 +224,7 @@ impl<'a> Prepared<'a> {
         let mut count = 0;
         let mut resonance = self.lines.is_none();
         let mut previous_included = false;
+        let mut positive = false;
         for i in 0..len {
             if data.excluded.is_some_and(|m| m[i]) {
                 previous_included = false;
@@ -234,6 +236,7 @@ impl<'a> Prepared<'a> {
             if !(data.sigma[i].is_finite() && data.sigma[i] > 0.) {
                 return Err(TransmissionError::InvalidSigma { point: i });
             }
+            positive |= data.transmission[i] > 0.;
             count += 1;
             if let Some(lines) = &self.lines {
                 resonance |= lines[i].at_point || (previous_included && lines[i].from_previous);
@@ -251,6 +254,9 @@ impl<'a> Prepared<'a> {
         }
         if count == 0 {
             return Err(TransmissionError::InvalidInput);
+        }
+        if !positive && self.unbounded_at_zero() {
+            return Err(TransmissionError::NoPositiveTransmission);
         }
         Ok(())
     }
@@ -388,6 +394,7 @@ impl<'a> Prepared<'a> {
                 max_pre_origin_fraction.max(model.pre_origin_fraction(p, mask)?);
         }
         Ok(TransmissionFit {
+            region_warning: None,
             max_pre_origin_fraction,
             undetermined: self
                 .entries
@@ -560,9 +567,9 @@ fn fit_cached<'a>(
 mod estimates;
 mod map;
 pub use map::{
-    PixelAxis, Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
-    map_transmission_with_control, map_transmission_with_region, visit_transmission_map,
-    visit_transmission_pixels,
+    PixelAxis, Progress, RegionNuisance, RegionSpectrum, TransmissionCube, TransmissionMap,
+    map_transmission, map_transmission_with_control, map_transmission_with_region,
+    visit_transmission_map, visit_transmission_pixels, visit_transmission_pixels_with_spectrum,
 };
 
 pub struct Reference<'a> {
@@ -767,6 +774,7 @@ pub fn calibrate_transmission_with_control(
     Ok((
         result,
         CalibrationStatistics {
+            bound_parameters: fit.bound_parameters().map(str::to_owned).collect(),
             uniform_fallback_bins: 0,
             max_pre_origin_fraction: fit.max_pre_origin_fraction,
             threads_used: 1,

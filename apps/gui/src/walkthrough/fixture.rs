@@ -207,7 +207,7 @@ pub(super) fn generate(dir: &Path) -> PathBuf {
     path
 }
 
-pub(super) fn material(z: u32, a: u32) -> nereids_endf::resonance::ResonanceData {
+pub(crate) fn material(z: u32, a: u32) -> nereids_endf::resonance::ResonanceData {
     use nereids_endf::resonance::{
         LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
     };

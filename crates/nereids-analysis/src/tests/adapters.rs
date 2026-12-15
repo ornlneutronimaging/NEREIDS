@@ -2,9 +2,48 @@ use super::*;
 use crate::run::Inputs;
 use nereids_transmission::{Instrument, Parameter as T};
 
-pub(super) fn legacy_equal(path: &std::path::Path, saved: &nereids_io::project::ProjectSnapshot) {
+pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project::ProjectSnapshot) {
     use hdf5::types::VarLenUnicode;
-    let copy = path.with_file_name("equal.h5");
+    let copy = path.with_file_name("reports.h5");
+    std::fs::copy(path, &copy).unwrap();
+    let read_fit = |record: &str| {
+        let file = hdf5::File::open_rw(&copy).unwrap();
+        file.unlink("results/fit_report").unwrap();
+        file.new_dataset_builder()
+            .with_data(record.as_bytes())
+            .deflate(4)
+            .create("results/fit_report")
+            .unwrap();
+        drop(file);
+        let loaded = load_project(&copy).unwrap();
+        assert_eq!(loaded.load_notice, None);
+        assert!(loaded.reports.map.is_some() && loaded.reports.calibration.is_some());
+        loaded.reports.fit.unwrap()
+    };
+    let record = include_str!("fit-report.ron");
+    let fit = read_fit(record);
+    assert_eq!(
+        fit.provenance.settings.spectrum.temperature,
+        Some(Param::Fixed(0.))
+    );
+    let free = "temperature:Free(start:321.5,lower:Some(1.0),upper:None),";
+    let replaced = |field| {
+        read_fit(&record.replace("temperature:Fixed(0.0),", field))
+            .provenance
+            .settings
+            .spectrum
+            .temperature
+    };
+    assert_eq!(replaced(free), Some(defaults::free(321.5, Some(1.), None)));
+    assert_eq!(
+        replaced("temperature:Fixed(293.6),"),
+        Some(Param::Fixed(293.6))
+    );
+    assert_eq!(replaced(""), None);
+    assert_eq!(fit.predicted, [0.4999999999999999; 16]);
+    assert_eq!(fit.estimates[0].bound, nereids_core::records::Bound::Free);
+    assert_eq!(fit.estimates[0].standard_error, Some(0.043301270189221946));
+
     std::fs::copy(path, &copy).unwrap();
     {
         let file = hdf5::File::open_rw(&copy).unwrap();
@@ -25,7 +64,7 @@ pub(super) fn legacy_equal(path: &std::path::Path, saved: &nereids_io::project::
     );
     assert!(notice.contains("Equal"), "{notice}");
     let reports = loaded.reports;
-    assert!(reports.fit.is_none() && reports.map.is_none() && reports.calibration.is_none());
+    assert!(reports.fit.is_none() && reports.map.is_some() && reports.calibration.is_some());
     assert_eq!(loaded.sample_data, saved.sample_data);
     assert_eq!(loaded.open_beam_data, saved.open_beam_data);
     assert_eq!(loaded.counts, saved.counts);
@@ -52,6 +91,22 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         )
         .unwrap_err();
         assert!(error.to_string().contains("instrument response"));
+        let mut settings = if path == FitPath::Counts { c } else { t }.clone();
+        settings.spectrum.temperature = base.spectrum.temperature;
+        let error = Inputs::new(d, isotopes, &settings, None).err().unwrap();
+        assert!(error.to_string().contains("temperature"));
+        let mut settings = if path == FitPath::Counts { c } else { t }.clone();
+        settings.spectrum.calibrate_time_zero = true;
+        let error = calibrate(
+            d,
+            &Selection::Pixel(0, 0),
+            isotopes,
+            &settings,
+            None,
+            &|_, _, _| false,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("reference temperature"));
         calibration::select_instrument(&mut base, None, || {
             calibration::gaussian(d.geometry.flight_path_m.unwrap(), 1., 0.01).map(Some)
         })
@@ -149,11 +204,11 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         lower: Some(0.),
         upper: None,
     };
-    settings.spectrum.temperature = Param::Free {
+    settings.spectrum.temperature = Some(Param::Free {
         start: 310.,
         lower: Some(1.),
         upper: None,
-    };
+    });
     settings.spectrum.reference_ev = Some(4.);
     settings.background[3] = Param::Free {
         start: 0.2,
@@ -239,11 +294,11 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
     };
     let mut settings = c.clone();
     settings.spectrum.groups[0].density = Param::Fixed(0.125);
-    settings.spectrum.temperature = Param::Free {
+    settings.spectrum.temperature = Some(Param::Free {
         start: 350.,
         lower: Some(200.),
         upper: Some(500.),
-    };
+    });
     settings.spectrum.reference_ev = Some(5.);
     settings.spectrum.excluded = vec![false; data.shape().0];
     settings.spectrum.excluded[0] = true;

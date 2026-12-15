@@ -96,8 +96,9 @@ pub struct ProjectSnapshot {
 
     pub fit_input: String,
     pub max_iter: u32,
-    pub temperature_k: f64,
+    pub temperature_k: Option<f64>,
     pub fit_temperature: bool,
+    pub temperature_bounds: settings::TemperatureBounds,
     /// Vary detector time zero and flight path.
     pub fit_energy_scale: Option<bool>,
     /// Fit energy interval in eV, with no restriction when absent.
@@ -287,8 +288,9 @@ impl Default for ProjectSnapshot {
             event_width: 0,
             fit_input: "raw_counts".into(),
             max_iter: 0,
-            temperature_k: 0.0,
+            temperature_k: None,
             fit_temperature: false,
+            temperature_bounds: [None; 2],
             fit_energy_scale: None,
             fit_energy_range: None,
             resolution_enabled: false,
@@ -594,21 +596,11 @@ pub fn read_project(
             )?;
         }
     }
+    settings::restore_temperature(&file, &mut snap)?;
     read_intermediate(&file, &mut snap)?;
     read_results(&file, &mut snap)?;
     if snap.schema_version == PROJECT_SCHEMA_VERSION {
-        match reports::load(&file) {
-            Ok(reports) => snap.reports = reports,
-            Err(error) => {
-                let notice = snap.load_notice.get_or_insert_with(String::new);
-                if !notice.is_empty() {
-                    notice.push(' ');
-                }
-                notice.push_str(&format!(
-                    "Saved analysis results could not be read. {error}"
-                ));
-            }
-        }
+        snap.reports = reports::load(&file, &mut snap.load_notice);
     }
     read_endf_cache_into(&file, &mut snap)?;
     read_provenance_into(&file, &mut snap)?;

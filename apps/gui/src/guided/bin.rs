@@ -127,6 +127,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
                 ),
             );
             state.sample_data = Some(Arc::new(data.counts));
+            state.sample_loaded();
             super::load::pair_open_beam(state, Some(&params));
             state.applied_event_params = Some(params);
         }

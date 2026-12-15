@@ -41,8 +41,7 @@ fn data(n: usize) -> CountsData {
 fn config() -> CountsConfig {
     CountsConfig {
         groups: vec![group(2.0)],
-        temperature: Parameter::fixed(0.0),
-        ..CountsConfig::default()
+        ..CountsConfig::new(Parameter::fixed(0.0))
     }
 }
 fn close(a: f64, b: f64, tol: f64) {
@@ -60,6 +59,11 @@ fn density_gain_and_log_transmission_variance() {
     );
     close(f.expected_open[0], 100., 1e-5);
     assert_eq!(f.degrees_of_freedom, 0);
+    let mut weak = data(1);
+    weak.sample[0] = 240;
+    let signed = fit_counts(&weak, &calibration(), &config()).unwrap();
+    close(signed.densities[0], -1.2_f64.ln() / 2., 1e-8);
+    grid::empty_arm_density();
     let mut sparse = data(5);
     sparse.open.fill(0);
     sparse.sample[1] = 0;
@@ -611,12 +615,11 @@ fn pooled_temperature_region() {
         .collect();
     let config = CountsConfig {
         groups,
-        temperature: Parameter {
+        ..CountsConfig::new(Parameter {
             initial: 296.,
             lower: 1.,
             upper: f64::INFINITY,
-        },
-        ..Default::default()
+        })
     };
     let fit = fit_counts(&data, &calibration, &config).unwrap();
     for ((n, error), truth) in fit

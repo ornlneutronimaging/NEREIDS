@@ -8,11 +8,14 @@ fn fits_embedded_project_in_both_panels() {
     let state = &mut app.state;
     let temp = tempfile::tempdir().unwrap();
     let fixture = crate::walkthrough::copy_fixture(temp.path(), "single-pixel.h5");
+    confirm_free_temperature(&fixture);
+    state.reference.temperature_k = Some(300.);
     crate::project::load_project_from_path(state, &fixture);
     crate::jobs::wait(state);
     assert!(state.response_missing());
     let notice = &state.notices.latest;
     assert!(notice.summary.contains("No instrument response"));
+    assert_eq!(state.reference.temperature_k, None);
     assert_eq!(state.fit_input, FitInput::NormalizedTransmission);
     assert!(state.proton_charge_sample.is_none() && state.proton_charge_ob.is_none());
     assert!(state.notices.latest.detail.contains("no exposure"));
@@ -33,6 +36,16 @@ fn fits_embedded_project_in_both_panels() {
         (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
         "{result:?}"
     );
+    state.transmission_settings.spectrum.calibrate_time_zero = true;
+    let missing = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
+    assert!(missing.to_string().contains("reference temperature"));
+    state.reference.temperature_k = Some(0.);
+    let missing = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
+    assert!(missing.to_string().contains("reference density"));
+    state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
+    state.reference.densities = vec![Some(0.4)];
+    let worker = crate::jobs::snapshot(state)();
+    crate::guided::analyze::calibrate_pixel(&worker).unwrap();
     state.transmission_settings.spectrum.calibrate_time_zero = false;
     state.transmission_settings.spectrum.calibrate_flight_path = false;
     let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
@@ -229,4 +242,68 @@ fn fits_embedded_project_in_both_panels() {
     assert_eq!(out.path().read_dir().unwrap().count(), 0);
     state.map_cursor = Some((0, 0));
     assert!(state.export_kind().is_some());
+}
+
+fn confirm_free_temperature(fixture: &std::path::Path) {
+    use nereids_io::project::{save_project, settings::FitParameter::Free};
+    let mut snap = nereids_analysis::load_project(fixture).unwrap();
+    let free = |start| Free {
+        start,
+        lower: Some(1.),
+        upper: Some(650.),
+    };
+    snap.transmission.spectrum.temperature = Some(free(293.6));
+    snap.endf_cache[0].1 = crate::walkthrough::fixture::material(26, 56);
+    snap.flight_path_m = 45.;
+    snap.isotope_density[0] = 0.0004;
+    snap.transmission.spectrum.groups[0].density = nereids_analysis::defaults::density(0.0004);
+    let file = fixture.with_file_name("free.h5");
+    save_project(&file, &snap).unwrap();
+    hdf5::File::open_rw(&file)
+        .unwrap()
+        .unlink("config/temperature_entered")
+        .unwrap();
+    let mut app = NereidsApp::new(&egui::Context::default(), None);
+    let s = &mut app.state;
+    crate::project::load_project_from_path(s, &file);
+    crate::jobs::wait(s);
+    assert_eq!(s.temperature_k, None);
+    assert!(s.fit_temperature);
+    assert!(
+        s.notices.latest.detail.contains("Transmission")
+            && s.notices.latest.detail.contains("293.6 K")
+    );
+    s.set_counts_charge_ratio_override(Some(1.));
+    s.transmission_settings.instrument =
+        Some(nereids_analysis::TransmissionInstrument::NoBroadening);
+    s.selected_pixel = Some((0, 0));
+    run(s, Selection::Pixel);
+    crate::jobs::wait(s);
+    assert!(
+        s.notices.latest.detail.contains("temperature"),
+        "{}",
+        s.notices.latest.detail
+    );
+    assert!(s.pixel_fit_result.is_none());
+    s.set_fit_input(FitInput::RawCounts);
+    s.set_fit_input(FitInput::NormalizedTransmission);
+    assert!(s.fit_temperature && s.temperature_k.is_none());
+    s.temperature_k = Some(301.);
+    run(s, Selection::Pixel);
+    crate::jobs::wait(s);
+    let result = s
+        .pixel_fit_result
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", s.notices.latest.detail));
+    assert_eq!(
+        result
+            .report
+            .as_ref()
+            .unwrap()
+            .provenance
+            .settings
+            .spectrum
+            .temperature,
+        Some(free(301.))
+    );
 }

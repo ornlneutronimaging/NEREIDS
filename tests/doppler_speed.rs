@@ -176,9 +176,8 @@ fn seeded_multilevel_detector_timing() {
     let calibration = counts::Calibration::new(scale, resolution);
     let mut cfg = counts::CountsConfig {
         groups: vec![group.clone()],
-        temperature: fixed(296.),
         normalization: [bound(1.01, 0.8, 1.2), fixed(0.), fixed(0.)],
-        ..Default::default()
+        ..counts::CountsConfig::new(fixed(296.))
     };
     timed(
         &mut overruns,
@@ -361,7 +360,7 @@ fn moderator_window_calibration() {
                 members: vec![(material.clone(), 1.)],
                 density: counts::Parameter::fixed(density),
             }],
-            ..Default::default()
+            ..counts::CountsConfig::new(counts::Parameter::fixed(293.6))
         };
         let free = |start, lower, upper| Free {
             start,

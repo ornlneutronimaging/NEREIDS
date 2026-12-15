@@ -17,7 +17,7 @@ for run in [ref, sample]:
     nr.require_matching_edges(edges, run.tof_edges_us)
 ```
 
-Every fit, map and calibration needs a response. This synthetic iron example explicitly chooses no broadening for the reference and uses the resulting calibration for both maps. For measured data, load the material evaluation with `nr.load_endf_file` or `nr.load_endf`. Supply the reference density in atoms/barn and temperature in kelvin. Scalar geometry starts a calibration with the [shared bounds](defaults.md). An explicit triple sets a start, lower bound and upper bound and holds companion scalars constant.
+Every fit, map and calibration needs a response. This synthetic iron example explicitly chooses no broadening for the reference and uses the resulting calibration for both maps. For measured data, load the material evaluation with `nr.load_endf_file` or `nr.load_endf`. Supply each reference density in atoms/barn and the reference temperature in kelvin. Both are required and held fixed during calibration. Sample fit starting values are independent. Scalar geometry starts a calibration with the [shared bounds](defaults.md). An explicit triple sets a start, lower bound and upper bound and holds companion scalars constant.
 
 ```python
 iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
@@ -30,7 +30,7 @@ Path("calibration.json").write_text(json.dumps(cal.as_dict(), allow_nan=False))
 geometry = nr.Calibration.from_dict(json.loads(Path("calibration.json").read_text()))
 ```
 
-Both fitting paths accept this calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `background` for beam that bypasses the sample. The five coefficient planes in `counts_map.background_maps` have shape (5, row, column). Raw counts remain in increasing detector-time order with shape (bin, row, column). Supply the sample-to-beam exposure ratio `c` for each pair, here `1.` for equal exposures, or pass `proton_charges=(sample_charge, beam_charge)`. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
+Both fitting paths accept this calibration. Supply the sample temperature in kelvin for each map, even when using a calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `background` for beam that bypasses the sample. The five coefficient planes in `counts_map.background_maps` have shape (5, row, column). Raw counts remain in increasing detector-time order with shape (bin, row, column). Supply the sample-to-beam exposure ratio `c` for each pair, here `1.` for equal exposures, or pass `proton_charges=(sample_charge, beam_charge)`. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
 
 ```python
 material = [(iron, .00012)]

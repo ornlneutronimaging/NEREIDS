@@ -22,7 +22,7 @@ fn settings_calibration_and_edges() {
         FitParameter::Fixed(0.03),
         FitParameter::Fixed(0.),
     ]));
-    source.counts.spectrum.temperature = FitParameter::Fixed(315.);
+    source.counts.spectrum.temperature = Some(FitParameter::Fixed(315.));
     source.counts.spectrum.excluded = vec![false, true];
     source.counts.uniform_flux = true;
     source.measured_edges_us = Some(vec![1., 3., 7.]);
@@ -89,6 +89,47 @@ fn settings_calibration_and_edges() {
         );
     }
     assert_eq!(saved.load_notice, None);
+    source.fit_input = "normalized_transmission".into();
+    for t in [293.6, 296., 315.] {
+        source.transmission.spectrum.temperature = Some(FitParameter::Free {
+            start: t,
+            lower: Some(1.),
+            upper: None,
+        });
+        source.counts.spectrum.temperature = Some(FitParameter::Fixed(t));
+        save_project(&path, &source).unwrap();
+        let new = load_project(&path).unwrap();
+        assert_eq!(new.transmission, source.transmission);
+        assert_eq!(new.counts, source.counts);
+        assert_eq!(new.temperature_k, Some(t));
+        assert_eq!(new.load_notice, None);
+        hdf5::File::open_rw(&path)
+            .unwrap()
+            .unlink("config/temperature_entered")
+            .unwrap();
+        let old = load_project(&path).unwrap();
+        let expected = (t == 315.).then_some(t);
+        assert!(old.fit_temperature);
+        assert_eq!(old.temperature_k, expected);
+        assert_eq!(
+            old.counts.spectrum.temperature,
+            expected.map(FitParameter::Fixed)
+        );
+        assert_eq!(
+            old.transmission.spectrum.temperature,
+            source
+                .transmission
+                .spectrum
+                .temperature
+                .filter(|_| t == 315.)
+        );
+        assert_eq!(
+            old.load_notice
+                .unwrap_or_default()
+                .contains(&format!("{t} K")),
+            t != 315.
+        );
+    }
 }
 
 #[test]
@@ -96,8 +137,11 @@ fn legacy_project_and_truncation() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../nereids-io/tests/data/project-v1.h5");
     let snap = load_project(&path).unwrap();
-    assert_eq!(snap.temperature_k, 321.);
-    assert_eq!(snap.counts.spectrum.temperature, FitParameter::Fixed(321.));
+    assert_eq!(snap.temperature_k, Some(321.));
+    assert_eq!(
+        snap.counts.spectrum.temperature,
+        Some(FitParameter::Fixed(321.))
+    );
     assert_eq!(snap.counts.max_iterations, 125);
     assert_eq!(
         snap.load_notice.as_deref(),
@@ -107,6 +151,23 @@ fn legacy_project_and_truncation() {
     );
     assert_eq!(snap.counts_charge_ratio_override, None);
     let dir = tempfile::tempdir().unwrap();
+    let preset = dir.path().join("preset.h5");
+    std::fs::copy(&path, &preset).unwrap();
+    hdf5::File::open_rw(&preset)
+        .unwrap()
+        .group("config/solver")
+        .unwrap()
+        .attr("temperature_k")
+        .unwrap()
+        .write_scalar(&296.0_f64)
+        .unwrap();
+    let migrated = load_project(&preset).unwrap();
+    assert_eq!(migrated.temperature_k, None);
+    assert!(
+        migrated.counts.spectrum.temperature.is_none()
+            && migrated.transmission.spectrum.temperature.is_none()
+    );
+    assert!(migrated.load_notice.unwrap().contains("296 K"));
     let truncated = dir.path().join("truncated.h5");
     std::fs::write(&truncated, &std::fs::read(&path).unwrap()[..64]).unwrap();
     assert!(matches!(

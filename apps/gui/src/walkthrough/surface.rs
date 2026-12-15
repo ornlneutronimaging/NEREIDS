@@ -337,10 +337,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     }
     let set_temperature = kind == InputMode::Hdf5Histogram;
     if set_temperature {
-        gui.get_by_label("Calibrate from a reference sample")
-            .click_accesskit();
-        gui.run_steps(12);
-        number(gui, "Temperature", 305.);
+        configuration::reference_inputs(gui);
     }
     press(gui, "Continue to Normalize");
     if access::matrix() && !is_transmission {
@@ -365,8 +362,11 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         FitInput::RawCounts
     };
     assert_eq!(gui.state().state.fit_input, expected);
-    if !set_temperature {
-        check_defaults(gui);
+    check_defaults(gui);
+    if set_temperature {
+        experiment::set_temperature(gui, 305.);
+    } else {
+        experiment::set_temperature(gui, 293.6);
     }
     access::walk(gui);
     let preview = |gui: &Gui| {
@@ -396,19 +396,16 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         access::analysis_dialogs(gui);
     }
     if set_temperature {
+        let fit = gui.state().state.pixel_fit_result.as_ref().unwrap();
         assert_eq!(
-            gui.state()
-                .state
-                .pixel_fit_result
-                .as_ref()
-                .unwrap()
-                .report
+            fit.report
                 .as_ref()
                 .unwrap()
                 .provenance
                 .settings
                 .spectrum
                 .temperature
+                .unwrap()
                 .start(),
             305.
         );
@@ -426,7 +423,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         save(gui, &saved);
         pick(gui, "Open project", &saved);
         gui.get_by_label("Temperature changed since this fit.");
-        assert_eq!(gui.state().state.temperature_k, 311.);
+        assert_eq!(gui.state().state.temperature_k, Some(311.));
         let roi = crate::state::RoiSelection {
             y_start: 0,
             y_end: 1,
@@ -649,7 +646,7 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
 pub(super) fn check_defaults(gui: &Gui) {
     use nereids_analysis::defaults;
     let state = &gui.state().state;
-    assert_eq!(state.temperature_k, defaults::TEMPERATURE_K);
+    assert!(state.temperature_k.is_none());
     assert!(!state.fit_temperature);
     let panel = match state.fit_input {
         FitInput::RawCounts => crate::panel_settings::counts(state),
@@ -701,6 +698,9 @@ fn extras(gui: &mut Gui) {
     }
     combo(gui, "Map", "Fit status");
     access::walk(gui);
+    if gui.state().state.input_mode == InputMode::TiffPair {
+        gui.get_by_label("0.000 ± 0.013");
+    }
     access::pixels(gui);
     for name in ["Residuals", "Provenance", "Export", "Summary"] {
         press(gui, name);
@@ -766,9 +766,9 @@ fn extras(gui: &mut Gui) {
 }
 
 #[derive(Clone, Default)]
-struct Layout {
+pub(super) struct Layout {
     title: Option<(egui::Rect, egui::Rect)>,
-    fields: Vec<(egui::Rect, egui::Rect)>,
+    pub(super) fields: Vec<(egui::Rect, egui::Rect)>,
     cards: Vec<egui::Rect>,
     plot: Option<egui::Rect>,
 }

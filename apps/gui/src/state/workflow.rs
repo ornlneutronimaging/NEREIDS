@@ -325,3 +325,29 @@ pub(crate) struct DetectTraceEntry {
     pub(crate) resonance_data: Option<Arc<ResonanceData>>,
     pub(crate) endf_status: EndfStatus,
 }
+
+impl AppState {
+    pub(crate) fn measurement(&self) -> Option<(InputMode, PathBuf)> {
+        let path = match self.input_mode {
+            InputMode::TiffPair | InputMode::TransmissionTiff => self.sample_path.as_ref(),
+            InputMode::Hdf5Histogram | InputMode::Hdf5Event => self.hdf5_path.as_ref(),
+        }
+        .or(self.project_file_path.as_ref())?;
+        Some((
+            self.input_mode,
+            path.canonicalize().unwrap_or_else(|_| path.clone()),
+        ))
+    }
+
+    pub(crate) fn sample_loaded(&mut self) {
+        if let Some(source) = self.measurement()
+            && self
+                .reference_source
+                .replace(source.clone())
+                .is_some_and(|previous| previous != source)
+        {
+            self.reference = Default::default();
+            self.reference_groups.clear();
+        }
+    }
+}

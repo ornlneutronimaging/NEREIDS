@@ -62,7 +62,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
     } else if state.target == Selection::Region && state.rois.is_empty() {
         Some("Shift-drag on the image to draw a region.")
     } else {
-        super::blocked(state, crate::state::GuidedStep::Analyze)
+        fit_blocked(state)
     };
     if super::title(ui, state, label, reason) {
         run_selected(state);
@@ -189,11 +189,20 @@ fn target_name(target: Selection) -> &'static str {
     }
 }
 
+fn fit_blocked(state: &AppState) -> Option<&'static str> {
+    super::blocked(state, crate::state::GuidedStep::Analyze).or_else(|| {
+        state
+            .temperature_k
+            .is_none()
+            .then_some("Enter the sample temperature in kelvin.")
+    })
+}
+
 pub(crate) fn run_selected(state: &mut AppState) {
     if crate::jobs::busy(state) {
         return;
     }
-    if let Some(message) = super::blocked(state, crate::state::GuidedStep::Analyze) {
+    if let Some(message) = fit_blocked(state) {
         state
             .notices
             .refuse(state.guided_step, None, message.into());
@@ -304,11 +313,30 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 }
                 changed = true;
             }
+            if state.expert
+                && let Param::Free { lower, upper, .. } = &mut group.density
+                && (lower.is_none() || *lower == Some(0.))
+                && upper.is_none_or(|v| v > 0.)
+            {
+                let mut bounded = lower.is_some();
+                let bound = ui.checkbox(&mut bounded, "≥ 0").on_hover_text(
+                    "A zero lower bound can raise the mean density of a weak component.",
+                );
+                ui.ctx().accesskit_node_builder(bound.id, |node| {
+                    node.set_label(format!("Nonnegative {} density", group.name))
+                });
+                if bound.changed() {
+                    *lower = bounded.then_some(0.);
+                    changed = true;
+                }
+            }
             ui.separator();
         }
         let value = format!(
             "{} · {}",
-            q::TEMPERATURE.with_unit(state.temperature_k),
+            state
+                .temperature_k
+                .map_or_else(|| "Enter value".into(), |t| q::TEMPERATURE.with_unit(t)),
             if state.fit_temperature {
                 "Free"
             } else {
@@ -317,7 +345,13 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
         );
         let mut temperature = |ui: &mut egui::Ui| {
             changed |= design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
-                ui.add(q::temperature_input(&mut state.temperature_k))
+                design::optional_number(
+                    ui,
+                    &mut state.temperature_k,
+                    0.1,
+                    q::TEMPERATURE,
+                    0.0..=f64::MAX,
+                )
             })
             .changed();
             changed |= ui
@@ -410,6 +444,43 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         });
     }
     fit_input_picker(ui, state);
+    let panel = if display_as_counts(state) {
+        &state.counts_settings
+    } else {
+        &state.transmission_settings
+    };
+    let groups = crate::panel_settings::groups(state, &panel.spectrum);
+    if !state.reference_matches(&groups) {
+        state.reference.densities = vec![None; groups.len()];
+        state.reference_groups = groups;
+    }
+    design::field(ui, "Reference temperature", q::TEMPERATURE.unit, "", |ui| {
+        design::optional_number(
+            ui,
+            &mut state.reference.temperature_k,
+            0.1,
+            q::TEMPERATURE,
+            0.0..=f64::MAX,
+        )
+    });
+    for (group, value) in state
+        .reference_groups
+        .iter()
+        .zip(&mut state.reference.densities)
+    {
+        design::field(
+            ui,
+            &group.name,
+            q::DENSITY.unit,
+            "Reference density",
+            |ui| design::optional_number(ui, value, 0.00001, q::DENSITY, 0.0..=f64::MAX),
+        );
+    }
+    let complete = state.reference.temperature_k.is_some()
+        && state.reference.densities.iter().all(Option::is_some);
+    if !complete {
+        ui.label("Enter the reference temperature and each reference density.");
+    }
     let settings = if display_as_counts(state) {
         &mut state.counts_settings.spectrum
     } else {
@@ -422,7 +493,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if crate::theme::control(
         ui,
-        state.job.is_none() && !state.response_missing(),
+        state.job.is_none() && !state.response_missing() && complete,
         egui::Button::new("Calibrate reference pixel"),
     )
     .clicked()
@@ -459,6 +530,11 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         ui.label("Wait for the current job before calibrating.");
     }
     if let Some(c) = &state.calibration {
+        if let Some(report) = &state.calibration_report
+            && report.errors_conditional
+        {
+            results::conditional_errors(ui, &report.bound_parameters.join(", "));
+        }
         results::calibration_summary(ui, c);
         if state
             .calibration_report
@@ -587,6 +663,8 @@ mod fit_input_tests {
         state.proton_charge_sample = Some(1.);
         state.proton_charge_ob = Some(1.);
         let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
+        assert!(saved["temperature_k"].is_null());
+        crate::state::session_temperature_round_trip(&mut state);
         saved.as_object_mut().unwrap().remove("fit_input");
         for (method, counts) in [("LevenbergMarquardt", false), ("PoissonKL", true)] {
             saved["solver_method"] = method.into();

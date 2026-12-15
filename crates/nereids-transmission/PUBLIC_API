@@ -9,7 +9,7 @@ let density = Parameter::Free { start: 0.0, lower: -0.01, upper: 0.2 };
 
 ```rust
 use nereids_transmission::Parameter;
-assert!(matches!(Parameter::density(0.1), Parameter::Free { start: 0.1, lower: 0.0, .. }));
+assert!(matches!(Parameter::density(0.1), Parameter::Free { start: 0.1, lower: f64::NEG_INFINITY, upper: f64::INFINITY }));
 ```
 
 ## Normalization
@@ -638,5 +638,18 @@ fn held_count(cube: &TransmissionCube, config: &TransmissionConfig, region: &Reg
     let progress = Progress { cancel: &|_, _| false };
     let (_, held) = visit_transmission_map(cube, config, &progress, Some(region), &FitControl::new(500), |_, _| {})?;
     Ok(held.len())
+}
+```
+
+## visit_transmission_pixels
+
+```rust
+use nereids_transmission::fit::*;
+fn fit_pixels(axis: PixelAxis, config: &TransmissionConfig, values: &[Vec<f64>], sigma: &[Vec<f64>])
+    -> Result<(), TransmissionError> {
+    let progress = Progress { cancel: &|_, _| false };
+    visit_transmission_pixels(axis, config, &progress, None, &FitControl::new(500),
+        |i| Ok((&values[i], &sigma[i], None::<&[bool]>)), |_, _, _| {})?;
+    Ok(())
 }
 ```

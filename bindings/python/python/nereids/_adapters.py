@@ -164,18 +164,23 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
                      flight_path_m=nominal_path, sigma=None if counts else other, unweighted=unweighted,
                      open_beam=other if counts else None, pixel_mask=dead_pixels, detected_pixels=detected_pixels, proton_charges=proton_charges,
                      exposure_ratio=c, incident_flux=incident_flux, detect_pixels=detect_pixels, endf_library=endf_library)
-    items = groups if isotopes is None else isotopes
+    items = list(groups if isotopes is None else isotopes)
     settings = defaults.fit(data, items, path)
     spec = settings.spectrum
     n = len(spec.groups)
     for options in (density_bounds, density_free, initial_densities):
         if options is not None and len(options) != n:
             raise _input("Supply one density, bound pair and fit flag per component.")
+    if calibrating:
+        densities = [item[1] if isinstance(item, tuple) else None for item in items]
+        if initial_densities is not None:
+            densities = list(initial_densities)
+        settings.reference = a._Record(temperature_k=temperature_k, densities=densities)
     for i, group in enumerate(spec.groups):
         vary = density_free[i] if density_free is not None else group.density.vary and not fix_densities
         group.density = _edit(group.density, None if initial_densities is None else initial_densities[i],
                               vary and not calibrating, None if density_bounds is None else density_bounds[i])
-    if fit_temperature or temperature_k is not None:
+    if temperature_k is not None:
         base = a._wrap(_policy["free_temperature"]) if fit_temperature else spec.temperature
         spec.temperature = _edit(base, temperature_k, fit_temperature, temperature_bounds)
     if normalization is not None:
@@ -236,6 +241,7 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
         return report.calibration, {"provenance": report.provenance.as_dict(), key: report.statistic,
             "degrees_of_freedom": report.degrees_of_freedom,
+            "bound_parameters": report.bound_parameters, "errors_conditional": report.errors_conditional,
             "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
             "flux_weighting": report.flux_weighting, "uniform_fallback_bins": report.grid.uniform_fallback_bins,
             "max_pre_origin_fraction": report.grid.max_pre_origin_fraction,
@@ -298,6 +304,7 @@ def legacy_fit(report, keep=True):
         result.fitted_background = [named[k].value if k in named else None for k in ("OpenBackground", "SampleBackground")]
 
     else:
+        result.region_warning = report.region_warning
         result.errors_scaled_by_residual_variance = report.errors_scaled_by_residual_variance
 
         result.values = [e.value for e in estimates]
@@ -310,6 +317,8 @@ def legacy_fit(report, keep=True):
         result.dropped_infinite_sigma = report.dropped_bins
     result.termination = _policy["termination"][report.termination]
     result.active_bounds = [e.bound.lower() for e in estimates]
+    result.bound_parameters = report.bound_parameters
+    result.errors_conditional = report.errors_conditional
     return result
 
 

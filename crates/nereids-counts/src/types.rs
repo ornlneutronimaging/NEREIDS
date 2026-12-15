@@ -34,7 +34,7 @@ impl Parameter {
 #[derive(Clone, Debug)]
 pub struct CountsGroup {
     pub members: Vec<(Arc<ResonanceData>, f64)>,
-    /// A negative lower bound avoids upward bias in weak-component density maps.
+    /// Areal density in atoms per barn, unbounded by default.
     pub density: Parameter,
 }
 
@@ -44,7 +44,7 @@ impl CountsGroup {
             members,
             density: Parameter {
                 initial,
-                lower: 0.0,
+                lower: f64::NEG_INFINITY,
                 upper: f64::INFINITY,
             },
         }
@@ -73,13 +73,13 @@ pub struct CountsConfig {
     pub keep_map_spectra: bool,
 }
 
-impl Default for CountsConfig {
-    fn default() -> Self {
+impl CountsConfig {
+    pub fn new(temperature: Parameter) -> Self {
         Self {
             moderator: None,
             pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: vec![],
-            temperature: Parameter::fixed(293.6),
+            temperature,
             uniform_flux: false,
             incident_flux: None,
             nodes_per_bin: 4,
@@ -217,6 +217,10 @@ pub enum CountsError {
         parameter: String,
         reason: &'static str,
     },
+    #[error(
+        "Cannot estimate a finite density without {0} counts. Include bins with counts in both arms."
+    )]
+    EmptyDensityArm(&'static str),
     #[error("no included counts")]
     NoCounts,
     #[error("Invalid {quantity} ({value}) for the {arm} arm at bin {bin}, time {time_us} µs.")]
@@ -357,4 +361,26 @@ pub struct CountPrediction {
     pub sample: Vec<f64>,
     pub transmission: Vec<f64>,
     pub residuals: Vec<f64>,
+}
+
+impl CountsFit {
+    pub fn bound_parameters(&self) -> impl Iterator<Item = &str> {
+        bound_parameters(&self.parameter_names, &self.active_bounds)
+    }
+
+    pub fn errors_conditional(&self) -> bool {
+        self.bound_parameters().next().is_some()
+    }
+}
+
+pub(crate) fn bound_parameters<'a>(
+    names: &'a [String],
+    active: &'a [Option<crate::ActiveBound>],
+) -> impl Iterator<Item = &'a str> {
+    use crate::ActiveBound::{Lower, Upper};
+    names
+        .iter()
+        .zip(active)
+        .filter(|(_, b)| matches!(b, Some(Lower | Upper)))
+        .map(|(name, _)| name.as_str())
 }
