@@ -220,6 +220,7 @@ pub fn working_grid(
         scale.energy_ev(hi)
     };
     let low_extent = (energies[0] - emin).max(0.0);
+    let lo = lo.max(scale.light_time_us());
     let high_extent = (earliest - lo).max(0.0);
     let low_step = if last == 0 {
         low_extent.max(energies[0] * 1e-6) / 64.0
@@ -244,7 +245,11 @@ pub fn working_grid(
     let start = work.len();
     work.extend_from_slice(energies);
     for i in 1..=nhigh as usize {
-        let steps = if lo == 0.0 { nhigh + 0.5 } else { nhigh };
+        let steps = if lo == scale.light_time_us() {
+            nhigh + 0.5
+        } else {
+            nhigh
+        };
         work.push(scale.energy_ev(earliest - (earliest - lo) * (i as f64 / steps)));
     }
     if work.iter().any(|e| !e.is_finite() || *e <= 0.0) || work.windows(2).any(|e| e[1] <= e[0]) {

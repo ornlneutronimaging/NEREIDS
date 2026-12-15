@@ -47,6 +47,13 @@ def test_natural_isotopes():
 
 
 def test_tof_to_energy():
+    light = 25e6 / 299_792_458
+    for t in (light / 2, light):
+        with pytest.raises(ValueError, match=f"{t} µs must exceed the light transit time {light} µs"):
+            nr.tof_to_energy(t, 25.)
+    with pytest.raises(ValueError, match=f"for 1[0]+ eV .*light transit time {light} µs"):
+        nr.energy_to_tof(1e30, 25.)
+    assert np.isfinite(nr.tof_to_energy(np.nextafter(light, np.inf), 25.))
     assert nr.tof_to_energy(100., 10.) == pytest.approx(ENERGY_TIME / 100)
 
 
@@ -55,6 +62,8 @@ def test_energy_to_tof():
 
 
 def test_tof_to_energy_centers():
+    with pytest.raises(ValueError, match="light transit time"):
+        nr.tof_to_energy_centers(np.array([2. + 10e6 / 299_792_458, 100.]), 10., 2.)
     centers = nr.tof_to_energy_centers(np.array([100., 120., 150.]), 10., 2.)
     np.testing.assert_allclose(centers, ENERGY_TIME * 100 / np.array([133**2, 108**2]))
 

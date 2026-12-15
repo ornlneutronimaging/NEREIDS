@@ -302,12 +302,18 @@ pub(super) fn translated_moderator_stencil() {
         let shift = -0.25;
         let shifted: Vec<_> = edges.iter().map(|e| e + shift).collect();
         let moved = base.translated_response(&high, &shifted, shift).unwrap();
-        let ratio = shifted[0] / edges[0];
+        let light = 25e6 / 299_792_458.;
+        let ratio = (shifted[0] - light) / (edges[0] - light);
+        assert!(base.grid.nodes()[0] > light && moved.grid.nodes()[0] > light);
         for (i, &t) in base.grid.nodes().iter().enumerate() {
             let before = t < edges[0];
             close(
                 moved.grid.nodes()[i],
-                if before { t * ratio } else { t + shift },
+                if before {
+                    t + shift * (t - light) / (edges[0] - light)
+                } else {
+                    t + shift
+                },
                 1e-12,
             );
             close(

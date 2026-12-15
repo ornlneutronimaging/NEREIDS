@@ -182,6 +182,7 @@ impl TabulatedResolution {
                 "expected a kernel for each strictly ascending positive reference energy".into(),
             ));
         }
+        super::validate_reference_times(&ref_energies, flight_path_m)?;
         let integrals: Vec<_> = kernels
             .iter()
             .map(|(x, y)| {

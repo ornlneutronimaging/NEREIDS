@@ -46,12 +46,17 @@ impl Axis {
                     SpectrumUnit::EnergyEv => scale.tof_us(v),
                     SpectrumUnit::TofMicroseconds => v,
                 };
-                if t.is_finite() && t > scale.t0_us {
+                if scale.energy_ev(t).is_finite() {
                     Ok(t)
                 } else {
-                    Err(RecordError::Geometry(
-                        "Check the flight path, axis units and time origin.".into(),
-                    ))
+                    let limit = scale.t0_us + scale.light_time_us();
+                    let input = match self.unit {
+                        SpectrumUnit::EnergyEv => format!("Detector time {t} µs for {v} eV"),
+                        SpectrumUnit::TofMicroseconds => format!("Detector time {t} µs"),
+                    };
+                    Err(RecordError::Geometry(format!(
+                        "{input} is invalid. Detector times must be finite and exceed {limit} µs (time zero plus the light transit time L/c). Check the flight path and axis units."
+                    )))
                 }
             })
             .collect()

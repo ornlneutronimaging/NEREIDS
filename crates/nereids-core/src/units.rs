@@ -1,3 +1,5 @@
+use crate::constants::SPEED_OF_LIGHT;
+
 /// Neutron mass in unified atomic mass units (CODATA 2018).
 pub const NEUTRON_MASS_AMU: f64 = 1.008_664_915_95;
 
@@ -25,11 +27,17 @@ impl EnergyScale {
         }
     }
 
+    /// Light transit time in microseconds.
+    pub fn light_time_us(self) -> f64 {
+        self.flight_path_m * 1e6 / SPEED_OF_LIGHT
+    }
+
     /// Kinetic energy in eV, or NaN for invalid geometry or flight time.
     pub fn energy_ev(self, detector_time_us: f64) -> f64 {
         let time = detector_time_us - self.t0_us;
         if !time.is_finite()
-            || time <= 0.0
+            || time <= self.light_time_us()
+            || detector_time_us <= self.t0_us + self.light_time_us()
             || !self.flight_path_m.is_finite()
             || self.flight_path_m <= 0.0
         {
@@ -49,9 +57,17 @@ impl EnergyScale {
         {
             return f64::NAN;
         }
-        self.t0_us
+        let detector = self.t0_us
             + (self.flight_path_m / energy_ev.sqrt())
-                * ((0.5 * NEUTRON_MASS_KG / EV_TO_JOULES).sqrt() * 1e6)
+                * ((0.5 * NEUTRON_MASS_KG / EV_TO_JOULES).sqrt() * 1e6);
+        if detector.is_finite()
+            && detector - self.t0_us > self.light_time_us()
+            && detector > self.t0_us + self.light_time_us()
+        {
+            detector
+        } else {
+            f64::NAN
+        }
     }
 
     /// Convert nominal energies to a calibrated grid using their detector times.
@@ -90,7 +106,7 @@ impl EnergyScale {
                 if corrected.is_finite() && corrected > 0.0 {
                     Ok(corrected)
                 } else {
-                    Err("invalid corrected flight time or energy")
+                    Err("corrected flight time must exceed the light transit time L/c")
                 }
             })
             .collect()
@@ -107,6 +123,18 @@ mod tests {
             flight_path_m: 22.0,
             t0_us: 137.0,
         };
+        let limit = 137. + 22e6 / 299_792_458.;
+        assert!(scale.energy_ev(limit).is_nan());
+        assert!(scale.energy_ev(limit.next_down()).is_nan());
+        assert!(scale.energy_ev(limit.next_up()).is_finite());
+        use crate::records::{Axis, SpectrumUnit, SpectrumValueKind};
+        let axis = Axis {
+            values: vec![137.05, 137.15],
+            unit: SpectrumUnit::TofMicroseconds,
+            kind: SpectrumValueKind::BinEdges,
+        };
+        let error = axis.detector_times(scale).unwrap_err().to_string();
+        assert!(error.contains("137.05 µs") && error.contains(&format!("{limit} µs")));
         let e = scale.energy_ev(10137.0);
         assert!((e - 0.0253).abs() < 0.00005);
         assert!((scale.tof_us(e) - 10137.0).abs() < 1e-10);
