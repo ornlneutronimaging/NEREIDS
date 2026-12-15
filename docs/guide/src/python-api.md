@@ -48,7 +48,7 @@ Important properties:
 
 Supply measured `bin_edges_us` for transmission obtained by dividing sample counts by open-beam counts. Use N+1 edges in the same order as the N observations. Passing `times_us=None` takes the bin midpoints. With edges, `fit.bin_averaged` is true. Without edges the model evaluates each supplied time as a point.
 
-The default incident flux is constant per microsecond of flight time. Supply `incident_flux=[(time_us, rate), ...]` to weight the detector-bin average by the incident spectrum. Times are on the detector clock before broadening. Rates are linearly interpolated, with constant endpoint values. The overall rate scale cancels in the ratio.
+The default incident flux is constant per microsecond of flight time. Supply `incident_flux=[(time_us, rate), ...]` to weight the detector-bin average by the incident spectrum. Times are on the detector clock before broadening. Rates are linearly interpolated. Cover the included bins or pass `extend_flux_nearest=True` to hold the endpoint rates outside the table. The overall rate scale cancels in the ratio.
 
 For the two-resonance, 296 K example below, point-mode bias on noise-free bin-integrated data increases with bin width. Values depend on the line shapes, instrument and fit weights.
 
@@ -452,6 +452,7 @@ When neither search can find an improving step, a fit or calibration can return 
 | `temperature_k` | Required temperature in kelvin. Use 0 explicitly for no Doppler broadening. |
 | `fit_temperature` | Fit temperature from the supplied `temperature_k` start. |
 | `incident_flux` | Optional detector-clock pairs of time in microseconds and nonnegative relative rate. |
+| `extend_flux_nearest=True` | Hold the nearest tabulated rate outside the supplied detector times. Otherwise cover the included bins. |
 | `uniform_flux=True` | Use a flat rate for the response average. Omit `incident_flux` with this option. |
 | `background` | Five [transmission background coefficients](physics.md#poisson-kl-divergence) in order. Each is a fixed value or (initial, lower, upper). All default to fixed zero. |
 | `open_beam_background_shape`, `sample_background_shape` | Additive background counts per measured bin for each arm. |
@@ -522,6 +523,12 @@ result = nereids.map_counts(
 ```
 
 `CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. Each pixel profiles its own beam. Response weights use the summed open counts from included pixels at each time, divided by bin width. A single fit or calibration uses its own open counts by default. The rate is interpolated linearly between included bin midpoints on the detector clock and held constant at the ends. The observed beam is already broadened. This weighting is exact when the beam is smooth across a resolution width.
+
+Fits and maps expose `extensions`. Each entry gives the table, start,
+end and unit of an interval using a nearest endpoint. Reports,
+calibration statistics and binned predictions carry the same list in
+`provenance`. For rates derived from the open beam, the first and last
+included bin centres supply the rates out to their respective outer edges.
 
 `flux_weighting` reports `open`, `pooled_open`, `explicit` or `uniform`. A bin with zero integrated weight uses a uniform response average and stays in the likelihood. See `uniform_fallback_bins` or `uniform_fallback_bins_map`. Each included bin contributes one signed square root of deviance to `residuals`. Degrees of freedom count included bins with positive combined counts (all included bins with a count template on either arm) minus all free parameters after profiling. At a few counts per bin, deviance per degree of freedom need not be near one.
 
