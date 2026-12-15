@@ -64,6 +64,8 @@ pub(crate) struct SessionCache {
     /// Pulse family or explicit no broadening.
     pub(crate) resolution_kind: String,
     #[serde(default)]
+    moderator_nearest: bool,
+    #[serde(default)]
     moderator: Option<([Option<f64>; 6], (f64, f64, usize, usize))>,
     /// Gaussian Δt (μs), only used when resolution_kind == "gaussian".
     pub(crate) resolution_delta_t_us: f64,
@@ -219,8 +221,12 @@ impl SessionCache {
                 .collect(),
             endf_library_name: crate::widgets::design::library_name(state.endf_library).to_string(),
             resolution_enabled: state.resolution_enabled,
+            moderator_nearest: matches!(
+                state.resolution_mode,
+                ResolutionMode::Moderator { nearest: true, .. }
+            ),
             moderator: match &state.resolution_mode {
-                ResolutionMode::Moderator { shape, grid } => Some((*shape, *grid)),
+                ResolutionMode::Moderator { shape, grid, .. } => Some((*shape, *grid)),
                 _ => None,
             },
             resolution_kind: match &state.resolution_mode {
@@ -403,11 +409,16 @@ impl SessionCache {
         let dl = self.resolution_delta_l_m;
         let unset = self.widths_unset.unwrap_or([dt == 0. && dl == 0.; 2]);
         state.resolution_mode = match (self.resolution_kind.as_str(), &self.resolution_path) {
-            ("moderator", _) => self
-                .moderator
-                .map_or_else(ResolutionMode::moderator, |(shape, grid)| {
-                    ResolutionMode::Moderator { shape, grid }
-                }),
+            ("moderator", _) => {
+                self.moderator
+                    .map_or_else(ResolutionMode::moderator, |(shape, grid)| {
+                        ResolutionMode::Moderator {
+                            shape,
+                            grid,
+                            nearest: self.moderator_nearest,
+                        }
+                    })
+            }
             ("tabulated", Some(path)) => ResolutionMode::Tabulated {
                 path: PathBuf::from(path),
                 source: state

@@ -181,45 +181,7 @@ fn actionable_messages() {
         )),
     ];
     adapters::solver_errors(&mut cases);
-    use nereids_io::error::IoError as I;
-    cases.extend(
-        [
-            I::FileNotFound("sample.h5".into(), std::io::ErrorKind::NotFound.into()),
-            I::NotADirectory("sample".into()),
-            I::TiffDecode("missing header".into()),
-            I::DimensionMismatch {
-                expected: (4, 4),
-                got: (3, 2),
-                frame: 0,
-            },
-            I::ShapeMismatch("invalid detector plane".into()),
-            I::NoMatchingFiles {
-                directory: "sample".into(),
-                pattern: "*.tif".into(),
-            },
-            I::EdgeMismatch {
-                index: 2,
-                sample: None,
-                open_beam: Some(1.),
-            },
-            I::InvalidParameter("invalid axis".into()),
-            I::TiffEncode("unwritable frame".into()),
-            I::WriteError("unwritable path".into()),
-            I::Hdf5Error("missing group".into()),
-            I::ChunkMismatch {
-                directory: "data".into(),
-                details: "missing frame".into(),
-            },
-            I::BadPixelValue {
-                file: "sample".into(),
-                frame: 1,
-                index: 2,
-                value: -3.,
-            },
-        ]
-        .into_iter()
-        .map(AnalysisError::from),
-    );
+    adapters::file_errors(&mut cases);
     for e in cases {
         let message = e.to_string();
         assert!(
