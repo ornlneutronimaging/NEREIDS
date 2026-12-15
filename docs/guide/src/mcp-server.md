@@ -239,6 +239,26 @@ Counts fits report `flux_weighting`, `uniform_fallback_bins` and a nullable `max
 under the corresponding `_map` names and encode each list in `undetermined_map` as JSON.
 With `fit.keep_map_spectra` enabled, counts archives include `expected_open` and `expected_sample` in frame order.
 
+An NPZ with declared or recognized paired counts uses the counts likelihood,
+even if it also contains
+transmission arrays. For nonstandard names, set `sample_key` and
+`open_beam_key` to distinct count arrays. A missing arm, a conflicting
+`kind` or transmission options on paired data stop validation and execution.
+Two other nonnegative integer arrays shaped like the transmission trigger
+a warning about possible paired counts. Transmission values that are all
+nonnegative integers and reach 10 also trigger a warning. These checks
+leave the selected estimator unchanged.
+Text spectra contain supplied transmissions. The two NeXus paths select a
+count pair.
+
+Both validation and results identify the estimator input as `input_kind`.
+A count spectrum export retains both summed arms, measured edges, exposure
+and its source for every bin in acquisition order. True in `fit_excluded`
+marks a bin omitted from this fit. Reopening uses the full measurements.
+Supply the geometry and choose the range and exclusions for the new fit.
+The displayed ratio is missing where open counts are zero. A map export contains estimates
+and provenance. Keep the original cube for refitting.
+
 Counts manifests accept `open_beam_background_shape` and `sample_background_shape` in
 `fit`, with one background count per measured bin per pixel. Summing a region multiplies each template by the number of live pixels in that region. Set `open_beam_background_scale`
 and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` triples.
