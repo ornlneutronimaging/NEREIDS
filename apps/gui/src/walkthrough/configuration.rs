@@ -672,15 +672,55 @@ pub(super) fn event_origins(gui: &mut Gui, root: &std::path::Path) {
         bin_window(gui);
         let state = &mut gui.state_mut().state;
         state.geometry.flight_path_m = Some(25.);
+        if offset != 0. {
+            gui.run_steps(3);
+            gui.get_by_label_contains("file offset subtracted");
+            gui.get_by_label_contains("nominal time origin 0 µs");
+            gui.state_mut().state.event_tof_min_us = Some(2.);
+            gui.run_steps(3);
+            assert!(
+                gui.get_by_label("Bin events")
+                    .accesskit_node()
+                    .is_disabled()
+            );
+            number(gui, "Time origin", -1.);
+            assert!(
+                !gui.get_by_label("Bin events")
+                    .accesskit_node()
+                    .is_disabled()
+            );
+            assert_eq!(gui.state().state.event_tof_min_us, Some(2.));
+            gui.state_mut().state.event_tof_min_us = Some(400.);
+        }
+        let state = &mut gui.state_mut().state;
         state.geometry.time_zero_us = Some(origin);
+        assert!(crate::project::snapshot_from_state(state).event_window_entered);
         gui.run_steps(3);
-        gui.get_by_label(label);
+        gui.get_by_label_contains(label);
         press(gui, "Bin events");
         let state = &gui.state().state;
         assert_eq!(state.geometry.flight_path_m, Some(25.));
         assert_eq!(state.geometry.time_zero_us, Some(origin));
         assert_eq!(state.axis.values[0], 400. - offset);
         assert_eq!(state.axis.values[16], 560. - offset);
-        gui.get_by_label(label);
+        gui.get_by_label_contains(label);
+        let state = &mut gui.state_mut().state;
+        state.applied_window_entered = false;
+        crate::guided::load::choose_beam(state);
+        assert!(
+            state
+                .notices
+                .latest
+                .detail
+                .contains("before adding an open beam")
+        );
+        state.geometry.time_zero_us = Some(400. - offset);
+        gui.run_steps(3);
+        gui.get_by_label_contains("positive flight times");
+        assert!(
+            gui.get_by_label("Bin events")
+                .accesskit_node()
+                .is_disabled()
+        );
     }
 }

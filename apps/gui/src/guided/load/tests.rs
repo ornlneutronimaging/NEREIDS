@@ -5,6 +5,17 @@ fn open_beam_grid_in_either_load_order() {
     let dir = tempfile::tempdir().unwrap();
     reference_measurement(dir.path());
     crate::walkthrough::configuration::replace_beam(dir.path());
+    let mut events = AppState {
+        input_mode: InputMode::Hdf5Event,
+        sample_data: Some(Arc::new(ndarray::Array3::ones((1, 1, 1)))),
+        open_beam_data: Some(Arc::new(ndarray::Array3::ones((1, 1, 1)))),
+        open_beam_tof_axis: Some(Arc::new(vec![398., 558.])),
+        ..Default::default()
+    };
+    events.axis.values = vec![400., 560.];
+    validate_open_beam(&mut events);
+    assert!(events.open_beam_data.is_none());
+    assert!(events.notices.latest.summary.contains("offset"));
     let path = dir.path().join("angles.h5");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),
