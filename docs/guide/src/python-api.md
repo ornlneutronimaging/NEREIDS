@@ -77,6 +77,9 @@ Unweighted transmission scales covariance by chi-square divided by the reported 
 ### `NexusData`
 
 Returned by `load_nexus_histogram(...)` and `load_nexus_events(...)`.
+For an unlabelled time axis, pass `tof_unit="ns"`, `"us"`, `"ms"` or `"s"`.
+File units take precedence. Returned times are in microseconds with
+the recorded `tof_offset_ns` subtracted when present.
 
 | Property | Type | Meaning |
 |----------|------|---------|

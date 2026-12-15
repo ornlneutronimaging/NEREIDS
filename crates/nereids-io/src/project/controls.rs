@@ -10,6 +10,8 @@ struct Acquisition {
     exposure_entered: Option<bool>,
     #[serde(default)]
     event_window_entered: bool,
+    #[serde(default)]
+    offset_subtracted: Option<bool>,
 }
 
 pub(super) fn write_acquisition(g: &hdf5::Group, s: &ProjectSnapshot) -> Result<(), IoError> {
@@ -25,6 +27,7 @@ pub(super) fn write_acquisition(g: &hdf5::Group, s: &ProjectSnapshot) -> Result<
             exposure_override: s.counts_charge_ratio_override,
             exposure_entered: s.exposure_entered,
             event_window_entered: s.event_window_entered,
+            offset_subtracted: s.offset_subtracted,
         },
     )
 }
@@ -37,6 +40,7 @@ pub(super) fn read_acquisition(g: &hdf5::Group, s: &mut ProjectSnapshot) -> Resu
     s.counts_charge_ratio_override = a.exposure_override;
     s.exposure_entered = a.exposure_entered;
     s.event_window_entered = a.event_window_entered;
+    s.offset_subtracted = a.offset_subtracted;
     Ok(())
 }
 

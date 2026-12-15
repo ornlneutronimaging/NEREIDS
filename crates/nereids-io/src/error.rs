@@ -60,6 +60,9 @@ pub enum IoError {
         open_beam: Option<f64>,
     },
 
+    #[error("Missing NeXus time units. Supply the time unit (ns, us, ms or s).")]
+    MissingTimeUnits,
+
     /// Invalid parameter.
     #[error("Invalid parameter: {0}")]
     InvalidParameter(String),
@@ -127,6 +130,7 @@ impl IoError {
             Self::ShapeMismatch(_) => {
                 "The data do not line up. Check the dimensions and bin edges."
             }
+            Self::MissingTimeUnits => "The NeXus time axis needs units. Supply ns, us, ms or s.",
             Self::InvalidParameter(_) => {
                 "An input value is invalid. Check the selected data and units."
             }
