@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- The GUI shows positive standard errors with two significant digits and
+  rounds each estimate to the same decimal place. Saved and exported values
+  keep their existing precision.
+
 - Paired counts require both proton charges or an explicit sample-to-open-beam exposure ratio. Enter 1 for equal exposures. Pre-normalized transmission needs neither.
 - Fits, maps and calibrations require an instrument response. The GUI starts
   with no selection. Choose **None** or pass `family="none"` in Python to

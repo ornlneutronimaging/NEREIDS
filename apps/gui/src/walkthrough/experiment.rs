@@ -523,9 +523,8 @@ fn reference_calibration_in_both_panels() {
             ("Flight path", "m")
         };
         gui.get_by_label(&format!(
-            "{label}: {} ± {} {unit}",
-            crate::quantity::for_unit(unit).value(estimate),
-            crate::quantity::for_unit(unit).value(error)
+            "{label}: {} {unit}",
+            crate::quantity::for_unit(unit).estimate(estimate, Some(error))
         ));
         if time {
             assert_eq!(calibration.energy_scale.flight_path_m, fixture::PATH_M);

@@ -83,7 +83,14 @@ Esc cancels a running job.
 ## Results
 
 Inspect the fitted curve and the densities in atoms/barn. The ± values give
-standard errors. **Fit quality** reports deviance per degree of freedom for
+standard errors. A positive standard error sets the last displayed decimal
+place of the estimate. For example, **0.000 ± 0.013** can represent a small
+negative estimate consistent with zero. A shared exponent applies to both
+numbers. If matching the error would require more than 17 significant digits,
+each number gets its own exponent to keep the label short without losing
+precision. Display rounding leaves stored results and exports unchanged.
+
+**Fit quality** reports deviance per degree of freedom for
 counts or χ² per degree of freedom for transmission. Check **Residuals** for
 structure the model missed and **Provenance** for the settings used.
 
