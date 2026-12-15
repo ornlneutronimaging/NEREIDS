@@ -411,6 +411,7 @@ pub(super) fn replay(
                 .provenance
                 .exposure
                 .ok_or_else(|| AnalysisError::Input("Supply the count exposure.".into()))?
+                .for_replay()
                 .ratio(),
             excluded: Some(input.excluded.clone().into()),
             background: input

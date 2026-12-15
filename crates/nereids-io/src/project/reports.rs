@@ -267,7 +267,7 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
             other => other,
         },
     );
-    ProjectReports {
+    let reports = ProjectReports {
         inputs: recover(notice, read(file, "results/inputs"), |_| Ok(())),
         fit: recover(notice, fit, validate_fit).map(Arc::new),
         map: recover(notice, super::map::read(file), validate_map).map(Arc::new),
@@ -277,5 +277,27 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
             read(file, "results/calibration_report"),
             validate_calibration,
         ),
+    };
+    let sources = [
+        reports.fit.as_ref().map(|f| &f.provenance),
+        reports.map.as_ref().map(|m| &m.provenance),
+        reports
+            .calibration
+            .as_ref()
+            .and_then(|c| c.provenance.as_ref()),
+    ];
+    if sources
+        .into_iter()
+        .flatten()
+        .any(|p| p.exposure == Some(crate::records::RecordedExposure::Equal))
+    {
+        let detail = notice.get_or_insert_with(String::new);
+        if !detail.is_empty() {
+            detail.push(' ');
+        }
+        detail.push_str(
+            "A saved analysis assumed equal exposure. Check the exposure before fitting again.",
+        );
     }
+    reports
 }
