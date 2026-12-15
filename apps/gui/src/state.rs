@@ -439,6 +439,14 @@ impl AppState {
         self.detected_total.unwrap_or_default()
     }
 
+    pub(crate) fn clear_calibration(&mut self, reason: &str) {
+        self.before_calibration = None;
+        self.calibration_report = None;
+        if self.calibration.take().is_some() {
+            self.notices.info(format!("Reference calibration removed because {reason} changed. Calibrate again before fitting."));
+        }
+    }
+
     pub(crate) fn settings_changed(&mut self) {
         self.pixel_changed = Ok(self.pixel_fit_result.is_some());
         self.map_changed = Ok(self.spatial_result.is_some());
