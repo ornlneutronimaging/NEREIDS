@@ -570,7 +570,6 @@ fn save(gui: &mut Gui, saved: &std::path::Path) {
         gui.state().state.notices.latest.detail
     );
 }
-
 #[test]
 fn both_panels_fit_and_restore_a_pixel() {
     let mut plot = Harness::builder().with_size([640., 300.]).build_ui(|ui| {
@@ -668,6 +667,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     let state = &mut gui.state_mut().state;
     state.export_directory = Some(dir.path().to_owned());
     state.spatial_result = Some(std::sync::Arc::new(crate::fit_display::MapDisplay {
+        n_converged: 1,
         isotope_labels: ["Hf", "Fe-56", "W"].map(String::from).to_vec(),
         density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
         uncertainty_maps: vec![ndarray::arr2(&[[0.1]]); 3],
@@ -696,7 +696,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     state.export_format = crate::state::ExportFormat::Markdown;
     feedback::export(state);
     let report = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
-    assert!(report.contains("| Hf | 1.000000e0 |"));
+    configuration::check_statistics(&report);
     assert!(report.contains("| Fe-56 | 2.000000e0 |"));
     assert!(report.contains("| W | 3.000000e0 |"));
     state.export_format = crate::state::ExportFormat::Hdf5;
