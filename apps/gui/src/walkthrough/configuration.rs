@@ -375,3 +375,28 @@ pub(super) fn tiff_kind(gui: &mut Gui, counts: bool) {
         },
     );
 }
+
+pub(super) fn event_window(gui: &mut Gui) {
+    let s = &gui.state().state;
+    assert!(
+        s.event_n_bins.is_none() && s.event_tof_min_us.is_none() && s.event_tof_max_us.is_none()
+    );
+    let disabled = |gui: &Gui| {
+        gui.get_by_label("Bin events")
+            .accesskit_node()
+            .is_disabled()
+    };
+    assert!(disabled(gui));
+    number(gui, "Start", 1000.);
+    number(gui, "End", 20000.);
+    number(gui, "Flight path", 25.);
+    gui.get_by_label_contains("Energy range 8.1672e-3 to 3.2669 eV");
+    assert!(disabled(gui));
+    number(gui, "Bins", 1.5);
+    assert!(disabled(gui));
+    number(gui, "Bins", 500.);
+    assert!(!disabled(gui));
+    number(gui, "End", 1000.);
+    assert!(disabled(gui));
+    number(gui, "Flight path", 0.);
+}
