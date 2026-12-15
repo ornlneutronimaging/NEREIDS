@@ -12,12 +12,7 @@ fn fit_poisson(
     super::fit_poisson(model, counts, start, bounds, &FitControl::new(200), 0, true)
 }
 
-fn close(actual: f64, expected: f64, tolerance: f64) {
-    assert!(
-        (actual - expected).abs() <= tolerance,
-        "{actual} vs {expected} (tol {tolerance})"
-    );
-}
+use curvature::close;
 
 struct Rate(Vec<f64>);
 
@@ -701,6 +696,7 @@ impl PoissonModel for Correlated {
 #[test]
 fn correlated_score() {
     curvature::observed_curvature();
+    curvature::offset();
     let fit = fit_poisson(
         &Correlated,
         &[Some(10000), Some(10001)],

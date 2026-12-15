@@ -90,10 +90,7 @@ impl Region {
         let full = fisher
             .direction(&fisher.information, &local, &limits, &indices, 0.)
             .ok()?;
-        if fisher
-            .roundoff_gain(&local, &full, &fisher.information)
-            .is_some()
-        {
+        if fisher.roundoff_gain(&local, &full, &limits, None).is_some() {
             return None;
         }
         let corrected = self.hessian.take();
@@ -113,7 +110,7 @@ impl Region {
         // Only the full step can establish stationarity, before damping or restricting to a face.
         if corrected.is_some()
             && !truncated
-            && let Some(pred) = fisher.roundoff_gain(&local, &d, h)
+            && let Some(pred) = fisher.roundoff_gain(&local, &d, &limits, Some(h))
         {
             let mut trial = p.to_vec();
             for (&j, &v) in fisher.free.iter().zip(&d) {

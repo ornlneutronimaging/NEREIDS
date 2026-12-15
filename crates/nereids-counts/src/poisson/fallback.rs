@@ -177,7 +177,7 @@ impl Scoring {
                 self.direction(&self.information, &local, &limits, &indices, damping)
             {
                 let small_gain = if damping == 0. {
-                    self.roundoff_gain(&local, &direction, &self.information)
+                    self.roundoff_gain(&local, &direction, &limits, None)
                 } else {
                     None
                 };
