@@ -379,6 +379,40 @@ def test_joint_moderator_calibration(iron):
 
 
 def test_doppler_broaden(iron):
+    from decimal import Decimal as D, localcontext
+
+    # Vogel et al. M3NT-18LA020201016, Eq. 21. Integrate the exponential series term by term.
+    def effective(t, theta):
+        pi = D("3.141592653589793238462643383279502884197169399375105820974944592")
+        z = theta / t
+        integral = pi**4 / 15
+        q = (-z).exp()
+        power = q
+        n = 1
+        while power > D("1e-56"):
+            v = z * n
+            integral -= power * (v**3 + 3*v**2 + 6*v + 6) / n**4
+            n += 1
+            power *= q
+        return 3*theta/8 + 3*theta*integral/z**4
+
+    lines = [(1., .002, 100.), (125., 3., 56.)]
+    with localcontext() as ctx:
+        ctx.prec = 64
+        for t in map(D, ["77", "150", "293.6", "600", "1100"]):
+            for theta, excess in zip(map(D, [150, 250, 400]), [3.82, 10.55, 26.67]):
+                te = effective(t, theta)
+                if t == D("293.6"):
+                    assert round(float(te-t), 2) == excess
+                result = nr.analysis.sample_temperature(float(te), float(theta), lines)
+                assert result.sample_k == pytest.approx(float(t), rel=2e-14)
+                assert "much greater than one" in result.caution
+                k = D("8.617333262e-5")
+                expected = [(D(str(w))/2 + (D(e)*k*te/D(m)).sqrt()) / (k*theta) for e, w, m in lines]
+                np.testing.assert_allclose(result.weak_binding_ratios, list(map(float, expected)), rtol=2e-15)
+    with pytest.raises(ValueError, match="3/8"):
+        nr.analysis.sample_temperature(150., 400., lines)
+
     np.testing.assert_allclose(nr.doppler_broaden(E, iron, 0.), slbw(E), rtol=1e-6)
 
 

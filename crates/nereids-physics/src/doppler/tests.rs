@@ -124,6 +124,37 @@ fn step_limits(text: &str, left: f64, right: f64) -> f64 {
 
 #[test]
 fn free_gas_moments() {
+    let line = [(1., 0.02, 100.)];
+    let floor = 150_f64;
+    for value in [0., -1., f64::NAN, f64::INFINITY] {
+        for (t, theta, e, width, mass, field) in [
+            (value, 400., 1., 0.02, 100., "effective temperature"),
+            (300., value, 1., 0.02, 100., "Debye temperature"),
+            (300., 400., value, 0.02, 100., "neutron energy"),
+            (300., 400., 1., value, 100., "natural resonance width"),
+            (300., 400., 1., 0.02, value, "mass ratio"),
+        ] {
+            let message = sample_temperature(t, theta, &[(e, width, mass)])
+                .unwrap_err()
+                .to_string();
+            assert!(message.contains(field), "{message}");
+        }
+    }
+    assert!(sample_temperature(300., 400., &[]).is_err());
+    for t in [floor.next_down(), floor] {
+        assert!(
+            sample_temperature(t, 400., &line)
+                .unwrap_err()
+                .to_string()
+                .contains("3/8")
+        );
+    }
+    let low = sample_temperature(floor.next_up(), 400., &line).unwrap();
+    let expected = (5. * (floor.next_up() - floor) * 400_f64.powi(3) / PI.powi(4))
+        .sqrt()
+        .sqrt();
+    assert!((low.sample_k / expected - 1.).abs() < 1e-12);
+    assert!(low.weak_binding_ratios[0] < 1. && !low.caution.is_empty());
     let step = "      74186        184          0          0          0          07443 1451
       74186        184          0          0          0          07443 3  1
           0          0          0          0          1          47443 3  1
