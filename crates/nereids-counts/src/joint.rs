@@ -217,3 +217,6 @@ pub(super) use score::check_score;
 
 mod qr;
 pub(super) use qr::check_qr;
+
+mod projection;
+pub(super) use projection::check_projection;
