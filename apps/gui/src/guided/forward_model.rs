@@ -64,7 +64,7 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
 pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
     let res = design::resolution_card(
         ui,
-        &mut state.fm_resolution_enabled,
+        Some(state.fm_resolution_enabled),
         &mut state.fm_resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
@@ -72,6 +72,7 @@ pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         state.expert,
     );
     if res.changed {
+        state.fm_resolution_enabled = res.enabled;
         state.fm_stale = true;
     }
 }
@@ -328,8 +329,17 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
     state.isotope_groups = tool_groups::copy(&state.fm_groups);
 
     state.temperature_k = state.fm_temperature_k;
-    state.resolution_enabled = state.fm_resolution_enabled;
-    state.resolution_mode = state.fm_resolution_mode.clone();
+    if state.resolution_enabled != state.fm_resolution_enabled
+        || state.resolution_mode != state.fm_resolution_mode
+    {
+        state.before_calibration = None;
+        state.calibration = None;
+        state.calibration_report = None;
+        state.resolution_enabled = state.fm_resolution_enabled;
+        state.resolution_mode = state.fm_resolution_mode.clone();
+        state.transmission_settings.instrument = None;
+        state.counts_settings.instrument = None;
+    }
     state.settings_changed();
     if state.tool_origin == crate::state::GuidedStep::Results {
         state.tool_origin = crate::state::GuidedStep::Configure;

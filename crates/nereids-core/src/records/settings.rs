@@ -60,6 +60,8 @@ impl Default for SpectrumSettings {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TransmissionInstrument {
+    #[serde(rename = "None")]
+    NoBroadening,
     Measured(SavedResolution),
     Gaussian([FitParameter; 3]),
     Tabulated {

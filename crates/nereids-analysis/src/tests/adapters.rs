@@ -35,6 +35,10 @@ pub(super) fn legacy_equal(path: &std::path::Path, saved: &nereids_io::project::
 pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
     for path in [FitPath::Transmission, FitPath::Counts] {
         let mut base = defaults::fit(vec![], path);
+        let missing = Inputs::new(d, isotopes, &base, None);
+        assert!(
+            matches!(missing, Err(AnalysisError::Input(m)) if m.to_string().contains("instrument response"))
+        );
         calibration::select_instrument(&mut base, None, || {
             calibration::gaussian(d.geometry.flight_path_m.unwrap(), 1., 0.01).map(Some)
         })
@@ -391,6 +395,26 @@ pub(super) fn descending_spectra(
             assert_eq!(a.value, e.value);
             assert_eq!(a.standard_error, e.standard_error);
         }
+    }
+}
+
+pub(super) fn exposure() {
+    for invalid in [0., -1., f64::NAN] {
+        assert!(resolve_exposure(Some((12., invalid)), None).is_err());
+    }
+    assert!(
+        resolve_exposure(None, None)
+            .unwrap_err()
+            .to_string()
+            .contains("exposure ratio")
+    );
+    for (charges, over, expected) in [
+        (Some((12., 2.)), None, 6.),
+        (None, Some(1.), 1.),
+        (Some((12., 2.)), Some(0.5), 0.5),
+        (Some((1., 0.)), Some(2.), 2.),
+    ] {
+        assert_eq!(resolve_exposure(charges, over).unwrap().ratio(), expected);
     }
 }
 

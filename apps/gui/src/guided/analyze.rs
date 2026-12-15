@@ -422,7 +422,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if crate::theme::control(
         ui,
-        state.job.is_none(),
+        state.job.is_none() && !state.response_missing(),
         egui::Button::new("Calibrate reference pixel"),
     )
     .clicked()
@@ -577,16 +577,19 @@ mod fit_input_tests {
         };
         assert!(display_as_counts(&state));
 
+        state.proton_charge_sample = Some(1.);
+        state.proton_charge_ob = Some(1.);
         let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
         saved.as_object_mut().unwrap().remove("fit_input");
         for (method, counts) in [("LevenbergMarquardt", false), ("PoissonKL", true)] {
             saved["solver_method"] = method.into();
             let cache: SessionCache = serde_json::from_value(saved.clone()).unwrap();
             cache.apply_to(&mut state);
+            assert!(state.response_missing());
+            let notice = &state.notices.latest;
+            assert!(notice.summary.contains("No instrument response"));
             assert_eq!(display_as_counts(&state), counts);
         }
-        state.proton_charge_sample = Some(1.);
-        state.proton_charge_ob = Some(1.);
         let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
         let mut state = AppState::default();
         serde_json::from_value::<SessionCache>(saved.clone())
@@ -600,12 +603,26 @@ mod fit_input_tests {
         let mut cache: SessionCache = serde_json::from_value(saved).unwrap();
         cache.apply_to(&mut state);
         assert!(state.proton_charge_sample.is_none() && state.proton_charge_ob.is_none());
+        assert_eq!(state.notices.latest.summary, AppState::RESPONSE_REQUIRED);
+        assert!(
+            state
+                .notices
+                .latest
+                .detail
+                .contains(AppState::RESPONSE_REQUIRED)
+        );
         assert!(state.notices.latest.detail.contains("no exposure"));
         cache.counts_charge_ratio_override = Some(1.);
         cache.apply_to(&mut state);
         assert_eq!(state.counts_charge_ratio(), 1.);
         state.set_counts_charge_ratio_override(None);
         assert!(state.exposure().is_err());
+        state.transmission_settings.instrument =
+            Some(nereids_analysis::TransmissionInstrument::NoBroadening);
+        let cache = SessionCache::from_state(&state).unwrap();
+        let mut restored = AppState::default();
+        cache.apply_to(&mut restored);
+        assert!(!restored.response_missing());
         state.input_mode = InputMode::TransmissionTiff;
         assert!(!display_as_counts(&state));
     }

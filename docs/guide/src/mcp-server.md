@@ -142,7 +142,7 @@ Minimal single-spectrum manifest:
 
 Single-spectrum and map results include `results.provenance.endf_library` in the response and the saved JSON summary. Library-loaded isotopes carry their source. For local or hand-built evaluations, set `analysis.endf_library` to the known source. The field is `null` when no source is known.
 
-For synthetic demo data, resolution can be disabled:
+Fits, maps and calibrations require an instrument response. To choose no broadening explicitly, use this manifest setting.
 
 ```json
 "resolution": {"kind": "none"}

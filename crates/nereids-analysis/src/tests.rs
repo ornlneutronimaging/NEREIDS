@@ -98,23 +98,7 @@ fn detector_clock_and_selection() {
             .unwrap(),
         ndarray::arr2(&[[true, true]])
     );
-    for invalid in [0., -1., f64::NAN] {
-        assert!(resolve_exposure(Some((12., invalid)), None).is_err());
-    }
-    assert!(
-        resolve_exposure(None, None)
-            .unwrap_err()
-            .to_string()
-            .contains("exposure ratio")
-    );
-    for (charges, over, expected) in [
-        (Some((12., 2.)), None, 6.),
-        (None, Some(1.), 1.),
-        (Some((12., 2.)), Some(0.5), 0.5),
-        (Some((1., 0.)), Some(2.), 2.),
-    ] {
-        assert_eq!(resolve_exposure(charges, over).unwrap().ratio(), expected);
-    }
+    adapters::exposure();
 }
 
 #[test]
@@ -280,6 +264,8 @@ fn embedded_project_matches_library_calls() {
     let copy = dir.path().join("single-pixel.h5");
     std::fs::copy(fixture, &copy).unwrap();
     let mut project = load_project(&copy).unwrap();
+    project.transmission.instrument = Some(TransmissionInstrument::NoBroadening);
+    project.counts.instrument = Some(TransmissionInstrument::NoBroadening);
     let sample = Arc::new(project.sample_data.clone().unwrap());
     let open = Arc::new(project.open_beam_data.clone().unwrap());
     let edges = project.measured_edges_us.clone().unwrap();
@@ -549,7 +535,7 @@ fn embedded_project_matches_library_calls() {
     };
     assert_eq!(replay(&unit), reference);
     for (config, single) in [(t, &tf), (c, &cf)] {
-        let m = map(&d, &mask, &isotopes, config, None, &no_progress).unwrap();
+        let mut m = map(&d, &mask, &isotopes, config, None, &no_progress).unwrap();
         let pixel = predict_pixel(&d, &isotopes, &m, 0, 0).unwrap();
         match config.path {
             FitPath::Transmission => {
@@ -578,7 +564,11 @@ fn embedded_project_matches_library_calls() {
             single.estimates[0].standard_error
         );
         assert_eq!(pixel.estimates[0].value, single.estimates[0].value);
-        project.reports.map = Some(Arc::new(m));
+        project.reports.map = Some(Arc::new(m.clone()));
+        Arc::make_mut(&mut m.provenance).settings.instrument = None;
+        let legacy = predict_pixel(&d, &isotopes, &m, 0, 0).unwrap();
+        assert_eq!(legacy.predicted, pixel.predicted);
+        assert!(legacy.provenance.settings.instrument.is_none());
     }
     let mut saved_cal = cal.clone();
     saved_cal.covariance_roles = vec![nereids_physics::calibration::CalibrationRole::FlightPath];
@@ -586,6 +576,7 @@ fn embedded_project_matches_library_calls() {
     saved_cal.active_bounds = vec![None];
     saved_cal.covariance = vec![vec![Some(0.25)]];
     project.reports.calibration = Some(CalibrationReport {
+        provenance: None,
         flux_weighting: "uniform".into(),
         threads_used: Some(1),
         calibration: crate::calibration::save(&saved_cal),

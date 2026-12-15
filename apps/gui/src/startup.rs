@@ -10,10 +10,16 @@ fn fits_embedded_project_in_both_panels() {
     let fixture = crate::walkthrough::copy_fixture(temp.path(), "single-pixel.h5");
     crate::project::load_project_from_path(state, &fixture);
     crate::jobs::wait(state);
+    assert!(state.response_missing());
+    let notice = &state.notices.latest;
+    assert!(notice.summary.contains("No instrument response"));
     assert_eq!(state.fit_input, FitInput::NormalizedTransmission);
     assert!(state.proton_charge_sample.is_none() && state.proton_charge_ob.is_none());
     assert!(state.notices.latest.detail.contains("no exposure"));
     state.set_counts_charge_ratio_override(Some(1.));
+    state.transmission_settings.instrument =
+        Some(nereids_analysis::TransmissionInstrument::NoBroadening);
+    state.counts_settings.instrument = state.transmission_settings.instrument.clone();
     state.selected_pixel = Some((0, 0));
     run(state, Selection::Pixel);
     crate::jobs::wait(state);

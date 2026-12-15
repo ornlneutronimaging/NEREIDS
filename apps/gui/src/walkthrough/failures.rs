@@ -305,7 +305,7 @@ fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     s.resolution_enabled = false;
     s.geometry.time_zero_us.get_or_insert(0.);
     for settings in [&mut s.counts_settings, &mut s.transmission_settings] {
-        settings.instrument = None;
+        settings.instrument = Some(nereids_analysis::TransmissionInstrument::NoBroadening);
         settings.spectrum.calibrate_time_zero = false;
         settings.spectrum.calibrate_flight_path = false;
     }
@@ -336,6 +336,9 @@ fn tools(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
     dispatch(gui, Role::Button, "Dismiss");
     let s = &mut gui.state_mut().state;
     s.resolution_enabled = false;
+    s.transmission_settings.instrument =
+        Some(nereids_analysis::TransmissionInstrument::NoBroadening);
+    s.counts_settings.instrument = s.transmission_settings.instrument.clone();
     let iso = nereids_core::types::Isotope::new(26, 60).unwrap();
     assert!(nereids_io::endf::mat_number(&iso, s.endf_library).is_none());
     let entry = crate::state::IsotopeEntry {
@@ -679,6 +682,7 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
         number(gui, "Flight path", 12.5);
         assert!(gui.state().state.geometry.time_zero_us.is_none());
         number(gui, "Time origin", 0.);
+        combo(gui, "Family", "None");
         press(gui, "Continue to Normalize");
         number(gui, "Exposure ratio", 1.);
         press(gui, "Normalize");

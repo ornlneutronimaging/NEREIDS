@@ -70,7 +70,7 @@ def _check_manifest(tmp_path, case):
         fit["unknown_option"] = True
     if case != "missing_file":
         np.savez(tmp_path / "measurement.npz", **arrays)
-    config = dict(mode=("typo" if case == "bad_mode" else mode), isotopes=[IRON], fit=fit,
+    config = dict(mode=("typo" if case == "bad_mode" else mode), isotopes=[IRON], fit=fit, resolution="none",
                   data=dict(kind=kind, path="measurement.npz", flight_path_m=flight_path_m, delay_us=delay_us))
     if is_transmission:
         config["library"] = "jeff3.3"
@@ -134,7 +134,11 @@ def _check_cube_mean(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="unweighted"):
         workflow._process_single_spectrum(tmp_path, manifest, None)
     config["data"]["unweighted"] = True
+    with pytest.raises(ValueError, match="instrument response"):
+        workflow._process_single_spectrum(tmp_path, manifest, None)
+    config["resolution"] = {"kind": "none"}
     fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
+    assert fit["provenance"]["settings"]["instrument"] == "None"
     assert fit["normalization"][0] == pytest.approx(.8)
     assert fit["errors_scaled_by_residual_variance"]
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)

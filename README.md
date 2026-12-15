@@ -186,7 +186,7 @@ sigma_3d = np.full_like(trans_3d, 0.01)
 times_us = [nereids.energy_to_tof(e, 25.) for e in energies]
 result = nereids.map_transmission(
     times_us, trans_3d, sigma_3d, [(u238, 0.005), (fe56, 0.01)],
-    t0_us=0., flight_path_m=25., temperature_k=293.6,
+    family="none", t0_us=0., flight_path_m=25., temperature_k=293.6,
 )
 
 print(f"Converged: {result.n_converged}/{result.n_total} pixels")

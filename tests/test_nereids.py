@@ -94,6 +94,7 @@ def test_load_endf(monkeypatch, tmp_path):
         data = nr.analysis.Dataset.transmission([.8] * 3, [.01] * 3, energies_ev=E, endf_library="endf8.0")
         for item in (iron, group, nr.IsotopeGroup.from_data("Fe", [(iron, 1.)])):
             settings = nr.analysis.defaults.fit(data, [item])
+            settings.instrument = "None"
             settings.spectrum.groups[0].density = nr.analysis.Param.fixed(0.)
             settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
             fit = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [item], settings)
@@ -137,7 +138,7 @@ def test_structured_beam_floor(iron):
     rng = np.random.default_rng(561)
     opened = rng.poisson(beam)
     sample = rng.poisson(c * beam * (bare + floor))
-    options = dict(t0_us=0., flight_path_m=10., temperature_k=0., fit_b0=False, c=c, uniform_flux=True)
+    options = dict(t0_us=0., flight_path_m=10., temperature_k=0., fit_b0=False, c=c, uniform_flux=True, family="none")
     background = [(.05, 0., .2), 0., 0., 0., 0.]
     args = edges, [(iron, .00014)]
     fit = nr.fit_counts(sample, opened, *args, background=background, **options)

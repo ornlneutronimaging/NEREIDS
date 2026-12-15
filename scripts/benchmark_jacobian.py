@@ -18,7 +18,7 @@ def main():
     sigma = value * np.sqrt(1 / sample + 1 / beam)
     iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
     for path, free_temperature, free_background in product(("transmission", "counts"), (False, True), (False, True)):
-        options = dict(flight_path_m=10., temperature_k=390. if free_temperature else 400.,
+        options = dict(family="none", flight_path_m=10., temperature_k=390. if free_temperature else 400.,
                        fit_temperature=free_temperature, temperature_bounds=(200., 600.))
         start = perf_counter()
         if path == "transmission":

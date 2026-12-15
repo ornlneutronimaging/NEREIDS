@@ -260,7 +260,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
 
     let res = design::resolution_card(
         ui,
-        &mut state.resolution_enabled,
+        (!state.response_missing()).then_some(state.resolution_enabled),
         &mut state.resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
@@ -271,10 +271,11 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.before_calibration = None;
         state.calibration = None;
         state.calibration_report = None;
-        let instrument = if state.resolution_enabled {
+        state.resolution_enabled = res.enabled;
+        let instrument = if res.enabled {
             state.resolution_mode.instrument()
         } else {
-            None
+            Some(nereids_analysis::TransmissionInstrument::NoBroadening)
         };
         state.transmission_settings.instrument = instrument.clone();
         state.counts_settings.instrument = instrument;

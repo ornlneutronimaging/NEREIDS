@@ -48,6 +48,9 @@ pub(crate) fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str
     if let Some(reason) = state.fit_path_requirement() {
         return Some(reason);
     }
+    if state.response_missing() {
+        return Some("Choose an instrument response in Set up.");
+    }
     if state.resolution_enabled {
         match &state.resolution_mode {
             crate::state::ResolutionMode::Moderator { shape, .. } if shape.contains(&None) => {

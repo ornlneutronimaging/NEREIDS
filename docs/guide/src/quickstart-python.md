@@ -75,7 +75,7 @@ For raw count data (Poisson-optimal fitting):
 ```python
 result = nereids.map_counts(
     sample_counts_3d, open_beam_counts_3d, bin_edges_us, [(u238, 0.0005)],
-    t0_us=0., flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
+    family="none", t0_us=0., flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
 )
 ```
 
@@ -90,7 +90,7 @@ uncertainty = np.full_like(transmission, 0.01)
 fit = nereids.fit_transmission(
     times_us, transmission, uncertainty,
     [(u238, 0.0005)],
-    temperature_k=300.0, t0_us=0., flight_path_m=25.,
+    family="none", temperature_k=300.0, t0_us=0., flight_path_m=25.,
 )
 print(fit.densities, fit.chi_square)
 ```
@@ -103,7 +103,7 @@ fit = nereids.fit_counts(
     open_beam_counts_1d,
     bin_edges_us,
     [(u238, 0.0005)],
-    t0_us=0., flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
+    family="none", t0_us=0., flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
 )
 print(fit.densities, fit.half_deviance, fit.degrees_of_freedom)
 ```

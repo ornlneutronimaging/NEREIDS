@@ -59,6 +59,10 @@ def _instrument(settings, time, path, resolution, family, shape, grid, reference
             settings.instrument = {"Measured": saved}
         else:
             raise _input("Specify a resolution object or a parametric resolution family.")
+    elif family == "none":
+        if shape is not None or grid is not None:
+            raise _input("Omit pulse parameters when choosing no broadening.")
+        settings.instrument = "None"
     elif family == "moderator":
         if shape is None or len(shape) != 6 or any(v is None for v in shape):
             raise _input(_policy["moderator_input"])
@@ -227,7 +231,8 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
     if mode == "calibrate":
         report = a.calibrate(data, selection, items, settings, callback, calibration=calibration)
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
-        return report.calibration, {key: report.statistic, "degrees_of_freedom": report.degrees_of_freedom,
+        return report.calibration, {"provenance": report.provenance.as_dict(), key: report.statistic,
+            "degrees_of_freedom": report.degrees_of_freedom,
             "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
             "flux_weighting": report.flux_weighting, "uniform_fallback_bins": report.grid.uniform_fallback_bins,
             "max_pre_origin_fraction": report.grid.max_pre_origin_fraction,

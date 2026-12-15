@@ -273,6 +273,12 @@ pub(super) fn state_from_snapshot(
     }
 
     state.resolution_enabled = snap.resolution_enabled;
+    let response_notice = state
+        .response_missing()
+        .then_some(AppState::RESPONSE_REQUIRED);
+    if let Some(message) = response_notice {
+        geometry_notices.push(message.into());
+    }
     state.resolution_mode = match (snap.resolution_kind.as_str(), snap.tabulated_path) {
         ("moderator", _) => match &state.transmission_settings.instrument {
             Some(nereids_analysis::TransmissionInstrument::Moderator {
@@ -748,7 +754,9 @@ pub(super) fn state_from_snapshot(
         || detected_drift.is_some();
     if warning {
         state.notices.warn(
-            exposure_notice.unwrap_or(crate::notice::operation::PROJECT_WARNING),
+            response_notice
+                .or(exposure_notice)
+                .unwrap_or(crate::notice::operation::PROJECT_WARNING),
             status,
             crate::notice::Action::Review,
         );
