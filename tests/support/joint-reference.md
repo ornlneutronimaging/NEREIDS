@@ -195,3 +195,19 @@ when a parameter reaches a bound. Record a change of active set.
 A shift over 0.1 error requires refinement through at most level three.
 Different bounds with no interior scale require another level. Identical
 fully constrained fits have no standardized comparison.
+
+## Resonant pixel reference
+
+Run `PYTHONPATH=tests python tests/_joint_fixtures.py` to produce
+`lean.jsonl`. A pair of 64-bin spectra at exposure ratio six uses
+PCG64 seed 20261215, 30 open counts per bin and a 3% amplitude spread.
+The six roles in order cover density, amplitude, linear and quadratic
+baseline, additive floor and temperature. P, S and F mean per pixel,
+shared and fixed. Compare fixed, shared and individual amplitudes.
+The independent conditional binomial optimum sets the reference.
+Require fitted coordinates within 0.01 reference errors, error ratios
+within 0.001 and exact fixed terms. The mean and difference of the two
+densities must match the reference variances within 0.2%. Each first
+case includes a third pixel with 100 and 80 counts under templates
+of 1000 per arm. Its beam maximum is zero and it must be excluded.
+The retained spectra have zero detector backgrounds.
