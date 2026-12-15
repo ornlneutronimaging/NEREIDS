@@ -56,6 +56,6 @@ assert!((1.0086..1.0087).contains(&NEUTRON_MASS_AMU));
 ```rust
 use nereids_core::units::EnergyScale;
 let corrected = EnergyScale::calibrate_grid(&[4., 9.], 0., 1.5, 20.).unwrap();
-assert!((corrected[0] - 9.).abs() < 1e-12);
-assert!((corrected[1] - 20.25).abs() < 1e-12);
+assert!((corrected[0] - 9.000000071841725).abs() < 1e-12);
+assert!((corrected[1] - 20.25000036369874).abs() < 1e-12);
 ```

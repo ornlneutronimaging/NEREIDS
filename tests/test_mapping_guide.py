@@ -1,14 +1,23 @@
 from pathlib import Path
 import re
+from runpy import run_path
 from shutil import copyfile
 
+import h5py
 import numpy as np
 
 
 def test_mapping_guide(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[1]
+    example = root / "examples/density_mapping"
+    generated = tmp_path / "generated"
+    generated.mkdir()
+    run_path(str(example / "make_example.py"))["write_acquisitions"](generated)
     for name in ("beam.h5", "reference.h5", "sample.h5"):
-        copyfile(root / "examples/density_mapping" / name, tmp_path / name)
+        with h5py.File(example / name) as stored, h5py.File(generated / name) as fresh:
+            key = "entry/histogram/counts"
+            np.testing.assert_array_equal(stored[key][...], fresh[key][...], strict=True)
+        copyfile(example / name, tmp_path / name)
     monkeypatch.chdir(tmp_path)
     page = (root / "docs/guide/src/isotopic-density-mapping.md").read_text()
     namespace = {}

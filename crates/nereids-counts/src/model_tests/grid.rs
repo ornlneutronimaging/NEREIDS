@@ -89,6 +89,19 @@ fn poisson_grid_recovery() {
 
 #[test]
 fn saturated_detector_bins() {
+    let field = |data: &str, row, column| {
+        let line = data.lines().nth(row).unwrap();
+        line.split(',').nth(column).unwrap().parse::<f64>().unwrap()
+    };
+    assert_eq!(
+        field(include_str!("grid_counts.csv"), 730, 3),
+        10_843_492_849.
+    );
+    let thermal = field(include_str!("thermal_counts.csv"), 14, 1);
+    assert!((thermal / 291_691.946_673_83 - 1.).abs() < 1e-9);
+    let points = include_str!("../../../nereids-transmission/tests/data/grid_points.csv");
+    assert!((field(points, 130, 2) - 0.4215465646317222).abs() < 1e-9);
+
     let mut group = material(26, 56, 55., 48., 1.);
     let m = Arc::make_mut(&mut group.members[0].0);
     m.ranges[0].l_groups[0].resonances[0].gn = 0.015;

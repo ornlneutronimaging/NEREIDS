@@ -7,12 +7,13 @@ import numpy as np
 import pytest
 
 import nereids
+from scripts.reference_flight import energy_at
 
 
 def _reference():
     isotope = nereids.create_resonance_data(26, 56, 55., 1e-5, [(50., 0.5, 0.15, 0.8)], formalism="slbw")
     times = np.linspace(97., 107., 41)
-    energy = 0.5 * 1.67492749804e-27 * (1e7 / times)**2 / 1.602176634e-19
+    energy = energy_at(times, 10.)
     k2 = 2 * 939565420.52 * (55 / 56)**2 * energy / 197326980.4**2
     neutron = .15 * np.sqrt(energy / 50.)
     total = neutron + .8
@@ -134,7 +135,7 @@ def test_weighted_normalization_and_fit_window():
     assert np.isnan(constrained.covariance[i + 1]).all()
     assert _fit_result_summary(constrained, ["Fe"])["bound_parameters"] == [slope]
     assert diagnostic.reference_energy_ev == fit.reference_energy_ev
-    assert fit.reference_energy_ev == pytest.approx(0.5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * times[0] * times[2]))
+    assert fit.reference_energy_ev == pytest.approx(np.sqrt(energy_at(times[0], 10.) * energy_at(times[2], 10.)))
 
     isotope, times, values, sigma = _reference()
     fit = nereids.fit_transmission(np.r_[0., times], np.r_[0., values], np.r_[1., sigma], isotope,
@@ -662,22 +663,32 @@ def test_bin_flux_and_orientation():
                 normalization=[(.45, 0., 1.), 0., 0.], background=[0., 0., 1/scale, 0., 0.])
     isotopes = [(isotope[0][0], 0.)]
     flux = [(98., 98.), (107., 107.)]
+    nodes, weights = np.polynomial.legendre.leggauss(16)
+
+    def expected(knots):
+        def mean(a, b):
+            cuts = [a] + [t for t, _ in knots if a < t < b] + [b]
+            x = np.asarray(cuts)
+            t = x[:-1, None] + (1 + nodes) * np.diff(x)[:, None] / 2
+            w = weights * np.diff(x)[:, None] * np.interp(t, *zip(*knots))
+            return .5 + np.average(np.sqrt(energy_at(t, 10.)), weights=w) / scale
+
+        return np.array([mean(a, b) for a, b in zip(edges[:-1], edges[1:])])
+
     for bins, times in [(edges, centres), (edges[::-1], centres[::-1])]:
-        y = .5 + 1/times
+        y = expected(flux)[::1 if bins[0] < bins[-1] else -1]
         fit = nereids.fit_transmission(times, y, np.full(3, .001), isotopes,
                                        bin_edges_us=bins, incident_flux=flux, **args)
         assert fit.bin_averaged and fit.normalization[0] == pytest.approx(.5, abs=1e-12)
         np.testing.assert_allclose(fit.predicted, y, atol=1e-12, rtol=0)
-    y = .5 + np.diff(np.log(edges))/np.diff(edges)
+    y = expected([(98., 1.), (107., 1.)])
     flat = nereids.map_transmission(None, y[:, None, None], np.full((3, 1, 1), .001), isotopes,
                                     bin_edges_us=edges, **args)
     assert flat.fits[0, 0].bin_averaged
     assert flat.fits[0, 0].normalization[0] == pytest.approx(.5, abs=1e-12)
     centre, half_width, height = 98.9, .01, 200.
     flux = [(98., 1.), (centre-half_width, 1.), (centre, 1.+height), (centre+half_width, 1.), (107., 1.)]
-    a, b = centre-half_width, centre+half_width
-    triangle = height/half_width * (b*np.log1p(half_width/centre) - a*np.log1p(half_width/a))
-    y[0] = .5 + (np.log(edges[1]/edges[0]) + triangle)/(edges[1]-edges[0]+height*half_width)
+    y = expected(flux)
     narrow = nereids.fit_transmission(centres, y, np.full(3, .001), isotopes,
                                       bin_edges_us=edges, incident_flux=flux, **args)
     np.testing.assert_allclose(narrow.predicted, y, atol=1e-12, rtol=0)
