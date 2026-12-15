@@ -693,7 +693,9 @@ def test_load_nexus_histogram(tmp_path):
         h = f.create_group("entry/histogram")
         h["counts"] = np.ones((1, 1, 1, 2))
         h["time_of_flight"] = [1000., 3000.]
-    data = nr.load_nexus_histogram(str(path))
+    with pytest.raises(ValueError, match="Missing NeXus time units"):
+        nr.load_nexus_histogram(str(path))
+    data = nr.load_nexus_histogram(str(path), tof_unit="ns")
     assert data.tof_axis_kind == "centers"
     assert data.tof_edges_us is None
     np.testing.assert_array_equal(data.tof_centers_us, [1., 3.])
@@ -711,7 +713,9 @@ def events():
 
 
 def test_load_nexus_events(events):
-    data = nr.load_nexus_events(events, 2, 1., 3., 1, 2)
+    with pytest.raises(ValueError, match="Missing NeXus time units"):
+        nr.load_nexus_events(events, 2, 1., 3., 1, 2)
+    data = nr.load_nexus_events(events, 2, 1., 3., 1, 2, tof_unit="ns")
     np.testing.assert_array_equal(data.counts, [[[1, 0]], [[0, 2]]])
     np.testing.assert_array_equal(data.tof_edges_us, [1., 2., 3.])
 
