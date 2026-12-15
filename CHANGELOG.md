@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- MCP tools report the energy grid, concentration per trace, starting
+  densities, per-pixel input errors and effective spectrum errors. Named
+  uncertainty and mask arrays must exist.
+
 - The map summary and Markdown export give pixel counts and identify
   the pixels included in unweighted statistics. The Markdown section is
   **Pixel counts**. In Rust, use `pixel_counts` and `PixelCounts` in place

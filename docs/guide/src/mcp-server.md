@@ -87,6 +87,12 @@ Low-level physics tools operate on an in-memory isotope registry:
   `resolution="none"` for no broadening or provide a Gaussian or tabulated
   response object.
 
+Direct calculations report `energy_grid` with the spacing, energy endpoints
+in eV and point count. The default is 2000 linearly spaced points from
+1 to 100 eV. Detectability also reports `trace_ppm` (100 by default for
+each trace), incident counts, temperature and the signal threshold.
+Read the detectability survey from `results`.
+
 Workflow tools operate on a dataset directory or a manifest path:
 
 - `extract_resonance_manifest(dataset_path)` reads the manifest and returns
@@ -100,6 +106,28 @@ Workflow tools operate on a dataset directory or a manifest path:
   Oversized selections raise an error. Set
   `crop_to_max_pixels=True` to keep a rectangle starting at the region origin.
   The result records the original and cropped shapes.
+
+Transmission predictions report `temperature_k` and instrument provenance.
+Detection requires a peak SNR strictly above `snr_threshold`.
+
+Validation returns `inputs_used` and execution returns `results.inputs_used`.
+Both include `initial_densities` with
+each component's starting density in atoms/barn and whether it is fixed.
+A missing starting density uses 0.001 atoms/barn. For a dry run, read
+`validation.inputs_used`. The fields `uncertainty_key` and `mask_key` identify
+arrays used from the archive. Explicit keys, including `edges_key`, must
+exist. A text table uses `uncertainty_column` (zero-based, default 2).
+
+Choose one of `data.mask_key`, `data.dead_pixels`, `data.pixel_mask` or
+`fit.dead_pixels`. An explicit null inline mask disables the archive mask.
+Omit all four to use the archive mask automatically.
+
+A supplied uncertainty
+array takes precedence over a scalar. When the scalar is used,
+`uncertainty_per_pixel_per_bin` gives that input standard error. For a weighted
+single spectrum, `pixels_averaged` and `spectrum_uncertainty` give the contributing
+pixel count and effective standard error in each bin. Four valid pixels with
+individual errors of 0.02 give a standard error of 0.01 for their mean.
 
 ## Dataset Manifests
 
