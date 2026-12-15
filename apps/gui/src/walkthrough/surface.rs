@@ -703,7 +703,7 @@ fn extras(gui: &mut Gui) {
     gui.run_steps(3);
     assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
     access::walk(gui);
-    combo(gui, "Map", "Fit quality");
+    combo(gui, "Map", "Fit statistic");
     if access::matrix() {
         access::walk(gui);
     }
