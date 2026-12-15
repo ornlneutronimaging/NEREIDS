@@ -1714,7 +1714,7 @@ source = "Synthetic W-182 with ZA 74182. Ta-181 LSSF=1 control with AMUX=1 and A
 
 ["nereids-io::project::tests::test_roundtrip_provenance"]
 kind = "closed-form"
-source = "Two time-ordered provenance records, first at 2026-03-07 12:00:00 UTC."
+source = "Two time-ordered provenance records, first at 2026-03-07 12:00:00 UTC. SHA-256 of abc is ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad (NIST SHA-256 example)."
 
 ["nereids-io::project::tests::test_roundtrip_isotope_config"]
 kind = "closed-form"
