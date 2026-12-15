@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Linked projects record SHA-256 source fingerprints. Opening a project
+  warns about changed files and keeps the saved results and inputs.
+
 - Prediction and cross section records follow the array values, shape
   and data type. Restoring the original array restores the record.
 

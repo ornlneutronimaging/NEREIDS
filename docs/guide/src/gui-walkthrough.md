@@ -273,6 +273,17 @@ This view cannot display legacy result arrays in version 1.0 or 2.0 projects.
 Choose **Close read-only project** to return to your session, then reload
 the measurement with a matching mask.
 
+The project records SHA-256 over the complete bytes of the sample, open
+beam, spectrum, uncertainties and tabulated pulse files. Each visible TIFF
+in a chosen folder has its own digest. Keep the files unchanged while
+loading. Checking a large event file reads it once more.
+
+On opening a linked project, a warning names changed or unavailable
+files. Saved inputs and results stay in the project. Check the named
+files before reloading. An older project has no comparison at first.
+The next save records the sources observed on opening, where available.
+Those digests cannot establish which files the original analysis used.
+
 A project with a map stored as text opens with a warning. The reader skips
 the text map and keeps readable fit and calibration reports. Run the map
 again and save it under a new name to keep the original file.
