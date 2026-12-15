@@ -21,7 +21,7 @@ tabulated phase shifts are unsupported.
 The plan adds File 3 backgrounds to resolved and unresolved cross sections.
 In an unresolved range with LSSF=1, File 3 supplies the full cross section.
 With LSSF=0, the plan evaluates the infinitely dilute averages in ENDF-102
-D.86–D.90 and D.99. It interpolates the resonance parameters and includes
+D.86–D.90 and D.99. It includes
 the competitive contribution in the File 2 total. A File 3 background that
 also includes this contribution can double count it.
 
@@ -68,6 +68,19 @@ the sample, requested energy and temperature. File 2 radii must be nonnegative, 
 A File 3 reaction contributes only inside its tabulated interval. The contribution
 below its threshold is zero (§3.3.1). Outside all evaluated ranges a returned
 zero does not establish that the physical cross section vanishes.
+
+For LSSF=0 the plan interpolates the File 2 partial cross sections on a
+common grid before adding File 3. LRF=1 uses linear interpolation. LRF=2
+requires a shared interpolation law across spin groups. The plan samples
+constant parameters and fills energy gaps wider than a factor of three
+with about ten logarithmic intervals per decade (ENDF-102 §2.4.2).
+Radius knots split the grid. At a radius jump the left limit uses the
+preceding representable energy and the knot takes the right-hand value.
+The plan bisects each interval until interpolation at the midpoint agrees with
+direct evaluation of every partial cross section and their sum to within
+0.25% of the direct value plus 10⁻¹² b. The midpoint check does not
+bound the error at every interior energy. Failure to converge after 48
+bisections along one path returns an error.
 
 ## Broadening Models
 
