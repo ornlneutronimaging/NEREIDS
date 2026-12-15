@@ -1,3 +1,5 @@
+mod coverage;
+pub use coverage::KernelCoverage;
 mod detector;
 mod flight_time;
 mod folded_pulse;
@@ -74,6 +76,8 @@ pub enum ResolutionError {
     GridNotConverged { level: usize },
     #[error("{0}")]
     InvalidFormat(String),
+    #[error("{0}")]
+    Coverage(String),
 }
 
 fn validate_reference_times(energies: &[f64], flight_path_m: f64) -> Result<(), ResolutionError> {
@@ -470,6 +474,12 @@ impl Resolution {
             Self::Gaussian(g) if g.delta_l_m() == 0. => Some(Kernel::Gaussian(g.kernel(1.))),
             _ => None,
         };
+        if self.coverage().is_some() {
+            for &time in flight_times_us {
+                let energy = scale.energy_ev(time);
+                self.check_range(energy, energy)?;
+            }
+        }
         Ok(flight_times_us
             .iter()
             .map(|&t| {
@@ -497,6 +507,9 @@ impl Resolution {
     ) -> Result<Vec<f64>, ResolutionError> {
         if grid.energies.len() != spectrum.len() {
             return Err(ResolutionError::LengthMismatch);
+        }
+        if let (Some(&low), Some(&high)) = (grid.energies.first(), grid.energies.last()) {
+            self.check_range(low, high)?;
         }
         if let Some(prepared) = &grid.prepared
             && prepared.matches(self, grid)
