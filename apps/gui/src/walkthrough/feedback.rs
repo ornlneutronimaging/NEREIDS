@@ -683,14 +683,14 @@ fn undo_and_stale_results() {
     let single = s.pixel_fit_result.as_ref().unwrap().report.clone().unwrap();
     s.target = Selection::Map;
     guided::analyze::run(s, Selection::Map);
-    s.temperature_k += 1.;
+    *s.temperature_k.as_mut().unwrap() += 1.;
     s.settings_changed();
     assert!(s.is_fitting);
     settle(gui);
     let s = &mut gui.state_mut().state;
     assert!(s.spatial_result.is_some(), "{}", s.notices.latest.detail);
     assert_eq!(edits::stale(s), Some("Temperature"));
-    s.temperature_k -= 1.;
+    *s.temperature_k.as_mut().unwrap() -= 1.;
     assert_eq!(edits::stale(s), None);
     let map = s.spatial_result.clone().unwrap();
     for mapped in [false, true] {
@@ -702,7 +702,7 @@ fn undo_and_stale_results() {
                 (|s: &mut AppState| s.geometry.time_zero_us = Some(1.25)) as fn(&mut AppState),
             ),
             ("Flight path", |s| s.geometry.flight_path_m = Some(9.)),
-            ("Temperature", |s| s.temperature_k += 2.),
+            ("Temperature", |s| *s.temperature_k.as_mut().unwrap() += 2.),
             ("Fit window", |s| s.fit_energy_range = Some((0.2, 0.4))),
             ("Pulse settings", |s| {
                 s.resolution_enabled = !s.resolution_enabled
@@ -733,7 +733,7 @@ fn undo_and_stale_results() {
         }
     }
     s.map_cursor = Some((0, 0));
-    s.temperature_k += 1.;
+    *s.temperature_k.as_mut().unwrap() += 1.;
     gui.run_steps(3);
     press(gui, "Fit again");
     assert_eq!(edits::stale(&gui.state().state), None);

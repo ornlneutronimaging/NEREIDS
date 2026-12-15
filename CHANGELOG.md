@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Counts and transmission fits and maps retain negative density estimates by
   default. They can reflect noise near zero or a poor fit. To impose a zero
   lower bound, select ≥ 0 in Expert mode or supply `density_bounds` in Python.
+- Fits, maps and predictions on measured bins require a temperature in kelvin.
+  Enter a starting value when fitting temperature. The GUI starts with a blank field.
 
 - Counts fits, maps and calibrations estimate the incident beam independently
   in each time bin. Response averages use measured open-beam rates by default.

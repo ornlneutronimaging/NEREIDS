@@ -192,11 +192,11 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         lower: Some(0.),
         upper: None,
     };
-    settings.spectrum.temperature = Param::Free {
+    settings.spectrum.temperature = Some(Param::Free {
         start: 310.,
         lower: Some(1.),
         upper: None,
-    };
+    });
     settings.spectrum.reference_ev = Some(4.);
     settings.background[3] = Param::Free {
         start: 0.2,
@@ -282,11 +282,11 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
     };
     let mut settings = c.clone();
     settings.spectrum.groups[0].density = Param::Fixed(0.125);
-    settings.spectrum.temperature = Param::Free {
+    settings.spectrum.temperature = Some(Param::Free {
         start: 350.,
         lower: Some(200.),
         upper: Some(500.),
-    };
+    });
     settings.spectrum.reference_ev = Some(5.);
     settings.spectrum.excluded = vec![false; data.shape().0];
     settings.spectrum.excluded[0] = true;

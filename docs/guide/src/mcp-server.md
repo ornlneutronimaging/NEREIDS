@@ -105,6 +105,8 @@ delimiters. Pure JSON manifests must contain the frontmatter object directly.
 The workflow configuration may be placed under `analysis`, `workflow`, or
 `processing`; otherwise the root object is treated as the workflow.
 
+Set `fit.temperature_k` in kelvin for all fits and maps. With `fit.fit_temperature` enabled, the value is the starting temperature.
+
 Minimal single-spectrum manifest:
 
 ```markdown
@@ -127,7 +129,7 @@ Minimal single-spectrum manifest:
         "library": "endf8.1"
       }
     ],
-    "fit": {},
+    "fit": {"temperature_k": 293.6},
     "resolution": {
       "kind": "gaussian",
       "flight_path_m": 25.0,
@@ -213,6 +215,7 @@ Example NeXus density-map manifest:
       {"isotope": "U-238", "initial_density": 0.001}
     ],
     "fit": {
+      "temperature_k": 293.6,
       "max_iter": 100
     },
     "resolution": {

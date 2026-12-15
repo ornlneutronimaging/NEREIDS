@@ -82,11 +82,11 @@ mod tests {
             ..Default::default()
         };
         state.geometry.flight_path_m = Some(15.);
-        state.counts_settings.spectrum.temperature = Free {
+        state.counts_settings.spectrum.temperature = Some(Free {
             start: 350.,
             lower: Some(200.),
             upper: Some(500.),
-        };
+        });
         state
             .counts_settings
             .spectrum
@@ -106,17 +106,17 @@ mod tests {
         state.counts_settings.background_scales = [Fixed(1.5), Fixed(2.)];
         state.counts_settings.uniform_flux = true;
         state.counts_settings.nodes_per_bin = 8;
-        state.transmission_settings.spectrum.temperature = Fixed(777.);
+        state.transmission_settings.spectrum.temperature = Some(Fixed(777.));
         crate::panel_settings::apply(&mut state);
         let config =
             crate::panel_settings::settings(&state, nereids_analysis::FitPath::Counts).unwrap();
         assert_eq!(
             config.spectrum.temperature,
-            Free {
+            Some(Free {
                 start: 350.,
                 lower: Some(200.),
                 upper: Some(500.)
-            }
+            })
         );
         assert_eq!(config.spectrum.groups[0].density, Fixed(0.125));
         assert_eq!(config.nodes_per_bin, 8);

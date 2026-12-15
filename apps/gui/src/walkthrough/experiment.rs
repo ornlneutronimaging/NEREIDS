@@ -52,7 +52,7 @@ pub(super) fn set_temperature(gui: &mut Gui, value: f64) {
                 .starts_with(&format!("{value} K"))
         );
     }
-    assert_eq!(gui.state().state.temperature_k, value);
+    assert_eq!(gui.state().state.temperature_k, Some(value));
 }
 
 pub(super) fn ready() -> (Gui, tempfile::TempDir) {

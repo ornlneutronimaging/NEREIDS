@@ -147,7 +147,7 @@ a calibration or `family="none"` for no broadening.
 Both predictors evaluate the supplied parameters without fitting. For N bins,
 pass N+1 detector times in microseconds as `bin_edges_us`. Supply either
 `isotopes=[(ResonanceData, density), ...]` or `groups=[(IsotopeGroup, density), ...]`.
-Use areal densities in atoms/barn and `temperature_k` in kelvin.
+Use areal densities in atoms/barn and supply `temperature_k` in kelvin for both predictors.
 Pass `t0_us` in microseconds and `flight_path_m` in metres, or supply a
 `calibration` containing the geometry and resolution.
 
@@ -169,7 +169,7 @@ per bin. Their respective multipliers, `open_beam_background_scale` and
 
 ## Shared analysis
 
-Use `nereids.analysis` to keep selection, settings and the report together. Consult the [defaults](defaults.md) before migrating scripts. Supply measured geometry explicitly. The example uses a time origin of zero and a 25 m path.
+Use `nereids.analysis` to keep selection, settings and the report together. Consult the [defaults](defaults.md) before migrating scripts. Supply measured geometry and set `settings.spectrum.temperature` explicitly. The example uses a time origin of zero and a 25 m path.
 
 ```python
 from nereids import analysis as a
@@ -225,7 +225,7 @@ fit = nereids.fit_transmission(times_us, transmission, sigma, [(isotope, 0.001)]
 ```python
 result = nereids.fit_counts(
     sample_counts, open_beam_counts, bin_edges_us, [(u238, 0.0005)],
-    family="none", flight_path_m=flight_path_m, t0_us=t0_us, c=sample_charge / open_beam_charge,
+    family="none", temperature_k=293.6, flight_path_m=flight_path_m, t0_us=t0_us, c=sample_charge / open_beam_charge,
 )
 ```
 
@@ -243,7 +243,8 @@ Transmission fits report `"statistical"` or `"step_size"`.
 |--------|---------|
 | `groups`, `initial_densities` | Fit one density per isotope group with fixed member fractions. |
 | `density_bounds`, `density_free` | Bounds and fit flags in component order. |
-| `fit_temperature` | Fit temperature together with the densities. |
+| `temperature_k` | Required temperature in kelvin. Use 0 explicitly for no Doppler broadening. |
+| `fit_temperature` | Fit temperature from the supplied `temperature_k` start. |
 | `incident_flux` | Optional detector-clock pairs of time in microseconds and nonnegative relative rate. |
 | `uniform_flux=True` | Use a flat rate for the response average. Omit `incident_flux` with this option. |
 | `background` | Five [transmission background coefficients](physics.md#poisson-kl-divergence) in order. Each is a fixed value or (initial, lower, upper). All default to fixed zero. |
@@ -298,7 +299,7 @@ Mean density pull (sample SD) across 256 pixels, with 240 bins, seed 1947 and bo
 
 ```python
 result = nereids.map_transmission(times_us, transmission_cube, sigma_cube, [(isotope, 0.001)],
-                                 family="none", t0_us=0., flight_path_m=25., dead_pixels=dead)
+                                 family="none", temperature_k=293.6, t0_us=0., flight_path_m=25., dead_pixels=dead)
 ```
 
 ### Raw Count Cubes
@@ -306,7 +307,7 @@ result = nereids.map_transmission(times_us, transmission_cube, sigma_cube, [(iso
 ```python
 result = nereids.map_counts(
     sample_counts_3d, open_beam_counts_3d, bin_edges_us,
-    [(u238, 0.0005)], family="none", flight_path_m=flight_path_m, t0_us=t0_us, c=charge_ratio,
+    [(u238, 0.0005)], family="none", temperature_k=293.6, flight_path_m=flight_path_m, t0_us=t0_us, c=charge_ratio,
 )
 ```
 
@@ -367,7 +368,8 @@ dead = nereids.detect_dead_pixels(sample)             # exactly zero in every TO
 hot  = nereids.detect_hot_pixels(sample, k_mad=6.0)   # railed/hot point defects
 gone = nereids.detect_dead_pixels_chunked([chunk_a, chunk_b])  # intermittent deadness
 
-result = nereids.map_transmission(times_us, cube, uncertainty, isotopes, calibration=calibration, dead_pixels=mask)
+result = nereids.map_transmission(times_us, cube, uncertainty, isotopes,
+                                  temperature_k=293.6, calibration=calibration, dead_pixels=mask)
 ```
 
 ### `detect_bad_pixels(sample, open_beam=None, hot_k_mad=6.0)`

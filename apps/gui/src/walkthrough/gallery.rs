@@ -104,6 +104,7 @@ pub(super) fn capture() {
             counts
         );
         surface::check_defaults(&gui);
+        experiment::set_temperature(&mut gui, 293.6);
         visit(&mut gui, "analyze");
         activate(&mut gui, Role::CheckBox, "Expert");
         visit(&mut gui, "analyze-expert");

@@ -125,7 +125,7 @@ fn compare(
                     .iter()
                     .map(|g| T::density(g.density.start()))
                     .collect(),
-                temperature_k: if matches!(config.spectrum.temperature, Param::Free { .. }) {
+                temperature_k: if matches!(config.spectrum.temperature, Some(Param::Free { .. })) {
                     T::Free {
                         start: fixture::TEMPERATURE_K,
                         lower: 1.,
@@ -228,17 +228,17 @@ fn compare(
                     }
                 })
                 .collect();
+            let temperature = if matches!(config.spectrum.temperature, Some(Param::Free { .. })) {
+                counts::Parameter {
+                    initial: fixture::TEMPERATURE_K,
+                    lower: 1.,
+                    upper: f64::INFINITY,
+                }
+            } else {
+                counts::Parameter::fixed(fixture::TEMPERATURE_K)
+            };
             let direct = counts::CountsConfig {
                 groups,
-                temperature: if matches!(config.spectrum.temperature, Param::Free { .. }) {
-                    counts::Parameter {
-                        initial: fixture::TEMPERATURE_K,
-                        lower: 1.,
-                        upper: f64::INFINITY,
-                    }
-                } else {
-                    counts::Parameter::fixed(fixture::TEMPERATURE_K)
-                },
                 normalization: [
                     counts::Parameter {
                         initial: 1.,
@@ -248,7 +248,7 @@ fn compare(
                     counts::Parameter::fixed(0.),
                     counts::Parameter::fixed(0.),
                 ],
-                ..Default::default()
+                ..counts::CountsConfig::new(temperature)
             };
             let expected = counts::fit_counts(
                 &input,
@@ -351,7 +351,7 @@ fn seeded_walkthrough_fits() {
             let mut config = nereids_analysis::defaults::fit(vec![], path);
             config.spectrum.calibrate_time_zero = path == FitPath::Transmission;
             config.spectrum.calibrate_flight_path = path == FitPath::Counts;
-            config.spectrum.temperature = Param::Fixed(fixture::TEMPERATURE_K);
+            config.spectrum.temperature = Some(Param::Fixed(fixture::TEMPERATURE_K));
             config.instrument = Some(TransmissionInstrument::Gaussian(
                 [1., 0.01, 0.].map(Param::Fixed),
             ));
@@ -368,11 +368,11 @@ fn seeded_walkthrough_fits() {
                 ),
             ] {
                 if !reference && matches!(selection, Selection::Region(_)) {
-                    config.spectrum.temperature = Param::Free {
+                    config.spectrum.temperature = Some(Param::Free {
                         start: fixture::TEMPERATURE_K,
                         lower: Some(1.),
                         upper: None,
-                    };
+                    });
                 }
                 let densities = if reference { fixture::REFERENCE } else { truth };
                 config.spectrum.groups = [(26, 56, "Fe-56"), (9, 19, "F")]

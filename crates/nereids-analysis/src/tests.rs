@@ -491,9 +491,8 @@ fn embedded_project_matches_library_calls() {
                 upper: 2.,
             },
         }],
-        temperature: C::fixed(0.),
         reference_energy_ev: c.spectrum.reference_ev,
-        ..Default::default()
+        ..CountsConfig::new(C::fixed(0.))
     };
     let mut map_cfg = cfg.clone();
     map_cfg.keep_map_spectra = true;

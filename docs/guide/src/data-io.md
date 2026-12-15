@@ -300,7 +300,7 @@ Pass raw NeXus counts in increasing time order with their measured edges.
 ```python
 result = nereids.map_counts(
     sample.counts, open_beam.counts, sample.tof_edges_us,
-    [(u238, 0.0005)], family="none", t0_us=0., flight_path_m=flight_path_m, c=charge_ratio,
+    [(u238, 0.0005)], family="none", temperature_k=293.6, t0_us=0., flight_path_m=flight_path_m, c=charge_ratio,
 )
 ```
 
@@ -318,7 +318,7 @@ fit = nereids.fit_counts(
     open_beam_counts_1d,
     bin_edges_us,
     [(u238, 0.0005)],
-    family="none", t0_us=0., flight_path_m=flight_path_m, c=charge_ratio,
+    family="none", temperature_k=293.6, t0_us=0., flight_path_m=flight_path_m, c=charge_ratio,
 )
 ```
 
@@ -327,12 +327,13 @@ Use transmission APIs when your data is already normalized:
 ```python
 fit = nereids.fit_transmission(
     times_us, transmission_1d, uncertainty_1d,
-    [(u238, 0.0005)], family="none", t0_us=0., flight_path_m=flight_path_m,
+    [(u238, 0.0005)], family="none", temperature_k=293.6, t0_us=0., flight_path_m=flight_path_m,
 )
 ```
 
 Fit raw count cubes with `map_counts`. Pass transmission cubes to `map_transmission`.
 
 ```python
-mapped = nereids.map_transmission(times_us, transmission_3d, uncertainty_3d, [(u238, 0.0005)], family="none", t0_us=0., flight_path_m=flight_path_m)
+mapped = nereids.map_transmission(times_us, transmission_3d, uncertainty_3d, [(u238, 0.0005)],
+                                  family="none", temperature_k=293.6, t0_us=0., flight_path_m=flight_path_m)
 ```

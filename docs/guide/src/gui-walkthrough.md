@@ -74,7 +74,7 @@ The spectrum follows your selection. **Counts** fits the sample and open beam
 together. **Transmission** fits their normalized ratio and also works when
 the original counts are unavailable.
 
-Start with free densities and fixed temperature. Use **Limit fit window** to
+Enter **Temperature** in kelvin. Leave it fixed or select **Fit temperature** to use it as a starting value. Use **Limit fit window** to
 restrict the energy interval. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
 Esc cancels a running job.
 
