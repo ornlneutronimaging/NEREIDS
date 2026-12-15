@@ -102,6 +102,9 @@ def _check_manifest(tmp_path, case):
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
         if case == "transmission":
             assert result["bin_averaged"]
+            del fit["temperature_k"]
+            path.write_text("---\n" + json.dumps({"tool": "nereids", "analysis": config}) + "\n---\n")
+            assert "temperature" in server.validate_resonance_dataset(str(path))["errors"][0]
         if mode == "density_map":
             with np.load(result["output_npz"]) as archive:
                 assert result["complete"]

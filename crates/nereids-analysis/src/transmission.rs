@@ -228,14 +228,14 @@ fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
 
 pub(super) fn layout(input: &Inputs<'_>, missing: &[bool]) -> Result<Layout, AnalysisError> {
     let s = input.settings;
-    let mut l = blank_layout(input.scale, s.spectrum.temperature.start(), None);
+    let mut l = blank_layout(input.scale, input.temperature.start(), None);
     l.densities = s
         .spectrum
         .groups
         .iter()
         .map(|g| parameter(g.density))
         .collect();
-    l.temperature_k = parameter(s.spectrum.temperature);
+    l.temperature_k = parameter(input.temperature);
     l.background = s.background.map(parameter);
     if let Some(p) = s.time_zero_us {
         l.time_zero_us = parameter(p);

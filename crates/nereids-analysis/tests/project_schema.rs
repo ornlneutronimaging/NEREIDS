@@ -89,6 +89,43 @@ fn settings_calibration_and_edges() {
         );
     }
     assert_eq!(saved.load_notice, None);
+    for t in [293.6, 315.] {
+        source.transmission.spectrum.temperature = Some(FitParameter::Free {
+            start: t,
+            lower: Some(1.),
+            upper: None,
+        });
+        source.counts.spectrum.temperature = Some(FitParameter::Fixed(t));
+        save_project(&path, &source).unwrap();
+        let new = load_project(&path).unwrap();
+        assert_eq!(new.transmission, source.transmission);
+        assert_eq!(new.counts, source.counts);
+        assert_eq!(new.temperature_k, Some(t));
+        assert_eq!(new.load_notice, None);
+        hdf5::File::open_rw(&path)
+            .unwrap()
+            .unlink("config/temperature_entered")
+            .unwrap();
+        let old = load_project(&path).unwrap();
+        let expected = (t != 293.6).then_some(t);
+        assert_eq!(old.temperature_k, expected);
+        assert_eq!(
+            old.counts.spectrum.temperature,
+            expected.map(FitParameter::Fixed)
+        );
+        assert_eq!(
+            old.transmission.spectrum.temperature,
+            source
+                .transmission
+                .spectrum
+                .temperature
+                .filter(|_| t != 293.6)
+        );
+        assert_eq!(
+            old.load_notice.unwrap_or_default().contains("293.6 K"),
+            t == 293.6
+        );
+    }
 }
 
 #[test]

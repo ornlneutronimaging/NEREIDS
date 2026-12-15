@@ -96,7 +96,7 @@ pub struct ProjectSnapshot {
 
     pub fit_input: String,
     pub max_iter: u32,
-    pub temperature_k: f64,
+    pub temperature_k: Option<f64>,
     pub fit_temperature: bool,
     /// Vary detector time zero and flight path.
     pub fit_energy_scale: Option<bool>,
@@ -287,7 +287,7 @@ impl Default for ProjectSnapshot {
             event_width: 0,
             fit_input: "raw_counts".into(),
             max_iter: 0,
-            temperature_k: 0.0,
+            temperature_k: None,
             fit_temperature: false,
             fit_energy_scale: None,
             fit_energy_range: None,
@@ -594,6 +594,7 @@ pub fn read_project(
             )?;
         }
     }
+    settings::restore_temperature(&file, &mut snap)?;
     read_intermediate(&file, &mut snap)?;
     read_results(&file, &mut snap)?;
     if snap.schema_version == PROJECT_SCHEMA_VERSION {

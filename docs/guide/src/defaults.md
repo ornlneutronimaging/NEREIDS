@@ -5,7 +5,7 @@
 | Iteration limit | Transmission 500, counts 200 | — |
 | Counts convergence | Fisher-scaled score norm ≤ 1e-4. A full step at deviance round-off before this test passes returns `roundoff`. | — |
 | Transmission convergence | Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. Both tests also check the actual reduction. | — |
-| Temperature | 293.6 K fixed; when free, bounds [1 K, none] | GUI 296 K; Python lower bound 0 |
+| Temperature | supply a value in K, fixed unless varied, with free bounds [1 K, none] | 293.6 K fixed |
 | Density | free, start 1e-3 atoms/barn, bounds [none, none]. Negative estimates can reflect noise near zero or a poor fit. Select ≥ 0 in Analyze with Expert enabled to impose a zero lower bound. | lower 0 |
 | Normalization | amplitude free in [0.5, 1.5]; slope terms fixed at 0 unless "baseline" is on, then ±0.05 | GUI and Python fixed at 1 |
 | Background | fixed at 0; each term freed individually | GUI froze D and F and tied the rest to the amplitude |

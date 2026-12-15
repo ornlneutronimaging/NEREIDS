@@ -84,7 +84,7 @@ pub(crate) struct AppState {
     pub(crate) resolution_enabled: bool,
     pub(crate) resolution_mode: ResolutionMode,
 
-    pub(crate) temperature_k: f64,
+    pub(crate) temperature_k: Option<f64>,
     pub(crate) counts_max_iterations: usize,
     pub(crate) calibration_report: Option<nereids_analysis::CalibrationReport>,
     pub(crate) calibration: Option<nereids_physics::calibration::Calibration>,
@@ -207,6 +207,7 @@ pub(crate) struct AppState {
     pub(crate) fm_groups: Vec<IsotopeGroupEntry>,
     pub(crate) is_fetching_fm_endf: bool,
     pub(crate) fm_temperature_k: f64,
+    pub(crate) fm_temperature_entered: bool,
     pub(crate) fm_spectrum_axis: SpectrumAxis,
     pub(crate) fm_spectrum: Option<Vec<f64>>,
     pub(crate) fm_provenance: Option<nereids_analysis::PredictionProvenance>,
@@ -599,7 +600,7 @@ impl Default for AppState {
             resolution_enabled: false,
             resolution_mode: ResolutionMode::default(),
 
-            temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
+            temperature_k: None,
             counts_max_iterations: nereids_analysis::defaults::COUNTS_ITERATIONS,
             calibration_report: None,
             calibration: None,
@@ -688,6 +689,7 @@ impl Default for AppState {
             fm_groups: Vec::new(),
             is_fetching_fm_endf: false,
             fm_temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
+            fm_temperature_entered: false,
             fm_spectrum_axis: SpectrumAxis::EnergyEv,
             fm_spectrum: None,
             fm_provenance: None,

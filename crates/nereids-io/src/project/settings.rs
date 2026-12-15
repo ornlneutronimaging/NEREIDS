@@ -24,6 +24,11 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<T, IoError
 pub(super) fn write_analysis(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
     validate(snap)?;
     store(file, "config/fit", &[&snap.transmission, &snap.counts])?;
+    store(
+        file,
+        "config/temperature_entered",
+        &[&snap.transmission, &snap.counts].map(|p| p.spectrum.temperature.is_some()),
+    )?;
     if let Some(cal) = &snap.calibration {
         store(file, "calibration", cal)?;
     }
@@ -33,6 +38,41 @@ pub(super) fn write_analysis(file: &hdf5::File, snap: &ProjectSnapshot) -> Resul
             .with_data(edges)
             .create("data/bin_edges_us")
             .map_err(|e| hdf5_err("data/bin_edges_us", e))?;
+    }
+    Ok(())
+}
+
+pub(super) fn restore_temperature(
+    file: &hdf5::File,
+    snap: &mut ProjectSnapshot,
+) -> Result<(), IoError> {
+    let path = "config/temperature_entered";
+    let entered: [bool; 2] = if file.link_exists(path) {
+        read(file, path)?
+    } else {
+        [false; 2]
+    };
+    let mut cleared = false;
+    for (panel, stated) in [&mut snap.transmission, &mut snap.counts]
+        .into_iter()
+        .zip(entered)
+    {
+        if !stated && panel.spectrum.temperature.map(FitParameter::start) == Some(293.6) {
+            panel.spectrum.temperature = None;
+            cleared = true;
+        }
+    }
+    if !entered[usize::from(snap.fit_input == "raw_counts")] && snap.temperature_k == Some(293.6) {
+        snap.temperature_k = None;
+        snap.fit_temperature = false;
+        cleared = true;
+    }
+    if cleared {
+        let notice = snap.load_notice.get_or_insert_with(String::new);
+        if !notice.is_empty() {
+            notice.push(' ');
+        }
+        notice.push_str("Enter the sample temperature. The saved 293.6 K may be a preset.");
     }
     Ok(())
 }
@@ -83,8 +123,8 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
         };
         snap.max_iter = u32::try_from(snap.counts.max_iterations)
             .map_err(|e| hdf5_err("iteration limit", e))?;
-        snap.temperature_k = active.temperature.start();
-        snap.fit_temperature = matches!(active.temperature, FitParameter::Free { .. });
+        snap.temperature_k = active.temperature.map(FitParameter::start);
+        snap.fit_temperature = matches!(active.temperature, Some(FitParameter::Free { .. }));
         snap.fit_energy_range = active.energy_range_ev;
         snap.baseline_enabled = Some(
             active.normalization[1..]

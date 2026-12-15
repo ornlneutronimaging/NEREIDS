@@ -116,7 +116,8 @@ fn defaults_and_quality() {
             }],
             path,
         );
-        assert_eq!(s.spectrum.temperature, Param::Fixed(293.6));
+        assert!(s.spectrum.temperature.is_none());
+        assert!(FitSettings::empty(path).spectrum.temperature.is_none());
         assert_eq!(
             s.spectrum.normalization,
             [

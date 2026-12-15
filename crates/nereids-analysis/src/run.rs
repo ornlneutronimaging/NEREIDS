@@ -86,6 +86,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) dataset: &'a Dataset,
     pub(crate) isotopes: &'a Isotopes,
     pub(crate) settings: &'a FitSettings,
+    pub(crate) temperature: Param,
     pub(crate) calibration: Option<&'a Calibration>,
     pub(crate) provenance: Arc<Provenance>,
     pub(crate) scale: nereids_core::units::EnergyScale,
@@ -262,6 +263,11 @@ impl<'a> Inputs<'a> {
             }
         }
         settings.validate()?;
+        let temperature = spec.temperature.ok_or_else(|| {
+            AnalysisError::Input(
+                "Supply the temperature in kelvin or its starting value for a free fit.".into(),
+            )
+        })?;
         let provenance = Arc::new(Provenance {
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
@@ -287,6 +293,7 @@ impl<'a> Inputs<'a> {
             dataset,
             isotopes,
             settings,
+            temperature,
             calibration,
             provenance,
             scale,

@@ -62,7 +62,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
     } else if state.target == Selection::Region && state.rois.is_empty() {
         Some("Shift-drag on the image to draw a region.")
     } else {
-        super::blocked(state, crate::state::GuidedStep::Analyze)
+        fit_blocked(state)
     };
     if super::title(ui, state, label, reason) {
         run_selected(state);
@@ -189,11 +189,20 @@ fn target_name(target: Selection) -> &'static str {
     }
 }
 
+fn fit_blocked(state: &AppState) -> Option<&'static str> {
+    super::blocked(state, crate::state::GuidedStep::Analyze).or_else(|| {
+        state
+            .temperature_k
+            .is_none()
+            .then_some("Enter the sample temperature in kelvin.")
+    })
+}
+
 pub(crate) fn run_selected(state: &mut AppState) {
     if crate::jobs::busy(state) {
         return;
     }
-    if let Some(message) = super::blocked(state, crate::state::GuidedStep::Analyze) {
+    if let Some(message) = fit_blocked(state) {
         state
             .notices
             .refuse(state.guided_step, None, message.into());
@@ -325,7 +334,9 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
         }
         let value = format!(
             "{} · {}",
-            q::TEMPERATURE.with_unit(state.temperature_k),
+            state
+                .temperature_k
+                .map_or_else(|| "Enter value".into(), |t| q::TEMPERATURE.with_unit(t)),
             if state.fit_temperature {
                 "Free"
             } else {
@@ -334,7 +345,13 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
         );
         let mut temperature = |ui: &mut egui::Ui| {
             changed |= design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
-                ui.add(q::temperature_input(&mut state.temperature_k))
+                design::optional_number(
+                    ui,
+                    &mut state.temperature_k,
+                    0.1,
+                    q::TEMPERATURE,
+                    0.0..=f64::MAX,
+                )
             })
             .changed();
             changed |= ui
@@ -609,6 +626,8 @@ mod fit_input_tests {
         state.proton_charge_sample = Some(1.);
         state.proton_charge_ob = Some(1.);
         let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
+        assert!(saved["temperature_k"].is_null());
+        crate::state::session_temperature_round_trip(&mut state);
         saved.as_object_mut().unwrap().remove("fit_input");
         for (method, counts) in [("LevenbergMarquardt", false), ("PoissonKL", true)] {
             saved["solver_method"] = method.into();

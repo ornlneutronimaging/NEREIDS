@@ -137,7 +137,6 @@ pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
         group.density = density(INITIAL_DENSITY);
     }
     settings.spectrum.groups = groups;
-    settings.spectrum.temperature = temperature(TEMPERATURE_K, false);
     settings.spectrum.normalization = normalization(true, false);
     settings
 }
@@ -271,7 +270,7 @@ pub fn reference(
     for group in &mut spec.groups {
         group.density = Param::Fixed(group.density.start());
     }
-    spec.temperature = Param::Fixed(spec.temperature.start());
+    spec.temperature = spec.temperature.map(|t| Param::Fixed(t.start()));
     Ok(settings)
 }
 
@@ -319,8 +318,7 @@ pub fn markdown() -> String {
         Param::Free { lower, upper, .. } => (lower, upper),
         Param::Fixed(n) => (Some(n), Some(n)),
     };
-    let temp = fit.spectrum.temperature;
-    let (temp_low, temp_high) = bounds(temperature(temp.start(), true));
+    let (temp_low, temp_high) = bounds(temperature(TEMPERATURE_K, true));
     let density = fit.spectrum.groups[0].density;
     let (density_low, density_high) = bounds(density);
     let [amp, slope, _] = fit.spectrum.normalization;
@@ -392,13 +390,11 @@ pub fn markdown() -> String {
         (
             "Temperature",
             format!(
-                "{} K {}; when free, bounds [{} K, {}]",
-                temp.start(),
-                status(temp),
+                "supply a value in K, fixed unless varied, with free bounds [{} K, {}]",
                 bound(temp_low),
                 bound(temp_high)
             ),
-            "GUI 296 K; Python lower bound 0",
+            "293.6 K fixed",
         ),
         (
             "Density",

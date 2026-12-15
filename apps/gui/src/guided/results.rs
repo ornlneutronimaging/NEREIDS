@@ -296,7 +296,10 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
     for (quantity, value) in [
         (q::PATH, p.geometry.flight_path_m),
         (q::ORIGIN, p.geometry.time_zero_us),
-        (q::TEMPERATURE, Some(settings.spectrum.temperature.start())),
+        (
+            q::TEMPERATURE,
+            settings.spectrum.temperature.map(|t| t.start()),
+        ),
     ] {
         if let Some(value) = value {
             ui.label(format!("{}   {}", quantity.name, quantity.with_unit(value)));

@@ -45,12 +45,15 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
             .position(|old| old.name == g.name)
             .unwrap_or(usize::MAX)
     });
-    settings.temperature = nereids_analysis::defaults::edit_parameter(
-        old.temperature,
-        state.temperature_k,
-        state.fit_temperature,
-        nereids_analysis::defaults::temperature(state.temperature_k, true),
-    );
+    settings.temperature = state.temperature_k.map(|t| {
+        let free = nereids_analysis::defaults::temperature(t, true);
+        nereids_analysis::defaults::edit_parameter(
+            old.temperature.unwrap_or(free),
+            t,
+            state.fit_temperature,
+            free,
+        )
+    });
     settings.energy_range_ev = state.fit_energy_range;
     settings.reference_ev = state.normalization_reference_ev;
     settings.normalization = nereids_analysis::defaults::edited_normalization(
@@ -118,8 +121,8 @@ pub(crate) fn apply(state: &mut AppState) {
         FitInput::RawCounts => &state.counts_settings.spectrum,
         FitInput::NormalizedTransmission => &state.transmission_settings.spectrum,
     };
-    state.temperature_k = s.temperature.start();
-    state.fit_temperature = matches!(s.temperature, Free { .. });
+    state.temperature_k = s.temperature.map(FitParameter::start);
+    state.fit_temperature = matches!(s.temperature, Some(Free { .. }));
     state.fit_energy_range = s.energy_range_ev;
     state.normalization_reference_ev = s.reference_ev;
     state.baseline_enabled = s.normalization[1..]

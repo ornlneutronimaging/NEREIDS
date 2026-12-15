@@ -85,10 +85,14 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
         crate::theme::enabled_ui(ui, !isotope_locked, |ui| {
             ui.horizontal(|ui| {
                 if design::field(ui, q::TEMPERATURE.name, q::TEMPERATURE.unit, "", |ui| {
-                    ui.add(q::temperature_input(&mut state.fm_temperature_k))
+                    ui.add(
+                        q::temperature_input(&mut state.fm_temperature_k)
+                            .clamp_existing_to_range(false),
+                    )
                 })
                 .changed()
                 {
+                    state.fm_temperature_entered = true;
                     state.fm_stale = true;
                 }
             });
@@ -313,7 +317,10 @@ pub(crate) fn copy_config_to_fm(state: &mut AppState) {
         .collect();
     state.fm_groups = tool_groups::copy(&state.isotope_groups);
 
-    state.fm_temperature_k = state.temperature_k;
+    if let Some(t) = state.temperature_k {
+        state.fm_temperature_k = t;
+        state.fm_temperature_entered = true;
+    }
     state.fm_resolution_enabled = (!state.response_missing() && state.calibration.is_none())
         .then_some(state.resolution_enabled);
     state.fm_resolution_mode = state.resolution_mode.clone();
@@ -331,7 +338,9 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
         .collect();
     state.isotope_groups = tool_groups::copy(&state.fm_groups);
 
-    state.temperature_k = state.fm_temperature_k;
+    if state.fm_temperature_entered {
+        state.temperature_k = Some(state.fm_temperature_k);
+    }
     if let Some(enabled) = state.fm_resolution_enabled
         && (state.response_missing()
             || (!enabled && state.calibration.is_some())

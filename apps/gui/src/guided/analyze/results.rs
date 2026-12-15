@@ -320,8 +320,9 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     });
                     ui.end_row();
                 }
-                if report.estimate(EstimateRole::Temperature).is_none() {
-                    let t = report.provenance.settings.spectrum.temperature;
+                if report.estimate(EstimateRole::Temperature).is_none()
+                    && let Some(t) = report.provenance.settings.spectrum.temperature
+                {
                     ui.label(q::TEMPERATURE.name);
                     ui.monospace(q::TEMPERATURE.value(t.start()));
                     ui.label(q::TEMPERATURE.unit);

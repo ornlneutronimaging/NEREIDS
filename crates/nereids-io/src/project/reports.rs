@@ -231,9 +231,10 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
         file,
         "results/fit_report",
         |bytes| match ron::de::from_bytes(bytes) {
-            Err(e) if e.code == ron::error::Error::ExpectedMap => {
-                ron::de::from_bytes::<TextFit>(bytes).map(|v| v.0)
-            }
+            Err(e) if e.code == ron::error::Error::ExpectedMap => ron::Options::default()
+                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                .from_bytes::<TextFit>(bytes)
+                .map(|v| v.0),
             other => other,
         },
     );
