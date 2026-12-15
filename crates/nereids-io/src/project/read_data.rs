@@ -270,6 +270,28 @@ pub(super) fn read_provenance_into(
         .group("provenance")
         .map_err(|e| hdf5_err("open /provenance", e))?;
 
+    let warning = match optional_attr(&prov, "sources", read_str_attr) {
+        Err(e) => Some(format!("Could not read source fingerprints: {e}")),
+        Ok(None) => {
+            snap.sources = sources::Sources::with_baselines(snap);
+            None
+        }
+        Ok(Some(text)) => match serde_json::from_str(&text) {
+            Ok(sources) => {
+                snap.sources = sources;
+                snap.sources = sources::Sources::with_baselines(snap);
+                snap.sources.warning(snap.data_mode == "linked")
+            }
+            Err(e) => Some(format!("Could not read source fingerprints: {e}")),
+        },
+    };
+    if let Some(warning) = warning {
+        let notice = snap.load_notice.get_or_insert_with(String::new);
+        if !notice.is_empty() {
+            notice.push('\n');
+        }
+        notice.push_str(&warning);
+    }
     if prov
         .member_names()
         .map_err(|e| hdf5_err("provenance", e))?

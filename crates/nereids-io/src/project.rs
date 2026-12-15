@@ -13,6 +13,7 @@ mod read_config;
 mod read_data;
 mod read_results;
 pub mod settings;
+pub mod sources;
 mod write;
 mod write_results;
 
@@ -219,6 +220,7 @@ pub struct ProjectSnapshot {
     /// Cache notices from loading this snapshot.
     pub endf_cache_notices: Vec<String>,
 
+    pub sources: sources::Sources,
     /// (timestamp, kind, message) triples.
     pub provenance: Vec<(String, String, String)>,
 }
@@ -399,6 +401,7 @@ impl Default for ProjectSnapshot {
             counts_charge_ratio_override: None,
             endf_cache: vec![],
             endf_cache_notices: vec![],
+            sources: Default::default(),
             provenance: vec![],
         }
     }

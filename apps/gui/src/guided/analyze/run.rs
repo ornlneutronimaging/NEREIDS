@@ -281,6 +281,7 @@ pub(crate) fn execute(
             } else {
                 state.notices.info(detail);
             }
+            state.fitted_pulse(true);
             state.counts_spatial = counts;
             state.init_tile_display(map.density_count());
             map.rois = state.rois.clone();
@@ -320,6 +321,7 @@ pub(crate) fn execute(
         panel.calibration.as_ref(),
         &|done, total, _| state.progress.update(done, total),
     )?;
+    state.fitted_pulse(false);
     state.counts_pixel = f.counts.clone();
     let summary = if matches!(
         f.termination.as_str(),

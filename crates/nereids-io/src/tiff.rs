@@ -240,18 +240,16 @@ fn check_cancel(
     }
 }
 
-fn read_folder(
+pub(crate) fn folder_paths(
     dir: &Path,
     pattern: Option<&str>,
-    options: &TiffOptions,
-    progress: &dyn Fn(usize, usize) -> bool,
-) -> Result<(Array3<f64>, TiffLoadInfo), IoError> {
+) -> Result<Vec<std::path::PathBuf>, IoError> {
     let entries: Vec<_> = std::fs::read_dir(dir)
         .map_err(|e| IoError::FileNotFound(dir.to_string_lossy().into_owned(), e))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| IoError::FileNotFound(dir.to_string_lossy().into_owned(), e))?;
 
-    let mut paths: Vec<_> = entries
+    let paths: Vec<_> = entries
         .iter()
         .filter_map(|entry| {
             let name = entry.file_name();
@@ -283,6 +281,16 @@ fn read_folder(
         })
         .collect();
 
+    Ok(paths)
+}
+
+fn read_folder(
+    dir: &Path,
+    pattern: Option<&str>,
+    options: &TiffOptions,
+    progress: &dyn Fn(usize, usize) -> bool,
+) -> Result<(Array3<f64>, TiffLoadInfo), IoError> {
+    let mut paths = folder_paths(dir, pattern)?;
     if paths.is_empty() {
         return Err(IoError::NoMatchingFiles {
             directory: dir.to_string_lossy().into_owned(),

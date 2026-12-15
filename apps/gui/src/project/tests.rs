@@ -1,4 +1,5 @@
 mod presets;
+mod pulse;
 use super::*;
 use ndarray::{Array2, Array3};
 use nereids_analysis::load_project;
@@ -379,6 +380,7 @@ fn independent_panel_settings_and_session_calibration() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.h5");
     presets::event_inputs(&path);
+    pulse::links(dir.path(), &path);
     let mut state = AppState::default();
     state.set_fit_input(FitInput::NormalizedTransmission);
     state.transmission_settings.spectrum.groups = vec![nereids_io::project::settings::FitGroup {
