@@ -229,12 +229,18 @@ def compute_cross_sections(
     energies = energy_grid(energy_min, energy_max, n_points)
     xs = nereids.cross_sections(energies, data)
     return {
+        "energy_grid": _grid_used(energies),
         "energies": energies.tolist(),
         "total": xs["total"].tolist(),
         "elastic": xs["elastic"].tolist(),
         "capture": xs["capture"].tolist(),
         "fission": xs["fission"].tolist(),
     }
+
+
+def _grid_used(energies):
+    return {"spacing": "linear", "start_ev": float(energies[0]), "stop_ev": float(energies[-1]),
+            "n_points": len(energies)}
 
 
 def _prediction_response(resolution):
@@ -277,7 +283,9 @@ def compute_transmission(
         energies, [(data, thickness)], temperature_k=temperature_k, **_prediction_response(resolution)
     )
     return {
+        "energy_grid": _grid_used(energies),
         "energies": energies.tolist(),
+        "temperature_k": temperature_k,
         "transmission": t.tolist(),
         "provenance": t.provenance,
     }
@@ -323,7 +331,9 @@ def forward_model(
     energies = energy_grid(energy_min, energy_max, n_points)
     t = nereids.forward_model(energies, iso_list, temperature_k=temperature_k, **_prediction_response(resolution))
     return {
+        "energy_grid": _grid_used(energies),
         "energies": energies.tolist(),
+        "temperature_k": temperature_k,
         "transmission": t.tolist(),
         "provenance": t.provenance,
     }
@@ -398,7 +408,14 @@ def detect_isotopes(
         }
         for name, report in results
     ]
-    return {"results": survey}
+    return {
+        "energy_grid": _grid_used(energies),
+        "trace_ppm": trace_ppm,
+        "temperature_k": temperature_k,
+        "i0": i0,
+        "snr_threshold": snr_threshold,
+        "results": survey,
+    }
 
 
 @_tool

@@ -210,6 +210,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
 def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=False):
     config = _workflow_config(manifest)
     meta = _get_data_config(config)
+    used = {}
     path = _resolve_path(base, meta.get("path"))
     kind = _normalise_kind(meta.get("kind"), "transmission_npz" if spatial else "counts_npz")
     arrays = _npz_arrays(path) if path and path.suffix == ".npz" else {}
@@ -273,7 +274,8 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
             values = arrays[key]
             other = arrays.get(meta.get("uncertainty_key", "uncertainty"))
         if other is None and "uncertainty" in meta:
-            other = np.full(values.shape, float(meta["uncertainty"]))
+            used["uncertainty_per_bin"] = float(meta["uncertainty"])
+            other = np.full(values.shape, used["uncertainty_per_bin"])
         if "unweighted" in meta:
             options["unweighted"] = meta["unweighted"]
         energies = _load_energy_grid(base, meta, arrays, n_expected=len(values))
@@ -302,18 +304,22 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
     components, names = _components(config, _get_isotope_entries(config, manifest["frontmatter"]), base)
     args = prepare("map" if spatial else "fit", input_kind, values, other,
                    edges if input_kind == "counts" else None, selection=selection, **(components | options))
-    return args, names, path, input_kind, edges, fit_config, keep, crop
+    used["initial_densities"] = [
+        {"component": name, "atoms_per_barn": group.density.start, "fixed": not group.density.vary}
+        for name, group in zip(names, args[3].spectrum.groups, strict=True)
+    ]
+    return args, names, path, input_kind, edges, fit_config, keep, crop, used
 
 
 def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, crop_to_max_pixels=False):
-    args, names, data_path, *_, crop = _inputs(base, manifest, False, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
+    args, names, data_path, *_, crop, used = _inputs(base, manifest, False, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     result = legacy_fit(fit(*args))
     if result._report.region_warning:
         warnings.warn(result._report.region_warning, stacklevel=2)
     if result.termination == "roundoff":
         warnings.warn(result._report.termination, stacklevel=2)
     if output_dir is None:
-        return {}
+        return {"inputs_used": used}
     observed = spectrum(*args[:2])
     energies = args[0].energies_ev
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -331,6 +337,7 @@ def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, cro
     summary.update(
         {
             "mode": "single_spectrum",
+            "inputs_used": used,
             "crop": crop,
             "data_path": str(data_path),
             "output_npz": str(result_npz),
@@ -342,7 +349,7 @@ def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, cro
 
 
 def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_pixels=False):
-    args, names, path, input_kind, edges, fit_config, keep, crop = _inputs(
+    args, names, path, input_kind, edges, fit_config, keep, crop, used = _inputs(
         base, manifest, True, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
     data = args[0]
     result = legacy_map(fit_map(*args), keep, data)
@@ -353,7 +360,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         unit = "pixel" if stopped == 1 else "pixels"
         warnings.warn(f"{stopped} {unit} stopped at deviance round-off before convergence.", stacklevel=2)
     if output_dir is None:
-        return {}
+        return {"inputs_used": used}
     energies = data.energies_ev
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
@@ -431,6 +438,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
 
     summary: dict[str, Any] = {
         "mode": "density_map",
+        "inputs_used": used,
         "provenance": result._report.provenance.as_dict(),
         "detected_count": result.detected_count,
         "exposure_source": result.exposure_source,
@@ -504,7 +512,7 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None, *, crop_to_ma
         result.update(mode=mode, data_kind=_normalise_kind(data.get("kind"), default), data_paths=paths,
                       isotopes=_get_isotope_entries(config, manifest["frontmatter"]))
         _output_directory(manifest, output_dir)
-        _execute(manifest, None, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
+        result.update(_execute(manifest, None, max_pixels, crop_to_max_pixels=crop_to_max_pixels))
     except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
         result["errors"].append(str(exc))
     result["valid"] = not result["errors"]

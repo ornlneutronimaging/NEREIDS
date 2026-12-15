@@ -40,6 +40,13 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         grid = dict(energy_min=45., energy_max=55., n_points=65)
         direct = server.compute_transmission("Fe-56", .00015, **grid, resolution={"kind": "none"})
         assert direct["provenance"]["instrument"] == "None"
+        assert direct["energy_grid"] == dict(start_ev=45., stop_ev=55., n_points=65, spacing="linear")
+        xs = server.compute_cross_sections("Fe-56")
+        assert xs["energy_grid"] == dict(start_ev=1., stop_ev=100., n_points=2000, spacing="linear")
+        trace = server.detect_isotopes("Fe-56", .001, ["Fe-56"], resolution="none")
+        assert len(trace["results"]) == 1
+        assert trace["trace_ppm"] == 100. and trace["energy_grid"] == xs["energy_grid"]
+        assert server.detect_isotopes("Fe-56", .001, ["Fe-56"], 5., resolution="none")["trace_ppm"] == 5.
         width = dict(kind="gaussian", flight_path_m=10., delta_t_us=.12, delta_l_m=.01)
         broad = server.compute_transmission("Fe-56", .00015, **grid, resolution=width)
         assert not np.allclose(direct["transmission"], broad["transmission"])
@@ -102,6 +109,8 @@ def _check_manifest(tmp_path, case):
     if accepted:
         result = run["results"]
         assert validation["mode"] == mode
+        assert result["inputs_used"] == validation["inputs_used"] == dry["validation"]["inputs_used"]
+        assert result["inputs_used"]["initial_densities"][0] == dict(component="Fe-56", atoms_per_barn=0., fixed=True)
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
         if case == "transmission":
@@ -140,6 +149,17 @@ def _check_cube_mean(tmp_path, monkeypatch):
         "path": "roi.npz", "kind": "transmission", "flight_path_m": 10.}}}}
     args, *_ = workflow._inputs(tmp_path, manifest, False)
     observed = workflow.spectrum(*args[:2])
+    np.savez(tmp_path / "scalar.npz", energies_ev=[52., 51., 50.], transmission=[.8, .8, .8])
+    component = dict(IRON)
+    del component["initial_density"]
+    spec = {"frontmatter": {"analysis": {"isotopes": [component], "resolution": "none",
+            "fit": {"temperature_k": 0., "fix_densities": True},
+            "data": {"path": "scalar.npz", "kind": "transmission", "uncertainty": .02}}}}
+    scalar, *_, used = workflow._inputs(tmp_path, spec, False)
+    assert used["initial_densities"] == [dict(component="Fe-56", atoms_per_barn=.001, fixed=True)]
+    assert used["uncertainty_per_bin"] == .02
+    assert workflow._process_single_spectrum(tmp_path, spec, None)["inputs_used"] == used
+    np.testing.assert_array_equal(workflow.spectrum(*scalar[:2]).uncertainty, [.02] * 3)
     np.testing.assert_allclose(observed.values[:2], [3., 5.])
     np.testing.assert_allclose(observed.uncertainty[:2], [2.5, 7.])
     np.testing.assert_array_equal(observed.missing, [False, False, True])
