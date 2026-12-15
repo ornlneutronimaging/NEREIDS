@@ -1,5 +1,7 @@
 use super::*;
+use crate::CountPrediction;
 use crate::{ActiveBound, CountsTermination};
+use nereids_core::records::JointArchive;
 use nereids_core::records::{
     Bound, GridDiagnostics, JointPixel, JointReport, JointStop, JointValue,
 };
@@ -159,6 +161,62 @@ pub(in crate::joint) fn fit(
     })
 }
 
+fn replay(
+    report: &JointReport,
+    index: usize,
+    data: &CountsData,
+    cfg: &CountsConfig,
+    cal: &Calibration,
+) -> Result<CountPrediction, CountsError> {
+    let p = report.parameters(index).ok_or(CountsError::NoCounts)?;
+    data.validate()?;
+    if data.bin_edges_us.as_ref() != report.edges_us
+        || report.exposure_ratio != data.exposure_ratio
+        || report.flight_path_m != cal.energy_scale.flight_path_m
+        || report.time_zero_us != cal.energy_scale.t0_us
+        || report.names != crate::fit::counts_parameter_names(cfg, data)
+        || report.grid.level > 3
+    {
+        return Err(CountsError::InvalidInput(
+            "Restore the recorded map inputs to replay this pixel.",
+        ));
+    }
+    let mut pixel = data.clone();
+    let mask = |bins: &[usize]| -> Result<_, CountsError> {
+        let mut excluded = vec![false; data.open.len()];
+        for &i in bins {
+            *excluded
+                .get_mut(i)
+                .ok_or(CountsError::InvalidInput("Invalid recorded bin mask."))? = true;
+        }
+        Ok(Some(excluded.into()))
+    };
+    let row = report
+        .pixels
+        .iter()
+        .find(|r| r.index == index)
+        .ok_or(CountsError::NoCounts)?;
+    pixel.excluded = mask(&row.excluded_bins)?;
+    pixel.validate()?;
+    let config = CountsConfig {
+        nodes_per_bin: report.nodes_per_bin,
+        pre_origin_limit: report.pre_origin_limit,
+        reference_energy_ev: Some(report.reference_ev),
+        uniform_flux: report.incident_flux.is_none(),
+        incident_flux: report.incident_flux.clone().map(Into::into),
+        ..cfg.clone()
+    };
+    let resolved = crate::fit::initial_moderator(cfg, cal)?;
+    let grid = Prepared::new(
+        &pixel,
+        resolved.as_ref().unwrap_or(cal),
+        &config,
+        report.grid.level,
+    )?;
+    let model = CountsModel::with_support(&pixel, &config, Arc::new(grid), [false; 2])?;
+    model.spectra(&p)
+}
+
 pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibration) {
     let mut roles = vec![Role::Fixed; 10];
     roles[0] = Role::Pixel;
@@ -177,8 +235,21 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     d.excluded = Some([false, true, false].into());
     let pixels = [Some(d.clone()), None, Some(e), Some(f), Some(blank)];
     let m = fit(&pixels, &cfg, &cal, &roles, &FitControl::new(100)).unwrap();
-    let bytes = serde_json::to_vec(&m).unwrap();
-    let m: JointReport = serde_json::from_slice(&bytes).unwrap();
+    let bytes = serde_json::to_vec(&JointArchive::V1(m)).unwrap();
+    let JointArchive::V1(m) = serde_json::from_slice(&bytes).unwrap();
+    let mut invalid = m.clone();
+    invalid.damped_pixels = invalid.pixel_count + 1;
+    assert!(invalid.validate().is_err());
+    invalid = m.clone();
+    invalid.pixels[1].bound[0] = Bound::Lower;
+    assert!(invalid.validate().is_err());
+    cfg.max_iterations = 0;
+    let stored = replay(&m, 0, &d, &cfg, &cal).unwrap();
+    assert!((stored.open[0] - 100.).abs() < 1e-5 && stored.open[1] == 0.);
+    assert!(replay(&m, 3, &d, &cfg, &cal).is_err());
+    let mut other = d.clone();
+    other.exposure_ratio = 5.;
+    assert!(replay(&m, 0, &other, &cfg, &cal).is_err());
     assert_eq!(m.degrees_of_freedom, 4);
     assert_eq!(m.shared_pixel_count, 3);
     assert_eq!(m.indices().no_counts, (1, vec![4]));

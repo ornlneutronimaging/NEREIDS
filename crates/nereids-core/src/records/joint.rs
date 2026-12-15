@@ -190,3 +190,137 @@ impl JointReport {
         Some((estimate, error))
     }
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum JointArchive {
+    V1(#[serde(deserialize_with = "checked")] JointReport),
+}
+
+fn checked<'de, D: serde::Deserializer<'de>>(d: D) -> Result<JointReport, D::Error> {
+    let j = JointReport::deserialize(d)?;
+    j.validate().map_err(serde::de::Error::custom)?;
+    Ok(j)
+}
+
+impl JointReport {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let count = |role| self.roles.iter().filter(|&&r| r == role).count();
+        let n = count(JointRole::Pixel);
+        let m = count(JointRole::Shared);
+        let matrix = |rows: &[Vec<f64>], r, c| {
+            rows.len() == r
+                && rows
+                    .iter()
+                    .all(|row| row.len() == c && row.iter().all(|v| v.is_finite()))
+        };
+        let mask = |indices: &[usize]| {
+            indices.windows(2).all(|v| v[0] < v[1])
+                && indices.iter().all(|&i| i < self.edges_us.len() - 1)
+        };
+        let scalar = [
+            self.deviance,
+            self.exposure_ratio,
+            self.reference_ev,
+            self.pre_origin_limit,
+            self.flight_path_m,
+            self.time_zero_us,
+            self.score_norm,
+            self.max_damping,
+        ];
+        let known = |names: &[String], role| {
+            names.iter().all(|name| {
+                self.names
+                    .iter()
+                    .zip(&self.roles)
+                    .any(|(n, &r)| r == role && n == name)
+            })
+        };
+        if scalar
+            .iter()
+            .chain(&self.edges_us)
+            .chain(&self.fixed)
+            .chain(&self.shared)
+            .chain(self.grid.max_shift.iter())
+            .chain(self.grid.max_pre_origin_fraction.iter())
+            .any(|v| !v.is_finite())
+            || self.incident_flux.as_ref().is_some_and(|rates| {
+                rates.is_empty()
+                    || rates
+                        .iter()
+                        .any(|(t, v)| !t.is_finite() || !v.is_finite() || *v < 0.)
+                    || rates.windows(2).any(|p| p[0].0 >= p[1].0)
+            })
+            || (self.inferred_flux && self.incident_flux.is_none())
+            || self.no_counts.windows(2).any(|v| v[0] >= v[1])
+            || self.no_counts.iter().any(|&k| k >= self.pixel_count)
+            || self.excluded.len().checked_add(self.pixels.len()) != Some(self.pixel_count)
+            || self.score_norm < 0.
+            || self.max_damping < 0.
+            || self.damped_pixels > self.pixels.len()
+            || (self.max_damping == 0.) != (self.damped_pixels == 0)
+            || (self.termination == JointStop::Stationary) != (self.score_norm <= 1e-6)
+            || !known(&self.data_do_not_determine, JointRole::Shared)
+            || self.nodes_per_bin == 0
+            || self.flight_path_m <= 0.
+            || self.edges_us.len() < 2
+            || self.grid.level > 3
+            || self.exposure_ratio <= 0.
+            || self.reference_ev <= 0.
+            || self.names.len() != self.roles.len()
+            || self.fixed.len() != count(JointRole::Fixed)
+            || self.shared.len() != m
+            || self.shared_bounds.len() != m
+            || !matrix(&self.shared_covariance, m, m)
+            || self.pixels.is_empty()
+            || self.shared_pixel_count != if m == 0 { 0 } else { self.pixels.len() }
+            || self
+                .excluded
+                .values()
+                .any(|reason| reason.trim().is_empty())
+            || self.bounds_changed.is_some() != (self.termination == JointStop::Stationary)
+            || (self.termination == JointStop::Roundoff && self.grid.max_shift.is_some())
+            || self.pixels.windows(2).any(|p| p[0].index >= p[1].index)
+            || self.excluded.keys().any(|&i| i >= self.pixel_count)
+            || !mask(&self.excluded_bins)
+        {
+            return Err("Invalid joint map dimensions or roles.");
+        }
+        let mut degrees = 0i64;
+        let mut sum = 0.;
+        for p in &self.pixels {
+            if p.index >= self.pixel_count
+                || self.excluded.contains_key(&p.index)
+                || p.local.len() != n
+                || !known(&p.data_do_not_determine, JointRole::Pixel)
+                || p.local.iter().zip(&p.bound).any(|(v, b)| match v {
+                    JointValue::Estimate(x) => !x.is_finite() || *b == Bound::Fixed,
+                    _ => *b != Bound::Free,
+                })
+                || self
+                    .excluded_bins
+                    .iter()
+                    .any(|i| p.excluded_bins.binary_search(i).is_err())
+                || p.bound.len() != n
+                || !matrix(&p.covariance, n, n)
+                || !matrix(&p.loading, n, m)
+                || !mask(&p.excluded_bins)
+                || p.observations > self.edges_us.len() - 1 - p.excluded_bins.len()
+                || p.deviance < 0.
+                || !p.deviance.is_finite()
+            {
+                return Err("Invalid pixel, mask or joint covariance dimensions.");
+            }
+            sum += p.deviance;
+            degrees = degrees
+                .checked_add(p.observations as i64 - n as i64)
+                .ok_or("Too many observations.")?;
+        }
+        if degrees.checked_sub(m as i64) != Some(self.degrees_of_freedom)
+            || !sum.is_finite()
+            || (sum - self.deviance).abs() > 1e-10 * sum.max(1.)
+        {
+            return Err("Inconsistent joint degrees of freedom or deviance.");
+        }
+        Ok(())
+    }
+}
