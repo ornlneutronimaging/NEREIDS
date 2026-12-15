@@ -256,7 +256,7 @@ pub(crate) struct AppState {
 
     pub(crate) export_format: ExportFormat,
     pub(crate) export_directory: Option<PathBuf>,
-
+    pub(crate) recovery: Option<Box<crate::project::recovery::Recovery>>,
     /// Path of the last saved/loaded project file (.nrd.h5).
     pub(crate) project_file_path: Option<PathBuf>,
     /// Whether the save-mode chooser modal is open.
@@ -752,7 +752,7 @@ impl Default for AppState {
             tile_display: Vec::new(),
             export_format: ExportFormat::Tiff,
             export_directory: None,
-
+            recovery: None,
             project_file_path: None,
             show_save_modal: false,
             save_data_mode: SaveDataMode::Linked,
