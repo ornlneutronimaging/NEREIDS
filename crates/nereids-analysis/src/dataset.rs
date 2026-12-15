@@ -287,25 +287,7 @@ pub fn normalize(
     })
 }
 
-pub fn effective_pixel_mask(
-    declared: Option<&Array2<bool>>,
-    detected: Option<&Array2<bool>>,
-) -> (Option<Array2<bool>>, Option<String>) {
-    match reduce::combine_masks(declared, detected) {
-        Ok(mask) => (mask, None),
-        Err(_) if let (Some(declared), Some(mask)) = (declared, detected) => {
-            let (h, w) = declared.dim();
-            let (dh, dw) = mask.dim();
-            (
-                detected.cloned(),
-                Some(format!(
-                    "Declared pixel mask {h} × {w} does not match the data geometry {dh} × {dw}; declared mask ignored for this recomputation — detected-only mask applied"
-                )),
-            )
-        }
-        Err(error) => (None, Some(error.to_string())),
-    }
-}
+pub use reduce::combine_masks as effective_pixel_mask;
 
 pub(crate) fn pooled_region(
     input: &crate::run::Inputs<'_>,
