@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- The GUI asks whether to select one angle or sum all angles before loading
+  a multi-angle NeXus histogram, separately for the sample and open beam.
+
 - When a declared pixel mask has incompatible dimensions, the GUI opens
   saved reports and settings read-only and leaves the current session intact.
 
