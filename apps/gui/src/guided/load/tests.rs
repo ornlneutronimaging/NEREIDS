@@ -4,6 +4,7 @@ use super::*;
 fn open_beam_grid_in_either_load_order() {
     let dir = tempfile::tempdir().unwrap();
     reference_measurement(dir.path());
+    units::histogram_units(dir.path());
     let path = dir.path().join("angles.h5");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),
