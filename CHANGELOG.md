@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- MCP dry runs report the effective detector selection, crop, exposure,
+  geometry, axis and fit settings. Completed summaries include warnings
+  under both warning keys. A summary write error identifies the fit archive.
+
 - MCP rejects data fields that do not apply to the selected source, including
   uncertainty settings for paired counts. Validation identifies text spectra
   as transmission. Prediction tools reject negative thickness.
