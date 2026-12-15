@@ -160,3 +160,13 @@ masks on the first two bins and 100 counts per microsecond in both
 pixels the three rates are all 100. A zero-count detector arm with
 a template of three counts on each of two included bins contributes
 a score of −6 with respect to its scale.
+
+## Grid and mask decisions
+
+For constant cross section 2, exposure ratio 2 and sample-to-open
+ratios 0.8 and 2.4 the two densities are −log(0.4)/2 and −log(1.2)/2.
+Complementary masks leave both results unchanged. An invalid baseline
+in the last bin matters only to pixels that include it. A failed fit
+retains the detector index and mask reasons. Grid shifts compare
+stationary solutions on successive levels, excluding unidentified
+directions from the standardized differences.
