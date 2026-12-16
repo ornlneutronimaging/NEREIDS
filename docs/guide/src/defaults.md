@@ -4,7 +4,7 @@
 | Counts response weighting | Measured open rate, pooled across mapped pixels | — |
 | Iteration limit | Transmission 500, counts 200 | — |
 | Counts convergence | Fisher-scaled score norm ≤ 1e-4. A full step at deviance round-off before this test passes returns `roundoff`. | — |
-| Transmission convergence | Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. Both tests also check the actual reduction. | — |
+| Transmission convergence | Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. A free interior step also qualifies within √ε (about 1.5e-8) of one conditional standard error in Jacobian-scaled coordinates. Both tests also check the actual reduction. | — |
 | Temperature | supply a value in K, fixed unless varied, with free bounds [1 K, none] | 296 K in the 0.3.0 GUI and early pre-release GUIs, 293.6 K in the 0.3.0 Python bindings and later pre-release GUIs |
 | Density | free, start 1e-3 atoms/barn, bounds [none, none]. Negative estimates can reflect noise near zero or a poor fit. Select ≥ 0 in Analyze with Expert enabled to impose a zero lower bound. | lower 0 |
 | Normalization | amplitude free in [0.5, 1.5]; slope terms fixed at 0 unless "baseline" is on, then ±0.05 | GUI and Python fixed at 1 |
