@@ -279,10 +279,18 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
         .map(|(i, (name, value))| Estimate {
             name,
             value,
-            standard_error: match i.cmp(&f.densities.len()) {
-                std::cmp::Ordering::Less => f.density_errors[i],
-                std::cmp::Ordering::Equal => f.temperature_error,
-                std::cmp::Ordering::Greater => f.covariance[i][i].map(f64::sqrt),
+            standard_error: if f
+                .bound_effects
+                .as_ref()
+                .is_some_and(|effects| effects.iter().any(|e| e.target == i))
+            {
+                None
+            } else {
+                match i.cmp(&f.densities.len()) {
+                    std::cmp::Ordering::Less => f.density_errors[i],
+                    std::cmp::Ordering::Equal => f.temperature_error,
+                    std::cmp::Ordering::Greater => f.covariance[i][i].map(f64::sqrt),
+                }
             },
             bound: bound(f.active_bounds[i]),
         })
