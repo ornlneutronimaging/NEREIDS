@@ -5,7 +5,7 @@
 
 mod controls;
 mod version;
-pub use version::{check_replacement, check_version};
+pub use version::{check_replacement, check_version, unknown_keys};
 mod fields;
 mod fingerprint;
 mod map;
@@ -231,7 +231,7 @@ pub struct ProjectSnapshot {
     pub provenance: Vec<(String, String, String)>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 pub struct ProjectMember {
     #[serde(default)]
     pub subset: Option<nereids_core::types::SubsetInfo>,
@@ -506,7 +506,7 @@ pub fn save_project_with_data(
             .set_permissions(permissions)
             .map_err(|e| hdf5_err("project permissions", e))?;
     }
-    check_replacement(path)?;
+    check_replacement(path, tmp.path())?;
     tmp.persist(path).map_err(|e| hdf5_err("save project", e))?;
 
     Ok(())
