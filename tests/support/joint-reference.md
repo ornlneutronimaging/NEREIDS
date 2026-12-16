@@ -430,3 +430,23 @@ For identity curvature and target (−2, −1, −1), both adjacent sums must
 be nonnegative. Projection onto the line (t, −t, t) gives t = −2/3,
 twice the gain 4/3 and marginal variances 1/3. An axis confined solely
 by a zero mean has zero feasible gain and no symmetric error.
+
+### Curvature at a stationary point
+
+Central score differences at two spacings estimate observed curvature.
+The error estimate includes summation roundoff, the difference between
+the estimates divided by three (one for an inward difference), and mixed
+partial disagreement. Eliminate positive local pivots, propagating those
+errors, before testing the shared block. A resolved negative direction
+rejects the point. Unresolved signs, missing directions and active mean
+constraints leave the maximum unverified. Test zero multipliers with
+the free terms. A single inward restriction leaves one of the two
+signs of any direction feasible. With several weak limits, a negative
+direction on the extended space alone is inconclusive. Test each
+limit with the free terms before withholding verification. None of
+the labels excludes a better separate maximum. Expected information still supplies the errors.
+
+At x = 0 the means 2+x² and 1+x with counts 4 and 1 give zero score,
+unit expected information and observed curvature −1. The same rejection
+applies at a lower bound of zero. Near stationarity a score test can
+accept a small likelihood loss (8.33 × 10⁻⁹ in the cubic example).

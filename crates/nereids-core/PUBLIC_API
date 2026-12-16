@@ -80,6 +80,14 @@ fn shared_terms(p: &nereids_core::records::JointPixel) -> Option<usize> { Some(p
 ```rust
 fn includes(p: &nereids_core::records::JointPixel, i: usize) -> bool { p.excluded_bins.binary_search(&i).is_err() }
 ```
+## JointMaximum
+```rust
+assert_ne!(nereids_core::records::JointMaximum::Local, nereids_core::records::JointMaximum::Unverified);
+```
+## maximum
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.maximum == nereids_core::records::JointMaximum::Local }
+```
 ## JointReport
 ```rust
 fn fitted(m: &nereids_core::records::JointReport) -> usize { m.pixels.len() }
