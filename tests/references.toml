@@ -938,7 +938,7 @@ source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: for constant sigma near E and s
 
 ["nereids-physics::doppler::tests::unsupported_interval_inside_kernel"]
 kind = "closed-form"
-source = "The positive free-gas integration weight at 6.674 eV overlaps the unsupported interval [6.70, 6.71] eV at 300 K. Outside the kernel support, direct broadening supplies the reference for a bounded range, the zero-lower-limit tr047 material and probes just beyond the unsupported range."
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7. Gaussian tail integrals for constant and inverse-speed cross sections give the missing fractions at both ends of a bounded range. The larger fraction sets the 1e-4 cutoff for direct and cached queries. An internal gap, a File 3 reaction threshold, the tr047 upper limit and a distinct unsupported interval at 6.70 to 6.71 eV check coverage."
 
 ["nereids-physics::doppler::tests::cold_resonance_capture_slope"]
 kind = "closed-form"
