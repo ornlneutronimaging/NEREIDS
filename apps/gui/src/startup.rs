@@ -94,7 +94,13 @@ fn fits_embedded_project_in_both_panels() {
             .report
             .as_ref()
             .unwrap();
-        let reports = serde_json::to_vec(&[transmission.as_ref(), counts.as_ref()]).unwrap();
+        let reports = serde_json::to_vec(&[transmission.as_ref(), counts.as_ref()].map(|r| {
+            let mut fields = serde_json::to_value(r).unwrap();
+            fields["result_notes"] =
+                serde_json::to_value(nereids_analysis::presentation::fit(r)).unwrap();
+            fields
+        }))
+        .unwrap();
         std::fs::write(path, reports).unwrap();
     }
     assert_eq!(result.expected_sample.len(), 16);
@@ -171,7 +177,11 @@ fn fits_embedded_project_in_both_panels() {
     if let Some(path) = std::env::var_os("NEREIDS_GUI_REPORTS") {
         std::fs::write(
             std::path::Path::new(&path).with_extension("map.json"),
-            serde_json::to_vec(&map.error_summary).unwrap(),
+            serde_json::to_vec(&(
+                &map.error_summary,
+                nereids_analysis::presentation::map(map.report.as_ref().unwrap()),
+            ))
+            .unwrap(),
         )
         .unwrap();
     }

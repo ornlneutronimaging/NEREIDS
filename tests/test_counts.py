@@ -36,6 +36,8 @@ def _calibration_transfer():
 
     r = fit(calibration=cal)
     plain = fit(family="none", t0_us=0., flight_path_m=10.)
+    assert not plain._report.result_notes.summary
+    assert "no calibration supplied" in plain._report.result_notes.details[0]
     inventory = r.provenance.first_collision
     assert len(inventory.bins) == len(t)
     widths = .15 * np.sqrt(energy_at(t, 10.) / 50.)
@@ -75,6 +77,10 @@ def _calibration_transfer():
     assert paired.standard_error > 0.
     for result, error in [(r, term), (counts, paired)]:
         summary = result.error_summary
+        notes = result.result_notes["summary"]
+        assert "Reference range unknown" in notes[0]
+        assert "Calibration error for density" in notes[1] and "atoms/barn" in notes[1]
+        assert any("Estimated mean shift" in s for s in result.result_notes["details"])
         assert summary["estimates"][0]["calibration_se"] == error.standard_error
         assert summary["calibration_status"] == result.provenance.calibration_transfer.status
         assert any("independent reference counts" in note for note in summary["cautions"])
@@ -96,6 +102,10 @@ def _calibration_transfer():
     saved = c.as_dict()
     sensitivity, zero = saved["reference_support"]["terms"]
     assert not sensitivity["status"] and "unreliable" in zero["status"]
+    narrow = c.as_dict()
+    narrow["reference_support"]["window"]["intervals_ev"] = [[1., 2.], [3., 4.]]
+    warning = fit(calibration=narrow)._report.result_notes.summary[0]
+    assert "Sample " in warning and "Reference 1–2, 3–4 eV" in warning and "extends beyond" in warning
     signed = []
     for sign in [-1, 1]:
         trial = calibrate(density * (1. + .01*sign))
@@ -700,7 +710,7 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
             assert side.Rise == pytest.approx(rise, abs=2e-5)
         if path == "counts" and gui is not None:
             expected = json.loads(Path(reports).with_suffix(".map.json").read_text())
-            assert mapped.error_summary.as_dict() == expected
+            assert [mapped.error_summary.as_dict(), mapped.result_notes.as_dict()] == expected
         spec = settings.spectrum
         density = spec.groups[0].density
         options = dict(family="none", isotopes=[(project["isotopes"][0], density.start)], t0_us=project["time"],

@@ -1,0 +1,302 @@
+use crate::*;
+
+pub fn estimate(digits_limit: usize, value: f64, error: Option<f64>, error_only: bool) -> String {
+    let Some(error) = error.filter(|x| x.is_finite() && *x > 0. && value.is_finite()) else {
+        let error = error
+            .filter(|x| x.is_finite() && *x > 0.)
+            .map_or_else(|| "—".into(), |x| number(digits_limit, x));
+        if error_only {
+            return error;
+        }
+        return format!("{} ± {error}", number(digits_limit, value));
+    };
+    let rounded = format!("{error:.1e}");
+    let scientific = || {
+        if error_only {
+            rounded.clone()
+        } else {
+            format!("{value:e} ± {rounded}")
+        }
+    };
+    let (mantissa, power) = rounded.split_once('e').unwrap();
+    let error_digits = mantissa.replace('.', "");
+    let place = power.parse::<i32>().unwrap() - 1;
+    let digits = if place > 0 {
+        let places = place as usize;
+        let integer = format!("{:0width$.0}", value.abs().trunc(), width = places + 1);
+        let (kept, tail) = integer.split_at(integer.len() - places);
+        if kept.len() > 17 {
+            return scientific();
+        }
+        let n = kept.parse::<u64>().unwrap();
+        let up = match tail.as_bytes()[0] {
+            b'5' => n % 2 != 0 || value.fract() != 0. || tail[1..].bytes().any(|d| d != b'0'),
+            d => d > b'5',
+        };
+        (n + u64::from(up)).to_string()
+    } else {
+        format!("{:.*}", (-place) as usize, value.abs()).replace('.', "")
+    };
+    let digits = digits.trim_start_matches('0');
+    if digits.len() > 17 {
+        return scientific();
+    }
+    let magnitude = place + digits.len().max(2) as i32 - 1;
+    let exponent = if place > 0 || !(-2..digits_limit as i32).contains(&magnitude) {
+        magnitude
+    } else {
+        0
+    };
+    let decimals = (exponent - place) as usize;
+    let decimal = |s: &str| {
+        let mut text = format!("{s:0>width$}", width = decimals + 1);
+        if decimals > 0 {
+            text.insert(text.len() - decimals, '.');
+        }
+        text
+    };
+    let sign = if value < 0. && !digits.is_empty() {
+        "-"
+    } else {
+        ""
+    };
+    let pair = if error_only {
+        decimal(&error_digits)
+    } else {
+        format!("{sign}{} ± {}", decimal(digits), decimal(&error_digits))
+    };
+    if exponent == 0 {
+        pair
+    } else {
+        format!("({pair}) × 10^{exponent}")
+    }
+}
+pub fn number(digits_limit: usize, x: f64) -> String {
+    if !x.is_finite() {
+        return "—".into();
+    }
+    if x == 0. {
+        return "0".into();
+    }
+    let decimals = digits_limit - 1;
+    let scientific = format!("{x:.decimals$e}");
+    let power = scientific
+        .split_once('e')
+        .unwrap()
+        .1
+        .parse::<i32>()
+        .unwrap();
+    if power < -2 || power >= digits_limit as i32 {
+        return scientific;
+    }
+    let places = (decimals as i32 - power) as usize;
+    let value = format!("{x:.places$}");
+    if places == 0 {
+        value
+    } else {
+        value.trim_end_matches('0').trim_end_matches('.').into()
+    }
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct ResultNotes {
+    pub summary: Vec<String>,
+    pub details: Vec<String>,
+}
+
+fn ranges(intervals: &[[f64; 2]]) -> String {
+    intervals
+        .iter()
+        .map(|[a, b]| {
+            let (lo, hi) = (number(6, *a), number(6, *b));
+            if lo == hi && a != b {
+                format!("{a}–{b}")
+            } else {
+                format!("{lo}–{hi}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn calibration(reference: Option<&ReferenceSupport>) -> ResultNotes {
+    let mut notes = ResultNotes::default();
+    notes.summary.push(match reference {
+        Some(s) => format!(
+            "Reference measured over {} eV.",
+            ranges(&s.window.intervals_ev)
+        ),
+        None => "Reference range unknown. Check the original calibration.".into(),
+    });
+    notes
+}
+
+fn coverage(p: &Provenance) -> ResultNotes {
+    let mut notes = ResultNotes::default();
+    let reference = p
+        .calibration
+        .as_ref()
+        .and_then(|c| c.reference_support.as_ref());
+    match (&p.calibration_coverage, reference) {
+        (
+            CalibrationCoverage::Compared {
+                sample,
+                extrapolated,
+            },
+            Some(s),
+        ) => {
+            let mut line = format!(
+                "Sample {} eV. Reference {} eV.",
+                ranges(&sample.intervals_ev),
+                ranges(&s.window.intervals_ev)
+            );
+            if *extrapolated {
+                if sample.response_ev != sample.intervals_ev
+                    || s.window.response_ev != s.window.intervals_ev
+                {
+                    line += &format!(
+                        " Including instrument response, sample {} eV and reference {} eV.",
+                        ranges(&sample.response_ev),
+                        ranges(&s.window.response_ev)
+                    );
+                }
+                line += " The sample extends beyond calibration coverage. Check the reference near the sample energies.";
+                notes.summary.push(line);
+            } else {
+                notes.details.push(line);
+            }
+        }
+        (CalibrationCoverage::Unused, _) => (),
+        (_, None) if p.calibration.is_some() => notes
+            .summary
+            .push("Reference range unknown. Check the original calibration.".into()),
+        (_, Some(s)) => notes.summary.push(format!(
+            "Sample coverage unknown. Check against the reference at {} eV.",
+            ranges(&s.window.intervals_ev)
+        )),
+        _ => (),
+    }
+    notes
+}
+
+pub fn map(map: &MapReport) -> ResultNotes {
+    let mut notes = coverage(&map.provenance);
+    acquisition(
+        &mut notes,
+        &map.provenance,
+        map.reference_ev
+            .iter()
+            .copied()
+            .find(|v| v.is_finite() && *v > 0.),
+    );
+    if map.provenance.calibration.is_some() {
+        notes.details.push("Calibration error not included in pixel errors. Replay a pixel with its data to check the effect.".into());
+    }
+    notes
+}
+
+fn quantity(name: &str) -> (usize, &'static str) {
+    if name == "temperature" {
+        (5, "K")
+    } else {
+        (4, "atoms/barn")
+    }
+}
+
+pub fn fit(fit: &FitReport) -> ResultNotes {
+    let p = &fit.provenance;
+    let mut notes = coverage(p);
+    acquisition(&mut notes, p, Some(fit.reference_energy_ev));
+    let transfer = &p.calibration_transfer;
+    if transfer.errors.is_empty() {
+        let line = format!("Calibration error {}.", transfer.status);
+        if p.calibration.is_some() {
+            notes.summary.push(line);
+        } else {
+            notes.details.push(line);
+        }
+    }
+    for err in &transfer.errors {
+        let (digits, unit) = quantity(&err.name);
+        if let Some(e) = fit.estimates.iter().find(|e| e.name == err.name) {
+            let error = estimate(digits, e.value, Some(err.standard_error), true);
+            notes.summary.push(format!(
+                "Calibration error for {} · {error} {unit}.",
+                err.name
+            ));
+        }
+    }
+    if !transfer.errors.is_empty() {
+        notes.summary.push(
+            "For a counts reference, calibration errors assume independent reference counts."
+                .into(),
+        );
+    }
+    refits(&mut notes, fit);
+    notes
+}
+
+fn acquisition(notes: &mut ResultNotes, p: &Provenance, actual: Option<f64>) {
+    if let Some(note) = &p.light_time_note {
+        notes.summary.push(note.clone());
+    }
+    if let (Some(wanted), Some(used)) = (p.settings.spectrum.reference_ev, actual)
+        && used.is_finite()
+        && used > 0.
+        && used != wanted
+    {
+        notes.summary.push(format!(
+            "The fit used {} eV for normalization in place of the requested {} eV.",
+            number(8, used),
+            number(8, wanted)
+        ));
+    }
+}
+
+fn refits(notes: &mut ResultNotes, fit: &FitReport) {
+    let transfer = &fit.provenance.calibration_transfer;
+    let mut paired = false;
+    for e in &transfer.errors {
+        if e.shifts.is_empty() {
+            continue;
+        }
+        paired = true;
+        let (digits, unit) = quantity(&e.name);
+        let signed_value = |v: f64| {
+            let sign = if v > 0. { "+" } else { "" };
+            format!("{sign}{}", number(digits, v))
+        };
+        let shifts = e
+            .shifts
+            .iter()
+            .map(|&[a, b]| format!("{} / {}", signed_value(a), signed_value(b)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        notes.details.push(format!(
+            "Shifts in {} for each pair of refits (− / +) · {shifts} {unit}. Estimated mean shift {} {unit}.",
+            e.name, signed_value(e.mean_shift)
+        ));
+        if e.mean_shift.abs() > 0.5 * e.standard_error {
+            notes.summary.push(format!(
+                "The estimated mean shift in {} exceeds half the calibration error.",
+                e.name
+            ));
+        }
+    }
+    if paired {
+        if transfer.status.contains("asymmetric shifts") {
+            notes
+                .summary
+                .push("Opposite calibration changes give uneven shifts. Check both sides.".into());
+        }
+        if transfer.status.contains("sample at a bound") {
+            notes
+                .summary
+                .push("A sample parameter reached a limit during the calibration check.".into());
+        }
+        notes.details.push("The calibration error combines the root mean square of each pair of shifts in quadrature. The refits vary one direction at a time and miss interactions. This gives no confidence interval.".into());
+    }
+    if !transfer.errors.is_empty() {
+        notes.details.push("Combine statistical and calibration errors in quadrature only for independent data. A shared open beam makes them dependent.".into());
+    }
+}

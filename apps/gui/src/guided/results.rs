@@ -151,6 +151,11 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 analyze::map_pixel(state, y, x)
             });
         if let Some(report) = report {
+            if state.inspecting_map() {
+                for line in nereids_analysis::presentation::fit(&report).details {
+                    ui.label(line);
+                }
+            }
             let mut ratio = ui.data(|d| {
                 d.get_temp(egui::Id::new("ratio residuals"))
                     .unwrap_or(false)
