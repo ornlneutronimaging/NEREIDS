@@ -421,7 +421,7 @@ mod tests {
 type Lines = Mutex<std::collections::VecDeque<String>>;
 static RECENT: Lines = Mutex::new(std::collections::VecDeque::new());
 
-pub(crate) struct Recent;
+struct Recent;
 
 #[cfg(test)]
 #[derive(Clone, Default)]
