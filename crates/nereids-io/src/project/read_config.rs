@@ -7,6 +7,7 @@ pub(super) fn read_meta(file: &hdf5::File) -> Result<ProjectSnapshot, IoError> {
     let schema_version = read_str_attr(&g, "version").map_err(|_| {
         IoError::Hdf5Error("Not a valid NEREIDS project file: missing schema version".to_string())
     })?;
+    check_version(&schema_version)?;
     let created_utc = read_str_attr(&g, "created_utc")?;
     let software_version = read_str_attr(&g, "software_version")?;
     let fitting_type = read_str_attr(&g, "fitting_type")?;
@@ -35,7 +36,7 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
             .group("beamline")
             .map_err(|e| hdf5_err("open /config/beamline", e))?;
         snap.flight_path_m = read_f64_attr(&bl, "flight_path_m")?;
-        snap.delay_us = if snap.schema_version == "2.1" {
+        snap.delay_us = if current_layout(&snap.schema_version) {
             optional_attr(&bl, "delay_us", read_f64_attr)?.unwrap_or(f64::NAN)
         } else {
             read_f64_attr(&bl, "delay_us")?
@@ -100,7 +101,7 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
     snap.fit_input = optional_attr(&solver, "fit_input", read_str_attr)?.unwrap_or_default();
     snap.fit_energy_scale = optional_attr(&solver, "fit_energy_scale", read_bool_attr)?;
     snap.unweighted = optional_attr(&solver, "unweighted", read_bool_attr)?.unwrap_or(false);
-    if snap.schema_version != "2.1" {
+    if !current_layout(&snap.schema_version) {
         snap.max_iter = read_u32_attr(&solver, "max_iter")?;
         snap.temperature_k = Some(read_f64_attr(&solver, "temperature_k")?);
         snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;

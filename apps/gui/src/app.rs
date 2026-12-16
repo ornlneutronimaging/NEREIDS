@@ -9,6 +9,7 @@ use crate::widgets;
 pub(crate) struct NereidsApp {
     pub(crate) state: AppState,
     pub(crate) memory: crate::telemetry::MemoryTelemetry,
+    preserve_session: bool,
     preferences: Preferences,
     dialog_focus: Option<Option<egui::Id>>,
 }
@@ -39,7 +40,40 @@ impl Preferences {
     }
 }
 
-const SESSION_CACHE_KEY: &str = "nereids_session_cache";
+const LEGACY: &str = "nereids_session_cache";
+const SESSION: &str = "nereids_session";
+
+fn read_session(storage: &dyn eframe::Storage, state: &mut AppState) -> Result<(), String> {
+    let damaged = || "The saved session is damaged. Its contents will be preserved.".to_string();
+    if let Some(raw) = storage.get_string(SESSION) {
+        if raw.is_empty() {
+            return Ok(());
+        }
+        let doc: serde_json::Value = serde_json::from_str(&raw).map_err(|_| damaged())?;
+        nereids_io::project::check_version(doc["schema_version"].as_str().ok_or_else(damaged)?)
+            .map_err(|e| e.to_string())?;
+        let cache: SessionCache =
+            serde_json::from_value(doc["payload"].clone()).map_err(|_| damaged())?;
+        state.cached_session = Some(cache);
+    } else if storage.get_string(LEGACY).is_some_and(|s| !s.is_empty()) {
+        state.cached_session = Some(eframe::get_value(storage, LEGACY).ok_or_else(damaged)?);
+        state.notices.refuse(
+            state.guided_step,
+            None,
+            "Saving upgrades this session to schema 2.2. Older NEREIDS versions cannot resume it."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn session_document(cache: &SessionCache) -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": nereids_io::export::SCHEMA_VERSION,
+        "writer_version": env!("CARGO_PKG_VERSION"),
+        "payload": cache
+    })
+}
 
 impl NereidsApp {
     pub(crate) fn new(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
@@ -59,11 +93,13 @@ impl NereidsApp {
 
         let mut state = AppState::default();
 
-        if let Some(storage) = storage
-            && let Some(cache) = eframe::get_value::<SessionCache>(storage, SESSION_CACHE_KEY)
-        {
-            state.cached_session = Some(cache);
-        }
+        let preserve_session = storage.is_some_and(|s| {
+            if let Err(message) = read_session(s, &mut state) {
+                state.notices.refuse(state.guided_step, None, message);
+                return true;
+            }
+            false
+        });
 
         let preferences = storage
             .and_then(|s| {
@@ -83,6 +119,7 @@ impl NereidsApp {
         state.theme_preference = preferences.theme;
         state.recent = preferences.recent.clone();
         Self {
+            preserve_session,
             preferences,
             dialog_focus: None,
             state,
@@ -92,12 +129,14 @@ impl NereidsApp {
 
     fn save_session_cache(&self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "preferences", &Preferences::read(&self.state));
-        if let Some(cache) =
-            SessionCache::from_state(&self.state).or_else(|| self.state.cached_session.clone())
-        {
-            eframe::set_value(storage, SESSION_CACHE_KEY, &cache);
-        } else {
-            storage.set_string(SESSION_CACHE_KEY, String::new());
+        if !self.preserve_session {
+            let cache =
+                SessionCache::from_state(&self.state).or_else(|| self.state.cached_session.clone());
+            let value = cache
+                .map(|c| session_document(&c).to_string())
+                .unwrap_or_default();
+            storage.set_string(SESSION, value);
+            storage.set_string(LEGACY, String::new());
         }
         storage.flush();
     }
@@ -243,5 +282,45 @@ impl eframe::App for NereidsApp {
             eframe::set_value(storage, "preferences", &self.preferences);
             storage.flush();
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn session_versions(cache: &SessionCache) {
+    #[derive(Default)]
+    struct Store(std::collections::HashMap<String, String>);
+    impl eframe::Storage for Store {
+        fn get_string(&self, k: &str) -> Option<String> {
+            self.0.get(k).cloned()
+        }
+        fn set_string(&mut self, k: &str, v: String) {
+            self.0.insert(k.into(), v);
+        }
+        fn flush(&mut self) {}
+    }
+    let mut store = Store::default();
+    eframe::set_value(&mut store, LEGACY, cache);
+    let open = |s: &Store| NereidsApp::new(&egui::Context::default(), Some(s));
+    let app = open(&store);
+    assert!(app.state.notices.latest.summary.contains("Older NEREIDS"));
+    assert!(!store.0.contains_key(SESSION));
+    app.save_session_cache(&mut store);
+    assert_eq!(store.0[LEGACY], "");
+    let valid: serde_json::Value = serde_json::from_str(&store.0[SESSION]).unwrap();
+    assert_eq!(valid["schema_version"], "2.2");
+    assert_eq!(
+        valid["payload"],
+        serde_json::to_value(open(&store).state.cached_session.unwrap()).unwrap()
+    );
+    for (raw, word) in [
+        (r#"{"schema_version":"3.0"}"#.into(), "3.0"),
+        ("invalid".to_owned(), "damaged"),
+    ] {
+        store.0.insert(SESSION.into(), raw.clone());
+        let app = open(&store);
+        assert!(app.state.cached_session.is_none());
+        assert!(app.state.notices.latest.summary.contains(word));
+        app.save_session_cache(&mut store);
+        assert_eq!(store.0[SESSION], raw);
     }
 }
