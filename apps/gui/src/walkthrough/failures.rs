@@ -752,7 +752,6 @@ pub(super) fn missing_report(gui: &mut Gui) {
 
 pub(super) fn check_reopened_marks(gui: &Gui) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("reports.nrd.h5");
     let state = &gui.state().state;
     assert_eq!(state.map_changed, Ok(true));
     assert_eq!(state.pixel_changed, Ok(false));
@@ -768,12 +767,16 @@ pub(super) fn check_reopened_marks(gui: &Gui) {
     assert!(report.provenance.detected_count > 0);
     assert!(!state.sample_path.as_ref().unwrap().exists());
     let zero = ndarray::Array2::from_elem((8, 8), false);
-    for (mask, data, changed) in [
+    for (i, (mask, data, changed)) in [
         (snap.detected_dead_pixels.clone(), Some(&embedded), false),
         (Some(zero.clone()), Some(&embedded), true),
         (Some(zero), None, false),
         (None, None, false),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = dir.path().join(format!("reports-{i}.nrd.h5"));
         snap.detected_dead_pixels = mask;
         nereids_io::project::save_project_with_data(&path, &snap, data).unwrap();
         crate::project::load_project_from_path(&mut restored, &path);

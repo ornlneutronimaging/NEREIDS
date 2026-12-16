@@ -400,6 +400,11 @@ fn check_model_jobs(map: std::sync::Arc<crate::fit_display::MapDisplay>) {
     let path = copy_fixture(dir.path(), "single-pixel.h5");
     let mut project = nereids_analysis::load_project(&path).unwrap();
     project.temperature_model = "lab model".into();
+    let original = std::fs::read(&path).unwrap();
+    let error = nereids_io::project::save_project(&path, &project).unwrap_err();
+    assert!(error.to_string().contains("/config@analysis_mode"));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let path = dir.path().join("model.nrd.h5");
     nereids_io::project::save_project(&path, &project).unwrap();
     let open = |path: &std::path::Path| {
         let mut state = AppState::default();
