@@ -16,6 +16,10 @@ python3 scripts/branch_tests.py lean
 scripts/test_all.sh
 ```
 
+The local gate builds one wheel for test collection and the Python stub
+check. If the same run has already built a wheel from this checkout, use
+`scripts/check.sh --wheel PATH` from the repository root to reuse it.
+
 Run the first command before each commit and at milestone review. Remove a path
 from `ci/legacy.txt` when replacing that source. Keep source files at 800 lines
 or fewer. List data-table exceptions in `DATA_TABLES` in the source check.
