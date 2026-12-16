@@ -5,7 +5,7 @@ impl PoissonModel for CountsModel<'_> {
         self.data.background.iter().any(Option::is_some)
     }
     fn bins(&self, _: &[Option<u64>]) -> usize {
-        self.data.informative_bins()
+        self.data.informative_bins(self.config)
     }
     fn singular_information(&self, columns: &[usize]) -> PoissonError {
         let names = crate::fit::counts_parameter_names(self.config, self.data);
