@@ -503,3 +503,18 @@ the fitted beam at ratio 2.2 is 100/3.2 − 10. With open background
 100 the beam is zero. For an empty open arm, 80 sample counts, sample
 background 7 and ratio 2, the beam is 80/3 − 7/2. A divergent ratio
 lets the fitted sample mean reach 80 with zero beam.
+
+### Curvature at a density limit
+
+The map check uses the selected grid and the reported pixel limits.
+A finite limit uses the count model at that density. An infinite
+limit uses the corresponding profiled mean. A missing derivative
+leaves its direction unresolved. Other directions can still disprove
+a maximum.
+
+For a Poisson mean of 2 + x² the Fisher information vanishes at zero.
+The observed curvature of the loss is 2 − y, which is negative for
+four counts and zero for two. At two lower limits with zero scores,
+unit diagonal and mixed derivative −2, the inward direction (1, 1)
+has curvature −2. With mixed derivative +2 the negative eigenvector
+has opposite signs and is infeasible.
