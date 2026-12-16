@@ -335,3 +335,18 @@ E fits amplitude locally and T shares amplitude with local temperature.
 The saturation case shares a floor. The control role holds temperature
 fixed. Each output includes the stop or failure so nonstationary fits
 can be tabulated separately.
+
+## Projected rank
+
+For pixel p, the projection uncertainty of shared column j is bounded
+numerically by rows × machine epsilon × κ∞(R) × column norm. R is the
+independent, equilibrated local triangle. Combine these contributions
+in quadrature because pixels occupy disjoint row blocks. Compare each
+shared pivot in original units with its own combined uncertainty.
+The final QR also applies its triangle-sized rounding test.
+A component of a local dependence below the relative projection
+uncertainty in equilibrated coordinates carries no evidence of coupling.
+
+The rotated four-row columns span two directions. Projecting the second
+direction must leave zero. For the large-map control each pixel supplies
+an independent residual of five, hence variance 1/(4096 × 25).
