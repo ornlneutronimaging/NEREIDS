@@ -102,7 +102,7 @@ checks use row-major pixel indices. `bound_i` is the limit plane for
 entry i of `names`, starting at zero. Its codes are 0 for interior,
 1 for lower, 2 for upper and 3 for fixed. `status` records fit outcomes.
 
-For counts maps, `pixel_checks.shape` records the likelihood rise two errors
+For counts and transmission maps, `pixel_checks.shape` records the likelihood rise two errors
 above and below each free density and temperature, after one bounded
 adjustment of the other parameters. A rise outside [4/1.2², 4×1.2²] or an
 unavailable probe gives a warning with the side. A larger rise suggests
@@ -112,6 +112,11 @@ best solution. A blocked or unavailable probe says nothing about shape.
 The check does not locate endpoints or change the estimate or error. A missing error is recorded separately. A result without a
 warning has no coverage guarantee. The thresholds come from synthetic
 independent counts.
+
+Transmission uses the same bins and weights as the fit. With relative
+weights the check divides the change in squared residuals by the selected
+fit’s residual variance. Without a positive variance the two sides have
+no usable error to probe.
 
 For both fitting paths, `bound_parameters` lists the names of free parameters that ended at a lower or upper bound. They have no standard error. When `errors_conditional` is true, the other errors assume those parameters are held at the reported values. These fields also appear on replayed pixels, analysis reports and in calibration statistics.
 
