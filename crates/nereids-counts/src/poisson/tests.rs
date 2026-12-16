@@ -9,7 +9,7 @@ fn fit_poisson(
     start: &[f64],
     bounds: &[(f64, f64)],
 ) -> Result<PoissonFit, PoissonError> {
-    super::fit_poisson(model, counts, start, bounds, &FitControl::new(200), 0)
+    super::fit_poisson(model, counts, start, bounds, &FitControl::new(200), 0, true)
 }
 
 fn close(actual: f64, expected: f64, tolerance: f64) {
@@ -92,9 +92,15 @@ fn open_and_sample() {
 
     let start = [10., 0.74];
     let limits = [(1., 100.), (0.74, 2.)];
-    let Err(PoissonError::IterationLimit(first)) =
-        super::fit_poisson(&joint, &counts, &start, &limits, &FitControl::new(1), 0)
-    else {
+    let Err(PoissonError::IterationLimit(first)) = super::fit_poisson(
+        &joint,
+        &counts,
+        &start,
+        &limits,
+        &FitControl::new(1),
+        0,
+        true,
+    ) else {
         panic!("expected an intermediate point on the lower face")
     };
     close(first.parameters[0], 50. / (1. + 2. * 0.74), 1e-12);
@@ -403,7 +409,8 @@ fn no_admissible_descent() {
             &[1.],
             &[(0., 2.)],
             &FitControl::new(1),
-            0
+            0,
+            true
         ),
         Err(PoissonError::IterationLimit(_))
     ));
@@ -465,6 +472,7 @@ fn no_admissible_descent() {
         &[(0., 2.)],
         &FitControl::new(0),
         0,
+        true,
     )
     .unwrap();
     assert_eq!(fit.iterations, 0);
@@ -779,6 +787,7 @@ fn transient_zero_column() {
         &bounds,
         &FitControl::new(0),
         0,
+        true,
     )
     .unwrap_err();
     assert!(matches!(err, PoissonError::IterationLimit(_)));
