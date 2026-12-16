@@ -109,6 +109,7 @@ fn density_variance_and_weighted_normalization() {
 
 #[test]
 fn mapped_spectra_and_cancellation() {
+    observations::conditional_density();
     observations::infinite_sigma_per_pixel();
     observations::region_mean_normalization();
     let m = flat(1.);
@@ -370,7 +371,7 @@ fn gaussian_calibration() {
         ("timing width", ActiveBound::Lower, None)
     );
     assert!(!fit.undetermined.contains(&timing.role));
-    observations::zero_point_width();
+    geometry::zero_point_width();
 }
 
 #[test]
@@ -430,49 +431,8 @@ fn poisson_trace_contrast_and_survey() {
     eprintln!("trace contrast {delta}, SNR {snr}");
 }
 
-fn resonance() -> ResonanceData {
-    let mut m = flat(0.);
-    m.ranges = vec![ResonanceRange {
-        energy_low: 1.,
-        energy_high: 100.,
-        resolved: true,
-        formalism: ResonanceFormalism::SLBW,
-        target_spin: 0.,
-        scattering_radius: 5.,
-        naps: 1,
-        ap_table: None,
-        l_groups: vec![LGroup {
-            l: 0,
-            awr: m.awr,
-            apl: 0.,
-            qx: 0.,
-            lrx: 0,
-            resonances: vec![Resonance {
-                energy: 10.,
-                j: 0.5,
-                gn: 0.01,
-                gg: 0.05,
-                gfa: 0.,
-                gfb: 0.,
-            }],
-        }],
-        rml: None,
-        urr: None,
-        r_external: vec![],
-    }];
-    m
-}
-
-fn thermometry() -> Layout {
-    let mut l = layout();
-    l.temperature_k = Free {
-        start: 280.,
-        lower: 100.,
-        upper: 600.,
-    };
-    l.densities[0] = Parameter::density(0.00009);
-    l
-}
+mod fixtures;
+use fixtures::{resonance, thermometry};
 
 #[test]
 fn excluded_resonance_is_unidentifiable() {

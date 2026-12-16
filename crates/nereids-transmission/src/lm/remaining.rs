@@ -84,6 +84,7 @@ impl<M: Model> Problem<'_, M> {
         Some(LmFit {
             termination: Termination::Roundoff,
             remaining_se: Some(remaining_se),
+            releases: linear.releases(&interior, &last.active_bounds),
             covariance: linear.covariance(&interior).ok()?,
             degrees_of_freedom: residuals.len() - varied.len(),
             undetermined: vec![],
