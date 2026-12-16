@@ -4,6 +4,53 @@ pub(super) fn check(mut d: CountsData, mut cfg: CountsConfig, cal: &Calibration)
     use crate::poisson::bin_deviance;
     use Role::*;
     cfg.uniform_flux = true;
+    let mut opaque = d.clone();
+    opaque.sample.fill(0);
+    let zero = Parameter {
+        initial: 0.,
+        lower: 0.,
+        upper: 1.,
+    };
+    let mut floor = cfg.clone();
+    floor.background[0] = zero;
+    let mut roles = [Fixed; 10];
+    roles[0] = Pixel;
+    roles[5] = Shared;
+    let m = CountsModel::new(&opaque, cal, &floor).unwrap();
+    let f = Empty::Sample.profile(&m, &m.fit_start()).unwrap();
+    assert!((f.score[5] + 400.).abs() < 1e-10);
+    let s = refine(
+        &[Some(opaque.clone())],
+        &floor,
+        cal,
+        &roles,
+        &FitControl::new(100),
+    )
+    .unwrap()
+    .solution;
+    assert_eq!(s.step.lambda, 0.);
+    assert_eq!(s.step.active, [Some(crate::ActiveBound::Lower)]);
+    assert!(s.step.shared_variance(0).is_none());
+    opaque.background[1] = Some([3., 7.].into());
+    let mut detector = cfg.clone();
+    detector.background_scales[1] = zero;
+    let m = CountsModel::new(&opaque, cal, &detector).unwrap();
+    let f = Empty::Sample.profile(&m, &m.fit_start()).unwrap();
+    assert_eq!(f.score[10], -10.);
+    let mut roles = [Fixed; 11];
+    roles[0] = Pixel;
+    roles[10] = Pixel;
+    let s = refine(
+        &[Some(opaque)],
+        &detector,
+        cal,
+        &roles,
+        &FitControl::new(100),
+    )
+    .unwrap()
+    .solution;
+    assert_eq!(s.step.local[0].active[1], Some(crate::ActiveBound::Lower));
+    assert_eq!(s.step.lambda, 0.);
     d.background[1] = Some([0., 10.].into());
     d.sample = vec![80, 100];
     cfg.background_scales[1] = Parameter {

@@ -71,6 +71,7 @@ pub(super) fn check(l: &Layout) {
                     rows: vec![vec![1., r]],
                     score: vec![r],
                     loss: 0.5 * r * r,
+                    linear: vec![],
                     observations: vec![],
                 })
             },
@@ -93,6 +94,7 @@ pub(super) fn check(l: &Layout) {
         rows: vec![vec![1., 1., 1.]],
         score: vec![1., 1.],
         loss,
+        linear: vec![],
         observations: vec![],
     };
     let a = terms(1.);
@@ -109,6 +111,7 @@ pub(super) fn check(l: &Layout) {
                 rows: vec![vec![1., 0., a], vec![0., 1., b]],
                 score: vec![a, b],
                 loss: 0.5 * (a * a + b * b),
+                linear: vec![],
                 observations: vec![],
             })
         })

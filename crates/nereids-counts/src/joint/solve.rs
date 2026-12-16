@@ -163,7 +163,7 @@ impl Layout {
             }
             if finish {
                 let unresolved = self
-                    .unresolved(&t)
+                    .unresolved(&full, &t)
                     .map_err(|(i, e)| fail(Reason::Model(e), i))?;
                 let deviance = 2. * t.iter().map(|a| a.loss).sum::<f64>();
                 if !deviance.is_finite() {
@@ -333,6 +333,7 @@ pub(crate) fn check_solve() {
                     rows: vec![vec![scale, r]],
                     score: vec![scale * r],
                     loss: 0.5 * r * r,
+                    linear: vec![],
                     observations: vec![],
                 })
             })
@@ -351,6 +352,7 @@ pub(crate) fn check_solve() {
                 rows: vec![vec![1. + x[0], r]],
                 score: vec![(1. + x[0]) * r],
                 loss: 0.5 * r * r,
+                linear: vec![],
                 observations: vec![],
             })
         })
@@ -367,6 +369,7 @@ pub(crate) fn check_solve() {
                 rows: vec![vec![1., r]],
                 score: vec![r],
                 loss: 1.,
+                linear: vec![],
                 observations: vec![(0., 1e6)],
             })
         })
@@ -379,6 +382,7 @@ pub(crate) fn check_solve() {
                 rows: vec![vec![1., 2e-6]],
                 score: vec![2e-6],
                 loss: 1.,
+                linear: vec![],
                 observations: vec![(0., 1e6)],
             })
         })
@@ -423,6 +427,7 @@ pub(crate) fn check_solve() {
             rows: vec![vec![a, r]],
             score: vec![a * r],
             loss: 1.,
+            linear: vec![],
             observations: vec![(0., 1e6)],
         })
     });
@@ -446,6 +451,7 @@ pub(crate) fn check_solve() {
                 rows: vec![vec![scale, r / scale]],
                 score: vec![r],
                 loss: 1. - 2e-6 * x[0] + 0.125 * x[0] * x[0],
+                linear: vec![],
                 observations: vec![],
             })
         })
@@ -480,6 +486,7 @@ pub(crate) fn check_solve() {
             score: vec![0.001, -0.001],
             loss: 1. + 1e18 * ((x[0] - 100.).powi(2) + (x[1] - 100.).powi(2))
                 - 1e-3 * (x[0] - x[1]),
+            linear: vec![],
             observations: vec![],
         })
     });

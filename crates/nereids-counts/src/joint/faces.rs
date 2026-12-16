@@ -69,6 +69,11 @@ impl Column {
                 bound += v.abs() * size;
                 count += 1;
             }
+            for a in &t[i].linear {
+                sum -= a[self.index];
+                bound += a[self.index].abs();
+                count += 1;
+            }
             if !bound.is_finite() || !sum.is_finite() {
                 return Err((Some(i), CountsError::NumericalRange));
             }
@@ -103,9 +108,10 @@ impl Layout {
 
     pub(super) fn unresolved(
         &self,
+        x: &Matrix,
         t: &[Terms],
     ) -> Result<Vec<(Option<usize>, usize)>, (Option<usize>, CountsError)> {
-        let free = self.restricted(t, &self.interior(t.len()))?;
+        let free = self.restricted(t, &self.linear_faces(x, t))?;
         Ok(self
             .columns(t.len())
             .filter_map(|c| {
@@ -130,7 +136,7 @@ impl Layout {
         t: &[Terms],
         limit: usize,
     ) -> Result<Step, (Option<usize>, CountsError)> {
-        let mut faces = self.interior(t.len());
+        let mut faces = self.linear_faces(x, t);
         let mut current = vec![vec![0.; self.parameters.len()]; t.len()];
         let mut offset = current.clone();
         for iteration in 0..limit {
@@ -139,6 +145,7 @@ impl Layout {
             } else {
                 self.restricted_at(t, &faces, &offset)?
             };
+            let s = self.linear_step(s, t)?;
             let mut alpha = 1.;
             let mut hits = vec![];
             for c in self.columns(x.len()) {
@@ -194,7 +201,10 @@ impl Layout {
                     break;
                 }
             }
-            let Some(c) = release else { return Ok(s) };
+            let Some(c) = release else {
+                super::linear::validate(&s, t)?;
+                return Ok(s);
+            };
             *c.flag(&mut faces) = None;
             c.set(&mut offset, 0.);
             current = s.delta;

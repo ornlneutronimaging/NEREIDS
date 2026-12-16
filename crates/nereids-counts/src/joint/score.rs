@@ -6,6 +6,7 @@ pub(super) struct Terms {
     pub(super) loss: f64,
     pub(super) score: Vec<f64>,
     pub(super) rows: Matrix,
+    pub(super) linear: Matrix,
     pub(super) observations: Vec<(f64, f64)>,
 }
 
@@ -13,6 +14,7 @@ impl Terms {
     pub(super) fn zero(n: usize) -> Self {
         Self {
             loss: 0.,
+            linear: vec![],
             observations: vec![],
             score: vec![0.; n],
             rows: vec![],
@@ -26,16 +28,21 @@ impl Terms {
         jac: &[f64],
         parameters: &[Parameter],
     ) -> Result<(), CountsError> {
-        if mu == 0.
-            && (y != 0.
-                || jac
-                    .iter()
-                    .zip(parameters)
-                    .any(|(&v, p)| p.free() && v != 0.))
-        {
-            return Err(CountsError::Unidentifiable(
-                "zero mean with a nonzero fitted derivative or observation",
-            ));
+        if !mu.is_finite() || mu < 0. || (mu == 0. && y != 0.) {
+            return Err(CountsError::NumericalRange);
+        }
+        if mu == 0. {
+            let a: Vec<_> = jac
+                .iter()
+                .zip(parameters)
+                .map(|(&v, p)| if p.free() { v } else { 0. })
+                .collect();
+            if a.iter().any(|&v| v != 0.) {
+                for (s, v) in self.score.iter_mut().zip(&a) {
+                    *s -= v;
+                }
+                self.linear.push(a);
+            }
         }
         self.observations.push((y, mu));
         self.loss += bin_deviance(y, mu);
@@ -122,7 +129,11 @@ pub(crate) fn check_score(mut data: CountsData, mut cfg: CountsConfig, cal: Cali
     let gram = |t: &Terms, i: usize, j: usize| t.rows.iter().map(|r| r[i] * r[j]).sum::<f64>();
     let p = [cfg.groups[0].density];
     let mut test = Terms::zero(1);
-    assert!(test.observe(0., 0., &[1.], &p).is_err());
+    assert!(test.observe(1., 0., &[1.], &p).is_err());
+    test.observe(0., 0., &[1.], &p).unwrap();
+    assert_eq!(test.score, [-1.]);
+    assert_eq!(test.linear, [vec![1.]]);
+    super::linear::check();
     test.observe(0., 0., &[0.], &p).unwrap();
     test.observe(0., 0., &[1.], &[Parameter::fixed(0.)])
         .unwrap();

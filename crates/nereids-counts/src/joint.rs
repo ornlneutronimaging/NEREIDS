@@ -136,6 +136,7 @@ pub(super) use qr::check_qr;
 mod projection;
 pub(super) use projection::check_projection;
 
+mod linear;
 mod step;
 
 mod covariance;

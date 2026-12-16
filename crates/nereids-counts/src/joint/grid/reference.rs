@@ -217,6 +217,27 @@ pub(crate) fn boundary(mut d: CountsData, mut cfg: CountsConfig, cal: Calibratio
         lower: 0.,
         upper: 1.,
     };
+    let mut edge = empty.clone();
+    edge.open = vec![0, 30];
+    let mut bright = d.clone();
+    bright.sample = vec![425, 150];
+    let mut start = with_floor.clone();
+    start.background[0].initial = 0.;
+    roles[5] = Shared;
+    let released = refine(
+        &[Some(edge), Some(bright)],
+        &start,
+        &cal,
+        &roles,
+        &FitControl::new(100),
+    )
+    .unwrap()
+    .solution;
+    assert_eq!(released.step.active, [None]);
+    assert!((released.x[0][5] - 0.25).abs() < 1e-6, "{:?}", released.x);
+    assert!((released.x[1][0] - 2_f64.ln() / 2.).abs() < 1e-6);
+    assert!(released.step.lambda <= 1e-6);
+    roles[5] = Fixed;
     empty.background[1] = Some([7.; 2].into());
     let model = CountsModel::new(&empty, &cal, &with_floor).unwrap();
     let limit = Empty::Sample.profile(&model, &model.fit_start()).unwrap();
