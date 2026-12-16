@@ -1,25 +1,7 @@
+mod curve;
 use super::*;
 
-struct Curve<F> {
-    x: Vec<f64>,
-    equation: F,
-}
-
-impl<F: Fn(f64, &[f64]) -> (f64, Vec<f64>)> Model for Curve<F> {
-    fn predict(&self, p: &[f64], values: &mut [f64]) -> Result<(), ModelError> {
-        for (&x, v) in self.x.iter().zip(values) {
-            *v = (self.equation)(x, p).0;
-        }
-        Ok(())
-    }
-
-    fn jacobian(&self, p: &[f64], derivatives: &mut [f64]) -> Result<(), ModelError> {
-        for (&x, row) in self.x.iter().zip(derivatives.chunks_exact_mut(p.len())) {
-            row.copy_from_slice(&(self.equation)(x, p).1);
-        }
-        Ok(())
-    }
-}
+use curve::Curve;
 
 const OPEN: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
 
@@ -76,6 +58,22 @@ fn upper_bound_covariance() {
     assert_eq!(fit.covariance.len(), 1);
     assert_eq!(fit.covariance[0].len(), 1);
     close(fit.covariance[0][0], 4.0 / 9.0);
+    let (j, c) = &fit.releases[0];
+    assert_eq!(*j, 1);
+    let c = c.as_deref().unwrap();
+    close(c[0][0], 17. / 18.);
+    close(c[1][1], 0.5);
+    use nereids_core::records::{BoundEffect, ReleaseFailure};
+    let check = |scale| BoundEffect::check("slope", 0.4, scale, &[(0, 4. / 9.)], Some(c));
+    assert_eq!(check(Some(1.))[0].reason, ReleaseFailure::Sensitive);
+    assert!(check(Some(2.)).is_empty());
+    assert_eq!(check(None)[0].reason, ReleaseFailure::Indeterminate);
+    let flat = Linearization {
+        columns: vec![vec![1.], vec![0.]],
+        scales: vec![1., 0.],
+        gradient: vec![0., 0.],
+    };
+    assert!(flat.releases(&[0], &fit.state.active_bounds).is_empty());
 }
 
 #[test]

@@ -67,6 +67,8 @@ pub struct Estimate {
 pub struct TransmissionFit {
     /// Local distance in standard errors when the search exhausted its steps.
     pub remaining_se: Option<f64>,
+    releases: Vec<(usize, Option<Vec<Vec<f64>>>)>,
+    pub bound_effects: Option<Vec<nereids_core::records::BoundEffect>>,
     pub region_warning: Option<&'static str>,
     pub max_pre_origin_fraction: f64,
     pub minimum_energy_ev: f64,
@@ -79,7 +81,7 @@ pub struct TransmissionFit {
     pub reference_energy_ev: f64,
     pub predicted: Vec<f64>,
     pub parameters: Vec<Estimate>,
-    /// Unscaled covariance in parameter order over entries with a standard error.
+    /// Unscaled conditional covariance in order of determined interior parameters.
     pub covariance: Vec<Vec<f64>>,
     pub chi_square: f64,
     pub degrees_of_freedom: usize,
@@ -413,6 +415,8 @@ impl<'a> Prepared<'a> {
         }
         Ok(TransmissionFit {
             remaining_se: fit.remaining_se,
+            releases: fit.releases,
+            bound_effects: None,
             region_warning: None,
             max_pre_origin_fraction,
             minimum_energy_ev,
@@ -591,7 +595,8 @@ mod map;
 pub use map::{
     PixelAxis, Progress, RegionNuisance, RegionSpectrum, TransmissionCube, TransmissionMap,
     map_transmission, map_transmission_with_control, map_transmission_with_region,
-    visit_transmission_map, visit_transmission_pixels, visit_transmission_pixels_with_spectrum,
+    visit_transmission_map, visit_transmission_pixels, visit_transmission_pixels_scaled,
+    visit_transmission_pixels_with_spectrum,
 };
 
 pub struct Reference<'a> {
