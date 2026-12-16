@@ -309,7 +309,7 @@ fn compare_calibration(
     selection: &Selection,
     isotopes: &Isotopes,
     settings: &FitSettings,
-    (expected, stats): (
+    (mut expected, stats): (
         nereids_physics::calibration::Calibration,
         nereids_physics::calibration::CalibrationStatistics,
     ),
@@ -324,6 +324,62 @@ fn compare_calibration(
             false
         })
         .unwrap();
+    use nereids_core::records::{EnergySupport, LineResidual, ReferenceSupport};
+    let scale = expected.energy_scale;
+    let nominal = EnergyScale::nominal(scale.flight_path_m);
+    let edges = &dataset.axis.values;
+    let start = edges[0] - scale.t0_us;
+    let stop = edges[fixture::BINS] - scale.t0_us;
+    let nereids_physics::resolution::Resolution::Gaussian(g) = &expected.resolution else {
+        unreachable!()
+    };
+    let margin = 7. * g.delta_t_us();
+    let spread = 7. * g.delta_l_m() / scale.flight_path_m;
+    let window = EnergySupport {
+        intervals_ev: vec![[nominal.energy_ev(stop), nominal.energy_ev(start)]],
+        gaps_ev: vec![],
+        response_ev: vec![[
+            nominal.energy_ev((stop + margin) / (1. - spread)),
+            nominal.energy_ev((start - margin) / (1. + spread)),
+        ]],
+    };
+    assert_eq!(stats.residuals.len(), fixture::BINS);
+    let lines = [(48., 26, 56), (58., 9, 19)]
+        .into_iter()
+        .map(|(energy_ev, z, a)| {
+            let samples: Vec<_> = stats
+                .residuals
+                .iter()
+                .zip(edges.windows(2))
+                .filter_map(|(r, w)| {
+                    let t = w[0].midpoint(w[1]) - scale.t0_us;
+                    let e = fixture::reference_energy(scale.flight_path_m, t);
+                    ((e <= 53.) == (z == 26)).then_some(r.unwrap())
+                })
+                .collect();
+            let bins = samples.len();
+            assert!(bins > 0);
+            LineResidual {
+                energy_ev,
+                z,
+                a,
+                bins,
+                mean: Some(samples.iter().sum::<f64>() / bins as f64),
+                rms: Some((samples.iter().map(|x| x * x).sum::<f64>() / bins as f64).sqrt()),
+                max_abs: samples.iter().map(|v| v.abs()).reduce(f64::max),
+            }
+        })
+        .collect();
+    expected.reference_support = Some(ReferenceSupport {
+        window,
+        lines,
+        width_reference_ev: None,
+        weighting: match settings.path {
+            FitPath::Transmission => "transmission / sigma",
+            FitPath::Counts => "signed Poisson deviance residual",
+        }
+        .into(),
+    });
     assert_eq!(
         r.calibration,
         nereids_analysis::calibration::save(&expected)

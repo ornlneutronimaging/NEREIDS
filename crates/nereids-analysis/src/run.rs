@@ -280,6 +280,7 @@ impl<'a> Inputs<'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let provenance = Arc::new(Provenance {
+            calibration_coverage: Default::default(),
             temperature_model: crate::TEMPERATURE_MODEL.into(),
             scattering_limit: None,
             library_spread_assessed: false,
@@ -408,12 +409,15 @@ pub fn fit(
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let control = settings.control(&notify);
-    match settings.path {
+    let mut result = match settings.path {
         FitPath::Transmission => {
             transmission::fit(&inputs, &spectrum(dataset, selection)?, &control)
         }
         FitPath::Counts => counts::fit(&inputs, selection, &control),
-    }
+    }?;
+    let coverage = crate::support::coverage(&inputs, |i| result.residuals.values[i].is_some());
+    Arc::make_mut(&mut result.provenance).calibration_coverage = coverage;
+    Ok(result)
 }
 
 pub(super) fn parallel_control<'a>(
@@ -524,6 +528,7 @@ pub fn calibrate(
             *v = v.zip(variance).map(|(c, f)| c * f);
         }
     }
+    cal.reference_support = crate::support::reference(&inputs, &cal, &stats.residuals, unweighted);
     Ok(crate::report::calibration_report(
         (cal, stats),
         region_warning,
@@ -580,6 +585,16 @@ pub fn map_with_region(
             }
             FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
         }
+    }
+    Arc::make_mut(&mut out.provenance).calibration_coverage =
+        crate::support::coverage(&inputs, |i| {
+            !inputs.excluded[i] && out.domain_excluded.get(i) != Some(&true)
+        });
+    if let Some(fit) = &mut region.fit {
+        let coverage = crate::support::coverage(&inputs, |i| {
+            fit.residuals.values.get(i).is_some_and(Option::is_some)
+        });
+        Arc::make_mut(&mut fit.provenance).calibration_coverage = coverage;
     }
     out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
@@ -772,6 +787,10 @@ pub fn predict_pixel_with_exclusions(
             transmission::replay(&inputs, map, &mut report, observed, missing)?
         }
         FitPath::Counts => counts::replay(&inputs, &mut report, observed)?,
+    }
+    if observed {
+        let coverage = crate::support::coverage(&inputs, |i| report.residuals.values[i].is_some());
+        Arc::make_mut(&mut report.provenance).calibration_coverage = coverage;
     }
     Ok(report)
 }
