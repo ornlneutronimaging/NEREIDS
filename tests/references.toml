@@ -2210,7 +2210,7 @@ source = "egui_kittest 0.34.3 step events with a held worker and identity of the
 
 ["nereids-gui::bin/nereids-gui::walkthrough::feedback::physical_jobs"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3 step events, wall clock and pre-cancel session on the Fe-56 and F-19 map from apps/gui/src/walkthrough/fixture.rs generate with seed 1947."
+source = "egui_kittest 0.34.3 step events with the same worker held across a frame and pre-cancel session on the Fe-56 and F-19 map from apps/gui/src/walkthrough/fixture.rs generate with seed 1947."
 tier = "slow"
 
 ["tests/test_transmission.py::test_regional_poisson_spectra"]
