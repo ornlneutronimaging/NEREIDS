@@ -276,7 +276,7 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(FileError::Destination(e)),
             }
-            nereids_io::project::check_replacement(&path)?;
+            nereids_io::project::check_replacement(&path, &file)?;
             state.progress.publish().map_err(IoError::WriteError)?;
             std::fs::rename(file, &path).map_err(FileError::Destination)
         };
