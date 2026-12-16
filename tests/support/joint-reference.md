@@ -388,3 +388,17 @@ evaluate deviance and conditional covariance there. The active set
 comes from the displacement to that point. A terminal update is
 part of the stationarity evaluation and consumes no line search.
 A larger final decrement requires ordinary step acceptance.
+
+## Empty arms and density support
+
+For an empty sample or open arm a finite density limit is informative
+only if the endpoint retains incident intensity and a nonzero weighted
+density derivative in an included bin. A divergent sample-to-open
+ratio from a different group removes that bin from the test.
+A flat direction has neither an estimate nor an active constraint.
+
+With open counts 100, 100 and sample counts 80, 100, a sample
+template 0, 10 fits exactly at scale two and ratio 0.8. At exposure
+two and cross section two the density is −ln(0.4)/2.
+The separate empty-arm controls include bins in which the detector
+background alone accounts for the entire observed arm.
