@@ -4,6 +4,31 @@ use nereids_testref::fixtures::{
     ex001_hydrogen_single_resonance, synthetic_swave_slbw, u238_single_resonance,
 };
 
+fn missing_weight(plan: &CrossSectionPlan, e: f64, t: f64) -> f64 {
+    let u = (BOLTZMANN_EV_PER_K * t / plan.material.awr).sqrt();
+    let z = e.sqrt() / u;
+    let tail = |a: f64| {
+        if a.is_infinite() {
+            return [0.; 2];
+        }
+        let (x, y) = (a / u - z, a / u + z);
+        let (p, q) = ((-x * x).exp(), (-y * y).exp());
+        let (r, s) = (libm::erfc(x), libm::erfc(y));
+        [
+            y * p - x * q + PI.sqrt() * (z * z + 0.5) * (r - s),
+            p - q + PI.sqrt() * z * (r + s),
+        ]
+    };
+    let full = tail(0.);
+    let mut lost = [0.; 2];
+    for &(a, b) in &plan.gaps {
+        for i in 0..2 {
+            lost[i] += (tail(a)[i] - tail(b)[i]) / full[i];
+        }
+    }
+    lost[0].max(lost[1])
+}
+
 pub(crate) fn compare_oracle(data: &nereids_endf::resonance::ResonanceData, probes: &[f64]) {
     let plan = CrossSectionPlan::new(data).unwrap();
     let knots = integration_knots(&plan);
@@ -27,6 +52,15 @@ pub(crate) fn compare_oracle(data: &nereids_endf::resonance::ResonanceData, prob
                 );
             }
         }
+        energies.retain(|&e| {
+            let lost = missing_weight(&plan, e, t);
+            if lost <= 1e-4 {
+                return true;
+            }
+            assert!(matches!(broaden(&plan,&[e],t),
+                Err(CrossSectionError::MissingWeight{fraction,..}) if (fraction-lost).abs()<1e-11));
+            false
+        });
         let before = plan.doppler.lock().unwrap().hits;
         let actual = broaden(&plan, &energies, t).unwrap();
         let hits = plan.doppler.lock().unwrap().hits - before;
@@ -477,21 +511,71 @@ fn unsupported_interval_inside_kernel() {
     bounded.ranges[0].energy_low = 5.;
     bounded.ranges[0].energy_high = 8.;
     let plan = std::sync::Arc::new(CrossSectionPlan::new(&bounded).unwrap());
-    for t in [77., 296.] {
-        let source = SourceSpectrum::new(plan.clone(), t, 0, [77., 296.]).unwrap();
-        let u = doppler_width(1., bounded.awr, t).unwrap() / 2.;
-        let energies = [
-            1.,
-            (5_f64.sqrt() - u).powi(2),
-            (8_f64.sqrt() + u).powi(2),
-            20.,
-        ];
-        let reference = broaden(&plan, &energies, t).unwrap();
-        compare_source(&source, &energies, &reference);
-        assert_eq!(source.at(energies[0]).unwrap(), [0.; 2]);
-        assert!(reference.sigma[1].total > 0. && reference.sigma[2].total > 0.);
-        assert_eq!(source.at(energies[3]).unwrap(), [0.; 2]);
+    for t in [0.001, 77., 296.] {
+        let source = SourceSpectrum::new(plan.clone(), t, 0, [t, t]).unwrap();
+        for (e, side, law) in [(5., "lower side", "1/v"), (8., "upper side", "constant")] {
+            let err = broaden(&plan, &[e], t).err().unwrap();
+            let expected = missing_weight(&plan, e, t);
+            assert!(matches!(err, CrossSectionError::MissingWeight{
+                energy_ev,temperature_k,side:s,law:l,fraction
+            } if e==energy_ev && t==temperature_k && side==s && law==l && (fraction-expected).abs()<1e-11));
+            assert_eq!(source.at(e).unwrap_err().to_string(), err.to_string());
+        }
+        for e in [1., 20.] {
+            assert!(matches!(
+                source.at(e),
+                Err(CrossSectionError::MissingWeight { .. })
+            ));
+        }
     }
+    let source = SourceSpectrum::new(plan.clone(), 296., 0, [296.; 2]).unwrap();
+    let energies = [5.123023656777133, 7.845875358220833];
+    compare_source(
+        &source,
+        &energies,
+        &broaden(&plan, &energies, 296.).unwrap(),
+    );
+    assert!(matches!(
+        source.at(7.845904478255196),
+        Err(CrossSectionError::MissingWeight {
+            law: "constant",
+            ..
+        })
+    ));
+    let mut split = bounded.clone();
+    split.ranges[0].energy_high = 6.;
+    let mut right = bounded.ranges[0].clone();
+    right.energy_low = 6.1;
+    split.ranges.push(right);
+    let gap = CrossSectionPlan::new(&split).unwrap();
+    assert!(matches!(
+        broaden(&gap, &[6.], 296.),
+        Err(CrossSectionError::MissingWeight {
+            side: "internal gap",
+            ..
+        })
+    ));
+    split.ranges.clear();
+    for (mt, low) in [(1, 5.), (18, 7.)] {
+        split.smooth.insert(
+            mt,
+            Tab1 {
+                boundaries: vec![2],
+                interp_codes: vec![2],
+                points: vec![(low, 1.), (8., 1.)],
+            },
+        );
+    }
+    let threshold = CrossSectionPlan::new(&split).unwrap();
+    assert_eq!(
+        broaden(&threshold, &[6.], 296.).unwrap().sigma[0].fission,
+        0.
+    );
+    let data = u238_single_resonance();
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    assert!(matches!(broaden(&plan,&[0.0005],296.),
+        Err(CrossSectionError::MissingWeight{law:"1/v",fraction,..}) if (fraction-missing_weight(&plan,0.0005,296.)).abs()<1e-12));
+    assert!(broaden(&plan, &[0.0253], 600.).is_ok());
     let case = nereids_testref::sammy::read_case(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/data/samtry/tr047_fe56_transmission_cooled"),
@@ -505,7 +589,14 @@ fn unsupported_interval_inside_kernel() {
     let plan = std::sync::Arc::new(CrossSectionPlan::new(data).unwrap());
     for t in [77., 296.] {
         let source = SourceSpectrum::new(plan.clone(), t, 0, [77., 296.]).unwrap();
-        let energies = [0.0253, 1., 2e7 + 1e4];
+        assert!(matches!(
+            source.at(2e7 + 1e4),
+            Err(CrossSectionError::MissingWeight {
+                side: "upper side",
+                ..
+            })
+        ));
+        let energies = [0.0253, 1., 2e7 - 1e4];
         compare_source(&source, &energies, &broaden(&plan, &energies, t).unwrap());
     }
 }
