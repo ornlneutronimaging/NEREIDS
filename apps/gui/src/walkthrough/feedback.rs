@@ -259,11 +259,8 @@ fn reports_and_actions() {
 }
 
 fn frame(gui: &mut Gui, deadline: Option<Instant>) {
-    let start = Instant::now();
     gui.step();
     if let Some(deadline) = deadline {
-        let elapsed = start.elapsed();
-        assert!(elapsed < Duration::from_millis(50), "Frame {elapsed:?}");
         assert!(Instant::now() < deadline, "Job exceeded its budget");
     }
 }
@@ -276,7 +273,12 @@ pub(super) fn held_frame(gui: &mut Gui, deadline: Option<Instant>) {
         frame(gui, deadline);
     }
     frame(gui, deadline);
-    assert!(gui.state().state.job.is_some());
+    let state = &gui.state().state;
+    assert!(
+        paused.load(std::sync::atomic::Ordering::Relaxed),
+        "Frame waited for the worker"
+    );
+    assert!(state.job.is_some() && Arc::ptr_eq(&paused, state.progress.paused.as_ref().unwrap()));
 }
 fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Option<Duration>, operations: &[Operation]) {
     let _ = copy_fixture(root, "missing-flight-path.h5");
@@ -370,12 +372,9 @@ fn jobs(gui: &mut Gui, root: &std::path::Path, limit: Option<Duration>, operatio
     };
     let before = files();
     for &op in operations {
-        let t = Instant::now();
+        let deadline = limit.map(|l| Instant::now() + l);
         submit(&mut gui.state_mut().state, op, root);
-        if limit.is_some() {
-            assert!(t.elapsed() < Duration::from_millis(50), "{op:?}");
-        }
-        let deadline = limit.map(|l| t + l);
+        assert_eq!(gui.state().state.job.as_ref().map(|j| j.op), Some(op));
         frame(gui, deadline);
         let home = source(op) != GuidedStep::Landing;
         let selector = By::new().role(Role::Button);
@@ -587,7 +586,7 @@ fn responsive_file_jobs() {
 }
 
 #[test]
-#[ignore = "slow: worker frame budget on the physical map"]
+#[ignore = "slow: responsive frames on the physical map"]
 fn physical_jobs() {
     let (mut gui, dir) = super::experiment::ready();
     copy_fixture(dir.path(), "single-pixel.h5");
