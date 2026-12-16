@@ -491,6 +491,7 @@ impl _Dataset {
                         py,
                         &analysis::presentation::calibration(
                             result.calibration.reference_support.as_ref(),
+                            &result.calibration.roles,
                         ),
                     )?,
                 )?;
