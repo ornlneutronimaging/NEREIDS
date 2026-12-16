@@ -5,18 +5,7 @@ use nereids_transmission::{Instrument, Parameter as T};
 
 pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project::ProjectSnapshot) {
     use hdf5::types::VarLenUnicode;
-    let mut sample = load_project(path).unwrap();
-    let map = Arc::make_mut(sample.reports.map.as_mut().unwrap());
-    Arc::make_mut(&mut map.provenance).thickness.density_sd = vec![DensitySpread {
-        name: "Fe-54/57".into(),
-        sd: 0.02,
-        ..Default::default()
-    }];
-    let alternate = path.with_file_name("nonuniform.h5");
-    nereids_io::project::save_project(&alternate, &sample).unwrap();
-    let restored = load_project(&alternate).unwrap().reports.map.unwrap();
-    let spread = &restored.provenance.thickness.density_sd[0];
-    assert_eq!((spread.name.as_str(), spread.sd), ("Fe-54/57", 0.02));
+    super::parsed::diagnostic_reports(path, saved);
     let copy = path.with_file_name("reports.h5");
     std::fs::copy(path, &copy).unwrap();
     super::parsed::parsed_evaluation_reports_round_trip();
