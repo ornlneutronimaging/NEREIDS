@@ -572,12 +572,7 @@ fn responsive_file_jobs() {
     let s = &mut gui.state_mut().state;
     let dir = tempfile::tempdir().unwrap();
     let restore = crate::logging::install_panic_hook(dir.path().to_owned());
-    let _log = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_writer(|| crate::logging::Recent)
-            .with_ansi(false)
-            .finish(),
-    );
+    let _log = crate::logging::capture();
     crate::jobs::start(s, Nexus, |_| panic!("Reader stopped"));
     settle(&mut gui);
     restore();
