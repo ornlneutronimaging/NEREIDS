@@ -34,7 +34,6 @@ pub(crate) fn implied(values: &[f64], sigma: &[f64], excluded: &[bool]) -> Optio
         if skip || !(t > 0. && t < 1. && s.is_finite() && s > 0.) {
             continue;
         }
-        // Beer attenuation gives |dT / d log(density)| = -T log(T).
         let depth = -t.ln();
         let response = t * depth;
         let taper = (10. * response).min(1.);
@@ -63,7 +62,6 @@ pub(crate) fn implied(values: &[f64], sigma: &[f64], excluded: &[bool]) -> Optio
     let counts = information / total;
     let bias = shift / information.sqrt();
     const LIMIT: f64 = 0.5;
-    // The calibrated upper bias scales as the inverse square root of effective counts.
     (counts > 0. && counts <= (26. / LIMIT).powi(2) && bias >= LIMIT).then_some(counts)
 }
 
