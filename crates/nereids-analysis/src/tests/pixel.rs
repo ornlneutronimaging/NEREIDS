@@ -50,8 +50,29 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
         summary
             .lines
             .iter()
-            .any(|s| s.contains("pixels in the mean without a usable error 1 of 1"))
+            .any(|s| s.contains("1 pixel, 0 with a usable error and 1 without one"))
     );
+    let words = summary.lines.join(" ");
+    assert!(words.contains("upper side") && words.contains("narrower than the error suggests"));
+    assert_eq!(words.matches("was withheld").count(), 1);
+    assert!(!words.contains("sensitive to a limit"));
+    let effect = map.pixel_checks.get_mut(&0).unwrap();
+    effect.shape.as_mut().unwrap()[0].lower = ShapeSide::Rise(2.);
+    effect.bound_effects.push(BoundEffect {
+        target: 0,
+        term: "background coefficient 1".into(),
+        reason: ReleaseFailure::Sensitive,
+    });
+    let both = map_error_summary(map);
+    let words = both.lines.join(" ");
+    assert_eq!(words.matches("was withheld").count(), 1);
+    assert!(words.contains("wider than the error suggests"));
+    assert_eq!(both.counts[&name]["withheld for temperature"], 1);
+    assert_eq!(
+        both.counts[&name]["withheld for background coefficient 1"],
+        1
+    );
+    map.pixel_checks.insert(0, saved.clone());
     map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = previous;
     let report = predict_pixel(data, isotopes, map, 0, 0).unwrap();
     assert_eq!(report.pixel_checks.as_ref(), Some(&saved));
@@ -67,7 +88,7 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
             .iter()
             .any(|s| s.contains("lower side") && s.contains("a limit prevents"))
     );
-    assert!(pixel_error_notes(&report)[0].contains("sensitive to a limit for temperature"));
+    assert!(pixel_error_notes(&report)[0].contains("temperature limit"));
     let RetryStatus::Attempted(retry) = &mut map.pixel_checks.get_mut(&0).unwrap().temperature
     else {
         panic!()
