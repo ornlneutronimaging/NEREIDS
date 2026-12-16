@@ -1,4 +1,5 @@
 use super::{EnergyScale, ModelError, Resolution};
+use nereids_physics::doppler::EvaluationEnd;
 
 use nereids_core::records::ScatteringLimit;
 use nereids_physics::resolution::DetectorQuadrature;
@@ -23,6 +24,7 @@ impl BinResponse {
         level: usize,
         pre_origin_limit: f64,
         probes: &[Resolution],
+        end: Option<EvaluationEnd>,
     ) -> Result<Self, ModelError> {
         let flight: Vec<_> = edges.iter().map(|t| t - scale.t0_us).collect();
         let mut knots: Vec<_> = flux
@@ -32,14 +34,15 @@ impl BinResponse {
             .collect();
         let nominal = EnergyScale::nominal(scale.flight_path_m);
         knots.extend(source_breaks.iter().map(|&e| nominal.tof_us(e)));
-        let q = resolution.stencil_quadrature(
+        let q = resolution.sample_quadrature(
             &flight,
             &knots,
             features,
             level,
             4,
             pre_origin_limit,
-            probes,
+            Some(probes),
+            end,
         )?;
         Self::from_grid(q, flux, scale)
     }
@@ -50,11 +53,12 @@ impl BinResponse {
         flux: Option<&[(f64, f64)]>,
         scale: EnergyScale,
         resolution: &Resolution,
+        end: Option<EvaluationEnd>,
     ) -> Result<Self, ModelError> {
         let flight: Vec<_> = edges.iter().map(|&t| t - scale.t0_us).collect();
         let q = self
             .grid
-            .translated_response(resolution, &flight, self.origin - scale.t0_us)?;
+            .translated_sample(resolution, &flight, self.origin - scale.t0_us, end)?;
         Self::from_grid(q, flux, scale)
     }
 
@@ -130,6 +134,12 @@ fn interpolate(points: &[(f64, f64)], time: f64) -> f64 {
 }
 
 impl super::TransmissionModel<'_> {
+    pub(super) fn end(&self) -> Result<Option<EvaluationEnd>, ModelError> {
+        Ok(EvaluationEnd::common(
+            self.plans.iter().flatten().map(|(p, _)| p.as_ref()),
+        )?)
+    }
+
     pub(crate) fn support(
         &self,
         p: &[f64],
@@ -169,7 +179,8 @@ impl super::TransmissionModel<'_> {
             while i < flight.len() - 1 && included(i) {
                 i += 1;
             }
-            let w = resolution.detector_window(&flight[start..=i], self.pre_origin_limit)?;
+            let w =
+                resolution.sample_window(&flight[start..=i], self.pre_origin_limit, self.end()?)?;
             largest = largest.max(w.max_pre_origin_fraction);
             let detector = if w.bounds.1 == flight[i] {
                 edges[i]

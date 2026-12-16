@@ -430,16 +430,6 @@ fn moderator_rates_and_physical_path() {
     }
 }
 
-fn storage_fixture(mut limited: ResonanceData) -> (ResonanceData, Vec<f64>, Vec<f64>) {
-    limited.smooth.clear();
-    limited.ranges[0].energy_high = 2500.;
-    limited.ranges[0].l_groups[0].resonances.truncate(1);
-    limited.ranges[0].l_groups[0].resonances[0].energy = 195.;
-    let early: Vec<_> = (0..=12).map(|i| 127.8 + f64::from(i) * 0.16).collect();
-    let mid: Vec<_> = early.windows(2).map(|w| w[0].midpoint(w[1])).collect();
-    (limited, mid, early)
-}
-
 #[test]
 fn gaussian_geometry_columns() {
     use nereids_physics::resolution::TabulatedResolution;
@@ -528,9 +518,10 @@ fn gaussian_geometry_columns() {
         );
         let fixed =
             TransmissionModel::at_level(times, &[vec![(material, 1.)]], direct, 0, edges, None)
-                .unwrap();
-        let expected = fixed.predict(&[v.temperature]).unwrap();
-        let actual = model.predict(p).unwrap();
+                .and_then(|m| m.predict(&[v.temperature]));
+        let lazy = model.predict(p);
+        let expected = fixed.unwrap();
+        let actual = lazy.unwrap();
         assert_eq!(expected.len(), actual.len());
         for (a, b) in actual.iter().zip(expected) {
             assert!((a - b).abs() <= 1e-6, "lazy {a} vs direct {b}");
@@ -576,7 +567,7 @@ fn gaussian_geometry_columns() {
             binned.then_some(edges.as_slice()),
         );
     }
-    let (limited, mid, early) = storage_fixture(tungsten.clone());
+    let (limited, mid, early) = moderator::storage_fixture(tungsten.clone());
     let mut decaying = layout_w.clone();
     decaying.instrument = Instrument::Gaussian([
         Fixed(0.12),
@@ -590,7 +581,7 @@ fn gaussian_geometry_columns() {
     let model = TransmissionModel::at_level(
         &mid,
         &[vec![(&limited, 1.)]],
-        decaying,
+        decaying.clone(),
         0,
         Some(&early),
         None,
@@ -603,8 +594,21 @@ fn gaussian_geometry_columns() {
     else {
         unreachable!()
     };
-    assert!(bins.source_energies.iter().any(|&e| e > 2514.));
-    compare_direct(&model, &[300., 0., 25., 2.4], &limited, &mid, Some(&early));
+    assert!(bins.source_energies.iter().all(|&e| e < 2500.));
+    let parameters = [300., 0., 25., 2.4];
+    compare_direct(&model, &parameters, &limited, &mid, Some(&early));
+    let mut covered = limited.clone();
+    covered.ranges[0].energy_high = tungsten.ranges[0].energy_high;
+    let full = TransmissionModel::at_level(
+        &mid,
+        &[vec![(&covered, 1.)]],
+        decaying,
+        0,
+        Some(&early),
+        None,
+    )
+    .unwrap();
+    compare_direct(&full, &parameters, &covered, &mid, Some(&early));
     let built = SPECTRUM_BUILDS.get();
     let warm = TransmissionModel::at_level(
         &centres,
