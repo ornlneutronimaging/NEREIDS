@@ -81,6 +81,8 @@ fn temperature_model() -> String {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
+    #[serde(default)]
+    pub calibration_coverage: CalibrationCoverage,
     #[serde(default = "temperature_model")]
     pub temperature_model: String,
     #[serde(default)]
@@ -414,4 +416,42 @@ pub struct DetectabilityReport {
     pub opaque_fraction: f64,
     pub threshold: f64,
     pub opaque: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EnergySupport {
+    pub intervals_ev: Vec<[f64; 2]>,
+    pub gaps_ev: Vec<[f64; 2]>,
+    pub response_ev: Vec<[f64; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LineResidual {
+    pub energy_ev: f64,
+    pub z: u32,
+    pub a: u32,
+    pub bins: usize,
+    pub mean: Option<f64>,
+    pub rms: Option<f64>,
+    pub max_abs: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReferenceSupport {
+    pub window: EnergySupport,
+    pub weighting: String,
+    pub lines: Vec<LineResidual>,
+    pub width_reference_ev: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(tag = "status")]
+pub enum CalibrationCoverage {
+    #[default]
+    Unknown,
+    Unused,
+    Compared {
+        sample: EnergySupport,
+        extrapolated: bool,
+    },
 }

@@ -149,6 +149,7 @@ pub enum SavedLaw {
     into = "crate::records::calibration_record::CalibrationRecord"
 )]
 pub struct SavedCalibration {
+    pub reference_support: Option<super::ReferenceSupport>,
     pub time_zero_us: f64,
     pub flight_path_m: f64,
     pub resolution_path_m: f64,
