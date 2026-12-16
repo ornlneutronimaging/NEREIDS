@@ -141,6 +141,13 @@ only to these two laws. It cannot bound an unknown resonance outside the
 evaluation or the relative error of a derivative. A reaction below its
 threshold still contributes zero within the evaluated range.
 
+When temperature moves the usable boundary, binned counts fits hold the
+detector layout across temperature probes. Binned transmission fits hold
+it when time zero, flight path and pulse shape are all fixed. Otherwise
+each transmission probe uses the same grid construction as a trial fit.
+If only one temperature probe is feasible, the slope uses that probe and
+the current spectrum.
+
 ### Sample temperature of a Debye solid
 
 A separate conversion requires a material-specific Debye temperature and the
