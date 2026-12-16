@@ -84,6 +84,10 @@ fn includes(p: &nereids_core::records::JointPixel, i: usize) -> bool { p.exclude
 ```rust
 fn fitted(m: &nereids_core::records::JointReport) -> usize { m.pixels.len() }
 ```
+## active_zero_means
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool { m.active_zero_means.is_empty() || m.conditional() }
+```
 ## shared_bounds
 ```rust
 fn check(m: &nereids_core::records::JointReport) -> bool { m.shared_bounds.len() == m.shared.len() }

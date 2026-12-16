@@ -416,3 +416,17 @@ For a floor B the two contributing bins have odds 2(1+B) and 2B. Their
 combined score is 425/(1+B) − 525/(1.5+B) − 30/(0.5+B), zero at B = 1/4.
 The remaining odds 1.5 give a density of ln(2)/2. An opaque pixel alone
 with 200 open counts has score −400 at zero floor and zero bounded gain.
+
+### Feasible zero means
+
+Each zero mean contributes a half-space a·d ≥ 0 on a scoring step d.
+A blocking plane removes covariance in its normal direction. Multipliers
+are checked after the box and mean constraints are jointly feasible.
+The report lists pixels with active mean constraints and marks the remaining
+errors conditional. A dependent constraint with no resolvable normal
+variance can stop the solve.
+
+For identity curvature and target (−2, −1, −1), both adjacent sums must
+be nonnegative. Projection onto the line (t, −t, t) gives t = −2/3,
+twice the gain 4/3 and marginal variances 1/3. An axis confined solely
+by a zero mean has zero feasible gain and no symmetric error.
