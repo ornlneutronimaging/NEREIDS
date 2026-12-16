@@ -134,6 +134,23 @@ def sample_temperature(effective_k: float, debye_k: float, lines: list[tuple[flo
 
 
 @_tool
+def count_correlations(sample_counts: list[list[list[int]]], open_beam_counts: list[list[list[int]]],
+                       bin_edges_us: list[float], rectangles: list[tuple[int, int, int, int]],
+                       windows: list[tuple[int, int]], mask: list[bool] | None = None,
+                       pixel_mask: list[list[bool]] | None = None, detect_pixels: bool = True) -> dict:
+    """Measure neighbour and temporal correlations on a homogeneous patch of paired raw counts.
+
+    Supply bin, row, column cubes. Rectangles use row start, row end, column start, column end.
+    Ends are exclusive. True mask entries exclude time bins or detector pixels.
+    """
+    from nereids import analysis
+    data = analysis.Dataset.counts(sample_counts, open_beam_counts, bin_edges_us,
+                                   pixel_mask=pixel_mask, detect_pixels=detect_pixels, exposure_ratio=1.)
+    region = analysis.Selection.region(rectangles)
+    return _json_safe(analysis.count_correlations(data, region, windows, mask).as_dict())
+
+
+@_tool
 def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_edges_us: list[float],
                      isotopes: list[dict], config: dict) -> dict:
     """Calibrate paired counts on measured bin edges in microseconds.

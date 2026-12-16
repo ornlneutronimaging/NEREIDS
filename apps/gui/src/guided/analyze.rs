@@ -1,4 +1,5 @@
 use crate::quantity as q;
+mod dependence;
 mod image;
 pub(crate) mod results;
 pub(crate) mod run;
@@ -151,6 +152,19 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
                     None
                 };
                 state.settings_changed();
+            }
+            if display_as_counts(state) {
+                let id = ui.id().with("dependence_window");
+                let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+                if ui.button("Count dependence").clicked() {
+                    open = true;
+                }
+                egui::Window::new("Count dependence")
+                    .open(&mut open)
+                    .vscroll(true)
+                    .default_width(590.)
+                    .show(ui.ctx(), |ui| dependence::panel(ui, state));
+                ui.data_mut(|d| d.insert_temp(id, open));
             }
         });
         fit_controls(ui, state);
@@ -640,6 +654,7 @@ mod fit_input_tests {
     #[test]
     fn saved_input_choice_selects_pair_or_normalized_data() {
         use crate::state::{DataType, FittingType, SessionCache};
+        dependence::check();
 
         let mut state = AppState {
             fitting_type: Some(FittingType::Spatial),
