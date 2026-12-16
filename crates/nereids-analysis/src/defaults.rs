@@ -381,7 +381,7 @@ pub fn markdown() -> String {
         ),
         (
             "Transmission convergence",
-            "Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. Both tests also check the actual reduction.".into(),
+            "Predicted reduction within 1e-8 times local residual variance, or each displacement ≤ √ε × max(1, absolute parameter value) with predicted reduction ≤ 5e-5 in half chi-square. Both require negligible actual change within rounding.".into(),
             "—",
         ),
         (
