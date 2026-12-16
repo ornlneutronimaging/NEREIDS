@@ -264,7 +264,14 @@ Projects and sessions use schema 2.2. Opening a 1.0, 2.0 or 2.1 project
 leaves the original intact. Save under a new name to keep an older copy.
 Saving the session moves it to separate storage that older builds cannot
 resume. If a newer schema is reported, open the file with the version
-that wrote it or a later one.
+that wrote it or a later one. Saving applies your edits, including deleted
+masks, changed isotopes and the choice to link or embed data. When upgrading,
+review the retired settings in the save dialog. The file may lose legacy
+analysis mode, spatial binning, solver choices, background switches, count
+ratio, polishing overrides, beam shape and its knot settings. Choose a new name to retain the old copy.
+
+If the destination has unknown keys from a different writer, saving stops
+before replacement. Save under a new name to keep both projects.
 
 Existing readers cannot gain these warnings. Builds limited to 2.1
 reject 2.2 projects with a generic error. NEREIDS 0.3.0 reports a missing
