@@ -601,6 +601,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         "default_bound_parameters": result.default_bound_parameters,
         "errors_scaled_by_residual_variance": result._report.unweighted,
         "status_counts": counts,
+        "error_summary": result.error_summary,
         "input_kind": input_kind,
         "data_path": None if path is None else str(path),
         "output_npz": str(result_npz),

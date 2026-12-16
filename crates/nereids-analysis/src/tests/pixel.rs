@@ -31,9 +31,25 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
         reason: ReleaseFailure::Sensitive,
     });
     map.pixel_checks.insert(0, saved.clone());
+    let name = map.names[0].clone();
+    let previous = map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)];
+    map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = f64::NAN;
+    let summary = map_error_summary(map);
+    assert_eq!(summary.counts["temperature starts"]["failed"], 1);
+    assert_eq!(summary.counts[&name]["sensitive to a limit"], 1);
+    assert_eq!(summary.counts[&name]["without usable error"], 1);
+    assert!(
+        summary
+            .lines
+            .iter()
+            .any(|s| s.contains("pixels in the mean without a usable error 1 of 1"))
+    );
+    map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = previous;
     let report = predict_pixel(data, isotopes, map, 0, 0).unwrap();
     assert_eq!(report.pixel_checks.as_ref(), Some(&saved));
+    assert!(pixel_error_notes(&report)[0].contains("sensitive to a limit for temperature"));
     map.pixel_checks.clear();
+    assert_eq!(map_error_summary(map).counts[&name]["not evaluated"], 1);
     assert!(
         predict_pixel(data, isotopes, map, 0, 0)
             .unwrap()

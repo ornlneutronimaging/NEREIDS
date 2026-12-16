@@ -185,6 +185,9 @@ def _check_manifest(tmp_path, case):
                 limited = server.process_resonance_dataset(str(path))["results"]
                 assert limited["default_bound_parameters"] == ["normalization coefficient 1"]
                 assert limited["pixels_with_conditional_errors"] == 1
+                row = limited["error_summary"]["counts"]["normalization coefficient 1"]
+                assert row["at limit"] == row["without usable error"] == 1
+                assert row["in mean"] == 2
                 with np.load(limited["output_npz"]) as archive:
                     for key in ("errors_conditional", "default_bound_normalization_coefficient_1"):
                         np.testing.assert_array_equal(archive[key], [[True, False]])

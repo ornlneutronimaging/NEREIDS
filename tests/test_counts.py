@@ -600,6 +600,14 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
         assert embedded.embedded and embedded.source == "Unknown" and embedded.library is None
         if gui is not None:
             np.testing.assert_equal(result.as_dict(), analysis.FitReport(**gui[i]).as_dict())
+        if path == "counts":
+            mapped = analysis.map(dataset, analysis.Selection.region([]), project["isotopes"], settings)
+            check = mapped.pixel(0, 0)
+            assert check.pixel_checks.temperature == "Held"
+            assert check.pixel_checks.conditional_covariance == pytest.approx([1 / 800 + 1 / 1600])
+            if gui is not None:
+                expected = json.loads(Path(reports).with_suffix(".map.json").read_text())
+                assert mapped.error_summary.as_dict() == expected
         spec = settings.spectrum
         density = spec.groups[0].density
         options = dict(family="none", isotopes=[(project["isotopes"][0], density.start)], t0_us=project["time"],

@@ -21,6 +21,9 @@ pub(crate) fn summary_card(
             ui.label(crate::state::MAP_CANCELLED);
         }
         ui.label(result.outcomes().to_string());
+        for line in &result.error_summary.lines {
+            ui.label(line);
+        }
         if let Some(map) = &result.report {
             if let Some(note) = map_bound_note(map) {
                 ui.label(note);
@@ -655,6 +658,12 @@ pub(crate) fn export_markdown(
     if let Some(note) = maps.report.as_deref().and_then(map_bound_note) {
         provenance.push(("Fit bounds".into(), note));
     }
+    provenance.extend(
+        maps.error_summary
+            .lines
+            .iter()
+            .map(|s| ("Pixel errors".into(), s.clone())),
+    );
     nereids_io::export::export_markdown_summary(
         &path,
         labels,
