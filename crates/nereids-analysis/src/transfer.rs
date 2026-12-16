@@ -116,7 +116,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn project(mut cols: Vec<Vec<f64>>, mut rhs: Vec<Vec<f64>>) -> Check<Vec<Vec<f64>>> {
+pub(super) fn project(mut cols: Vec<Vec<f64>>, mut rhs: Vec<Vec<f64>>) -> Check<Vec<Vec<f64>>> {
     let n = cols.len();
     let mut r = vec![vec![0.; n]; n];
     for i in 0..n {
