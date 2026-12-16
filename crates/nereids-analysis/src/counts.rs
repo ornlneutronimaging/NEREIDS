@@ -293,8 +293,9 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
             bound: bound(f.active_bounds[i]),
         })
         .collect();
+    let retry = f.temperature_retry;
     let mut report = FitReport {
-        pixel_checks: PixelChecks::from_fit(f.bound_effects, f.temperature_retry, &f.covariance),
+        pixel_checks: PixelChecks::from_fit(f.shape, f.bound_effects, retry, &f.covariance),
         region_warning: None,
         fitted_calibration: f.fitted_calibration.as_ref().map(calibration::save),
         parameter_names: f.parameter_names,

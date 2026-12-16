@@ -407,6 +407,7 @@ pub(super) fn empty_arm_density() {
 }
 
 pub(super) fn conditional_density() {
+    shape();
     let mut d = data(2);
     d.sample = vec![70, 90];
     let mut cfg = config();
@@ -496,4 +497,52 @@ pub(super) fn temperature_retry() {
             assert!(map.fits[0].as_ref().unwrap().temperature_retry.is_some());
         }
     }
+}
+
+fn shape() {
+    use nereids_core::records::{ShapeCheck, ShapeSide};
+    let mut d = data(1);
+    d.sample[0] = 1;
+    d.open[0] = 4;
+    let mut cfg = config();
+    cfg.groups[0].density.initial = 8_f64.ln() / 2.;
+    let cube = CountsCube { regions: vec![d] };
+    let map = map_counts(&cube, &calibration(), &cfg, &|_, _| false).unwrap();
+    let f = map.fits[0].as_ref().unwrap();
+    close(f.density_errors[0].unwrap(), 5_f64.sqrt() / 4., 1e-10);
+    let check = &f.shape.as_ref().unwrap()[0];
+    let (ShapeSide::Rise(a), ShapeSide::Rise(b)) = (&check.lower, &check.upper) else {
+        panic!()
+    };
+    close(*a, 5.353493300777345, 1e-8);
+    close(*b, 2.5043879411676127, 1e-8);
+    assert_eq!(check.lower.warning(), None);
+    assert_eq!(check.upper.warning(), Some("small rise"));
+    let bounded = ShapeCheck::probe(
+        0,
+        Some(1.),
+        &[0., 0.],
+        &[(-1., 3.), (0., 1.)],
+        &[vec![Some(1.), None], vec![None, None]],
+        |_| Some((vec![0., 2.], vec![vec![1., 0.], vec![0., 1.]])),
+        |x| Some(7. + (x[1] - 1.).powi(2)),
+    );
+    assert_eq!(bounded.lower, ShapeSide::Outside);
+    assert_eq!(bounded.upper, ShapeSide::Rise(7.));
+    assert_eq!(bounded.upper.warning(), Some("large rise"));
+    let release = ShapeCheck::probe(
+        0,
+        Some(1.),
+        &[0.; 3],
+        &[(-3., 3.), (0., 1.), (0., 1.)],
+        &[vec![Some(1.), None, None], vec![None; 3], vec![None; 3]],
+        |_| {
+            Some((
+                vec![0., 0.2, -1.],
+                vec![vec![1., 0., 0.], vec![0., 1., -0.9], vec![0., -0.9, 1.]],
+            ))
+        },
+        |x| Some(4. + (x[1] - 0.2).powi(2) + x[2].powi(2)),
+    );
+    assert_eq!(release.upper, ShapeSide::Rise(4.));
 }

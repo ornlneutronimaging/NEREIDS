@@ -392,6 +392,7 @@ pub(crate) fn summarize(
         Default::default()
     };
     Ok(CountsFit {
+        shape: None,
         temperature_retry: None,
         bound_effects: None,
         termination: fit.termination.expect("successful Poisson fit"),
@@ -605,6 +606,13 @@ pub fn visit_counts_pixels<
                         run,
                     );
                     fit.temperature_retry = Some(retry);
+                }
+                if let Ok(model) = CountsModel::for_region(
+                    region,
+                    config,
+                    cache.levels[fit.refinement_level].clone(),
+                ) {
+                    fit.shape = Some(crate::poisson::check_shape(&model, &observed, &fit));
                 }
                 Ok(fit)
             });

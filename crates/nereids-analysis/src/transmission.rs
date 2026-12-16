@@ -343,8 +343,9 @@ fn report(
             covariance[i][j] = variance.map(|k| k * value);
         }
     }
+    let retry = f.temperature_retry;
     FitReport {
-        pixel_checks: PixelChecks::from_fit(f.bound_effects, f.temperature_retry, &covariance),
+        pixel_checks: PixelChecks::from_fit(None, f.bound_effects, retry, &covariance),
         region_warning: f.region_warning.map(String::from),
         fitted_calibration: None,
         parameter_names: f.parameters.iter().map(|p| p.name.clone()).collect(),

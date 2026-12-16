@@ -28,6 +28,19 @@ pub fn pixel_error_notes(fit: &FitReport) -> Vec<String> {
             ));
         }
     }
+    if let Some(shape) = &checks.shape {
+        for c in shape {
+            if let Some(p) = fit.estimates.get(c.target) {
+                for (side, probe) in [("lower", &c.lower), ("upper", &c.upper)] {
+                    if let Some(why) = probe.warning() {
+                        notes.push(format!("{} ({side} side, {why}) · {SHAPE_NOTE}", p.name));
+                    }
+                }
+            }
+        }
+    } else {
+        notes.push("Likelihood shape not evaluated.".into());
+    }
     if let RetryStatus::Attempted(r) = &checks.temperature {
         let result = match &r.second {
             Err(e) => format!("failed ({e})"),
@@ -75,6 +88,21 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
                     .or_default() += 1;
             }
             let available = m.standard_error[p].is_finite() && m.standard_error[p] > 0.;
+            if let Some(c) = checks
+                .and_then(|c| c.shape.as_ref())
+                .and_then(|s| s.iter().find(|c| c.target == i))
+            {
+                for (side, probe) in [("lower", &c.lower), ("upper", &c.upper)] {
+                    if let Some(why) = probe.warning() {
+                        *row.entry(format!("{side} side ({why})")).or_default() += 1;
+                    }
+                }
+            } else if checks.is_none_or(|c| c.shape.is_none())
+                && (name == "temperature" || name.starts_with("density of "))
+                && m.bound[p] != 3
+            {
+                *row.entry("shape not evaluated".into()).or_default() += 1;
+            }
             let class = match m.bound[p] {
                 3 => "fixed",
                 1 | 2 => "at limit",
@@ -99,6 +127,13 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
     if !retry.is_empty() {
         out.counts.insert("temperature starts".into(), retry);
     }
+    if out
+        .counts
+        .values()
+        .any(|row| row.keys().any(|k| k.contains(" side (")))
+    {
+        out.lines.push(SHAPE_NOTE.into());
+    }
     for (name, row) in &out.counts {
         let mut classes: Vec<_> = row
             .iter()
@@ -115,3 +150,5 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
     }
     out
 }
+
+const SHAPE_NOTE: &str = "approximate: the likelihood is not symmetric over this range. This describes shape and does not mean the error is wrong.";

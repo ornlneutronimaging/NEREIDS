@@ -112,6 +112,7 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub shape: Option<Vec<nereids_core::records::ShapeCheck>>,
     /// Extra temperature start for a pixel with free temperature.
     pub temperature_retry: Option<nereids_core::records::TemperatureRetry>,
     /// Withheld pixel errors by parameter index and limiting term, absent outside maps.

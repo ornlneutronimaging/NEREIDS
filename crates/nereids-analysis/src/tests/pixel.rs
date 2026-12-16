@@ -12,6 +12,11 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
     };
     assert!((checks.conditional_covariance[0] - variance).abs() < 1e-11);
     let mut saved = checks.clone();
+    saved.shape = Some(vec![ShapeCheck {
+        target: 0,
+        lower: ShapeSide::Outside,
+        upper: ShapeSide::Rise(6.),
+    }]);
     let first = StartResult {
         level: 1,
         loss: 12.,
@@ -36,6 +41,7 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
     map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = f64::NAN;
     let summary = map_error_summary(map);
     assert_eq!(summary.counts["temperature starts"]["failed"], 1);
+    assert_eq!(summary.counts[&name]["upper side (large rise)"], 1);
     assert_eq!(summary.counts[&name]["sensitive to a limit"], 1);
     assert_eq!(summary.counts[&name]["without usable error"], 1);
     assert!(
@@ -47,6 +53,14 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
     map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = previous;
     let report = predict_pixel(data, isotopes, map, 0, 0).unwrap();
     assert_eq!(report.pixel_checks.as_ref(), Some(&saved));
+    let notes = pixel_error_notes(&report);
+    assert!(
+        notes
+            .iter()
+            .any(|s| s.contains("upper side") && s.contains("does not mean the error is wrong"))
+    );
+    assert!(notes.iter().any(|s| s.contains("lower side")
+        && s.contains("approximate: the likelihood is not symmetric over this range")));
     assert!(pixel_error_notes(&report)[0].contains("sensitive to a limit for temperature"));
     map.pixel_checks.clear();
     assert_eq!(map_error_summary(map).counts[&name]["not evaluated"], 1);
