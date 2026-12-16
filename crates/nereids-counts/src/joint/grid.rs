@@ -223,9 +223,12 @@ fn refine_to(
                 .as_ref()
                 .map_or_else(|| vec![0.; models.len()], |s| s.damping.clone());
             let ends: Vec<_> = models.iter().map(|m| Empty::arm(m.data)).collect();
-            let evaluate = |i: usize, x: &[f64]| match ends[i] {
-                None => Terms::counts(&models[i], x),
-                Some(arm) => arm.profile(&models[i], x),
+            let evaluate = |i: usize, x: &[f64]| {
+                match ends[i] {
+                    None => Terms::counts(&models[i], x),
+                    Some(arm) => arm.profile(&models[i], x),
+                }
+                .map(Terms::compact)
             };
             let mut fit = layout
                 .solve_with(start, &budget, evaluate, damping)
@@ -277,6 +280,7 @@ fn refine_to(
                     } else {
                         Terms::counts(&models[i], x)
                     }
+                    .map(Terms::compact)
                 };
                 layout.verify(&mut fit, at_endpoint).map_err(|mut stop| {
                     stop.pixel = stop.pixel.map(|i| roster.included[i]);

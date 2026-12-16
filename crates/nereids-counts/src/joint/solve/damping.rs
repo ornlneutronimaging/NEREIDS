@@ -79,6 +79,7 @@ pub(super) fn check(l: &Layout) {
                     score: vec![r],
                     loss: 0.5 * r * r,
                     linear: vec![],
+                    reduction: None,
                     observations: vec![],
                 })
             },
@@ -102,6 +103,7 @@ pub(super) fn check(l: &Layout) {
         score: vec![1., 1.],
         loss,
         linear: vec![],
+        reduction: None,
         observations: vec![],
     };
     let a = terms(1.);
@@ -112,6 +114,7 @@ pub(super) fn check(l: &Layout) {
     let near = |score| Terms {
         score: vec![score],
         rows: vec![vec![1., score]],
+        reduction: None,
         observations: vec![(2., 1.)],
         ..Terms::zero(1)
     };
@@ -130,6 +133,7 @@ pub(super) fn check(l: &Layout) {
                 score: vec![a, b],
                 loss: 0.5 * (a * a + b * b),
                 linear: vec![],
+                reduction: None,
                 observations: vec![],
             })
         })

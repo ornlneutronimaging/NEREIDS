@@ -57,6 +57,19 @@ impl Column {
         let ids = self.pixel.map_or(0..t.len(), |i| i..i + 1);
         for i in ids {
             let n = d[i].len();
+            if let Some(r) = &t[i].reduction
+                && r.norms[self.index] > 0.
+            {
+                // Orthogonal rotations can cancel opposite contributions to a multiplier.
+                let scale = r
+                    .norms
+                    .iter()
+                    .zip(&d[i])
+                    .map(|(u, v)| u * v.abs())
+                    .sum::<f64>();
+                bound += r.scale[self.index] + r.norms[self.index] * scale;
+                count += r.removed;
+            }
             for row in &t[i].rows {
                 let v = row[self.index];
                 if v == 0. {

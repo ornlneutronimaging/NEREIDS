@@ -62,13 +62,11 @@ fn reduce(h: &mut Block, n: usize) -> Result<bool, ()> {
 fn score(t: &Terms, j: usize) -> Entry {
     let value = t.score[j];
     let n = t.score.len();
-    let scale = t
-        .rows
-        .iter()
-        .map(|r| (r[j] * r[n]).abs())
-        .chain(t.linear.iter().map(|a| a[j].abs()))
-        .sum::<f64>();
-    let error = f64::EPSILON * ((t.rows.len() + t.linear.len()) as f64 * scale + value.abs());
+    let scale = t.reduction.as_ref().map_or_else(
+        || t.rows.iter().map(|r| (r[j] * r[n]).abs()).sum(),
+        |r| r.scale[j],
+    ) + t.linear.iter().map(|a| a[j].abs()).sum::<f64>();
+    let error = f64::EPSILON * ((t.row_count() + t.linear.len()) as f64 * scale + value.abs());
     Entry { value, error }
 }
 

@@ -372,6 +372,7 @@ pub(crate) fn check_solve() {
                     score: vec![scale * r],
                     loss: 0.5 * r * r,
                     linear: vec![],
+                    reduction: None,
                     observations: vec![],
                 })
             })
@@ -391,6 +392,7 @@ pub(crate) fn check_solve() {
                 score: vec![(1. + x[0]) * r],
                 loss: 0.5 * r * r,
                 linear: vec![],
+                reduction: None,
                 observations: vec![],
             })
         })
@@ -408,6 +410,7 @@ pub(crate) fn check_solve() {
                 score: vec![r],
                 loss: 1.,
                 linear: vec![],
+                reduction: None,
                 observations: vec![(0., 1e6)],
             })
         })
@@ -421,6 +424,7 @@ pub(crate) fn check_solve() {
                 score: vec![2e-6],
                 loss: 1.,
                 linear: vec![],
+                reduction: None,
                 observations: vec![(0., 1e6)],
             })
         })
@@ -466,6 +470,7 @@ pub(crate) fn check_solve() {
             score: vec![a * r],
             loss: 1.,
             linear: vec![],
+            reduction: None,
             observations: vec![(0., 1e6)],
         })
     });
@@ -490,6 +495,7 @@ pub(crate) fn check_solve() {
                 score: vec![r],
                 loss: 1. - 2e-6 * x[0] + 0.125 * x[0] * x[0],
                 linear: vec![],
+                reduction: None,
                 observations: vec![],
             })
         })
@@ -527,6 +533,7 @@ pub(crate) fn check_solve() {
             loss: 1. + 1e18 * ((x[0] - 100.).powi(2) + (x[1] - 100.).powi(2))
                 - 1e-3 * (x[0] - x[1]),
             linear: vec![],
+            reduction: None,
             observations: vec![],
         })
     });

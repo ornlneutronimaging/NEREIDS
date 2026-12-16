@@ -64,7 +64,7 @@ impl Projection {
             .collect();
         let scales = norms(&matrix, d);
         let shared = norms(&matrix, d + m);
-        let rows = matrix.len();
+        let rows = t.row_count();
         let f = Factor::new(matrix, scales, rows)?;
         let error = f.projection_error();
         if !error.is_finite() {

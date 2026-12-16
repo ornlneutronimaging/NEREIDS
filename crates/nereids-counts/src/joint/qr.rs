@@ -5,6 +5,7 @@ pub(super) struct Factor {
     pub(super) order: Vec<usize>,
     pub(super) rank: usize,
     scales: Vec<f64>,
+    observations: usize,
 }
 
 pub(super) fn norms(rows: &Matrix, n: usize) -> Vec<f64> {
@@ -74,6 +75,7 @@ impl Factor {
             order,
             rank,
             scales,
+            observations,
         })
     }
 
@@ -107,7 +109,7 @@ impl Factor {
             }
         }
         let condition = norm * inv.into_iter().fold(0., f64::max);
-        self.rows.len() as f64 * f64::EPSILON * condition.max(1.)
+        self.observations as f64 * f64::EPSILON * condition.max(1.)
     }
 
     pub(super) fn dependency(&self, k: usize) -> Vec<f64> {

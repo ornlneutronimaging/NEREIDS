@@ -2,7 +2,14 @@ use super::*;
 use crate::model::CountsModel;
 use crate::poisson::bin_deviance;
 
+pub(super) struct Reduction {
+    pub(super) removed: usize,
+    pub(super) norms: Vec<f64>,
+    pub(super) scale: Vec<f64>,
+}
+
 pub(super) struct Terms {
+    pub(super) reduction: Option<Reduction>,
     pub(super) loss: f64,
     pub(super) score: Vec<f64>,
     pub(super) rows: Matrix,
@@ -15,10 +22,37 @@ impl Terms {
         Self {
             loss: 0.,
             linear: vec![],
+            reduction: None,
             observations: vec![],
             score: vec![0.; n],
             rows: vec![],
         }
+    }
+
+    pub(super) fn compact(mut self) -> Self {
+        let n = self.score.len();
+        if self.rows.len() <= n + 1 || self.reduction.is_some() {
+            return self;
+        }
+        let mut triangle = vec![vec![0.; n + 1]; n + 1];
+        let mut reduction = Reduction {
+            removed: self.rows.len() - triangle.len(),
+            norms: super::qr::norms(&self.rows, n),
+            scale: vec![0.; n],
+        };
+        for row in self.rows {
+            for (s, &v) in reduction.scale.iter_mut().zip(&row) {
+                *s += (v * row[n]).abs();
+            }
+            super::qr::append(&mut triangle, row);
+        }
+        self.rows = triangle;
+        self.reduction = Some(reduction);
+        self
+    }
+
+    pub(super) fn row_count(&self) -> usize {
+        self.rows.len() + self.reduction.as_ref().map_or(0, |r| r.removed)
     }
 
     pub(super) fn observe(
@@ -127,6 +161,33 @@ fn independent_loss(r: f64, a: f64, d: f64) -> (f64, f64) {
 
 pub(crate) fn check_score(mut data: CountsData, mut cfg: CountsConfig, cal: Calibration) {
     let gram = |t: &Terms, i: usize, j: usize| t.rows.iter().map(|r| r[i] * r[j]).sum::<f64>();
+    let mut raw = Terms::zero(2);
+    for i in 0..128 {
+        raw.rows.push(vec![1., (i % 2) as f64, (i % 4) as f64]);
+    }
+    let reduced = raw.compact();
+    assert_eq!(reduced.rows.len(), 3);
+    assert_eq!(reduced.row_count(), 128);
+    for (i, expected) in [[128., 64., 192.], [64., 64., 128.], [192., 128., 448.]]
+        .iter()
+        .enumerate()
+    {
+        for (j, &v) in expected.iter().enumerate() {
+            assert!((gram(&reduced, i, j) - v).abs() <= 2e-12);
+        }
+    }
+    let local = Parameter {
+        lower: 0.,
+        upper: 0.5,
+        initial: 0.,
+    };
+    let shared = Parameter { upper: 2., ..local };
+    let model = Layout::new(&[local, shared], 1, &[Role::Pixel, Role::Shared]).unwrap();
+    let step = model.step(&vec![vec![0.; 2]], &[reduced]).unwrap();
+    assert_eq!(step.delta[0][0], 0.5);
+    assert!((step.delta[0][1] - 1.5).abs() < 1e-14);
+    assert!((step.common[0][0] - 1. / 64.).abs() < 1e-15);
+    assert!((step.lambda.powi(2) - 304.).abs() < 2e-12);
     let p = [cfg.groups[0].density];
     let mut test = Terms::zero(1);
     assert!(test.observe(1., 0., &[1.], &p).is_err());
