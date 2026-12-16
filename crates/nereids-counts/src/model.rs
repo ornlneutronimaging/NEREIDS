@@ -158,6 +158,10 @@ impl<'a> Prepared<'a> {
                     "group fractions must be positive and sum to one",
                 ));
             }
+            if !group.density.free() && group.density.initial == 0. {
+                plans.push(Vec::new());
+                continue;
+            }
             let mut plan = Vec::new();
             for (isotope, f) in &group.members {
                 let material = match shared {
@@ -226,21 +230,26 @@ impl<'a> Prepared<'a> {
         let mut run_starts = Vec::new();
         let mut first_bins = Vec::new();
         let mut minimum_energy_ev = f64::INFINITY;
+        let ceiling =
+            doppler::EvaluationEnd::common(plans.iter().flatten().map(|(p, _)| p.as_ref()))?;
         for (start, end) in runs {
             let quadrature = if let Some(base) = layout {
-                base.quadratures[quadratures.len()].translated_response(
+                base.quadratures[quadratures.len()].translated_sample(
                     &calibration.resolution,
                     &edges[start..=end],
                     edges[start] - base.edges[start],
+                    ceiling,
                 )?
             } else {
-                calibration.resolution.stencil_response(
+                calibration.resolution.sample_quadrature(
                     &edges[start..=end],
                     &source_knots,
                     &features,
                     level,
                     config.nodes_per_bin,
                     config.pre_origin_limit,
+                    None,
+                    ceiling,
                 )?
             };
             if let Some(&last) = quadrature.grid.cell_boundaries().last() {
