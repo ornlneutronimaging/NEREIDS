@@ -79,13 +79,14 @@ fn with_cache(
     let names = crate::fit::counts_parameter_names(cfg, first);
     let mut unresolved = vec![vec![]; s.x.len()];
     let mut shared_unresolved = vec![];
-    for (pixel, j) in s.unresolved {
+    for (pixel, j) in s.unresolved.terms {
         if let Some(i) = pixel {
             unresolved[i].push(names[j].clone());
         } else {
             shared_unresolved.push(names[j].clone());
         }
     }
+    let mut local_rank = s.unresolved.local.into_iter();
     let mut rows = Vec::new();
     let mut remaining = 0;
     for ((&index, x), mut block) in r.roster.included.iter().zip(&s.x).zip(s.step.local) {
@@ -128,6 +129,7 @@ fn with_cache(
         let observations = d.informative_bins();
         remaining += observations as i64 - local.len() as i64;
         rows.push(JointPixel {
+            rank_evidence: local_rank.next(),
             error_checks: Default::default(),
             index,
             local,
@@ -141,6 +143,7 @@ fn with_cache(
         });
     }
     let report = JointReport {
+        rank_evidence: Some(s.unresolved.shared),
         inputs: Some(source),
         optimum: s.optimum,
         maximum: if s.verified {
@@ -405,9 +408,39 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
         assert!(serde_json::from_slice::<JointArchive>(&bytes).is_err());
     };
     reject(&invalid);
+    let mut bad = m.clone();
+    bad.rank_evidence
+        .as_mut()
+        .unwrap()
+        .minimum_false_error
+        .push(None);
+    reject(&bad);
+    let mut bad = m.clone();
+    bad.pixels[0]
+        .rank_evidence
+        .as_mut()
+        .unwrap()
+        .minimum_false_error[0] = Some(-1.);
+    reject(&bad);
+    let mut bad = m.clone();
+    bad.pixels[0].rank_evidence = None;
+    reject(&bad);
+    let mut bad = m.clone();
+    bad.pixels[0]
+        .rank_evidence
+        .as_mut()
+        .unwrap()
+        .certificate_ratio = Some(1.);
+    bad.pixels[0].data_do_not_determine.clear();
+    reject(&bad);
+    assert!(bad.local_error(bad.pixels[0].index, 0).is_none());
     use nereids_core::records::JointOptimum;
     let mut record = serde_json::to_value(&m).unwrap();
     record.as_object_mut().unwrap().remove("optimum");
+    record.as_object_mut().unwrap().remove("rank_evidence");
+    for p in record["pixels"].as_array_mut().unwrap() {
+        p.as_object_mut().unwrap().remove("rank_evidence");
+    }
     let old: JointReport = serde_json::from_value(record).unwrap();
     assert_eq!(old.optimum, JointOptimum::Unverified);
     for v in [1e-3, -1., f64::NAN] {
@@ -429,7 +462,7 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     let mut bad = m.clone();
     bad.names[3] = "density group 2 (X)".into();
     reject(&bad);
-    let mut bad = m.clone();
+    let mut bad = old;
     bad.inputs = None;
     bad.roles[4] = Role::Shared;
     bad.fixed.remove(1);

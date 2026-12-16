@@ -61,7 +61,38 @@ pub enum JointErrorCheck {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct JointRank {
+    /// Reciprocal column uncertainty in parameter units, absent outside the representable range.
+    pub minimum_false_error: Vec<Option<f64>>,
+    /// A finite sum below one certifies the retained directions within the column budgets.
+    pub certificate_ratio: Option<f64>,
+}
+
+impl JointRank {
+    fn valid(&self, n: usize, weak: &[String]) -> bool {
+        self.minimum_false_error.len() == n
+            && self
+                .minimum_false_error
+                .iter()
+                .flatten()
+                .all(|v| v.is_finite() && *v > 0.)
+            && self
+                .certificate_ratio
+                .is_none_or(|v| v.is_finite() && v >= 0.)
+            && (self.certificate_ratio.is_some_and(|v| v < 1.)
+                || weak.iter().collect::<std::collections::BTreeSet<_>>().len() == n)
+    }
+}
+
+fn uncertain(rank: &Option<JointRank>) -> bool {
+    rank.as_ref()
+        .is_some_and(|r| r.certificate_ratio.is_none_or(|v| v >= 1.))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JointPixel {
+    #[serde(default)]
+    pub rank_evidence: Option<JointRank>,
     /// An absent term has no error assessment.
     #[serde(default)]
     pub error_checks: std::collections::BTreeMap<String, JointErrorCheck>,
@@ -101,6 +132,8 @@ pub struct JointInputs {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct JointReport {
+    #[serde(default)]
+    pub rank_evidence: Option<JointRank>,
     #[serde(default)]
     pub inputs: Option<JointInputs>,
     #[serde(default)]
@@ -210,7 +243,7 @@ impl JointReport {
         }
     }
     pub fn shared_error(&self, k: usize) -> Option<(f64, bool)> {
-        if *self.shared_bounds.get(k)? != Bound::Free {
+        if uncertain(&self.rank_evidence) || *self.shared_bounds.get(k)? != Bound::Free {
             return None;
         }
         let v = *self.shared_covariance.get(k)?.get(k)?;
@@ -254,6 +287,7 @@ impl JointReport {
             estimate += w * x;
             if w != 0.
                 && (*p.bound.get(k)? != Bound::Free
+                    || uncertain(&p.rank_evidence)
                     || matches!(
                         p.error_checks.get(name),
                         Some(JointErrorCheck::Withheld(_) | JointErrorCheck::Unavailable(_))
@@ -266,6 +300,7 @@ impl JointReport {
                 *v += w * p.loading.get(k)?.get(j)?;
             }
         }
+        bound |= uncertain(&self.rank_evidence) && response.iter().any(|&v| v != 0.);
         for (i, &a) in response.iter().enumerate() {
             for (j, &b) in response.iter().enumerate() {
                 variance += a * b * self.shared_covariance.get(i)?.get(j)?;
@@ -290,6 +325,8 @@ impl<'de> Deserialize<'de> for JointReport {
         #[derive(Deserialize)]
         #[serde(remote = "JointReport")]
         struct Wire {
+            #[serde(default)]
+            rank_evidence: Option<JointRank>,
             #[serde(default)]
             inputs: Option<JointInputs>,
             #[serde(default)]
@@ -458,6 +495,10 @@ impl JointReport {
             || (self.max_damping == 0.) != (self.damped_pixels == 0)
             || (self.termination == JointStop::Stationary) != (self.score_norm <= 1e-6)
             || !known(&self.data_do_not_determine, JointRole::Shared)
+            || self
+                .rank_evidence
+                .as_ref()
+                .is_some_and(|e| !e.valid(m, &self.data_do_not_determine))
             || self.nodes_per_bin == 0
             || self.flight_path_m <= 0.
             || self.edges_us.len() < 2
@@ -610,6 +651,10 @@ impl JointReport {
                 || self.excluded.contains_key(&p.index)
                 || p.local.len() != n
                 || !known(&p.data_do_not_determine, JointRole::Pixel)
+                || p.rank_evidence.is_some() != self.rank_evidence.is_some()
+                || p.rank_evidence
+                    .as_ref()
+                    .is_some_and(|e| !e.valid(n, &p.data_do_not_determine))
                 || p.local.iter().zip(&p.bound).any(|(v, b)| match v {
                     JointValue::Estimate(x) => !x.is_finite() || *b == Bound::Fixed,
                     _ => *b != Bound::Free,

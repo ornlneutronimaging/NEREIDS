@@ -50,7 +50,7 @@ pub(super) struct Solution {
     pub(super) accepted_steps: Vec<JointAcceptance>,
     pub(super) damped_pixels: usize,
     pub(super) max_damping: f64,
-    pub(super) unresolved: Vec<(Option<usize>, usize)>,
+    pub(super) unresolved: super::faces::Evidence,
     pub(super) damping: Vec<f64>,
     pub(super) losses: Vec<f64>,
 }

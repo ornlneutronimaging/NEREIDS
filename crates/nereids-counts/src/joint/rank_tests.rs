@@ -53,11 +53,16 @@ pub(super) fn check() {
     let mut t = Terms::zero(1);
     t.rows = vec![vec![0.25, 0.]];
     let x = vec![vec![0.]];
+    let evidence = l.unresolved(&x, std::slice::from_ref(&t)).unwrap();
+    let local = &evidence.local[0];
+    assert_eq!(local.minimum_false_error, [Some(0.5 / f64::EPSILON)]);
+    assert_eq!(local.certificate_ratio, Some(8. * f64::EPSILON));
     for (s, weak) in [(2.5, false), (2.51, true), (0., true)] {
         t.sensitivity = vec![s];
         assert_eq!(
             !l.unresolved(&x, std::slice::from_ref(&t))
                 .unwrap()
+                .terms
                 .is_empty(),
             weak
         );
@@ -70,6 +75,7 @@ pub(super) fn check() {
             assert_eq!(
                 l.unresolved(&vec![vec![0.; 2]], std::slice::from_ref(&t))
                     .unwrap()
+                    .terms
                     .len(),
                 n
             );
@@ -79,7 +85,7 @@ pub(super) fn check() {
     let mut t = Terms::zero(2);
     t.rows = vec![vec![1., 1., 10.]];
     assert_eq!(
-        l.unresolved(&vec![vec![0.; 2]], &[t]).unwrap(),
+        l.unresolved(&vec![vec![0.; 2]], &[t]).unwrap().terms,
         [(Some(0), 0), (Some(0), 1)]
     );
 }

@@ -110,14 +110,31 @@ impl Column {
     }
 }
 
-fn certified(noise: &[f64], covariance: &Matrix) -> bool {
+use nereids_core::records::JointRank;
+
+pub(super) struct Evidence {
+    pub(super) terms: Vec<(Option<usize>, usize)>,
+    pub(super) shared: JointRank,
+    pub(super) local: Vec<JointRank>,
+}
+
+fn evidence(noise: &[f64], covariance: &Matrix) -> JointRank {
     // Each inverse row norm is the conditional standard error of its column.
-    noise
+    let ratio = noise
         .iter()
         .enumerate()
         .map(|(k, e)| e * covariance[k][k].sqrt())
-        .sum::<f64>()
-        < 1.
+        .sum::<f64>();
+    JointRank {
+        certificate_ratio: ratio.is_finite().then_some(ratio),
+        minimum_false_error: noise
+            .iter()
+            .map(|e| {
+                let floor = e.recip();
+                (floor.is_finite() && floor > 0.).then_some(floor)
+            })
+            .collect(),
+    }
 }
 
 impl Layout {
@@ -143,9 +160,9 @@ impl Layout {
         &self,
         x: &Matrix,
         t: &[Terms],
-    ) -> Result<Vec<(Option<usize>, usize)>, (Option<usize>, CountsError)> {
+    ) -> Result<Evidence, (Option<usize>, CountsError)> {
         let free = self.restricted(t, &self.linear_faces(x, t))?;
-        let shared = certified(&free.uncertainty, &free.common);
+        let shared = evidence(&free.uncertainty, &free.common);
         let local: Vec<_> = t
             .iter()
             .zip(&free.local)
@@ -160,10 +177,11 @@ impl Layout {
                     .iter()
                     .map(|&j| 8. * f64::EPSILON * rows.row_count() as f64 * norms[j])
                     .collect();
-                certified(&noise, &block.cov)
+                evidence(&noise, &block.cov)
             })
             .collect();
-        Ok(self
+        let certified = |e: &JointRank| e.certificate_ratio.is_some_and(|v| v < 1.);
+        let terms = self
             .columns(t.len())
             .filter_map(|c| {
                 let p = self.parameters[c.index];
@@ -175,16 +193,22 @@ impl Layout {
                         {
                             width = if s > 0. { 10. / s } else { 0. };
                         }
-                        local[i]
-                            && (shared || free.local[i].loading[c.term].iter().all(|&v| v == 0.))
+                        certified(&local[i])
+                            && (certified(&shared)
+                                || free.local[i].loading[c.term].iter().all(|&v| v == 0.))
                     }
-                    None => shared,
+                    None => certified(&shared),
                 };
                 let determined =
                     supported && c.error(&free).is_some_and(|v| v.is_finite() && v <= width);
                 (!determined).then_some((c.pixel, c.index))
             })
-            .collect())
+            .collect();
+        Ok(Evidence {
+            terms,
+            shared,
+            local,
+        })
     }
 
     pub(super) fn step(

@@ -31,6 +31,7 @@ pub(super) fn round_trip() {
     m.max_shift.fill(0.);
     m.max_pre_origin_fraction = None;
     let joint = JointReport {
+        rank_evidence: None,
         inputs: None,
         maximum: crate::records::JointMaximum::Unverified,
         optimum: Default::default(),
@@ -42,6 +43,7 @@ pub(super) fn round_trip() {
         shared_bounds: vec![Bound::Free],
         shared_covariance: vec![vec![0.25]],
         pixels: vec![JointPixel {
+            rank_evidence: None,
             error_checks: Default::default(),
             index: 0,
             local: vec![JointValue::Estimate(0.5)],
