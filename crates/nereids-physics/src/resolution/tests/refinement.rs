@@ -131,6 +131,45 @@ fn resonant_tail_moment() {
 }
 
 fn negligible_pre_origin_tail() {
+    let end = EvaluationEnd {
+        isotope: nereids_core::types::Isotope::new(74, 182).unwrap(),
+        end_ev: 2500.,
+    };
+    let floor = EnergyScale::nominal(25.).tof_us(end.end_ev);
+    let narrow = Resolution::Gaussian(GaussianParams::from_sigma(25., 0.01, 0., 0.).unwrap());
+    let outside = [floor.next_down(), floor + 1.];
+    for limit in [1e-6, 0.5] {
+        let error = narrow
+            .sample_window(&outside, limit, Some(end))
+            .unwrap_err();
+        assert!(matches!(error, ResolutionError::InvalidFormat(s)
+            if s.contains("W-182") && s.contains("Shorten") && s.contains(&floor.to_string())));
+    }
+    let edges = [floor, floor + 1.];
+    let pulse = Resolution::IkedaCarpenter(Arc::new(moderator(0., 0.1, 0., 0.)));
+    let held = pulse
+        .sample_quadrature(&edges, &[], &[], 0, 4, 0.9, None, Some(end))
+        .unwrap();
+    let shift = 0.001;
+    let shifted = edges.map(|e| e + shift);
+    let moved = held
+        .translated_sample(&pulse, &shifted, shift, Some(end))
+        .unwrap();
+    assert_eq!(moved.grid.cell_boundaries()[0], floor);
+    assert_eq!(moved.grid.nodes().len(), held.grid.nodes().len());
+    let mass = |q: &DetectorQuadrature| q.grid.weights().iter().sum::<f64>();
+    assert!((mass(&moved) - mass(&held) - shift).abs() < 1e-12);
+    assert!(matches!(
+        held.translated_sample(&pulse, &outside, 0., Some(end)),
+        Err(ResolutionError::InvalidFormat(_))
+    ));
+
+    let window = narrow.sample_window(&edges, 0.01, Some(end)).unwrap();
+    let expected = 0.01 / (2. * std::f64::consts::PI).sqrt();
+    assert!((window.max_pre_origin_fraction - expected).abs() < 1e-12);
+    assert!(matches!(narrow.sample_window(&edges, 1e-6, Some(end)),
+        Err(ResolutionError::PreOrigin { fraction, .. }) if fraction == window.max_pre_origin_fraction));
+
     let res = Resolution::Gaussian(GaussianParams::new(25., 1., 0.1, 3.).unwrap());
     let edges = [83., 84., 85.];
     let q = res.detector_quadrature(&edges, &[], &[], 0, 4).unwrap();

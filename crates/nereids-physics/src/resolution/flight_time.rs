@@ -135,6 +135,12 @@ impl FlightTimeGrid {
     }
 
     pub(super) fn reanchored(&self, first: f64, shift: f64, old_light: f64, light: f64) -> Self {
+        // Without an early margin, move the lower endpoint of the first cell instead.
+        let first = if first == old_light {
+            self.boundaries[1]
+        } else {
+            first
+        };
         let stretch = (first + shift - light) / (first - old_light);
         let map = |&t: &f64| {
             if t < first {

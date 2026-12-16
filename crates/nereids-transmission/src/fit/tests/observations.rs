@@ -35,7 +35,7 @@ pub(super) fn excluded_times_and_bin_edges() {
 }
 
 pub(super) fn infinite_sigma_per_pixel() {
-    let m = flat(1.);
+    let m = material(vec![(0.01, 1.), (1e9, 1.)]);
     let cfg = TransmissionConfig {
         pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],

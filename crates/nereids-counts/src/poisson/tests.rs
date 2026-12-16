@@ -328,6 +328,7 @@ impl PoissonModel for IsolatedPoint {
                     limit: self.crossing,
                     cutoff: 101.,
                     remedy: "Narrow the pulse",
+                    boundary: "the light transit time L/c".into(),
                 },
             )));
         }

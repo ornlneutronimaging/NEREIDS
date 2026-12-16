@@ -158,11 +158,12 @@ impl<'a> Prepared<'a> {
                     "group fractions must be positive and sum to one",
                 ));
             }
+            let absent = !group.density.free() && group.density.initial == 0.;
             let mut plan = Vec::new();
             for (isotope, f) in &group.members {
                 let material = match shared {
-                    Some(plans) => plans[k][plan.len()].0.clone(),
-                    None => Arc::new(CrossSectionPlan::new(isotope)?),
+                    Some(plans) if !absent => plans[k][plan.len()].0.clone(),
+                    _ => Arc::new(CrossSectionPlan::new(isotope)?),
                 };
                 source_knots.extend(
                     material
@@ -181,6 +182,10 @@ impl<'a> Prepared<'a> {
                         natural
                     };
                     features.push((centre, width));
+                }
+                // Retain the quadrature mesh without evaluating an absent group.
+                if absent {
+                    continue;
                 }
                 plan.push((material, *f * group.density_scale));
                 for range in isotope.ranges.iter().filter(|r| r.resolved) {
@@ -226,21 +231,26 @@ impl<'a> Prepared<'a> {
         let mut run_starts = Vec::new();
         let mut first_bins = Vec::new();
         let mut minimum_energy_ev = f64::INFINITY;
+        let ceiling =
+            doppler::EvaluationEnd::common(plans.iter().flatten().map(|(p, _)| p.as_ref()))?;
         for (start, end) in runs {
             let quadrature = if let Some(base) = layout {
-                base.quadratures[quadratures.len()].translated_response(
+                base.quadratures[quadratures.len()].translated_sample(
                     &calibration.resolution,
                     &edges[start..=end],
                     edges[start] - base.edges[start],
+                    ceiling,
                 )?
             } else {
-                calibration.resolution.stencil_response(
+                calibration.resolution.sample_quadrature(
                     &edges[start..=end],
                     &source_knots,
                     &features,
                     level,
                     config.nodes_per_bin,
                     config.pre_origin_limit,
+                    None,
+                    ceiling,
                 )?
             };
             if let Some(&last) = quadrature.grid.cell_boundaries().last() {

@@ -273,11 +273,12 @@ impl<'a> TransmissionModel<'a> {
             {
                 return Err(ModelError::InvalidConfiguration("isotope fractions"));
             }
+            let absent = matches!(layout.densities[k], Parameter::Fixed(0.));
             let mut members = Vec::new();
             for &(data, fraction) in group.iter().filter(|(_, f)| *f > 0.) {
                 let plan = match shared {
-                    Some(shared) => Arc::clone(&shared[k][members.len()].0),
-                    None => Arc::new(CrossSectionPlan::new(data)?),
+                    Some(shared) if !absent => Arc::clone(&shared[k][members.len()].0),
+                    _ => Arc::new(CrossSectionPlan::new(data)?),
                 };
                 if edges.is_some()
                     || matches!(
@@ -298,6 +299,10 @@ impl<'a> TransmissionModel<'a> {
                         natural
                     };
                     features.push((centre, width));
+                }
+                // Retain the quadrature mesh without evaluating an absent group.
+                if absent {
+                    continue;
                 }
                 let scale = layout.density_scales.get(k).copied().unwrap_or(1.);
                 members.push((plan, fraction * scale));
@@ -465,6 +470,7 @@ impl<'a> TransmissionModel<'a> {
                     self.flux.as_deref(),
                     v.scale,
                     &resolution,
+                    self.end()?,
                 )?),
             }
         } else if let Some(edges) = &self.edges {
@@ -478,6 +484,7 @@ impl<'a> TransmissionModel<'a> {
                 self.level,
                 self.pre_origin_limit,
                 probes,
+                self.end()?,
             )?)
         } else {
             let smooth_gaussian = self.features.is_empty()
