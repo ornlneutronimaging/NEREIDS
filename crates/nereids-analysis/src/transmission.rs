@@ -597,6 +597,7 @@ pub(super) fn map(
         }
     }
     if valid.is_empty() {
+        progress(coords.len(), coords.len(), None);
         return Ok(RegionalFit::default());
     }
     out.domain_excluded = input
@@ -643,7 +644,7 @@ pub(super) fn map(
         },
         &config,
         &nereids_transmission::fit::Progress {
-            cancel: &|d, _| progress(invalid + d, coords.len(), None),
+            cancel: &|d, total| progress(invalid + d, invalid + total, None),
         },
         nuisance.as_ref().map(|r| (r, pooled)),
         &control,
