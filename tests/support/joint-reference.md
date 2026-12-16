@@ -745,3 +745,30 @@ pixels are equal, so their mean scales that error by 1/√2. Leaving only
 the first two positions removes every lag-two pair. Truncating density at
 0.2 puts both estimates at the upper limit. An active zero mean precludes
 the robust error for local and shared targets.
+
+### Paired patch and time controls
+
+An 8 by 8 grid intersects 81 patches. Four contribute one pixel, 28 two
+and 49 four. Each pixel gets four Poisson increments of mean 0.15 μ,
+plus 0.4 μ independently. A pair across an edge shares two increments.
+In the compound case a rate λ supplies independent ordinary and double
+increments at rates 0.4 λ and 0.3 λ. Mean λ and variance 1.6 λ follow
+from their jump sizes. Both arms use fresh increments.
+
+For each patch, send a diagonal pair at one time to the opposite diagonal
+one bin later, in both directions independently. Each link has rate 0.0385
+times the smaller adjacent mean. Each pixel loses four incoming and four
+outgoing rates from its independent component. At constant mean a neighbour
+shares two links across that lag, a single pixel none. In units of the
+pixel variance, the sum has variance 64(0.4) + 0.15(4+28·4+49·16)
+plus 392 link rates from 98 diagonal pairs at two times counted twice.
+The lag covariance is (98·4 + 56) link rates. The count controls divide
+these moments by their known scales and use independent groups for
+Monte Carlo uncertainty. Distant and lag-two covariances vanish.
+
+The synthetic study uses the isolated 50 eV line with radiative width
+0.45 eV, 64 equal time bins, uniform incident flux, sixfold sample exposure,
+density 0.001 atoms/barn, amplitude 1.02, slopes 0.02 and −0.02, floor
+0.01 and temperature 293.6 K. Reuse the same count cubes with shared and
+per-pixel amplitude. An empty sample arm with a free floor at zero
+provides no density error even for a requested one-pixel mean.
