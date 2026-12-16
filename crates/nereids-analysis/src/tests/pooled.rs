@@ -222,3 +222,66 @@ pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &
         }
     }
 }
+
+pub(super) fn pixel_reference(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
+    let progress = |_: usize, _: usize, _: Option<f64>| false;
+    let mut s = c.clone();
+    s.spectrum.reference_ev = None;
+    s.spectrum.normalization[1] = Param::Fixed(0.05);
+    let counts = map(
+        d,
+        &Array2::from_elem((1, 1), true),
+        isotopes,
+        &s,
+        None,
+        &progress,
+    )
+    .unwrap();
+    let mut mask = [false; 16];
+    mask[0] = true;
+    let a = predict_pixel(d, isotopes, &counts, 0, 0).unwrap();
+    let b =
+        predict_pixel_with_exclusions(Some(d), isotopes, &counts, 0, 0, Some(&mask), None).unwrap();
+    assert!(b.residuals.values[0].is_none());
+    assert_eq!(&a.predicted[1..], &b.predicted[1..]);
+    let mut data = d.clone();
+    let mut sigma = Array3::from_elem((16, 1, 2), 0.01);
+    sigma[[0, 0, 0]] = f64::INFINITY;
+    data.measurement = Measurement::Transmission {
+        values: Arc::new(Array3::from_elem((16, 1, 2), 0.5)),
+        uncertainty: Uncertainty::Supplied(Arc::new(sigma)),
+    };
+    let mut s = t.clone();
+    s.spectrum.reference_ev = None;
+    s.spectrum.normalization[1] = Param::Fixed(0.05);
+    let mapped = map(
+        &data,
+        &Array2::from_elem((1, 2), true),
+        isotopes,
+        &s,
+        None,
+        &progress,
+    )
+    .unwrap();
+    let pixel = predict_pixel(&data, isotopes, &mapped, 0, 0).unwrap();
+    let single = fit(
+        &data,
+        &Selection::Pixel(0, 0),
+        isotopes,
+        &s,
+        None,
+        &progress,
+    )
+    .unwrap();
+    let energy = |time: f64| {
+        let beta = 10e6 / (299792458. * time);
+        let gamma_inv = (1. - beta * beta).sqrt();
+        939565420.52 * beta * beta / (gamma_inv * (1. + gamma_inv))
+    };
+    let midpoint = (energy(405.) * energy(555.)).sqrt();
+    assert!((single.reference_energy_ev / midpoint - 1.).abs() < 1e-8);
+    assert_eq!(single.reference_energy_ev, mapped.reference_ev[[0, 1]]);
+    assert_eq!(single.reference_energy_ev, pixel.reference_energy_ev);
+    assert!(single.predicted[0].is_nan() && pixel.predicted[0].is_nan());
+    assert_eq!(&single.predicted[1..], &pixel.predicted[1..]);
+}

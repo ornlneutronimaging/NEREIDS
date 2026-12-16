@@ -405,7 +405,8 @@ pub(super) fn replay(
                 .map(|v| v.clone().map(Into::into)),
         }
     };
-    let config = config(input)?;
+    let mut config = config(input)?;
+    config.reference_energy_ev = Some(report.reference_energy_ev);
     let parameters: Vec<_> = report.estimates.iter().map(|v| v.value).collect();
     let mut result = nereids_counts::replay_counts_at_level(
         &data,

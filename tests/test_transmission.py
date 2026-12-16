@@ -138,7 +138,7 @@ def test_weighted_normalization_and_fit_window():
     assert saturated.degrees_of_freedom == 0 and saturated._report.estimates[i].standard_error is None
     assert np.isnan(constrained.covariance[i + 1]).all()
     assert _fit_result_summary(constrained, ["Fe"])["bound_parameters"] == [slope]
-    assert diagnostic.reference_energy_ev == fit.reference_energy_ev
+    assert diagnostic.reference_energy_ev == pytest.approx(np.sqrt(energy_at(times[0], 10.) * energy_at(times[3], 10.)))
     assert fit.reference_energy_ev == pytest.approx(np.sqrt(energy_at(times[0], 10.) * energy_at(times[2], 10.)))
 
     isotope, times, values, sigma = _reference()

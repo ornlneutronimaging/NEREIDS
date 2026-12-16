@@ -75,7 +75,9 @@ pub(super) fn infinite_sigma_per_pixel() {
         map.pixels[2],
         Err(TransmissionError::InsufficientPoints { included: 0, .. })
     ));
-    assert_eq!(PREPARED_BUILDS.get() - builds, 2);
+    // Two levels for each singleton and one preparation for the empty spectrum.
+    assert_eq!(PREPARED_BUILDS.get() - builds, 5);
+    point_gap();
     let builds = PREPARED_BUILDS.get();
     let ranged = TransmissionCube {
         columns: 4,
@@ -676,4 +678,42 @@ pub(super) fn zero_point_width() {
         .sum::<f64>();
     assert!((timing.value - width).abs() < 1. / information.sqrt());
     assert!((timing.standard_error.unwrap() * information.sqrt() - 1.).abs() < 0.01);
+}
+
+fn point_gap() {
+    let m = resonance();
+    let center = m.ranges[0].l_groups[0].resonances[0].energy;
+    let times = (0..21)
+        .map(|i| EnergyScale::nominal(25.).tof_us(center + (i as f64 - 10.) * 0.02))
+        .collect::<Vec<_>>();
+    let mut l = layout();
+    l.instrument = Instrument::Gaussian([Fixed(1.), Fixed(0.), Fixed(0.)]);
+    l.densities[0] = Parameter::density(0.0001);
+    let groups = [vec![(&m, 1.)]];
+    let cfg = TransmissionConfig::new(&groups, l);
+    let mut sigma = [0.01; 42];
+    sigma[10] = f64::INFINITY;
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 2,
+        times_us: &times,
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &[0.6; 42],
+        sigma: &sigma,
+        excluded: None,
+    };
+    let mapped = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    let single = fit_transmission(&spectrum(&times, &[0.6; 21], &sigma[..21]), &cfg).unwrap();
+    assert_eq!(
+        mapped.pixels[0].as_ref().unwrap().parameters[0].value,
+        single.parameters[0].value
+    );
 }
