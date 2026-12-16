@@ -649,14 +649,13 @@ pub fn predict_pixel_with_exclusions(
         .pixel(row, column)
         .ok_or_else(|| AnalysisError::Input("Select a fitted map pixel.".into()))?
         .map_err(|e| {
+            let index = row * map.status.ncols() + column;
             let message = map
                 .failure_messages
-                .get(&(row * map.status.ncols() + column))
+                .get(&index)
                 .cloned()
                 .unwrap_or_else(|| e.to_string());
-            let details = map
-                .solver_failures
-                .get(&(row * map.status.ncols() + column));
+            let details = map.solver_failures.get(&index);
             match e {
                 PixelFailure::Input => AnalysisError::Input(match details {
                     Some(SolverFailure::InputContext(context)) => {
@@ -767,6 +766,7 @@ pub fn predict_pixel_with_exclusions(
     let mut report = FitReport {
         pixel_checks: map.checks(row, column).cloned(),
         region_warning: map.region_warning.clone(),
+        weight_warning: weights::replay(map, p),
         fitted_calibration: None,
         parameter_names: map.parameter_names.clone(),
         selection: Selection::Pixel(row, column),

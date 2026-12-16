@@ -216,6 +216,8 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         summary.update(flux_weighting=result.flux_weighting, uniform_fallback_bins=result.uniform_fallback_bins,
                        half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
+        if result.weight_warning:
+            summary["weight_warning"] = result.weight_warning
         if result.region_warning:
             summary["region_warning"] = result.region_warning
         summary.update(undetermined=result.undetermined, dropped_infinite_sigma=result.dropped_infinite_sigma,
