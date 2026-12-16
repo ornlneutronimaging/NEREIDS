@@ -6,8 +6,8 @@ mod profile;
 mod types;
 
 pub use fit::{
-    CountsCube, CountsMap, Progress, fit_counts, fit_counts_with_control, map_counts,
-    replay_counts_at_level, visit_counts_pixels,
+    CountsCube, CountsMap, Progress, fit_counts, fit_counts_for_projection,
+    fit_counts_with_control, map_counts, replay_counts_at_level, visit_counts_pixels,
 };
 pub use flight_time::{FlightTimeGrid, GridError};
 pub use poisson::ActiveBound;

@@ -1,3 +1,4 @@
+use crate::fit::Output;
 use crate::model::{CountsModel, GroupPlan, Prepared, Sources};
 use crate::poisson::{PoissonError, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsGroup, Parameter};
@@ -477,7 +478,7 @@ pub(crate) fn fit_moderator(
     scale: EnergyScale,
     config: &CountsConfig,
     moderator: &Moderator<Parameter>,
-    keep_spectra: bool,
+    output: Output,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
     let reference = Reference {
@@ -487,7 +488,7 @@ pub(crate) fn fit_moderator(
         flight_path_m: Parameter::fixed(scale.flight_path_m),
         kernel: CalibrationKernel::Moderator(moderator.clone()),
     };
-    let (_, _, result) = fit_reference(data, &reference, config, Some(keep_spectra), control)?;
+    let (_, _, result) = fit_reference(data, &reference, config, Some(output), control)?;
     Ok(result.unwrap())
 }
 
@@ -495,7 +496,7 @@ fn fit_reference(
     data: &CountsData,
     reference: &Reference,
     config: &CountsConfig,
-    keep_spectra: Option<bool>,
+    output: Option<Output>,
     control: &FitControl,
 ) -> Result<(Calibration, CalibrationStatistics, Option<CountsFit>), CountsError> {
     let mut geometry = reference.geometry();
@@ -561,7 +562,15 @@ fn fit_reference(
     let mut offset = 0;
     let mut repeats = 0;
     let (mut fit, max_grid_shift, fraction) = loop {
-        let result = fit_poisson(&model, &observed, &start, &bounds, control, offset);
+        let result = fit_poisson(
+            &model,
+            &observed,
+            &start,
+            &bounds,
+            control,
+            offset,
+            !matches!(output, Some(Output::Projection)),
+        );
         let last = match &result {
             Ok(fit) | Err(PoissonError::IterationLimit(fit) | PoissonError::NoProgress(fit)) => {
                 Some(fit)
@@ -683,7 +692,7 @@ fn fit_reference(
         .collect();
     let stats = CalibrationStatistics {
         remaining_se: fit.remaining_se,
-        residuals: if keep_spectra.is_none() {
+        residuals: if output.is_none() {
             fitted.reference_residuals(&fit.parameters[model.geometry.len()..])?
         } else {
             vec![]
@@ -706,7 +715,7 @@ fn fit_reference(
         max_pre_origin_fraction: fraction,
         minimum_energy_ev: fitted.minimum_energy_ev(),
     };
-    let counts = if let Some(keep) = keep_spectra {
+    let counts = if let Some(keep) = output.map(Output::spectra) {
         let mut fit = fit;
         let n = model.geometry.len();
         let order: Vec<_> = (n..fit.parameters.len())

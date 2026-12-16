@@ -151,6 +151,8 @@ def test_density_map_and_cancellation():
     isotope, times, values, sigma = _reference()
     arms = dict(isotopes=isotope, family="none", temperature_k=0., t0_us=0., flight_path_m=10.,
                 normalization=(1., 0., 0.), detect_pixels=False)
+    from support.density_spread import check_spread
+    check_spread(isotope, times, values, sigma, arms)
     edge_pair = [102.15, 102.25, 102.35]
     sample = np.array([[[2, 2, 0]], [[1, 1, 0]]])
     opened = np.array([[[0, 0, 2]], [[0, 1, 1]]])
@@ -166,8 +168,7 @@ def test_density_map_and_cancellation():
     edges = np.array([102.2, 102.3])
     ratio, error = np.array([1.01]), np.array([.01])
     for bounded in (False, True):
-        options = dict(isotopes=isotope, family="none", temperature_k=0., t0_us=0., flight_path_m=10.,
-                       normalization=(1., 0., 0.))
+        options = {k: v for k, v in arms.items() if k != "detect_pixels"}
         if bounded:
             options["density_bounds"] = [(0., None)]
         counts = nereids.fit_counts([10100], [10000], edges, c=1., **options)
