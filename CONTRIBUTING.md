@@ -29,6 +29,10 @@ arrays and simple callbacks across boundaries. Use dot decimals and ISO dates.
 Each public library item needs a production caller in another crate or a
 `## item` entry with a runnable Rust example in the crate's `PUBLIC_API`.
 Keep test-only modules private and omit test-support features.
+For GUI tests that read recent log messages, hold the guard returned by
+`crate::logging::capture()` until the worker has finished and the log
+has been checked. Each capture has a separate buffer. A global subscriber
+can mix messages from concurrent tests.
 
 Give every new test an independent source in `tests/references.toml`. The
 lean run allows 475 cases and two seconds per case. Mark a required server test with a reason starting with `slow` and an unresolved
