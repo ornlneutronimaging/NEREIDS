@@ -554,3 +554,93 @@ pub(super) fn worker_failure() {
         }
     }
 }
+
+pub(super) fn conditional_density() {
+    let m = flat(1.);
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
+    cfg.layout.normalization.coefficients[1] = Free {
+        start: 0.,
+        lower: 0.,
+        upper: 10.,
+    };
+    cfg.layout.densities[0] = Parameter::density(2_f64.ln());
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 1,
+        times_us: &[400., 410., 420., 430.],
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &[0.4, 20., 0.5, 0.6],
+        sigma: &[0.02, f64::INFINITY, 0.02, 0.02],
+        excluded: None,
+    };
+    let map = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    let f = map.pixels[0].as_ref().unwrap();
+    assert!((f.parameters[0].value - 2_f64.ln()).abs() < 1e-9);
+    assert!((f.conditional_covariance()[0][0] - 0.02_f64.powi(2) / 0.75).abs() < 1e-10);
+    assert_eq!(f.parameters[0].standard_error, None);
+    let e = &f.bound_effects.as_ref().unwrap()[0];
+    assert_eq!(e.target, 0);
+    assert_eq!(e.term, f.parameters[3].name);
+    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
+    let mut l = layout();
+    l.densities[0] = Fixed(1.);
+    l.instrument = Instrument::Moderator(Moderator::new(
+        SynthesisGrid {
+            e_min_ev: 1.,
+            e_max_ev: 10.,
+            n_energies: 2,
+            n_tau: 32,
+        },
+        [
+            Fixed(0.),
+            Fixed(1.),
+            Fixed(0.2),
+            Fixed(0.),
+            Free {
+                start: 2.,
+                lower: 0.,
+                upper: 5.,
+            },
+            Free {
+                start: 1.,
+                lower: 0.9,
+                upper: 1.1,
+            },
+        ],
+    ));
+    let mut trial = map.pixels.into_iter().next().unwrap().unwrap();
+    trial.degrees_of_freedom = 2;
+    trial.chi_square = 8.;
+    trial.parameters = vec![
+        Estimate {
+            role: Role::Resolution(4),
+            name: "burst".into(),
+            value: 2.,
+            bound: ActiveBound::Free,
+            standard_error: Some(1.),
+        },
+        Estimate {
+            role: Role::Resolution(5),
+            name: "channel".into(),
+            value: 0.9,
+            bound: ActiveBound::Lower,
+            standard_error: None,
+        },
+    ];
+    for unweighted in [true, false] {
+        // In width coordinates the release shifts the target by 1.5 × (1.1² − 0.9²) / scale.
+        trial.releases = vec![(1, Some(vec![vec![52., 6.], vec![6., 1.]]))];
+        trial.screen(&l, unweighted);
+        assert_eq!(trial.parameters[0].standard_error, unweighted.then_some(1.));
+        assert_eq!(trial.bound_effects.as_ref().unwrap().is_empty(), unweighted);
+    }
+}
