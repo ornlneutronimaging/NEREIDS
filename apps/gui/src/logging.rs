@@ -418,20 +418,52 @@ mod tests {
     }
 }
 
-static RECENT: std::sync::Mutex<std::collections::VecDeque<String>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
+type Lines = Mutex<std::collections::VecDeque<String>>;
+static RECENT: Lines = Mutex::new(std::collections::VecDeque::new());
 
-pub(crate) struct Recent;
+struct Recent;
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+struct Capture(std::sync::Arc<Lines>);
+
+#[cfg(test)]
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {}
+
+#[cfg(test)]
+pub(crate) fn capture() -> tracing::subscriber::DefaultGuard {
+    let log = Capture::default();
+    let subscriber = Registry::default().with(log.clone()).with(
+        fmt::layer()
+            .with_writer(move || log.clone())
+            .with_ansi(false),
+    );
+    tracing::subscriber::set_default(subscriber)
+}
+
+fn append(lines: &Lines, bytes: &[u8]) -> std::io::Result<usize> {
+    if let Ok(mut lines) = lines.lock() {
+        if lines.len() == 16 {
+            lines.pop_front();
+        }
+        lines.push_back(String::from_utf8_lossy(bytes).chars().take(2000).collect());
+    }
+    Ok(bytes.len())
+}
 
 impl std::io::Write for Recent {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if let Ok(mut lines) = RECENT.lock() {
-            if lines.len() == 16 {
-                lines.pop_front();
-            }
-            lines.push_back(String::from_utf8_lossy(bytes).chars().take(2000).collect());
-        }
-        Ok(bytes.len())
+        append(&RECENT, bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl std::io::Write for Capture {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        append(&self.0, bytes)
     }
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
@@ -439,7 +471,13 @@ impl std::io::Write for Recent {
 }
 
 pub(crate) fn tail() -> String {
-    RECENT
+    #[cfg(test)]
+    let log = tracing::dispatcher::get_default(|d| d.downcast_ref::<Capture>().cloned());
+    #[cfg(test)]
+    let lines = log.as_ref().map_or(&RECENT, |log| &log.0);
+    #[cfg(not(test))]
+    let lines = &RECENT;
+    lines
         .lock()
         .map(|q| q.iter().cloned().collect())
         .unwrap_or_default()

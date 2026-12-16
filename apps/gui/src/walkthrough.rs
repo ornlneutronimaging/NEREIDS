@@ -710,7 +710,11 @@ fn fit_reports() {
     gui.get_by_label_contains("round-off before convergence");
     gui.state_mut().state.pixel_fit_result = Some(original);
     gui.run_steps(2);
+    let _outer = crate::logging::capture();
+    tracing::info!("outer test");
+    let before = crate::logging::tail();
     failures::exercise(&mut gui, dir.path(), |_, _| {});
+    assert_eq!(crate::logging::tail(), before);
     configuration::estimate_labels();
 }
 

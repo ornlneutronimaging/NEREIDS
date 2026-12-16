@@ -9,18 +9,6 @@ use std::sync::Arc;
 
 type Visit<'a> = dyn FnMut(&mut Gui, &str) + 'a;
 
-fn capture_log() {
-    // Parallel tests can register a shared notice callsite before the reporting thread.
-    static CAPTURE: std::sync::Once = std::sync::Once::new();
-    CAPTURE.call_once(|| {
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(|| crate::logging::Recent)
-            .with_ansi(false)
-            .finish();
-        tracing::subscriber::set_global_default(subscriber).unwrap();
-    });
-}
-
 fn check(gui: &mut Gui, visit: &mut Visit<'_>, op: Operation, expected: &str) {
     gui.run_steps(2);
     let n = gui
@@ -118,7 +106,7 @@ fn check(gui: &mut Gui, visit: &mut Visit<'_>, op: Operation, expected: &str) {
 }
 
 pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gui, &str)) {
-    capture_log();
+    let _log = crate::logging::capture();
     let s = &mut gui.state_mut().state;
     s.notices = Default::default();
     s.target = Selection::Pixel;
@@ -170,7 +158,7 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
 }
 
 pub(super) fn tool_failures(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
-    capture_log();
+    let _log = crate::logging::capture();
     tools(gui, root, visit);
     normalization(gui, visit);
 }
@@ -489,7 +477,7 @@ fn normalization(gui: &mut Gui, visit: &mut Visit<'_>) {
 }
 
 pub(super) fn inputs(gui: &mut Gui, root: &Path, visit: &mut Visit<'_>) {
-    capture_log();
+    let _log = crate::logging::capture();
     let fresh = |gui: &mut Gui, step| {
         let s = &mut gui.state_mut().state;
         *s = AppState::default();
