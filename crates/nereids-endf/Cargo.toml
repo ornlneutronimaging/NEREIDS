@@ -10,6 +10,7 @@ keywords = ["endf", "nuclear", "resonance", "neutron", "parsing"]
 categories = ["science"]
 
 [dependencies]
+ring = "0.17.14"
 nereids-core = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }

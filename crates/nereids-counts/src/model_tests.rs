@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 fn group(sigma: f64) -> CountsGroup {
     let mut s = ResonanceData {
+        evaluation: Default::default(),
         isotope: Isotope::new(26, 56).unwrap(),
         za: 26056,
         awr: 55.0,

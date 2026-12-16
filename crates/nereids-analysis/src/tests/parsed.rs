@@ -4,7 +4,45 @@ use nereids_endf::parser::parse_endf;
 use nereids_io::project::{ProjectSnapshot, save_project};
 
 pub(super) fn parsed_evaluation_reports_round_trip() {
-    let hf = parse_endf(include_str!("../../../../tests/data/endf/Hf-177.endf")).unwrap();
+    let text = include_str!("../../../../tests/data/endf/Hf-177.endf");
+    for (name, row, offset, width) in [
+        ("MAT", 1, 66, 4),
+        ("NLIB", 1, 44, 11),
+        ("NMOD", 1, 55, 11),
+        ("LIS", 2, 22, 11),
+        ("LISO", 2, 33, 11),
+        ("NFOR", 2, 55, 11),
+        ("LREL", 3, 22, 11),
+        ("NVER", 3, 55, 11),
+    ] {
+        let start = text
+            .split_inclusive('\n')
+            .take(row)
+            .map(str::len)
+            .sum::<usize>()
+            + offset;
+        let mut invalid = text.to_owned();
+        invalid.replace_range(start..start + width, &format!("{:width$}", -1));
+        let error = parse_endf(&invalid).unwrap_err().to_string();
+        assert!(error.contains(&format!("negative {name}")), "{error}");
+    }
+    let mut legacy = text.to_owned();
+    let start = text
+        .split_inclusive('\n')
+        .take(3)
+        .map(str::len)
+        .sum::<usize>();
+    for offset in [22, 55] {
+        legacy.replace_range(start + offset..start + offset + 11, "OLD FORMAT ");
+    }
+    let mut warnings = Vec::new();
+    let old =
+        nereids_endf::parser::parse_endf_with_warnings(&legacy, |w| warnings.push(w)).unwrap();
+    assert_eq!((old.evaluation.lrel, old.evaluation.nver), (None, None));
+    for name in ["NVER", "LREL"] {
+        assert!(warnings.iter().any(|w| w.contains(name)));
+    }
+    let hf = parse_endf(text).unwrap();
     let isotopes = Isotopes::from([((72, 177), Arc::new(hf))]);
     let mut dataset = transmission();
     dataset.geometry = Geometry {
@@ -79,12 +117,55 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
             .as_ref()
             .unwrap(),
     ] {
+        let [member] = provenance.evaluations.as_slice() else {
+            panic!("expected Hf-177")
+        };
+        assert_eq!((member.isotope.z(), member.isotope.a()), (72, 177));
+        let evaluation = &member.evaluation;
+        assert_eq!(
+            (evaluation.mat, evaluation.nlib, evaluation.nmod),
+            (Some(7234), Some(0), Some(0))
+        );
+        assert_eq!(
+            (evaluation.lis, evaluation.liso, evaluation.nfor),
+            (Some(0), Some(0), Some(6))
+        );
+        assert_eq!((evaluation.nver, evaluation.lrel), (Some(8), Some(1)));
+        assert_eq!(
+            evaluation.sha256.as_deref(),
+            Some("8674f752c4693d099f5b3898ca7fbc5d5323d929b7befaae553b1fa6bec420f0")
+        );
         assert!(provenance.scattering_limit.as_ref().unwrap().minimum_ev < 1.);
         assert_eq!(
             provenance.temperature_model,
             "free-gas effective temperature"
         );
     }
+    {
+        let file = hdf5::File::open_rw(&path).unwrap();
+        let info = file
+            .group("results/fit_report/provenance/evaluations/0/evaluation")
+            .unwrap();
+        info.unlink("embedded").unwrap();
+        let source = info.group("source").unwrap().attr("value").unwrap();
+        source
+            .write_scalar(
+                &"Unrecognized"
+                    .parse::<hdf5::types::VarLenUnicode>()
+                    .unwrap(),
+            )
+            .unwrap();
+    }
+    let partial = load_project(&path).unwrap();
+    let entry = &partial.reports.fit.as_ref().unwrap().provenance.evaluations[0].evaluation;
+    assert_eq!(entry.source, EvaluationSource::Unknown);
+    assert!(!entry.embedded);
+    assert_eq!(
+        entry.sha256,
+        reports.fit.as_ref().unwrap().provenance.evaluations[0]
+            .evaluation
+            .sha256
+    );
     saved.temperature_model = "project model".into();
     Arc::make_mut(&mut Arc::make_mut(saved.reports.fit.as_mut().unwrap()).provenance)
         .temperature_model = "fit model".into();

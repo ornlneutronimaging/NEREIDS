@@ -18,6 +18,12 @@ pub(super) struct PyResonanceData {
 
 #[pymethods]
 impl PyResonanceData {
+    /// Source, library, ENDF identifiers and SHA-256 of the input text when available.
+    #[getter]
+    fn evaluation<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        super::analysis::record(py, &self.inner.evaluation)
+    }
+
     #[getter]
     pub(super) fn endf_library(&self) -> Option<&'static str> {
         self.library.map(EndfLibrary::name)
@@ -549,6 +555,10 @@ fn create_resonance_data(
     Ok(PyResonanceData {
         library: None,
         inner: Arc::new(ResonanceData {
+            evaluation: nereids_analysis::Evaluation {
+                source: nereids_analysis::EvaluationSource::Synthetic,
+                ..Default::default()
+            },
             smooth: Default::default(),
             isotope: Isotope::new(z, a).map_err(|e| {
                 pyo3::exceptions::PyValueError::new_err(format!("Invalid isotope: {}", e))

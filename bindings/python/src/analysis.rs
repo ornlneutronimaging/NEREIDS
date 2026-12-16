@@ -403,7 +403,7 @@ impl _Dataset {
         let mut isotopes = Isotopes::new();
         for d in data {
             let key = (d.inner.isotope.z(), d.inner.isotope.a());
-            if let Some(name) = d.endf_library().or(self.0.endf_library.as_deref())
+            if let Some(name) = d.endf_library()
                 && settings
                     .spectrum
                     .groups

@@ -154,6 +154,7 @@ def load_endf(
     return {
         "isotope": key,
         "endf_library": data.endf_library,
+        "evaluation": data.evaluation,
         "z": data.z,
         "a": data.a,
         "n_resonances": data.n_resonances,
@@ -180,6 +181,7 @@ def get_resonance_parameters(isotope: str) -> dict:
         raise ValueError(f"Isotope {isotope!r} not loaded. Call load_endf first.")
     return {
         "isotope": isotope,
+        "evaluation": data.evaluation,
         "z": data.z,
         "a": data.a,
         "awr": data.awr,
@@ -216,6 +218,7 @@ def compute_cross_sections(
     xs = nereids.cross_sections(energies, data)
     return {
         "energies": energies.tolist(),
+        "provenance": xs["total"].provenance,
         "scattering_limit": xs["total"].provenance["scattering_limit"],
         "total": xs["total"].tolist(),
         "elastic": xs["elastic"].tolist(),

@@ -290,6 +290,18 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
             nereids_analysis::FitPath::Transmission => q::TRANSMISSION,
         }
     ));
+    if !p.library_spread_assessed {
+        ui.label("Spread between evaluation libraries was not assessed.");
+    }
+    for member in &p.evaluations {
+        let e = &member.evaluation;
+        let source = e
+            .library
+            .clone()
+            .unwrap_or_else(|| format!("{:?}", e.source));
+        ui.label(format!("{}   {source}", member.isotope))
+            .on_hover_text(e.sha256.as_deref().unwrap_or("No input digest recorded"));
+    }
     if let Some(v) = omitted {
         ui.label(format!("Maximum omitted pulse fraction   {v:.6e}"));
     }

@@ -268,9 +268,23 @@ impl<'a> Inputs<'a> {
                 "Supply the free-gas effective temperature in kelvin or its starting value for a free fit.".into(),
             )
         })?;
+        let evaluations = spec
+            .groups
+            .iter()
+            .flat_map(|g| &g.members)
+            .map(|&(z, a, _)| {
+                isotopes
+                    .get(&(z, a))
+                    .map(|r| r.identity())
+                    .ok_or_else(|| AnalysisError::missing_isotope(z, a))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let provenance = Arc::new(Provenance {
             temperature_model: crate::TEMPERATURE_MODEL.into(),
             scattering_limit: None,
+            library_spread_assessed: false,
+            endf_library: crate::report::evaluation_library(&evaluations, dataset),
+            evaluations,
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
             } else if settings.path == FitPath::Counts && !settings.uniform_flux {
@@ -279,7 +293,6 @@ impl<'a> Inputs<'a> {
                 "uniform"
             }
             .into(),
-            endf_library: dataset.endf_library.clone(),
             detected_count: dataset.detected_count,
             axis: dataset.axis.clone(),
             incident_flux: dataset.incident_flux.clone(),

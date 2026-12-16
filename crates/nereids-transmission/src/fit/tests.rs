@@ -8,6 +8,7 @@ use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRa
 
 fn material(points: Vec<(f64, f64)>) -> ResonanceData {
     ResonanceData {
+        evaluation: Default::default(),
         isotope: Isotope::new(26, 56).unwrap(),
         za: 26056,
         awr: 55.42,

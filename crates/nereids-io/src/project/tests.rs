@@ -204,6 +204,7 @@ fn test_save_endf_cache() {
     let mut snap = minimal_snapshot();
 
     let rd = ResonanceData {
+        evaluation: Default::default(),
         smooth: Default::default(),
         isotope: nereids_core::types::Isotope::new(74, 182).unwrap(),
         za: 74182,
@@ -558,6 +559,7 @@ fn test_roundtrip_endf_cache() {
     let path = dir.path().join("rt_endf.nrd.h5");
     let mut snap = minimal_snapshot();
     let rd = ResonanceData {
+        evaluation: Default::default(),
         smooth: Default::default(),
         isotope: nereids_core::types::Isotope::new(74, 182).unwrap(),
         za: 74182,
@@ -575,6 +577,17 @@ fn test_roundtrip_endf_cache() {
 
     let file = include_str!("../../../../tests/data/endf/Ta-181.endf");
     let mut ta = nereids_endf::parser::parse_endf(file).unwrap();
+    let mut identity = ta.evaluation.clone();
+    assert_eq!(
+        (identity.mat, identity.nver, identity.lrel),
+        (Some(7328), Some(8), Some(0))
+    );
+    assert_eq!(
+        (identity.lis, identity.liso, identity.nfor),
+        (Some(0), Some(0), Some(6))
+    );
+    assert!(!identity.embedded);
+    identity.embedded = true;
     let urr = ta.ranges.iter_mut().find_map(|r| r.urr.as_mut()).unwrap();
     urr.self_shielding_only = true;
     let groups = &mut urr.l_groups[0].j_groups;
@@ -588,6 +601,7 @@ fn test_roundtrip_endf_cache() {
         assert!(snap.endf_cache_notices.is_empty());
         assert_eq!(snap.endf_cache[0].0, "Ta-181");
         let data = &snap.endf_cache[0].1;
+        assert_eq!(data.evaluation, identity);
         let u = data.ranges.iter().find_map(|r| r.urr.as_ref()).unwrap();
         let groups = &u.l_groups[0].j_groups;
         assert_eq!((groups[0].amux, groups[0].amug), (Some(1.), Some(0.)));

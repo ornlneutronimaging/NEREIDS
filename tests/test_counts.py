@@ -455,6 +455,8 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
         settings.instrument = "None"
         result = analysis.fit(dataset, pixel, project["isotopes"], settings)
         assert result.provenance.endf_library == project["endf_library"]
+        embedded = result.provenance.evaluations[0].evaluation
+        assert embedded.embedded and embedded.source == "Unknown" and embedded.library is None
         if gui is not None:
             np.testing.assert_equal(result.as_dict(), analysis.FitReport(**gui[i]).as_dict())
         spec = settings.spectrum

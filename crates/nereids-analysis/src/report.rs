@@ -322,3 +322,25 @@ pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
         }),
     )
 }
+
+pub(super) fn evaluation_library(
+    members: &[MemberEvaluation],
+    dataset: &Dataset,
+) -> Option<String> {
+    let names = members
+        .iter()
+        .filter_map(|m| m.evaluation.library.as_deref())
+        .collect::<std::collections::BTreeSet<_>>();
+    if !names.is_empty() {
+        Some(names.into_iter().collect::<Vec<_>>().join(", "))
+    } else if members.iter().all(|m| {
+        matches!(
+            m.evaluation.source,
+            EvaluationSource::Synthetic | EvaluationSource::Unknown
+        )
+    }) {
+        dataset.endf_library.clone()
+    } else {
+        None
+    }
+}
