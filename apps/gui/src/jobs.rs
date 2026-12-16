@@ -16,7 +16,6 @@ pub(crate) struct Progress {
     #[cfg(test)]
     pub(crate) paused: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
-
 impl Progress {
     pub(crate) fn update(&self, done: usize, total: usize) -> bool {
         self.total.store(total, Relaxed);
@@ -37,6 +36,7 @@ impl Progress {
             while !self.stopped() && Arc::strong_count(paused) > 1 {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
+            paused.store(false, Relaxed);
         }
     }
     pub(crate) fn publish(&self) -> Result<(), String> {
