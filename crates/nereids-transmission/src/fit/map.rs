@@ -15,7 +15,7 @@ pub struct TransmissionCube<'a> {
 }
 
 pub struct Progress<'a> {
-    /// Receives completed and total pixel counts and returns true to cancel remaining fits.
+    /// Receives completed and total pixels, including a cancellation check between starts.
     pub cancel: &'a dyn Fn(usize, usize) -> bool,
 }
 
@@ -192,7 +192,9 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
     visit_transmission_pixels_scaled(axis, config, progress, region, control, false, read, sink)
 }
 
-/// Fit pixels using residual variance for the bound test when weights are relative.
+/// Fit pixels with absolute or relative weights.
+///
+/// With relative weights, compare starts using the first residual variance and test bounds using the selected variance. Without a positive variance, only exact ties favour convergence.
 pub fn visit_transmission_pixels_scaled<'a, V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send>(
     axis: PixelAxis<'_>,
     config: &TransmissionConfig<'a>,
