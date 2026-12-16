@@ -77,3 +77,14 @@ pub fn replay_with_support(
     }
     Ok((prediction, minimum))
 }
+
+pub(super) fn residuals(data: &TransmissionData<'_>, predicted: &[f64]) -> Vec<Option<f64>> {
+    predicted
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            p.is_finite()
+                .then(|| (data.transmission[i] - p) / data.sigma[i])
+        })
+        .collect()
+}

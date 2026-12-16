@@ -4,6 +4,22 @@ use nereids_endf::parser::parse_endf;
 use nereids_io::project::{ProjectSnapshot, save_project};
 
 pub(super) fn parsed_evaluation_reports_round_trip() {
+    let e = [1., 42., 43., 44., 80., 120., 121., 122., 160.];
+    let gaps = (1..e.len())
+        .filter(|&i| crate::support::gap(&e, i))
+        .collect::<Vec<_>>();
+    assert_eq!(gaps, [1, 4, 5, 8]);
+    for mut e in [vec![0., 10., 20., 21., 22.], vec![1., 2., 6., 8., 9., 10.]] {
+        assert!(crate::support::gap(&e, 2));
+        e.reverse();
+        assert!(crate::support::gap(&e, e.len() - 2));
+    }
+    let tof: Vec<_> = (0..200)
+        .map(|k| (100. + 2. * f64::from(k)).powi(-2))
+        .collect();
+    assert!(!(1..tof.len()).any(|i| crate::support::gap(&tof, i)));
+    let graded = [1., 2., 3., 4., 4.1, 4.2, 4.3, 5.3, 6.3, 7.3];
+    assert!(!(1..graded.len()).any(|i| crate::support::gap(&graded, i)));
     let text = include_str!("../../../../tests/data/endf/Hf-177.endf");
     for (name, row, offset, width) in [
         ("MAT", 1, 66, 4),
@@ -82,23 +98,35 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let mut project = ProjectSnapshot::default();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("parsed.h5");
-    let fit = fit(&dataset, &pixel, &isotopes, &settings, None, &progress).unwrap();
-    let map = map(
-        &dataset,
-        &Array2::from_elem((1, 1), true),
-        &isotopes,
-        &settings,
-        None,
-        &progress,
-    )
-    .unwrap();
-    assert_eq!(map.status_counts["fitted"], 1);
     settings.reference = Some(ReferenceValues {
         temperature_k: Some(0.),
         densities: vec![Some(0.001)],
         ..Default::default()
     });
     let cal = calibrate(&dataset, &pixel, &isotopes, &settings, None, &progress).unwrap();
+    let response = calibration::load(cal.calibration.clone()).unwrap();
+    project.calibration = Some(cal.calibration.clone());
+    settings.reference = None;
+    settings.instrument = None;
+    let fit = fit(
+        &dataset,
+        &pixel,
+        &isotopes,
+        &settings,
+        Some(&response),
+        &progress,
+    )
+    .unwrap();
+    let map = map(
+        &dataset,
+        &Array2::from_elem((1, 1), true),
+        &isotopes,
+        &settings,
+        Some(&response),
+        &progress,
+    )
+    .unwrap();
+    assert_eq!(map.status_counts["fitted"], 1);
     project.reports.fit = Some(Arc::new(fit));
     project.reports.map = Some(Arc::new(map));
     project.reports.calibration = Some(cal);
@@ -106,6 +134,25 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let mut saved = load_project(&path).unwrap();
     assert_eq!(saved.load_notice, None);
     let reports = &saved.reports;
+    let calibration = &reports.calibration.as_ref().unwrap().calibration;
+    assert_eq!(saved.calibration.as_ref(), Some(calibration));
+    let support = calibration.reference_support.as_ref().unwrap();
+    assert_eq!(support.window.intervals_ev.len(), 1);
+    assert!(
+        support
+            .lines
+            .iter()
+            .any(|line| line.z == 72 && line.a == 177 && line.bins > 0)
+    );
+    for p in [
+        &reports.fit.as_ref().unwrap().provenance,
+        &reports.map.as_ref().unwrap().provenance,
+    ] {
+        assert!(
+            matches!(&p.calibration_coverage, CalibrationCoverage::Compared { sample, .. } if sample.intervals_ev == support.window.intervals_ev)
+        );
+        assert_eq!(p.calibration.as_ref(), Some(calibration));
+    }
     for provenance in [
         &reports.fit.as_ref().unwrap().provenance,
         &reports.map.as_ref().unwrap().provenance,

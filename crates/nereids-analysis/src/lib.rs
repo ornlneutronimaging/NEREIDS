@@ -25,6 +25,7 @@ pub mod comparison;
 mod counts;
 mod report;
 mod run;
+mod support;
 mod transmission;
 pub use report::*;
 pub use run::{
