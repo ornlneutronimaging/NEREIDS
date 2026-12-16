@@ -1461,7 +1461,7 @@ version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wign
 
 ["tests/test_counts.py::test_measured_edges_and_reference_only_geometry"]
 kind = "closed-form"
-source = "For a single Breit-Wigner line the fixed-temperature density derivative is the negative projection of the geometry derivative onto the density column of exp(−nσ), using complex-step differentiation and the full 2×2 geometry covariance. A histogram with K bins has K+1 measured edges. Geometry is fixed in the counts likelihood. Zero Gaussian widths yield the identity and a zero prompt rate cannot normalize the Erlang density. Reference geometry and manual instrument parameters are mutually exclusive. Held Gaussian widths and tabulated reference energies survive reference calibration."
+source = "For a single Breit-Wigner line the fixed-temperature density derivative is the negative projection of the geometry derivative onto the density column of exp(−nσ), using complex-step differentiation and the full 2×2 geometry covariance. Independent sample fits at both signs of 1% and 2% reference density displacements give the raw changes. Dividing the 2% changes by two gives the shifts per 1% step. A histogram with K bins has K+1 measured edges. Geometry is fixed in the counts likelihood. Zero Gaussian widths yield the identity and a zero prompt rate cannot normalize the Erlang density. Reference geometry and manual instrument parameters are mutually exclusive. Held Gaussian widths and tabulated reference energies survive reference calibration."
 
 ["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
 kind = "closed-form"
@@ -2162,7 +2162,7 @@ version = "h5py 3.16.0 and NumPy 2.5.5"
 
 ["nereids-gui::walkthrough_equivalence::seeded_walkthrough_fits"]
 kind = "other-implementation"
-source = "Single fits on the two-isotope Gaussian-broadened Poisson TIFFs generated with seed 1947 in apps/gui/src/walkthrough/fixture.rs, compared against both direct Rust fitting APIs. Gaussian support uses the seven-width detector envelope. Residuals split at the 53 eV midpoint of the two resonance energies."
+source = "Single fits on the two-isotope Gaussian-broadened Poisson TIFFs generated with seed 1947 in apps/gui/src/walkthrough/fixture.rs, compared against both direct Rust fitting APIs. Gaussian support uses the seven-width detector envelope. Residuals split at the 53 eV midpoint of the two resonance energies. Direct calibrations at ±1% in each density and ±1 K give the parameter shifts."
 tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::surface::default_layout_for_all_inputs"]
