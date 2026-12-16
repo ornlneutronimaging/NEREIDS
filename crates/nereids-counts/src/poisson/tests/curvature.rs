@@ -371,3 +371,16 @@ fn vanished_column() {
     assert_eq!(fit.parameters[3], bounds[3].1);
     assert!(fit.half_deviance < 5833.);
 }
+
+pub(super) fn empty_bin_shift() {
+    let model = Rate(vec![1., 0.]);
+    let counts = [Some(1), Some(0)];
+    let fit = fit_poisson(&model, &counts, &[1.], &[(0., 2.)]).unwrap();
+    let change = |x| {
+        crate::fit::grid_shift(&model, &Rate(vec![1., x]), &counts, &fit, 1.)
+            .unwrap()
+            .unwrap()
+    };
+    assert!(change(1e-300) < 0.1);
+    close(change(0.01), 0.2, 1e-14);
+}
