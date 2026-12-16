@@ -207,3 +207,11 @@ fn variance(fit: &nereids_counts::CountsFit) -> Option<f64> {
     fit.conditional_covariance()[0][0]
 }
 ```
+
+## temperature_retry
+
+```rust
+fn changed(fit: &nereids_counts::CountsFit) -> Option<bool> {
+    fit.temperature_retry.as_ref().map(|r| r.replaced)
+}
+```
