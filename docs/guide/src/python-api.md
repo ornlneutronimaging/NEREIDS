@@ -283,6 +283,26 @@ Check `result.provenance.calibration_coverage` for the sample window.
 corresponding reference intervals. Maps compare their common domain.
 `Unknown` means support is unavailable, including for older calibrations.
 
+For a single spectrum, `result.provenance.calibration_transfer` records both
+sample shifts for each one-standard-error direction of the calibration
+correlation matrix, converted back to physical units. Each density or
+temperature error combines the directional RMS shifts in quadrature.
+The two signs contribute even when both shifts have the same sign.
+Inspect `shifts` for the larger side and `status` for asymmetry or bounds.
+Up to eight independent directions require at most sixteen sample refits.
+The central secants in `sensitivity` are in calibration parameter order.
+Strong correlation can amplify solver noise by the inverse square root of
+the smallest correlation eigenvalue. Mixed curvature between directions is
+invisible to these refits. Maps omit them.
+
+A change in residual norm or parameter step in statistical errors above
+both 0.1 and eight times the fixed-sample residual displacement flags a
+possible change of minimum. This screen can also reject strong nonlinearity
+and cannot exclude all changes of minimum.
+
+Statistical errors condition on the response. Adding statistical and calibration
+variances assumes independence. A shared open beam violates that assumption.
+
 Every fit, map and calibration requires an instrument response. Supply a calibration for a sample fit or map, specify a pulse, or choose `family="none"` for no broadening. In `nereids.analysis`, set `settings.instrument = "None"` for this choice. The report records it in `provenance.settings.instrument`. Selecting `family="gaussian"` requires at least one positive width among `delta_t_us` (µs), `delta_l_m` (m) and `delta_e_us` (µs), or the equivalent three entries in `shape`.
 
 During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. To fit Gaussian timing, supply a positive starting width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. A held time width may be zero when another Gaussian width is positive. For `family="tabulated"`, supply a table. The default `shape=(1, 0)` starts from the measured table. Scale varies from 0.1 to 10 and exponent from −1 to 1.
