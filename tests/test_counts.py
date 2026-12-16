@@ -322,22 +322,8 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
         mapped = nereids.map_counts(np.array([[[80, 200]]]), np.array([[[100, 100]]]), edges, [], **args)
         assert mapped.default_bound_parameters == mapped.fits[0, 0].default_bound_parameters == hits
         assert mapped.fits[0, 1].default_bound_parameters == []
-    from nereids.analysis import FitReport
-    stored = json.loads(json.dumps(fit._report.as_dict(), default=lambda a: a.tolist()))
-    stored["statistic"] = {stored.pop("statistic_kind"): stored["statistic"]}
-    assert FitReport(**stored).counts.sensitivity.version == 1
-    for key in ("software", "method", "cautions", "excluded"):
-        del stored["counts"]["sensitivity"][key]
-    for key in ("region_warning", "weight_warning", "low_count_warning"):
-        stored.pop(key, None)
-    summary = FitReport(**stored).error_summary
-    assert any("Short spectrum" in s for s in summary["cautions"])
-    assert summary["sensitivity"]["excluded"] is None
-    assert any("not recorded" in s for s in summary["cautions"])
-    stored["counts"]["sensitivity"]["version"] = 999
-    with pytest.warns(UserWarning, match="count sensitivity"):
-        recovered = FitReport(**stored)
-    assert recovered.counts.sensitivity is None and recovered.statistic == fit._report.statistic
+    from _stored_counts import check_scores
+    check_scores(fit)
     assert fit.termination == "stationary"
     from _score_support import check_score_support
     check_score_support(kwargs)
@@ -671,6 +657,8 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
     for cube in calls:
         np.testing.assert_array_equal(cube[:, 0, 0], y)
 
+    from _stored_counts import check_correlations
+    check_correlations()
     root = Path(__file__).resolve().parents[1]
     assert analysis.defaults.markdown() == (root / "docs/guide/src/defaults.md").read_text()
     fixture = tmp_path / "single-pixel.h5"

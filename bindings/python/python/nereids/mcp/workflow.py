@@ -198,6 +198,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         "density_fits": entries,
         "error_notes": result.error_notes,
         "default_bound_parameters": result.default_bound_parameters,
+        "error_summary": result.error_summary,
         "bound_parameters": result.bound_parameters,
         "errors_conditional": result.errors_conditional,
         **({"stop_message": result.stop_message} if getattr(result, "stop_message", None) else {}),

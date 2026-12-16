@@ -465,6 +465,19 @@ class DetectabilityReport(_Record):
         self.delta_t_spectrum = np.asarray(self.delta_t_spectrum)
 
 
+def count_correlations(dataset, selection, windows=(), mask=None):
+    """Measure raw sample and open correlations on a locally uniform detector region.
+
+    Use sorted, disjoint half-open bin windows. True mask entries exclude time bins.
+    The default uses the full acquisition. The diagnostic does not alter the fit.
+    """
+    n = dataset.values.shape[0]
+    excluded = np.zeros(n, dtype=bool) if mask is None else np.asarray(mask)
+    if excluded.shape != (n,) or excluded.dtype.kind != "b":
+        raise _input("Supply one Boolean exclusion per time bin.")
+    return _Record(**dataset._data.count_correlations(_json(selection), [tuple(w) for w in windows], excluded.tolist()))
+
+
 def spectrum(dataset, selection):
     return SpectrumData(**dataset._data.spectrum(_json(selection)), detected_count=dataset.detected_count,
                         exposure_source=dataset.exposure_source)
