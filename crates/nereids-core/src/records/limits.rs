@@ -66,11 +66,15 @@ pub struct TemperatureRetry {
     pub effective_k: f64,
     pub first: StartResult,
     pub second: Result<StartResult, String>,
+    /// Frozen variance divisor for the loss difference, absent if unavailable.
     pub variance: Option<f64>,
     pub replaced: bool,
 }
 
 impl TemperatureRetry {
+    /// Retry at 900 K through 150 K and at 1 K above it, clipped to the temperature limits.
+    ///
+    /// Replace the first result only for a deviance gain above 1e-5 on the same grid.
     pub fn run<T, E: std::fmt::Display>(
         winner: &mut T,
         temperature: f64,
