@@ -256,8 +256,13 @@ without a full header can lack some of these fields. Negative identifiers
 in material records are rejected (ENDF-102 §§0.3.1, 0.4.1 and 1.1).
 The cache name identifies the selected slot. An imported evaluation can
 declare a different library in its header. An unreadable optional identifier
-is omitted with a warning. A missing source or an unrecognized source name
-reads as unknown, and a missing embedded flag defaults to false. The reported
+is omitted with a warning. NLIB and NMOD are read separately from ZA,
+AWR and LRP. An unreadable third header row supplies neither NVER nor
+LREL, because blank fields in descriptive text can look like zeroes.
+A missing or unrecognized evaluation source reads as unknown. The load
+notice names any unrecognized source in a stored report or embedded
+evaluation. Saving replaces that name with Unknown. A missing embedded
+flag defaults to false. The reported
 library list uses the named evaluations. A dataset label applies only when
 all member sources are synthetic or unknown.
 
