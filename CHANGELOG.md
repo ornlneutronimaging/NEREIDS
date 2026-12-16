@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Counts calibration can fit a moderator burst or channel width from zero.
+  A width at a bound is reported with that bound and without a standard error.
+  For point transmission data, Gaussian timing and path widths have zero
+  first derivative at zero.
+
 - Replaying transmission fits with free burst or channel widths accepts
   physical widths throughout the fitted interval.
 
