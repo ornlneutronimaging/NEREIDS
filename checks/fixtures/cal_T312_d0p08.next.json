@@ -1,0 +1,757 @@
+{
+  "calibration": {
+    "calibration": {
+      "active_bounds": [
+        "Lower"
+      ],
+      "covariance": [
+        [
+          null
+        ]
+      ],
+      "covariance_roles": [
+        "TimeZero"
+      ],
+      "flight_path_m": 10.0,
+      "gaussian": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "t0_us": -10.0,
+      "values": [
+        -10.0
+      ]
+    },
+    "degrees_of_freedom": 16,
+    "errors_scaled_by_residual_variance": false,
+    "flux_weighting": "uniform",
+    "grid": {
+      "bin_averaged": true,
+      "level": 0,
+      "max_pre_origin_fraction": 0.0,
+      "max_shift": null,
+      "uniform_fallback_bins": 0
+    },
+    "iterations": 1,
+    "reference_energy_ev": 4.0,
+    "standard_errors": [
+      null
+    ],
+    "statistic": {
+      "ChiSquare": 381.9102460227823
+    },
+    "termination": "statistical",
+    "threads_used": 1
+  },
+  "calibration_record": {
+    "active_bounds": [
+      "Lower"
+    ],
+    "covariance": [
+      [
+        null
+      ]
+    ],
+    "covariance_roles": [
+      "TimeZero"
+    ],
+    "flight_path_m": 10.0,
+    "gaussian": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "t0_us": -10.0,
+    "values": [
+      -10.0
+    ]
+  },
+  "counts": {
+    "background": [
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      }
+    ],
+    "background_scales": [
+      {
+        "Fixed": 1.0
+      },
+      {
+        "Fixed": 1.0
+      }
+    ],
+    "background_shapes": [
+      null,
+      null
+    ],
+    "flight_path_m": null,
+    "instrument": null,
+    "max_iterations": 200,
+    "nodes_per_bin": 4,
+    "path": "Counts",
+    "pre_origin_limit": 1e-6,
+    "region_nuisance": null,
+    "spectrum": {
+      "calibrate_flight_path": false,
+      "calibrate_time_zero": false,
+      "energy_range_ev": null,
+      "excluded": [],
+      "groups": [
+        {
+          "density": {
+            "Free": {
+              "lower": 0.0,
+              "start": 0.4,
+              "upper": 2.0
+            }
+          },
+          "members": [
+            [
+              26,
+              56,
+              1.0
+            ]
+          ],
+          "name": "Fe-56"
+        }
+      ],
+      "normalization": [
+        {
+          "Fixed": 1.0
+        },
+        {
+          "Fixed": 0.0
+        },
+        {
+          "Fixed": 0.0
+        }
+      ],
+      "reference_ev": null,
+      "temperature": {
+        "Fixed": 0.0
+      }
+    },
+    "threads": null,
+    "time_zero_us": null,
+    "uniform_flux": false
+  },
+  "fit": {
+    "counts": null,
+    "covariance": [
+      [
+        0.001874579137534882,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "covariance_names": [
+      "density of Fe-56",
+      "temperature",
+      "normalization coefficient 1",
+      "normalization coefficient 2",
+      "normalization coefficient 3",
+      "background coefficient 1",
+      "background coefficient 2",
+      "background coefficient 3",
+      "background coefficient 4",
+      "background coefficient 5",
+      "time origin",
+      "flight path"
+    ],
+    "degrees_of_freedom": 15,
+    "dropped_bins": 0,
+    "errors_scaled_by_residual_variance": false,
+    "estimates": [
+      {
+        "bound": "Free",
+        "name": "density of Fe-56",
+        "standard_error": 0.043296410215338664,
+        "value": 0.6930693841723742
+      },
+      {
+        "bound": "Fixed",
+        "name": "temperature",
+        "standard_error": null,
+        "value": 312.0
+      },
+      {
+        "bound": "Fixed",
+        "name": "normalization coefficient 1",
+        "standard_error": null,
+        "value": 1.0
+      },
+      {
+        "bound": "Fixed",
+        "name": "normalization coefficient 2",
+        "standard_error": null,
+        "value": 0.0
+      },
+      {
+        "bound": "Fixed",
+        "name": "normalization coefficient 3",
+        "standard_error": null,
+        "value": 0.0
+      },
+      {
+        "bound": "Fixed",
+        "name": "background coefficient 1",
+        "standard_error": null,
+        "value": 0.0
+      },
+      {
+        "bound": "Fixed",
+        "name": "background coefficient 2",
+        "standard_error": null,
+        "value": 0.0
+      },
+      {
+        "bound": "Fixed",
+        "name": "background coefficient 3",
+        "standard_error": null,
+        "value": 0.0
+      },
+      {
+        "bound": "Fixed",
+        "name": "background coefficient 4",
+        "standard_error": null,
+        "value": 0.0
+      },
+      {
+        "bound": "Fixed",
+        "name": "background coefficient 5",
+        "standard_error": null,
+        "value": 0.0
+      },
+      {
+        "bound": "Fixed",
+        "name": "time origin",
+        "standard_error": null,
+        "value": -10.0
+      },
+      {
+        "bound": "Fixed",
+        "name": "flight path",
+        "standard_error": null,
+        "value": 10.0
+      }
+    ],
+    "fitted_calibration": null,
+    "grid": {
+      "bin_averaged": true,
+      "level": 0,
+      "max_pre_origin_fraction": 0.0,
+      "max_shift": 2.08321070687761e-15,
+      "uniform_fallback_bins": 0
+    },
+    "iterations": 5,
+    "parameter_names": [
+      "density group 1 (Z=26, A=56)",
+      "temperature",
+      "normalization coefficient 1",
+      "normalization coefficient 2",
+      "normalization coefficient 3",
+      "background coefficient 1",
+      "background coefficient 2",
+      "background coefficient 3",
+      "background coefficient 4",
+      "background coefficient 5",
+      "time origin",
+      "flight path"
+    ],
+    "predicted": [
+      0.5000112408275688,
+      0.5000098919141935,
+      0.5000085108876006,
+      0.5000070977480614,
+      0.500005652495843,
+      0.5000041751312279,
+      0.5000026656544992,
+      0.5000011240659463,
+      0.4999995503658706,
+      0.4999979445545694,
+      0.49999630663235684,
+      0.49999463659954796,
+      0.499992934456461,
+      0.4999912002034274,
+      0.4999894338407823,
+      0.4999876353688613
+    ],
+    "provenance": {
+      "axis": {
+        "kind": "BinEdges",
+        "unit": "TofMicroseconds",
+        "values": [
+          400.0,
+          410.0,
+          420.0,
+          430.0,
+          440.0,
+          450.0,
+          460.0,
+          470.0,
+          480.0,
+          490.0,
+          500.0,
+          510.0,
+          520.0,
+          530.0,
+          540.0,
+          550.0,
+          560.0
+        ]
+      },
+      "calibration": {
+        "active_bounds": [
+          "Lower"
+        ],
+        "covariance": [
+          [
+            null
+          ]
+        ],
+        "covariance_roles": [
+          "TimeZero"
+        ],
+        "flight_path_m": 10.0,
+        "gaussian": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "t0_us": -10.0,
+        "values": [
+          -10.0
+        ]
+      },
+      "detected_count": 0,
+      "endf_library": "ENDF/B-VIII.1",
+      "exposure": {
+        "ProtonCharges": {
+          "open": 1.0,
+          "sample": 1.0
+        }
+      },
+      "flux_weighting": "uniform",
+      "geometry": {
+        "flight_path_m": 10.0,
+        "time_zero_us": -10.0
+      },
+      "incident_flux": null,
+      "settings": {
+        "background": [
+          {
+            "Fixed": 0.0
+          },
+          {
+            "Fixed": 0.0
+          },
+          {
+            "Fixed": 0.0
+          },
+          {
+            "Fixed": 0.0
+          },
+          {
+            "Fixed": 0.0
+          }
+        ],
+        "background_scales": [
+          {
+            "Fixed": 1.0
+          },
+          {
+            "Fixed": 1.0
+          }
+        ],
+        "background_shapes": [
+          null,
+          null
+        ],
+        "flight_path_m": null,
+        "instrument": null,
+        "max_iterations": 500,
+        "nodes_per_bin": 4,
+        "path": "Transmission",
+        "pre_origin_limit": 1e-6,
+        "region_nuisance": null,
+        "spectrum": {
+          "calibrate_flight_path": false,
+          "calibrate_time_zero": true,
+          "energy_range_ev": null,
+          "excluded": [],
+          "groups": [
+            {
+              "density": {
+                "Free": {
+                  "lower": 0.0,
+                  "start": 0.08,
+                  "upper": 2.0
+                }
+              },
+              "members": [
+                [
+                  26,
+                  56,
+                  1.0
+                ]
+              ],
+              "name": "Fe-56"
+            }
+          ],
+          "normalization": [
+            {
+              "Fixed": 1.0
+            },
+            {
+              "Fixed": 0.0
+            },
+            {
+              "Fixed": 0.0
+            }
+          ],
+          "reference_ev": 4.0,
+          "temperature": {
+            "Fixed": 312.0
+          }
+        },
+        "threads": null,
+        "time_zero_us": null,
+        "uniform_flux": false
+      }
+    },
+    "reference_energy_ev": 4.0,
+    "residuals": {
+      "max_abs": 0.000012364631138683801,
+      "mean": -4.6676093545805486e-11,
+      "rms": 7.260730331187862e-6,
+      "values": [
+        -0.000011240827568759215,
+        -9.891914193538298e-6,
+        -8.51088760056573e-6,
+        -7.097748061402065e-6,
+        -5.652495842944916e-6,
+        -4.175131227857065e-6,
+        -2.6656544992453846e-6,
+        -1.1240659463229719e-6,
+        4.496341293735995e-7,
+        2.0554454305821146e-6,
+        3.6933676431649687e-6,
+        5.363400452040867e-6,
+        7.065543539019892e-6,
+        8.799796572589447e-6,
+        0.000010566159217684223,
+        0.000012364631138683801
+      ]
+    },
+    "selection": {
+      "Pixel": [
+        0,
+        0
+      ]
+    },
+    "standardized_residuals": {
+      "max_abs": 0.00014277446232699044,
+      "mean": -5.389691034697819e-10,
+      "rms": 0.00008383969222449185,
+      "values": [
+        -0.00012979789645474598,
+        -0.00011422198644880032,
+        -0.00009827526494458545,
+        -0.00008195773507781253,
+        -0.00006526939993034976,
+        -0.000048210262766105784,
+        -0.0000307803268541172,
+        -0.000012979595533929185,
+        5.191927712613813e-6,
+        0.000023734239453023402,
+        0.000042647336059950965,
+        0.0000619312138951511,
+        0.00008158586928448311,
+        0.00010161129839996926,
+        0.00012200749737260863,
+        0.00014277446232699044
+      ]
+    },
+    "statistic": {
+      "ChiSquare": 1.1246550387676032e-7
+    },
+    "termination": "Statistical convergence",
+    "undetermined": []
+  },
+  "fit_input": "normalized_transmission",
+  "fit_temperature": false,
+  "inputs": {
+    "map": null,
+    "selected_pixel": [
+      0,
+      0
+    ],
+    "single": {
+      "pulse": null,
+      "uncertainty_revision": 0,
+      "unweighted": false
+    },
+    "uncertainty_revision": 0
+  },
+  "load_notice": null,
+  "map": null,
+  "map_rois": null,
+  "temperature_k": 312.0,
+  "transmission": {
+    "background": [
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      }
+    ],
+    "background_scales": [
+      {
+        "Fixed": 1.0
+      },
+      {
+        "Fixed": 1.0
+      }
+    ],
+    "background_shapes": [
+      null,
+      null
+    ],
+    "flight_path_m": null,
+    "instrument": null,
+    "max_iterations": 500,
+    "nodes_per_bin": 4,
+    "path": "Transmission",
+    "pre_origin_limit": 1e-6,
+    "region_nuisance": null,
+    "spectrum": {
+      "calibrate_flight_path": false,
+      "calibrate_time_zero": true,
+      "energy_range_ev": null,
+      "excluded": [],
+      "groups": [
+        {
+          "density": {
+            "Free": {
+              "lower": 0.0,
+              "start": 0.08,
+              "upper": 2.0
+            }
+          },
+          "members": [
+            [
+              26,
+              56,
+              1.0
+            ]
+          ],
+          "name": "Fe-56"
+        }
+      ],
+      "normalization": [
+        {
+          "Fixed": 1.0
+        },
+        {
+          "Fixed": 0.0
+        },
+        {
+          "Fixed": 0.0
+        }
+      ],
+      "reference_ev": 4.0,
+      "temperature": {
+        "Fixed": 312.0
+      }
+    },
+    "threads": null,
+    "time_zero_us": null,
+    "uniform_flux": false
+  }
+}
