@@ -123,6 +123,7 @@ pub struct CountsFit {
     pub temperature_retry: Option<nereids_core::records::TemperatureRetry>,
     /// Withheld pixel errors by parameter index and limiting term, absent outside maps.
     pub bound_effects: Option<Vec<nereids_core::records::BoundEffect>>,
+    pub sensitivity: Option<nereids_core::records::CountSensitivity>,
     pub termination: CountsTermination,
     pub fitted_calibration: Option<crate::Calibration>,
     /// Largest flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.

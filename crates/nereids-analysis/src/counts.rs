@@ -357,6 +357,9 @@ fn report(
                 residuals: f.residuals,
             },
         );
+        if let Some(counts) = &mut report.counts {
+            Arc::make_mut(counts).sensitivity = f.sensitivity;
+        }
     }
     report
 }
@@ -376,6 +379,7 @@ fn attach_spectra(
             .map(|(i, r)| (!input.excluded[i]).then_some(r)),
     );
     report.counts = Some(Arc::new(CountSpectra {
+        sensitivity: None,
         densities: report.estimates[..input.settings.spectrum.groups.len()]
             .iter()
             .map(|e| e.value)

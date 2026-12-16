@@ -16,6 +16,7 @@ pub(super) fn fit(gui: &mut Gui) {
     f.residuals.values = vec![Some(0.), None, Some(0.)];
     f.counts = Some(
         nereids_analysis::CountSpectra {
+            sensitivity: None,
             open: vec![1, 2, 0],
             sample: vec![1, 4, 0],
             expected_open: vec![1.5, 3., 0.],
