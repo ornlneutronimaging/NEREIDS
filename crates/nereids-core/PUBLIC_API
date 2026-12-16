@@ -104,3 +104,75 @@ let c = [vec![2., 1.], vec![1., 1.]];
 let effects = BoundEffect::check("floor", 2., Some(1.), &[(0, 1.)], Some(&c));
 assert_eq!(effects[0].reason, ReleaseFailure::Sensitive);
 ```
+
+## skipped
+
+```rust
+use nereids_core::records::TemperatureRetry;
+fn skipped(retry: &TemperatureRetry) -> bool {
+    retry.skipped
+}
+```
+
+## requested_k
+
+```rust
+use nereids_core::records::{TemperatureRetry};
+fn read(retry: &TemperatureRetry) -> f64 {
+    retry.requested_k
+}
+```
+
+## effective_k
+
+```rust
+use nereids_core::records::{TemperatureRetry};
+fn read(retry: &TemperatureRetry) -> f64 {
+    retry.effective_k
+}
+```
+
+## replaced
+
+```rust
+use nereids_core::records::{TemperatureRetry};
+fn read(retry: &TemperatureRetry) -> bool {
+    retry.replaced
+}
+```
+
+## variance
+
+```rust
+use nereids_core::records::{TemperatureRetry};
+fn read(retry: &TemperatureRetry) -> Option<f64> {
+    retry.variance
+}
+```
+
+## first
+
+```rust
+use nereids_core::records::{TemperatureRetry, StartResult};
+fn read(retry: &TemperatureRetry) -> &Result<StartResult, String> {
+    &retry.first
+}
+```
+
+## second
+
+```rust
+use nereids_core::records::{TemperatureRetry, StartResult};
+fn read(retry: &TemperatureRetry) -> &Result<StartResult, String> {
+    &retry.second
+}
+```
+
+## compared_losses
+
+```rust
+use nereids_core::records::TemperatureRetry;
+fn read(retry: &TemperatureRetry) -> Option<[f64; 2]> {
+    retry.compared_losses
+}
+```
