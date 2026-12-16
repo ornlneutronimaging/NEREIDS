@@ -57,12 +57,7 @@ fn dispatch_export_directory_sets_state() {
     std::fs::write(&files[0], b"first").unwrap();
     let first = out.path().join("a");
     let blocked = out.path().join("b");
-    let _log = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_writer(|| crate::logging::Recent)
-            .with_ansi(false)
-            .finish(),
-    );
+    let _log = crate::logging::capture();
     let reserve = |path: &std::path::Path| {
         if path == blocked {
             assert_eq!(std::fs::read(path).unwrap(), b"existing");
