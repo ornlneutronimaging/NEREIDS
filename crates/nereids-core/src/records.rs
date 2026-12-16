@@ -450,6 +450,8 @@ pub struct LineResidual {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReferenceSupport {
+    #[serde(default)]
+    pub terms: Vec<ReferenceSensitivity>,
     pub window: EnergySupport,
     pub weighting: String,
     pub lines: Vec<LineResidual>,
@@ -482,6 +484,8 @@ pub struct CalibrationError {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationTransfer {
+    #[serde(default)]
+    pub reference_terms: Vec<ReferenceEffect>,
     pub status: String,
     pub errors: Vec<CalibrationError>,
     #[serde(default)]
@@ -493,10 +497,38 @@ pub struct CalibrationTransfer {
 impl Default for CalibrationTransfer {
     fn default() -> Self {
         Self {
+            reference_terms: vec![],
             status: "not included: no recorded fit sensitivity".into(),
             errors: vec![],
             covariance: vec![],
             directions: vec![],
         }
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ReferenceSensitivity {
+    pub source: String,
+    pub step: f64,
+    pub uncertainty: Option<f64>,
+    pub minus: Vec<f64>,
+    pub plus: Vec<f64>,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ReferenceEffect {
+    pub source: String,
+    pub name: String,
+    pub shift: Option<f64>,
+    /// Signed sample change per negative reference step.
+    pub minus: Option<f64>,
+    /// Signed sample change per positive reference step.
+    pub plus: Option<f64>,
+    /// Sample change at the full negative reference increment.
+    pub refit_minus: Option<f64>,
+    /// Sample change at the full positive reference increment.
+    pub refit_plus: Option<f64>,
+    pub standard_error: Option<f64>,
+    pub status: String,
 }

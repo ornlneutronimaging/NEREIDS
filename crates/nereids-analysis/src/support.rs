@@ -225,6 +225,7 @@ pub(super) fn reference(
         _ => None,
     };
     Some(ReferenceSupport {
+        terms: vec![],
         window,
         lines,
         weighting,

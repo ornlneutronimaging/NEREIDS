@@ -101,7 +101,9 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     settings.reference = Some(ReferenceValues {
         temperature_k: Some(0.),
         densities: vec![Some(0.001)],
-        ..Default::default()
+        density_uncertainties: vec![Some(0.00001)],
+        temperature_uncertainty_k: None,
+        sensitivities: true,
     });
     let cal = calibrate(&dataset, &pixel, &isotopes, &settings, None, &progress).unwrap();
     let response = calibration::load(cal.calibration.clone()).unwrap();
@@ -147,6 +149,10 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let calibration = &reports.calibration.as_ref().unwrap().calibration;
     assert_eq!(saved.calibration.as_ref(), Some(calibration));
     let support = calibration.reference_support.as_ref().unwrap();
+    assert_eq!(support.terms.len(), 2);
+    assert_eq!(support.terms[0].uncertainty, Some(0.00001));
+    assert_eq!(transfer.reference_terms.len(), 2);
+    assert_eq!(transfer.reference_terms[0].source, support.terms[0].source);
     assert_eq!(support.window.intervals_ev.len(), 1);
     assert!(
         support
