@@ -372,7 +372,7 @@ impl Notices {
 
     pub(crate) fn io(&mut self, op: Operation, error: impl Into<operation::FileError>) {
         let (summary, detail, action) = error.into().report(op);
-        self.error(op, summary.into(), detail, action);
+        self.error(op, summary, detail, action);
     }
 
     pub(crate) fn error(

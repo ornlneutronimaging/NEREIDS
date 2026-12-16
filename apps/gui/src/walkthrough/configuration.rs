@@ -762,3 +762,11 @@ pub(super) fn pulse_table(gui: &mut Gui, pulse: &std::path::Path) {
     pick(gui, "Load resolution file…", pulse);
     activate(gui, Role::CheckBox, "Use nearest kernel outside the table");
 }
+
+pub(super) fn document(directory: &std::path::Path, name: &str) -> serde_json::Value {
+    let bytes = std::fs::read(directory.join(name)).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["schema_version"], "2.2");
+    assert_eq!(doc["writer_version"], env!("CARGO_PKG_VERSION"));
+    doc
+}
