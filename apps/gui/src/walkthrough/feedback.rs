@@ -631,7 +631,7 @@ fn undo_and_stale_results() {
     s.export_directory = Some(directory.path().to_owned());
     export(s);
     let report: nereids_analysis::FitReport =
-        serde_json::from_slice(&std::fs::read(directory.path().join("fit.json")).unwrap()).unwrap();
+        serde_json::from_value(configuration::document(directory.path(), "fit.json")).unwrap();
     assert_eq!(report.provenance.geometry.flight_path_m, Some(flight));
     press(gui, "Fit again");
     assert!(edits::stale(&gui.state().state).is_none());

@@ -202,6 +202,7 @@ macro_rules! session {
                 provenance_log,
                 tile_display,
                 project_file_path,
+                project_upgrade,
                 save_data_mode,
                 last_save_mode,
                 analyze_tof_slice_index,
@@ -392,7 +393,7 @@ fn commit(
                 before_calibration
             ),
             Export => Box::new(|_| {}),
-            Save => apply!(w, project_file_path, last_save_mode),
+            Save => apply!(w, project_file_path, project_upgrade, last_save_mode),
             Open => {
                 let tools = apply!(
                     w,

@@ -5,7 +5,7 @@ pub(super) fn write_meta(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<()
         .map_err(|e| hdf5_err("create /meta", e))?;
     write_str_attr(&g, "version", PROJECT_SCHEMA_VERSION)?;
     write_str_attr(&g, "created_utc", &snap.created_utc)?;
-    write_str_attr(&g, "software_version", &snap.software_version)?;
+    write_str_attr(&g, "software_version", env!("CARGO_PKG_VERSION"))?;
     write_str_attr(&g, "fitting_type", &snap.fitting_type)?;
     write_str_attr(&g, "data_type", &snap.data_type)?;
     Ok(())

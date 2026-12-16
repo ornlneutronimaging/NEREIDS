@@ -213,6 +213,14 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     project_path = Path(__file__).resolve().parents[1] / "crates/nereids-io/tests/data/project-v21.h5"
     with h5py.File(project_path) as project:
         assert set(gaussian) == set(project["results/calibration_report/calibration"]) | {"reference_support"}
+    from nereids import analysis
+    future = tmp_path / "future.h5"
+    future.write_bytes(project_path.read_bytes())
+    with h5py.File(future, "r+") as project:
+        project["meta"].attrs.modify("version", "2.10")
+        del project["config"]
+    with pytest.raises(nereids.AnalysisError, match="newer NEREIDS.*2.10.*2.2.*Open it"):
+        analysis._native._project_inputs(str(future))
     table = tmp_path / "delay.txt"
     table.write_text("triangular\n-----\n50.0 0\n-1 0\n0 1\n1 0\n\n100.0 0\n-1 0\n0 1\n1 0\n")
     resolution = nereids.load_resolution(str(table), 10.)

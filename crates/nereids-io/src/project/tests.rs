@@ -412,7 +412,7 @@ fn test_roundtrip_minimal() {
 
     assert_eq!(loaded.schema_version, snap.schema_version);
     assert_eq!(loaded.created_utc, snap.created_utc);
-    assert_eq!(loaded.software_version, snap.software_version);
+    assert_eq!(loaded.software_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(loaded.fitting_type, snap.fitting_type);
     assert_eq!(loaded.data_type, snap.data_type);
     assert!((loaded.flight_path_m - snap.flight_path_m).abs() < 1e-10);
@@ -677,11 +677,7 @@ fn test_roundtrip_provenance() {
     save_project(&path, &snap).unwrap();
     let loaded = load_project(&path).unwrap();
 
-    assert_eq!(loaded.provenance.len(), 2);
-    assert_eq!(loaded.provenance[0].0, "2026-03-07 12:00:00 UTC");
-    assert_eq!(loaded.provenance[0].1, "DataLoaded");
-    assert_eq!(loaded.provenance[0].2, "Loaded sample");
-    assert_eq!(loaded.provenance[1].1, "AnalysisRun");
+    assert_eq!(loaded.provenance, snap.provenance);
     let archive = hdf5::File::open(&path).unwrap();
     let hashes = read_str_attr(&archive.group("provenance").unwrap(), "sources").unwrap();
     assert!(hashes.contains("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
@@ -753,7 +749,9 @@ fn test_load_missing_version() {
     hdf5::File::create(&path).unwrap();
     let result = load_project(&path);
     assert!(result.is_err());
-    let err = result.unwrap_err().to_string();
+    let err = result.unwrap_err();
+    assert!(matches!(err, IoError::Hdf5Error(_)));
+    let err = err.to_string();
     assert!(
         err.contains("schema") || err.contains("meta") || err.contains("version"),
         "Error should mention missing schema: {err}"
@@ -765,14 +763,21 @@ fn test_load_future_version() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("future.nrd.h5");
     save_project(&path, &minimal_snapshot()).unwrap();
-    {
+    for v in ["2.10", "99.0", "broken"] {
         let file = hdf5::File::open_rw(&path).unwrap();
         let version = file.group("meta").unwrap().attr("version").unwrap();
         version
-            .write_scalar(&"99.0".parse::<VarLenUnicode>().unwrap())
+            .write_scalar(&v.parse::<VarLenUnicode>().unwrap())
             .unwrap();
+        let error = load_project(&path).unwrap_err();
+        if v == "broken" {
+            assert!(matches!(error, IoError::Hdf5Error(_)));
+        } else {
+            for part in [v, "2.2", "Open it", "newer NEREIDS"] {
+                assert!(error.summary().contains(part), "{}", error.summary());
+            }
+        }
     }
-    assert!(matches!(load_project(&path), Err(IoError::Hdf5Error(_))));
 }
 
 #[test]

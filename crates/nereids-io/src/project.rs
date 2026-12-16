@@ -1,9 +1,11 @@
 //! HDF5 project archives for neutron imaging analyses.
 //!
-//! Fit configurations and calibration use JSON. Full reports are compressed UTF-8 RON datasets under `/results`.
+//! Schema 2.2 stores typed settings under `/config` and reports under `/results`.
 //! The optional float64 dataset `/data/bin_edges_us` contains measured detector-time edges in microseconds.
 
 mod controls;
+mod version;
+pub use version::{check_replacement, check_version};
 mod fields;
 mod fingerprint;
 mod map;
@@ -37,7 +39,11 @@ use nereids_endf::resonance::ResonanceData;
 use crate::error::{IoError, format_shape};
 
 /// Current schema version written to `/meta/version`.
-pub const PROJECT_SCHEMA_VERSION: &str = "2.1";
+pub const PROJECT_SCHEMA_VERSION: &str = crate::export::SCHEMA_VERSION;
+
+fn current_layout(version: &str) -> bool {
+    matches!(version, "2.1" | PROJECT_SCHEMA_VERSION)
+}
 
 /// Dataset format for the detected dead-pixel mask.
 const DETECTED_DEAD_PIXELS_FORMAT_VERSION: u32 = 1;
@@ -500,6 +506,7 @@ pub fn save_project_with_data(
             .set_permissions(permissions)
             .map_err(|e| hdf5_err("project permissions", e))?;
     }
+    check_replacement(path)?;
     tmp.persist(path).map_err(|e| hdf5_err("save project", e))?;
 
     Ok(())
@@ -630,7 +637,7 @@ pub fn read_project_review(
 ) -> Result<ProjectReview, IoError> {
     let file = hdf5::File::open(path).map_err(|e| hdf5_err("open", e))?;
     let mut snap = read_header(&file, migration_settings, false)?;
-    let reports = if snap.schema_version == PROJECT_SCHEMA_VERSION {
+    let reports = if current_layout(&snap.schema_version) {
         reports::load(&file, &mut snap.load_notice)
     } else {
         ProjectReports::default()
@@ -686,7 +693,7 @@ pub fn read_project(
         crate::reduce::combine_masks(Some(a), Some(b))?;
     }
     read_results(&file, &mut snap)?;
-    if snap.schema_version == PROJECT_SCHEMA_VERSION {
+    if current_layout(&snap.schema_version) {
         snap.reports = reports::load(&file, &mut snap.load_notice);
     }
     if file
@@ -746,13 +753,7 @@ fn read_header(
     with_data: bool,
 ) -> Result<ProjectSnapshot, IoError> {
     let mut snap = read_meta(file)?;
-    if !matches!(
-        snap.schema_version.as_str(),
-        "1.0" | "2.0" | PROJECT_SCHEMA_VERSION
-    ) {
-        return Err(hdf5_err("unsupported project schema", &snap.schema_version));
-    }
-    if snap.schema_version != PROJECT_SCHEMA_VERSION {
+    if !current_layout(&snap.schema_version) {
         snap.transmission = migration_settings(FitPath::Transmission);
         snap.counts = migration_settings(FitPath::Counts);
     }

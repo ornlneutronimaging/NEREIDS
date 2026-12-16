@@ -6,6 +6,8 @@ use ndarray::Array2;
 
 use crate::error::IoError;
 
+pub const SCHEMA_VERSION: &str = "2.2";
+
 fn escape_md_cell(s: &str) -> String {
     s.replace('|', "\\|").replace('\n', " ")
 }
@@ -309,7 +311,8 @@ pub fn export_markdown_summary(
     check_shapes(density_maps.iter(), converged_map)?;
     let outcomes = outcomes.to_string().replace('\n', "\n- ");
     let mut report = format!(
-        "# NEREIDS Spatial Mapping Report\n\n## Pixel counts\n\n- {outcomes}\n\n{MAP_STATISTICS}\n\n"
+        "# NEREIDS Spatial Mapping Report\n\nSchema {SCHEMA_VERSION} · NEREIDS {}\n\n## Pixel counts\n\n- {outcomes}\n\n{MAP_STATISTICS}\n\n",
+        env!("CARGO_PKG_VERSION")
     );
 
     report.push_str("## Bulk areal density by fit group\n\n");

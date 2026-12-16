@@ -258,14 +258,13 @@ pub(crate) struct AppState {
     pub(crate) dirty_from: Option<GuidedStep>,
     pub(crate) sources: nereids_io::project::sources::Sources,
     pub(crate) provenance_log: Vec<ProvenanceEvent>,
-
     pub(crate) tile_display: Vec<TileDisplayState>,
-
     pub(crate) export_format: ExportFormat,
     pub(crate) export_directory: Option<PathBuf>,
     pub(crate) recovery: Option<Box<crate::project::recovery::Recovery>>,
     /// Path of the last saved/loaded project file (.nrd.h5).
     pub(crate) project_file_path: Option<PathBuf>,
+    pub(crate) project_upgrade: bool,
     /// Whether the save-mode chooser modal is open.
     pub(crate) show_save_modal: bool,
     /// Selected data mode for the next save operation.
@@ -753,6 +752,7 @@ impl Default for AppState {
             export_directory: None,
             recovery: None,
             project_file_path: None,
+            project_upgrade: false,
             show_save_modal: false,
             save_data_mode: SaveDataMode::Linked,
             last_save_mode: SaveDataMode::Linked,

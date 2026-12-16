@@ -475,6 +475,30 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert averaged["validation_warnings"] == averaged["warnings"]
     saved = json.loads(Path(averaged["summary_json"]).read_text())
     assert saved["validation_warnings"] == saved["warnings"] == averaged["warnings"]
+    assert saved["schema_version"] == "2.2" and saved["writer_version"]
+    summary = Path(averaged["summary_json"])
+    prior = json.dumps(saved | {"schema_version": "3.0"})
+    summary.write_text(prior)
+    refusal = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
+    assert not refusal["success"] and "3.0" in refusal["error"]
+    assert "2.2" in refusal["error"] and "Open it" in refusal["error"]
+    assert summary.read_text() == prior
+    summary.write_text(json.dumps(saved))
+    from nereids.mcp.manifest import _get_fit_config
+    for version in ("3.0", "damaged", "2.2", None):
+        record = {} if version is None else {"schema_version": version}
+        (tmp_path / "reference.json").write_text(json.dumps(record))
+        for source in (record, "reference.json"):
+            choice = {"fit": {"calibration": source}}
+            if version in ("3.0", "damaged"):
+                with pytest.raises(ValueError):
+                    _get_fit_config(choice, tmp_path)
+            else:
+                assert _get_fit_config(choice, tmp_path)["calibration"] == record
+    newer = tmp_path / "nereids_mcp.json"
+    newer.write_text(json.dumps({"schema_version": "3.0"}))
+    refusal = server.process_resonance_dataset(str(newer), dry_run=True)
+    assert all(part in refusal["error"] for part in ("3.0", "2.2", "Open it"))
     blocked = tmp_path / "blocked"
     (blocked / "nereids_mcp_result.json").mkdir(parents=True)
     failed = server.process_resonance_dataset(dataset_path=str(manifest_path), output_dir=str(blocked))

@@ -15,6 +15,9 @@ fn fits_embedded_project_in_both_panels() {
     state.reference.temperature_k = Some(300.);
     crate::project::load_project_from_path(state, &fixture);
     crate::jobs::wait(state);
+    crate::project::save_project_quick(state);
+    assert!(state.show_save_modal);
+    state.show_save_modal = false;
     assert!(state.response_missing());
     let notice = &state.notices.latest;
     assert!(notice.summary.contains("No instrument response"));
