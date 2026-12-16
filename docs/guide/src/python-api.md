@@ -530,6 +530,71 @@ result = nereids.fit_counts(
 
 Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Each bin has an independent incident count profiled from both arms. The response average includes the normalized transmission and the additive floor. `CountsFit.background` holds the five floor coefficients and `fitted_background` holds the open and sample count-template multipliers.
 
+For a spectrum or region, read `fit.error_summary` on either fitting interface.
+Each entry in `estimates` pairs the Poisson-model SE with a robust SE or
+the reason it is unavailable. The Poisson error assumes all counts are
+independent. The robust error checks dependence between neighbouring pixels
+and up to two time bins apart. It can be smaller than the Poisson error.
+For independent counts in short simulated spectra, the Poisson error was
+more reliable.
+
+The window follows bin positions across gaps. Empty pairs without a possible
+detector background contribute neither bins nor pairs. The field
+`lag_two_us` gives the range of centre separations for pairs two bins apart.
+Finer binning of the same data shortens this window and can lower the robust
+error when dependence lasts longer. Treat the error as a sensitivity check.
+The short-spectrum caution appears at 64 or fewer informative bins or
+at 26 or fewer effective bins for any estimate. These are warnings only.
+
+The green check indicates that the optimizer converged. For a converged
+count fit, a deviance more than three standard deviations above its
+conditional mean prompts a caution when the reference is available. This
+display choice leaves the fit and errors unchanged. The reference makes
+no correction for fitting. Dependent counts can raise the deviance. Check
+the residuals for structure at resonance lines, which points to a model
+mismatch. Neither error accounts for model bias.
+
+Transmission fits show their
+supplied or residual-scaled errors and have no count scores.
+
+Read the separate `calibration_se` on each applicable estimate and
+`calibration_status` on the summary. For a counts reference, the calibration error assumes independent reference counts. A missing calibration error does
+not mean zero. The list in `cautions` distinguishes averaging pixel
+ratios, assumptions about weights and a possible bias from low counts.
+Map pixels retain their own checks. The regional sensitivity does not
+apply to them.
+
+The sensitivity record contains the included bin count, excluded positions,
+available pairs, number of interior terms, variance multiplier and weights.
+When a saved sensitivity disagrees with the fitted bins, `FitReport`
+warns and omits that sensitivity. The fitted values and statistic remain available.
+Effective bins measure the concentration of information for a particular
+estimate. Greater concentration means fewer effective bins.
+The following ranges come from 112,500 synthetic fits. The percentages
+give the share of all attempts within two errors of the truth, with
+95.45% expected for Gaussian errors. Each range spans the count levels,
+applicable targets and dependence patterns for that shape.
+
+| Shape (bins) | Effective bins | Independent Poisson | Independent robust | Dependent Poisson | Dependent robust |
+|---|---:|---:|---:|---:|---:|
+| Sparse (16) | 4.5–6.4 | 95.47–96.07% | 82.47–83.47% | 63.80–81.73% | 79.67–84.00% |
+| Sparse (64) | 14.3–26.3 | 95.20–95.87% | 91.73–91.93% | 60.53–80.47% | 89.73–93.47% |
+| Saturated (64) | 16.4–22.0 | 95.00–96.07% | 88.00–90.53% | 63.07–81.40% | 87.27–91.87% |
+| Depth 2 (1,024) | 328.7–363.0 | 92.80–95.73% | 92.13–95.40% | 57.27–80.33% | 87.47–95.53% |
+| Depth 5 (3,072) | 543.6–569.8 | 95.33–95.80% | 95.20–95.47% | 60.20–80.60% | 93.87–96.47% |
+
+The sparse fits tested density. The bounded fits also tested log width.
+In all 96 comparisons with dependent counts, the mean robust error was
+closer to the observed scatter than the mean Poisson error. It was often
+still too small. For example, at 1,024 bins and three open counts per
+pixel per bin, only 87.47–93.07% fell within two robust errors. Many fits
+reached a limit. The shapes and depths also differ, so these results
+establish no safe minimum number of bins or counts.
+
+When a limit binds, the remaining errors are conditional on that limit.
+On a provisional fit, inspect the signed score imbalance in target units.
+A missing score record on replay leaves the robust error unavailable.
+
 Check `CountsFit.termination` or the counts calibration statistics key `termination`.
 A stationary score gives `"stationary"`. A stop at deviance round-off before score convergence gives `"roundoff"` and retains the estimates.
 For a map, `fits[row, column]` retains that result, `converged_map` is false and `errors` has no entry for it.
