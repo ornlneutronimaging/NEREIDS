@@ -332,6 +332,7 @@ fn propagate(
             name: e.name.clone(),
             standard_error: 0.,
             sensitivity: vec![0.; dirs.len()],
+            mean_shift: 0.,
             shifts: vec![],
         })
         .collect();
@@ -355,6 +356,7 @@ fn propagate(
             };
             let (a, b) = (shift(&left)?, shift(&right)?);
             out.shifts.push([a, b]);
+            out.mean_shift += a.midpoint(b);
             out.standard_error = out.standard_error.hypot(a.hypot(b) / 2_f64.sqrt());
             let tolerance =
                 (0.1 * a.abs().max(b.abs())).max(0.01 * e.standard_error.unwrap_or_default());
@@ -364,6 +366,21 @@ fn propagate(
             }
         }
     }
+    let covariance = errors
+        .iter()
+        .map(|e| {
+            errors
+                .iter()
+                .map(|f| {
+                    e.shifts
+                        .iter()
+                        .zip(&f.shifts)
+                        .map(|(x, y)| 0.25 * (x[1] - x[0]) * (y[1] - y[0]))
+                        .sum()
+                })
+                .collect()
+        })
+        .collect();
     let mut status =
         String::from("two-sided calibration RMS, mixed curvature between directions is unmeasured");
     if asymmetric {
@@ -372,9 +389,16 @@ fn propagate(
     if bound {
         status.push_str(", sample at a bound");
     }
+    if errors
+        .iter()
+        .any(|e| e.mean_shift.abs() > 0.5 * e.standard_error)
+    {
+        status.push_str(", mean shift exceeds half the RMS");
+    }
     Ok(CalibrationTransfer {
         status,
         errors,
+        covariance,
         directions: dirs,
     })
 }
