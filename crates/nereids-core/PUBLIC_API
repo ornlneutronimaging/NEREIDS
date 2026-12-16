@@ -350,3 +350,17 @@ fn first(e: &JointRank) -> Option<f64> { *e.minimum_false_error.first()? }
 use nereids_core::records::JointRank;
 fn supported(e: &JointRank) -> bool { e.certificate_ratio.is_some_and(|r| r < 1.) }
 ```
+## shared_error_checks
+```rust
+use nereids_core::records::{JointReport, JointErrorCheck};
+fn reason(m: &JointReport, name: &str) -> Option<String> {
+    match m.shared_error_checks.get(name)? {
+        JointErrorCheck::Unavailable(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+```
+## ZERO_MEAN
+```rust
+assert_eq!(nereids_core::records::JointReport::ZERO_MEAN, "an expected count is at zero");
+```

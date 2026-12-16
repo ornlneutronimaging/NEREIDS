@@ -420,7 +420,7 @@ with 200 open counts has score −400 at zero floor and zero bounded gain.
 ### Feasible zero means
 
 Each zero mean contributes a half-space a·d ≥ 0 on a scoring step d.
-A blocking plane removes covariance in its normal direction. Multipliers
+A blocking plane removes the normal component of a trial step. Multipliers
 are checked after the box and mean constraints are jointly feasible.
 The report lists pixels with active mean constraints and marks the remaining
 errors conditional. A dependent constraint with no resolvable normal
@@ -428,7 +428,7 @@ variance can stop the solve.
 
 For identity curvature and target (−2, −1, −1), both adjacent sums must
 be nonnegative. Projection onto the line (t, −t, t) gives t = −2/3,
-twice the gain 4/3 and marginal variances 1/3. An axis confined solely
+twice the gain 4/3 and diagonal entries 1/3 in the step projection. An axis confined solely
 by a zero mean has zero feasible gain and no symmetric error.
 
 ### Curvature at a stationary point
@@ -685,3 +685,27 @@ must all carry the undetermined label. Error queries withhold the
 affected uncertainties. Archives without any rank records retain their
 original labels. Partial blocks, inconsistent widths and nonpositive
 finite floors are invalid.
+
+### Errors conditional on a zero mean
+
+Each fitted term with a nonzero derivative in a zero expected count
+retains its point estimate. Its individual error and any combination
+giving it nonzero weight are unavailable for the reason “an expected
+count is at zero”. This applies to local and shared terms, including
+terms also at a box limit. The archive stores the affected pixels and
+the reasons. It rejects nonzero covariance or loadings for a held term
+and active means without an assessment.
+
+Hold those terms fixed and factor the remaining columns again. In rows
+(1, 0, 1), (0, 1, 0), (0, 0, 2) with an active zero mean depending on
+the first two coordinates, the remaining column has squared norm five
+and conditional variance 1/5. No errors survive if all terms enter
+the mean, including a single derivative and diagonal systems with
+scales (1, 0.001) or (10⁸, 1). The point and its gain are unchanged.
+
+The gain check runs at stationarity. A suboptimal intermediate step can
+still move the fit. A singular constraint or a step iteration limit
+stops the fit. In a reduction of 65,536 copies of 2,000 rows, a missed
+inward gain norm of 0.0001 falls below the reporting limit and remains
+in the record. Large residual cancellation can leave the independent
+optimum check undecided even on one pixel.
