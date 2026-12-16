@@ -4,6 +4,7 @@ use super::*;
 pub struct ErrorSummary {
     pub counts: BTreeMap<String, BTreeMap<String, usize>>,
     pub lines: Vec<String>,
+    pub weight_warning: Option<String>,
 }
 
 fn label(name: &str) -> String {
@@ -128,7 +129,11 @@ fn cause(
 }
 
 pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
-    let mut out = ErrorSummary::default();
+    let mut out = ErrorSummary {
+        weight_warning: weights::map_warning(map),
+        ..Default::default()
+    };
+    out.lines.extend(out.weight_warning.iter().cloned());
     let mut reasons = BTreeMap::<String, BTreeMap<String, usize>>::new();
     let mut retry = BTreeMap::<String, usize>::new();
     for (p, &s) in map.status.indexed_iter() {

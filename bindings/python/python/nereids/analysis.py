@@ -1,6 +1,7 @@
 """Analysis of detector spectra and maps in acquisition order."""
 
 import json
+import warnings
 from copy import deepcopy
 
 import numpy as np
@@ -448,13 +449,19 @@ def _run(mode, dataset, selection, isotopes, settings, calibration, progress, pr
 
 
 def fit(dataset, selection, isotopes, settings=None, calibration=None, progress=None):
-    return FitReport(**_run("fit", dataset, selection, isotopes, settings, calibration, progress))
+    report = FitReport(**_run("fit", dataset, selection, isotopes, settings, calibration, progress))
+    if report.weight_warning:
+        warnings.warn(report.weight_warning, stacklevel=2)
+    return report
 
 
 def map(dataset, mask, isotopes, settings=None, calibration=None, progress=None):
     if not isinstance(mask, Selection):
         mask = Selection.map(mask)
-    return MapReport(**_run("map", dataset, mask, isotopes, settings, calibration, progress))
+    report = MapReport(**_run("map", dataset, mask, isotopes, settings, calibration, progress))
+    if report.error_summary.weight_warning:
+        warnings.warn(report.error_summary.weight_warning, stacklevel=2)
+    return report
 
 
 def calibrate(dataset, selection, reference, settings=None, progress=None, *, calibration=None):

@@ -1,5 +1,25 @@
 use super::*;
 
+pub(super) fn counting_weights() {
+    let mut t = [1.0_f64; 64];
+    t[..4].copy_from_slice(&[0.2, 0.4, 0.6, 0.8]);
+    let mut errors = t.map(|v| (v * (1. + v) / 10000.).sqrt());
+    for s in &mut errors[..4] {
+        *s *= (10000.0_f64 / 20.).sqrt();
+    }
+    let mut skip = [false; 64];
+    assert!((weights::implied(&t, &errors, &skip).unwrap() - 20.).abs() < 1e-12);
+    assert_eq!(weights::implied(&t, &[0.1; 64], &skip), None);
+    for (n, warn) in [(84., true), (85., false)] {
+        let sigma = t.map(|v| (v * (1. + v) / n).sqrt());
+        assert_eq!(weights::implied(&t, &sigma, &skip).is_some(), warn);
+    }
+    skip[..4].fill(true);
+    assert_eq!(weights::implied(&t, &errors, &skip), None);
+    errors[..4].fill(f64::INFINITY);
+    assert_eq!(weights::implied(&t, &errors, &[false; 64]), None);
+}
+
 pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
     let pixel = predict_pixel(data, isotopes, map, 0, 0).unwrap();
     let checks = pixel.pixel_checks.unwrap();

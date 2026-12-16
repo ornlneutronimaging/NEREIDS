@@ -41,6 +41,7 @@ fn valid_checks(c: &crate::records::PixelChecks, n: usize) -> bool {
     c.shape
         .as_ref()
         .is_none_or(|s| s.iter().all(|p| p.target < n))
+        && c.weight_counts.is_none_or(|v| v.is_finite() && v > 0.)
         && c.interior.windows(2).all(|w| w[0] < w[1])
         && c.interior.iter().all(|&i| i < n)
         && c.conditional_covariance.len() == c.interior.len().pow(2)
@@ -164,6 +165,8 @@ struct TextFields {
     default_bound_parameters: Vec<String>,
     #[serde(default)]
     region_warning: Option<String>,
+    #[serde(default)]
+    weight_warning: Option<String>,
     #[serde(default)]
     fitted_calibration: Option<SavedCalibration>,
     #[serde(default)]

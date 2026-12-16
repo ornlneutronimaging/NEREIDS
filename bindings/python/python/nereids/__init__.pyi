@@ -1,5 +1,4 @@
 """Neutron resonance imaging and isotope density fitting."""
-
 from __future__ import annotations
 from typing import Any, Callable, Literal
 
@@ -479,6 +478,7 @@ class TransmissionFit:
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool
     region_warning: str | None
+    weight_warning: str | None
     @property
     def undetermined(self) -> list[str]: ...
     @property
