@@ -255,7 +255,31 @@ def test_moderator_roles():
     assert fitted["covariance_roles"] == ["TimeZero", "AlphaSqrt"]
 
 
+def _temperature_replacement():
+    edges = np.linspace(99.05, 105.45, 33)
+    time = (edges[1:] + edges[:-1]) / 2
+    rng = np.random.default_rng(28)
+    sample = rng.poisson(180 * np.exp(-3.4 / (1 + ((time - 102.25) / .34)**2)))
+    beam = rng.poisson(30, size=time.size)
+    material = nereids.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .45)], formalism="slbw")
+    progress = []
+    mapped = nereids.map_counts(
+        sample[:, None, None], beam[:, None, None], edges, c=6., uniform_flux=True,
+        keep_map_spectra=True, isotopes=[(material, .001)], density_bounds=[(0, None)],
+        temperature_k=300., fit_temperature=True, normalization=[(1., .5, 1.5), 0., 0.],
+        reference_energy_ev=50., background=[(.01, 0., None), 0., 0., 0., 0.], detect_pixels=False,
+        t0_us=0., flight_path_m=10., family="none", threads=1, max_iter=200,
+        progress=lambda done, total: progress.append((done, total)) or False,
+    )
+    assert progress == [(0, 1), (0, 1), (1, 1)]
+    pixel = mapped._report.pixel(0, 0)
+    retry = pixel.pixel_checks.as_dict()["temperature"]["Attempted"]
+    assert retry["first"]["Ok"]["loss"] > retry["second"]["Ok"]["loss"] + 1e-5
+    assert retry["replaced"] and pixel.statistic == retry["second"]["Ok"]["loss"]
+
+
 def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
+    _temperature_replacement()
     edges = [100.0, 101.0]
     kwargs = dict(family="none", t0_us=0., flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0))
     for vary in (False, True):
@@ -621,6 +645,14 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
         assert embedded.embedded and embedded.source == "Unknown" and embedded.library is None
         if gui is not None:
             np.testing.assert_equal(result.as_dict(), analysis.FitReport(**gui[i]).as_dict())
+        if path == "counts":
+            mapped = analysis.map(dataset, analysis.Selection.region([]), project["isotopes"], settings)
+            check = mapped.pixel(0, 0)
+            assert check.pixel_checks.temperature == "Held"
+            assert check.pixel_checks.conditional_covariance == pytest.approx([1 / 800 + 1 / 1600])
+            if gui is not None:
+                expected = json.loads(Path(reports).with_suffix(".map.json").read_text())
+                assert mapped.error_summary.as_dict() == expected
         spec = settings.spectrum
         density = spec.groups[0].density
         options = dict(family="none", isotopes=[(project["isotopes"][0], density.start)], t0_us=project["time"],

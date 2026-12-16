@@ -531,6 +531,10 @@ pub(super) fn state_from_snapshot(
             rois: regions(snap.reports.map_rois.as_deref().unwrap_or(&snap.rois)),
             metric: snap.saved_map_metric,
             report: None,
+            error_summary: nereids_analysis::ErrorSummary {
+                lines: vec!["Pixel error checks not evaluated.".into()],
+                ..Default::default()
+            },
             pixel_counts: None,
             density_maps,
             uncertainty_maps,
