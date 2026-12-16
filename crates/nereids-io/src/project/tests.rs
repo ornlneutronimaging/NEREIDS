@@ -765,6 +765,15 @@ fn test_load_future_version() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("future.nrd.h5");
     save_project(&path, &minimal_snapshot()).unwrap();
+    {
+        let file = hdf5::File::open_rw(&path).unwrap();
+        fields::write(&file, "config/fit/0/spectrum/subset", &true).unwrap();
+        write_str_attr(&file, "extra", "x").unwrap();
+    }
+    let bytes = std::fs::read(&path).unwrap();
+    let error = save_project(&path, &minimal_snapshot()).unwrap_err();
+    assert!(error.summary().contains("subset") && error.summary().contains("extra"));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
     for v in ["2.10", "99.0", "broken"] {
         let file = hdf5::File::open_rw(&path).unwrap();
         let version = file.group("meta").unwrap().attr("version").unwrap();
