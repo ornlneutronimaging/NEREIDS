@@ -137,6 +137,13 @@ pub enum Instrument {
 }
 
 impl Instrument {
+    pub(crate) fn uses_variance(&self, role: Role) -> bool {
+        let (Self::Moderator(m), Role::Resolution(i @ (4 | 5))) = (self, role) else {
+            return false;
+        };
+        matches!(m.shape[i], Parameter::Free { start, .. } if start > 0.)
+    }
+
     pub(crate) fn roles(&self) -> &'static [nereids_physics::calibration::CalibrationRole] {
         use nereids_physics::calibration::CalibrationRole::*;
         match self {
