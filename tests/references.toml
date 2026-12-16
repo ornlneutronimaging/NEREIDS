@@ -1709,7 +1709,7 @@ source = "An unsupported version of the detected mask does not contribute to the
 
 ["nereids-io::project::tests::test_roundtrip_endf_cache"]
 kind = "closed-form"
-source = "Synthetic W-182 with ZA 74182. Ta-181 LSSF=1 control with AMUX=1 and AMUG=0 (ENDF/B-VIII.1 MF2 MT151 record 575) and a second group missing both fields and a third with explicit AMUX=0. The input MF1 MT451 records have MAT 7328, NVER 8, LREL 0 and NFOR 6."
+source = "Synthetic W-182 with ZA 74182 remains readable after a replacement omitting its cache key is refused. A separate file holds the Ta-181 LSSF=1 control with AMUX=1 and AMUG=0 (ENDF/B-VIII.1 MF2 MT151 record 575) and a second group missing both fields and a third with explicit AMUX=0. The input MF1 MT451 records have MAT 7328, NVER 8, LREL 0 and NFOR 6."
 
 ["nereids-io::project::tests::test_roundtrip_provenance"]
 kind = "closed-form"
@@ -1987,7 +1987,7 @@ source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 
 
 ["nereids-gui::bin/nereids-gui::walkthrough::both_panels_fit_and_restore_a_pixel"]
 kind = "closed-form"
-source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. With one zero open-beam bin, all 800 sample counts enter the Poisson estimate ln(1500/800). The GUI preserves Hf (nat), Fe-56 and W as TIFF and HDF5 keys. Fe-54/57 maps to group-2 when group-1 is reserved. Both HDF5 label attributes and the TIFF sidecar carry Fe-54/57. Markdown records the subset mode, retained fraction and a single scattering caution at 3 eV. The labels correspond to bulk densities 1, 2 and 3 atoms/barn and uncertainties 0.1, 0.2 and 0.3 atoms/barn. The map temperature label takes precedence over the project label on export."
+source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. With one zero open-beam bin, all 800 sample counts enter the Poisson estimate ln(1500/800). The GUI preserves Hf (nat), Fe-56 and W as TIFF and HDF5 keys. Fe-54/57 maps to group-2 when group-1 is reserved. Both HDF5 label attributes and the TIFF sidecar carry Fe-54/57. Markdown records the subset mode, retained fraction and a single scattering caution at 3 eV. The labels correspond to bulk densities 1, 2 and 3 atoms/barn and uncertainties 0.1, 0.2 and 0.3 atoms/barn. The map temperature label takes precedence over the project label on export. A refused replacement leaves the original project bytes intact."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_region_on_measured_edges"]
 kind = "closed-form"
