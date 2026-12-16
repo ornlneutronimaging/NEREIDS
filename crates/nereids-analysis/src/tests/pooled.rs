@@ -46,6 +46,7 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings, counts: FitS
     settings.spectrum.groups[0].density = Param::Fixed(0.);
     settings.spectrum.temperature = Some(Param::Fixed(0.));
     settings.spectrum.normalization[0] = Param::Free {
+        bound_source: crate::BoundSource::User,
         start: 1.,
         lower: Some(1e-6),
         upper: Some(100.),
@@ -313,6 +314,7 @@ fn projection_warnings(isotopes: &Isotopes, mut settings: FitSettings) {
     settings.spectrum.groups[0].density = Param::Fixed(0.);
     settings.spectrum.temperature = Some(Param::Fixed(0.));
     settings.spectrum.normalization[0] = Param::Free {
+        bound_source: crate::BoundSource::User,
         start: 1.,
         lower: Some(1e-6),
         upper: Some(100.),

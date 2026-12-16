@@ -114,7 +114,15 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
             .spectrum
             .temperature
     };
-    assert_eq!(replaced(free), Some(defaults::free(321.5, Some(1.), None)));
+    assert_eq!(
+        replaced(free),
+        Some(Param::Free {
+            start: 321.5,
+            lower: Some(1.),
+            upper: None,
+            bound_source: crate::BoundSource::Unknown
+        })
+    );
     assert_eq!(
         replaced("temperature:Fixed(293.6),"),
         Some(Param::Fixed(293.6))
@@ -298,17 +306,20 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
     let mut data = d.clone();
     let mut settings = t.clone();
     settings.spectrum.groups[0].density = Param::Free {
+        bound_source: crate::BoundSource::User,
         start: 0.015,
         lower: Some(0.),
         upper: None,
     };
     settings.spectrum.temperature = Some(Param::Free {
+        bound_source: crate::BoundSource::User,
         start: 310.,
         lower: Some(1.),
         upper: None,
     });
     settings.spectrum.reference_ev = Some(4.);
     settings.background[3] = Param::Free {
+        bound_source: crate::BoundSource::User,
         start: 0.2,
         lower: None,
         upper: None,
@@ -393,6 +404,7 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
     let mut settings = c.clone();
     settings.spectrum.groups[0].density = Param::Fixed(0.125);
     settings.spectrum.temperature = Some(Param::Free {
+        bound_source: crate::BoundSource::User,
         start: 350.,
         lower: Some(200.),
         upper: Some(500.),

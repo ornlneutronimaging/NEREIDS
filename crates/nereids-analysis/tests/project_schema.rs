@@ -7,6 +7,7 @@ use nereids_io::project::{ProjectSnapshot, save_project, settings::*};
 fn settings_calibration_and_edges() {
     let mut source = ProjectSnapshot::default();
     let density = FitParameter::Free {
+        bound_source: nereids_analysis::BoundSource::User,
         start: 0.2,
         lower: Some(0.),
         upper: Some(1.),
@@ -122,6 +123,7 @@ fn settings_calibration_and_edges() {
     source.fit_input = "normalized_transmission".into();
     for t in [293.6, 296., 315.] {
         source.transmission.spectrum.temperature = Some(FitParameter::Free {
+            bound_source: nereids_analysis::BoundSource::User,
             start: t,
             lower: Some(1.),
             upper: None,

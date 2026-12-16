@@ -14,6 +14,9 @@ pub(crate) fn summary_card(ui: &mut egui::Ui, result: &crate::fit_display::MapDi
         }
         ui.label(result.outcomes().to_string());
         if let Some(map) = &result.report {
+            if let Some(note) = map_bound_note(map) {
+                ui.label(note);
+            }
             for span in &map.provenance.extensions {
                 ui.label(span.to_string());
             }
@@ -628,6 +631,30 @@ pub(crate) fn export_hdf5(
     Ok(())
 }
 
+fn map_bound_note(map: &nereids_analysis::MapReport) -> Option<String> {
+    let mut notes = Vec::new();
+    for name in &map.held_bound_parameters {
+        let limit = if map.held_default_bound_parameters.contains(name) {
+            "a default limit"
+        } else {
+            "a limit"
+        };
+        notes.push(format!(
+            "The region fit reached {limit} for {name}. All pixels use this value."
+        ));
+    }
+    notes.extend(pixel_bound_note(map));
+    (!notes.is_empty()).then(|| notes.join(" "))
+}
+
+fn pixel_bound_note(map: &nereids_analysis::MapReport) -> Option<String> {
+    let names = &map.default_bound_parameters;
+    (!names.is_empty()).then(|| format!(
+        "Held by a default bound in one or more pixels: {}. Other errors in each affected pixel assume the held values are fixed.",
+        names.join(", ")
+    ))
+}
+
 pub(crate) fn export_markdown(
     dir: &std::path::Path,
     labels: &[String],
@@ -646,6 +673,9 @@ pub(crate) fn export_markdown(
         .and_then(|m| m.provenance.scattering_limit.as_ref())
     {
         provenance.push(("Scattering".into(), limit.warning.clone()));
+    }
+    if let Some(note) = maps.report.as_deref().and_then(map_bound_note) {
+        provenance.push(("Fit bounds".into(), note));
     }
     nereids_io::export::export_markdown_summary(
         &path,

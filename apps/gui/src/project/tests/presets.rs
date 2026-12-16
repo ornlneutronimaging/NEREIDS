@@ -209,3 +209,33 @@ pub(super) fn confirm_presets(source: &std::path::Path, dir: &std::path::Path) {
         );
     }
 }
+
+pub(super) fn legacy_geometry(fixture: &std::path::Path, external: &std::path::Path) {
+    use nereids_io::project::settings::FitParameter;
+    let mut legacy = load_project(fixture).unwrap();
+    legacy.flight_path_m = 0.;
+    legacy.delay_us = 0.;
+    let free = |start, lower, upper| {
+        Some(FitParameter::Free {
+            start,
+            lower: Some(lower),
+            upper: Some(upper),
+            bound_source: nereids_analysis::BoundSource::Unknown,
+        })
+    };
+    legacy.transmission.time_zero_us = free(4., -6., 14.);
+    legacy.transmission.flight_path_m = free(20., 19., 21.);
+    save_project(external, &legacy).unwrap();
+    let mut restored = AppState::default();
+    state_from_snapshot(load_project(external).unwrap(), &mut restored, external).unwrap();
+    assert!(!restored.notices.latest.detail.contains("Replaced custom"));
+    let saved = snapshot_from_state(&restored);
+    assert_eq!(
+        saved.transmission.time_zero_us,
+        legacy.transmission.time_zero_us
+    );
+    assert_eq!(
+        saved.transmission.flight_path_m,
+        legacy.transmission.flight_path_m
+    );
+}

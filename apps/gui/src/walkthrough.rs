@@ -458,7 +458,6 @@ fn number(gui: &mut Gui, label: &str, value: f64) {
 
 #[test]
 fn configured_single_and_natural_group() {
-    use crate::state::FitInput;
     configuration::linked_axis(None);
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
@@ -501,15 +500,7 @@ fn configured_single_and_natural_group() {
     activate(&mut gui, Role::CheckBox, "Expert");
     for expected in [Some(0.), None] {
         activate(&mut gui, Role::CheckBox, "Nonnegative Fe-56 density");
-        let state = &gui.state().state;
-        let panel = match state.fit_input {
-            FitInput::RawCounts => crate::panel_settings::counts(state),
-            FitInput::NormalizedTransmission => crate::panel_settings::transmission(state),
-        };
-        let nereids_analysis::Param::Free { lower, .. } = panel.spectrum.groups[0].density else {
-            panic!()
-        };
-        assert_eq!(lower, expected);
+        configuration::check_density_bound(&gui.state().state, expected);
     }
     step(&mut gui, GuidedStep::Configure);
     configuration::endf_warning(&mut gui);

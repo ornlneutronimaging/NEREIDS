@@ -478,6 +478,7 @@ fn seeded_walkthrough_fits() {
             ] {
                 if !reference && matches!(selection, Selection::Region(_)) {
                     config.spectrum.temperature = Some(Param::Free {
+                        bound_source: nereids_analysis::BoundSource::User,
                         start: fixture::TEMPERATURE_K,
                         lower: Some(1.),
                         upper: None,

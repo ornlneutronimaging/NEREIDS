@@ -8,6 +8,7 @@
 | Stalled search | Both paths can return `roundoff` with estimates and covariance when the remaining gain is at most 5e-5 in half the statistic and the trial passes the validity and loss checks. This does not count as convergence. | — |
 | Free-gas effective temperature | supply a value in K, fixed unless varied, with free bounds [1 K, none] | 296 K in the 0.3.0 GUI and early pre-release GUIs, 293.6 K in the 0.3.0 Python bindings and later pre-release GUIs |
 | Density | free, start 1e-3 atoms/barn, bounds [none, none]. Negative estimates can reflect noise near zero or a poor fit. Select ≥ 0 in Analyze with Expert enabled to impose a zero lower bound. | lower 0 |
+| Bound source | Free parameters record policy or user limits. Reports name terms held by a default bound. Other standard errors are conditional on the active bounds. | Source unknown |
 | Normalization | amplitude free in [0.5, 1.5]; slope terms fixed at 0 unless "baseline" is on, then ±0.05 | GUI and Python fixed at 1 |
 | Background | fixed at 0; each term freed individually | GUI froze D and F and tied the rest to the amplitude |
 | Time origin and flight path in a fit | fixed | same |

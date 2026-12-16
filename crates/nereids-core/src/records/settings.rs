@@ -1,8 +1,18 @@
 use serde::{Deserialize, Serialize};
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BoundSource {
+    #[default]
+    Unknown,
+    User,
+    Policy,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FitParameter {
     Fixed(f64),
     Free {
+        #[serde(default)]
+        bound_source: BoundSource,
         start: f64,
         lower: Option<f64>,
         upper: Option<f64>,
@@ -170,6 +180,7 @@ impl FitParameter {
                 start,
                 lower,
                 upper,
+                ..
             } => {
                 start.is_finite()
                     && lower.is_none_or(|l| l.is_finite() && l <= start)
