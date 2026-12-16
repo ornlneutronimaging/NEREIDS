@@ -123,6 +123,15 @@ derivatives. Python callers use `doppler_broaden(energies, data, temperature_k,
 channel="total")` for one channel in barns. The kernel is given in the SAMMY
 manual, Eq. III B1.7.
 
+Near a resonance or table knot a narrow velocity stencil can lose the slope
+to round-off. With speed coordinate v = √E and spacing h, each channel must
+pass at least one check. The round-off allowance 32 ε |σ| / h² must be at most
+10⁻⁵ of the largest absolute slope seen during refinement before thermal scaling,
+or 32 ε v² / h² must be at most 10⁻⁵. Here ε is binary64 machine epsilon.
+An unresolved slope uses quadrature at positive temperature. At 0 K the
+derivative request fails. Use `CrossSectionPlan::evaluate` for cold values
+alone. Fixed 0 K fits do not need the temperature derivative.
+
 ### Sample temperature of a Debye solid
 
 A separate conversion requires a material-specific Debye temperature and the
