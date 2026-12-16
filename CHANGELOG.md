@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- A missing transmission point splits the response grid in maps just as in a
+  single fit. Pixel-specific missing data leave the default normalization
+  energy unchanged. Counts replay keeps the fitted energy when masking bins.
+
 - Point transmission fits fold normalization and background with the sample
   response, as binned fits do. With a sloped baseline this can change fitted
   densities. In a synthetic 21-point example near 20 eV with a 6 µs mean

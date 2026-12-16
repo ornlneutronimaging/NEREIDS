@@ -283,6 +283,17 @@ A truthy return from `progress(done, total, statistic)` requests cancellation. I
 
 Regenerate the defaults page from an installed build with `python -c 'from nereids.analysis import defaults; print(defaults.markdown(), end="")' > docs/guide/src/defaults.md`.
 
+### Compare a map pixel with a separate fit
+
+The default transmission normalization energy uses the ends of the selected
+energy window after common exclusions. Missing points in individual spectra
+split the response grid and leave this reference unchanged.
+
+Counts maps use the pooled open beam for incident flux. A separate pixel fit
+uses that pixel's open beam by default, so different beam shapes can change
+the result. Use `report.pixel(row, column, dataset=data)` to replay the map
+with its original beam and reference energy.
+
 ### Compare cached evaluations
 
 Call `nereids.analysis.compare_libraries(fit)` on a single fit or a replayed
