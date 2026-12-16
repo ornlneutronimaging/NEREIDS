@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CountCorrelations {
     pub version: String,
+    pub method: String,
     pub selection: Selection,
     pub windows: Vec<(usize, usize)>,
     pub excluded: Vec<usize>,
@@ -70,7 +71,7 @@ impl Graph {
                 map.entry((y / side, x / side)).or_default().push(i);
             }
             map.into_values()
-                .filter(|v| v.len() < pixels.len())
+                .filter(|v| v.len() == side * side && v.len() < pixels.len())
                 .collect()
         });
         Self { edges, blocks }
@@ -286,6 +287,7 @@ pub fn count_correlations(
         }
     }
     let mut r = CountCorrelations {
+        method: "Opposite alternating 32-bin gain folds. Horizontal and vertical pairs pooled in both time directions. Delete one 32-bin group and refit gains for each jackknife replicate.".into(),
         version: env!("CARGO_PKG_VERSION").into(),
         selection: selection.clone(),
         windows,
@@ -327,7 +329,9 @@ pub(crate) fn check(mut data: Dataset) {
     };
     let r = count_correlations(&data, &full, &[], &mask).unwrap();
     assert_eq!((r.groups, r.fold_bins), (4, [64; 2]));
+    assert!(r.method.contains("jackknife"));
     assert_eq!(r.sample[0].pairs, 5 * 128);
+    assert_eq!(r.sample[8].pairs, 0);
     assert!((r.sample[0].value.unwrap() - 2. / 11.).abs() < 1e-12);
     assert!(r.open[0].value.is_none());
     assert!(r.sample[0].standard_error.is_some());
@@ -345,6 +349,18 @@ pub(crate) fn check(mut data: Dataset) {
     let single = count_correlations(&data, &Selection::Pixel(0, 0), &[], &mask).unwrap();
     assert_eq!(single.sample[0].pairs, 0);
     assert!(single.sample[0].reason.is_some());
+    data.pixel_mask = None;
+    let counts = std::sync::Arc::new(Array3::from_shape_fn((128, 8, 9), |(t, _, x)| {
+        if x < 8 { 10. + (t % 2) as f64 } else { 10. }
+    }));
+    data.measurement = Measurement::Counts {
+        sample: counts.clone(),
+        open_beam: counts,
+        exposure: crate::Exposure::Override(1.),
+    };
+    let blocks = count_correlations(&data, &full, &[], &mask).unwrap();
+    assert_eq!(blocks.sample[8].pairs, 125);
+    assert_eq!(blocks.sample[10].pairs, 0);
     let short = count_correlations(&data, &full, &[(0, 30)], &mask).unwrap();
     assert!(short.open[0].reason.as_ref().unwrap().contains("fold"));
 }
