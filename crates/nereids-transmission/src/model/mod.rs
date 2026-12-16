@@ -470,7 +470,7 @@ impl<'a> TransmissionModel<'a> {
                     self.flux.as_deref(),
                     v.scale,
                     &resolution,
-                    self.end()?,
+                    self.end(v.temperature)?,
                 )?),
             }
         } else if let Some(edges) = &self.edges {
@@ -484,7 +484,7 @@ impl<'a> TransmissionModel<'a> {
                 self.level,
                 self.pre_origin_limit,
                 probes,
-                self.end()?,
+                self.end(v.temperature)?,
             )?)
         } else {
             let smooth_gaussian = self.features.is_empty()
@@ -605,7 +605,15 @@ impl<'a> TransmissionModel<'a> {
         let full = self.expand(p)?;
         let v = Values::new(&full, self.plans.len());
         let owned_geometry;
-        let g = match &self.fixed_geometry {
+        let moving = |g: &Geometry| {
+            matches!(&g.sampling,Sampling::Bins(b)
+            if self.plans.iter().flatten().any(|(plan,_)|b.grid.temperature_sensitive(plan,v.temperature.max(self.start[self.plans.len()]))))
+        };
+        let fixed = self
+            .fixed_geometry
+            .as_ref()
+            .filter(|g| self.fixed_xs.is_some() || !moving(g));
+        let g = match fixed {
             Some(g) => g,
             None => {
                 owned_geometry = self.geometry(&v, base, &[])?;
@@ -616,7 +624,7 @@ impl<'a> TransmissionModel<'a> {
         let cached;
         let xs = if let Some(xs) = &self.fixed_xs {
             xs
-        } else if self.fixed_geometry.is_some() {
+        } else if fixed.is_some() {
             let mut cache = self.cached_xs.lock().unwrap();
             if cache.as_ref().is_none_or(|(t, _)| *t != v.temperature) {
                 *cache = Some((v.temperature, Arc::new(self.cross_sections(g, &v)?)));
@@ -627,7 +635,7 @@ impl<'a> TransmissionModel<'a> {
             owned = self.cross_sections(g, &v)?;
             &owned
         };
-        let baseline = match &self.fixed_baseline {
+        let baseline = match self.fixed_baseline.as_ref().filter(|_| fixed.is_some()) {
             Some(x) => Cow::Borrowed(x.as_slice()),
             None => Cow::Owned(self.baseline(g, &v)),
         };
@@ -655,6 +663,13 @@ impl<'a> TransmissionModel<'a> {
                             .map(|(t, s)| -t * s)
                             .collect::<Vec<_>>(),
                     ),
+                    Role::Temperature if moving(g) => {
+                        for (row, d) in out.chunks_exact_mut(p.len()).zip(self.difference(p, j, g)?)
+                        {
+                            row[j] = d;
+                        }
+                        continue;
+                    }
                     Role::Temperature => Some(
                         bare.iter()
                             .enumerate()

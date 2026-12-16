@@ -398,7 +398,7 @@ pub(crate) fn summarize(
         remaining_se: fit.remaining_se,
         termination: fit.termination.expect("successful Poisson fit"),
         fitted_calibration: None,
-        max_pre_origin_fraction: model.max_pre_origin_fraction(),
+        max_pre_origin_fraction: model.fitted_omission(p)?,
         minimum_energy_ev: model.minimum_energy_ev(),
         parameter_names: counts_parameter_names(config, data),
         uniform_fallback_bins: model.prepared.fallback,

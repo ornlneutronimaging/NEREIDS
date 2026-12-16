@@ -134,6 +134,7 @@ fn negligible_pre_origin_tail() {
     let end = EvaluationEnd {
         isotope: nereids_core::types::Isotope::new(74, 182).unwrap(),
         end_ev: 2500.,
+        usable_ev: 2500.,
     };
     let floor = EnergyScale::nominal(25.).tof_us(end.end_ev);
     let narrow = Resolution::Gaussian(GaussianParams::from_sigma(25., 0.01, 0., 0.).unwrap());
