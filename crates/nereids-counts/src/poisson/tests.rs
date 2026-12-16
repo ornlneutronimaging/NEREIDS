@@ -109,6 +109,7 @@ fn open_and_sample() {
 
 #[test]
 fn held_transmission() {
+    super::release::check_releases();
     let fit = fit_poisson(
         &Arms { trust: false },
         &[Some(20), Some(30)],

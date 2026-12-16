@@ -197,6 +197,7 @@ fn fit_spectrum(
         &mut Vec::new(),
         &data.observed(),
         output,
+        false,
         control,
     )
 }
@@ -294,6 +295,7 @@ fn solve<'a>(
     levels: &mut Vec<Arc<Prepared<'a>>>,
     observed: &[Option<u64>],
     output: Output,
+    pixel: bool,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
     let positive = |counts: &[u64]| {
@@ -438,7 +440,8 @@ fn solve<'a>(
         level += 1;
         start = fit.parameters;
     };
-    summarize(
+    let effects = pixel.then(|| fit.effects(&bounds, &counts_parameter_names(config, data)));
+    let mut result = summarize(
         &model,
         data,
         config,
@@ -446,7 +449,18 @@ fn solve<'a>(
         level,
         max_grid_shift,
         output.spectra(),
-    )
+    )?;
+    if let Some(effects) = effects {
+        for effect in &effects {
+            if effect.target == result.densities.len() {
+                result.temperature_error = None;
+            } else if let Some(error) = result.density_errors.get_mut(effect.target) {
+                *error = None;
+            }
+        }
+        result.bound_effects = Some(effects);
+    }
+    Ok(result)
 }
 
 pub(crate) fn summarize(
@@ -477,6 +491,7 @@ pub(crate) fn summarize(
     };
     Ok(CountsFit {
         remaining_se: fit.remaining_se,
+        bound_effects: None,
         termination: fit.termination.expect("successful Poisson fit"),
         fitted_calibration: None,
         max_pre_origin_fraction: fraction,
@@ -670,6 +685,7 @@ pub fn visit_counts_pixels<
                     &mut cache.levels,
                     &region.observed(),
                     Output::Reported(config.keep_map_spectra),
+                    true,
                     local,
                 )
             });

@@ -95,7 +95,7 @@ impl Scoring {
                                     Self::evaluate(
                                         counts,
                                         mu,
-                                        &jac,
+                                        jac,
                                         &active_bounds(&trial, bounds),
                                         included,
                                     )
