@@ -35,6 +35,17 @@ def _calibration_transfer():
 
     r = fit(calibration=cal)
     plain = fit(family="none", t0_us=0., flight_path_m=10.)
+    inventory = r.provenance.first_collision
+    assert len(inventory.bins) == len(t)
+    widths = .15 * np.sqrt(energy_at(t, 10.) / 50.)
+    share = widths / (widths + .8)
+    np.testing.assert_allclose(inventory.elastic_share, share, rtol=1e-5)
+    np.testing.assert_allclose(inventory.direct, y, rtol=1e-6)
+    incident = (1. - y) * share
+    assert inventory.max_elastic_share.value == pytest.approx(max(share), rel=1e-5)
+    assert inventory.max_incident_fraction.value == pytest.approx(max(incident), rel=1e-5)
+    assert inventory.max_relative_to_direct.value == pytest.approx(max(incident / y), rel=1e-5)
+    assert inventory.max_relative_to_direct.bin == np.argmax(incident / y)
     assert r.uncertainties == plain.uncertainties and r.densities == plain.densities
     assert "not included" in plain.provenance.calibration_transfer.status
     absent, = r.provenance.calibration_transfer.reference_terms
@@ -47,6 +58,7 @@ def _calibration_transfer():
     beam = np.full(t.size, 1_000_000)
     counts = nereids.fit_counts(np.rint(beam * y).astype(int), beam, np.linspace(98.9375, 104.0625, 42),
         [(material, density)], c=1., temperature_k=0., calibration=cal, normalization=[1., 0., 0.])
+    assert len(counts.provenance.first_collision.bins) == len(t)
     paired, = counts.provenance.calibration_transfer.errors
     assert paired.standard_error > 0.
     for change in [dict(active_bounds=["Lower", None]), dict(covariance=[[1., 1.], [1., 1.]])]:

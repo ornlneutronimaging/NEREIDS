@@ -84,6 +84,8 @@ fn temperature_model() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
     #[serde(default)]
+    pub first_collision: Option<FirstCollision>,
+    #[serde(default)]
     pub thickness: Thickness,
     #[serde(default)]
     pub residual_screen: ResidualScreen,
@@ -562,4 +564,25 @@ pub struct DensityBias {
 pub struct DensitySpread {
     pub name: String,
     pub sd: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FirstCollision {
+    pub scope: String,
+    pub bins: Vec<usize>,
+    pub energy_ev: Vec<f64>,
+    pub direct: Vec<f64>,
+    pub removed: Vec<f64>,
+    pub elastic_share: Vec<Option<f64>>,
+    pub incident_fraction: Vec<f64>,
+    pub relative_to_direct: Vec<Option<f64>>,
+    pub max_elastic_share: Option<CollisionPeak>,
+    pub max_incident_fraction: Option<CollisionPeak>,
+    pub max_relative_to_direct: Option<CollisionPeak>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CollisionPeak {
+    pub bin: usize,
+    pub energy_ev: f64,
+    pub value: f64,
 }
