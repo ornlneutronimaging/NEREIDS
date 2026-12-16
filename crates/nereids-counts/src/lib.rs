@@ -1,10 +1,10 @@
-#[cfg(test)]
 mod dependence;
 mod fit;
 mod flight_time;
 mod model;
 mod poisson;
 mod profile;
+mod region_error;
 mod types;
 
 pub use fit::{

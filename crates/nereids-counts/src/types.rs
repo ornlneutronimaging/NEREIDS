@@ -109,6 +109,7 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub sensitivity: Option<nereids_core::records::CountSensitivity>,
     pub termination: CountsTermination,
     pub fitted_calibration: Option<crate::Calibration>,
     /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.

@@ -371,7 +371,10 @@ pub(crate) fn summarize(
     } else {
         Default::default()
     };
+    let sensitivity = (keep_spectra && p.len() == fit.covariance.len())
+        .then(|| crate::region_error::region(data, model, &fit));
     Ok(CountsFit {
+        sensitivity,
         termination: fit.termination.expect("successful Poisson fit"),
         fitted_calibration: None,
         max_pre_origin_fraction: model.max_pre_origin_fraction(),
