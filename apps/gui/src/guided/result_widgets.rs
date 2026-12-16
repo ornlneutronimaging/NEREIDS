@@ -13,6 +13,9 @@ pub(crate) fn summary_card(ui: &mut egui::Ui, result: &crate::fit_display::MapDi
             ui.label(crate::state::MAP_CANCELLED);
         }
         ui.label(result.outcomes().to_string());
+        for line in &result.error_summary.lines {
+            ui.label(line);
+        }
         if let Some(map) = &result.report {
             if let Some(note) = map_bound_note(map) {
                 ui.label(note);
@@ -609,7 +612,7 @@ pub(crate) fn export_hdf5(
         vec![(name, &maps.chi_squared_map)]
     };
     if model == nereids_analysis::TEMPERATURE_MODEL {
-        return nereids_io::export::export_fit_maps_hdf5(
+        nereids_io::export::export_fit_maps_hdf5(
             &path,
             density,
             uncertainty,
@@ -617,17 +620,23 @@ pub(crate) fn export_hdf5(
             &maps.converged_map,
             labels,
             maps.temperature_plane(),
-        );
+        )?;
+    } else {
+        nereids_io::export::export_labeled_maps_hdf5(
+            &path,
+            density,
+            uncertainty,
+            &stats,
+            &maps.converged_map,
+            labels,
+            maps.temperature_plane().map(|plane| (plane, model)),
+        )?;
     }
-    nereids_io::export::export_labeled_maps_hdf5(
-        &path,
-        density,
-        uncertainty,
-        &stats,
-        &maps.converged_map,
-        labels,
-        maps.temperature_plane().map(|plane| (plane, model)),
-    )?;
+    if let Some(map) = &maps.report {
+        let summary = serde_json::to_vec(&maps.error_summary)
+            .map_err(|e| IoError::WriteError(e.to_string()))?;
+        nereids_io::export::export_error_records(&path, map, &summary)?;
+    }
     Ok(())
 }
 
@@ -649,10 +658,12 @@ fn map_bound_note(map: &nereids_analysis::MapReport) -> Option<String> {
 
 fn pixel_bound_note(map: &nereids_analysis::MapReport) -> Option<String> {
     let names = &map.default_bound_parameters;
-    (!names.is_empty()).then(|| format!(
-        "Held by a default bound in one or more pixels: {}. Other errors in each affected pixel assume the held values are fixed.",
-        names.join(", ")
-    ))
+    (!names.is_empty()).then(|| {
+        format!(
+            "Held by a default bound in one or more pixels: {}.",
+            names.join(", ")
+        )
+    })
 }
 
 pub(crate) fn export_markdown(
@@ -677,6 +688,21 @@ pub(crate) fn export_markdown(
     if let Some(note) = maps.report.as_deref().and_then(map_bound_note) {
         provenance.push(("Fit bounds".into(), note));
     }
+    if let Some(mean) = maps
+        .temperature_plane()
+        .and_then(|v| nereids_analysis::map_mean(v, &maps.converged_map))
+    {
+        provenance.push((
+            "Mean free-gas effective temperature".into(),
+            format!("{mean:.6e} K"),
+        ));
+    }
+    provenance.extend(
+        maps.error_summary
+            .lines
+            .iter()
+            .map(|s| ("Pixel errors".into(), s.clone())),
+    );
     nereids_io::export::export_markdown_summary(
         &path,
         labels,

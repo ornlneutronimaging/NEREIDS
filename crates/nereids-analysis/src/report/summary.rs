@@ -1,0 +1,202 @@
+use super::*;
+
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct ErrorSummary {
+    pub counts: BTreeMap<String, BTreeMap<String, usize>>,
+    pub lines: Vec<String>,
+}
+
+fn reason(reason: &ReleaseFailure) -> &'static str {
+    match reason {
+        ReleaseFailure::Sensitive => "sensitive to a limit",
+        ReleaseFailure::Indeterminate => "release indeterminate",
+    }
+}
+
+pub fn pixel_error_notes(fit: &FitReport) -> Vec<String> {
+    scale_notes(
+        if fit.pixel_checks.is_none() && missing_residual_scale(fit) {
+            Vec::new()
+        } else {
+            error_notes(fit.pixel_checks.as_ref(), &fit.estimates)
+        },
+        missing_residual_scale(fit),
+    )
+}
+
+pub fn missing_residual_scale(fit: &FitReport) -> bool {
+    fit.errors_scaled_by_residual_variance
+        && fit
+            .statistic
+            .reduced(fit.degrees_of_freedom)
+            .is_none_or(|x| !x.is_finite() || x <= 0.)
+}
+
+const NO_SCALE: &str = "No usable residual scale. Standard errors and covariance are unavailable.";
+
+fn scale_notes(mut notes: Vec<String>, missing: bool) -> Vec<String> {
+    if missing {
+        notes.push(NO_SCALE.into());
+    }
+    notes
+}
+
+fn missing_scale(map: &MapReport, p: (usize, usize)) -> bool {
+    map.unweighted
+        && (map.degrees_of_freedom[p] == 0
+            || !(map.statistic[p].is_finite() && map.statistic[p] > 0.))
+}
+
+pub fn saved_pixel_notes(map: &MapReport, (row, col): (usize, usize)) -> Vec<String> {
+    match map.pixel(row, col) {
+        Some(Ok(estimates)) => scale_notes(
+            error_notes(map.checks(row, col), &estimates),
+            missing_scale(map, (row, col)),
+        ),
+        _ => Vec::new(),
+    }
+}
+
+fn error_notes(checks: Option<&PixelChecks>, estimates: &[Estimate]) -> Vec<String> {
+    let Some(checks) = checks else {
+        return vec!["Pixel error checks not evaluated.".into()];
+    };
+    let mut notes = vec![];
+    for e in &checks.bound_effects {
+        if let Some(p) = estimates.get(e.target) {
+            notes.push(format!(
+                "{} error withheld ({} for {}).",
+                p.name,
+                reason(&e.reason),
+                e.term
+            ));
+        }
+    }
+    if estimates
+        .iter()
+        .any(|p| matches!(p.bound, Bound::Lower | Bound::Upper))
+    {
+        notes.push(
+            "Limits were checked one at a time. Their combined effect was not tested.".into(),
+        );
+    }
+    if matches!(checks.temperature, RetryStatus::TooNarrow) {
+        notes.push("Temperature range too narrow for a second start.".into());
+    }
+    if let RetryStatus::Attempted(r) = &checks.temperature {
+        let result = match &r.second {
+            Err(e) => format!("failed ({e})"),
+            Ok(_) if r.first.is_err() => "used after the first start failed".into(),
+            Ok(_) if r.replaced => "replaced the first fit".into(),
+            Ok(_) if r.compared_losses.is_none() => {
+                "could not compare the starts on the finer grid, first fit retained".into()
+            }
+            Ok(_) if r.variance.is_none() => {
+                "no comparison was possible without a residual variance, first fit retained".into()
+            }
+            Ok(_) => "first fit retained".into(),
+        };
+        notes.push(format!(
+            "Extra temperature start at {} K, {result}.",
+            r.effective_k
+        ));
+    }
+    notes
+}
+
+pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
+    let mut out = ErrorSummary::default();
+    let mut missing = 0;
+    let mut tested_limits = false;
+    let mut retry = BTreeMap::<String, usize>::new();
+    for (p, &s) in map.status.indexed_iter() {
+        if s != FITTED {
+            continue;
+        }
+        missing += usize::from(missing_scale(map, p));
+        let checks = map.checks(p.0, p.1);
+        if checks.is_some_and(|c| matches!(c.temperature, RetryStatus::Attempted(_))) {
+            *retry.entry("attempted".into()).or_default() += 1;
+        }
+        let status = match checks.map(|c| &c.temperature) {
+            None => "not evaluated",
+            Some(RetryStatus::Held) => "held",
+            Some(RetryStatus::TooNarrow) => "skipped",
+            Some(RetryStatus::Attempted(r)) if r.first.is_err() => "recovered",
+            Some(RetryStatus::Attempted(r)) if r.replaced => "replaced",
+            Some(RetryStatus::Attempted(r)) if r.second.is_err() => "failed",
+            Some(RetryStatus::Attempted(r))
+                if r.variance.is_none() || r.compared_losses.is_none() =>
+            {
+                "not comparable"
+            }
+            Some(RetryStatus::Attempted(_)) => "retained",
+        };
+        *retry.entry(status.into()).or_default() += 1;
+        for (i, name) in map.names.iter().enumerate() {
+            let m = &map.estimates[name];
+            if m.bound[p] == 3 && name != "temperature" && !name.starts_with("density of ") {
+                continue;
+            }
+            tested_limits |= checks.is_some() && matches!(m.bound[p], 1 | 2);
+            let row = out.counts.entry(name.clone()).or_default();
+            let effects = checks.map_or(&[][..], |c| c.bound_effects.as_slice());
+            for effect in effects.iter().filter(|e| e.target == i) {
+                *row.entry(format!("withheld for {}", effect.term))
+                    .or_default() += 1;
+            }
+            let available = m.standard_error[p].is_finite() && m.standard_error[p] > 0.;
+            let class = match m.bound[p] {
+                3 => "fixed",
+                1 | 2 => "at limit",
+                _ if checks.is_none() && !available => "unavailable",
+                _ if checks.is_none() => "not evaluated",
+                _ if effects
+                    .iter()
+                    .any(|e| e.target == i && e.reason == ReleaseFailure::Indeterminate) =>
+                {
+                    "release indeterminate"
+                }
+                _ if effects.iter().any(|e| e.target == i) => "sensitive to a limit",
+                _ if !available => "unavailable",
+                _ => "reported",
+            };
+            *row.entry(class.into()).or_default() += 1;
+            if m.bound[p] != 3
+                && (name.starts_with("density of ") || name == "temperature")
+                && converged(map, p)
+                && m.value[p].is_finite()
+            {
+                *row.entry("in mean".into()).or_default() += 1;
+                *row.entry("without usable error".into()).or_default() += usize::from(!available);
+            }
+        }
+    }
+    if !retry.is_empty() {
+        out.counts.insert("temperature starts".into(), retry);
+    }
+    for (name, row) in &out.counts {
+        let mut classes: Vec<_> = row
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "in mean" | "without usable error"))
+            .map(|(k, n)| format!("{n} {k}"))
+            .collect();
+        if let Some(n) = row.get("in mean") {
+            classes.push(format!(
+                "pixels in the mean without a usable error {} of {n}",
+                row["without usable error"]
+            ));
+        }
+        out.lines.push(format!("{name} · {}", classes.join(", ")));
+    }
+    if missing > 0 {
+        out.lines
+            .push(format!("Fitted pixels without a residual scale ({missing}). Standard errors and covariance are unavailable for these pixels."));
+    }
+    if tested_limits {
+        out.lines.push(
+            "Limits were checked one at a time. Their combined effect was not tested.".into(),
+        );
+    }
+    out
+}

@@ -71,6 +71,7 @@ pub(crate) struct MapDisplay {
     pub(crate) baseline_e_ref_ev: Option<f64>,
     pub(crate) baseline_maps: Option<[Array2<f64>; 3]>,
     pub(crate) warnings: Vec<String>,
+    pub(crate) error_summary: nereids_analysis::ErrorSummary,
     pub(crate) pixel_counts: Option<nereids_analysis::PixelCounts>,
     pub(crate) n_converged: Option<usize>,
     pub(crate) n_total: Option<usize>,
@@ -202,7 +203,6 @@ impl MapDisplay {
     pub(crate) fn from_report(
         map: std::sync::Arc<nereids_analysis::MapReport>,
     ) -> (Self, Option<crate::counts::PixelFits>) {
-        use nereids_analysis::pixel_status as code;
         let c = match nereids_analysis::pixel_counts(&map) {
             Ok(counts) => counts,
             Err(message) => {
@@ -224,9 +224,7 @@ impl MapDisplay {
             .iter()
             .map(|g| g.name.clone())
             .collect::<Vec<_>>();
-        let converged_map = Array2::from_shape_fn(shape, |p| {
-            map.status[p] == code::FITTED && map.termination[p] != nereids_analysis::ROUNDOFF_CODE
-        });
+        let converged_map = nereids_analysis::converged_mask(&map);
         let roundoff = c.roundoff;
         let counts = (map.provenance.settings.path == nereids_analysis::FitPath::Counts)
             .then(|| map.clone());
@@ -254,6 +252,7 @@ impl MapDisplay {
             }),
             n_total: Some(map.status.len() - c.masked),
             n_converged: Some(c.converged),
+            error_summary: nereids_analysis::map_error_summary(&map),
             pixel_counts: Some(c),
             n_failed: Some(c.failed),
             isotope_labels: labels,

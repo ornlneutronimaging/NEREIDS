@@ -45,6 +45,14 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                 if let Some(fit) = &reports.fit {
                     ui.collapsing("Fit report", |ui| {
                         ui.label(&fit.termination);
+                        if nereids_analysis::missing_residual_scale(fit)
+                            || fit.pixel_checks.is_some()
+                            || matches!(fit.selection, nereids_analysis::Selection::Pixel(..))
+                        {
+                            for note in nereids_analysis::pixel_error_notes(fit) {
+                                ui.label(note);
+                            }
+                        }
                         if let Some(warning) = &fit.region_warning {
                             ui.label(warning);
                         }
@@ -63,6 +71,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                 }
                 if let Some(map) = &reports.map {
                     ui.collapsing("Map report", |ui| {
+                        for note in nereids_analysis::map_error_summary(map).lines {
+                            ui.label(note);
+                        }
                         if let Some(warning) = &map.region_warning {
                             ui.label(warning);
                         }
@@ -80,6 +91,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                             );
                             ui.label(format!("Row {} · Column {}", point.0, point.1));
                             if map.status[point] == nereids_analysis::FITTED {
+                                for note in nereids_analysis::saved_pixel_notes(map, point) {
+                                    ui.label(note);
+                                }
                                 for (name, e) in &map.estimates {
                                     ui.label(format!(
                                         "{name}  {}",

@@ -311,6 +311,8 @@ class _Result(_Record):
 
 class FitReport(_Result):
     def __init__(self, **fields):
+        fields.setdefault("pixel_checks", None)
+        fields.setdefault("error_notes", [])
         saved = fields.pop("fitted_calibration", None)
         self.fitted_calibration = Calibration.from_dict(saved) if saved else None
         self.statistic_kind, value = next(iter(fields.pop("statistic").items()))

@@ -219,10 +219,13 @@ def _check_manifest(tmp_path, case, monkeypatch):
                 path.write_text("---\n" + json.dumps({"tool": "nereids", "analysis": config}) + "\n---\n")
                 limited = server.process_resonance_dataset(str(path))["results"]
                 assert limited["default_bound_parameters"] == ["normalization coefficient 1"]
-                assert limited["pixels_with_conditional_errors"] == 1
+                assert limited["pixels_with_conditional_errors"] == 0
+                row = limited["error_summary"]["counts"]["normalization coefficient 1"]
+                assert row["at limit"] == 1 and "in mean" not in row
+                assert all("in mean" not in r for r in limited["error_summary"]["counts"].values())
                 with np.load(limited["output_npz"]) as archive:
-                    for key in ("errors_conditional", "default_bound_normalization_coefficient_1"):
-                        np.testing.assert_array_equal(archive[key], [[True, False]])
+                    assert not archive["errors_conditional"].any()
+                    np.testing.assert_array_equal(archive["default_bound_normalization_coefficient_1"], [[True, False]])
         else:
             with np.load(result["output_npz"]) as archive:
                 np.testing.assert_allclose(archive["fitted_densities"], [0.])
@@ -450,6 +453,8 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert json.loads(Path(response["summary_json"]).read_text())["warnings"] == response["warnings"]
     mapped = response["results"]
     assert mapped["status_counts"]["fitted"] == 25 and mapped["n_converged"] == 0
+    density = mapped["density_maps"][0]["density_atoms_per_barn"]
+    assert density["finite_count"] == 0 and "mean" not in density
     with np.load(mapped["output_npz"]) as out:
         for key in ("expected_sample", "expected_open"):
             np.testing.assert_allclose(out[key], (samples + opened) / 2, rtol=1e-14)
