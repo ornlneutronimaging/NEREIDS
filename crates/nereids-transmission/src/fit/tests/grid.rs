@@ -17,10 +17,27 @@ fn isotope(z: u32, a: u32, awr: f64, centre: f64) -> ResonanceData {
 }
 
 fn joint(dt: f64, sigma: f64) -> Result<TransmissionFit, TransmissionError> {
+    grid_fit(dt, sigma, false)
+}
+
+fn grid_fit(
+    dt: f64,
+    sigma: f64,
+    amplitude_only: bool,
+) -> Result<TransmissionFit, TransmissionError> {
     let fe = isotope(26, 56, 55., 48.);
     let fluorine = isotope(9, 19, 19., 58.);
     let mut l = thermometry();
     l.densities = [0.00022, 0.00040].map(Parameter::density).to_vec();
+    if amplitude_only {
+        l.densities = vec![Fixed(0.00025), Fixed(0.00045)];
+        l.temperature_k = Fixed(296.);
+        l.normalization.coefficients[0] = Free {
+            start: 1.,
+            lower: 0.,
+            upper: 2.,
+        };
+    }
     l.time_zero_us = Fixed(2.);
     l.instrument = Instrument::Gaussian([Fixed(1.), Fixed(0.01), Fixed(0.)]);
     let cfg = TransmissionConfig {
@@ -59,8 +76,21 @@ fn joint_grid_recovery() {
 fn grid_limit_returns_shift() {
     let fit = joint(2., 1e-8).unwrap();
     assert!(fit.refinement_level > 0 && fit.max_grid_shift.unwrap() <= 0.1);
-    assert!(matches!(joint(2., 1e-12),
-        Err(TransmissionError::GridNotConverged { max_grid_shift: Some(max_grid_shift), .. }) if max_grid_shift > 0.1
+    // A nonlinear search may exhaust precision before reaching the grid limit.
+    match joint(2., 1e-12) {
+        Err(TransmissionError::NoProgress(s)) => {
+            assert!(!s.cancelled && s.response_error.is_none() && s.insensitive.is_empty());
+            assert!(!s.moving.is_empty() && s.chi_square.is_finite());
+        }
+        Err(TransmissionError::GridNotConverged {
+            max_grid_shift: Some(shift),
+            ..
+        }) => assert!(shift > 0.1),
+        other => panic!("expected an unresolved fit, got {other:?}"),
+    }
+    let result = grid_fit(2., 1e-12, true);
+    assert!(matches!(result,
+        Err(TransmissionError::GridNotConverged { level:5, max_grid_shift: Some(max_grid_shift) }) if max_grid_shift > 0.1
     ));
 }
 
