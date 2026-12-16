@@ -254,7 +254,8 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
     if mode == "calibrate":
         report = a.calibrate(data, selection, items, settings, callback, calibration=calibration)
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
-        return report.calibration, {"provenance": report.provenance.as_dict(), key: report.statistic,
+        return report.calibration, {"result_notes": report.result_notes.as_dict(),
+            "provenance": report.provenance.as_dict(), key: report.statistic,
             "degrees_of_freedom": report.degrees_of_freedom,
             "default_bound_parameters": report.default_bound_parameters,
             "bound_parameters": report.bound_parameters, "errors_conditional": report.errors_conditional,
@@ -291,6 +292,7 @@ def legacy_fit(report, keep=True):
     counts = report.counts
     result = CountsFit() if counts else TransmissionFit()
     result._report = report
+    result.result_notes = report.result_notes.as_dict()
     result.provenance = report.provenance
     result.extensions = [x.as_dict() for x in report.provenance.extensions]
     groups = report.provenance.settings.spectrum.groups
@@ -374,6 +376,7 @@ class _Map:
         obj = cls.__new__(cls)
         obj._report, obj._keep = report, keep
         obj.provenance = report.provenance
+        obj.result_notes = report.result_notes.as_dict()
         obj.error_summary = report.error_summary.as_dict()
         obj.extensions = [x.as_dict() for x in report.provenance.extensions]
         obj.complete = report.complete

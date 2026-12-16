@@ -193,101 +193,10 @@ impl Quantity {
         self.rounded_estimate(value, Some(error), true)
     }
     fn rounded_estimate(self, value: f64, error: Option<f64>, error_only: bool) -> String {
-        let Some(error) = error.filter(|x| x.is_finite() && *x > 0. && value.is_finite()) else {
-            let error = error
-                .filter(|x| x.is_finite() && *x > 0.)
-                .map_or_else(|| "—".into(), |x| self.value(x));
-            if error_only {
-                return error;
-            }
-            return format!("{} ± {error}", self.value(value));
-        };
-        let rounded = format!("{error:.1e}");
-        let scientific = || {
-            if error_only {
-                rounded.clone()
-            } else {
-                format!("{value:e} ± {rounded}")
-            }
-        };
-        let (mantissa, power) = rounded.split_once('e').unwrap();
-        let error_digits = mantissa.replace('.', "");
-        let place = power.parse::<i32>().unwrap() - 1;
-        let digits = if place > 0 {
-            let places = place as usize;
-            let integer = format!("{:0width$.0}", value.abs().trunc(), width = places + 1);
-            let (kept, tail) = integer.split_at(integer.len() - places);
-            if kept.len() > 17 {
-                return scientific();
-            }
-            let n = kept.parse::<u64>().unwrap();
-            let up = match tail.as_bytes()[0] {
-                b'5' => n % 2 != 0 || value.fract() != 0. || tail[1..].bytes().any(|d| d != b'0'),
-                d => d > b'5',
-            };
-            (n + u64::from(up)).to_string()
-        } else {
-            format!("{:.*}", (-place) as usize, value.abs()).replace('.', "")
-        };
-        let digits = digits.trim_start_matches('0');
-        if digits.len() > 17 {
-            return scientific();
-        }
-        let magnitude = place + digits.len().max(2) as i32 - 1;
-        let exponent = if place > 0 || !(-2..self.digits as i32).contains(&magnitude) {
-            magnitude
-        } else {
-            0
-        };
-        let decimals = (exponent - place) as usize;
-        let decimal = |s: &str| {
-            let mut text = format!("{s:0>width$}", width = decimals + 1);
-            if decimals > 0 {
-                text.insert(text.len() - decimals, '.');
-            }
-            text
-        };
-        let sign = if value < 0. && !digits.is_empty() {
-            "-"
-        } else {
-            ""
-        };
-        let pair = if error_only {
-            decimal(&error_digits)
-        } else {
-            format!("{sign}{} ± {}", decimal(digits), decimal(&error_digits))
-        };
-        if exponent == 0 {
-            pair
-        } else {
-            format!("({pair}) × 10^{exponent}")
-        }
+        nereids_analysis::presentation::estimate(self.digits, value, error, error_only)
     }
     pub(crate) fn value(self, x: f64) -> String {
-        if !x.is_finite() {
-            return "—".into();
-        }
-        if x == 0. {
-            return "0".into();
-        }
-        let decimals = self.digits - 1;
-        let scientific = format!("{x:.decimals$e}");
-        let power = scientific
-            .split_once('e')
-            .unwrap()
-            .1
-            .parse::<i32>()
-            .unwrap();
-        if power < -2 || power >= self.digits as i32 {
-            return scientific;
-        }
-        let places = (decimals as i32 - power) as usize;
-        let value = format!("{x:.places$}");
-        if places == 0 {
-            value
-        } else {
-            value.trim_end_matches('0').trim_end_matches('.').into()
-        }
+        nereids_analysis::presentation::number(self.digits, x)
     }
     pub(crate) fn with_unit(self, x: f64) -> String {
         format!("{} {}", self.value(x), self.unit)

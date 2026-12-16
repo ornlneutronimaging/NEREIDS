@@ -23,7 +23,7 @@ class CountsFit:
         return self._report.error_summary
 
     __slots__ = (
-        "pixel_checks", "error_notes", "bound_parameters", "default_bound_parameters", "errors_conditional", "extensions",
+        "result_notes", "pixel_checks", "error_notes", "bound_parameters", "default_bound_parameters", "errors_conditional", "extensions",
         "provenance",
         "max_pre_origin_fraction", "fitted_calibration", "_report", "detected_count", "exposure_source", "refinement_level", "max_grid_shift", "flux_weighting",
         "active_bounds", "uniform_fallback_bins", "residuals", "covariance", "roles",
@@ -53,6 +53,7 @@ class CountsMap(_Map):
     provenance: object = field(init=False, default=None)
     exposure_source: str | None = field(init=False, default=None)
     error_summary: dict | None = field(init=False, default=None)
+    result_notes: dict | None = field(init=False, default=None)
     default_bound_parameters: list[str] = field(init=False, default_factory=list)
     extensions: list[dict[str, str | float]] = field(init=False, default_factory=list)
     detected_count: int = field(init=False, default=0)
