@@ -300,6 +300,12 @@ both 0.1 and eight times the fixed-sample residual displacement flags a
 possible change of minimum. This screen can also reject strong nonlinearity
 and cannot exclude all changes of minimum.
 
+The covariance in error order sums outer products of the half-differences.
+A diagonal entry can be far below the squared RMS, even zero for a purely quadratic shift.
+The estimated mean shift sums the two-side averages. A shift above half the
+RMS in magnitude raises a warning. Nonlinear shifts can make the RMS differ
+from the standard deviation of a Monte Carlo ensemble.
+
 Statistical errors condition on the response. Adding statistical and calibration
 variances assumes independence. A shared open beam violates that assumption.
 
