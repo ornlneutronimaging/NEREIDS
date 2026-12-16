@@ -37,7 +37,7 @@ pub(crate) fn check(
     parameters: &[Parameter],
     config: &CountsConfig,
 ) -> Result<(), CountsError> {
-    let n = data.informative_bins();
+    let n = data.informative_bins(config);
     if n == 0 {
         return Err(CountsError::NoCounts);
     }
@@ -117,7 +117,8 @@ impl Pair {
         let (u, v) = self.means();
         let den = v + self.r * self.r * u;
         if den == 0. {
-            return (da, ds);
+            // At zero transmission the interior beam absorbs the entire open derivative.
+            return (0., ds);
         }
         let contrast = ds - self.r * da;
         (-self.r * u / den * contrast, v / den * contrast)
@@ -163,6 +164,55 @@ mod tests {
 
     #[test]
     fn constrained_background() {
+        let mut cfg = CountsConfig::new(Parameter::fixed(300.));
+        let mut data = CountsData {
+            open: vec![0, 0, 1, 0],
+            sample: vec![0, 0, 0, 1],
+            background: [Some(vec![0., 1., 0., 0.].into()), None],
+            ..Default::default()
+        };
+        assert_eq!(data.informative_bins(&cfg), 3);
+        cfg.background_scales[0] = Parameter::fixed(0.);
+        assert_eq!(data.informative_bins(&cfg), 2);
+        cfg.background_scales[0].upper = 1.;
+        assert_eq!(data.informative_bins(&cfg), 3);
+        data.excluded = Some(vec![false, true, false, false].into());
+        assert_eq!(data.informative_bins(&cfg), 2);
+        for o in [0., 7.] {
+            for s in [0., 3.] {
+                for a in [0., 2.] {
+                    for d in [0., 1.] {
+                        for r in [0., 1e-12, 0.5] {
+                            let p = pair(o, s, [r, a, d]);
+                            let (u, v) = p.means();
+                            if v == 0. && s > 0. {
+                                continue;
+                            }
+                            if p.b == 0. {
+                                assert_eq!(p.project(a, d), (a, d));
+                                continue;
+                            }
+                            if r == 0. {
+                                assert_eq!(p.project(1., 0.), (0., 0.));
+                            }
+                            let inv = |x: f64| if x > 0. { 1. / x } else { 0. };
+                            let (w, z) = (inv(u), inv(v));
+                            for (x, y) in [(1., 0.), (0., d), (a, d), (0., p.b)] {
+                                let (du, dv) = p.project(x, y);
+                                let raw = x * x * w + y * y * z;
+                                let schur = raw - (x * w + r * y * z).powi(2) / (w + r * r * z);
+                                let projected = du * du * w + dv * dv * z;
+                                assert!((projected - schur).abs() <= 32. * f64::EPSILON * raw);
+                                if r > 0. && d == 0. && x == 1. {
+                                    let limit = r / (p.b + r * u);
+                                    assert!((projected / limit - 1.).abs() < 32. * f64::EPSILON);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let direct = |o: f64, s: f64, [r, a, d]: [f64; 3]| {
             let loss = |b: f64| {
                 let u = b + a;
