@@ -669,3 +669,19 @@ log derivative of this signal across included bins. With constant
 cross section two the derivative has magnitude two. At unit weight
 a column of length one quarter has error four and reaches the threshold
 at sensitivity 2.5. A vanishing signal derivative gives no density scale.
+
+### Rank evidence in the archive
+
+For column j the one-column error floor is 1/δⱼ in parameter units.
+It is the smallest apparent standard error possible from a perturbation
+of this column alone when its companions are exact and it lies in their
+span. For one row of length one quarter the budget is 2ε. The floor is
+1/(2ε) and the certificate ratio is 8ε.
+
+The record carries a floor for each shared and local term in role order.
+A null floor denotes an unrepresentable reciprocal. A missing or unit
+or larger certificate ratio leaves that block uncertified. Its terms
+must all carry the undetermined label. Error queries withhold the
+affected uncertainties. Archives without any rank records retain their
+original labels. Partial blocks, inconsistent widths and nonpositive
+finite floors are invalid.

@@ -329,3 +329,24 @@ fn checked_gain(report: &JointReport) -> Option<f64> {
 ```rust
 assert_eq!(nereids_core::records::JointOptimum::LIMIT, 0.001);
 ```
+## JointRank
+```rust
+use nereids_core::records::JointRank;
+let e = JointRank { minimum_false_error: vec![Some(4.)], certificate_ratio: Some(0.25) };
+assert_eq!(e.minimum_false_error.len(), 1);
+```
+## rank_evidence
+```rust
+use nereids_core::records::{JointReport, JointRank};
+fn shared(r: &JointReport) -> Option<&JointRank> { r.rank_evidence.as_ref() }
+```
+## minimum_false_error
+```rust
+use nereids_core::records::JointRank;
+fn first(e: &JointRank) -> Option<f64> { *e.minimum_false_error.first()? }
+```
+## certificate_ratio
+```rust
+use nereids_core::records::JointRank;
+fn supported(e: &JointRank) -> bool { e.certificate_ratio.is_some_and(|r| r < 1.) }
+```
