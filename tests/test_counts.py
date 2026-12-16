@@ -36,7 +36,7 @@ def _calibration_transfer():
 
     r = fit(calibration=cal)
     plain = fit(family="none", t0_us=0., flight_path_m=10.)
-    assert not plain._report.result_notes.summary
+    assert not plain._report.result_notes.cautions
     assert "no calibration supplied" in plain._report.result_notes.details[0]
     inventory = r.provenance.first_collision
     assert len(inventory.bins) == len(t)
@@ -80,9 +80,12 @@ def _calibration_transfer():
     assert paired.standard_error > 0.
     for result, error in [(r, term), (counts, paired)]:
         summary = result.error_summary
-        notes = result.result_notes["summary"]
-        assert "Reference range unknown" in notes[0]
-        assert "Calibration error for density" in notes[1] and "atoms/barn" in notes[1]
+        notes = result.result_notes
+        assert "Reference range unknown" in notes["cautions"][0]
+        line = notes["details"][0]
+        assert "Calibration error for density" in line and "root mean square" in line
+        tiny = error.standard_error < .01 * summary["estimates"][0]["nominal_se"]
+        assert ("below 1 % of the statistical error" if tiny else "atoms/barn") in line
         assert any("Estimated mean shift" in s for s in result.result_notes["details"])
         assert summary["estimates"][0]["calibration_se"] == error.standard_error
         assert summary["calibration_status"] == result.provenance.calibration_transfer.status
@@ -107,7 +110,7 @@ def _calibration_transfer():
     assert not sensitivity["status"] and "unreliable" in zero["status"]
     narrow = c.as_dict()
     narrow["reference_support"]["window"]["intervals_ev"] = [[1., 2.], [3., 4.]]
-    warning = fit(calibration=narrow)._report.result_notes.summary[0]
+    warning = fit(calibration=narrow)._report.result_notes.cautions[0]
     assert "Sample " in warning and "Reference 1–2, 3–4 eV" in warning and "extends beyond" in warning
     signed = []
     for sign in [-1, 1]:
@@ -715,6 +718,8 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
         mapped = analysis.map(data, analysis.Selection.region([]), project["isotopes"], settings)
         check = mapped.pixel(0, 0)
         assert check.pixel_checks.temperature == "Held"
+        if path == "counts":
+            assert check.pixel_checks.high_deviance is False
         row = check.error_summary["estimates"][0]
         assert row["robust_se"] is None and "map pixels" in row["robust_reason"]
         variance = 1 / 800 + 1 / 1600
@@ -762,6 +767,7 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
             split = np.where(np.arange(bins) < bins // 2, 10, 90)
             poor = nereids.fit_counts(split, beam, project["edges"], c=1., **options)
             caution = poor.error_summary["cautions"][0]
+            assert poor.result_notes["cautions"][0] == caution
             ratio = poor.statistic / poor.degrees_of_freedom
             assert f"Deviance per degree of freedom is {ratio:.2f}" in caution
             assert "depend on each other" in caution and "residuals" in caution

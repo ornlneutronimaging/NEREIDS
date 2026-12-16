@@ -60,15 +60,16 @@ pub fn estimate(digits_limit: usize, value: f64, error: Option<f64>, error_only:
     } else {
         ""
     };
-    let pair = if error_only {
-        decimal(&error_digits)
+    let suffix = if exponent == 0 {
+        String::new()
     } else {
-        format!("{sign}{} ± {}", decimal(digits), decimal(&error_digits))
+        format!("e{exponent}")
     };
-    if exponent == 0 {
-        pair
+    let error = format!("{}{suffix}", decimal(&error_digits));
+    if error_only {
+        error
     } else {
-        format!("({pair}) × 10^{exponent}")
+        format!("{sign}{}{suffix} ± {error}", decimal(digits))
     }
 }
 pub fn number(digits_limit: usize, x: f64) -> String {
@@ -98,10 +99,19 @@ pub fn number(digits_limit: usize, x: f64) -> String {
     }
 }
 
-#[derive(Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct ResultNotes {
-    pub summary: Vec<String>,
+    pub cautions: Vec<String>,
     pub details: Vec<String>,
+    #[serde(skip)]
+    pub visible: usize,
+}
+
+impl ResultNotes {
+    fn show(&mut self, line: String) {
+        self.details.insert(self.visible, line);
+        self.visible += 1;
+    }
 }
 
 fn ranges(intervals: &[[f64; 2]]) -> String {
@@ -121,13 +131,15 @@ fn ranges(intervals: &[[f64; 2]]) -> String {
 
 pub fn calibration(reference: Option<&ReferenceSupport>, roles: &[String]) -> ResultNotes {
     let mut notes = ResultNotes::default();
-    notes.summary.push(match reference {
-        Some(s) => format!(
+    match reference {
+        Some(s) => notes.show(format!(
             "Reference measured over {} eV.",
             ranges(&s.window.intervals_ev)
-        ),
-        None => "Reference range unknown. Check the original calibration.".into(),
-    });
+        )),
+        None => notes
+            .cautions
+            .push("Reference range unknown. Check the original calibration.".into()),
+    }
     if let Some(s) = reference {
         for term in &s.terms {
             reference_probe(&mut notes, term, roles);
@@ -171,16 +183,16 @@ fn coverage(p: &Provenance) -> ResultNotes {
                     );
                 }
                 line += " The sample extends beyond calibration coverage. Check the reference near the sample energies.";
-                notes.summary.push(line);
+                notes.cautions.push(line);
             } else {
                 notes.details.push(line);
             }
         }
         (CalibrationCoverage::Unused, _) => (),
         (_, None) if p.calibration.is_some() => notes
-            .summary
+            .cautions
             .push("Reference range unknown. Check the original calibration.".into()),
-        (_, Some(s)) => notes.summary.push(format!(
+        (_, Some(s)) => notes.cautions.push(format!(
             "Sample coverage unknown. Check against the reference at {} eV.",
             ranges(&s.window.intervals_ev)
         )),
@@ -194,11 +206,32 @@ pub fn map(map: &MapReport) -> ResultNotes {
     acquisition(
         &mut notes,
         &map.provenance,
-        map.reference_ev
-            .iter()
-            .copied()
-            .find(|v| v.is_finite() && *v > 0.),
+        map.reference_ev.iter().copied(),
     );
+    let counts = map.provenance.settings.path == FitPath::Counts;
+    let high = map
+        .status
+        .indexed_iter()
+        .filter(|&(p, &status)| {
+            if status != FITTED || map.termination[p] == ROUNDOFF_CODE {
+                return false;
+            }
+            if counts {
+                map.checks(p.0, p.1).and_then(|c| c.high_deviance) == Some(true)
+            } else {
+                !map.unweighted
+                    && high_chi_square(
+                        Statistic::ChiSquare(map.statistic[p]),
+                        map.degrees_of_freedom[p],
+                    )
+            }
+        })
+        .count();
+    if high != 0 {
+        let metric = if counts { "deviance" } else { "χ²" };
+        let noun = if high == 1 { "pixel" } else { "pixels" };
+        notes.cautions.insert(0, format!("High {metric} in {high} {noun}. Check the residuals for a pattern near the resonance lines."));
+    }
     spread(&mut notes, &map.provenance.thickness);
     if map.provenance.calibration.is_some() {
         notes.details.push("Calibration error not included in pixel errors. Replay a pixel with its data to check the effect.".into());
@@ -214,31 +247,101 @@ fn quantity(name: &str) -> (usize, &'static str) {
     }
 }
 
+fn high_chi_square(statistic: Statistic, n: usize) -> bool {
+    statistic_reference(statistic, n).is_some_and(|r| r.distance > 3.)
+}
+
+pub(crate) fn high_deviance(fit: &FitReport) -> Option<bool> {
+    let Statistic::Deviance(value) = fit.statistic else {
+        return None;
+    };
+    let r = deviance_reference(fit).ok()?;
+    (r.spread > 0.).then_some(value > r.mean + 3. * r.spread)
+}
+
+pub(crate) fn quality_caution(fit: &FitReport) -> Option<String> {
+    if fit.termination == ROUNDOFF {
+        return None;
+    }
+    let n = fit.degrees_of_freedom;
+    let reduced = fit.statistic.reduced(n);
+    match fit.statistic {
+        Statistic::Deviance(_) => {
+            if !fit
+                .pixel_checks
+                .as_ref()
+                .and_then(|c| c.high_deviance)
+                .or_else(|| high_deviance(fit))?
+            {
+                return None;
+            }
+            let ratio = reduced
+                .map(|x| format!("Deviance per degree of freedom is {x:.2}."))
+                .unwrap_or_else(|| "No degrees of freedom remain.".into());
+            Some(format!(
+                "High deviance. {ratio} Counts may depend on each other, or the model may not describe the spectrum. Check the residuals near the resonance lines. The errors do not account for model bias."
+            ))
+        }
+        Statistic::ChiSquare(_)
+            if !fit.errors_scaled_by_residual_variance && high_chi_square(fit.statistic, n) =>
+        {
+            Some(format!(
+                "High χ² per degree of freedom ({}). The data errors may be too small, or the model may not describe the spectrum. Check the residuals near the resonance lines. The errors do not account for model bias.",
+                number(4, reduced?)
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn contribution(fit: &FitReport, name: &str, error: f64) -> String {
+    let (digits, unit) = quantity(name);
+    let e = fit.estimates.iter().find(|e| e.name == name);
+    if let Some(se) = e
+        .and_then(|e| e.standard_error)
+        .filter(|se| se.is_finite() && *se > 0.)
+    {
+        let share = error.abs() / se;
+        if share < 0.01 {
+            return "below 1 % of the statistical error".into();
+        }
+        if share < 0.1 {
+            return format!("about {:.0} % of the statistical error", 100. * share);
+        }
+    }
+    format!(
+        "{} {unit}",
+        estimate(digits, e.map_or(error, |e| e.value), Some(error), true)
+    )
+}
+
 pub fn fit(fit: &FitReport) -> ResultNotes {
     let p = &fit.provenance;
     let mut notes = coverage(p);
-    acquisition(&mut notes, p, Some(fit.reference_energy_ev));
+    acquisition(&mut notes, p, [fit.reference_energy_ev]);
     let transfer = &p.calibration_transfer;
     if transfer.errors.is_empty() {
         let line = format!("Calibration error {}.", omission(&transfer.status));
         if p.calibration.is_some() {
-            notes.summary.push(line);
+            notes.cautions.push(line);
         } else {
             notes.details.push(line);
         }
     }
     for err in &transfer.errors {
-        let (digits, unit) = quantity(&err.name);
-        if let Some(e) = fit.estimates.iter().find(|e| e.name == err.name) {
-            let error = estimate(digits, e.value, Some(err.standard_error), true);
-            notes.summary.push(format!(
-                "Calibration error for {} · {error} {unit}.",
-                err.name
-            ));
-        }
+        let error = contribution(fit, &err.name, err.standard_error);
+        let method = if err.shifts.is_empty() {
+            ""
+        } else {
+            " (root mean square)"
+        };
+        notes.show(format!(
+            "Calibration error for {}{method} · {error}.",
+            err.name
+        ));
     }
     if !transfer.errors.is_empty() {
-        notes.summary.push(
+        notes.details.push(
             "For a counts reference, calibration errors assume independent reference counts."
                 .into(),
         );
@@ -250,7 +353,11 @@ pub fn fit(fit: &FitReport) -> ResultNotes {
     if !matches!(fit.selection, Selection::Pixel(..)) {
         spread(&mut notes, &p.thickness);
     }
-    spectrum_checks(&mut notes, p);
+    let quality = quality_caution(fit);
+    spectrum_checks(&mut notes, p, quality.is_some());
+    if let Some(line) = quality {
+        notes.cautions.insert(0, line);
+    }
     notes
 }
 
@@ -355,17 +462,7 @@ fn reference_errors(notes: &mut ResultNotes, fit: &FitReport) {
                 }
                 String::new()
             }
-            Some(v) => {
-                let value = fit
-                    .estimates
-                    .iter()
-                    .find(|e| e.name == t.name)
-                    .map_or(shift, |e| e.value);
-                format!(
-                    " Error from this source {} {unit}.",
-                    estimate(digits, value, Some(v), true)
-                )
-            }
+            Some(v) => format!(" Error from this source {}.", contribution(fit, &t.name, v)),
         };
         notes.details.push(format!(
             "{heading} · estimated shift in {} {} {unit}.{error}",
@@ -404,7 +501,7 @@ fn spread(notes: &mut ResultNotes, t: &Thickness) {
         );
         if b.flagged {
             line += " Compare smaller regions.";
-            notes.summary.push(line);
+            notes.cautions.push(line);
         } else {
             notes.details.push(line);
         }
@@ -424,18 +521,25 @@ fn spread(notes: &mut ResultNotes, t: &Thickness) {
     }
 }
 
-fn acquisition(notes: &mut ResultNotes, p: &Provenance, actual: Option<f64>) {
+fn acquisition(notes: &mut ResultNotes, p: &Provenance, actual: impl IntoIterator<Item = f64>) {
     if let Some(note) = &p.light_time_note {
-        notes.summary.push(note.clone());
+        notes.cautions.push(note.clone());
     }
-    if let (Some(wanted), Some(used)) = (p.settings.spectrum.reference_ev, actual)
-        && used.is_finite()
-        && used > 0.
-        && used != wanted
-    {
-        notes.summary.push(format!(
-            "The fit used {} eV for normalization in place of the requested {} eV.",
-            number(8, used),
+    let Some(wanted) = p.settings.spectrum.reference_ev else {
+        return;
+    };
+    let mut changed = actual
+        .into_iter()
+        .filter(|&v| v.is_finite() && v > 0. && v != wanted);
+    if let Some(first) = changed.next() {
+        let (lo, hi) = changed.fold((first, first), |(a, b), v| (a.min(v), b.max(v)));
+        let used = if lo == hi {
+            number(8, lo)
+        } else {
+            format!("{}–{}", number(8, lo), number(8, hi))
+        };
+        notes.cautions.push(format!(
+            "Normalization used {used} eV in place of the requested {} eV.",
             number(8, wanted)
         ));
     }
@@ -462,7 +566,7 @@ fn refits(notes: &mut ResultNotes, fit: &FitReport) {
             e.name, signed_value(e.mean_shift)
         ));
         if e.mean_shift.abs() > 0.5 * e.standard_error {
-            notes.summary.push(format!(
+            notes.cautions.push(format!(
                 "The estimated mean shift in {} exceeds half the calibration error.",
                 e.name
             ));
@@ -471,28 +575,36 @@ fn refits(notes: &mut ResultNotes, fit: &FitReport) {
     if paired {
         if transfer.status.contains("asymmetric shifts") {
             notes
-                .summary
+                .cautions
                 .push("Opposite calibration changes give uneven shifts. Check both sides.".into());
         }
         if transfer.status.contains("sample at a bound") {
             notes
-                .summary
+                .cautions
                 .push("A sample parameter reached a limit during the calibration check.".into());
         }
-        notes.details.push("The calibration error combines the root mean square of each pair of shifts in quadrature. The refits vary one direction at a time and miss interactions. This gives no confidence interval.".into());
+        notes.details.push("Both signs count equally. The errors from separate directions add in quadrature. The refits vary one direction at a time and miss interactions. This gives no confidence interval.".into());
     }
     if !transfer.errors.is_empty() {
         notes.details.push("Combine statistical and calibration errors in quadrature only for independent data. A shared open beam makes them dependent.".into());
     }
 }
 
-fn spectrum_checks(notes: &mut ResultNotes, p: &Provenance) {
+fn spectrum_checks(notes: &mut ResultNotes, p: &Provenance, high: bool) {
     let screen = &p.residual_screen;
     if let Some(d) = &screen.deficit {
-        notes.details.push(format!(
+        let window = format!(
             "Data below model over {} eV. Mean residual {} {} across {} bins. Inspect this window first.",
-            ranges(&[d.interval_ev]), number(4,d.mean),screen.units,d.bins
-        ));
+            ranges(&[d.interval_ev]),
+            number(4, d.mean),
+            screen.units,
+            d.bins
+        );
+        if high {
+            notes.cautions.insert(0, window);
+        } else {
+            notes.details.push(window);
+        }
         let risk = match screen.independent_gaussian_union_bound {
             None => "This is a descriptive check. The false-alarm rate is unknown.".to_owned(),
             Some(b) => {

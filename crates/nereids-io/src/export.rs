@@ -248,7 +248,7 @@ impl std::fmt::Display for PixelSummary {
         match self {
             Self::Detailed(c) => write!(
                 f,
-                "Converged: {} · stopped at round-off: {} · failed: {} · masked: {} · cancelled or unvisited: {}\nAmong converged and round-off fits: {} on a bound · {} with undetermined parameters. These counts can overlap.",
+                "Optimizer converged: {} · stopped at round-off: {} · failed: {} · masked: {} · cancelled or unvisited: {}\nAmong converged and round-off fits: {} on a bound · {} with undetermined parameters. These counts can overlap.",
                 c.converged,
                 c.roundoff,
                 c.failed,
@@ -263,9 +263,9 @@ impl std::fmt::Display for PixelSummary {
                 failed,
             } => {
                 if let Some(n) = converged {
-                    write!(f, "Converged: {n}")?;
+                    write!(f, "Optimizer converged: {n}")?;
                 } else {
-                    f.write_str("Converged: unknown")?;
+                    f.write_str("Optimizer converged: unknown")?;
                 }
                 if let Some(n) = saved_total(*total, *converged, *failed) {
                     write!(f, " / {n}")?;

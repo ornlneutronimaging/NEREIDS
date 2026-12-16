@@ -12,10 +12,8 @@ pub(crate) fn summary_card(ui: &mut egui::Ui, result: &crate::fit_display::MapDi
         if result.partial() {
             ui.label(crate::state::MAP_CANCELLED);
         }
+        super::analyze::results::result_notes(ui, result.notes.clone());
         ui.label(result.outcomes().to_string());
-        if let Some(map) = &result.report {
-            super::analyze::results::result_notes(ui, nereids_analysis::presentation::map(map));
-        }
         for line in &result.error_summary.lines {
             ui.label(line);
         }
@@ -717,7 +715,7 @@ pub(crate) fn export_markdown(
         let notes = nereids_analysis::presentation::map(map);
         provenance.extend(
             notes
-                .summary
+                .cautions
                 .into_iter()
                 .chain(notes.details)
                 .map(|s| ("Map".into(), s)),
@@ -754,12 +752,12 @@ pub(crate) fn fit_status(
         )
     } else if result.converged {
         (
-            "Converged",
+            "Optimizer converged",
             crate::theme::ThemeColors::from_ctx(ui.ctx()).success,
         )
     } else {
         (
-            "NOT converged",
+            "Optimizer did not converge",
             crate::theme::ThemeColors::from_ctx(ui.ctx()).error,
         )
     }

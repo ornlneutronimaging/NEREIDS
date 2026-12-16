@@ -42,6 +42,11 @@ def check_residuals(expected, pixel, group, settings):
     assert screen.independent_gaussian_union_bound == pytest.approx(6*np.exp(-2.),rel=1e-5)
     matches = nereids.analysis.residual_coincidences(result, control_maxima=[0., 1., 3.])
     assert "47–50 eV" in " ".join(result.result_notes.details)
+    loud = nereids.analysis.Dataset.transmission(values, [.001] * 8, energies_ev=np.arange(47., 55.))
+    notes = nereids.analysis.fit(loud, pixel, [group], settings).result_notes
+    assert notes.cautions[0].startswith("High χ²")
+    assert "47–50 eV" in notes.cautions[1]
+    assert not any("Data below model" in s for s in notes.details)
     assert any("independent Gaussian" in s and "cannot identify" in s for s in result.result_notes.details)
     assert any("50 eV (inside, isotope included in fit)." in s for s in matches["result_notes"])
     assert not any("used in fit" in s or "matching evaluation in JENDL-5" in s for s in matches["result_notes"])

@@ -165,6 +165,36 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
         assert_eq!(selected.matches("effective open").count(), 1);
         assert!(map_error_summary(&map).lines[0].contains("flagged"));
     }
+    {
+        let mut counts = dataset.clone();
+        counts.measurement = Measurement::Counts {
+            sample: Arc::new(Array3::from_shape_fn((32, 1, 1), |(i, _, _)| {
+                if i < 16 { 10. } else { 90. }
+            })),
+            open_beam: Arc::new(Array3::from_elem((32, 1, 1), 100.)),
+            exposure: Exposure::Override(1.),
+        };
+        let mut cfg = defaults::fit(settings.spectrum.groups.clone(), FitPath::Counts);
+        cfg.spectrum.temperature = Some(Param::Fixed(0.));
+        cfg.spectrum.normalization = defaults::normalization(false, false);
+        cfg.instrument = Some(TransmissionInstrument::NoBroadening);
+        let plane = map(
+            &counts,
+            &Array2::from_elem((1, 1), true),
+            &isotopes,
+            &cfg,
+            None,
+            &progress,
+        )
+        .unwrap();
+        assert_eq!(plane.checks(0, 0).unwrap().high_deviance, Some(true));
+        let mut snapshot = ProjectSnapshot::default();
+        snapshot.reports.map = Some(Arc::new(plane));
+        let stored = dir.path().join("deviance.h5");
+        save_project(&stored, &snapshot).unwrap();
+        let map = load_project(&stored).unwrap().reports.map.unwrap();
+        assert!(presentation::map(&map).cautions[0].starts_with("High deviance in 1 pixel."));
+    }
     let cal = calibrate(&dataset, &pixel, &isotopes, &settings, None, &progress).unwrap();
     let response = calibration::load(cal.calibration.clone()).unwrap();
     project.calibration = Some(cal.calibration.clone());
@@ -225,6 +255,64 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     assert_eq!(transfer.errors.len(), 1, "{}", transfer.status);
     let error = &transfer.errors[0];
     assert_eq!(error.sensitivity.len(), 1);
+    let mut sample = reports.fit.as_deref().unwrap().clone();
+    {
+        let mut p = sample.provenance.as_ref().clone();
+        p.axis = Axis {
+            unit: TofMicroseconds,
+            kind: BinEdges,
+            values: vec![1., 2., 3.],
+        };
+        p.geometry = Geometry {
+            time_zero_us: Some(0.),
+            flight_path_m: Some(10.),
+        };
+        let cal = p.calibration.as_mut().unwrap();
+        cal.time_zero_us = 1.;
+        cal.flight_path_m = 12.;
+        let out = result_energies(&p).unwrap();
+        assert!(out[0].is_nan());
+        let expected = energy_scale(
+            Geometry {
+                time_zero_us: Some(1.),
+                flight_path_m: Some(12.),
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(out[1], expected.energy_ev(2.5));
+    }
+    sample
+        .estimates
+        .iter_mut()
+        .find(|e| e.name == error.name)
+        .unwrap()
+        .standard_error = Some(1.);
+    for (fraction, text) in [
+        (0.009, "below 1 %"),
+        (0.01, "about 1 %"),
+        (0.022, "about 2 %"),
+        (0.1, "atoms/barn"),
+    ] {
+        Arc::make_mut(&mut sample.provenance)
+            .calibration_transfer
+            .errors[0]
+            .standard_error = fraction;
+        let shown = presentation::fit(&sample);
+        let (summary, details) = shown.details.split_at(shown.visible);
+        assert!(
+            summary
+                .iter()
+                .any(|line| line.contains("Calibration error for") && line.contains(text)),
+            "{summary:?}"
+        );
+        assert!(
+            details
+                .iter()
+                .any(|line| line.contains("assume independent reference counts"))
+        );
+    }
+
     assert!(error.standard_error.is_finite() && error.standard_error > 0.);
     let general = reports
         .calibration
