@@ -695,3 +695,11 @@ fn pixels(axis: PixelAxis, config: &TransmissionConfig, y: &[Vec<f64>], s: &[Vec
     Ok(())
 }
 ```
+
+## temperature_retry
+
+```rust
+fn changed(fit: &nereids_transmission::fit::TransmissionFit) -> Option<bool> {
+    fit.temperature_retry.as_ref().map(|r| r.replaced)
+}
+```
