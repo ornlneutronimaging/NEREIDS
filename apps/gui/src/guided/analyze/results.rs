@@ -376,12 +376,15 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             }
         });
     if let Some(r) = report
-        && r.errors_conditional()
+        && r.bound_parameters().next().is_some()
     {
         conditional_errors(
             ui,
             &r.bound_parameters().collect::<Vec<_>>().join(", "),
             &r.default_bound_parameters,
+            r.estimates
+                .iter()
+                .any(|p| p.standard_error.is_some_and(|s| s.is_finite() && s > 0.)),
         );
     }
     if let Some(message) = report.and_then(|r| r.stop_message.as_deref()) {
@@ -422,6 +425,14 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         }
     }
     if let Some(r) = report {
+        if nereids_analysis::missing_residual_scale(r)
+            || r.pixel_checks.is_some()
+            || state.map_cursor.is_some()
+        {
+            for note in nereids_analysis::pixel_error_notes(r) {
+                ui.label(note);
+            }
+        }
         for span in &r.provenance.extensions {
             ui.label(span.to_string());
         }
@@ -467,11 +478,21 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     }
 }
 
-pub(super) fn conditional_errors(ui: &mut egui::Ui, names: &str, defaults: &[String]) {
+pub(super) fn conditional_errors(
+    ui: &mut egui::Ui,
+    names: &str,
+    defaults: &[String],
+    has_errors: bool,
+) {
     if !defaults.is_empty() {
         ui.label(format!("Held by a default bound: {}.", defaults.join(", ")));
     }
-    ui.label(format!("Parameters at a bound ({names}) have no standard error. Other errors assume these values are held constant."));
+    ui.label(format!(
+        "Parameters at a bound ({names}) have no standard error."
+    ));
+    if has_errors {
+        ui.label("Other errors assume these values are held constant.");
+    }
 }
 
 pub(super) fn calibration_summary(

@@ -235,6 +235,24 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
     let mut dropped = 0;
     let fit = fit.map(|mut f: Option<FitReport>| {
         if let Some(f) = &mut f
+            && f.errors_scaled_by_residual_variance
+            && f.statistic
+                .reduced(f.degrees_of_freedom)
+                .is_none_or(|v| v <= 0.)
+        {
+            for e in &mut f.estimates {
+                e.standard_error = None;
+            }
+            for row in &mut f.covariance {
+                row.fill(None);
+            }
+            f.standardized_residuals = None;
+            if let Some(c) = &mut f.pixel_checks {
+                c.interior.clear();
+                c.conditional_covariance.clear();
+            }
+        }
+        if let Some(f) = &mut f
             && f.pixel_checks.as_ref().is_some_and(|c| !checks::fit(f, c))
         {
             f.pixel_checks = None;
@@ -246,6 +264,22 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
         if let Some(m) = &mut m {
             let mut records = std::mem::take(&mut m.pixel_checks);
             validate_map(Some(m))?;
+            if m.unweighted {
+                for (p, &s) in m.status.indexed_iter() {
+                    if s == crate::records::pixel_status::FITTED
+                        && (m.degrees_of_freedom[p] == 0
+                            || !(m.statistic[p].is_finite() && m.statistic[p] > 0.))
+                    {
+                        for e in m.estimates.values_mut() {
+                            e.standard_error[p] = f64::NAN;
+                        }
+                        if let Some(c) = records.get_mut(&(p.0 * m.status.ncols() + p.1)) {
+                            c.interior.clear();
+                            c.conditional_covariance.clear();
+                        }
+                    }
+                }
+            }
             let size = records.len();
             records.retain(|&i, c| checks::map(m, i, c));
             dropped += size - records.len();

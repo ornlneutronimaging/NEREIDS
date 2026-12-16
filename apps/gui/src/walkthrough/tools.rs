@@ -196,6 +196,36 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     state.export_directory = Some(original.path().to_owned());
     state.export_format = crate::state::ExportFormat::Markdown;
     feedback::export(state);
+    let archive = tempfile::tempdir().unwrap();
+    state.export_directory = Some(archive.path().to_owned());
+    state.export_format = crate::state::ExportFormat::Hdf5;
+    feedback::export(state);
+    {
+        let file = hdf5::File::open(archive.path().join("nereids_results.hdf5")).unwrap();
+        let current = state.spatial_result.as_ref().unwrap();
+        let records = current.report.as_ref().unwrap();
+        let read = |key: &str| file.dataset(key).unwrap().read_raw::<u8>().unwrap();
+        assert_eq!(
+            read("errors/pixel_checks"),
+            serde_json::to_vec(&records.pixel_checks).unwrap()
+        );
+        assert_eq!(
+            read("errors/names"),
+            serde_json::to_vec(&records.names).unwrap()
+        );
+        assert_eq!(
+            read("errors/bound_0"),
+            records.estimates[&records.names[0]]
+                .bound
+                .iter()
+                .copied()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            read("errors/summary"),
+            serde_json::to_vec(&current.error_summary).unwrap()
+        );
+    }
     let report = std::fs::read_to_string(original.path().join("nereids_report.md")).unwrap();
     assert!(report.contains("(natural, F=0.91754"), "{report}");
     assert_eq!(

@@ -354,3 +354,46 @@ pub fn export_markdown_summary(
 
     Ok(())
 }
+
+/// Attach fitted error classifications to the HDF5 map export.
+///
+/// Names and checks are JSON byte arrays. Target indices refer to the names in order.
+/// Bound planes use zero for free, one for lower, two for upper and three for a held value.
+#[cfg(feature = "hdf5")]
+pub fn export_error_records(
+    path: &Path,
+    map: &crate::records::MapReport,
+    summary: &[u8],
+) -> Result<(), IoError> {
+    let failure = |e: hdf5::Error| IoError::Hdf5Error(e.to_string());
+    let file = hdf5::File::open_rw(path).map_err(failure)?;
+    let group = file.create_group("errors").map_err(failure)?;
+    let write = |name: &str, bytes: &[u8]| {
+        group
+            .new_dataset_builder()
+            .with_data(bytes)
+            .deflate(4)
+            .create(name)
+            .map_err(failure)
+    };
+    let json = |e: serde_json::Error| IoError::WriteError(e.to_string());
+    write("summary", summary)?;
+    write("names", &serde_json::to_vec(&map.names).map_err(json)?)?;
+    write(
+        "pixel_checks",
+        &serde_json::to_vec(&map.pixel_checks).map_err(json)?,
+    )?;
+    let plane = |name: &str, values: &Array2<u8>| {
+        group
+            .new_dataset::<u8>()
+            .shape(values.dim())
+            .create(name)
+            .and_then(|ds| ds.write_raw(&values.iter().copied().collect::<Vec<_>>()))
+            .map_err(failure)
+    };
+    plane("status", &map.status)?;
+    for (i, name) in map.names.iter().enumerate() {
+        plane(&format!("bound_{i}"), &map.estimates[name].bound)?;
+    }
+    Ok(())
+}

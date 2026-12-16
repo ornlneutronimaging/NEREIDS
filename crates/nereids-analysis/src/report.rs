@@ -1,6 +1,8 @@
 use crate::*;
+mod summary;
 use ndarray::Array2;
 use std::collections::BTreeMap;
+pub use summary::*;
 
 #[derive(Debug, PartialEq)]
 pub struct GaussianReference {
@@ -351,6 +353,15 @@ pub(crate) fn calibration_report(
         },
         reference_energy_ev: s.reference_energy_ev,
     }
+}
+
+fn converged(map: &MapReport, p: (usize, usize)) -> bool {
+    map.status[p] == FITTED && map.termination[p] != ROUNDOFF_CODE
+}
+
+/// Select fitted pixels that did not stop at deviance round-off.
+pub fn converged_mask(map: &MapReport) -> Array2<bool> {
+    Array2::from_shape_fn(map.status.dim(), |p| converged(map, p))
 }
 
 pub fn map_mean(values: &Array2<f64>, converged: &Array2<bool>) -> Option<f64> {

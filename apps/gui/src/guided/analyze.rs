@@ -181,8 +181,8 @@ pub(super) fn spectrum_view(ui: &mut egui::Ui, state: &mut AppState, height: f32
 }
 
 mod selection;
-use selection::{fit_blocked, target_name};
 pub(crate) use selection::run_selected;
+use selection::{fit_blocked, target_name};
 
 fn ensure_selected_pixel(state: &mut AppState) {
     if state.selected_pixel.is_some() {
@@ -520,6 +520,11 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
                 ui,
                 &report.bound_parameters.join(", "),
                 &report.default_bound_parameters,
+                report
+                    .standard_errors
+                    .iter()
+                    .flatten()
+                    .any(|s| s.is_finite() && *s > 0.),
             );
         }
         if let Some(p) = state

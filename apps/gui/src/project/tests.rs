@@ -349,7 +349,11 @@ fn test_declared_mask_must_match_data() {
     gui.get_by_label_contains("1 × 1");
     gui.get_by_label("Fit settings");
     gui.get_by_label("Fit report");
-    gui.get_by_label("Map report");
+    gui.get_by_label("Map report").click_accesskit();
+    gui.run_steps(5);
+    gui.get_by_label("Pixel error checks not evaluated.");
+    gui.get_by_label("Map report").click_accesskit();
+    gui.run_steps(5);
     gui.get_by_label("Calibration report");
     let s = &mut gui.state_mut().state;
     assert!(s.project_file_path.is_none() && s.file_dead_pixels.is_none());
@@ -475,6 +479,20 @@ fn independent_panel_settings_and_session_calibration() {
         }));
         state_from_snapshot(load_project(&external).unwrap(), &mut loaded, &external).unwrap();
         assert!(loaded.archived_checks.is_none());
+        {
+            use egui_kittest::{Harness, kittest::Queryable};
+            let mut legacy = load_project(&external).unwrap();
+            legacy.density_maps = Some(vec![Array2::from_elem((1, 1), 0.001)]);
+            legacy.converged_map = Some(Array2::from_elem((1, 1), true));
+            legacy.reports.map = None;
+            let mut restored = AppState::default();
+            state_from_snapshot(legacy, &mut restored, &external).unwrap();
+            let display = restored.spatial_result.as_deref().unwrap();
+            let mut card = Harness::builder()
+                .build_ui(|ui| crate::guided::result_widgets::summary_card(ui, display));
+            card.run_steps(2);
+            card.get_by_label("Pixel error checks not evaluated.");
+        }
         assert!(loaded.exposure().is_err());
         assert_eq!(loaded.temperature_k, (!fit).then_some(t));
         assert_eq!(

@@ -12,47 +12,36 @@ class BankSpectrum:
     @property
     def counts(self) -> NDArray[np.uint64]:
         """Event counts per TOF bin (length = n_bins)."""
-        ...
     @property
     def dropped_non_finite(self) -> int:
         """Events on kept pulses dropped for non-finite TOF."""
-        ...
     @property
     def dropped_tof_range(self) -> int:
         """Events on kept pulses dropped for TOF outside the window."""
-        ...
     @property
     def events_kept(self) -> int:
         """Events on kept pulses inside the TOF window."""
-        ...
     @property
     def events_total(self) -> int:
         """Total events recorded in the bank."""
-        ...
     @property
     def pulse_time_offset_iso(self) -> str | None:
         """ISO-8601 epoch of the pulse clock when recorded."""
-        ...
     @property
     def pulses_kept(self) -> int:
         """Pulses inside keep_intervals (= pulses_total when unfiltered)."""
-        ...
     @property
     def pulses_total(self) -> int:
         """Total pulses recorded in the bank."""
-        ...
     @property
     def tof_edges_us(self) -> NDArray[np.float64]:
         """TOF bin edges in microseconds (length = n_bins + 1)."""
-        ...
-
 class Calibration:
     """Reference geometry, instrument resolution and their fitted covariance."""
     @property
     def active_bounds(self) -> list[str]: ...
     def as_dict(self, /) -> dict:
         """Return a calibration record suitable for JSON storage."""
-        ...
     @property
     def covariance(self) -> list[list[float | None]]: ...
     @property
@@ -74,6 +63,8 @@ class CountsFit:
     default_bound_parameters: list[str]
     errors_conditional: bool
     provenance: Any
+    pixel_checks: dict | None
+    error_notes: list[str]
     fitted_calibration: Calibration | None
     detected_count: int
     exposure_source: str | None
@@ -147,6 +138,7 @@ class TransmissionDidNotConverge(FitDidNotConverge): ...
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
     provenance: Any
+    error_summary: dict | None
     default_bound_parameters: list[str]
     extensions: list[dict[str, str | float]]
     def __init__(
@@ -304,7 +296,6 @@ class NexusData:
     def tof_edges_us(self) -> NDArray[np.float64] | None:
         """Measured TOF bin edges in microseconds when present."""
         ...
-
 class NexusMetadata:
     """Result of probing a NeXus file for available data."""
     @property
@@ -331,7 +322,6 @@ class NexusMetadata:
     def tof_offset_ns(self) -> float | None:
         """TOF offset in nanoseconds, if present."""
         ...
-
 class ResonanceData:
     """Evaluated resonance parameters for one isotope."""
     @property
@@ -390,7 +380,6 @@ class RunHealth:
     def pause_fraction(self) -> float | None:
         """Time-weighted fraction of the run spent paused, if the pause PV is present."""
         ...
-
 class RunLog:
     """Transition log for a slow-control PV at `/entry/DASlogs/<pv>`."""
     @property
@@ -472,6 +461,8 @@ class TransmissionFit:
     default_bound_parameters: list[str]
     errors_conditional: bool
     provenance: Any
+    pixel_checks: dict | None
+    error_notes: list[str]
     detected_count: int
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool
@@ -530,6 +521,7 @@ class TransmissionFit:
 class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
     provenance: Any
+    error_summary: dict | None
     default_bound_parameters: list[str]
     extensions: list[dict[str, str | float]]
     @property

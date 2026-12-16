@@ -33,9 +33,55 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
         reason: ReleaseFailure::Sensitive,
     });
     map.pixel_checks.insert(0, saved.clone());
+    let name = map.names[0].clone();
+    let previous = map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)];
+    map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = f64::NAN;
+    let summary = map_error_summary(map);
+    assert_eq!(summary.counts["temperature starts"]["failed"], 1);
+    assert_eq!(summary.counts[&name]["sensitive to a limit"], 1);
+    assert_eq!(summary.counts[&name]["without usable error"], 1);
+    assert!(
+        summary
+            .lines
+            .iter()
+            .any(|s| s.contains("pixels in the mean without a usable error 1 of 1"))
+    );
+    map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = previous;
     let report = predict_pixel(data, isotopes, map, 0, 0).unwrap();
     assert_eq!(report.pixel_checks.as_ref(), Some(&saved));
+    assert_eq!(saved_pixel_notes(map, (0, 0)), pixel_error_notes(&report));
+    assert!(pixel_error_notes(&report)[0].contains("sensitive to a limit for temperature"));
+    let RetryStatus::Attempted(retry) = &mut map.pixel_checks.get_mut(&0).unwrap().temperature
+    else {
+        panic!()
+    };
+    retry.second = retry.first.clone();
+    retry.compared_losses = Some([12., 6.]);
+    retry.variance = None;
+    assert!(
+        saved_pixel_notes(map, (0, 0))
+            .join(" ")
+            .contains("no comparison was possible")
+    );
+    assert_eq!(
+        map_error_summary(map).counts["temperature starts"]["not comparable"],
+        1
+    );
+    map.pixel_checks.get_mut(&0).unwrap().temperature = RetryStatus::TooNarrow;
+    assert_eq!(
+        map_error_summary(map).counts["temperature starts"]["skipped"],
+        1
+    );
+    assert!(
+        saved_pixel_notes(map, (0, 0))
+            .join(" ")
+            .contains("too narrow")
+    );
     map.pixel_checks.clear();
+    map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = f64::NAN;
+    assert_eq!(map_error_summary(map).counts[&name]["unavailable"], 1);
+    map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = previous;
+    assert_eq!(map_error_summary(map).counts[&name]["not evaluated"], 1);
     assert!(
         predict_pixel(data, isotopes, map, 0, 0)
             .unwrap()
