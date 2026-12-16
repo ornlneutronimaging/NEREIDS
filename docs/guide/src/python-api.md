@@ -372,23 +372,37 @@ The mean, RMS and largest absolute residual use the stated weighting.
 Small residuals on reference lines cannot verify the assumed pulse elsewhere.
 For unbounded point responses, each interval retains at least 99% of the normalized response on the level-zero response grid without resonance refinement. This share is relative to the truncated grid and can overstate coverage of the full pulse. `minimum_response_share` gives the smallest retained share across the points. Binned support uses the common evaluation limit at the configured temperature.
 
-Analysis reports expose `result_notes.summary` and `result_notes.details`.
-The fit and map convenience functions return these lists in a `result_notes`
-dictionary. Calibration statistics and MCP results use the same dictionary.
-The GUI shows the summary above **Checks and error details**. The Markdown
-map report includes both lists.
+Read `result_notes.cautions` first, then `result_notes.details`. The fit and
+map convenience functions, calibration statistics and MCP results return
+these two lists in a `result_notes` dictionary. The Markdown map report
+includes both. The GUI shows the cautions above **Optimizer converged**.
+That label describes the optimizer. Check the residuals for agreement
+with the data. The cautions name early bins omitted at the light-time
+cutoff and give any replacement for a requested normalization energy.
+
+A fit more than three standard deviations above its reference leads with
+a caution and the window of largest deficit, when available. Otherwise the
+window stays under **Checks and error details**. Weighted transmission uses
+the χ² reference for the remaining degrees of freedom. Paired counts use
+the conditional binomial deviance reference without a fitting adjustment.
+Unweighted fits, stops at round-off and fits without a reference are
+excluded. The map counts flagged pixels. For count maps the saved pixel
+check `high_deviance` is absent when unavailable, including in older files.
+
+The GUI keeps the calibration contribution visible. Contributions below
+1 % of the statistical error are described by this limit. From 1 % to
+below 10 %, the summary gives an approximate percentage. Larger contributions
+use the units of the fitted value. See **Checks and error details** for the
+assumption about independent reference counts. The numerical errors remain
+in `provenance.calibration_transfer.errors` and
+`provenance.calibration_transfer.reference_terms` in Python and MCP.
 
 Compare the sample intervals with the measured reference intervals and
 the energy range sampled by the instrument response. A gap between reference
 windows can leave part of the sample outside calibration coverage. Treat an
 unknown range as unverified. Read the calibration error separately from the
-statistical error. The sample is refitted for opposite shifts along each
-calibration direction. Each pair gives a root mean square shift. The
-calibration error combines these in quadrature. The signed shifts and
-estimated mean help reveal asymmetry. The check misses interactions
-and gives no confidence interval. It assumes independent counts for a
-counts reference. A shared open beam makes the sample and reference
-dependent. Pixel error planes omit calibration uncertainty.
+statistical error. Calibration errors for a counts reference assume
+independent reference counts. Pixel errors omit calibration uncertainty.
 
 Check `result.provenance.calibration_coverage` for the sample window.
 `extrapolated` flags a measured interval or response envelope outside the
