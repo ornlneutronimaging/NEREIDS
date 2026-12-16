@@ -199,3 +199,11 @@ fn stopped(error: &CountsError) -> Option<&CountsStop> {
     }
 }
 ```
+
+## conditional_covariance
+
+```rust
+fn variance(fit: &nereids_counts::CountsFit) -> Option<f64> {
+    fit.conditional_covariance()[0][0]
+}
+```

@@ -118,6 +118,7 @@ pub struct CountsData {
 pub struct CountsFit {
     /// Local distance in standard errors when the search exhausted its steps.
     pub remaining_se: Option<f64>,
+    /// Withheld pixel errors by parameter index and limiting term, absent outside maps.
     pub bound_effects: Option<Vec<nereids_core::records::BoundEffect>>,
     pub termination: CountsTermination,
     pub fitted_calibration: Option<crate::Calibration>,
@@ -389,6 +390,7 @@ pub struct CountPrediction {
 }
 
 impl CountsFit {
+    /// Returns the inverse information with active parameters held at their limits.
     pub fn conditional_covariance(&self) -> &[Vec<Option<f64>>] {
         &self.covariance
     }
