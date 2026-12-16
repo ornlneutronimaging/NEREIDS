@@ -1,5 +1,6 @@
 use super::{EnergyScale, ModelError, Resolution};
 
+use nereids_core::records::ScatteringLimit;
 use nereids_physics::resolution::DetectorQuadrature;
 
 pub(super) struct BinResponse {
@@ -131,20 +132,33 @@ fn interpolate(points: &[(f64, f64)], time: f64) -> f64 {
 }
 
 impl super::TransmissionModel<'_> {
-    pub(crate) fn pre_origin_fraction(
+    pub(crate) fn support(
         &self,
         p: &[f64],
         mask: Option<&[bool]>,
-    ) -> Result<f64, ModelError> {
-        let Some(edges) = &self.edges else {
-            return Ok(0.);
-        };
+    ) -> Result<(f64, f64), ModelError> {
         let full = self.expand(p)?;
         let v = super::Values::new(&full, self.plans.len());
         let resolution = self
             .layout
             .instrument
             .build(v.widths, v.scale.flight_path_m)?;
+        let mut minimum = f64::INFINITY;
+        let Some(edges) = &self.edges else {
+            let mut maximum = 0_f64;
+            for (i, &t) in self.times_us.iter().enumerate() {
+                if !mask.is_some_and(|m| m[self.row(i)]) {
+                    let e = ScatteringLimit::energy_at(v.scale, t);
+                    minimum = minimum.min(e);
+                    maximum = maximum.max(e);
+                }
+            }
+            if minimum.is_finite() {
+                minimum = resolution.energy_bounds(minimum, maximum)?.0;
+            }
+            return Ok((0., minimum));
+        };
+        let nominal = EnergyScale::nominal(v.scale.flight_path_m);
         let flight: Vec<_> = edges.iter().map(|t| t - v.scale.t0_us).collect();
         let mut largest = 0.0_f64;
         let mut i = 0;
@@ -160,7 +174,8 @@ impl super::TransmissionModel<'_> {
             }
             let w = resolution.detector_window(&flight[start..=i], self.pre_origin_limit)?;
             largest = largest.max(w.max_pre_origin_fraction);
+            minimum = minimum.min(ScatteringLimit::energy_at(nominal, w.bounds.1));
         }
-        Ok(largest)
+        Ok((largest, minimum))
     }
 }

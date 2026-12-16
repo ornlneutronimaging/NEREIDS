@@ -83,6 +83,10 @@ def test_weighted_normalization_and_fit_window():
                                   family="none", t0_us=0., flight_path_m=10., fix_densities=True, temperature_k=0.,
                                   excluded=[False, False, False, True], normalization=[(1., 0., 5.), 0., 0.])
     assert fit.normalization[0] == pytest.approx((.25 + 2/16 + 3) / (.25 + 1/16 + 1))
+    masked = nereids.fit_transmission([110., 120., 130., 900.], [1., 2., 3., np.nan], sigma,
+        [(isotope[0][0], 0.)], family="none", t0_us=0., flight_path_m=10., fix_densities=True,
+        temperature_k=0., excluded=[False, False, False, True], normalization=[(1., 0., 5.), 0., 0.])
+    assert masked._report.provenance.scattering_limit is None
     i = fit.roles.index("normalization coefficient 1")
     cov = np.asarray(fit.covariance)
     assert cov.shape == (len(fit.roles), len(fit.roles))

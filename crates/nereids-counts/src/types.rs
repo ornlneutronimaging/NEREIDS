@@ -117,6 +117,7 @@ pub struct CountsFit {
     pub fitted_calibration: Option<crate::Calibration>,
     /// Largest flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.
     pub max_pre_origin_fraction: f64,
+    pub minimum_energy_ev: f64,
     pub parameter_names: Vec<String>,
     pub uniform_fallback_bins: usize,
     pub residuals: Vec<f64>,

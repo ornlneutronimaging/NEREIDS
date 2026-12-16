@@ -14,7 +14,9 @@ pub use crate::model::ModelError;
 pub use nereids_physics::calibration::{Calibration, CalibrationBound, CalibrationRole};
 
 mod error;
+mod support;
 pub use error::{LastIterate, TransmissionError};
+pub use support::predict_transmission_at_level;
 
 pub struct TransmissionConfig<'a> {
     /// Maximum fraction of a flat-flux bin originating before zero flight time.
@@ -63,6 +65,7 @@ pub struct Estimate {
 pub struct TransmissionFit {
     pub region_warning: Option<&'static str>,
     pub max_pre_origin_fraction: f64,
+    pub minimum_energy_ev: f64,
     pub undetermined: Vec<Role>,
     pub dropped_infinite_sigma: usize,
     pub bin_averaged: bool,
@@ -388,14 +391,17 @@ impl<'a> Prepared<'a> {
         }
         let parameters = self.estimates(&fit.state, &fit.covariance, &fit.undetermined);
         let mut max_pre_origin_fraction = 0.0_f64;
+        let mut minimum_energy_ev = f64::INFINITY;
         for (range, model) in &self.segments {
             let mask = data.excluded.map(|m| &m[range.clone()]);
-            max_pre_origin_fraction =
-                max_pre_origin_fraction.max(model.pre_origin_fraction(p, mask)?);
+            let (fraction, minimum) = model.support(p, mask)?;
+            max_pre_origin_fraction = max_pre_origin_fraction.max(fraction);
+            minimum_energy_ev = minimum_energy_ev.min(minimum);
         }
         Ok(TransmissionFit {
             region_warning: None,
             max_pre_origin_fraction,
+            minimum_energy_ev,
             undetermined: self
                 .entries
                 .iter()
@@ -422,7 +428,7 @@ impl<'a> Prepared<'a> {
 impl crate::lm::Model for Prepared<'_> {
     fn pre_origin_binding(&self, p: &[f64], limit: f64) -> Result<bool, ModelError> {
         for (_, model) in &self.segments {
-            if model.pre_origin_fraction(p, None)? >= limit * (1. - f64::EPSILON.sqrt()) {
+            if model.support(p, None)?.0 >= limit * (1. - f64::EPSILON.sqrt()) {
                 return Ok(true);
             }
         }
@@ -595,14 +601,14 @@ pub fn predict_sampled_transmission(
     predict_transmission_at_level(times_us, bin_edges_us, incident_flux, config, 0)
 }
 
-/// Evaluates the sampled transmission at a solver quadrature level from zero through five.
-pub fn predict_transmission_at_level(
+/// Evaluates the sampled transmission and the lowest retained energy in eV.
+pub fn predict_with_support(
     times_us: &[f64],
     bin_edges_us: Option<&[f64]>,
     incident_flux: Option<&[(f64, f64)]>,
     config: &TransmissionConfig<'_>,
     level: usize,
-) -> Result<Vec<f64>, TransmissionError> {
+) -> Result<(Vec<f64>, f64), TransmissionError> {
     if level > 5 {
         return Err(TransmissionError::InvalidInput);
     }
@@ -617,13 +623,9 @@ pub fn predict_transmission_at_level(
         None,
     )
     .map_err(TransmissionError::from)?;
-    let start = config
-        .layout
-        .free_parameters()
-        .into_iter()
-        .map(|(_, x, _)| x)
-        .collect::<Vec<_>>();
-    model.predict(&start).map_err(TransmissionError::from)
+    let free = config.layout.free_parameters();
+    let start: Vec<_> = free.iter().map(|x| x.1).collect();
+    Ok((model.predict(&start)?, model.support(&start, None)?.1))
 }
 
 pub fn predict_at_level(
@@ -778,6 +780,7 @@ pub fn calibrate_transmission_with_control(
             bound_parameters: fit.bound_parameters().map(str::to_owned).collect(),
             uniform_fallback_bins: 0,
             max_pre_origin_fraction: fit.max_pre_origin_fraction,
+            minimum_energy_ev: fit.minimum_energy_ev,
             threads_used: 1,
             statistic: FitStatistic::ChiSquare(fit.chi_square),
             degrees_of_freedom: fit.degrees_of_freedom,

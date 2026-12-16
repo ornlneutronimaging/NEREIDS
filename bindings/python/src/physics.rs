@@ -1,4 +1,5 @@
 use super::core::PyResonanceData;
+use nereids_analysis::ScatteringLimit;
 use nereids_physics::calibration::Calibration;
 use nereids_physics::doppler;
 use nereids_physics::resolution::ikeda_carpenter::{
@@ -247,6 +248,25 @@ impl PyIkedaCarpenter {
     }
 }
 
+fn cross_section_arrays<'py>(
+    py: Python<'py>,
+    energies: &[f64],
+) -> PyResult<impl Fn(Vec<f64>) -> PyResult<Bound<'py, PyArray1<f64>>> + use<'py>> {
+    let limit = energies.first().copied().and_then(ScatteringLimit::at);
+    super::analysis::warn_scattering(py, limit.as_ref())?;
+    let provenance = PyDict::new(py);
+    provenance.set_item(
+        "scattering_limit",
+        limit.map(|l| super::analysis::record(py, &l)).transpose()?,
+    )?;
+    let class = py.import("nereids.analysis")?.getattr("_Prediction")?;
+    Ok(move |values| {
+        let array = PyArray1::from_vec(py, values).call_method1("view", (&class,))?;
+        array.setattr("provenance", &provenance)?;
+        Ok(array.cast_into()?)
+    })
+}
+
 /// Compute cross-sections at given energies for an isotope.
 ///
 /// # Arguments
@@ -291,11 +311,12 @@ fn cross_sections<'py>(
     }
 
     let dict = pyo3::types::PyDict::new(py);
-    dict.set_item("total", PyArray1::from_vec(py, total))?;
-    dict.set_item("elastic", PyArray1::from_vec(py, elastic))?;
-    dict.set_item("capture", PyArray1::from_vec(py, capture))?;
-    dict.set_item("fission", PyArray1::from_vec(py, fission))?;
-    dict.set_item("reaction", PyArray1::from_vec(py, reaction))?;
+    let array = cross_section_arrays(py, e_slice)?;
+    dict.set_item("total", array(total)?)?;
+    dict.set_item("elastic", array(elastic)?)?;
+    dict.set_item("capture", array(capture)?)?;
+    dict.set_item("fission", array(fission)?)?;
+    dict.set_item("reaction", array(reaction)?)?;
     Ok(dict)
 }
 
@@ -444,10 +465,7 @@ fn doppler_broaden<'py>(
             }
         })
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-    Ok(PyArray1::from_vec(
-        py,
-        values.into_iter().map(select).collect(),
-    ))
+    cross_section_arrays(py, e)?(values.into_iter().map(select).collect())
 }
 
 /// Apply Gaussian resolution broadening to a cross-section or spectrum array.

@@ -391,6 +391,9 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
             .partial_cmp(&b.peak_snr)
             .unwrap_or(std::cmp::Ordering::Equal)
     }) {
+        if let Some(limit) = &best.provenance.scattering_limit {
+            ui.label(&limit.warning);
+        }
         let snr_str = format!("{}σ", q::NUMBER.value(best.peak_snr));
         let energy_str = q::ENERGY.with_unit(best.peak_energy_ev);
         design::stat_row(

@@ -316,6 +316,15 @@ impl<'a> Prepared<'a> {
 }
 
 impl<'a> CountsModel<'a> {
+    pub(crate) fn minimum_energy_ev(&self) -> f64 {
+        self.prepared
+            .quadratures
+            .iter()
+            .filter_map(|q| q.grid.cell_boundaries().last())
+            .map(|&t| nereids_core::records::ScatteringLimit::energy_at(self.prepared.nominal, t))
+            .fold(f64::INFINITY, f64::min)
+    }
+
     pub(crate) fn max_pre_origin_fraction(&self) -> f64 {
         self.prepared
             .quadratures
