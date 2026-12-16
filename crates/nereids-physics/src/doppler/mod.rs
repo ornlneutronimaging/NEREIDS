@@ -299,6 +299,7 @@ fn narrow_kernel(
             ((right[i] - center[i]) + (left[i] - center[i])) / h / h
         }))
     };
+    let mut peak = [0.0_f64; CHANNELS];
     let mut coarse = curvature(h)?;
     let mut previous: Option<[f64; CHANNELS]> = None;
     for _ in 0..16 {
@@ -316,12 +317,24 @@ fn narrow_kernel(
         let fourth_u2: [f64; CHANNELS] =
             std::array::from_fn(|i| 4.0 * (coarse[i] - fine[i]) * (u / h).powi(2));
         let slope = std::array::from_fn(|i| second[i] + fourth_u2[i] / 4.0);
+        for i in 0..CHANNELS {
+            peak[i] = peak[i].max(slope[i].abs());
+        }
+        let roundoff = center.map(|x| 32.0 * f64::EPSILON * x.abs() / h / h);
         if previous.is_some_and(|last| {
-            (0..CHANNELS).all(|i| {
-                let roundoff = 32.0 * f64::EPSILON * center[i].abs() / h / h;
-                (slope[i] - last[i]).abs() <= 1e-5 * slope[i].abs() + roundoff
-            })
+            (0..CHANNELS).all(|i| (slope[i] - last[i]).abs() <= 1e-5 * slope[i].abs() + roundoff[i])
         }) {
+            if 32. * f64::EPSILON * v * v / h / h > 1e-5
+                && (0..CHANNELS).any(|i| roundoff[i] > 1e-5 * peak[i])
+            {
+                return if temperature_k > 0. {
+                    Ok(None)
+                } else {
+                    Err(CrossSectionError::Derivative(format!(
+                        "unresolved narrow-kernel derivative for {energy} eV at 0 K: round-off exceeds tolerance"
+                    )))
+                };
+            }
             let factor = BOLTZMANN_EV_PER_K / (4.0 * plan.material.awr);
             let derivative = slope.map(|d| d * factor);
             let value: [f64; CHANNELS] = std::array::from_fn(|i| {
@@ -333,6 +346,9 @@ fn narrow_kernel(
         }
         previous = Some(slope);
         coarse = fine;
+    }
+    if temperature_k > 0. {
+        return Ok(None);
     }
     Err(failure(
         v + h,
