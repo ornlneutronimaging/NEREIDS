@@ -41,6 +41,7 @@ pub(super) fn round_trip() {
         shared_bounds: vec![Bound::Free],
         shared_covariance: vec![vec![0.25]],
         pixels: vec![JointPixel {
+            error_checks: Default::default(),
             index: 0,
             local: vec![JointValue::Estimate(0.5)],
             data_do_not_determine: vec![],
@@ -135,6 +136,36 @@ pub(super) fn round_trip() {
         let bytes = serde_json::to_vec(&bad).unwrap();
         assert!(serde_json::from_slice::<MapReport>(&bytes).is_err());
     }
+    use crate::records::JointErrorCheck;
+    let mut sensitive = joint.clone();
+    sensitive.pixels[0]
+        .error_checks
+        .insert(key.clone(), JointErrorCheck::Withheld(vec!["slope".into()]));
+    assert!(sensitive.validate().is_err());
+    sensitive.shared_bounds[0] = Bound::Lower;
+    sensitive.shared_covariance[0][0] = 0.;
+    sensitive.pixels[0].loading[0][0] = 0.;
+    m.set_joint(sensitive.clone()).unwrap();
+    assert_eq!(m.estimates[name].value[[0, 0]], 0.5);
+    assert!(m.estimates[name].standard_error[[0, 0]].is_nan());
+    assert_eq!(sensitive.pixels[0].covariance[0][0], 1.);
+    assert_eq!(sensitive.spatial_estimate(0, &[(0, 1.)]), Some((0.5, None)));
+    let mut checked = joint.clone();
+    checked.pixels[0].error_checks.insert(
+        key.clone(),
+        JointErrorCheck::Profile {
+            lower: Some("density limit".into()),
+            upper: None,
+        },
+    );
+    m.set_joint(checked.clone()).unwrap();
+    assert_eq!(m.estimates[name].standard_error[[0, 0]], 2_f64.sqrt());
+    let roundtrip: JointReport =
+        serde_json::from_slice(&serde_json::to_vec(&checked).unwrap()).unwrap();
+    assert_eq!(
+        roundtrip.pixels[0].error_checks,
+        checked.pixels[0].error_checks
+    );
     let mut weak = joint.clone();
     weak.pixels[0].data_do_not_determine.push(key.clone());
     m.set_joint(weak).unwrap();
@@ -148,6 +179,34 @@ pub(super) fn round_trip() {
     joint.pixels[0].loading[0][0] = 0.;
     joint.damped_pixels = 0;
     joint.max_damping = 0.;
+    let mut forbidden = joint.clone();
+    forbidden.names[0] = "temperature".into();
+    assert!(m.set_joint(forbidden).is_err());
+    joint.names.insert(1, "temperature".into());
+    joint.roles.insert(1, JointRole::Fixed);
+    joint.fixed.push(300.);
+    for k in 1..8 {
+        joint.names.push(format!("constant {k}"));
+        joint.roles.push(JointRole::Fixed);
+        joint.fixed.push(0.);
+    }
+    let mut settings = vec![
+        (0.5, None, None),
+        (300., Some(300.), Some(300.)),
+        (0., Some(-1.), Some(1.)),
+    ];
+    settings.extend([(0., Some(0.), Some(0.)); 7]);
+    joint.inputs = Some(crate::records::JointInputs {
+        settings,
+        reference: Some(4.),
+        evaluations: vec![vec![("Fe-56".into(), 1., "a".repeat(32))]],
+        response: "gaussian".into(),
+        moderator: None,
+        grid_tolerance: 0.1,
+        max_iterations: 80,
+        pixels: vec![("counts".into(), 3)],
+    });
+    let inputs = joint.inputs.clone();
     m.set_joint(joint).unwrap();
     let mut invalid_plane = m.clone();
     invalid_plane
@@ -172,6 +231,8 @@ pub(super) fn round_trip() {
         };
         assert!(matches!(j.pixels[0].local[0], JointValue::NoSampleCounts));
         assert_eq!(j.indices().no_sample_counts, (1, vec![0]));
+        assert_eq!(j.inputs, inputs);
+        assert_eq!(m.uniform_fallback_bins[[0, 0]], 3);
         assert!(j.local_error(0, 0).is_none());
         assert!(j.spatial_estimate(0, &[(0, 1.)]).is_none());
         assert!(m.estimates[&j.names[0]].value[[0, 0]].is_nan());

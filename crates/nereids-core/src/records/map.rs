@@ -285,9 +285,12 @@ impl MapReport {
         self.refinement_level = Array2::zeros(self.status.dim());
         self.reference_ev = Array2::from_elem(self.status.dim(), f64::NAN);
         self.max_shift = Array2::from_elem(self.status.dim(), f64::NAN);
-        for p in &j.pixels {
+        for (i, p) in j.pixels.iter().enumerate() {
             let at = (p.index / self.status.ncols(), p.index % self.status.ncols());
             self.statistic[at] = p.deviance;
+            if let Some(v) = &j.inputs {
+                self.uniform_fallback_bins[at] = v.pixels[i].1;
+            }
             self.degrees_of_freedom[at] = p.observations.saturating_sub(p.local.len());
             self.termination[at] = if j.termination == JointStop::Stationary {
                 3
@@ -306,6 +309,13 @@ impl MapReport {
 
     fn check_status(&self, j: &JointReport) -> Result<(), &'static str> {
         j.validate()?;
+        if j.names
+            .iter()
+            .zip(&j.roles)
+            .any(|(n, &r)| n == "temperature" && r == JointRole::Pixel)
+        {
+            return Err("A joint map requires fixed or shared temperature.");
+        }
         if self.provenance.settings.path != FitPath::Counts
             || !self.complete
             || self.status.len() != j.pixel_count
@@ -345,7 +355,7 @@ impl MapReport {
         }
         for (at, &status) in self.status.indexed_iter() {
             if self.dropped_bins[at] != 0
-                || self.uniform_fallback_bins[at] != 0
+                || (status != pixel_status::FITTED && self.uniform_fallback_bins[at] != 0)
                 || (status != pixel_status::FITTED
                     && (!self.statistic[at].is_nan()
                         || !self.reference_ev[at].is_nan()
@@ -375,9 +385,10 @@ impl MapReport {
         } else {
             4
         };
-        for p in &j.pixels {
+        for (i, p) in j.pixels.iter().enumerate() {
             let at = (p.index / self.status.ncols(), p.index % self.status.ncols());
             if self.statistic.get(at) != Some(&p.deviance)
+                || self.uniform_fallback_bins[at] != j.inputs.as_ref().map_or(0, |v| v.pixels[i].1)
                 || self.degrees_of_freedom[at] != p.observations.saturating_sub(p.local.len())
                 || self.termination.get(at) != Some(&code)
                 || self.iterations.get(at) != Some(&j.iterations)

@@ -30,6 +30,21 @@ pub(in crate::joint) fn fit(
     roles: &[Role],
     control: &FitControl<'_>,
 ) -> Result<JointReport, Stop> {
+    if roles.get(cfg.groups.len()) == Some(&Role::Pixel) {
+        return Err(
+            CountsError::InvalidInput("A joint map requires fixed or shared temperature.").into(),
+        );
+    }
+    assemble(pixels, cfg, cal, roles, control)
+}
+
+pub(in crate::joint) fn assemble(
+    pixels: &[Option<CountsData>],
+    cfg: &CountsConfig,
+    cal: &Calibration,
+    roles: &[Role],
+    control: &FitControl<'_>,
+) -> Result<JointReport, Stop> {
     let r = refine(pixels, cfg, cal, roles, control)?;
     let source = inputs::inputs(&r, pixels, cfg, cal, control)?;
     let first = pixels[r.roster.included[0]].as_ref().unwrap();
@@ -102,6 +117,7 @@ pub(in crate::joint) fn fit(
         let observations = d.informative_bins();
         remaining += observations as i64 - local.len() as i64;
         rows.push(JointPixel {
+            error_checks: Default::default(),
             index,
             local,
             data_do_not_determine: std::mem::take(&mut unresolved[rows.len()]),
@@ -201,6 +217,11 @@ fn replay(
     cal: &Calibration,
 ) -> Result<CountPrediction, CountsError> {
     report.validate().map_err(CountsError::InvalidInput)?;
+    if report.roles.get(cfg.groups.len()) == Some(&Role::Pixel) {
+        return Err(CountsError::InvalidInput(
+            "A joint map requires fixed or shared temperature.",
+        ));
+    }
     let p = report.parameters(index).ok_or(CountsError::NoCounts)?;
     data.validate()?;
     if !inputs::matches_input(report, index, data, cfg, cal)?
@@ -266,7 +287,49 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     blank.sample.fill(0);
     d.excluded = Some([false, true, false].into());
     let pixels = [Some(d.clone()), None, Some(e), Some(f), Some(blank)];
+    let mut thermal = cfg.clone();
+    thermal.temperature = Parameter {
+        initial: 300.,
+        lower: 1.,
+        upper: 1000.,
+    };
+    let mut per_pixel = roles.clone();
+    per_pixel[1] = Role::Pixel;
+    let err = fit(&pixels, &thermal, &cal, &per_pixel, &FitControl::new(100)).unwrap_err();
+    assert!(matches!(
+        err.reason,
+        Reason::Model(CountsError::InvalidInput(
+            "A joint map requires fixed or shared temperature."
+        ))
+    ));
     let m = fit(&pixels, &cfg, &cal, &roles, &FitControl::new(100)).unwrap();
+    let mut flux = cfg.clone();
+    flux.incident_flux = Some([(100., 0.), (101., 0.), (102., 0.), (103., 1.)].into());
+    let other = CountsData {
+        excluded: None,
+        ..d.clone()
+    };
+    let mut simple = roles.clone();
+    simple[3] = Role::Fixed;
+    flux.normalization[1] = Parameter::fixed(0.);
+    let pair = [Some(d.clone()), Some(other.clone())];
+    let a = fit(&pair, &flux, &cal, &simple, &FitControl::new(100)).unwrap();
+    assert_eq!(a.grid.uniform_fallback_bins, 2);
+    assert_eq!(
+        a.inputs
+            .as_ref()
+            .unwrap()
+            .pixels
+            .iter()
+            .map(|x| x.1)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    replay(&a, 0, &d, &flux, &cal).unwrap();
+    assert!(replay(&a, 0, &other, &flux, &cal).is_err());
+    let mut bad = a.clone();
+    bad.inputs.as_mut().unwrap().pixels[0].1 = 2;
+    assert!(replay(&bad, 0, &d, &flux, &cal).is_err());
     let bytes = serde_json::to_vec(&JointArchive::V1(m)).unwrap();
     let JointArchive::V1(m) = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(m.maximum, JointMaximum::Unverified);
@@ -333,6 +396,12 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     bad.shared_covariance[0][1] = 2.;
     bad.shared_covariance[1][0] = 2.;
     reject(&bad);
+    let mut false_box = m.clone();
+    false_box.inputs.as_mut().unwrap().settings[0].2 = Some(0.2);
+    reject(&false_box);
+    let mut false_start = m.clone();
+    false_start.inputs.as_mut().unwrap().settings[1].0 += 1.;
+    reject(&false_start);
     let inputs = m.inputs.as_ref().unwrap();
     assert_eq!(inputs.pixels.len(), 3);
     assert_eq!(inputs.max_iterations, 100);

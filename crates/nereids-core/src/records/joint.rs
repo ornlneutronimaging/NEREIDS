@@ -37,8 +37,21 @@ pub enum JointValue {
     Unidentified,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum JointErrorCheck {
+    Withheld(Vec<String>),
+    Unavailable(String),
+    Profile {
+        lower: Option<String>,
+        upper: Option<String>,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JointPixel {
+    /// An absent term has no error assessment.
+    #[serde(default)]
+    pub error_checks: std::collections::BTreeMap<String, JointErrorCheck>,
     pub index: usize,
     pub data_do_not_determine: Vec<String>,
     pub local: Vec<JointValue>,
@@ -194,6 +207,13 @@ impl JointReport {
         let mut estimate = 0.;
         let mut variance = 0.;
         let mut bound = false;
+        let name = self
+            .names
+            .iter()
+            .zip(&self.roles)
+            .filter(|(_, r)| **r == JointRole::Pixel)
+            .nth(k)?
+            .0;
         if weights.is_empty() {
             return None;
         }
@@ -206,7 +226,13 @@ impl JointReport {
                 return None;
             };
             estimate += w * x;
-            if w != 0. && *p.bound.get(k)? != Bound::Free {
+            if w != 0.
+                && (*p.bound.get(k)? != Bound::Free
+                    || matches!(
+                        p.error_checks.get(name),
+                        Some(JointErrorCheck::Withheld(_) | JointErrorCheck::Unavailable(_))
+                    ))
+            {
                 bound = true;
             }
             variance += w * w * p.covariance.get(k)?.get(k)?;
@@ -472,7 +498,64 @@ impl JointReport {
             {
                 return Err("Invalid joint map input record.");
             }
+            for (p, (_, n)) in self.pixels.iter().zip(&v.pixels) {
+                if *n > (self.edges_us.len() - 1).saturating_sub(p.excluded_bins.len()) {
+                    return Err("Too many fallback bins for the recorded mask.");
+                }
+            }
+            let mut fixed = self.fixed.iter();
+            let mut shared = self.shared.iter().zip(&self.shared_bounds);
+            let mut k = 0;
+            for (&role, &(x, lower, upper)) in self.roles.iter().zip(&v.settings) {
+                let lo = lower.unwrap_or(f64::NEG_INFINITY);
+                let hi = upper.unwrap_or(f64::INFINITY);
+                let outside = |y: f64, b: Bound| {
+                    y < lo
+                        || y > hi
+                        || (b == Bound::Lower && y != lo)
+                        || (b == Bound::Upper && y != hi)
+                };
+                if lower.is_some_and(|x| !x.is_finite())
+                    || upper.is_some_and(|x| !x.is_finite())
+                    || !x.is_finite()
+                    || x < lo
+                    || x > hi
+                    || (lo == hi) != (role == JointRole::Fixed)
+                    || match role {
+                        JointRole::Fixed => fixed.next() != Some(&x),
+                        JointRole::Shared => {
+                            let (&y, &b) = shared.next().unwrap();
+                            outside(y, b)
+                        }
+                        JointRole::Pixel => {
+                            let col = k;
+                            k += 1;
+                            self.pixels.iter().any(|p|matches!((p.local.get(col),p.bound.get(col)),(Some(JointValue::Estimate(y)),Some(b)) if outside(*y,*b)))
+                        }
+                    }
+                {
+                    return Err("Joint estimates disagree with the recorded limits.");
+                }
+            }
         }
+        let terms = |role| {
+            self.names
+                .iter()
+                .zip(&self.roles)
+                .filter_map(move |(n, &r)| (r == role).then_some(n))
+        };
+        let local: Vec<_> = terms(JointRole::Pixel).collect();
+        let active = terms(JointRole::Shared)
+            .zip(&self.shared_bounds)
+            .filter_map(|(n, &b)| (b != Bound::Free).then_some(n))
+            .chain(self.pixels.iter().flat_map(|p| {
+                local
+                    .iter()
+                    .copied()
+                    .zip(&p.bound)
+                    .filter_map(|(n, &b)| (b != Bound::Free).then_some(n))
+            }))
+            .collect::<std::collections::BTreeSet<_>>();
         let mut degrees = 0i64;
         let mut sum = 0.;
         for p in &self.pixels {
@@ -506,6 +589,29 @@ impl JointReport {
                 || !p.deviance.is_finite()
             {
                 return Err("Invalid pixel, mask or joint covariance dimensions.");
+            }
+            for (name, assessment) in &p.error_checks {
+                let Some(k) = local.iter().position(|n| *n == name) else {
+                    return Err("Unknown pixel error term.");
+                };
+                let blank = |v: &String| v.trim().is_empty();
+                if !matches!(p.local[k], JointValue::Estimate(_))
+                    || match assessment {
+                        JointErrorCheck::Unavailable(reason) => blank(reason),
+                        JointErrorCheck::Withheld(names) => {
+                            inactive(k)
+                                || names.is_empty()
+                                || names.iter().any(|n| !active.contains(n))
+                        }
+                        JointErrorCheck::Profile { lower, upper } => {
+                            inactive(k)
+                                || lower.as_ref().is_some_and(blank)
+                                || upper.as_ref().is_some_and(blank)
+                        }
+                    }
+                {
+                    return Err("Invalid joint pixel error assessment.");
+                }
             }
             sum += p.deviance;
             degrees = degrees

@@ -245,6 +245,25 @@ pub(crate) fn boundary(mut d: CountsData, mut cfg: CountsConfig, cal: Calibratio
     assert!((limit.loss - expected).abs() < 1e-8);
     assert!((limit.score[5] + 200. / 1.2 + 200. / 3.2).abs() < 1e-8);
     assert_eq!(limit.score[0], 0.);
+    empty.background[0] = Some([10., 100.].into());
+    let model = CountsModel::new(&empty, &cal, &with_floor).unwrap();
+    let limit = Empty::Sample.profile(&model, &model.fit_start()).unwrap();
+    let b = 100. / 3.2 - 10.;
+    assert!((limit.observations[0].1 - (b + 10.)).abs() < 1e-10);
+    assert!((limit.observations[1].1 - (2.2 * b + 7.)).abs() < 1e-10);
+    assert_eq!(limit.observations[2..], [(100., 100.), (0., 7.)]);
+    assert!((limit.score[5] + 2. * b).abs() < 1e-9);
+    let model = CountsModel::new(&reverse, &cal, &cfg).unwrap();
+    let reverse_limit = Empty::Open.profile(&model, &model.fit_start()).unwrap();
+    let beam = 80. / 3. - 7. / 2.;
+    assert!((reverse_limit.observations[0].1 - (beam + 3.)).abs() < 1e-9);
+    assert_eq!(reverse_limit.observations[2..], [(0., 3.), (80., 80.)]);
+    let mut no_floor = empty.clone();
+    no_floor.background[0] = None;
+    let model = CountsModel::new(&no_floor, &cal, &cfg).unwrap();
+    let at_zero = Empty::Sample.profile(&model, &model.fit_start()).unwrap();
+    assert_eq!(at_zero.observations[2..], [(100., 100.), (0., 7.)]);
+    assert!((at_zero.score[10] + 14.).abs() < 1e-9);
     cfg.groups[0].density.lower = 0.;
     cfg.normalization[0] = Parameter {
         initial: 0.65,

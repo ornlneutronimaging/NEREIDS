@@ -65,7 +65,12 @@ fn evaluate(
         roles[5] = Shared;
         cfg.background[0] = free(0.01, 0., f64::INFINITY);
     }
-    grid::report::fit(
+    let fit = if mode == "T" {
+        grid::report::assemble
+    } else {
+        grid::report::fit
+    };
+    fit(
         &pixels,
         &cfg,
         cal,
