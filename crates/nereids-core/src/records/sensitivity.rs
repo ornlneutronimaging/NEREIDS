@@ -4,6 +4,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CountSensitivity {
     pub version: u32,
+    #[serde(default)]
+    pub software: String,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub excluded: Vec<usize>,
+    #[serde(default)]
+    pub cautions: Vec<String>,
     pub bins: usize,
     pub observations: usize,
     pub interior: usize,
