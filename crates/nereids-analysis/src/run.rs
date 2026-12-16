@@ -529,6 +529,14 @@ pub fn map_with_region(
             !inputs.excluded[i] && out.domain_excluded.get(i) != Some(&true)
         });
     if let Some(fit) = &mut region.fit {
+        for (name, bound, _) in &region.held {
+            if matches!(bound.as_str(), "Lower" | "Upper") {
+                out.held_bound_parameters.push(name.clone());
+                if fit.default_bound_parameters.contains(name) {
+                    out.held_default_bound_parameters.push(name.clone());
+                }
+            }
+        }
         inputs.record_extensions(&mut fit.provenance);
         crate::transfer::attach(&inputs, fit, None);
     }
@@ -703,6 +711,7 @@ pub fn predict_pixel_with_exclusions(
             .collect(),
         covariance_names: vec![],
         covariance: vec![],
+        default_bound_parameters: crate::report::policy_hits(&settings, &estimates),
         estimates,
         statistic: map.pixel_statistic(p),
         degrees_of_freedom: map.degrees_of_freedom[p],

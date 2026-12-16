@@ -19,7 +19,7 @@ class TransmissionFit:
     The temperature and its uncertainty are in kelvin for the free-gas model.
     """
     __slots__ = (
-        "bound_parameters", "errors_conditional", "extensions",
+        "bound_parameters", "default_bound_parameters", "errors_conditional", "extensions",
         "provenance",
         "max_pre_origin_fraction", "_report", "detected_count", "exposure_source", "errors_scaled_by_residual_variance", "undetermined", "dropped_infinite_sigma", "bin_averaged",
         "refinement_level", "max_grid_shift", "active_bounds", "background",
@@ -40,6 +40,7 @@ class TransmissionMap(_Map):
 
     provenance: object = field(init=False, default=None)
     exposure_source: str | None = field(init=False, default=None)
+    default_bound_parameters: list[str] = field(init=False, default_factory=list)
     extensions: list[dict[str, str | float]] = field(init=False, default_factory=list)
     detected_count: int = field(init=False, default=0)
     threads_used: int | None = field(init=False, default=None)
@@ -49,11 +50,15 @@ class TransmissionMap(_Map):
     n_groups: int
     region_fit: object = None
     held_nuisance: tuple = ()
+    held_default_bound_parameters: list[str] = field(init=False, default_factory=list)
+    held_bound_parameters: list[str] = field(init=False, default_factory=list)
 
     @classmethod
     def _from_report(cls, report, keep):
         obj = super()._from_report(report, keep)
         obj.n_groups = len(obj._groups)
+        obj.held_default_bound_parameters = report.held_default_bound_parameters
+        obj.held_bound_parameters = report.held_bound_parameters
         obj.region_fit = legacy_fit(report.region_fit) if report.region_fit else None
         obj.held_nuisance = tuple(
             (name, bound.lower(), determined)

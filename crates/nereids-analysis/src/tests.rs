@@ -119,26 +119,21 @@ fn defaults_and_quality() {
         );
         assert!(s.spectrum.temperature.is_none());
         assert!(FitSettings::empty(path).spectrum.temperature.is_none());
+        let free = |start, lower, upper| Param::Free {
+            bound_source: BoundSource::Policy,
+            start,
+            lower,
+            upper,
+        };
         assert_eq!(
             s.spectrum.normalization,
             [
-                Param::Free {
-                    start: 1.,
-                    lower: Some(0.5),
-                    upper: Some(1.5)
-                },
+                free(1., Some(0.5), Some(1.5)),
                 Param::Fixed(0.),
                 Param::Fixed(0.)
             ]
         );
-        assert_eq!(
-            s.spectrum.groups[0].density,
-            Param::Free {
-                start: 0.001,
-                lower: None,
-                upper: None
-            }
-        );
+        assert_eq!(s.spectrum.groups[0].density, free(0.001, None, None));
         assert_eq!(s.background, [Param::Fixed(0.); 5]);
         assert!(s.instrument.is_none());
     }
@@ -543,6 +538,7 @@ fn embedded_project_matches_library_calls() {
     project.reports.calibration = Some(CalibrationReport {
         provenance: None,
         bound_parameters: vec![],
+        default_bound_parameters: vec![],
         errors_conditional: false,
         region_warning: None,
         flux_weighting: "uniform".into(),

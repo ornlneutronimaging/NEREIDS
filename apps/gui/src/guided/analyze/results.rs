@@ -378,7 +378,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     if let Some(r) = report
         && r.errors_conditional()
     {
-        conditional_errors(ui, &r.bound_parameters().collect::<Vec<_>>().join(", "));
+        conditional_errors(
+            ui,
+            &r.bound_parameters().collect::<Vec<_>>().join(", "),
+            &r.default_bound_parameters,
+        );
     }
     if let Some(message) = report.and_then(|r| r.stop_message.as_deref()) {
         ui.label(message);
@@ -463,7 +467,10 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     }
 }
 
-pub(super) fn conditional_errors(ui: &mut egui::Ui, names: &str) {
+pub(super) fn conditional_errors(ui: &mut egui::Ui, names: &str, defaults: &[String]) {
+    if !defaults.is_empty() {
+        ui.label(format!("Held by a default bound: {}.", defaults.join(", ")));
+    }
     ui.label(format!("Parameters at a bound ({names}) have no standard error. Other errors assume these values are held constant."));
 }
 

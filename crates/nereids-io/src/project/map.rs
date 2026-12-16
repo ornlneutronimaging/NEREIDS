@@ -47,6 +47,13 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
     }
     super::write_bool_attr(&g, "unweighted", m.unweighted)?;
     super::fields::write(&g, "provenance", &m.provenance)?;
+    super::fields::write(&g, "default_bound_parameters", &m.default_bound_parameters)?;
+    super::fields::write(
+        &g,
+        "held_default_bound_parameters",
+        &m.held_default_bound_parameters,
+    )?;
+    super::fields::write(&g, "held_bound_parameters", &m.held_bound_parameters)?;
     store(&g, "uniform_fallback_bins", &m.uniform_fallback_bins)?;
     g.new_dataset_builder()
         .with_data(
@@ -146,6 +153,11 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
     }
     let status_counts = crate::records::counts_by_status(&status).map_err(error)?;
     Ok(Some(MapReport {
+        default_bound_parameters: if g.link_exists("default_bound_parameters") {
+            super::fields::read(&g, "default_bound_parameters")?
+        } else {
+            vec![]
+        },
         region_warning: super::optional_attr(&g, "region_warning", read_str_attr)?,
         complete: super::read_bool_attr(&g, "complete")?,
         threads_used: super::optional_attr(&g, "threads_used", super::read_u64_attr)?
@@ -158,6 +170,16 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
         estimates,
         status,
         status_counts,
+        held_bound_parameters: if g.link_exists("held_bound_parameters") {
+            super::fields::read(&g, "held_bound_parameters")?
+        } else {
+            vec![]
+        },
+        held_default_bound_parameters: if g.link_exists("held_default_bound_parameters") {
+            super::fields::read(&g, "held_default_bound_parameters")?
+        } else {
+            vec![]
+        },
         parameter_names: if g.link_exists("parameter_names") {
             let data = g
                 .dataset("parameter_names")

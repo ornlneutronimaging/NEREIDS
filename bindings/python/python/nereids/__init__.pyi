@@ -5,10 +5,8 @@ All temperatures and their uncertainties refer to the free-gas effective tempera
 
 from __future__ import annotations
 from typing import Any, Callable, Literal
-
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-
 class BankSpectrum:
     """A 1-D TOF spectrum from one NXevent_data bank, with pulse/event retention statistics."""
     @property
@@ -546,6 +544,8 @@ class TransmissionMap:
     n_groups: int
     region_fit: TransmissionFit | None
     held_nuisance: tuple[tuple[str, str, bool], ...]
+    held_default_bound_parameters: list[str]
+    held_bound_parameters: list[str]
     @property
     def max_grid_shift_map(self) -> np.ndarray: ...
     @property

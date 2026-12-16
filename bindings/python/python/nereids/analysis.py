@@ -47,7 +47,7 @@ def _wrap(v):
         if v.keys() == {"Fixed"}:
             return Param.fixed(v["Fixed"])
         if v.keys() == {"Free"}:
-            return Param.free(**v["Free"])
+            return Param.free(**({"bound_source": "Unknown"} | v["Free"]))
         return _Record(**v)
     if isinstance(v, list):
         return [_wrap(x) for x in v]
@@ -65,18 +65,25 @@ class _Record:
 class Param(_Record):
     """A constant or a free parameter with optional lower and upper limits."""
 
+    bound_source = "User"
+
     @classmethod
     def fixed(cls, value):
         return cls(start=float(value), vary=False, lower=None, upper=None)
 
     @classmethod
-    def free(cls, start, lower=None, upper=None):
-        return cls(start=float(start), vary=True, lower=lower, upper=upper)
+    def free(cls, start, lower=None, upper=None, *, bound_source="User"):
+        return cls(start=float(start), vary=True, lower=lower, upper=upper, bound_source=bound_source)
+
+    def __setattr__(self, name, value):
+        if name in ("lower", "upper") and self.vary:
+            self.bound_source = "User"
+        super().__setattr__(name, value)
 
     def as_dict(self):
         if not self.vary:
             return {"Fixed": self.start}
-        return {"Free": dict(start=self.start, lower=self.lower, upper=self.upper)}
+        return {"Free": dict(start=self.start, lower=self.lower, upper=self.upper, bound_source=self.bound_source)}
 
 
 def _mask(mask):

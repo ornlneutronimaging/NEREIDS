@@ -196,6 +196,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         )
     summary: dict[str, Any] = {
         "density_fits": entries,
+        "default_bound_parameters": result.default_bound_parameters,
         "bound_parameters": result.bound_parameters,
         "errors_conditional": result.errors_conditional,
         **({"stop_message": result.stop_message} if getattr(result, "stop_message", None) else {}),
@@ -572,10 +573,20 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         arrays_to_save["dropped_infinite_sigma_map"] = result.dropped_infinite_sigma_map
         roles = result.undetermined_map
         arrays_to_save["undetermined_map"] = np.array([json.dumps(v) for v in roles.flat]).reshape(roles.shape)
+    for key in ("held_bound_parameters", "held_default_bound_parameters"):
+        choices[key] = getattr(result._report, key)
+        arrays_to_save[key] = np.asarray(choices[key], dtype=str)
     region = args[1].Region[0]
     def crop_plane(plane):
         return plane[..., region.y_start:region.y_end, region.x_start:region.x_end]
 
+    conditional = np.zeros(result._report.status.shape, dtype=bool)
+    for name, estimate in result._report.estimates.items():
+        active = (estimate.bound == 1) | (estimate.bound == 2)
+        conditional |= active
+        if name in result.default_bound_parameters:
+            arrays_to_save["default_bound_" + _safe_npz_key(name)] = active
+    arrays_to_save["errors_conditional"] = conditional
     for key, plane in arrays_to_save.items():
         if isinstance(plane, np.ndarray) and plane.ndim >= 2:
             arrays_to_save[key] = crop_plane(plane)
@@ -621,6 +632,8 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         "detected_count": result.detected_count,
         "exposure_source": result.exposure_source,
         "complete": result.complete,
+        "pixels_with_conditional_errors": int(arrays_to_save["errors_conditional"].sum()),
+        "default_bound_parameters": result.default_bound_parameters,
         "errors_scaled_by_residual_variance": result._report.unweighted,
         "status_counts": counts,
         "input_kind": input_kind,

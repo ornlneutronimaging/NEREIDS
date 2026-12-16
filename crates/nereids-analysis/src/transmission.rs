@@ -25,11 +25,12 @@ fn parameter(p: FitParameter) -> Parameter {
             start,
             lower,
             upper,
-        } => free(
+            ..
+        } => Free {
             start,
-            lower.unwrap_or(f64::NEG_INFINITY),
-            upper.unwrap_or(f64::INFINITY),
-        ),
+            lower: lower.unwrap_or(f64::NEG_INFINITY),
+            upper: upper.unwrap_or(f64::INFINITY),
+        },
     }
 }
 fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, AnalysisError> {
@@ -66,13 +67,6 @@ fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, An
     })
 }
 
-fn free(start: f64, lower: f64, upper: f64) -> Parameter {
-    Free {
-        start,
-        lower,
-        upper,
-    }
-}
 fn value(p: Parameter) -> f64 {
     match p {
         Fixed(x) | Free { start: x, .. } => x,
@@ -345,6 +339,7 @@ fn report(
         selection,
         provenance: crate::report::with_support(&input.provenance, f.minimum_energy_ev),
         covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
+        default_bound_parameters: crate::report::policy_hits(input.settings, &estimates),
         estimates,
         statistic,
         degrees_of_freedom: f.degrees_of_freedom,

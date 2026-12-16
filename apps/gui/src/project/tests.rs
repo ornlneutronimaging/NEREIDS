@@ -428,10 +428,12 @@ fn independent_panel_settings_and_session_calibration() {
     snapshot.flight_path_m = 0.;
     snapshot.delay_us = 0.;
     snapshot.transmission.time_zero_us = Some(FitParameter::Fixed(4.));
+    presets::legacy_geometry(&fixture, &external);
     for (path_setting, fit) in [
         (FitParameter::Fixed(20.), false),
         (
             FitParameter::Free {
+                bound_source: nereids_analysis::BoundSource::User,
                 start: 20.,
                 lower: Some(5.),
                 upper: Some(90.),
@@ -689,6 +691,7 @@ fn independent_panel_settings_and_session_calibration() {
             panel.flight_path_m,
             Some(if fit {
                 FitParameter::Free {
+                    bound_source: nereids_analysis::BoundSource::Policy,
                     start: 40.,
                     lower: Some(38.),
                     upper: Some(42.),

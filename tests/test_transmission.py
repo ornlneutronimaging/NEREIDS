@@ -92,6 +92,22 @@ def test_weighted_normalization_and_fit_window():
     material = [(isotope[0][0], 0.)]
     y = np.array([.8, 1., 1.2, 1.4])
     slope = "normalization coefficient 2"
+    implicit = dict(options, normalization=None, baseline=True, fit_b2=False, unweighted=True)
+    named = dict(implicit, b1_bounds=(-.05, .05))
+    automatic = nereids.fit_transmission(times, y, None, material, **implicit)
+    explicit = nereids.fit_transmission(times, y, None, material, **named)
+    assert automatic.normalization == explicit.normalization
+    assert abs(automatic.normalization[1]) == pytest.approx(.05)
+    for fitted, origin, hits in [(automatic, "Policy", [slope]), (explicit, "User", [])]:
+        term = fitted._report.provenance.settings.spectrum.normalization[1]
+        assert (term.lower, term.upper, term.bound_source) == (-.05, .05, origin)
+        assert fitted.errors_conditional and fitted.bound_parameters == [slope]
+        assert _fit_result_summary(fitted, ["Fe"])["default_bound_parameters"] == hits
+    term = automatic._report.provenance.settings.spectrum.normalization[1]
+    term.lower = -.05
+    assert term.bound_source == "User"
+    direct = type(term)(start=1., lower=0., upper=2., vary=True)
+    assert direct.as_dict()["Free"]["bound_source"] == "User"
     constrained = nereids.fit_transmission(times, y, None, material, unweighted=True, **options)
     counts = nereids.fit_counts([80, 100, 120, 140], [100]*4, np.arange(97., 102.), material, c=1., **options)
     replay = nereids.map_transmission(times, y[:, None, None], None, material, unweighted=True, **options)
@@ -247,6 +263,12 @@ def test_density_map_and_cancellation():
                                       region_mask=[[True, True, False]])
     assert region.held_nuisance == (("normalization coefficient 1", "free", True),)
     assert region.region_fit.normalization[0] == pytest.approx(.75)
+    limited = nereids.map_transmission(times, flat * .4, errors, [(isotope[0][0], 0.)],
+                                       family="none", temperature_k=0., fix_densities=True,
+                                       t0_us=0., flight_path_m=10., region_mask=[[True, True, False]])
+    assert limited.region_fit.default_bound_parameters == ["normalization coefficient 1"]
+    assert limited.held_default_bound_parameters == limited.held_bound_parameters == ["normalization coefficient 1"]
+    assert limited.default_bound_parameters == [] and not limited.fits[0, 0].errors_conditional
     np.testing.assert_allclose(region.normalization_maps[0], .75)
     sample = np.broadcast_to([[[2., 7., 25.]]], flat.shape).copy()
     beam = np.broadcast_to([[[0., 6., 3.]]], flat.shape)
@@ -369,6 +391,15 @@ def test_calibration_exchange():
                                       t0_us=(.02, -.3, .3), flight_path_m=(10.001, 9.9, 10.1))
     from support.window import check_window, check_coverage
     check_window(c, stats, times, values, sigma, isotope)
+    saved = stats["provenance"]["settings"]
+    assert saved["time_zero_us"]["Free"]["bound_source"] == "User"
+    assert saved["spectrum"]["normalization"][0]["Free"]["bound_source"] == "Policy"
+    assert stats["default_bound_parameters"] == []
+    _, limited = nereids.calibrate_transmission(
+        times, values * .45, sigma, isotope, family="none", temperature_k=0.,
+        t0_us=(.02, -.3, .3), flight_path_m=(10.001, 9.9, 10.1))
+    assert limited["errors_conditional"] and "time origin" in limited["bound_parameters"]
+    assert limited["default_bound_parameters"] == ["normalization coefficient 1"]
     assert stats["provenance"]["settings"]["instrument"] == "None"
     assert stats["chi_square"] >= 0 and stats["degrees_of_freedom"] == len(times)-3
     fixed, quality = nereids.calibrate_transmission(
@@ -396,6 +427,7 @@ def test_calibration_exchange():
     settings.flight_path_m = a.Param.free(10.001, 9.9, 10.1)
     direct = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
     default = a.defaults.calibration(data, isotope)
+    assert default.time_zero_us.bound_source == default.flight_path_m.bound_source == "Policy"
     assert (default.time_zero_us.lower, default.time_zero_us.upper) == (.02 - 10., .02 + 10.)
     assert (default.flight_path_m.lower, default.flight_path_m.upper) == (10.001 * .95, 10.001 * 1.05)
     scalar, _ = nereids.calibrate_transmission(times, values, sigma, isotope, family="none", temperature_k=0.,

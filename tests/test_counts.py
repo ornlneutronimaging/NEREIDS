@@ -275,6 +275,14 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     kwargs["temperature_k"] = 293.6
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
     assert fit.normalization[0] == pytest.approx(0.4)
+    for box, hits in [(None, ["normalization coefficient 1"]), ((.5, 1.5), [])]:
+        args = dict(kwargs, b0_bounds=box)
+        result = nereids.fit_counts([80], [100], edges, [], **args)
+        assert result.normalization[0] == .5
+        assert result.errors_conditional and result.default_bound_parameters == hits
+        mapped = nereids.map_counts(np.array([[[80, 200]]]), np.array([[[100, 100]]]), edges, [], **args)
+        assert mapped.default_bound_parameters == mapped.fits[0, 0].default_bound_parameters == hits
+        assert mapped.fits[0, 1].default_bound_parameters == []
     assert fit.termination == "stationary"
 
     sample = np.array([500_000_000, 1_500_000_016])
