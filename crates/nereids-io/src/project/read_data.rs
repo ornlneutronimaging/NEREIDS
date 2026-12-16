@@ -247,6 +247,22 @@ pub(super) fn read_endf_cache_into(
                 ));
             }
             Ok(mut rd) => {
+                if rd.evaluation.source == crate::records::EvaluationSource::Unknown {
+                    #[derive(serde::Deserialize)]
+                    struct Header {
+                        evaluation: Identity,
+                    }
+                    #[derive(serde::Deserialize)]
+                    struct Identity {
+                        source: String,
+                    }
+                    if let Ok(header) = serde_json::from_str::<Header>(json.as_str()) {
+                        super::reports::source_notice(
+                            &mut snap.load_notice,
+                            &header.evaluation.source,
+                        );
+                    }
+                }
                 rd.evaluation.embedded = true;
                 snap.endf_cache.push((name.clone(), rd));
             }
