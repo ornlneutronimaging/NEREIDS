@@ -319,6 +319,30 @@ fn rebound_kernel_delay() {
 
 #[test]
 fn time_origin_stencil_at_bounds() {
+    let ramp = material(vec![(1., 1.), (20., 20.)]);
+    let mut l = layout();
+    l.densities[0] = Fixed(0.1);
+    l.instrument = Instrument::Gaussian([
+        Free {
+            start: 0.,
+            lower: 0.,
+            upper: 2.,
+        },
+        Fixed(0.),
+        Fixed(0.),
+    ]);
+    let mut m =
+        TransmissionModel::new(&times(&[9.99, 10., 10.01]), &[vec![(&ramp, 1.)]], l).unwrap();
+    assert_eq!(m.jacobian(&[0.]).unwrap(), [0.; 3]);
+    m.use_variances(&[0]);
+    let slope = m.jacobian(&[0.]).unwrap()[1];
+    // Gaussian averaging of exp(−aE) multiplies it by exp(a² ΔE² / 4).
+    let expected =
+        (-1_f64).exp() * (0.1 * EnergyScale::nominal(25.).energy_slope(10.)).powi(2) / 4.;
+    assert!(
+        (slope / expected - 1.).abs() < 0.01,
+        "{slope} vs {expected}"
+    );
     let m = material(vec![(0.01, 0.0), (20.0, 0.0)]);
     let mut l = layout();
     l.densities = vec![Fixed(1.)];

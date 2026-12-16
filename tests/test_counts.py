@@ -65,8 +65,9 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     path_only = _counts_calibration(flight_path_m=10., delta_t_us=0., delta_l_m=.01)
     assert path_only["gaussian"] == [0., .01, 0.]
     assert path_only["covariance_roles"] == ["TimeZero"]
-    with pytest.raises(nereids.AnalysisError, match="starting Gaussian"):
-        _counts_calibration(flight_path_m=10., delta_t_us=(0., 0., 1.), delta_l_m=.01)
+    zero = _counts_calibration(t0_us=0., flight_path_m=10., delta_t_us=(0., 0., 1.), delta_l_m=.01,
+                               normalization=(1., 0., 0.))
+    assert zero["covariance_roles"] == ["TimingWidth"]
     import h5py
     project_path = Path(__file__).resolve().parents[1] / "crates/nereids-io/tests/data/project-v21.h5"
     with h5py.File(project_path) as project:

@@ -619,3 +619,14 @@ pub(super) fn replay_widths() {
     }
     assert!(replay_with_support(&data, &cfg, 0, &[false; 3], &[-0.1, 0.1]).is_err());
 }
+
+pub(super) fn recover_width(t: &[f64], y: &[f64], cfg: &TransmissionConfig, width: f64) {
+    let fit = fit_transmission(&spectrum(t, y, &vec![1e-4; t.len()]), cfg).unwrap();
+    let timing = fit
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::Resolution(0))
+        .unwrap();
+    assert_eq!(timing.bound, ActiveBound::Free);
+    assert!((timing.value - width).abs() < 3. * timing.standard_error.unwrap());
+}

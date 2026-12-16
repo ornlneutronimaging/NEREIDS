@@ -160,13 +160,11 @@ impl<'a> Prepared<'a> {
         let variance: Vec<_> = free
             .iter()
             .enumerate()
-            .filter_map(|(j, (role, x, _))| {
-                (matches!(layout.instrument, crate::Instrument::Moderator(_))
-                    && matches!(role, Role::Resolution(4 | 5))
-                    && *x > 0.)
-                    .then_some(j)
-            })
+            .filter_map(|(j, (role, _, _))| layout.instrument.symmetric_width(*role).then_some(j))
             .collect();
+        if variance.iter().any(|&j| free[j].1 < 0.) {
+            return Err(TransmissionError::InvalidInput);
+        }
         for (_, model) in &mut segments {
             model.use_variances(&variance);
         }

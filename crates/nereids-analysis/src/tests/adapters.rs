@@ -139,6 +139,12 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
                 Param::Fixed(0.)
             ]))
         );
+        base.instrument = Some(TransmissionInstrument::Gaussian([
+            defaults::free(0., Some(0.), Some(2.)),
+            Param::Fixed(0.),
+            Param::Fixed(0.),
+        ]));
+        assert!(defaults::reference(base.clone(), d.geometry).is_ok());
         base.instrument = Some(TransmissionInstrument::Tabulated {
             energies: vec![],
             kernels: vec![],

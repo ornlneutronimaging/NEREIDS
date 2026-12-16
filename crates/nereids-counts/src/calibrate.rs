@@ -44,13 +44,18 @@ impl Reference {
         p
     }
     fn variance(&self, i: usize) -> bool {
-        matches!(&self.kernel, CalibrationKernel::Moderator(m) if (6..8).contains(&i) && m.shape[i-2].free() && m.shape[i-2].initial>0.)
+        match &self.kernel {
+            CalibrationKernel::Moderator(m) => (6..8).contains(&i) && m.shape[i - 2].free(),
+            CalibrationKernel::Gaussian(g) => (2..4).contains(&i) && g[i - 2].free(),
+            _ => false,
+        }
     }
     fn calibration(&self, p: &[f64]) -> Result<Calibration, CountsError> {
         let path = p[1];
+        let width = |i: usize| if self.variance(i) { p[i].sqrt() } else { p[i] };
         let resolution = match &self.kernel {
             CalibrationKernel::Gaussian(_) => {
-                Resolution::Gaussian(GaussianParams::new(path, p[2], p[3], p[4])?)
+                Resolution::Gaussian(GaussianParams::new(path, width(2), width(3), p[4])?)
             }
             CalibrationKernel::Tabulated {
                 table,
@@ -62,13 +67,7 @@ impl Reference {
                 *reference_ev,
             )?)),
             CalibrationKernel::Moderator(m) => {
-                let mut shape = [0.; 6];
-                shape.copy_from_slice(&p[2..8]);
-                for (j, v) in shape.iter_mut().enumerate() {
-                    if self.variance(j + 2) {
-                        *v = v.sqrt();
-                    }
-                }
+                let shape: [f64; 6] = std::array::from_fn(|j| width(j + 2));
                 m.resolution(&shape, path)?
             }
             CalibrationKernel::Fixed(r) => r.clone(),
@@ -229,10 +228,6 @@ impl CalibrationModel<'_> {
             return Err(self.unidentified(i));
         }
         let is_shape = i >= 2 && matches!(self.reference.kernel, CalibrationKernel::Moderator(_));
-        if is_shape && i >= 6 && !self.reference.variance(i) && p[i] == 0. {
-            return Ok(vec![0.; self.data.open.len()]);
-        }
-
         let feasible = |v: &mut [f64]| {
             if v[i] == p[i] {
                 return Ok(Ok(values.to_vec()));
@@ -498,6 +493,9 @@ fn fit_reference(
     for (i, p) in geometry.iter_mut().enumerate() {
         p.validate()?;
         if reference.variance(i) {
+            if p.initial < 0. {
+                return Err(CountsError::InvalidInput("widths must be nonnegative"));
+            }
             p.initial = p.initial.powi(2);
             p.lower = p.lower.max(0.).powi(2);
             p.upper = p.upper.powi(2);
@@ -663,12 +661,6 @@ fn fit_reference(
     result.active_bounds = indices
         .iter()
         .map(|&i| match fit.active_bounds[i] {
-            _ if matches!(reference.kernel, CalibrationKernel::Moderator(_))
-                && i >= 6
-                && model.geometry[i].initial == 0. =>
-            {
-                Some(CalibrationBound::Undetermined)
-            }
             Some(crate::ActiveBound::Lower) => Some(CalibrationBound::Lower),
             Some(crate::ActiveBound::Upper) => Some(CalibrationBound::Upper),
             _ => None,

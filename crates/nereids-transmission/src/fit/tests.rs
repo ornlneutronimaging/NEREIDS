@@ -253,7 +253,6 @@ fn configuration_and_observation_errors() {
         Err(TransmissionError::InvalidInput)
     ));
 }
-
 #[test]
 fn gaussian_calibration() {
     let scale = EnergyScale {
@@ -359,6 +358,7 @@ fn gaussian_calibration() {
         Fixed(0.),
         Fixed(0.),
     ]);
+    observations::recover_width(&t, &y, &cfg, width);
     let sharp = predict_transmission(&t, &cfg).unwrap();
     let fit = fit_transmission(&spectrum(&t, &sharp, &vec![1e-4; t.len()]), &cfg).unwrap();
     let timing = fit

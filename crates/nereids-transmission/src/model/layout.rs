@@ -137,6 +137,14 @@ pub enum Instrument {
 }
 
 impl Instrument {
+    pub(crate) fn symmetric_width(&self, role: Role) -> bool {
+        matches!(
+            (self, role),
+            (Self::Gaussian(_), Role::Resolution(0 | 1))
+                | (Self::Moderator(_), Role::Resolution(4 | 5))
+        )
+    }
+
     pub(crate) fn roles(&self) -> &'static [nereids_physics::calibration::CalibrationRole] {
         use nereids_physics::calibration::CalibrationRole::*;
         match self {

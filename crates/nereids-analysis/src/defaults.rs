@@ -158,7 +158,7 @@ const MODERATOR_BOUNDS: [Bounds; 6] = [
 pub(crate) fn validate_pulse(settings: &FitSettings) -> Result<(), crate::AnalysisError> {
     use crate::TransmissionInstrument::{Gaussian, Moderator};
     let message = match &settings.instrument {
-        Some(Gaussian(p)) if p.iter().all(|v| v.start() == 0.) => GAUSSIAN_INPUT,
+        Some(Gaussian(p)) if p.iter().all(|v| matches!(v, Param::Fixed(0.))) => GAUSSIAN_INPUT,
         Some(Moderator { shape, .. }) if shape.iter().all(|v| v.start() == 0.) => MODERATOR_INPUT,
         _ => return Ok(()),
     };
@@ -236,10 +236,10 @@ pub fn reference(
     let mut varied = widths.iter().any(is_free);
     if let Some(Gaussian(p)) = &settings.instrument
         && is_free(&p[0])
-        && p[0].start() <= 0.
+        && p[0].start() < 0.
     {
         return Err(Input(
-            "Supply a positive starting Gaussian time width in microseconds.".into(),
+            "Supply a nonnegative starting Gaussian time width in microseconds.".into(),
         ));
     }
     let spec = &mut settings.spectrum;
