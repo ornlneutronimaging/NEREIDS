@@ -38,6 +38,7 @@ fn check(
             resonances,
         };
         ResonanceData {
+            evaluation: Default::default(),
             isotope: Isotope::new(26, 56).unwrap(),
             za: 26056,
             awr,

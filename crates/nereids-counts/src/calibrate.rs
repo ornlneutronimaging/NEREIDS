@@ -25,6 +25,7 @@ pub enum CalibrationKernel {
 #[derive(Clone, Debug)]
 pub struct Reference {
     pub composition: Vec<CountsGroup>,
+    /// Free-gas effective temperature in kelvin.
     pub temperature_k: f64,
     pub t0_us: Parameter,
     pub flight_path_m: Parameter,
@@ -364,6 +365,16 @@ pub fn predict_counts_at_level(
     beam: &[f64],
     level: usize,
 ) -> Result<Vec<f64>, CountsError> {
+    Ok(predict_counts_with_support(data, calibration, config, beam, level)?.0)
+}
+
+pub fn predict_counts_with_support(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &CountsConfig,
+    beam: &[f64],
+    level: usize,
+) -> Result<(Vec<f64>, f64), CountsError> {
     data.validate()?;
     if level > 3 || config.temperature.free() {
         return Err(CountsError::InvalidInput(
@@ -408,7 +419,7 @@ pub fn predict_counts_at_level(
         .map(|pair| pair.means())
         .unzip();
     open.extend(sample);
-    Ok(open)
+    Ok((open, model.minimum_energy_ev()))
 }
 
 pub(crate) fn calibration_workers(limit: Option<usize>, bins: usize, columns: usize) -> usize {
@@ -685,6 +696,7 @@ fn fit_reference(
         max_grid_shift,
         reference_energy_ev: fitted.reference_energy,
         max_pre_origin_fraction: fraction,
+        minimum_energy_ev: fitted.minimum_energy_ev(),
     };
     let counts = if let Some(keep) = keep_spectra {
         let mut fit = fit;

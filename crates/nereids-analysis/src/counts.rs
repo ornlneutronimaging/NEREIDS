@@ -286,7 +286,7 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
         fitted_calibration: f.fitted_calibration.as_ref().map(calibration::save),
         parameter_names: f.parameter_names,
         selection,
-        provenance: input.provenance.clone(),
+        provenance: crate::report::with_support(&input.provenance, f.minimum_energy_ev),
         covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
         estimates,
         statistic: Statistic::Deviance(2. * f.half_deviance),
@@ -320,6 +320,7 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
             data,
             &mut report,
             nereids_counts::CountPrediction {
+                minimum_energy_ev: f.minimum_energy_ev,
                 open: f.expected_open,
                 sample: f.expected_sample,
                 transmission: f.transmission,
@@ -419,6 +420,7 @@ pub(super) fn replay(
         result.sample.clear();
         result.residuals.clear();
     }
+    report.provenance = crate::report::with_support(&report.provenance, result.minimum_energy_ev);
     attach_spectra(input, &data, report, result);
     Ok(())
 }
@@ -581,8 +583,8 @@ pub(super) fn predict(
     selection: &Selection,
     beam: &[f64],
     level: usize,
-) -> Result<Vec<f64>, AnalysisError> {
-    nereids_counts::predict_counts_at_level(
+) -> Result<(Vec<f64>, f64), AnalysisError> {
+    nereids_counts::predict_counts_with_support(
         &region(input, selection)?,
         &input.counts_calibration()?,
         &config(input)?,

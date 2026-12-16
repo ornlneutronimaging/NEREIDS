@@ -70,6 +70,7 @@ impl FitGroup {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpectrumSettings {
     pub groups: Vec<FitGroup>,
+    /// Free-gas effective temperature in kelvin.
     pub temperature: Option<FitParameter>,
     pub normalization: [FitParameter; 3],
     pub reference_ev: Option<f64>,
@@ -184,6 +185,7 @@ pub enum FitPath {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReferenceValues {
+    /// Free-gas effective temperature in kelvin.
     pub temperature_k: Option<f64>,
     pub densities: Vec<Option<f64>>,
 }
@@ -235,7 +237,9 @@ impl FitSettings {
             return Err(invalid("Choose at least one worker thread."));
         }
         if spec.temperature.is_some_and(|t| !t.is_valid()) {
-            return Err(invalid("Choose a temperature start inside its bounds."));
+            return Err(invalid(
+                "Choose a free-gas effective temperature start inside its bounds.",
+            ));
         }
         if !spec.normalization.iter().all(|v| v.is_valid()) {
             return Err(invalid("Choose normalization starts inside their bounds."));
@@ -333,5 +337,6 @@ pub struct RegionNuisance {
     pub included: ndarray::Array2<bool>,
     pub normalization: bool,
     pub background: bool,
+    /// Fit the free-gas effective temperature.
     pub temperature: bool,
 }

@@ -1,4 +1,5 @@
 use super::core::PyResonanceData;
+use nereids_analysis::ScatteringLimit;
 use nereids_physics::calibration::Calibration;
 use nereids_physics::doppler;
 use nereids_physics::resolution::ikeda_carpenter::{
@@ -247,6 +248,31 @@ impl PyIkedaCarpenter {
     }
 }
 
+fn cross_section_arrays<'py>(
+    py: Python<'py>,
+    data: &PyResonanceData,
+    energies: &[f64],
+) -> PyResult<impl Fn(Vec<f64>) -> PyResult<Bound<'py, PyArray1<f64>>> + use<'py>> {
+    let limit = energies.first().copied().and_then(ScatteringLimit::at);
+    super::analysis::warn_scattering(py, limit.as_ref())?;
+    let provenance = PyDict::new(py);
+    provenance.set_item(
+        "evaluations",
+        [super::analysis::record(py, &data.inner.identity())?],
+    )?;
+    provenance.set_item("library_spread_assessed", false)?;
+    provenance.set_item(
+        "scattering_limit",
+        limit.map(|l| super::analysis::record(py, &l)).transpose()?,
+    )?;
+    let class = py.import("nereids.analysis")?.getattr("_Prediction")?;
+    Ok(move |values| {
+        let array = PyArray1::from_vec(py, values).call_method1("view", (&class,))?;
+        array.setattr("provenance", &provenance)?;
+        Ok(array.cast_into()?)
+    })
+}
+
 /// Compute cross-sections at given energies for an isotope.
 ///
 /// # Arguments
@@ -291,11 +317,12 @@ fn cross_sections<'py>(
     }
 
     let dict = pyo3::types::PyDict::new(py);
-    dict.set_item("total", PyArray1::from_vec(py, total))?;
-    dict.set_item("elastic", PyArray1::from_vec(py, elastic))?;
-    dict.set_item("capture", PyArray1::from_vec(py, capture))?;
-    dict.set_item("fission", PyArray1::from_vec(py, fission))?;
-    dict.set_item("reaction", PyArray1::from_vec(py, reaction))?;
+    let array = cross_section_arrays(py, data, e_slice)?;
+    dict.set_item("total", array(total)?)?;
+    dict.set_item("elastic", array(elastic)?)?;
+    dict.set_item("capture", array(capture)?)?;
+    dict.set_item("fission", array(fission)?)?;
+    dict.set_item("reaction", array(reaction)?)?;
     Ok(dict)
 }
 
@@ -407,7 +434,7 @@ pub(super) fn build_resolution(
 
 /// Integrate the free-gas cross section for one isotope and reaction channel.
 ///
-/// Energies are positive, increasing values in eV. The temperature is in kelvin.
+/// Energies are positive, increasing values in eV. The free-gas effective temperature is in kelvin.
 /// The result contains one cross section in barns per energy.
 #[pyfunction]
 #[pyo3(signature = (energies, data, temperature_k, channel="total"))]
@@ -444,10 +471,7 @@ fn doppler_broaden<'py>(
             }
         })
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-    Ok(PyArray1::from_vec(
-        py,
-        values.into_iter().map(select).collect(),
-    ))
+    cross_section_arrays(py, data, e)?(values.into_iter().map(select).collect())
 }
 
 /// Apply Gaussian resolution broadening to a cross-section or spectrum array.
@@ -585,6 +609,26 @@ fn py_apply_resolution<'py>(
     Ok(PyArray1::from_vec(py, result))
 }
 
+#[pyfunction]
+fn _sample_temperature<'py>(
+    py: Python<'py>,
+    effective_k: f64,
+    debye_k: f64,
+    lines: Vec<(f64, f64, f64)>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let value: doppler::SampleTemperature =
+        doppler::sample_temperature(effective_k, debye_k, &lines)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    let out = PyDict::new(py);
+    out.set_item("effective_k", effective_k)?;
+    out.set_item("debye_k", debye_k)?;
+    out.set_item("sample_k", value.sample_k)?;
+    out.set_item("lines", lines)?;
+    out.set_item("weak_binding_ratios", value.weak_binding_ratios)?;
+    out.set_item("caution", value.caution)?;
+    Ok(out)
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTabulatedResolution>()?;
     m.add_class::<PyCalibration>()?;
@@ -592,6 +636,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyIkedaCarpenter>()?;
     m.add_function(wrap_pyfunction!(cross_sections, m)?)?;
     m.add_function(wrap_pyfunction!(beer_lambert, m)?)?;
+    m.add_function(wrap_pyfunction!(_sample_temperature, m)?)?;
     m.add_function(wrap_pyfunction!(doppler_broaden, m)?)?;
     m.add_function(wrap_pyfunction!(resolution_broaden, m)?)?;
     m.add_function(wrap_pyfunction!(load_resolution, m)?)?;

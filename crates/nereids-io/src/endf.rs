@@ -39,6 +39,15 @@ pub enum EndfLibrary {
 }
 
 impl EndfLibrary {
+    pub const ALL: [Self; 6] = [
+        Self::EndfB8_1,
+        Self::EndfB8_0,
+        Self::Jeff3_3,
+        Self::Jendl5,
+        Self::Tendl2023,
+        Self::Cendl3_2,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::EndfB8_0 => "ENDF/B-VIII.0",
@@ -264,8 +273,9 @@ impl EndfRetriever {
                 EndfRetrievalError::Parse(format!("ENDF file is not valid UTF-8: {e}"))
             })?
         };
-        let parsed = parse_endf_with_warnings(&endf_text, warn)
+        let mut parsed = parse_endf_with_warnings(&endf_text, warn)
             .map_err(|e| EndfRetrievalError::Parse(format!("{}: {e}", source.display())))?;
+        parsed.evaluation.source = nereids_core::records::EvaluationSource::Local;
         Ok((parsed, endf_text))
     }
 
@@ -278,7 +288,10 @@ impl EndfRetriever {
         warn: impl FnMut(String),
     ) -> Result<ResonanceData, EndfRetrievalError> {
         self.with_text(isotope, library, mat, |text| {
-            verify_isotope(parse_endf_with_warnings(text, warn)?, isotope)
+            let mut data = verify_isotope(parse_endf_with_warnings(text, warn)?, isotope)?;
+            data.evaluation.source = nereids_core::records::EvaluationSource::Library;
+            data.evaluation.library = Some(library.name().into());
+            Ok(data)
         })
     }
 
@@ -314,9 +327,7 @@ pub fn load_endf(
     isotope: &Isotope,
     library: EndfLibrary,
 ) -> Result<ResonanceData, EndfRetrievalError> {
-    EndfRetriever::new().with_text(isotope, library, None, |text| {
-        parse_for_isotope(text, isotope)
-    })
+    EndfRetriever::new().load_with_warnings(isotope, library, None, |w| eprintln!("Warning: {w}"))
 }
 
 /// Load an evaluation with an explicit material number for the IAEA archive lookup.
@@ -327,9 +338,8 @@ pub fn load_endf_with_mat(
     library: EndfLibrary,
     mat: u32,
 ) -> Result<ResonanceData, EndfRetrievalError> {
-    EndfRetriever::new().with_text(isotope, library, Some(mat), |text| {
-        parse_for_isotope(text, isotope)
-    })
+    EndfRetriever::new()
+        .load_with_warnings(isotope, library, Some(mat), |w| eprintln!("Warning: {w}"))
 }
 
 fn parse_for_isotope(text: &str, isotope: &Isotope) -> Result<ResonanceData, EndfRetrievalError> {
@@ -372,8 +382,7 @@ fn masses(table: &[(u32, u32, u32)], z: u32) -> Vec<u32> {
 }
 
 pub fn unavailable(isotope: &Isotope, library: EndfLibrary) -> EndfRetrievalError {
-    use EndfLibrary::*;
-    let others = [EndfB8_1, EndfB8_0, Jeff3_3, Jendl5, Tendl2023, Cendl3_2]
+    let others = EndfLibrary::ALL
         .into_iter()
         .filter(|&lib| lib != library && mat_number(isotope, lib).is_some())
         .map(EndfLibrary::name)

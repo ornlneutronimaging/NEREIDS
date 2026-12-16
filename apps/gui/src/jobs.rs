@@ -109,163 +109,159 @@ macro_rules! session {
     ($m:ident, $s:ident) => {
         $m!(
             $s,
-            transmission_settings,
-            counts_settings,
-            pixel_changed,
-            map_changed,
-            panels_initialized,
-            computed,
-            uncertainty_revision,
-            input_mode,
-            kind_override,
-            before_calibration,
-            sample_path,
-            open_beam_path,
-            sample_data,
-            open_beam_data,
-            open_beam_tof_axis,
-            preparation_error,
-            normalized,
-            dead_pixels,
-            file_dead_pixels,
-            detect_pixels,
-            detected_dead_pixels,
-            detected_total,
-            spectrum_path,
-            axis,
-            geometry,
-            file_geometry,
-            proton_charge_sample,
-            proton_charge_ob,
-            energies,
-            isotope_entries,
-            isotope_groups,
-            endf_library,
-            resolution_enabled,
-            resolution_mode,
-            temperature_k,
-            reference,
-            reference_groups,
-            reference_source,
-            counts_max_iterations,
-            calibration_report,
-            calibration,
-            normalization_reference_ev,
-            fit_temperature,
-            temperature_bounds,
-            fit_energy_scale,
-            fit_energy_range,
-            unweighted,
-            uncertainty_is_estimated,
-            counts_fit_anorm,
-            counts_charge_ratio_override,
-            baseline_enabled,
-            selected_pixel,
-            rois,
-            selected_roi,
-            pixel_fit_result,
-            counts_pixel,
-            spatial_result,
-            map_inputs,
-            counts_spatial,
-            last_fit_feedback,
-            fitting_type,
-            data_type,
-            target,
-            results_tab,
-            map_cursor,
-            uncertainties,
-            load_error,
-            rebin_factor,
-            rebin_applied,
-            hdf5_path,
-            hdf5_ob_path,
-            nexus_metadata,
-            nexus_probe_error,
-            applied_event_params,
-            event_n_bins,
-            event_tof_min_us,
-            event_tof_max_us,
-            event_height,
-            event_width,
-            fit_input,
-            preview_image,
-            hdf5_tree,
-            dirty_from,
-            provenance_log,
-            tile_display,
-            project_file_path,
-            save_data_mode,
-            last_save_mode,
-            analyze_tof_slice_index,
-            tof_slice_index
+            [
+                transmission_settings,
+                counts_settings,
+                pixel_changed,
+                map_changed,
+                panels_initialized,
+                computed,
+                uncertainty_revision,
+                input_mode,
+                kind_override,
+                before_calibration,
+                sample_path,
+                open_beam_path,
+                sample_data,
+                open_beam_data,
+                open_beam_tof_axis,
+                preparation_error,
+                normalized,
+                dead_pixels,
+                file_dead_pixels,
+                detect_pixels,
+                detected_dead_pixels,
+                detected_total,
+                spectrum_path,
+                axis,
+                geometry,
+                file_geometry,
+                proton_charge_sample,
+                proton_charge_ob,
+                energies,
+                isotope_entries,
+                isotope_groups,
+                endf_library,
+                resolution_enabled,
+                resolution_mode,
+                temperature_model,
+                temperature_k,
+                reference,
+                reference_groups,
+                reference_source,
+                counts_max_iterations,
+                calibration_report,
+                calibration,
+                normalization_reference_ev,
+                fit_temperature,
+                temperature_bounds,
+                fit_energy_scale,
+                fit_energy_range,
+                unweighted,
+                uncertainty_is_estimated,
+                counts_fit_anorm,
+                counts_charge_ratio_override,
+                baseline_enabled,
+                selected_pixel,
+                rois,
+                selected_roi,
+                pixel_fit_result,
+                counts_pixel,
+                spatial_result,
+                map_inputs,
+                counts_spatial,
+                last_fit_feedback,
+                fitting_type,
+                data_type,
+                target,
+                results_tab,
+                map_cursor,
+                uncertainties,
+                load_error,
+                rebin_factor,
+                rebin_applied,
+                hdf5_path,
+                hdf5_ob_path,
+                nexus_metadata,
+                nexus_probe_error,
+                applied_event_params,
+                event_n_bins,
+                event_tof_min_us,
+                event_tof_max_us,
+                event_height,
+                event_width,
+                fit_input,
+                preview_image,
+                hdf5_tree,
+                dirty_from,
+                provenance_log,
+                tile_display,
+                project_file_path,
+                save_data_mode,
+                last_save_mode,
+                analyze_tof_slice_index,
+                tof_slice_index
+            ],
+            [
+                guided_step,
+                export_format,
+                export_directory,
+                fm_isotope_entries,
+                fm_stale,
+                detect_stale,
+                fm_groups,
+                fm_temperature_k,
+                fm_resolution_enabled,
+                fm_resolution_mode,
+                detect_matrix_entries,
+                detect_groups,
+                detect_trace_entries,
+                detect_snr_threshold,
+                detect_i0,
+                detect_energy_min,
+                detect_energy_max,
+                detect_n_energy_points,
+                detect_temperature_k,
+                detect_resolution_enabled,
+                detect_resolution_mode
+            ]
         )
     };
 }
 
 pub(crate) fn snapshot(s: &AppState) -> impl FnOnce() -> AppState + Send + 'static {
     macro_rules! copy {
-        ($state:ident, $($field:ident),*) => {{
-            $(let $field=$state.$field.clone();)*
-            move || AppState { $($field,)* ..Default::default() }
+        ($state:ident, [$($field:ident),*], [$($tool:ident),*]) => {{
+            // Every field belongs to the session, a job input, or the live window.
+            let AppState {
+                $($field: _,)*
+                $($tool: _,)*
+                pending_changed: _, preview_spectrum: _, show_history_window: _,
+                show_analyze_fit_info: _, show_isotope_track_picker: _,
+                hidden_isotope_tracks: _, map_pixel_cache: _, expert: _, recent: _,
+                tool_origin: _, theme_preference: _, display: _, about: _,
+                last_applied_dark_mode: _, notices: _, job: _,
+                #[cfg(test)]
+                pause_publish: _,
+                progress: _, history: _, confirm: _, unsaved: _, close_after_save: _,
+                allow_close: _, paused: _, is_fitting: _, is_fetching_endf: _, egui_ctx: _,
+                file_dialogs: _, normalize_spectrum_source: _, normalize_spectrum_axis: _,
+                show_resonance_dips: _, analyze_spectrum_axis: _, map_display_isotope: _,
+                is_fetching_fm_endf: _, fm_temperature_entered: _, fm_spectrum_axis: _,
+                fm_spectrum: _, fm_provenance: _, fm_per_isotope_spectra: _, fm_energies: _,
+                detect_results: _, is_fetching_detect_endf: _, periodic_table_open: _,
+                periodic_table_target: _, periodic_table_selected_z: _,
+                periodic_table_selected_isotopes: _, periodic_table_density: _,
+                periodic_table_custom_z: _, periodic_table_custom_a: _, show_save_modal: _,
+                is_saving: _, text_was_focused: _, retiring: _, save_join_handle: _,
+                cached_session: _,
+            } = $state;
+            $(let $field = $state.$field.clone();)*
+            $(let $tool = $state.$tool.clone();)*
+            move || AppState { $($field,)* $($tool,)* ..Default::default() }
         }};
     }
-    let build = session!(copy, s);
-    let tools = copy!(
-        s,
-        guided_step,
-        export_format,
-        export_directory,
-        fm_isotope_entries,
-        fm_stale,
-        detect_stale,
-        fm_groups,
-        fm_temperature_k,
-        fm_resolution_enabled,
-        fm_resolution_mode,
-        detect_matrix_entries,
-        detect_groups,
-        detect_trace_entries,
-        detect_snr_threshold,
-        detect_i0,
-        detect_energy_min,
-        detect_energy_max,
-        detect_n_energy_points,
-        detect_temperature_k,
-        detect_resolution_enabled,
-        detect_resolution_mode
-    );
-    move || {
-        let mut state = build();
-        let extra = tools();
-        macro_rules! assign {
-            ($($field:ident),*)=>{$(state.$field=extra.$field;)*};
-        }
-        assign!(
-            guided_step,
-            export_format,
-            export_directory,
-            fm_isotope_entries,
-            fm_stale,
-            detect_stale,
-            fm_groups,
-            fm_temperature_k,
-            fm_resolution_enabled,
-            fm_resolution_mode,
-            detect_matrix_entries,
-            detect_groups,
-            detect_trace_entries,
-            detect_snr_threshold,
-            detect_i0,
-            detect_energy_min,
-            detect_energy_max,
-            detect_n_energy_points,
-            detect_temperature_k,
-            detect_resolution_enabled,
-            detect_resolution_mode
-        );
-        state
-    }
+    session!(copy, s)
 }
 
 fn commit(
@@ -288,6 +284,11 @@ fn commit(
         ($state:ident,$($field:ident),*) => {{
             Box::new(move |s:&mut AppState| {$(s.$field=$state.$field;)*}) as Apply
         }}
+    }
+    macro_rules! publish_session {
+        ($state:ident, [$($field:ident),*], $tools:tt) => {
+            apply!($state, $($field),*)
+        };
     }
     let destination = w.guided_step;
     let failed = w
@@ -381,13 +382,13 @@ fn commit(
                     detect_results,
                     map_pixel_cache
                 );
-                let project = session!(apply, w);
+                let project = session!(publish_session, w);
                 Box::new(move |s| {
                     tools(s);
                     project(s);
                 })
             }
-            _ => session!(apply, w),
+            _ => session!(publish_session, w),
         }
     };
     Box::new(move |s| {

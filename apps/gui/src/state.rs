@@ -84,6 +84,7 @@ pub(crate) struct AppState {
     pub(crate) resolution_enabled: bool,
     pub(crate) resolution_mode: ResolutionMode,
 
+    pub(crate) temperature_model: String,
     pub(crate) temperature_k: Option<f64>,
     pub(crate) reference: nereids_analysis::ReferenceValues,
     pub(crate) reference_source: Option<(InputMode, PathBuf)>,
@@ -339,7 +340,7 @@ impl AppState {
             && self.transmission_settings.instrument.is_none()
     }
 
-    pub(crate) const REFERENCE_REQUIRED: &str = "No separate reference values were recorded. Enter the reference temperature and densities before calibration.";
+    pub(crate) const REFERENCE_REQUIRED: &str = "No separate reference values were recorded. Enter the reference free-gas effective temperature and densities before calibration.";
 
     pub(crate) fn reference_matches(&self, groups: &[nereids_analysis::FitGroup]) -> bool {
         self.reference.densities.len() == groups.len()
@@ -616,6 +617,7 @@ impl Default for AppState {
             resolution_enabled: false,
             resolution_mode: ResolutionMode::default(),
 
+            temperature_model: nereids_analysis::TEMPERATURE_MODEL.into(),
             temperature_k: None,
             reference: Default::default(),
             reference_source: None,

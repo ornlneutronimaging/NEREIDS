@@ -1,4 +1,7 @@
-"""Analysis of detector spectra and maps in acquisition order."""
+"""Analysis of detector spectra and maps in acquisition order.
+
+Fitted temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
+"""
 
 import json
 from copy import deepcopy
@@ -338,9 +341,140 @@ class CalibrationReport(_Record):
         self.standard_errors = np.asarray(self.standard_errors, dtype=float)
 
 
+def _restore_prediction(values, provenance):
+    result = values.view(_Prediction)
+    result.provenance = provenance
+    return result
+
+
+def _values(value):
+    if isinstance(value, _Prediction):
+        return np.asarray(value)
+    if type(value) in (list, tuple):
+        return type(value)(_values(item) for item in value)
+    return value
+
+
+class _Flat:
+    def __init__(self, array):
+        self.base = array
+        self._iter = np.ndarray.flat.__get__(array)
+
+    def __getattr__(self, key):
+        return getattr(self._iter, key)
+
+    def __len__(self):
+        return len(self._iter)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._iter)
+
+    def __getitem__(self, key):
+        return self._iter[key]
+
+    def __setitem__(self, key, value):
+        self._iter[key] = value
+        self.base._record[0] = None
+
+
+def _mutating(method):
+    def write(self, *args, **kwargs):
+        result = method(self, *args, **kwargs)
+        self._record[0] = None
+        return result
+    return write
+
+
 class _Prediction(np.ndarray):
+    fill = _mutating(np.ndarray.fill)
+    sort = _mutating(np.ndarray.sort)
+    partition = _mutating(np.ndarray.partition)
+    put = _mutating(np.ndarray.put)
+    setfield = _mutating(np.ndarray.setfield)
+    resize = _mutating(np.ndarray.resize)
+    flat = property(_Flat, _mutating(np.ndarray.flat.__set__))
+
+    def byteswap(self, inplace=False):
+        if not inplace:
+            return np.asarray(self).byteswap()
+        super().byteswap(True)
+        self._record[0] = None
+        return self
+
+    def view(self, *args, **kwargs):
+        result = super().view(*args, **kwargs)
+        return result if result.dtype == self.dtype else np.asarray(result)
+
+    def argsort(self, *args, **kwargs):
+        return np.asarray(self).argsort(*args, **kwargs)
+
+    def argpartition(self, *args, **kwargs):
+        return np.asarray(self).argpartition(*args, **kwargs)
+
+    def argmax(self, *args, **kwargs):
+        return np.argmax(self, *args, **kwargs)
+
+    def argmin(self, *args, **kwargs):
+        return np.argmin(self, *args, **kwargs)
+
     def __array_finalize__(self, source):
-        self.provenance = getattr(source, "provenance", None)
+        if isinstance(source, _Prediction) and np.shares_memory(np.asarray(self), np.asarray(source)):
+            self._record = source._record
+            self._complete = source._complete and self.size == source.size
+        else:
+            self.provenance = getattr(source, "provenance", None) if self.size == getattr(source, "size", None) else None
+
+    @property
+    def provenance(self):
+        return self._record[0] if self._complete else None
+
+    @provenance.setter
+    def provenance(self, value):
+        self._record = [value]
+        self._complete = True
+
+    def __reduce_ex__(self, protocol):
+        return _restore_prediction, (np.asarray(self), self.provenance)
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        self._record[0] = None
+
+    def dot(self, b, out=None):
+        return np.dot(self, b, out=out)
+
+    def choose(self, choices, out=None, mode="raise"):
+        return np.choose(self, choices, out=out, mode=mode)
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        outputs = kwargs.get("out", ())
+        result = getattr(ufunc, method)(*_values(inputs), **{k: _values(v) for k, v in kwargs.items()})
+        for target in inputs[:1] if method == "at" else outputs:
+            if isinstance(target, _Prediction):
+                target._record[0] = None
+        if not outputs:
+            return result
+        if len(outputs) == 1:
+            return result if outputs[0] is None else outputs[0]
+        return tuple(r if o is None else o for o, r in zip(outputs, result))
+
+    def __array_function__(self, func, types, args, kwargs):
+        if func is np.copy:
+            kwargs.setdefault("subok", True)
+        if func in (np.copy, np.reshape, np.transpose, np.swapaxes, np.ravel,
+                    np.moveaxis, np.expand_dims, np.squeeze, np.flip, np.split,
+                    np.array_split, np.atleast_1d, np.atleast_2d, np.atleast_3d):
+            return super().__array_function__(func, types, args, kwargs)
+        result = func(*_values(args), **{k: _values(v) for k, v in kwargs.items()})
+        target = kwargs.get("out")
+        if func in (np.copyto, np.put, np.putmask, np.place, np.fill_diagonal, np.put_along_axis):
+            target = args[0] if args else kwargs.get("dst", kwargs.get("a", kwargs.get("arr")))
+        if isinstance(target, _Prediction):
+            target._record[0] = None
+        return result
 
 
 class PredictionReport(_Record):
@@ -409,6 +543,50 @@ def detectability(matrix, traces, energies, *, temperature_k=defaults.temperatur
                   i0=defaults.incident, snr_threshold=defaults.threshold, resolution=None):
     return [(name, DetectabilityReport(**report)) for name, report in _native._detectability(
         matrix, traces, energies, temperature_k, i0, snr_threshold, resolution)]
+
+
+def compare_libraries(fit):
+    """Compare total and capture cross sections from locally cached evaluations.
+
+    Supply a fit or pixel replayed with its dataset. The result lists missing files and errors,
+    then the largest pairwise differences at cold peaks, cold wings and retained
+    detector centres at the fitted effective temperature. No files are downloaded.
+    """
+    report = getattr(fit, "_report", fit)
+    if not isinstance(report, FitReport):
+        raise _input("Supply a fit report or a fitted pixel.")
+    values = {e.name: e.value for e in report.estimates}
+    if "temperature" not in values or not report.residuals.values.size:
+        raise _input("Supply a fit with observations and temperature. Replay a pixel with its dataset.")
+    cal = report.fitted_calibration
+    return _native._compare_libraries(
+        _json(report.provenance), np.isfinite(report.residuals.values).tolist(), values["temperature"],
+        cal.t0_us if cal else values.get("time origin"),
+        cal.flight_path_m if cal else values.get("flight path"))
+
+
+def sample_temperature(effective_k, debye_k, lines):
+    """Estimate a sample temperature from a free-gas effective temperature in kelvin.
+
+    Near the 3/8 Debye floor, invert both interval endpoints. Flag intervals
+    reaching or crossing the floor as lacking a positive lower bound.
+
+    Parameters
+    ----------
+    effective_k : float
+        Free-gas effective temperature above the floor, in kelvin.
+    debye_k : float
+        Positive Debye temperature in kelvin.
+    lines : sequence
+        One (energy in eV, natural width in eV, target-to-neutron mass ratio)
+        triple per resonance.
+
+    Returns
+    -------
+    _Record
+        Read the caution and weak_binding_ratios in input order alongside the estimate.
+    """
+    return _wrap(_native._sample_temperature(effective_k, debye_k, [tuple(line) for line in lines]))
 
 
 def energy_grid(low, high, n, spacing="linear"):

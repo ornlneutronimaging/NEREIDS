@@ -57,6 +57,31 @@ def _reference_options(isotopes, config):
 
 
 @mcp.tool()
+def sample_temperature(effective_k: float, debye_k: float, lines: list[tuple[float, float, float]]) -> dict:
+    """Convert free-gas effective temperature to a sample temperature in kelvin.
+
+    Near the 3/8 Debye floor, invert both interval endpoints. Flag intervals
+    reaching or crossing the floor as lacking a positive lower bound.
+
+    Parameters
+    ----------
+    effective_k : float
+        Free-gas effective temperature above the floor, in kelvin.
+    debye_k : float
+        Positive Debye temperature in kelvin.
+    lines : sequence
+        One (energy in eV, natural width in eV, target-to-neutron mass ratio)
+        triple per resonance.
+
+    Returns
+    -------
+    dict
+        Read the caution and weak_binding_ratios in input order alongside the estimate.
+    """
+    return nereids.analysis.sample_temperature(effective_k, debye_k, lines).as_dict()
+
+
+@mcp.tool()
 def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_edges_us: list[float],
                      isotopes: list[dict], config: dict) -> dict:
     """Calibrate paired counts on measured bin edges in microseconds.
@@ -129,6 +154,7 @@ def load_endf(
     return {
         "isotope": key,
         "endf_library": data.endf_library,
+        "evaluation": data.evaluation,
         "z": data.z,
         "a": data.a,
         "n_resonances": data.n_resonances,
@@ -155,6 +181,7 @@ def get_resonance_parameters(isotope: str) -> dict:
         raise ValueError(f"Isotope {isotope!r} not loaded. Call load_endf first.")
     return {
         "isotope": isotope,
+        "evaluation": data.evaluation,
         "z": data.z,
         "a": data.a,
         "awr": data.awr,
@@ -191,6 +218,8 @@ def compute_cross_sections(
     xs = nereids.cross_sections(energies, data)
     return {
         "energies": energies.tolist(),
+        "provenance": xs["total"].provenance,
+        "scattering_limit": xs["total"].provenance["scattering_limit"],
         "total": xs["total"].tolist(),
         "elastic": xs["elastic"].tolist(),
         "capture": xs["capture"].tolist(),
@@ -224,7 +253,7 @@ def compute_transmission(
     energy_min: Minimum energy in eV.
     energy_max: Maximum energy in eV.
     n_points: Number of energy points.
-    temperature_k: Sample temperature in Kelvin (0 = no Doppler broadening).
+    temperature_k: Free-gas effective temperature in kelvin (0 = no Doppler broadening).
     resolution: Gaussian or tabulated response settings, or "none" for no broadening.
 
     Returns
@@ -263,7 +292,7 @@ def forward_model(
     energy_min: Minimum energy in eV.
     energy_max: Maximum energy in eV.
     n_points: Number of energy points.
-    temperature_k: Sample temperature in Kelvin (0 = no Doppler broadening).
+    temperature_k: Free-gas effective temperature in kelvin (0 = no Doppler broadening).
     resolution: Gaussian or tabulated response settings, or "none" for no broadening.
 
     Returns
@@ -316,7 +345,7 @@ def detect_isotopes(
     energy_max: Maximum energy in eV.
     n_points: Number of energy points.
     i0: Neutron fluence (counts per bin).
-    temperature_k: Sample temperature in Kelvin.
+    temperature_k: Free-gas effective temperature in kelvin.
     snr_threshold: Minimum SNR for "detectable" verdict.
     resolution: Gaussian or tabulated response settings, or "none" for no broadening.
 

@@ -187,6 +187,8 @@ pub struct UrrData {
 /// Top-level container for all resonance data parsed from an ENDF file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResonanceData {
+    #[serde(default)]
+    pub evaluation: nereids_core::records::Evaluation,
     /// The isotope this data belongs to.
     pub isotope: Isotope,
     /// ZA identifier (Z*1000 + A).
@@ -272,6 +274,13 @@ pub struct Resonance {
 pub type SmoothCrossSections = std::collections::BTreeMap<u32, Tab1>;
 
 impl ResonanceData {
+    pub fn identity(&self) -> nereids_core::records::MemberEvaluation {
+        nereids_core::records::MemberEvaluation {
+            isotope: self.isotope,
+            evaluation: self.evaluation.clone(),
+        }
+    }
+
     /// Total number of resonances across all ranges and groups.
     pub fn total_resonance_count(&self) -> usize {
         self.ranges.iter().map(|r| r.resonance_count()).sum()

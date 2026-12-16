@@ -7,6 +7,7 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
     use hdf5::types::VarLenUnicode;
     let copy = path.with_file_name("reports.h5");
     std::fs::copy(path, &copy).unwrap();
+    super::parsed::parsed_evaluation_reports_round_trip();
     let read_fit = |record: &str| {
         let file = hdf5::File::open_rw(&copy).unwrap();
         file.unlink("results/fit_report").unwrap();
@@ -23,6 +24,10 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
     };
     let record = include_str!("fit-report.ron");
     let fit = read_fit(record);
+    assert_eq!(
+        fit.provenance.temperature_model,
+        "free-gas effective temperature"
+    );
     assert_eq!(
         fit.provenance.settings.spectrum.temperature,
         Some(Param::Fixed(0.))

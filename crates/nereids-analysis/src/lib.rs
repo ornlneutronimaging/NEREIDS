@@ -19,6 +19,7 @@ pub use dataset::{
 
 pub use nereids_io::settings::{FitGroup, FitParameter as Param};
 pub use nereids_io::settings::{FitPath, FitSettings};
+pub mod comparison;
 mod counts;
 mod report;
 mod run;
@@ -46,12 +47,43 @@ impl InstrumentResponse {
         }
     }
 
+    fn at_temperature(
+        &self,
+        temperature_k: f64,
+        energies: &[f64],
+        materials: &[(nereids_endf::resonance::ResonanceData, f64)],
+        trace: Option<&nereids_endf::resonance::ResonanceData>,
+    ) -> Result<PredictionProvenance, AnalysisError> {
+        let low = energies.iter().copied().fold(f64::INFINITY, f64::min);
+        let high = energies.iter().copied().fold(0., f64::max);
+        let minimum = match self.resolution() {
+            Some(r) => r.energy_bounds(low, high)?.0,
+            None => low,
+        };
+        Ok(PredictionProvenance {
+            temperature_k: Some(temperature_k),
+            scattering_limit: ScatteringLimit::at(minimum),
+            evaluations: materials
+                .iter()
+                .map(|m| &m.0)
+                .chain(trace)
+                .map(|d| d.identity())
+                .collect(),
+            ..self.provenance()
+        })
+    }
+
     pub fn provenance(&self) -> PredictionProvenance {
         let instrument = match self {
             Self::NoBroadening => TransmissionInstrument::NoBroadening,
             Self::Measured(r) => TransmissionInstrument::Measured(calibration::save_resolution(r)),
         };
         PredictionProvenance {
+            temperature_model: TEMPERATURE_MODEL.into(),
+            scattering_limit: None,
+            evaluations: Vec::new(),
+            library_spread_assessed: false,
+            temperature_k: None,
             instrument,
             flight_path_m: self.resolution().map(Resolution::flight_path_m),
         }

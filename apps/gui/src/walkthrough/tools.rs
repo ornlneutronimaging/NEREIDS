@@ -200,6 +200,7 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
         isotope_labels: ["Hf (nat)", "Fe-56", "W"].map(String::from).to_vec(),
         density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
         uncertainty_maps: [0.1, 0.2, 0.3].map(|v| ndarray::arr2(&[[v]])).to_vec(),
+        temperature_map: Some(ndarray::arr2(&[[310.]])),
         chi_squared_map: ndarray::arr2(&[[1.]]),
         converged_map: ndarray::arr2(&[[true]]),
         ..Default::default()
@@ -241,6 +242,7 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
             );
         }
     }
+    check_model_jobs(state.spatial_result.clone().unwrap());
     let named = tempfile::tempdir().unwrap();
     state.export_directory = Some(named.path().to_owned());
     Arc::make_mut(state.spatial_result.as_mut().unwrap()).isotope_labels =
@@ -253,6 +255,16 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     let json = std::fs::read(named.path().join("tiff-labels.json")).unwrap();
     let names: serde_json::Value = serde_json::from_slice(&json).unwrap();
     let file = hdf5::File::open(named.path().join("nereids_results.hdf5")).unwrap();
+    assert_eq!(
+        file.dataset("temperature")
+            .unwrap()
+            .attr("temperature_model")
+            .unwrap()
+            .read_scalar::<hdf5::types::VarLenUnicode>()
+            .unwrap()
+            .as_str(),
+        "free-gas effective temperature"
+    );
     for (key, label, density, uncertainty) in [
         ("Hf (nat)", "Hf (nat)", 1., 0.1),
         ("group-2", "Fe-54/57", 2., 0.2),
@@ -315,4 +327,54 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
         assert!(detail.contains("Duplicate density filename"), "{detail}");
         assert!(target.path().read_dir().unwrap().next().is_none());
     }
+}
+
+fn check_model_jobs(map: std::sync::Arc<crate::fit_display::MapDisplay>) {
+    use crate::state::{AppState, ExportFormat, SaveDataMode};
+    let dir = tempfile::tempdir().unwrap();
+    let path = copy_fixture(dir.path(), "single-pixel.h5");
+    let mut project = nereids_analysis::load_project(&path).unwrap();
+    project.temperature_model = "lab model".into();
+    nereids_io::project::save_project(&path, &project).unwrap();
+    let open = |path: &std::path::Path| {
+        let mut state = AppState::default();
+        crate::project::load_project_from_path(&mut state, path);
+        crate::jobs::wait(&mut state);
+        assert_eq!(state.temperature_model, "lab model");
+        let detail = &state.notices.latest.detail;
+        assert!(
+            detail.contains("lab model") && detail.contains(nereids_analysis::TEMPERATURE_MODEL),
+            "{detail}"
+        );
+        state
+    };
+    let mut state = open(&path);
+    let out = dir.path().join("saved.nrd.h5");
+    crate::project::on_save_project_picked(&mut state, out.clone(), SaveDataMode::Linked);
+    crate::jobs::wait(&mut state);
+    let mut state = open(&out);
+    assert!(map.report.is_none());
+    state.spatial_result = Some(map);
+    state.export_directory = Some(dir.path().to_owned());
+    for format in [ExportFormat::Tiff, ExportFormat::Hdf5] {
+        state.export_format = format;
+        feedback::export(&mut state);
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("temperature-model.txt")).unwrap(),
+        "lab model"
+    );
+    let file = hdf5::File::open(dir.path().join("nereids_results.hdf5")).unwrap();
+    let label = file
+        .dataset("temperature")
+        .unwrap()
+        .attr("temperature_model")
+        .unwrap();
+    assert_eq!(
+        label
+            .read_scalar::<hdf5::types::VarLenUnicode>()
+            .unwrap()
+            .as_str(),
+        "lab model"
+    );
 }

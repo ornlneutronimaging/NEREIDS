@@ -53,6 +53,7 @@ pub struct ProjectSnapshot {
     pub counts: FitSettings,
     pub calibration: Option<SavedCalibration>,
     pub measured_edges_us: Option<Vec<f64>>,
+    pub temperature_model: String,
     pub load_notice: Option<String>,
 
     pub schema_version: String,
@@ -96,8 +97,11 @@ pub struct ProjectSnapshot {
 
     pub fit_input: String,
     pub max_iter: u32,
+    /// Free-gas effective temperature in kelvin.
     pub temperature_k: Option<f64>,
+    /// Fit the free-gas effective temperature.
     pub fit_temperature: bool,
+    /// Free-gas effective temperature bounds in kelvin.
     pub temperature_bounds: settings::TemperatureBounds,
     /// Vary detector time zero and flight path.
     pub fit_energy_scale: Option<bool>,
@@ -148,7 +152,9 @@ pub struct ProjectSnapshot {
     pub uncertainty_maps: Option<Vec<Array2<f64>>>,
     pub chi_squared_map: Option<Array2<f64>>,
     pub converged_map: Option<Array2<bool>>,
+    /// Free-gas effective temperature in kelvin.
     pub temperature_map: Option<Array2<f64>>,
+    /// Standard error of the free-gas effective temperature in kelvin.
     pub temperature_uncertainty_map: Option<Array2<f64>>,
     pub n_converged: Option<usize>,
     pub n_total: Option<usize>,
@@ -168,7 +174,9 @@ pub struct ProjectSnapshot {
     pub single_fit_densities: Option<Vec<f64>>,
     pub single_fit_uncertainties: Option<Vec<f64>>,
     pub single_fit_chi_squared: Option<f64>,
+    /// Free-gas effective temperature in kelvin.
     pub single_fit_temperature: Option<f64>,
+    /// Standard error of the free-gas effective temperature in kelvin.
     pub single_fit_temperature_unc: Option<f64>,
     pub single_fit_converged: Option<bool>,
     pub single_fit_iterations: Option<usize>,
@@ -275,6 +283,7 @@ impl Default for ProjectSnapshot {
             unweighted: false,
             calibration: None,
             measured_edges_us: None,
+            temperature_model: nereids_core::records::TEMPERATURE_MODEL.into(),
             load_notice: None,
             schema_version: String::new(),
             created_utc: String::new(),
@@ -617,6 +626,51 @@ pub fn read_project(
     read_results(&file, &mut snap)?;
     if snap.schema_version == PROJECT_SCHEMA_VERSION {
         snap.reports = reports::load(&file, &mut snap.load_notice);
+    }
+    if file
+        .attr_names()
+        .map_err(|e| hdf5_err("temperature_model", e))?
+        .iter()
+        .any(|n| n == "temperature_model")
+    {
+        snap.temperature_model = read_str_attr(&file, "temperature_model")?;
+    }
+    let reports = &snap.reports;
+    let current = nereids_core::records::TEMPERATURE_MODEL;
+    for (source, stored) in [
+        ("Project", Some(&snap.temperature_model)),
+        (
+            "Fit",
+            reports
+                .fit
+                .as_ref()
+                .map(|r| &r.provenance.temperature_model),
+        ),
+        (
+            "Map",
+            reports
+                .map
+                .as_ref()
+                .map(|r| &r.provenance.temperature_model),
+        ),
+        (
+            "Calibration",
+            reports
+                .calibration
+                .as_ref()
+                .and_then(|r| r.provenance.as_ref())
+                .map(|p| &p.temperature_model),
+        ),
+    ] {
+        if let Some(model) = stored.filter(|m| m.as_str() != current) {
+            let notice = snap.load_notice.get_or_insert_with(String::new);
+            if !notice.is_empty() {
+                notice.push(' ');
+            }
+            notice.push_str(&format!(
+                "{source} temperature model is {model:?}. New calculations use {current:?}."
+            ));
+        }
     }
     read_endf_cache_into(&file, &mut snap)?;
     read_provenance_into(&file, &mut snap)?;

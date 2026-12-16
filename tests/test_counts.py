@@ -57,7 +57,7 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
                 fit(*args, calibration=calibration, **conflict)
     for fit, args in [(nereids.calibrate_counts, (spectrum, spectrum, [100., 101.], [])),
                       (nereids.calibrate_transmission, ([100.], [1.], [.01], []))]:
-        with pytest.raises(ValueError, match="known temperature"):
+        with pytest.raises(ValueError, match="known free-gas effective temperature"):
             fit(*args, t0_us=0., flight_path_m=10., fit_temperature=True)
 
     gaussian = _counts_calibration(flight_path_m=10., delta_t_us=.6, delta_l_m=.01, delta_e_us=.7)
@@ -145,6 +145,11 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     expected = nereids.predict_counts(edges, [100.], [], family="none", t0_us=0., flight_path_m=10.,
                                       c=2, temperature_k=293.6, normalization=(.4,0.,0.))
     assert expected.provenance["settings"]["instrument"] == "None"
+    with pytest.warns(UserWarning, match="Bound-atom and coherent"):
+        low = nereids.predict_counts([320., 324.], [100.], [], **geometry)
+    assert 4.9 < low.provenance["scattering_limit"]["minimum_ev"] < 5.
+    edge = nereids.predict_counts([320., nereids.energy_to_tof(5., 10.)], [100.], [], **geometry)
+    assert edge.provenance.get("scattering_limit") is None
     np.testing.assert_allclose(expected, [[100.], [80.]])
     with pytest.raises(nereids.AnalysisError):
         nereids.calibrate_counts([80], [100], edges, [], **kwargs)
@@ -244,6 +249,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
                    sample_background_scale=3.)
     args = ([100., 101., 102., 103.], [(_isotope(), 0.)])
     single = nereids.fit_counts(sample, beam, *args, **options)
+    assert single._report.provenance.temperature_model == "free-gas effective temperature"
     assert single._report.provenance.endf_library is None
     options["endf_library"] = "jeff3.3"
     lean = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, **options)
@@ -449,6 +455,8 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
         settings.instrument = "None"
         result = analysis.fit(dataset, pixel, project["isotopes"], settings)
         assert result.provenance.endf_library == project["endf_library"]
+        embedded = result.provenance.evaluations[0].evaluation
+        assert embedded.embedded and embedded.source == "Unknown" and embedded.library is None
         if gui is not None:
             np.testing.assert_equal(result.as_dict(), analysis.FitReport(**gui[i]).as_dict())
         spec = settings.spectrum

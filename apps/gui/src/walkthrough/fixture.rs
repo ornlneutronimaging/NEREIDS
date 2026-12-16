@@ -221,6 +221,7 @@ pub(crate) fn material(z: u32, a: u32) -> nereids_endf::resonance::ResonanceData
         _ => panic!("No synthetic evaluation for ({z},{a})"),
     };
     ResonanceData {
+        evaluation: Default::default(),
         isotope: nereids_core::types::Isotope::new(z, a).unwrap(),
         za: z * 1000 + a,
         awr: mass,

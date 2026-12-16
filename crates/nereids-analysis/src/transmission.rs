@@ -111,7 +111,7 @@ pub fn predict(
         .collect::<Vec<_>>();
     let mut layout = blank_layout(scale, temp, resolution.cloned());
     layout.densities = materials.iter().map(|(_, n)| Fixed(*n)).collect();
-    predict_transmission(
+    let predicted = predict_transmission(
         &times,
         &TransmissionConfig {
             pre_origin_limit: defaults::PRE_ORIGIN_LIMIT,
@@ -119,11 +119,11 @@ pub fn predict(
             layout,
         },
     )
-    .map(|predicted| PredictionReport {
+    .map_err(analysis_error)?;
+    Ok(PredictionReport {
         predicted,
-        provenance: response.provenance(),
+        provenance: response.at_temperature(temp, energies, materials, None)?,
     })
-    .map_err(analysis_error)
 }
 
 pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
@@ -355,7 +355,7 @@ fn report(
         fitted_calibration: None,
         parameter_names: f.parameters.iter().map(|p| p.name.clone()).collect(),
         selection,
-        provenance: input.provenance.clone(),
+        provenance: crate::report::with_support(&input.provenance, f.minimum_energy_ev),
         covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
         estimates,
         statistic,
@@ -443,12 +443,9 @@ pub(super) fn replay(
         observations(input, data)
     } else {
         sigma = (0..input.times.len())
-            .map(|j| {
-                if missing.is_some_and(|m| m.get(j) == Some(&true)) {
-                    f64::INFINITY
-                } else {
-                    1.
-                }
+            .map(|j| match missing.and_then(|m| m.get(j)) {
+                Some(true) => f64::INFINITY,
+                _ => 1.,
             })
             .collect::<Vec<_>>();
         TransmissionData {
@@ -470,8 +467,11 @@ pub(super) fn replay(
                 || (data.bin_edges_us.is_some() && data.sigma[i] == f64::INFINITY)
         })
         .collect::<Vec<_>>();
-    report.predicted = predict_at_level(&data, &config, report.grid.level, &domain, &parameters)
-        .map_err(|e| fit_failure(input, e))?;
+    let minimum;
+    (report.predicted, minimum) =
+        replay_with_support(&data, &config, report.grid.level, &domain, &parameters)
+            .map_err(|e| fit_failure(input, e))?;
+    report.provenance = crate::report::with_support(&report.provenance, minimum);
     let Some(data) = measured else {
         return Ok(());
     };
@@ -752,15 +752,19 @@ pub fn detectability<K>(
             errors.push((name, AnalysisError::Input(message.into())));
             continue;
         }
-        match trace_detectability(&TraceConfig {
+        let provenance = || response.at_temperature(temperature_k, energies, matrix, Some(&trace));
+        let result = trace_detectability(&TraceConfig {
             window: &window,
             trace: &trace,
             trace_ppm,
-        }) {
-            Ok(m) => results.push((
+        })
+        .map_err(analysis_error)
+        .and_then(|m| Ok((m, provenance()?)));
+        match result {
+            Ok((m, provenance)) => results.push((
                 name,
                 DetectabilityReport {
-                    provenance: response.provenance(),
+                    provenance,
                     energies: m.energies,
                     delta_t_spectrum: m.delta_t_spectrum,
                     peak_delta_t_per_ppm: m.peak_delta_t_per_ppm,
@@ -772,21 +776,20 @@ pub fn detectability<K>(
                     opaque: m.opaque_fraction > 0.5,
                 },
             )),
-            Err(e) => errors.push((name, analysis_error(e))),
+            Err(e) => errors.push((name, e)),
         }
     }
     results.sort_by(|(_, a), (_, b)| b.peak_snr.total_cmp(&a.peak_snr));
     (results, errors)
 }
 
-pub(super) fn predict_bins(input: &Inputs<'_>, level: usize) -> Result<Vec<f64>, AnalysisError> {
-    let groups = groups(input)?;
+pub(super) fn predict_bins(input: &Inputs, level: usize) -> Result<(Vec<f64>, f64), AnalysisError> {
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
-        groups: &groups,
+        groups: &groups(input)?,
         layout: layout(input, &[])?,
     };
-    predict_transmission_at_level(
+    predict_with_support(
         &input.times,
         input.edges.as_deref(),
         input.dataset.incident_flux.as_deref(),

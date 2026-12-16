@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Python and MCP offer `sample_temperature` to convert a free-gas effective
+  temperature for a Debye solid and report weak-binding ratios per resonance.
+- Compare cached library cross sections for the isotopes and retained
+  energies of a fit with `nereids.analysis.compare_libraries(fit)`.
+
+- Fit and prediction reports list the source of each isotope evaluation and
+  identify its input text by SHA-256 when available. Reports state whether
+  the spread between libraries was assessed.
+
+- Results warn when retained energies, including instrument response, extend
+  below 5 eV where scattering from bound atoms and crystals can matter.
+
 - The GUI shows positive standard errors with two significant digits and
   rounds each estimate to the same decimal place. Saved and exported values
   keep their existing precision.
@@ -25,9 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Counts and transmission fits and maps retain negative density estimates by
   default. They can reflect noise near zero or a poor fit. To impose a zero
   lower bound, select ≥ 0 in Expert mode or supply `density_bounds` in Python.
-- Fits, maps and predictions on measured bins require a temperature in kelvin.
+- Fits, maps and predictions on measured bins require a free-gas effective temperature in kelvin.
   Enter a starting value when fitting temperature. The GUI starts with a blank field.
-- Calibration requires a reference temperature and a known density for each
+- Calibration requires the reference free-gas effective temperature and a known density for each
   isotope or group. The GUI starts these fields empty and keeps them separate
   from sample fit settings.
 - Transmission maps estimate regional nuisance parameters from summed sample

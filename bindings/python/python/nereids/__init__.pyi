@@ -1,4 +1,7 @@
-"""Neutron resonance imaging and isotope density fitting."""
+"""Neutron resonance imaging and isotope density fitting.
+
+All temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
+"""
 
 from __future__ import annotations
 from typing import Any, Callable, Literal
@@ -334,37 +337,32 @@ class ResonanceData:
     @property
     def endf_library(self) -> str | None: ...
     @property
+    def evaluation(self) -> dict[str, Any]:
+        """Source, library, ENDF identifiers and SHA-256 of the input text when available."""
+    @property
     def a(self) -> int:
         """Mass number."""
-        ...
     @property
     def awr(self) -> float:
         """Atomic weight ratio."""
-        ...
     @property
     def l_values(self) -> list[int]:
         """Orbital angular momentum values (L) present in the data."""
-        ...
     @property
     def n_resonances(self) -> int:
         """Number of resonances (across all ranges and all formalisms)."""
-        ...
     @property
     def scattering_radius(self) -> float:
         """Effective scattering radius (fm)."""
-        ...
     @property
     def target_spin(self) -> float:
         """Target spin (I) of the first resonance range."""
-        ...
     @property
     def total_resonance_count(self) -> int:
         """Total resonance count across all ranges and formalisms."""
-        ...
     @property
     def z(self) -> int:
         """Atomic number."""
-        ...
 
 class RunHealth:
     """DASlogs-based run-health summary."""
@@ -602,7 +600,7 @@ def calibrate_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
-    """Fit energy scale and resolution to a reference of known density and temperature."""
+    """Fit energy scale and resolution to a reference of known density and free-gas effective temperature."""
     ...
 def create_resonance_data(
     z: int, a: int, awr: float, scattering_radius: float, resonances: list[tuple[float, float, float, float]],

@@ -265,10 +265,26 @@ impl<'a> Inputs<'a> {
         settings.validate()?;
         let temperature = spec.temperature.ok_or_else(|| {
             AnalysisError::Input(
-                "Supply the temperature in kelvin or its starting value for a free fit.".into(),
+                "Supply the free-gas effective temperature in kelvin or its starting value for a free fit.".into(),
             )
         })?;
+        let evaluations = spec
+            .groups
+            .iter()
+            .flat_map(|g| &g.members)
+            .map(|&(z, a, _)| {
+                isotopes
+                    .get(&(z, a))
+                    .map(|r| r.identity())
+                    .ok_or_else(|| AnalysisError::missing_isotope(z, a))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let provenance = Arc::new(Provenance {
+            temperature_model: crate::TEMPERATURE_MODEL.into(),
+            scattering_limit: None,
+            library_spread_assessed: false,
+            endf_library: crate::report::evaluation_library(&evaluations, dataset),
+            evaluations,
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
             } else if settings.path == FitPath::Counts && !settings.uniform_flux {
@@ -277,7 +293,6 @@ impl<'a> Inputs<'a> {
                 "uniform"
             }
             .into(),
-            endf_library: dataset.endf_library.clone(),
             detected_count: dataset.detected_count,
             axis: dataset.axis.clone(),
             incident_flux: dataset.incident_flux.clone(),
@@ -367,13 +382,13 @@ pub fn predict_bins(
     level: usize,
 ) -> Result<PredictionReport<Arc<Provenance>>, AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
-    let predicted = match settings.path {
+    let (predicted, minimum) = match settings.path {
         FitPath::Transmission => transmission::predict_bins(&inputs, level),
         FitPath::Counts => counts::predict(&inputs, selection, beam, level),
     }?;
     Ok(PredictionReport {
         predicted,
-        provenance: inputs.provenance,
+        provenance: crate::report::with_support(&inputs.provenance, minimum),
     })
 }
 
@@ -443,7 +458,12 @@ pub fn calibrate(
     let temperature = known
         .temperature_k
         .filter(|t| t.is_finite() && *t >= 0.)
-        .ok_or_else(|| AnalysisError::Input("Enter the reference temperature in kelvin.".into()))?;
+        .ok_or_else(|| {
+            AnalysisError::Input(
+                "Enter the reference temperature in kelvin (free-gas effective temperature)."
+                    .into(),
+            )
+        })?;
     settings.spectrum.temperature = Some(Param::Fixed(temperature));
     let groups = &mut settings.spectrum.groups;
     if known.densities.len() != groups.len() {

@@ -610,7 +610,15 @@ pub(crate) fn install_local_endf(
     }
 
     mark_isotope_pending(state, z, a);
-    state.notices.info(format!("Loaded local ENDF for {label}"));
+    let header = &data.evaluation;
+    let number = |v: Option<u32>| v.map_or_else(|| "unspecified".to_string(), |n| n.to_string());
+    state.notices.info(format!(
+        "Stored {label} in the {} cache. Imported file header gives NLIB {}, NVER {}, LREL {}.",
+        library.name(),
+        number(header.nlib),
+        number(header.nver),
+        number(header.lrel)
+    ));
     state.notices.endf_warnings(&warnings);
 }
 

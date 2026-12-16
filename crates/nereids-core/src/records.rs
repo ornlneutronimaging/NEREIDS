@@ -8,8 +8,89 @@ use ndarray::Array2;
 use serde::{Deserialize, Serialize};
 pub use settings::*;
 use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum EvaluationSource {
+    Synthetic,
+    Text,
+    Local,
+    Library,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Evaluation {
+    pub source: EvaluationSource,
+    pub embedded: bool,
+    pub library: Option<String>,
+    pub sha256: Option<String>,
+    pub mat: Option<u32>,
+    pub nlib: Option<u32>,
+    pub nmod: Option<u32>,
+    pub lis: Option<u32>,
+    pub liso: Option<u32>,
+    pub nfor: Option<u32>,
+    pub nver: Option<u32>,
+    pub lrel: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MemberEvaluation {
+    pub isotope: crate::types::Isotope,
+    pub evaluation: Evaluation,
+}
+
+pub const TEMPERATURE_MODEL: &str = "free-gas effective temperature";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScatteringLimit {
+    pub minimum_ev: f64,
+    pub warning: String,
+}
+
+impl ScatteringLimit {
+    /// Preserve exact warning thresholds when detector times round-trip through energy.
+    pub fn energy_at(scale: crate::units::EnergyScale, time_us: f64) -> f64 {
+        [1., 5.]
+            .into_iter()
+            .find(|&e| scale.tof_us(e) == time_us)
+            .unwrap_or_else(|| scale.energy_ev(time_us))
+    }
+
+    pub fn at(minimum_ev: f64) -> Option<Self> {
+        (minimum_ev < 5.).then(|| {
+            let caution = if minimum_ev <= 1. {
+                "At or below 1 eV, the free-atom model can give large errors for solids."
+            } else {
+                "Check the free-atom approximation for solids below 5 eV."
+            };
+            Self {
+                minimum_ev,
+                warning: format!(
+                    "{caution} Minimum energy: {minimum_ev} eV. Bound-atom and coherent scattering are not modelled (ENDF-102 §7.1)."
+                ),
+            }
+        })
+    }
+}
+
+fn temperature_model() -> String {
+    TEMPERATURE_MODEL.into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
+    #[serde(default = "temperature_model")]
+    pub temperature_model: String,
+    #[serde(default)]
+    pub scattering_limit: Option<ScatteringLimit>,
+    #[serde(default)]
+    pub evaluations: Vec<MemberEvaluation>,
+    #[serde(default)]
+    pub library_spread_assessed: bool,
     #[serde(default)]
     pub flux_weighting: String,
     #[serde(default)]
@@ -217,6 +298,7 @@ impl Exposure {
 #[derive(Clone, Copy)]
 pub enum EstimateRole<'a> {
     Density(&'a FitGroup),
+    /// Free-gas effective temperature in kelvin.
     Temperature,
     Normalization(usize),
     Background(usize),
@@ -302,6 +384,16 @@ impl MapReport {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PredictionProvenance {
+    #[serde(default)]
+    pub temperature_k: Option<f64>,
+    #[serde(default = "temperature_model")]
+    pub temperature_model: String,
+    #[serde(default)]
+    pub scattering_limit: Option<ScatteringLimit>,
+    #[serde(default)]
+    pub evaluations: Vec<MemberEvaluation>,
+    #[serde(default)]
+    pub library_spread_assessed: bool,
     pub instrument: TransmissionInstrument,
     pub flight_path_m: Option<f64>,
 }

@@ -1,4 +1,5 @@
 import os
+import hashlib
 import sys
 from pathlib import Path
 
@@ -106,6 +107,31 @@ def test_load_endf(monkeypatch, tmp_path):
         (folder / "Fe-56.endf").write_bytes((DATA / "endf/parameters/Fe-56.endf").read_bytes())
         iron = nr.load_endf(26, 56, library="jeff3.3")
         assert iron.endf_library == "JEFF-3.3"
+        local = nr.load_endf_file(str(folder / "Fe-56.endf"))
+        digest = hashlib.sha256((folder / "Fe-56.endf").read_bytes()).hexdigest()
+        for item in (local, iron):
+            assert item.evaluation["sha256"] == digest
+            assert item.evaluation["mat"] == 2631 and item.evaluation["nmod"] == 1
+            assert item.evaluation["nlib"] == 0 and item.evaluation["nver"] is None
+        assert local.evaluation["source"] == "Local" and local.evaluation["library"] is None
+        assert iron.evaluation["library"] == "JEFF-3.3"
+        raw = (DATA / "endf/Hf-177.endf").read_bytes().replace(b"\r\n", b"\n")
+        crlf = raw.replace(b"\n", b"\r\n")
+        path = tmp_path / "hafnium.endf"
+        path.write_bytes(crlf)
+        hafnium = nr.load_endf_file(str(path))
+        assert hafnium.evaluation["sha256"] == hashlib.sha256(crlf).hexdigest()
+        assert hafnium.evaluation["mat"] == 7234
+        xs = nr.cross_sections(E, hafnium)["total"]
+        other = nr.cross_sections(E, iron)["total"]
+        from _prediction_writes import check_writes
+        check_writes(xs)
+        assert xs.copy().provenance == xs.provenance
+        assert type(xs + other) is np.ndarray
+        assert type(np.stack([xs, other])) is np.ndarray
+        copy = xs.copy()
+        copy[:] += other
+        assert copy.provenance is None and xs.provenance is not None
         group = nr.IsotopeGroup.custom("Fe", [(26, 56, 1.)])
         group.load_endf(library="JEFF-3.3")
         data = nr.analysis.Dataset.transmission([.8] * 3, [.01] * 3, energies_ev=E, endf_library="endf8.0")
@@ -116,6 +142,21 @@ def test_load_endf(monkeypatch, tmp_path):
             settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
             fit = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [item], settings)
             assert fit.provenance.endf_library == "JEFF-3.3"
+            assert not fit.provenance.library_spread_assessed
+            assert fit.provenance.evaluations[0].evaluation.as_dict() == iron.evaluation
+        local_settings = nr.analysis.defaults.fit(data, [local])
+        local_settings.instrument = "None"
+        local_settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
+        local_fit = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [local], local_settings)
+        assert local_fit.provenance.endf_library is None
+        mixed = [iron, hafnium]
+        settings = nr.analysis.defaults.fit(data, mixed)
+        settings.instrument = "None"
+        settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
+        for g in settings.spectrum.groups:
+            g.density = nr.analysis.Param.fixed(0.)
+        result = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), mixed, settings)
+        assert result.provenance.endf_library == "JEFF-3.3"
         assert data.endf_library == "ENDF/B-VIII.0"
         _check_subset(folder)
 
@@ -138,6 +179,17 @@ def _check_subset(folder):
         expected = np.exp(-.1 * (.05845 * 5 + .02119 * 11) / divisor)
         np.testing.assert_allclose(prediction.predicted, expected, rtol=1e-12)
         meta = prediction.provenance.groups[0].subset
+        assert [m.isotope.a for m in prediction.provenance.evaluations] == [54, 57]
+        assert len({m.evaluation.sha256 for m in prediction.provenance.evaluations}) == 2
+        data = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=E)
+        settings = nr.analysis.defaults.fit(data, [(group, .09)])
+        settings.instrument = "None"
+        settings.spectrum.normalization = [nr.analysis.Param.fixed(v) for v in (1., 0., 0.)]
+        settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
+        fitted = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [group], settings)
+        for m, mass in zip(fitted.provenance.evaluations, [54, 57], strict=True):
+            assert m.isotope.a == mass
+            assert m.evaluation.sha256 == hashlib.sha256((folder / f"Fe-{mass}.endf").read_bytes()).hexdigest()
         assert meta.retained_fraction == pytest.approx(retained)
         assert meta.mode == mode and meta.omitted == [[26, 56], [26, 58]]
     for mode, scale in (("natural", .05845), ("renormalized", 1.)):
@@ -169,13 +221,65 @@ def _check_subset(folder):
         assert fit.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
         fitted = nr.analysis.map(data, [[True]], [group], settings)
         assert fitted.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
+        for report in (fit, fitted, fitted.pixel(0, 0), prediction):
+            assert [m.isotope.a for m in report.provenance.evaluations] == [54]
+            assert not report.provenance.library_spread_assessed
+            assert report.provenance.temperature_model == "free-gas effective temperature"
+        assert prediction.provenance.temperature_k == 0.
         assert fitted.pixel(0, 0).estimates[0].value == pytest.approx(.1)
+        low = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=[1., 1.1, 2.])
+        with pytest.warns(UserWarning, match="At or below 1 eV"):
+            cold = nr.analysis.fit(low, pixel, [group], settings)
+        with pytest.warns(UserWarning, match="At or below 1 eV"):
+            image = nr.analysis.map(low, [[True]], [group], settings)
+        for record in (cold, image, image.pixel(0, 0)):
+            assert record.provenance.scattering_limit.minimum_ev == 1.
+        high = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=[5., 6., 7.])
+        assert nr.analysis.fit(high, pixel, [group], settings).provenance.scattering_limit is None
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            assert nr.analysis.fit(low, pixel, [group], settings).provenance.scattering_limit.minimum_ev == 1.
+        from _evaluations import check_support, check_windows, check_spread
+        check_support(group, settings, expected, options)
+        other = folder.parent / "JENDL-5"
+        other.mkdir(exist_ok=True)
+        missing = nr.analysis.compare_libraries(fit)["members"][0]
+        assert not missing["comparisons"] and "JENDL-5" in missing["missing"]
+        alt = other / "Fe-54.endf"
+        alt.write_text((folder / "Fe-54.endf").read_text().replace(row(" 3  1", .001, 5, 1e6, 5),
+                                                                  row(" 3  1", .001, 9, 1e6, 9)))
+        member = nr.analysis.compare_libraries(fitted.pixel(0, 0, dataset=data))["members"][0]
+        assert member["matching_libraries"] == ["JEFF-3.3"]
+        assert member["warnings"] == []
+        pair, = member["comparisons"]
+        assert pair["cold_peaks"] is pair["cold_wings"] is None
+        diff = pair["doppler_at_centres"]
+        assert diff["points"] == 3 and diff["total"]["second_minus_first_b"] == 4.
+        assert diff["capture"]["absolute_difference_b"] == 0.
+        assert diff["total"]["energy_ev"] == pytest.approx(53.)
+        check_spread(alt, fit, row, data)
+        line = (DATA / "synthetic/mf3_mt91_decreasing.endf").read_text().splitlines()[:6]
+        alt.write_text("\n".join(line).replace("7.217800+4", "2.605400+4"))
+        check_windows(folder / "Fe-54.endf", alt, group, fit, expected)
+        sample = nr.analysis.compare_libraries(fit)["members"][0]["comparisons"][0]
+        assert sample["cold_peaks"]["total"]["energy_ev"] == 50.
+        assert sample["cold_wings"]["points"] == 4
+        assert abs(sample["cold_wings"]["capture"]["energy_ev"] - 50.) == pytest.approx(.475)
+        alt.write_bytes((folder / "Fe-57.endf").read_bytes())
+        wrong = nr.analysis.compare_libraries(fit)["members"][0]
+        assert not wrong["comparisons"] and "JENDL-5" in wrong["errors"][0]
+        alt.unlink()
         settings.spectrum.groups[0].subset.retained_fraction = .9
         with pytest.raises(nr.AnalysisError):
             nr.analysis.fit(data, pixel, [group], settings)
 
 
 def test_cross_sections(iron):
+    with pytest.warns(UserWarning, match="At or below 1 eV"):
+        xs = nr.cross_sections(np.array([.9, 6., 7.]), iron)
+    assert xs["total"].provenance["scattering_limit"]["minimum_ev"] == .9
+    assert xs["total"][1:].provenance is None
     np.testing.assert_allclose(nr.cross_sections(E, iron)["total"], slbw(E), rtol=1e-6)
 
 
@@ -376,6 +480,42 @@ def test_joint_moderator_calibration(iron):
 
 
 def test_doppler_broaden(iron):
+    import json
+    from decimal import Decimal as D, localcontext
+
+    # Vogel et al. M3NT-18LA020201016, Eq. 21. Integrate the exponential series term by term.
+    def effective(t, theta):
+        pi = D("3.141592653589793238462643383279502884197169399375105820974944592")
+        z = theta / t
+        integral = pi**4 / 15
+        q = (-z).exp()
+        power = q
+        n = 1
+        while power > D("1e-56"):
+            v = z * n
+            integral -= power * (v**3 + 3*v**2 + 6*v + 6) / n**4
+            n += 1
+            power *= q
+        return 3*theta/8 + 3*theta*integral/z**4
+
+    lines = json.loads("[[1, 0.002, 100], [125, 3, 56], [0.0001, 0.0001, 100]]")
+    with localcontext() as ctx:
+        ctx.prec = 64
+        for t in map(D, ["77", "150", "293.6", "600", "1100"]):
+            for theta, excess in zip(map(D, [150, 250, 400]), [3.82, 10.55, 26.67]):
+                te = effective(t, theta)
+                if t == D("293.6"):
+                    assert round(float(te-t), 2) == excess
+                result = nr.analysis.sample_temperature(float(te), float(theta), lines)
+                assert result.sample_k == pytest.approx(float(t), rel=2e-14)
+                assert "much greater than one" in result.caution
+                assert 0 < result.weak_binding_ratios[2] < 0.1
+                k = D("8.617333262e-5")
+                expected = [(D(str(w))/2 + (D(e)*k*te/D(m)).sqrt()) / (k*theta) for e, w, m in lines]
+                np.testing.assert_allclose(result.weak_binding_ratios, list(map(float, expected)), rtol=2e-15)
+    with pytest.raises(ValueError, match="3/8"):
+        nr.analysis.sample_temperature(150., 400., lines)
+
     np.testing.assert_allclose(nr.doppler_broaden(E, iron, 0.), slbw(E), rtol=1e-6)
 
 
@@ -386,6 +526,17 @@ def test_forward_model(iron):
         nr.forward_model(E, [(iron, .00015)], delta_e_us=.2)
     direct = nr.analysis.predict(E, [(iron, .00015)], temperature_k=0., resolution="none")
     assert direct.provenance.instrument == "None"
+    assert direct.provenance.evaluations[0].evaluation.source == "Synthetic"
+    assert direct.provenance.evaluations[0].evaluation.sha256 is None
+    def predict(low, **response):
+        return nr.analysis.predict(np.array([low, 5.2, 5.3]), [(iron, .00015)],
+                                   temperature_k=0., **response).provenance.scattering_limit
+    assert predict(5., resolution="none") is None
+    with pytest.warns(UserWarning, match="At or below 1 eV"):
+        assert predict(1., resolution="none").minimum_ev == 1.
+    with pytest.warns(UserWarning, match="Bound-atom and coherent"):
+        support = predict(5.01, flight_path_m=10., delta_t_us=1., delta_l_m=0.)
+    assert 1. < support.minimum_ev < 5. and "§7.1" in support.warning
     np.testing.assert_array_equal(direct.predicted, nr.forward_model(E, [(iron, .00015)], temperature_k=0., resolution="none"))
     np.testing.assert_allclose(nr.forward_model(E, [(iron, .00015)], temperature_k=0., resolution="none"),
                                np.exp(-.00015 * slbw(E)), rtol=1e-6)

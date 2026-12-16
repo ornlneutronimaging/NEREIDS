@@ -27,8 +27,12 @@ pub(crate) const ENERGY_POINT_RANGE: RangeInclusive<usize> = 100..=50_000;
 pub(crate) const FLIGHT_TIME: &str = "time of flight";
 pub(crate) const INVALID_TIME: &str = "Minimum time of flight must be less than the maximum.";
 pub(crate) const DENSITY: Quantity = quantity("Density", "atoms/barn", 4, 0.);
-pub(crate) const TEMPERATURE: Quantity =
-    quantity("Temperature", "K", 5, defaults::MIN_TEMPERATURE_K);
+pub(crate) const TEMPERATURE: Quantity = quantity(
+    "Free-gas effective temperature",
+    "K",
+    5,
+    defaults::MIN_TEMPERATURE_K,
+);
 pub(crate) const ORIGIN: Quantity = quantity("Time origin", "µs", 7, f64::MIN);
 pub(crate) const PATH: Quantity = quantity("Flight path", "m", 7, f64::MIN_POSITIVE);
 pub(crate) const ENERGY: Quantity = quantity("Energy", "eV", 5, f64::MIN_POSITIVE);
@@ -45,7 +49,7 @@ pub(crate) const TIME_AXIS: &str = "Time (µs)";
 pub(crate) const MISSING_PATH: &str = "A flight path is required. Enter it in Set up.";
 pub(crate) const CALIBRATE_ORIGIN: &str = "Calibrate time origin";
 pub(crate) const CALIBRATE_PATH: &str = "Calibrate flight path";
-pub(crate) const FIT_TEMPERATURE: &str = "Fit temperature";
+pub(crate) const FIT_TEMPERATURE: &str = "Fit free-gas effective temperature";
 
 pub(crate) const SIMULATED: &str = "Simulated transmission";
 pub(crate) const COUNTS_CONVERGED: &str = "Counts fit converged";

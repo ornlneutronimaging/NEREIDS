@@ -72,6 +72,7 @@ mod tests {
                 enabled: true,
                 endf_status: EndfStatus::Loaded,
                 resonance_data: Some(std::sync::Arc::new(ResonanceData {
+                    evaluation: Default::default(),
                     isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
                     za: 26056,
                     awr: 55.,

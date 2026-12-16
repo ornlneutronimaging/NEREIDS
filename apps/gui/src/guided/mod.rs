@@ -419,3 +419,8 @@ pub(crate) fn step_mark(current: bool, blocked: bool, complete: bool) -> &'stati
         ""
     }
 }
+
+fn warning_label(ui: &mut egui::Ui, message: &str) {
+    let color = crate::theme::ThemeColors::from_ctx(ui.ctx()).warning;
+    ui.colored_label(color, format!("⚠ {message}"));
+}

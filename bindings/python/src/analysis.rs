@@ -10,6 +10,25 @@ use pyo3::{IntoPyObjectExt, exceptions::PyValueError, prelude::*, types::PyDict}
 use serde::{Serialize, de::DeserializeOwned};
 
 pyo3::create_exception!(nereids, AnalysisError, PyValueError);
+pub(super) fn warn_scattering(
+    py: Python<'_>,
+    limit: Option<&analysis::ScatteringLimit>,
+) -> PyResult<()> {
+    if let Some(limit) = limit {
+        if let Err(error) = py
+            .import("warnings")?
+            .call_method1("warn", (&limit.warning,))
+        {
+            if !error.is_instance_of::<pyo3::exceptions::PyUserWarning>(py) {
+                return Err(error);
+            }
+            py.import("logging")?
+                .call_method1("getLogger", ("nereids",))?
+                .call_method1("warning", (&limit.warning,))?;
+        }
+    }
+    Ok(())
+}
 
 pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
     Python::attach(|py| -> PyResult<PyErr> {
@@ -384,7 +403,7 @@ impl _Dataset {
         let mut isotopes = Isotopes::new();
         for d in data {
             let key = (d.inner.isotope.z(), d.inner.isotope.a());
-            if let Some(name) = d.endf_library().or(self.0.endf_library.as_deref())
+            if let Some(name) = d.endf_library()
                 && settings
                     .spectrum
                     .groups
@@ -426,6 +445,7 @@ impl _Dataset {
                         })
                     })?
                     .map_err(error)?;
+                warn_scattering(py, result.provenance.scattering_limit.as_ref())?;
                 let fields = record(py, &result)?;
                 fields.set_item(
                     "_reduced",
@@ -441,6 +461,13 @@ impl _Dataset {
                         })
                     })?
                     .map_err(error)?;
+                warn_scattering(
+                    py,
+                    result
+                        .provenance
+                        .as_ref()
+                        .and_then(|p| p.scattering_limit.as_ref()),
+                )?;
                 record(py, &result)?.into_py_any(py)
             }
             "predict" => {
@@ -453,6 +480,7 @@ impl _Dataset {
                         )
                     })
                     .map_err(error)?;
+                warn_scattering(py, report.provenance.scattering_limit.as_ref())?;
                 (report.predicted, record(py, &report.provenance)?).into_py_any(py)
             }
             "map" => {
@@ -474,6 +502,7 @@ impl _Dataset {
                         })
                     })?
                     .map_err(error)?;
+                warn_scattering(py, map.provenance.scattering_limit.as_ref())?;
                 let d = planes(py, &map)?;
                 d.set_item(
                     "region_fit",
@@ -666,7 +695,33 @@ fn _project_inputs<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDi
     Ok(out)
 }
 
+#[pyfunction]
+fn _compare_libraries<'py>(
+    py: Python<'py>,
+    provenance: &str,
+    retained: Vec<bool>,
+    temperature_k: f64,
+    time_zero_us: Option<f64>,
+    flight_path_m: Option<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let p = parse(provenance)?;
+    let report: analysis::comparison::LibraryComparison = py
+        .detach(move || {
+            analysis::comparison::compare_libraries(
+                &p,
+                &retained,
+                temperature_k,
+                time_zero_us,
+                flight_path_m,
+            )
+        })
+        .map_err(error)?;
+    warn_scattering(py, report.scattering_limit.as_ref())?;
+    record(py, &report)
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(_compare_libraries, m)?)?;
     m.add("AnalysisError", m.py().get_type::<AnalysisError>())?;
     m.add_class::<_Dataset>()?;
     m.add_function(wrap_pyfunction!(_project_inputs, m)?)?;

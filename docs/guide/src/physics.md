@@ -82,9 +82,37 @@ direct evaluation of every partial cross section and their sum to within
 bound the error at every interior energy. Failure to converge after 48
 bisections along one path returns an error.
 
+## Low-energy scattering
+
+The free-atom model omits bound-atom and coherent scattering in solids, including
+Bragg edges. ENDF-102 §7.1 places thermal scattering data for moderators below
+5 eV. NEREIDS uses that energy as a warning threshold for every sample because
+it does not know the material phase. The stronger warning at or below 1 eV
+is a NEREIDS policy choice.
+
+Fit, calibration, map and prediction reports record the lowest retained energy
+and a warning in `provenance.scattering_limit` below 5 eV. The check includes
+response beyond the selected points or bins. A map uses the lowest energy
+across successful pixels. A replay uses only the selected pixel's support.
+The warning leaves data and calculations unchanged. Python warning filters
+can suppress repeats. If a filter promotes the warning to an exception,
+the `nereids` logger reports it and the result remains available. A shorter
+array slice drops the original energy range and provenance. MCP spectrum
+and map archives include `scattering_warning` when the limit applies.
+
 ## Broadening Models
 
 ### Doppler Broadening
+
+**Free-gas effective temperature (K)** sets the Doppler width. The same
+definition applies to an entered value, a reference held for calibration,
+a fitted value and its uncertainty. At 0 K Doppler broadening is off.
+For a solid, lattice motion can make this temperature higher than a
+thermometer reading. A fit alone cannot infer the sample temperature.
+
+A project retains its recorded temperature model across saves. New fits
+record their own model. Map exports use the map's model when available
+and the project's label for maps without a report.
 
 The free-gas kernel integrates the isotope cross section over relative velocity.
 The requested energies determine where the spectrum is reported. The adaptive
@@ -94,6 +122,34 @@ Rust callers use `doppler::broaden` for cross sections and their temperature
 derivatives. Python callers use `doppler_broaden(energies, data, temperature_k,
 channel="total")` for one channel in barns. The kernel is given in the SAMMY
 manual, Eq. III B1.7.
+
+### Sample temperature of a Debye solid
+
+A separate conversion requires a material-specific Debye temperature and the
+energy, total natural width and target-to-neutron mass ratio of each line.
+Use one Debye temperature only for sites it represents. A common fitted
+temperature across different materials need not have one physical inverse.
+
+With $x$ the phonon energy divided by the Debye energy, solve
+
+$$T_{eff} = \frac{3\Theta_D}{2} \int_0^1 x^3 \coth(\Theta_D x/(2T))\,dx.$$
+
+The positive-temperature inverse exists above $3\Theta_D/8$ and becomes
+ill-conditioned close to that limit. The calculation integrates the thermal
+part with 48 Gauss–Legendre nodes up to the smaller of the Debye energy and
+$64 k_B T$, and bisects between zero and the effective temperature.
+
+Near the zero-point floor of three eighths of the Debye temperature,
+invert both uncertainty interval endpoints. Flag intervals reaching or
+crossing the floor as lacking a positive lower bound.
+
+**Keep the caution with the estimate.** Weak binding requires
+$(\Gamma/2 + \sqrt{E k_B T_{eff}/\mathrm{AWR}})/(k_B\Theta_D)$
+much greater than one for *every* contributing line. The source gives no
+numeric pass threshold. A returned temperature does not establish validity.
+
+S. C. Vogel et al., *Neutron Resonance Spectroscopy Applications for Nuclear
+Fuel Characterization*, M3NT-18LA020201016 (2018), §2.1, p. 22, Eqs. 18–21.
 
 ### Resolution Broadening
 
@@ -153,6 +209,27 @@ number of free fit parameters after profiling. At a few counts per bin,
 deviance per degree of freedom need not be close to one.
 
 ## ENDF Nuclear Data
+
+Read `provenance.evaluations` for each group member. The library is the
+selection at load time. Compare it with the material number (MAT), library
+number (NLIB), version (NVER), release (LREL), format (NFOR), state (LIS
+and LISO) and revision (NMOD) from File 1, MT 451. A local file or a table
+without a full header can lack some of these fields. Negative identifiers
+in material records are rejected (ENDF-102 §§0.3.1, 0.4.1 and 1.1).
+The cache name identifies the selected slot. An imported evaluation can
+declare a different library in its header. An unreadable optional identifier
+is omitted with a warning. A missing source or an unrecognized source name
+reads as unknown, and a missing embedded flag defaults to false. The reported
+library list uses the named evaluations. A dataset label applies only when
+all member sources are synthetic or unknown.
+
+The SHA-256 digest covers the input text, including line endings, after any
+archive extraction. It identifies the source text even if a parameter is
+later edited. Embedded project records retain this information when present.
+Older caches with no source record have unknown origin. Synthetic inputs
+have no evaluation text. `library_spread_assessed` is false for a single
+fit or prediction. Its parameter uncertainties do not include the spread
+between evaluations.
 
 Resonance parameters are sourced from evaluated nuclear data libraries
 (ENDF/B from NNDC with IAEA fallback; the other libraries from IAEA):

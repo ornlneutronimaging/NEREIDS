@@ -453,9 +453,17 @@ fn write_export(
             })
     };
     let density = planes(false)?;
+    let model = maps
+        .report
+        .as_ref()
+        .map_or(state.temperature_model.as_str(), |r| {
+            r.provenance.temperature_model.as_str()
+        });
 
     match state.export_format {
-        ExportFormat::Tiff => export_tiff(stage, &density, labels, maps.temperature_plane())?,
+        ExportFormat::Tiff => {
+            export_tiff(stage, &density, labels, maps.temperature_plane(), model)?
+        }
         ExportFormat::Hdf5 => export_hdf5(
             stage,
             maps,
@@ -463,6 +471,7 @@ fn write_export(
             labels,
             &density,
             &planes(true)?,
+            model,
         )?,
         ExportFormat::Markdown => {
             let mut names = labels.clone();
@@ -585,6 +594,7 @@ fn export_tiff(
     density_maps: &[ndarray::Array2<f64>],
     labels: &[String],
     temperature_map: Option<&ndarray::Array2<f64>>,
+    model: &str,
 ) -> Result<(), FileError> {
     let keys = nereids_io::export::density_tiff_keys(labels);
     let names: std::collections::BTreeMap<_, _> = keys.iter().zip(labels).collect();
@@ -600,6 +610,7 @@ fn export_tiff(
         nereids_io::export::export_density_tiff(dir, map, label)?;
     }
     if let Some(t_map) = temperature_map {
+        std::fs::write(dir.join("temperature-model.txt"), model).map_err(FileError::Destination)?;
         nereids_io::export::export_map_tiff(dir, t_map, "temperature")?;
     }
     Ok(())
@@ -612,6 +623,7 @@ fn export_hdf5(
     labels: &[String],
     density: &[ndarray::Array2<f64>],
     uncertainty: &[ndarray::Array2<f64>],
+    model: &str,
 ) -> Result<(), IoError> {
     let path = dir.join("nereids_results.hdf5");
     let half_deviance;
@@ -625,14 +637,25 @@ fn export_hdf5(
     } else {
         vec![("chi_squared", &maps.chi_squared_map)]
     };
-    nereids_io::export::export_fit_maps_hdf5(
+    if model == nereids_analysis::TEMPERATURE_MODEL {
+        return nereids_io::export::export_fit_maps_hdf5(
+            &path,
+            density,
+            uncertainty,
+            &stats,
+            &maps.converged_map,
+            labels,
+            maps.temperature_plane(),
+        );
+    }
+    nereids_io::export::export_labeled_maps_hdf5(
         &path,
         density,
         uncertainty,
         &stats,
         &maps.converged_map,
         labels,
-        maps.temperature_plane(),
+        maps.temperature_plane().map(|plane| (plane, model)),
     )?;
     Ok(())
 }

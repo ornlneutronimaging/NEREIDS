@@ -117,6 +117,15 @@ isotope and section. They never reorder energy points.
 Forward models and detectability calculations require an instrument response.
 Pass `resolution="none"` to omit instrument broadening explicitly. A Gaussian needs all three of `flight_path_m`, `delta_t_us` and `delta_l_m` even when `delta_e_us` is supplied. Prediction arrays and detectability reports record the response in `.provenance`.
 
+Copies and full reshapes of predictions and cross sections retain provenance.
+A shorter slice has no record for its reduced energy range. Arithmetic, stacking,
+concatenation, index results, byte-swapped copies and dtype-changing views
+produce plain arrays. Assignments, including through `.flat`, in-place arithmetic,
+`fill`, `sort`, `partition`, `put`, `setfield`, in-place `byteswap` and
+`np.put_along_axis` invalidate the record on prediction views sharing storage.
+Treat these arrays as immutable. Writes through raw buffers or plain NumPy
+views bypass tracking.
+
 ```python
 import numpy as np
 import nereids
@@ -191,7 +200,35 @@ with `open_beam_background_shape` and `sample_background_shape` in counts
 per bin. Their respective multipliers, `open_beam_background_scale` and
 `sample_background_scale`, default to one.
 
+### Estimate a sample temperature
+
+`analysis.sample_temperature` is an explicit [Debye conversion](physics.md#sample-temperature-of-a-debye-solid).
+Supply the effective and Debye temperatures in kelvin and the energy (eV),
+natural width (eV) and target-to-neutron mass ratio for every line. The
+returned ratios follow the input order. Keep the caution with the result.
+
+Near the zero-point floor of three eighths of the Debye temperature,
+invert both uncertainty interval endpoints. Flag intervals reaching or
+crossing the floor as lacking a positive lower bound.
+
+```python
+from nereids import analysis
+
+estimate = analysis.sample_temperature(304.1531, 250., [(1., 0.002, 100.), (125., 3., 100.)])
+print(estimate.sample_k, estimate.weak_binding_ratios, estimate.caution)
+```
+
+The MCP tool `sample_temperature` uses the same inputs. Rust callers use
+`nereids_physics::doppler::sample_temperature`. No fit changes its reported
+effective temperature.
+
 ## Shared analysis
+
+Temperature inputs, bounds, fitted values and map uncertainties use the
+[free-gas effective temperature](physics.md#doppler-broadening) in kelvin.
+The estimate key `temperature`, fields `temperature_k` and `temperature_map`,
+and their uncertainties share this definition. Reports record it in
+`provenance.temperature_model`. Older projects use the same kernel.
 
 Use `nereids.analysis` to keep selection, settings and the report together. Consult the [defaults](defaults.md) before migrating scripts. Supply measured geometry and set `settings.spectrum.temperature` explicitly. The example uses a time origin of zero and a 25 m path.
 
@@ -243,6 +280,26 @@ The module also exposes `predict`, `detectability` and `energy_grid`.
 A truthy return from `progress(done, total, statistic)` requests cancellation. Inspect `AnalysisError.kind` and the exception's fields for details. Pass `sigma=None, unweighted=True` only to opt into residual-variance scaling. Check `errors_scaled_by_residual_variance` on the fit.
 
 Regenerate the defaults page from an installed build with `python -c 'from nereids.analysis import defaults; print(defaults.markdown(), end="")' > docs/guide/src/defaults.md`.
+
+### Compare cached evaluations
+
+Call `nereids.analysis.compare_libraries(fit)` on a single fit or a replayed
+map pixel from `report.pixel(row, column, dataset=data)`. It reads only the
+local cache. Each member lists missing libraries,
+parse warnings, errors and the library files whose SHA-256 matches the fit.
+An empty comparison list means fewer than two usable evaluations.
+If no readable cached file matches the fitted digest, the warning names
+the fitted library when known. A missing digest means identity is unknown.
+
+For each library pair the report gives the largest absolute differences in
+total and capture cross sections, in barns. It shows both values, the energy,
+and the signed difference (second minus first). Equal absolute differences
+select the highest sampled energy. Cold samples use all available
+line centres and offsets of ±0.5 and ±1 width within each retained interval.
+The Doppler comparison uses the fitted free-gas effective temperature and
+retained detector centres. Bins use their time midpoints. The comparison
+does not average over bins, fold the instrument response or refit the data.
+It leaves the original report and its uncertainty estimates unchanged.
 
 ## Single-Spectrum Fitting
 

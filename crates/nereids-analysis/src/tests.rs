@@ -1,10 +1,10 @@
 use super::*;
 mod adapters;
+mod parsed;
 mod pooled;
 use ndarray::{Array2, arr3};
 use nereids_io::spectrum::{SpectrumUnit::*, SpectrumValueKind::*};
 use std::sync::Arc;
-
 fn transmission() -> Dataset {
     Dataset {
         axis: Axis {

@@ -176,6 +176,7 @@ pub struct Layout {
     pub density_scales: Vec<f64>,
     /// One areal density in atoms per barn per isotope group.
     pub densities: Vec<Parameter>,
+    /// Free-gas effective temperature in kelvin.
     pub temperature_k: Parameter,
     pub normalization: Normalization,
     /// Coefficients A, B, C, D, F in A + B/√E + C√E + D exp(−F/√E).

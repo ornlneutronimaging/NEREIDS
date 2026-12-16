@@ -16,6 +16,7 @@ thread_local! { pub(crate) static SPECTRUM_BUILDS: std::cell::Cell<usize> = cons
 pub(crate) struct Prepared<'a> {
     edges: Vec<f64>,
     nominal: EnergyScale,
+    minimum_energy_ev: f64,
     peaks: Vec<f64>,
     pub(crate) fallback: usize,
     pub(crate) plans: Vec<GroupPlan<'a>>,
@@ -227,6 +228,7 @@ impl<'a> Prepared<'a> {
         let mut nodes = Vec::new();
         let mut run_starts = Vec::new();
         let mut first_bins = Vec::new();
+        let mut minimum_energy_ev = f64::INFINITY;
         for (start, end) in runs {
             let quadrature = if let Some(base) = layout {
                 base.quadratures[quadratures.len()].translated_response(
@@ -244,6 +246,16 @@ impl<'a> Prepared<'a> {
                     config.pre_origin_limit,
                 )?
             };
+            if let Some(&last) = quadrature.grid.cell_boundaries().last() {
+                let detector = if last == edges[end] {
+                    data.bin_edges_us[end]
+                } else {
+                    last + scale.t0_us
+                };
+                minimum_energy_ev = minimum_energy_ev.min(
+                    nereids_core::records::ScatteringLimit::energy_at(scale, detector),
+                );
+            }
             let local: Vec<_> = quadrature
                 .grid
                 .nodes()
@@ -299,6 +311,7 @@ impl<'a> Prepared<'a> {
         };
         Ok(Self {
             nominal,
+            minimum_energy_ev,
             edges,
             peaks,
             fallback,
@@ -316,6 +329,10 @@ impl<'a> Prepared<'a> {
 }
 
 impl<'a> CountsModel<'a> {
+    pub(crate) fn minimum_energy_ev(&self) -> f64 {
+        self.prepared.minimum_energy_ev
+    }
+
     pub(crate) fn max_pre_origin_fraction(&self) -> f64 {
         self.prepared
             .quadratures
@@ -667,7 +684,10 @@ impl<'a> CountsModel<'a> {
 
     pub(crate) fn spectra(&self, p: &[f64]) -> Result<crate::CountPrediction, CountsError> {
         let (ratios, _) = self.evaluate(p, false)?;
-        let mut out = crate::CountPrediction::default();
+        let mut out = crate::CountPrediction {
+            minimum_energy_ev: self.minimum_energy_ev(),
+            ..Default::default()
+        };
         for (i, pair) in self.pairs(p, &ratios, None)?.iter().enumerate() {
             let (o, s) = pair.means();
             out.open.push(o);
