@@ -50,7 +50,7 @@ pub struct JointPixel {
     pub deviance: f64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct JointReport {
     #[serde(default)]
     pub maximum: JointMaximum,
@@ -216,13 +216,103 @@ impl JointReport {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum JointArchive {
-    V1(#[serde(deserialize_with = "checked")] JointReport),
+    V1(JointReport),
 }
 
-fn checked<'de, D: serde::Deserializer<'de>>(d: D) -> Result<JointReport, D::Error> {
-    let j = JointReport::deserialize(d)?;
-    j.validate().map_err(serde::de::Error::custom)?;
-    Ok(j)
+impl<'de> Deserialize<'de> for JointReport {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(remote = "JointReport")]
+        struct Wire {
+            #[serde(default)]
+            maximum: JointMaximum,
+            names: Vec<String>,
+            data_do_not_determine: Vec<String>,
+            no_counts: Vec<usize>,
+            roles: Vec<JointRole>,
+            fixed: Vec<f64>,
+            shared: Vec<f64>,
+            #[serde(default)]
+            active_zero_means: std::collections::BTreeSet<usize>,
+            shared_bounds: Vec<Bound>,
+            shared_covariance: Vec<Vec<f64>>,
+            pixels: Vec<JointPixel>,
+            pixel_count: usize,
+            shared_pixel_count: usize,
+            bounds_changed: Option<bool>,
+            excluded: std::collections::BTreeMap<usize, String>,
+            flight_path_m: f64,
+            time_zero_us: f64,
+            nodes_per_bin: usize,
+            pre_origin_limit: f64,
+            exposure_ratio: f64,
+            edges_us: Vec<f64>,
+            excluded_bins: Vec<usize>,
+            incident_flux: Option<Vec<(f64, f64)>>,
+            inferred_flux: bool,
+            reference_ev: f64,
+            grid: GridDiagnostics,
+            termination: JointStop,
+            iterations: usize,
+            #[serde(default)]
+            accepted_steps: Option<Vec<JointAcceptance>>,
+            score_norm: f64,
+            damped_pixels: usize,
+            max_damping: f64,
+            deviance: f64,
+            degrees_of_freedom: i64,
+        }
+        let j = Wire::deserialize(d)?;
+        j.validate().map_err(serde::de::Error::custom)?;
+        Ok(j)
+    }
+}
+
+fn covariance(a: &[Vec<f64>], inactive: impl Fn(usize) -> bool) -> bool {
+    let tol = f64::EPSILON * (a.len() + 1) as f64;
+    let mut b = a.to_vec();
+    for i in 0..a.len() {
+        if a[i][i] < 0. {
+            return false;
+        }
+        for j in 0..a.len() {
+            let x = a[i][j];
+            let y = a[j][i];
+            let scale = a[i][i].sqrt() * a[j][j].sqrt();
+            if ((inactive(i) || inactive(j)) && x != 0.)
+                || (x - y).abs() > tol * scale
+                || x.abs() > scale * (1. + tol)
+            {
+                return false;
+            }
+            b[i][j] = if scale == 0. {
+                0.
+            } else {
+                x.midpoint(y) / scale
+            };
+        }
+    }
+    for k in 0..a.len() {
+        let pivot = (k..a.len())
+            .max_by(|&i, &j| b[i][i].total_cmp(&b[j][j]))
+            .unwrap();
+        b.swap(k, pivot);
+        for row in &mut b {
+            row.swap(k, pivot);
+        }
+        let p = b[k][k];
+        if p <= tol {
+            return b[k..]
+                .iter()
+                .all(|row| row[k..].iter().all(|x| x.abs() <= tol));
+        }
+        for i in k + 1..a.len() {
+            for j in k + 1..a.len() {
+                b[i][j] -= b[i][k] * b[k][j] / p;
+            }
+        }
+    }
+    true
 }
 
 impl JointReport {
@@ -276,6 +366,9 @@ impl JointReport {
             || (self.inferred_flux && self.incident_flux.is_none())
             || self.no_counts.windows(2).any(|v| v[0] >= v[1])
             || self.no_counts.iter().any(|&k| k >= self.pixel_count)
+            || self.names.iter().any(|n| n.trim().is_empty())
+            || self.edges_us.windows(2).any(|w| w[0] >= w[1])
+            || self.grid.max_shift.is_some_and(|x| x < 0.)
             || self.excluded.len().checked_add(self.pixels.len()) != Some(self.pixel_count)
             || self
                 .active_zero_means
@@ -302,9 +395,25 @@ impl JointReport {
             || self.reference_ev <= 0.
             || self.names.len() != self.roles.len()
             || self.fixed.len() != count(JointRole::Fixed)
+            || n + m == 0
+            || self.shared_bounds.contains(&Bound::Fixed)
+            || self
+                .names
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != self.names.len()
+            || self
+                .names
+                .iter()
+                .zip(&self.roles)
+                .any(|(n, &r)| n.starts_with("density group ") && r == JointRole::Shared)
             || self.shared.len() != m
             || self.shared_bounds.len() != m
             || !matrix(&self.shared_covariance, m, m)
+            || !covariance(&self.shared_covariance, |k| {
+                self.shared_bounds[k] != Bound::Free
+            })
             || self.pixels.is_empty()
             || self.shared_pixel_count != if m == 0 { 0 } else { self.pixels.len() }
             || self
@@ -322,6 +431,9 @@ impl JointReport {
         let mut degrees = 0i64;
         let mut sum = 0.;
         for p in &self.pixels {
+            let inactive = |k: usize| {
+                p.bound[k] != Bound::Free || !matches!(p.local[k], JointValue::Estimate(_))
+            };
             if p.index >= self.pixel_count
                 || self.excluded.contains_key(&p.index)
                 || p.local.len() != n
@@ -337,6 +449,12 @@ impl JointReport {
                 || p.bound.len() != n
                 || !matrix(&p.covariance, n, n)
                 || !matrix(&p.loading, n, m)
+                || !covariance(&p.covariance, inactive)
+                || p.loading.iter().enumerate().any(|(i, row)| {
+                    row.iter().enumerate().any(|(j, &v)| {
+                        v != 0. && (inactive(i) || self.shared_bounds[j] != Bound::Free)
+                    })
+                })
                 || !mask(&p.excluded_bins)
                 || p.observations > self.edges_us.len() - 1 - p.excluded_bins.len()
                 || p.deviance < 0.

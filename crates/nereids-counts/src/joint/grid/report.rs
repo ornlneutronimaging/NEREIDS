@@ -60,7 +60,7 @@ pub(in crate::joint) fn fit(
     }
     let mut rows = Vec::new();
     let mut remaining = 0;
-    for ((&index, x), block) in r.roster.included.iter().zip(&s.x).zip(s.step.local) {
+    for ((&index, x), mut block) in r.roster.included.iter().zip(&s.x).zip(s.step.local) {
         let d = pixels[index].as_ref().unwrap();
         let deviance = 2. * s.losses[rows.len()];
         let local: Vec<_> = roles
@@ -83,6 +83,20 @@ pub(in crate::joint) fn fit(
                 JointValue::Unidentified
             })
             .collect();
+        for (k, &missing) in block.missing.iter().enumerate() {
+            if missing || block.active[k].is_some() {
+                block.cov[k].fill(0.);
+                for row in &mut block.cov {
+                    row[k] = 0.;
+                }
+                block.loading[k].fill(0.);
+            }
+            for (v, bound) in block.loading[k].iter_mut().zip(&s.step.active) {
+                if bound.is_some() {
+                    *v = 0.;
+                }
+            }
+        }
         let observations = d.informative_bins();
         remaining += observations as i64 - local.len() as i64;
         rows.push(JointPixel {
@@ -97,7 +111,7 @@ pub(in crate::joint) fn fit(
             deviance,
         });
     }
-    Ok(JointReport {
+    let report = JointReport {
         maximum: if s.verified {
             JointMaximum::Local
         } else {
@@ -171,7 +185,9 @@ pub(in crate::joint) fn fit(
         damped_pixels: s.damped_pixels,
         max_damping: s.max_damping,
         deviance: s.deviance,
-    })
+    };
+    report.validate().map_err(CountsError::InvalidInput)?;
+    Ok(report)
 }
 
 fn replay(
@@ -261,6 +277,58 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     invalid = m.clone();
     invalid.pixels[1].bound[0] = Bound::Lower;
     assert!(invalid.validate().is_err());
+    let reject = |bad: &JointReport| {
+        let bytes = serde_json::to_vec(bad).unwrap();
+        assert!(serde_json::from_slice::<JointReport>(&bytes).is_err());
+        let bytes = serde_json::to_vec(&JointArchive::V1(bad.clone())).unwrap();
+        assert!(serde_json::from_slice::<JointArchive>(&bytes).is_err());
+    };
+    reject(&invalid);
+    let mut bad = m.clone();
+    bad.shared_bounds[0] = Bound::Fixed;
+    reject(&bad);
+    bad.shared_bounds[0] = Bound::Upper;
+    reject(&bad);
+    let mut bad = m.clone();
+    bad.pixels[1].loading[0][0] = 1.;
+    reject(&bad);
+    let mut bad = m.clone();
+    bad.pixels[1].covariance[0][0] = 1.;
+    reject(&bad);
+    let mut bad = m.clone();
+    bad.names[3] = "density group 2 (X)".into();
+    reject(&bad);
+    let mut bad = m.clone();
+    bad.roles[4] = Role::Shared;
+    bad.fixed.remove(1);
+    bad.shared.push(1.);
+    bad.shared_bounds.push(Bound::Free);
+    for p in &mut bad.pixels {
+        p.loading[0].push(0.);
+    }
+    bad.degrees_of_freedom -= 1;
+    bad.shared_covariance = vec![vec![1., 1.], vec![1., 1.]];
+    bad.validate().unwrap();
+    let mut indefinite = bad.clone();
+    indefinite.roles[5] = Role::Shared;
+    indefinite.fixed.remove(2);
+    indefinite.shared.push(1.);
+    indefinite.shared_bounds.push(Bound::Free);
+    for p in &mut indefinite.pixels {
+        p.loading[0].push(0.);
+    }
+    indefinite.degrees_of_freedom -= 1;
+    indefinite.shared_covariance = vec![
+        vec![1., -0.75, -0.75],
+        vec![-0.75, 1., -0.75],
+        vec![-0.75, -0.75, 1.],
+    ];
+    reject(&indefinite);
+    bad.shared_covariance[0][1] = 0.;
+    reject(&bad);
+    bad.shared_covariance[0][1] = 2.;
+    bad.shared_covariance[1][0] = 2.;
+    reject(&bad);
     cfg.max_iterations = 0;
     let stored = replay(&m, 0, &d, &cfg, &cal).unwrap();
     assert!((stored.open[0] - 100.).abs() < 1e-5 && stored.open[1] == 0.);
