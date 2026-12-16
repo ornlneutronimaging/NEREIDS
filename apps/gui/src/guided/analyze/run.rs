@@ -177,6 +177,7 @@ pub(crate) fn calibrate_pixel(
     let mut reference = state.reference.clone();
     if !state.reference_matches(&p.settings.spectrum.groups) {
         reference.densities.clear();
+        reference.density_uncertainties.clear();
     }
     p.settings.reference = Some(reference);
     let r = nereids_analysis::calibrate(

@@ -488,6 +488,7 @@ impl _Dataset {
                 let fields = record(py, &result)?;
                 let mut notes = analysis::presentation::calibration(
                     result.calibration.reference_support.as_ref(),
+                    &result.calibration.roles,
                 );
                 if let Some(note) = result
                     .provenance

@@ -34,6 +34,14 @@ pub(super) fn reference_inputs(gui: &mut Gui) {
     let name = state.reference_groups[0].name.clone();
     number(gui, "Reference free-gas effective temperature", 305.);
     number(gui, &name, 0.02);
+    let reference = &gui.state().state.reference;
+    assert_eq!(reference.temperature_uncertainty_k, None);
+    assert!(reference.density_uncertainties.iter().all(Option::is_none));
+    number(gui, "Temperature error", 1.25);
+    number(gui, &format!("{name} error"), 0.0001);
+    let reference = &gui.state().state.reference;
+    assert_eq!(reference.temperature_uncertainty_k, Some(1.25));
+    assert_eq!(reference.density_uncertainties[0], Some(0.0001));
     assert_eq!(gui.state().state.reference.densities[0], Some(0.02));
 }
 
@@ -107,6 +115,8 @@ fn expanded_reference(gui: &mut Gui) {
         (Role::SpinButton, "Column"),
         (Role::SpinButton, "Reference free-gas effective temperature"),
         (Role::SpinButton, "Fe-56"),
+        (Role::SpinButton, "Temperature error"),
+        (Role::SpinButton, "Fe-56 error"),
         (Role::CheckBox, "Calibrate time origin"),
         (Role::CheckBox, "Calibrate flight path"),
         (Role::Button, "Calibrate reference pixel"),

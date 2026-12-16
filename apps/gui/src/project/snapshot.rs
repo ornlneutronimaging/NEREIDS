@@ -410,6 +410,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
     let mut reference = state.reference.clone();
     if !state.reference_matches(&panel.spectrum.groups) {
         reference.densities.clear();
+        reference.density_uncertainties.clear();
     }
     panel.reference = Some(reference);
     snapshot
