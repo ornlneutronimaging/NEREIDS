@@ -187,6 +187,71 @@ fn file_three_energy_order() {
 
 #[test]
 fn single_material_cardinality() {
+    let potassium = include_str!("../../../../tests/data/endf/sections/K-40.endf");
+    let sulfur = include_str!("../../../../tests/data/endf/sections/S-36.endf");
+    let nitrogen = include_str!("../../../../tests/data/endf/sections/N-14.endf");
+    for (text, section, points) in [
+        (
+            potassium,
+            "MF=2 MT=151",
+            [
+                (0.0155033, 47.3135),
+                (0.0204016, 41.8348),
+                (0.0253, 37.5407),
+            ],
+        ),
+        (
+            sulfur,
+            "MF=2 MT=151",
+            [
+                (0.0158162, 2.36592),
+                (0.0189775, 2.35312),
+                (0.0253, 2.33474),
+            ],
+        ),
+        (
+            nitrogen,
+            "MF=3 MT=1",
+            [(0.0233722, 11.891), (0.0253, 11.814), (0.0275898, 11.733)],
+        ),
+    ] {
+        let mut warnings = Vec::new();
+        let data = super::parse_endf_with_warnings(text, |w| warnings.push(w)).unwrap();
+        assert!(data.ranges.is_empty());
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains(section));
+        let isotope = data.isotope;
+        let label = format!("{}-{}", isotope.element_symbol().unwrap(), isotope.a());
+        assert!(warnings[0].contains(&label));
+        for (energy, total) in points {
+            assert_eq!(data.smooth[&1].evaluate(energy), total);
+        }
+    }
+    for (invalid, field) in [
+        ("7.015000+3 1.000000+0", "ZAI"),
+        ("7.014000+3 5.000000-1", "ABN"),
+    ] {
+        let text = nitrogen.replace("7.014000+3 1.000000+0", invalid);
+        let error =
+            super::parse_endf_with_warnings(&text, |_| panic!("invalid {field}")).unwrap_err();
+        assert!(error.to_string().contains(field));
+    }
+    for za in ["7.013999+3", "7.014002+3", "7.015000+3"] {
+        assert!(parse_endf(&nitrogen.replace("7.014001+3", za)).is_err());
+    }
+    assert!(parse_endf(&nitrogen.replace("725 3  1", "725 3  2")).is_err());
+    assert!(parse_endf(&nitrogen.replace("725 3  1", "726 3  1")).is_err());
+    assert!(parse_endf(nitrogen.split_once('\n').unwrap().1).is_err());
+    for invalid in ["1.903900+4 1.000000+0", "1.904000+4 5.000000-1"] {
+        assert!(parse_endf(&potassium.replace("1.904000+4 1.000000+0", invalid)).is_err());
+    }
+    let mut rows: Vec<_> = potassium.lines().map(String::from).collect();
+    for (line, field) in [(0, 2), (2, 3), (3, 2), (3, 5), (4, 4)] {
+        let offset = field * 11 + 10;
+        rows[line].replace_range(offset..=offset, "1");
+        assert!(parse_endf(&rows.join("\n")).is_err());
+        rows[line].replace_range(offset..=offset, "0");
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/synthetic");
     for (name, reason) in [
         ("nis_gt_1_rejected", "one isotope"),

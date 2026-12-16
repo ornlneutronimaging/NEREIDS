@@ -11,3 +11,19 @@ let _retrieve_text = EndfRetriever::get;
 use nereids_io::endf::load_endf_with_mat;
 let _load_with_archive_number = load_endf_with_mat;
 ```
+
+## read_local
+
+```rust
+use nereids_io::endf::EndfRetriever;
+let path = std::path::Path::new("tests/data/endf/parameters/Fe-56.endf");
+let (data, _) = EndfRetriever::read_local(path).unwrap();
+assert_eq!(data.za, 26056);
+```
+
+## load_endf
+
+```rust
+use nereids_io::endf::load_endf;
+let _load_from_library = load_endf;
+```

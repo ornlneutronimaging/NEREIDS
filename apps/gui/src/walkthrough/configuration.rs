@@ -1,5 +1,17 @@
 use super::*;
 
+pub(super) fn endf_warning(gui: &mut Gui) {
+    let mut warnings = Vec::new();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/endf/sections/K-40.endf");
+    nereids_io::endf::EndfRetriever::read_local_with_warnings(&path, |w| warnings.push(w)).unwrap();
+    let notices = &mut gui.state_mut().state.notices;
+    notices.endf_warnings(&warnings);
+    assert!(notices.latest.detail.contains("K-40 MF=2 MT=151"));
+    gui.run_steps(2);
+    gui.get_by_label(&warnings[0]);
+}
+
 pub(super) fn reference_for_failure(gui: &mut Gui) {
     if gui.query_by_label("Calibrate reference pixel").is_none() {
         gui.get_by_label("Calibrate from a reference sample")

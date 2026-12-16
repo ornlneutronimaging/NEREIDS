@@ -292,6 +292,23 @@ impl Notices {
         });
     }
 
+    pub(crate) fn endf_warnings(&mut self, warnings: &[String]) {
+        let summary = match warnings {
+            [] => return,
+            [warning] => warning.clone(),
+            _ => format!("Loaded nuclear data with {} warnings.", warnings.len()),
+        };
+        self.route(Notice {
+            step: self.source,
+            summary,
+            detail: warnings.join("\n"),
+            severity: Severity::Warning,
+            operation: Some(Operation::Fetch),
+            action: None,
+            lines: String::new(),
+        });
+    }
+
     pub(crate) fn unavailable(&mut self, symbols: &str, partial: bool, detail: Option<String>) {
         let (summary, detail) = match detail {
             Some(detail) => (

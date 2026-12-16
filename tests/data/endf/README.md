@@ -10,6 +10,10 @@ regression tests that depend on real-world resonance structure.
 | `Hf-177.endf` | MLBW (LRF=2) | NNDC ENDF/B-VIII.1 (2023), NIST PML | Supplies resolved and unresolved parameters for the thermal capture and File 3 boundary tests. |
 | `Ta-181.endf` | MLBW (LRF=2) + URR (LRU=2) | NNDC ENDF/B-VIII.0 (73-Ta-181 LLNL EVAL-Jan11), MAT 7328 | Supplies the VIII.0 resolved and unresolved parameters for the thermal capture and File 3 boundary tests. |
 
+The excerpts in `sections/` contain the File 1 header, File 2 records and
+three adjacent MT1 points around thermal energy for K-40, S-36 and N-14
+from ENDF/B-VIII.1. The MT1 record counts and boundaries cover the excerpt.
+
 ## License
 
 ENDF/B-VIII.0 and VIII.1 are distributed by the National Nuclear Data
