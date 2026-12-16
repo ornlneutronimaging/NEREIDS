@@ -373,6 +373,30 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     if let Some(message) = report.and_then(|r| r.stop_message.as_deref()) {
         ui.label(message);
     }
+    if let Some(r) = report
+        && r.provenance.calibration.is_some()
+        && !state.inspecting_map()
+    {
+        let transfer = &r.provenance.calibration_transfer;
+        ui.label(&transfer.status);
+        for e in &transfer.errors {
+            let largest = e
+                .shifts
+                .iter()
+                .flatten()
+                .copied()
+                .max_by(|a, b| a.abs().total_cmp(&b.abs()));
+            if let Some(side) = largest {
+                ui.label(format!(
+                    "{}   calibration RMS {:.4e}   largest shift {side:+.4e}   estimated mean shift {:+.4e}",
+                    e.name, e.standard_error, e.mean_shift
+                ));
+            }
+        }
+        if !transfer.errors.is_empty() {
+            ui.label("Adding statistical and calibration variances assumes independent data. A shared open beam violates this assumption.");
+        }
+    }
     if let Some(warning) = report.and_then(|r| r.region_warning.as_deref()) {
         ui.label(warning);
     }
