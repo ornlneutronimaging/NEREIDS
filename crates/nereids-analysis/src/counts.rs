@@ -237,7 +237,12 @@ fn ratio(sample: f64, open: f64, exposure: f64) -> f64 {
     }
 }
 
-fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: CountsFit) -> FitReport {
+fn report(
+    selection: Selection,
+    input: &Inputs<'_>,
+    data: &CountsData,
+    mut f: CountsFit,
+) -> FitReport {
     let mut values = input
         .settings
         .spectrum
@@ -295,7 +300,13 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
             bound: bound(f.active_bounds[i]),
         })
         .collect();
+    crate::report::name_effects(
+        &mut f.bound_effects,
+        f.parameter_names.iter().map(String::as_str),
+        &estimates,
+    );
     let mut report = FitReport {
+        pixel_checks: PixelChecks::from_fit(f.bound_effects, f.temperature_retry, &f.covariance),
         region_warning: None,
         fitted_calibration: f.fitted_calibration.as_ref().map(calibration::save),
         parameter_names: f.parameter_names,
@@ -593,6 +604,7 @@ pub(super) fn map(
                             )),
                         );
                     }
+                    progress(total, total, None);
                     return Ok(());
                 }
                 pool(&valid)?

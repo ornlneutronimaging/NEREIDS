@@ -690,6 +690,7 @@ pub fn predict_pixel_with_exclusions(
     }
     let stop_message = map.stop_messages.get(&(row * map.status.ncols() + column));
     let mut report = FitReport {
+        pixel_checks: map.checks(row, column).cloned(),
         region_warning: map.region_warning.clone(),
         fitted_calibration: None,
         parameter_names: map.parameter_names.clone(),
