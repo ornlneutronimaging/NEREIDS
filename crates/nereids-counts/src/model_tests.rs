@@ -116,6 +116,7 @@ fn density_gain_and_log_transmission_variance() {
 
 #[test]
 fn sample_normalization_and_group_density() {
+    crate::dependence::check();
     let d = data(1);
     let c = calibration();
     let mut cfg = config();
