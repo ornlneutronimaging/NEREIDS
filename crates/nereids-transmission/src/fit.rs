@@ -65,6 +65,7 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub shape: Option<Vec<nereids_core::records::ShapeCheck>>,
     pub temperature_retry: Option<nereids_core::records::TemperatureRetry>,
     releases: Vec<(usize, Option<Vec<Vec<f64>>>)>,
     pub bound_effects: Option<Vec<nereids_core::records::BoundEffect>>,
@@ -400,6 +401,7 @@ impl<'a> Prepared<'a> {
             minimum_energy_ev = minimum_energy_ev.min(minimum);
         }
         Ok(TransmissionFit {
+            shape: None,
             temperature_retry: None,
             releases: fit.releases,
             bound_effects: None,
@@ -576,6 +578,7 @@ fn fit_cached<'a>(
 
 mod estimates;
 mod map;
+mod shape;
 pub use map::{
     PixelAxis, Progress, RegionNuisance, RegionSpectrum, TransmissionCube, TransmissionMap,
     map_transmission, map_transmission_with_control, map_transmission_with_region,
