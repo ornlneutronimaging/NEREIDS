@@ -68,6 +68,34 @@ as `Unknown`. Rust callers constructing `FitParameter::Free` specify a `BoundSou
 `default_bound_parameters` names terms held by a policy limit. For maps this
 list covers all fitted pixels. Inspect a replayed pixel for its own list.
 
+Map results expose `error_summary`. Its `counts` group lists the number
+of pixels in each error class by parameter, with extra counts for each
+term that caused withholding. Several terms can affect the same pixel.
+`lines` contains the text used in the GUI and the Markdown report.
+
+A mean includes finite values from converged pixels even when no usable
+error is available. The summary counts those contributors separately.
+`pixel_checks` on a replayed fit gives the conditional covariance, limit
+effects and temperature retry details. `error_notes` explains the reasons.
+An absent record means the checks were not evaluated. A missing
+standard error is still unavailable. The limit check releases one term
+at a time. Two limits can have a combined effect that neither release
+reveals. No coverage is guaranteed for the remaining errors.
+
+For a free temperature the second start uses 900 K at or below 150 K
+and 1 K otherwise, within the stated bounds. A failed first start uses
+its starting temperature for that choice. When both fits succeed,
+the comparison uses the finer grid and a deviance gain above 1e-5.
+Unweighted transmission requires a positive residual variance from
+the first fit. The extra start cannot establish a global optimum.
+Progress counts completed pixels and checks cancellation between starts.
+
+HDF5 map exports with a fit report include an `errors` group.
+`names`, `pixel_checks` and `summary` contain UTF-8 JSON bytes. The
+checks use row-major pixel indices. `bound_i` is the limit plane for
+entry i of `names`, starting at zero. Its codes are 0 for interior,
+1 for lower, 2 for upper and 3 for fixed. `status` records fit outcomes.
+
 For both fitting paths, `bound_parameters` lists the names of free parameters that ended at a lower or upper bound. They have no standard error. When `errors_conditional` is true, the other errors assume those parameters are held at the reported values. These fields also appear on replayed pixels, analysis reports and in calibration statistics.
 
 `degrees_of_freedom` subtracts every declared free parameter from the included bin count, including parameters at bounds or with zero sensitivity. The minimum is zero. Counts use one observation per informative sample and open-beam pair. Without detector background templates, pairs with both counts zero contribute no information.
