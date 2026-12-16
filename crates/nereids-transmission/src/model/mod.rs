@@ -464,6 +464,7 @@ impl<'a> TransmissionModel<'a> {
                     self.flux.as_deref(),
                     v.scale,
                     &resolution,
+                    self.end()?,
                 )?),
             }
         } else if let Some(edges) = &self.edges {
@@ -477,6 +478,7 @@ impl<'a> TransmissionModel<'a> {
                 self.level,
                 self.pre_origin_limit,
                 probes,
+                self.end()?,
             )?)
         } else {
             let smooth_gaussian = self.features.is_empty()

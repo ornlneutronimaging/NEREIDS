@@ -240,7 +240,18 @@ fn seeded_multilevel_detector_timing() {
 fn moderator_window_calibration() {
     use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
     use nereids_transmission::Parameter;
-    let material = Arc::new(material::seeded_material());
+    let mut sample = material::seeded_material();
+    let short = sample.clone();
+    // The synthetic background vanishes beyond the resonance range.
+    sample.smooth.insert(
+        1,
+        nereids_endf::resonance::Tab1 {
+            boundaries: vec![2],
+            interp_codes: vec![2],
+            points: vec![(2500., 0.), (20e6, 0.)],
+        },
+    );
+    let material = Arc::new(sample);
     let density = 0.00018;
     let groups = [vec![(material.as_ref(), 1.)]];
     let scale = EnergyScale::nominal(25.);
@@ -308,6 +319,17 @@ fn moderator_window_calibration() {
             layout,
             pre_origin_limit: 1e-6,
         };
+        if size == 2773 {
+            let short_groups = [vec![(&short, 1.)]];
+            let truncated = TransmissionConfig {
+                groups: &short_groups,
+                layout: config.layout.clone(),
+                pre_origin_limit: 1e-6,
+            };
+            let err =
+                predict_sampled_transmission(&times, Some(edges), None, &truncated).unwrap_err();
+            assert!(err.to_string().contains("Ta-181"), "{err}");
+        }
         let y = predict_sampled_transmission(&times, Some(edges), None, &config).unwrap();
         let err = vec![0.003; size];
         if size == 2773 && channel == 0. {

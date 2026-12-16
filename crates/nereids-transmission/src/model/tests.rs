@@ -511,9 +511,10 @@ fn gaussian_geometry_columns() {
         );
         let fixed =
             TransmissionModel::at_level(times, &[vec![(material, 1.)]], direct, 0, edges, None)
-                .unwrap();
-        let expected = fixed.predict(&[v.temperature]).unwrap();
-        let actual = model.predict(p).unwrap();
+                .and_then(|m| m.predict(&[v.temperature]));
+        let lazy = model.predict(p);
+        let expected = fixed.unwrap();
+        let actual = lazy.unwrap();
         assert_eq!(expected.len(), actual.len());
         for (a, b) in actual.iter().zip(expected) {
             assert!((a - b).abs() <= 1e-6, "lazy {a} vs direct {b}");
@@ -573,7 +574,7 @@ fn gaussian_geometry_columns() {
     let model = TransmissionModel::at_level(
         &mid,
         &[vec![(&limited, 1.)]],
-        decaying,
+        decaying.clone(),
         0,
         Some(&early),
         None,
@@ -586,8 +587,21 @@ fn gaussian_geometry_columns() {
     else {
         unreachable!()
     };
-    assert!(bins.source_energies.iter().any(|&e| e > 2514.));
-    compare_direct(&model, &[300., 0., 25., 2.4], &limited, &mid, Some(&early));
+    assert!(bins.source_energies.iter().all(|&e| e < 2500.));
+    let parameters = [300., 0., 25., 2.4];
+    compare_direct(&model, &parameters, &limited, &mid, Some(&early));
+    let mut covered = limited.clone();
+    covered.ranges[0].energy_high = tungsten.ranges[0].energy_high;
+    let full = TransmissionModel::at_level(
+        &mid,
+        &[vec![(&covered, 1.)]],
+        decaying,
+        0,
+        Some(&early),
+        None,
+    )
+    .unwrap();
+    compare_direct(&full, &parameters, &covered, &mid, Some(&early));
     let built = SPECTRUM_BUILDS.get();
     let warm = TransmissionModel::at_level(
         &centres,

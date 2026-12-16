@@ -261,6 +261,7 @@ struct Range<'a> {
 pub struct CrossSectionPlan<'a> {
     pub(crate) material: &'a ResonanceData,
     ranges: Vec<Range<'a>>,
+    pub(crate) end_ev: f64,
     pub(crate) doppler: std::sync::Mutex<crate::doppler::Table>,
 }
 
@@ -371,7 +372,23 @@ impl<'a> CrossSectionPlan<'a> {
                 formalism,
             });
         }
+        let end_ev = ranges
+            .iter()
+            .filter(|r| match &r.formalism {
+                Formalism::Resolved(groups) => !groups.is_empty(),
+                Formalism::Limited(_) | Formalism::Unresolved(_) => true,
+                _ => false,
+            })
+            .map(|r| r.data.energy_high)
+            .chain(
+                nereids_endf::parser::RECONSTRUCTION_MTS
+                    .iter()
+                    .filter_map(|mt| data.smooth.get(mt))
+                    .map(|t| t.points[t.points.len() - 1].0),
+            )
+            .fold(0., f64::max);
         Ok(Self {
+            end_ev,
             material: data,
             doppler: Default::default(),
             ranges,

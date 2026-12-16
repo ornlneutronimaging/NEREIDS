@@ -1,3 +1,4 @@
+use crate::doppler::EvaluationEnd;
 mod detector;
 mod flight_time;
 mod folded_pulse;
@@ -57,7 +58,7 @@ pub enum ResolutionError {
     )]
     ResponseSize { needed: usize, limit: usize },
     #[error(
-        "The bin from {low:.6} to {high:.6} µs after time zero ({energy:.6} eV) has {fraction:.16e} of its response below the light transit time L/c, exceeding the limit {limit:.16e}. {remedy}, exclude bins starting before {cutoff:.4} µs, or increase pre_origin_limit to accept the omission."
+        "The bin from {low:.6} to {high:.6} µs after time zero ({energy:.6} eV) has {fraction:.16e} of its response below {boundary}, exceeding the limit {limit:.16e}. {remedy}, exclude bins starting before {cutoff:.4} µs, or increase pre_origin_limit to accept the omission."
     )]
     PreOrigin {
         low: f64,
@@ -67,6 +68,7 @@ pub enum ResolutionError {
         limit: f64,
         cutoff: f64,
         remedy: &'static str,
+        boundary: String,
     },
     #[error("unable to access the cached moderator pulse")]
     CacheUnavailable,
@@ -74,6 +76,36 @@ pub enum ResolutionError {
     GridNotConverged { level: usize },
     #[error("{0}")]
     InvalidFormat(String),
+}
+
+fn earliest_time(
+    scale: EnergyScale,
+    edges: &[f64],
+    end: Option<EvaluationEnd>,
+) -> Result<f64, ResolutionError> {
+    let early = edges[0];
+    let light = scale.light_time_us();
+    let floor = end.map_or(light, |e| scale.tof_us(e.end_ev).max(light));
+    if early < floor {
+        return Err(ResolutionError::InvalidFormat(format!(
+            "Detector bin {early} to {} µs crosses {}",
+            edges[1],
+            boundary(end)
+        )));
+    }
+    Ok(floor)
+}
+
+fn boundary(end: Option<EvaluationEnd>) -> String {
+    match end {
+        None => "the light transit time L/c".into(),
+        Some(e) => format!(
+            "the usable flight time for {}-{} (evaluation ends at {} eV)",
+            e.isotope.element_symbol().unwrap_or("?"),
+            e.isotope.a(),
+            e.end_ev
+        ),
+    }
 }
 
 fn validate_reference_times(energies: &[f64], flight_path_m: f64) -> Result<(), ResolutionError> {
@@ -243,7 +275,17 @@ impl Resolution {
         edges: &[f64],
         pre_origin_limit: f64,
     ) -> Result<DetectorWindow, ResolutionError> {
-        self.window(edges, pre_origin_limit, None)
+        self.window(edges, pre_origin_limit, None, None)
+    }
+
+    /// Bound a sample response including the flat-flux mass above its usable energy range.
+    pub fn sample_window(
+        &self,
+        edges: &[f64],
+        limit: f64,
+        end: Option<EvaluationEnd>,
+    ) -> Result<DetectorWindow, ResolutionError> {
+        self.window(edges, limit, None, end)
     }
 
     fn window(
@@ -251,6 +293,7 @@ impl Resolution {
         edges: &[f64],
         pre_origin_limit: f64,
         mut fractions: Option<&mut Vec<f64>>,
+        end: Option<EvaluationEnd>,
     ) -> Result<DetectorWindow, ResolutionError> {
         if !pre_origin_limit.is_finite()
             || !(0.0..1.0).contains(&pre_origin_limit)
@@ -269,13 +312,18 @@ impl Resolution {
             return Err(ResolutionError::InvalidTime);
         }
         let (early, late) = (edges[0], edges[edges.len() - 1]);
+        let floor = earliest_time(scale, edges, end)?;
         let (lo, hi) = self.detector_support(early, late)?;
-        if lo > light && !matches!(self, Self::IkedaCarpenter(_)) {
+        if lo > floor && !matches!(self, Self::IkedaCarpenter(_)) {
             return Ok(DetectorWindow {
                 bounds: (lo, hi),
                 max_pre_origin_fraction: 0.,
             });
         }
+        let clamp = match self {
+            Self::IkedaCarpenter(ic) => floor.min(scale.tof_us(*ic.ref_energies().last().unwrap())),
+            _ => floor,
+        };
         let origin = self.kernel(light, f64::MAX);
         let extent = match self {
             Self::Gaussian(g) => {
@@ -283,9 +331,10 @@ impl Resolution {
                 if slope >= 1. {
                     return Err(ResolutionError::GridRange);
                 }
-                light - lo.min(lo * (1. + slope) / (1. - slope))
+                floor - lo.min(lo * (1. + slope) / (1. - slope))
             }
-            _ => (origin.support().1 - early + light).max(0.),
+            Self::Tabulated(_) => (origin.support().1 - early + floor).max(floor - lo),
+            _ => (origin.support().1 - early + floor).max(0.),
         };
         let rule = FlightTimeGrid::on_boundaries(vec![0., 1.], 12)?;
         let decreasing_after = match self {
@@ -322,32 +371,45 @@ impl Resolution {
                     * (b - a)
             };
             let omitted = |start: f64| -> f64 {
+                let variable = if clamp < floor {
+                    (0..16)
+                        .map(|i| {
+                            let at = |j| (floor - clamp).mul_add(f64::from(j) / 16., clamp);
+                            integrate(at(i), at(i + 1), start)
+                        })
+                        .sum::<f64>()
+                        / width
+                } else {
+                    0.
+                };
                 match &origin {
                     Kernel::Pulse(p) => {
-                        return p.mean_survival(
-                            start - light,
-                            width,
-                            &rule,
-                            2. * p.horizon(),
-                            |t| p.survival(t),
-                        );
+                        return variable
+                            + p.mean_survival(
+                                start - clamp,
+                                width,
+                                &rule,
+                                2. * p.horizon(),
+                                |t| p.survival(t),
+                            );
                     }
                     Kernel::Folded(f) => {
-                        return f.pulse.mean_survival(
-                            start - light,
-                            width,
-                            &rule,
-                            f.support().1,
-                            |t| f.survival(t),
-                        );
+                        return variable
+                            + f.pulse.mean_survival(
+                                start - clamp,
+                                width,
+                                &rule,
+                                f.support().1,
+                                |t| f.survival(t),
+                            );
                     }
                     _ => (),
                 }
                 (0..16)
                     .map(|i| {
                         integrate(
-                            light - extent * (1. - f64::from(i) / 16.),
-                            light - extent * (1. - f64::from(i + 1) / 16.),
+                            floor - extent * (1. - f64::from(i) / 16.),
+                            floor - extent * (1. - f64::from(i + 1) / 16.),
                             start,
                         )
                     })
@@ -386,6 +448,7 @@ impl Resolution {
                     limit: pre_origin_limit,
                     cutoff: (right * 1e4).ceil() / 1e4,
                     remedy,
+                    boundary: boundary(end),
                 });
             }
             if let Some(values) = fractions.as_mut() {
@@ -432,8 +495,9 @@ impl Resolution {
             }
         }
         if fractions.is_some() {
-            cut = lo.max((light + early * f64::EPSILON).clamp(light.next_up(), early));
+            cut = lo.max((floor + early * f64::EPSILON).clamp(floor.next_up(), early));
         }
+        cut = cut.max(floor);
         if cut <= light {
             return Err(ResolutionError::GridRange);
         }
