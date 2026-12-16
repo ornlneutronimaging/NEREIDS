@@ -68,7 +68,7 @@ T = nereids.forward_model(energies, [(hf, 5e-5)], temperature_k=300.0, resolutio
 `ic.kernel_at(energy_ev)` returns the `(tof_offsets_us, weights)` kernel at one
 energy for inspection.
 
-A moderator calibration shares its pulse parameters and delay bounds across geometry probes, refinement levels and map pixels with the same shape and synthesis grid. Sampled tables are constructed on request. Pass the returned calibration object to either fitter to retain the moderator law.
+A moderator calibration shares its pulse parameters and delay bounds across geometry probes, refinement levels and map pixels with the same shape and synthesis grid. Sampled tables are constructed on request. Their delay spacing depends on the prompt and storage rates and the requested sample count. Narrow folds interpolate in variance on this grid. Increase `n_tau` to resolve the leading edge more closely. Pass the returned calibration object to either fitter to retain the moderator law.
 
 ## Calibrate on a reference
 
@@ -92,12 +92,12 @@ For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isot
 | `alpha_constant` | Intercept of α(E) | µs⁻¹ |
 | `beta` | Inverse storage lifetime | µs⁻¹ |
 | `storage_fraction` | Stored fraction | dimensionless |
-| `burst_sigma_us` | Gaussian burst standard deviation (start above zero to fit) | µs |
-| `channel_fwhm_us` | Triangular channel FWHM (start above zero to fit) | µs |
+| `burst_sigma_us` | Gaussian burst standard deviation | µs |
+| `channel_fwhm_us` | Triangular channel FWHM | µs |
 
 The prompt rate must stay positive on the synthesis grid. For nonnegative starts, the default bounds keep the slope positive unless it starts at zero, in which case the intercept stays positive. If one coefficient starts negative, its start becomes its lower bound and the other coefficient must keep the rate positive at the limiting grid endpoint. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
 
-A symmetric fold changes the response quadratically near zero width. Counts reports a free width started at zero as undetermined. Transmission probes inside the bound and can recover a positive width from zero. Positive starts are fitted in squared width and returned in microseconds. Counts maps take a fixed moderator calibration shared by all pixels. Calibrate a representative spectrum first when the shape is unknown.
+A symmetric fold changes the response quadratically near zero width. Counts fits burst and channel widths in squared units even at zero. Transmission probes inside the bound for moderator widths starting at zero. For point data, Gaussian timing and path widths starting at zero are fitted in squared units. Both paths report widths and standard errors in physical units. A width at a bound has no standard error. Counts maps take a fixed moderator calibration shared by all pixels. Calibrate a representative spectrum first when the shape is unknown.
 
 For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from flight times at or below the light transit time L/c. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. Fits omit detector points and bins starting at or before the light arrival time, including the bin containing that time. When fitting the time origin or flight path, every retained point and bin edge must satisfy t − t₀ > L/c at the fitted geometry. The GUI shows the omitted indices and plots residuals on the energy scale used for the fit. Python and MCP expose the same note in `provenance.light_time_note`. A saved project retains the note. The flat-flux diagnostic extends the highest-energy moderator or tabulated kernel below L/c. Gaussian path spread uses the absolute flight time there. No neutron energy is assigned to that interval.
 
