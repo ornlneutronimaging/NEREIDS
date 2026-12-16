@@ -385,6 +385,11 @@ pub fn markdown() -> String {
             "—",
         ),
         (
+            "Stalled search",
+            "Both paths can return `roundoff` with estimates and covariance when the remaining gain is at most 5e-5 in half the statistic and the trial passes the validity and loss checks. This does not count as convergence.".into(),
+            "—",
+        ),
+        (
             "Free-gas effective temperature",
             format!(
                 "supply a value in K, fixed unless varied, with free bounds [{} K, {}]",
