@@ -112,6 +112,7 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub bound_effects: Option<Vec<nereids_core::records::BoundEffect>>,
     pub termination: CountsTermination,
     pub fitted_calibration: Option<crate::Calibration>,
     /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
@@ -367,6 +368,10 @@ pub struct CountPrediction {
 }
 
 impl CountsFit {
+    pub fn conditional_covariance(&self) -> &[Vec<Option<f64>>] {
+        &self.covariance
+    }
+
     pub fn bound_parameters(&self) -> impl Iterator<Item = &str> {
         bound_parameters(&self.parameter_names, &self.active_bounds)
     }
