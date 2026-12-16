@@ -170,7 +170,9 @@ pub enum RetryStatus {
 pub struct PixelChecks {
     pub bound_effects: Vec<BoundEffect>,
     pub temperature: RetryStatus,
+    /// Interior parameter indices in covariance order.
     pub interior: Vec<usize>,
+    /// Row-major covariance conditional on held parameters and active limits.
     pub conditional_covariance: Vec<f64>,
 }
 

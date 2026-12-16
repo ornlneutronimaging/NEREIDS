@@ -187,3 +187,28 @@ FitControl::new(20).visit_pixels(2, |_| false,
     |_, result| visited.push(result.unwrap()));
 assert_eq!(visited, [0, 1]);
 ```
+
+## RetryStatus
+
+```rust
+use nereids_core::records::{PixelChecks, RetryStatus};
+fn attempted(checks: &PixelChecks) -> bool {
+    matches!(checks.temperature, RetryStatus::Attempted(_))
+}
+```
+
+## interior
+
+```rust
+use nereids_core::records::PixelChecks;
+let checks = PixelChecks::from_fit(Some(vec![]), None, &[vec![Some(2.)]]).unwrap();
+assert_eq!(checks.interior, [0]);
+```
+
+## conditional_covariance
+
+```rust
+use nereids_core::records::PixelChecks;
+let checks = PixelChecks::from_fit(Some(vec![]), None, &[vec![Some(2.)]]).unwrap();
+assert_eq!(checks.conditional_covariance, [2.]);
+```
