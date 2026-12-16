@@ -32,3 +32,25 @@ error. The other coordinates are conditional on any active limits.
 A round-off fit remains provisional. The signed sum of influences
 measures residual imbalance in units of the target. The two lag
 products use unscaled influences. Missing positions retain their indices.
+
+## Flat-field diagnostic
+
+A six-pixel row has alternating residuals ±(1, 1, −2, −2, 1, 1).
+The five horizontal products sum to 2 and the mean matched sum of
+squares is 11. The lag-one numerator reverses sign. Both pairs at
+distance four agree. A common spectral line alone has zero residual
+variance. Removing pixel 2 leaves three edges. Two 64-bin windows
+with bin 3 removed have 124 adjacent time pairs.
+
+Both arms use alternating 32-bin groups for opposite-fold gain
+estimation and delete one original group for uncertainty, including
+gain refitting. A block sum uses its own total gain and the intensity
+of the larger selected field. Blocks align to the detector origin.
+A whole-field block cannot test itself. Gradients, gain drift,
+registration errors and finite-field centering can affect the
+diagnostic. No resolved excess does not establish independence.
+
+An eight-row, nine-column field contains one complete aligned eight-by-eight
+block and one extra column to estimate intensity against. Removing an
+interior time position deletes two of 127 consecutive pairs. The extra
+column cannot contribute a second block. A larger block has no support.
