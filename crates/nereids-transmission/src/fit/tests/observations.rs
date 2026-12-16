@@ -1,4 +1,5 @@
 mod bounds;
+mod shape;
 use super::*;
 
 pub(super) fn excluded_times_and_bin_edges() {
@@ -519,6 +520,7 @@ fn point_gap() {
 
 pub(super) fn conditional_density() {
     retry_temperature();
+    shape::check();
     let m = flat(1.);
     let groups = [vec![(&m, 1.)]];
     let mut cfg = TransmissionConfig::new(&groups, layout());
@@ -553,6 +555,32 @@ pub(super) fn conditional_density() {
     let e = &f.bound_effects.as_ref().unwrap()[0];
     assert_eq!(e.target, 0);
     assert_eq!(e.term, f.parameters[3].name);
+    cfg.layout.normalization.coefficients[1] = Free {
+        start: 0.,
+        lower: 0.,
+        upper: 0.001,
+    };
+    let narrow = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    let pixel = narrow.pixels[0].as_ref().unwrap();
+    let nereids_core::records::ShapeSide::Rise(r) = pixel.shape.as_ref().unwrap()[0].upper else {
+        panic!()
+    };
+    let mut expected = 0.;
+    for (t, y) in [(400_f64, 0.4), (420., 0.5), (430., 0.6)] {
+        let speed = 25e6 / t;
+        let root = (1. - (speed / 299792458.).powi(2)).sqrt();
+        let energy = 1.67492749804e-27 * speed.powi(2) / (1.602176634e-19 * root * (1. + root));
+        let predicted = 0.5 * (-0.04 / 0.75_f64.sqrt()).exp() * (1. + 0.001 * (energy / 10.).ln());
+        expected += ((y - predicted).powi(2) - (y - 0.5).powi(2)) / 0.02_f64.powi(2);
+    }
+    assert!((expected - r).abs() < 1e-8, "{expected} {r}");
     use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
     let mut l = layout();
     l.densities[0] = Fixed(1.);
