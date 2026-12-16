@@ -220,7 +220,7 @@ fn with_cache(
     Ok(report)
 }
 
-fn replay(
+pub(super) fn replay(
     report: &JointReport,
     index: usize,
     data: &CountsData,
@@ -247,10 +247,7 @@ fn replay(
             "Restore the recorded map inputs to replay this pixel.",
         ));
     }
-    let mut temperature = cfg.temperature;
-    temperature.initial = p[cfg.groups.len()];
     let config = CountsConfig {
-        temperature,
         nodes_per_bin: report.nodes_per_bin,
         pre_origin_limit: report.pre_origin_limit,
         reference_energy_ev: Some(report.reference_ev),
@@ -314,6 +311,10 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
         ))
     ));
     let m = fit(&pixels, &cfg, &cal, &roles, &FitControl::new(100)).unwrap();
+    let shorter = fit(&pixels, &cfg, &cal, &roles, &FitControl::new(90)).unwrap();
+    assert_eq!(shorter.inputs.as_ref().unwrap().max_iterations, 90);
+    let saved = replay(&shorter, 0, &d, &cfg, &cal).unwrap();
+    assert_eq!(saved.open, replay(&m, 0, &d, &cfg, &cal).unwrap().open);
     let mut flux = cfg.clone();
     flux.incident_flux = Some([(100., 0.), (101., 0.), (102., 0.), (103., 1.)].into());
     let other = CountsData {

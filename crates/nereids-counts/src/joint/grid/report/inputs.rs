@@ -107,6 +107,7 @@ fn settings(
     let moderator = cfg.moderator.as_ref().map(|m| m.shape.map(|p| p.initial));
     Ok(JointInputs {
         mean_cache: None,
+        configured_iterations: Some(cfg.max_iterations),
         settings: parameters
             .iter()
             .map(|p| {
@@ -163,7 +164,10 @@ pub(super) fn matches_input(
     };
     let own = settings(cfg, cal, d)?;
     Ok(own.grid_tolerance == inputs.grid_tolerance
-        && own.max_iterations == inputs.max_iterations
+        && own.max_iterations
+            == inputs
+                .configured_iterations
+                .unwrap_or(inputs.max_iterations)
         && own.settings == inputs.settings
         && own.response == inputs.response
         && own.moderator == inputs.moderator

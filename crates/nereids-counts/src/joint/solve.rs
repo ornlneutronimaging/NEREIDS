@@ -82,17 +82,33 @@ fn resolution(t: &[Terms]) -> f64 {
 
 pub(super) fn ordered<T: Send>(
     control: &FitControl<'_>,
+    iteration: usize,
     count: usize,
     eval: impl Fn(usize) -> Result<T, CountsError> + Sync,
-) -> Result<Vec<T>, (usize, CountsError)> {
+) -> Result<Vec<T>, (Option<usize>, Reason)> {
     let mut values = Vec::with_capacity(count);
     control.visit_pixels(
         count,
-        |_| false,
+        |_| (control.progress)(iteration, f64::NAN, 0.),
         |i, _: &mut (), _| eval(i),
         |i, value| values.push(value.map_err(|e| (i, e))),
     );
-    values.into_iter().collect()
+    if let Some(k) = values
+        .iter()
+        .position(|v| matches!(v, Err((_, CountsError::WorkerStopped(_)))))
+    {
+        let Err((i, e)) = values.swap_remove(k) else {
+            unreachable!()
+        };
+        return Err((Some(i), Reason::Model(e)));
+    }
+    if values.len() != count {
+        return Err((None, Reason::Cancelled));
+    }
+    values
+        .into_iter()
+        .map(|v| v.map_err(|(i, e)| (Some(i), Reason::Model(e))))
+        .collect()
 }
 
 pub(super) type Means<'a> = dyn Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync + 'a;
@@ -133,6 +149,7 @@ impl Layout {
         control: &FitControl<'_>,
         evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync,
     ) -> Result<(), Stop> {
+        fit.verified = false;
         if fit.termination == CountsTermination::Stationary {
             let failed = |(pixel, reason)| Stop {
                 reason,
@@ -142,17 +159,23 @@ impl Layout {
                 iterations: fit.iterations,
                 excluded: vec![],
             };
-            let t = match ordered(control, fit.x.len(), |i| {
+            let iter = fit.iterations;
+            let phase = FitControl {
+                progress: &|_, d, s| (control.progress)(iter, d, s),
+                ..*control
+            };
+            let t = match ordered(&phase, 0, fit.x.len(), |i| {
                 evaluate(i, &fit.x[i]).map(Terms::summary)
             }) {
                 Ok(t) => t,
-                Err((i, e @ CountsError::WorkerStopped(_))) => {
-                    return Err(failed((Some(i), Reason::Model(e))));
-                }
-                Err(_) => return Ok(()),
+                Err((
+                    _,
+                    Reason::Model(CountsError::InvalidBin { .. } | CountsError::NumericalRange),
+                )) => return Ok(()),
+                Err(e) => return Err(failed(e)),
             };
             fit.verified = self
-                .maximum(&fit.x, &t, &fit.step, control, evaluate)
+                .maximum(&fit.x, &t, &fit.step, &phase, evaluate)
                 .map_err(failed)?;
         }
         Ok(())
@@ -178,16 +201,19 @@ impl Layout {
         {
             return Err(CountsError::InvalidInput("Inconsistent map starts.").into());
         }
-        let profile = |v: &Matrix, cache| {
-            ordered(control, v.len(), |i| {
+        let profile = |v: &Matrix, cache, iteration| {
+            ordered(control, iteration, v.len(), |i| {
                 evaluate(i, &v[i]).map(|t| t.separate(cache))
             })
         };
-        let (mut t, mut cached): (Vec<_>, Vec<_>) = profile(&x, means.is_none())
-            .map_err(|(i, e)| Stop {
+        let (mut t, mut cached): (Vec<_>, Vec<_>) = profile(&x, means.is_none(), 0)
+            .map_err(|(pixel, reason)| Stop {
                 x: x.clone(),
-                pixel: Some(i),
-                ..e.into()
+                pixel,
+                reason,
+                iterations: 0,
+                deviance: None,
+                excluded: vec![],
             })?
             .into_iter()
             .unzip();
@@ -215,12 +241,20 @@ impl Layout {
             let done = step.lambda <= TOL;
             let full = self.trial(&x, &step, 1.);
             let mut finish = full == x;
-            if done && !finish {
-                let at: Vec<_> = profile(&full, false)
-                    .map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?
-                    .into_iter()
-                    .map(|v| v.0)
-                    .collect();
+            let endpoint = if done && !finish {
+                match profile(&full, false, iterations) {
+                    Ok(rows) => Some(rows),
+                    Err((
+                        _,
+                        Reason::Model(CountsError::InvalidBin { .. } | CountsError::NumericalRange),
+                    )) => None,
+                    Err((pixel, reason)) => return Err(fail(reason, pixel)),
+                }
+            } else {
+                None
+            };
+            if let Some(rows) = endpoint {
+                let at: Vec<_> = rows.into_iter().map(|v| v.0).collect();
                 let check = self
                     .step(&full, &at)
                     .map_err(|(i, e)| fail(Reason::Model(e), i))?;
@@ -283,10 +317,11 @@ impl Layout {
                     step.lambda = lambda;
                     for (i, l) in step.local.iter().enumerate() {
                         if damping[i] > 0.
-                            && l.active
+                            && self
+                                .local
                                 .iter()
-                                .zip(&l.missing)
-                                .any(|(a, m)| a.is_none() && !m)
+                                .enumerate()
+                                .any(|(k, &j)| !l.missing[k] && step.delta[i][j] != 0.)
                         {
                             damped_pixels += 1;
                             max_damping = f64::max(max_damping, damping[i]);
@@ -314,7 +349,7 @@ impl Layout {
                 if slope <= 0. || !slope.is_finite() {
                     break;
                 }
-                let candidates = ordered(control, v.len(), |i| {
+                let candidates = ordered(control, iterations, v.len(), |i| {
                     let trial = evaluate(i, &v[i])?;
                     let old = if let Some(means) = means {
                         means(i, &x[i])?
@@ -367,11 +402,14 @@ impl Layout {
                 });
                 let (next, changes): (Vec<_>, Vec<_>) = match candidates {
                     Ok(next) => next.into_iter().unzip(),
-                    Err((i, CountsError::InvalidBin { .. } | CountsError::NumericalRange)) => {
-                        invalid = Some(i);
+                    Err((
+                        i,
+                        Reason::Model(CountsError::InvalidBin { .. } | CountsError::NumericalRange),
+                    )) => {
+                        invalid = i;
                         continue;
                     }
-                    Err((i, e)) => return Err(fail(Reason::Model(e), Some(i))),
+                    Err((pixel, reason)) => return Err(fail(reason, pixel)),
                 };
                 let threshold = 1e-4 * slope;
                 let by_score = near && {
@@ -437,7 +475,7 @@ pub(crate) fn check_solve() {
         threads: Some(2),
         ..FitControl::new(10)
     };
-    let threads = ordered(&two, 11, |i| Ok((i, std::thread::current().id()))).unwrap();
+    let threads = ordered(&two, 0, 11, |i| Ok((i, std::thread::current().id()))).unwrap();
     assert!(threads.iter().enumerate().all(|(i, p)| p.0 == i));
     assert_eq!(
         threads
@@ -447,14 +485,38 @@ pub(crate) fn check_solve() {
             .len(),
         two.pixel_workers(11)
     );
-    let failed = ordered(&two, 11, |i| {
+    let failed = ordered(&two, 0, 11, |i| {
         if i == 3 || i == 5 {
             Err(CountsError::NoCounts)
         } else {
             Ok(i)
         }
     });
-    assert!(matches!(failed, Err((3, CountsError::NoCounts))));
+    assert!(matches!(
+        failed,
+        Err((Some(3), Reason::Model(CountsError::NoCounts)))
+    ));
+    let calls = std::cell::Cell::new(0usize);
+    let cancelled = FitControl {
+        progress: &|n, _, _| {
+            assert_eq!(n, 7);
+            calls.set(calls.get() + 1);
+            calls.get() == 4
+        },
+        ..two
+    };
+    let result = ordered(&cancelled, 7, 100, Ok);
+    assert!(matches!(result, Err((None, Reason::Cancelled))));
+    assert_eq!(calls.get(), 4);
+    let failed = ordered(&two, 0, 11, |i| match i {
+        0 => Err(CountsError::NumericalRange),
+        5 => Err(nereids_core::solver::PixelWorkerStopped { pixel: i }.into()),
+        _ => Ok(i),
+    });
+    assert!(matches!(
+        failed,
+        Err((Some(5), Reason::Model(CountsError::WorkerStopped(_))))
+    ));
     let p = Parameter {
         initial: 0.,
         lower: f64::NEG_INFINITY,
@@ -462,6 +524,44 @@ pub(crate) fn check_solve() {
     };
     let l = Layout::new(&[p], 1, &[Pixel]).unwrap();
     damping::check(&l);
+    let quadratic = |_: usize, x: &[f64]| {
+        Ok(Terms {
+            score: vec![-x[0]],
+            rows: vec![vec![1., -x[0]]],
+            loss: x[0] * x[0] / 2.,
+            ..Terms::zero(1)
+        })
+    };
+    let mut stationary = l.solve(vec![vec![0.]; 12], &two, quadratic).unwrap();
+    assert!(stationary.verified);
+    calls.set(0);
+    let during_curvature = FitControl {
+        progress: &|_, _, _| {
+            calls.set(calls.get() + 1);
+            calls.get() == 16
+        },
+        ..two
+    };
+    let stop = l
+        .verify(&mut stationary, &during_curvature, quadratic)
+        .unwrap_err();
+    assert!(matches!(stop.reason, Reason::Cancelled) && !stationary.verified);
+    let half = l
+        .solve(vec![vec![0.]], &two, |_, x| {
+            if x[0] >= 4e-7 {
+                return Err(CountsError::NumericalRange);
+            }
+            let r = 5e-7 - 2. * x[0];
+            Ok(Terms {
+                score: vec![r],
+                rows: vec![vec![1., r]],
+                loss: r * r / 4.,
+                ..Terms::zero(1)
+            })
+        })
+        .unwrap();
+    assert_eq!(half.x[0], [2.5e-7]);
+    assert_eq!(half.accepted_steps, [JointAcceptance::Score]);
     let weak = Parameter {
         initial: -0.01,
         lower: -0.05,

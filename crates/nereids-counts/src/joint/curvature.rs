@@ -178,7 +178,7 @@ impl Layout {
             }
             common.push(j);
         }
-        let parts = ordered(control, s.local.len(), |i| {
+        let parts = ordered(control, 0, s.local.len(), |i| {
             let l = &s.local[i];
             let mut weak = vec![];
             let mut clear = true;
@@ -230,8 +230,7 @@ impl Layout {
                 }
             }
             Ok((terms, n, h, clear, weak))
-        })
-        .map_err(|(i, e)| (Some(i), Reason::Model(e)))?;
+        })?;
         let mut blocks = vec![];
         for (i, (terms, n, h, resolved, limits)) in parts.into_iter().enumerate() {
             clear &= resolved;

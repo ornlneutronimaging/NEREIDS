@@ -77,6 +77,21 @@ pub(crate) fn check_reference(
             extra.sample.fill(80);
             pixels.push(Some(extra));
         }
+        if index == 1 && roles[1] == Role::Shared {
+            let report =
+                super::report::fit(&pixels, &cfg, &cal, &roles, &FitControl::new(100)).unwrap();
+            let p = report.parameters(0).unwrap();
+            assert!(
+                (p[1] - expected[0][5]).abs() < 0.05 && (p[1] - cfg.temperature.initial).abs() > 1.
+            );
+            let d = pixels[0].as_ref().unwrap();
+            let prediction = super::report::replay(&report, 0, d, &cfg, &cal).unwrap();
+            let dev = prediction.residuals.iter().map(|r| r * r).sum::<f64>();
+            assert!((dev - report.pixels[0].deviance).abs() < 1e-10 * (dev + 1.));
+            let mut other = cfg.clone();
+            other.temperature.initial = p[1];
+            assert!(super::report::replay(&report, 0, d, &other, &cal).is_err());
+        }
         let f = refine_to(
             tolerance,
             MEAN_LIMIT,

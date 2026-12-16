@@ -14,7 +14,7 @@ impl Layout {
                 continue;
             }
             for (k, &j) in self.local.iter().enumerate() {
-                if step.local[i].missing[k] || step.local[i].active[k].is_some() {
+                if step.local[i].missing[k] {
                     continue;
                 }
                 let mut row = vec![0.; p.score.len() + 1];
@@ -71,6 +71,26 @@ pub(super) fn update_at(mu: f64, a: &Terms, old: &Terms, b: &Terms, d: &[f64]) -
 }
 
 pub(super) fn check(l: &Layout) {
+    let bounded = Layout::new(
+        &[Parameter {
+            initial: 0.,
+            lower: -1.,
+            upper: 1.,
+        }],
+        1,
+        &[Role::Pixel],
+    )
+    .unwrap();
+    let x = vec![vec![0.]];
+    let mut t = [Terms {
+        score: vec![2.],
+        rows: vec![vec![1., 2.]],
+        ..Terms::zero(1)
+    }];
+    let step = bounded.step(&x, &t).unwrap();
+    assert_eq!(step.delta[0], [1.]);
+    let trial = bounded.direction(&x, &mut t, &step, &[3.]).unwrap();
+    assert!((trial.delta[0][0] - 0.5).abs() < 1e-14, "{:?}", trial.delta);
     let fit = |start, initial| {
         l.solve_with(
             vec![vec![start]],

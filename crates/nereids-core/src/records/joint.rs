@@ -74,6 +74,8 @@ pub struct MeanCache {
 pub struct JointInputs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mean_cache: Option<MeanCache>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configured_iterations: Option<usize>,
     pub settings: Vec<(f64, Option<f64>, Option<f64>)>,
     pub reference: Option<f64>,
     pub evaluations: Vec<Vec<(String, f64, String)>>,
