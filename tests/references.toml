@@ -998,7 +998,7 @@ version = "mpmath 1.3.0, 70 decimal digits"
 
 ["nereids-counts::poisson::tests::rate_and_included_bins"]
 kind = "closed-form"
-source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x), including observed zeros. For seven counts, a rate bounded above by two has no interior covariance direction. Identical grids at the interior maximum of seven yield a measured shift of zero."
+source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x), including observed zeros. For seven counts, a rate bounded above by two has no interior covariance direction. Identical grids at the interior maximum of seven yield a measured shift of zero. Equal and opposite changes of 2500 from means of 10000 cancel in the score. The largest displacement of twice the square root is 2(100−√7500)."
 
 ["nereids-counts::poisson::tests::open_and_sample"]
 kind = "closed-form"
@@ -1437,7 +1437,7 @@ source = "Convolution of exp(-((E-c)/w)^2) with a unit-area Gaussian of width k 
 
 ["nereids-transmission::fit::tests::poisson_trace_contrast_and_survey"]
 kind = "closed-form"
-source = "T0=exp(-0.6), T1=exp(-0.612), contrast T0-T1, Poisson sigma=sqrt(T0/1e6). Peak SNR strictly greater than three detects the stronger trace. The optical depth increment at zero trace density is exactly zero. No interior parameter exists for a covariance-normalized grid shift at the density bound."
+source = "T0=exp(-0.6), T1=exp(-0.612), contrast T0-T1, Poisson sigma=sqrt(T0/1e6). Peak SNR strictly greater than three detects the stronger trace. The optical depth increment at zero trace density is exactly zero. No interior parameter exists for a covariance-normalized grid shift at the density bound. At a bound the check runs again on the next grid. Two linear ramps of duration 0.005 µs with optical depth 0.02 to 2.02 transmit exp(−0.02) × (0.99 + 0.005(1−exp(−2))) over 1 µs in the linear-time limit. Midpoint integration of the relativistic log-energy slope gives density 0.1 with alternating 1e−5 perturbations."
 
 ["nereids-transmission::fit::tests::excluded_resonance_is_unidentifiable"]
 kind = "closed-form"
@@ -1543,7 +1543,7 @@ source = "A synthetic Fe-56 count spectrum with storage fraction 0.13 identifies
 
 ["tests/test_transmission.py::test_moderator_width_recovery[burst-transmission]"]
 kind = "consistency"
-source = "Synthetic Fe-56 transmission with moderator burst sigma of 0.05 us and zero time origin. Both positive and zero starts recover the input width."
+source = "Level-zero synthetic Fe-56 transmission with moderator burst sigma of 0.05 us and zero time origin. Both positive and zero starts recover the input width."
 
 ["tests/test_transmission.py::test_moderator_width_recovery[burst-counts]"]
 kind = "consistency"
@@ -1551,7 +1551,7 @@ source = "Synthetic Fe-56 counts with moderator burst sigma of 0.05 us and zero 
 
 ["tests/test_transmission.py::test_moderator_width_recovery[channel-transmission]"]
 kind = "consistency"
-source = "Synthetic Fe-56 transmission with moderator channel FWHM of 0.05 us and zero time origin. Both positive and zero starts recover the input width."
+source = "Level-zero synthetic Fe-56 transmission with moderator channel FWHM of 0.05 us and zero time origin. Both positive and zero starts recover the input width."
 
 ["tests/test_transmission.py::test_moderator_width_recovery[channel-counts]"]
 kind = "consistency"
@@ -1559,7 +1559,7 @@ source = "Synthetic Fe-56 counts with moderator channel FWHM of 0.05 us and zero
 
 ["tests/test_transmission.py::test_moderator_width_lower_bound[transmission]"]
 kind = "consistency"
-source = "Synthetic Fe-56 transmission at zero time origin with zero burst sigma and channel FWHM places the fitted width at its lower bound."
+source = "Level-zero synthetic Fe-56 transmission at zero time origin with zero burst sigma and channel FWHM places the fitted width at its lower bound."
 
 ["tests/test_transmission.py::test_moderator_width_lower_bound[counts]"]
 kind = "consistency"
@@ -2151,7 +2151,7 @@ source = "GUI design section 4, docs/guide/src/defaults.md. Reduced chi-square a
 
 ["nereids-analysis::tests::actionable_messages"]
 kind = "consistency"
-source = "GUI design section 3.2: input, geometry, model, convergence and file errors give a next action in at most two sentences."
+source = "GUI design section 3.2: input, geometry, model, convergence and file errors give a next action in at most two sentences. A normalized grid change can come from a predicted bin alone, including when every parameter is at a bound."
 
 ["nereids-analysis::tests::embedded_project_matches_library_calls"]
 kind = "other-implementation"

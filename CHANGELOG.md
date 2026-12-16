@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Fits refine the integration grid when a predicted bin changes by more than
+  0.1 of its noise and 0.00001 in transmission. Refinement includes narrow
+  tabulated features and uses the fitted noise for unweighted spectra.
+
 - Each MCP fit creates a new `nereids_fit_N` folder. Use the returned paths
   instead of the former fixed paths. Earlier results stay in place.
 

@@ -411,7 +411,20 @@ result = nereids.map_counts(
 
 `flux_weighting` reports `open`, `pooled_open`, `explicit` or `uniform`. A bin with zero integrated weight uses a uniform response average and stays in the likelihood. See `uniform_fallback_bins` or `uniform_fallback_bins_map`. Each included bin contributes one signed square root of deviance to `residuals`. Degrees of freedom count included bins with positive combined counts (all included bins with a count template on either arm) minus all free parameters after profiling. At a few counts per bin, deviance per degree of freedom need not be near one.
 
-`max_grid_shift` is `None` when the refinement check had no interior parameter. Map replay without observations returns predicted transmission. Supply the dataset to recover expected counts and residuals.
+Grid refinement checks both parameter shifts in standard errors and the largest
+change of a predicted bin in units of noise. Unweighted fits estimate this
+noise from residuals. Counts use twice the change in square root of expected
+counts. A bin passes at 0.1 noise standard deviations or an absolute change
+of 0.00001 in transmission (the equivalent fraction of the open beam for
+counts). The absolute threshold prevents roundoff and interpolation error
+from driving refinement of nearly noiseless spectra.
+
+`max_grid_shift` reports the larger normalized change across parameters and
+predicted bins. The limit is 0.1. Without an interior parameter the spectrum
+check still runs, but a successful fit reports `None`. If every varied
+parameter reaches a bound, the fit runs on at least one finer grid.
+
+Map replay without observations returns predicted transmission. Supply the dataset to recover expected counts and residuals.
 
 Single fits and calibrations accept `max_iter` and `progress(done, total, statistic)`. The [defaults table](defaults.md) gives the iteration limits. The budget covers all grid levels. At the initial estimate, `done` is zero. Each subsequent report gives the cumulative iteration count, the iteration limit and the current chi-square or Poisson deviance. Returning true cancels the fit. Callback exceptions propagate to the caller.
 
