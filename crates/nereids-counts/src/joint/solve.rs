@@ -141,15 +141,38 @@ impl Layout {
                 return Err(fail(Reason::Cancelled, None));
             }
             let done = step.lambda <= TOL;
-            let full = self.trial(&x, &step, if done { 0. } else { 1. });
-            if full == x {
+            let full = self.trial(&x, &step, 1.);
+            let mut finish = full == x;
+            if done && !finish {
+                let at = profile(&full).map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?;
+                let check = self
+                    .step(&full, &at)
+                    .map_err(|(i, e)| fail(Reason::Model(e), i))?;
+                if check.lambda <= TOL {
+                    let faces = super::step::Faces {
+                        shared: step.active.clone(),
+                        local: step.local.iter().map(|v| v.active.clone()).collect(),
+                    };
+                    step = self
+                        .restricted(&at, &faces)
+                        .map_err(|(i, e)| fail(Reason::Model(e), i))?;
+                    step.lambda = check.lambda;
+                    t = at;
+                    finish = true;
+                }
+            }
+            if finish {
                 let unresolved = self
                     .unresolved(&t)
                     .map_err(|(i, e)| fail(Reason::Model(e), i))?;
+                let deviance = 2. * t.iter().map(|a| a.loss).sum::<f64>();
+                if !deviance.is_finite() {
+                    return Err(fail(Reason::Model(CountsError::NumericalRange), None));
+                }
                 return Ok(Solution {
                     unresolved,
                     accepted_steps,
-                    x,
+                    x: full,
                     step,
                     iterations,
                     deviance,
@@ -166,13 +189,6 @@ impl Layout {
             }
             if iterations == control.max_iterations {
                 return Err(fail(Reason::Limit, None));
-            }
-            if done {
-                accepted_steps.push(JointAcceptance::Snap);
-                (damped_pixels, max_damping) = (0, 0.);
-                t = profile(&full).map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?;
-                x = full;
-                continue;
             }
             let near = step.lambda <= 1e-3;
             (damped_pixels, max_damping) = (0, 0.);
@@ -303,6 +319,46 @@ pub(crate) fn check_solve() {
     };
     let l = Layout::new(&[p], 1, &[Pixel]).unwrap();
     damping::check(&l);
+    let weak = Parameter {
+        initial: -0.01,
+        lower: -0.05,
+        upper: 0.05,
+    };
+    let weak = Layout::new(&[weak], 0, &[Pixel]).unwrap();
+    for scale in [1e-5, 5e-6] {
+        let f = weak
+            .solve(vec![vec![-0.01]], &FitControl::new(10), |_, x| {
+                let r = scale * (0.06 - x[0]);
+                Ok(Terms {
+                    rows: vec![vec![scale, r]],
+                    score: vec![scale * r],
+                    loss: 0.5 * r * r,
+                    observations: vec![],
+                })
+            })
+            .unwrap();
+        assert_eq!(f.x[0], [0.05]);
+        assert_eq!(f.step.local[0].active, [Some(crate::ActiveBound::Upper)]);
+        assert_eq!(f.step.lambda, 0.);
+        assert!(f.step.conditional());
+        assert!((f.deviance - (scale * 0.01).powi(2)).abs() < 1e-26);
+        assert_eq!(f.termination, CountsTermination::Stationary);
+    }
+    let f = l
+        .solve(vec![vec![0.]], &FitControl::new(10), |_, x| {
+            let r = 5e-7 - x[0];
+            Ok(Terms {
+                rows: vec![vec![1. + x[0], r]],
+                score: vec![(1. + x[0]) * r],
+                loss: 0.5 * r * r,
+                observations: vec![],
+            })
+        })
+        .unwrap();
+    assert_eq!(f.x[0], [5e-7]);
+    assert_eq!(f.deviance, 0.);
+    assert!((f.step.local[0].cov[0][0] - (1. + 5e-7_f64).powi(-2)).abs() < 1e-14);
+
     let ctl = FitControl::new(10);
     let solve = |slope: f64| {
         l.solve(vec![vec![0.]], &ctl, |_, x| {
@@ -333,7 +389,7 @@ pub(crate) fn check_solve() {
     assert!(matches!(stagnant.reason, Reason::NoProgressAtResolution));
     let slow = solve(0.35).unwrap();
     assert_eq!(slow.accepted_steps, [JointAcceptance::Score; 2]);
-    assert!((slow.step.lambda - 8.45e-7).abs() < 1e-18);
+    assert!((slow.step.lambda - 0.65 * 8.45e-7).abs() < 1e-18);
     let pair = |x: f64| {
         let mut a = Terms::zero(1);
         let offset = 16777216.;
@@ -345,10 +401,17 @@ pub(crate) fn check_solve() {
     let initial = pair(0.);
     let d = 0.00014999955;
     assert!(initial.improvement(&pair(d)) < 0.);
+    let first = std::cell::Cell::new(0.);
     let answer = l
-        .solve(vec![vec![0.]], &FitControl::new(1), |_, x| Ok(pair(x[0])))
+        .solve(vec![vec![0.]], &FitControl::new(1), |_, x| {
+            if first.get() == 0. {
+                first.set(x[0]);
+            }
+            Ok(pair(x[0]))
+        })
         .unwrap();
-    assert!((answer.x[0][0] - d).abs() < 1e-12);
+    assert!((first.get() - d).abs() < 1e-12);
+    assert!((answer.x[0][0] - 0.0001484995545006851).abs() < 2_f64.powi(-28));
     assert_eq!(answer.accepted_steps, [JointAcceptance::Score]);
     let adverse = l.solve(vec![vec![0.]], &ctl, |_, x| {
         let (a, r) = if x[0] == 0. {
