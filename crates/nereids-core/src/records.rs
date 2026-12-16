@@ -191,6 +191,8 @@ pub struct Residuals {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FitReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixel_checks: Option<PixelChecks>,
     #[serde(default)]
     pub default_bound_parameters: Vec<String>,
     #[serde(default)]

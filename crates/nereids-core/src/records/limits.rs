@@ -111,3 +111,44 @@ impl TemperatureRetry {
         }
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum RetryStatus {
+    Held,
+    Attempted(TemperatureRetry),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PixelChecks {
+    pub bound_effects: Vec<BoundEffect>,
+    pub temperature: RetryStatus,
+    pub interior: Vec<usize>,
+    pub conditional_covariance: Vec<f64>,
+}
+
+impl PixelChecks {
+    pub fn from_fit(
+        effects: Option<Vec<BoundEffect>>,
+        retry: Option<TemperatureRetry>,
+        covariance: &[Vec<Option<f64>>],
+    ) -> Option<Self> {
+        let bound_effects = effects?;
+        let interior: Vec<_> = covariance
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| row[i].map(|_| i))
+            .collect();
+        let mut conditional_covariance = Vec::with_capacity(interior.len().pow(2));
+        for &i in &interior {
+            for &j in &interior {
+                conditional_covariance.push(covariance[i][j]?);
+            }
+        }
+        Some(Self {
+            bound_effects,
+            temperature: retry.map_or(RetryStatus::Held, RetryStatus::Attempted),
+            interior,
+            conditional_covariance,
+        })
+    }
+}

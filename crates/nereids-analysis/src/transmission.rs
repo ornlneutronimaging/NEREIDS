@@ -342,6 +342,7 @@ fn report(
         }
     }
     FitReport {
+        pixel_checks: PixelChecks::from_fit(f.bound_effects, f.temperature_retry, &covariance),
         region_warning: f.region_warning.map(String::from),
         fitted_calibration: None,
         parameter_names: f.parameters.iter().map(|p| p.name.clone()).collect(),

@@ -136,6 +136,7 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
     }
     let status_counts = crate::records::counts_by_status(&status);
     Ok(Some(MapReport {
+        pixel_checks: BTreeMap::new(),
         default_bound_parameters: if g.link_exists("default_bound_parameters") {
             super::fields::read(&g, "default_bound_parameters")?
         } else {

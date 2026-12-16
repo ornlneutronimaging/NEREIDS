@@ -125,6 +125,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         status[p] = UNVISITED;
     }
     MapReport {
+        pixel_checks: BTreeMap::new(),
         default_bound_parameters: vec![],
         region_warning: None,
         complete: false,
@@ -220,6 +221,10 @@ pub(crate) fn store_pixel(
             {
                 std::sync::Arc::make_mut(&mut out.provenance).scattering_limit =
                     Some(limit.clone());
+            }
+            if let Some(checks) = f.pixel_checks {
+                out.pixel_checks
+                    .insert(p.0 * out.status.ncols() + p.1, checks);
             }
             for name in f.default_bound_parameters {
                 if let Err(i) = out.default_bound_parameters.binary_search(&name) {
