@@ -48,7 +48,7 @@ fn valid_fit(f: &FitReport) -> bool {
         && (f.low_count_warning.is_none()
             || (f.provenance.settings.path == crate::settings::FitPath::Transmission
                 && !f.errors_scaled_by_residual_variance))
-        && f.pixel_checks.as_ref().is_none_or(|c| checks::fit(f, c))
+        && checks::diagnostics(f) == [true, true]
         && f.residuals.values.len() == bins
         && match (&f.counts, f.provenance.settings.path) {
             (Some(c), crate::settings::FitPath::Counts) => {
@@ -275,11 +275,16 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
                 dropped += 1;
             }
         }
-        if let Some(f) = &mut f
-            && f.pixel_checks.as_ref().is_some_and(|c| !checks::fit(f, c))
-        {
-            f.pixel_checks = None;
-            dropped += 1;
+        if let Some(f) = &mut f {
+            let [pixel, scores] = checks::diagnostics(f);
+            if !pixel {
+                f.pixel_checks = None;
+                dropped += 1;
+            }
+            if !scores && let Some(c) = &mut f.counts {
+                Arc::make_mut(c).sensitivity = None;
+                dropped += 1;
+            }
         }
         f
     });
