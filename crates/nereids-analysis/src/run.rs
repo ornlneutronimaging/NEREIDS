@@ -580,7 +580,8 @@ pub fn map_with_region(
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);
-    crate::spread::attach(&inputs, &mut out, region.fit.as_mut(), excluded.is_some());
+    let held = region.fit.as_mut();
+    crate::spread::attach(&inputs, &mut out, held, excluded.is_some(), progress);
     Ok((out, region))
 }
 pub fn predict_pixel(

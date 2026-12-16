@@ -432,10 +432,52 @@ pub(super) fn fit(
     selection: &Selection,
     control: &FitControl,
 ) -> Result<FitReport, AnalysisError> {
+    fit_using(input, selection, control, fit_counts_with_control)
+}
+
+pub(super) fn mixture(
+    input: &Inputs<'_>,
+    selection: &Selection,
+    spectrum: &[f64],
+    control: &FitControl,
+) -> Result<FitReport, AnalysisError> {
+    let mut data = region(input, selection)?;
+    // Common exposure scaling preserves the profiled likelihood optimum before integer rounding.
+    let scale = 65536_u64;
+    for ((o, y), t) in data.open.iter_mut().zip(&mut data.sample).zip(spectrum) {
+        *o = o
+            .checked_mul(scale)
+            .ok_or_else(|| AnalysisError::Input("Mixture exposure overflow.".into()))?;
+        let value = *o as f64 * data.exposure_ratio * t;
+        if !value.is_finite() || value < 0. || value >= u64::MAX as f64 {
+            return Err(AnalysisError::Input("Invalid mixture counts.".into()));
+        }
+        *y = value.round() as u64;
+    }
+    let f = nereids_counts::fit_counts_for_projection(
+        &data,
+        &input.counts_calibration()?,
+        &config(input)?,
+        control,
+    )
+    .map_err(error)?;
+    Ok(report(selection.clone(), input, &data, f))
+}
+
+pub(super) fn fit_using(
+    input: &Inputs<'_>,
+    selection: &Selection,
+    control: &FitControl,
+    solve: fn(
+        &CountsData,
+        &Calibration,
+        &CountsConfig,
+        &FitControl,
+    ) -> Result<CountsFit, CountsError>,
+) -> Result<FitReport, AnalysisError> {
     let data = region(input, selection)?;
     let config = config(input)?;
-    let f = fit_counts_with_control(&data, &input.counts_calibration()?, &config, control)
-        .map_err(error)?;
+    let f = solve(&data, &input.counts_calibration()?, &config, control).map_err(error)?;
     Ok(report(selection.clone(), input, &data, f))
 }
 
