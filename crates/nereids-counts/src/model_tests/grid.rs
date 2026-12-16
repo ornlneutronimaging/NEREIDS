@@ -579,3 +579,148 @@ pub(super) fn conditional_density() {
         nereids_core::records::ReleaseFailure::Sensitive
     );
 }
+
+pub(super) fn temperature_retry() {
+    use nereids_core::records::{StartResult, TemperatureRetry};
+    let describe = |&(level, loss): &(usize, f64)| StartResult {
+        level,
+        loss,
+        status: "stationary".into(),
+    };
+    for (start, bounds, expected) in [
+        (200., (200., 1000.), 1000.),
+        (100., (4., 100.), 4.),
+        (300., (0., 900.), 0.),
+        (100., (100., f64::INFINITY), 400.),
+    ] {
+        assert_eq!(TemperatureRetry::start(start, bounds), Some(expected));
+    }
+    assert_eq!(
+        TemperatureRetry::start(300., (300., 300_f64.next_up())),
+        None
+    );
+    let (_, skipped) = TemperatureRetry::choose(
+        Ok::<_, &str>((0, 1.)),
+        None,
+        300.,
+        Some(1.),
+        describe,
+        |_, _| None,
+    )
+    .unwrap();
+    assert!(skipped.skipped);
+    for (status, variance, delta) in [
+        ("Stationary", Some(1.), 0.),
+        ("Statistical", Some(1.), 1e-6),
+        ("StepSize", None, 0.),
+        ("Stationary", Some(1.), 1e-4),
+    ] {
+        let (_, tie) = TemperatureRetry::choose(
+            Ok::<_, &str>((0, 1.)),
+            Some((800., Ok((1, 1. + delta)))),
+            2.,
+            variance,
+            |&(level, loss)| StartResult {
+                level,
+                loss,
+                status: if level == 0 { "Roundoff" } else { status }.into(),
+            },
+            |&(_, v), _| Some(v),
+        )
+        .unwrap();
+        assert_eq!(tie.replaced, delta <= 1e-5);
+    }
+    {
+        for (first, second, variance, replaced) in [
+            (Ok((0, 1.)), Ok((0, 0.)), Some(1.), true),
+            (Ok((0, 1.)), Ok((1, 0.)), Some(1.), true),
+            (Ok((1, 1.)), Ok((0, 2.)), Some(1.), true),
+            (Ok((0, 1.)), Ok((0, 1.)), Some(1.), false),
+            (Ok((0, 1.)), Ok((0, 0.999999)), Some(1.), false),
+            (Ok((0, 1.)), Ok((0, 0.99998)), Some(4.), false),
+            (Ok((0, 1.)), Ok((0, 0.)), None, false),
+            (Ok((0, 1.)), Err("iteration limit"), Some(1.), false),
+            (Err("first failed"), Ok((0, 0.)), Some(1.), true),
+        ] {
+            let (winner, r) = TemperatureRetry::choose(
+                first,
+                Some((800., second)),
+                2.,
+                variance,
+                describe,
+                |&(_, loss), level| {
+                    assert_eq!(level, 1);
+                    Some(if loss == 2. { 0. } else { loss })
+                },
+            )
+            .unwrap();
+            assert_eq!(r.replaced, replaced);
+            assert_eq!(
+                winner,
+                if replaced {
+                    second.unwrap()
+                } else {
+                    first.unwrap()
+                }
+            );
+            assert_eq!(r.first.is_err(), first.is_err());
+            assert_eq!(r.second.is_err(), second.is_err());
+            if let (Ok(a), Ok(b)) = (&r.first, &r.second)
+                && a.level != b.level
+            {
+                assert_eq!(r.compared_losses, Some([1., 0.]));
+            }
+        }
+    }
+    let mut workers = FitControl::new(1);
+    workers.threads = Some(2);
+    let calls = std::cell::RefCell::new(vec![]);
+    let mut seen = vec![];
+    workers.visit_starts(
+        6,
+        true,
+        |i| {
+            calls.borrow_mut().push(i);
+            false
+        },
+        |i, _: &mut (), _, checkpoint| {
+            assert!(!checkpoint());
+            Ok::<_, nereids_core::solver::PixelWorkerStopped>(i)
+        },
+        |i, x| {
+            assert_eq!(x.unwrap(), i);
+            seen.push(i)
+        },
+    );
+    assert_eq!(seen, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(*calls.borrow(), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
+    let mut cfg = config();
+    cfg.groups = vec![material(26, 56, 55., 50., 0.0002)];
+    cfg.groups[0].density = Parameter::fixed(0.0002);
+    cfg.temperature = Parameter {
+        initial: 300.,
+        lower: 100.,
+        upper: 500.,
+    };
+    cfg.uniform_flux = true;
+    let mut d = data(8);
+    d.bin_edges_us = (0..=8).map(|i| 100. + 0.5 * f64::from(i)).collect();
+    let cube = CountsCube { regions: vec![d] };
+    let c = calibration();
+    for stop in [1, 2] {
+        let calls = std::cell::RefCell::new(vec![]);
+        let map = map_counts(&cube, &c, &cfg, &|i, n| {
+            calls.borrow_mut().push((i, n));
+            calls.borrow().len() == stop + 1
+        })
+        .unwrap();
+        assert_eq!(map.complete, stop == 2);
+        assert_eq!(
+            *calls.borrow(),
+            (0..=stop).map(|i| (i / 2, 1)).collect::<Vec<_>>()
+        );
+        if map.complete {
+            assert!(map.fits[0].as_ref().unwrap().temperature_retry.is_some());
+        }
+    }
+}

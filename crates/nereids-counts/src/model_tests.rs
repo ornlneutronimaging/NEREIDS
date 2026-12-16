@@ -216,6 +216,7 @@ fn delta_bins_and_analytic_jacobian() {
 #[test]
 fn map_and_invalid_acquisitions() {
     grid::conditional_density();
+    grid::temperature_retry();
     let good = data(1);
     let mut zero = good.clone();
     zero.open.fill(0);

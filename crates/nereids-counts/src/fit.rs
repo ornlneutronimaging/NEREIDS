@@ -1,6 +1,7 @@
 use crate::model::{CountsModel, Prepared};
 use crate::poisson::{PoissonError, PoissonFit, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsFit};
+use nereids_core::records::{StartResult, TemperatureRetry};
 use nereids_core::solver::FitControl;
 use std::sync::Arc;
 
@@ -197,7 +198,7 @@ fn fit_spectrum(
         &mut Vec::new(),
         &data.observed(),
         output,
-        false,
+        None,
         control,
     )
 }
@@ -295,7 +296,7 @@ fn solve<'a>(
     levels: &mut Vec<Arc<Prepared<'a>>>,
     observed: &[Option<u64>],
     output: Output,
-    pixel: bool,
+    pixel: Option<f64>,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
     let positive = |counts: &[u64]| {
@@ -344,6 +345,9 @@ fn solve<'a>(
     let first = CountsModel::for_region(data, config, levels[0].clone())?;
     crate::profile::check(data, &first.parameters, config)?;
     let mut start = first.fit_start();
+    if let Some(t) = pixel {
+        start[config.groups.len()] = t;
+    }
     let bounds: Vec<_> = first
         .parameters
         .iter()
@@ -440,7 +444,9 @@ fn solve<'a>(
         level += 1;
         start = fit.parameters;
     };
-    let effects = pixel.then(|| fit.effects(&bounds, &counts_parameter_names(config, data)));
+    let effects = pixel
+        .is_some()
+        .then(|| fit.effects(&bounds, &counts_parameter_names(config, data)));
     let mut result = summarize(
         &model,
         data,
@@ -491,6 +497,7 @@ pub(crate) fn summarize(
     };
     Ok(CountsFit {
         remaining_se: fit.remaining_se,
+        temperature_retry: None,
         bound_effects: None,
         termination: fit.termination.expect("successful Poisson fit"),
         fitted_calibration: None,
@@ -659,10 +666,12 @@ pub fn visit_counts_pixels<
         edges: Arc<[f64]>,
         levels: Vec<Arc<Prepared<'a>>>,
     }
-    control.visit_pixels(
+    let t = config.temperature;
+    control.visit_starts(
         count,
+        t.free(),
         |i| progress(i, count),
-        |i, cache: &mut Cache<'a>, local| {
+        |i, cache: &mut Cache<'a>, local, checkpoint| {
             let pixel = read(i)?;
             let region = pixel.borrow();
             if region.excluded != cache.mask || region.bin_edges_us != cache.edges {
@@ -678,16 +687,58 @@ pub fn visit_counts_pixels<
                 {
                     return Err(CountsError::NoCounts);
                 }
-                solve(
-                    region,
-                    calibration,
-                    config,
-                    &mut cache.levels,
-                    &region.observed(),
-                    Output::Reported(config.keep_map_spectra),
-                    true,
-                    local,
-                )
+                let observed = region.observed();
+                let mut run = |temperature| {
+                    solve(
+                        region,
+                        calibration,
+                        config,
+                        &mut cache.levels,
+                        &observed,
+                        Output::Reported(config.keep_map_spectra),
+                        Some(temperature),
+                        local,
+                    )
+                };
+                let first = run(t.initial);
+                if t.free() && checkpoint() {
+                    return first;
+                }
+                let fit = if t.free() {
+                    let second =
+                        TemperatureRetry::start(t.initial, (t.lower, t.upper)).map(|k| (k, run(k)));
+                    let (mut fit, retry) = TemperatureRetry::choose(
+                        first,
+                        second,
+                        t.initial,
+                        Some(1.),
+                        |f| StartResult {
+                            level: f.refinement_level,
+                            loss: 2. * f.half_deviance,
+                            status: format!("{:?}", f.termination),
+                        },
+                        |f, level| {
+                            let model = CountsModel::for_region(
+                                region,
+                                config,
+                                cache.levels[level].clone(),
+                            )
+                            .ok()?;
+                            let mut p = f.densities.clone();
+                            p.push(f.temperature_k);
+                            p.extend(f.normalization);
+                            p.extend(f.background);
+                            p.extend(f.fitted_background.into_iter().flatten());
+                            let means = model.expected(&p).ok()?;
+                            Some(2. * crate::poisson::half_deviance(&observed, &means).ok()?)
+                        },
+                    )?;
+                    fit.temperature_retry = Some(retry);
+                    fit
+                } else {
+                    first?
+                };
+                Ok(fit)
             });
             Ok((pixel, result))
         },

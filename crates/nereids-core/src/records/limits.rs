@@ -54,3 +54,106 @@ impl BoundEffect {
             .collect()
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartResult {
+    pub level: usize,
+    pub loss: f64,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TemperatureRetry {
+    #[serde(default)]
+    pub skipped: bool,
+    pub requested_k: f64,
+    pub effective_k: f64,
+    pub first: Result<StartResult, String>,
+    #[serde(default)]
+    pub compared_losses: Option<[f64; 2]>,
+    pub second: Result<StartResult, String>,
+    pub variance: Option<f64>,
+    pub replaced: bool,
+}
+
+impl TemperatureRetry {
+    /// Choose the farther endpoint in Doppler width, proportional to the square root of temperature.
+    pub fn start(t: f64, (lo, hi): (f64, f64)) -> Option<f64> {
+        let high = if hi.is_finite() {
+            hi
+        } else {
+            (4. * t.max(1.)).min(f64::MAX)
+        };
+        let span = high.sqrt() - lo.sqrt();
+        if span <= f64::EPSILON.sqrt() * high.sqrt() {
+            return None;
+        }
+        Some(if t.sqrt() - lo.sqrt() > high.sqrt() - t.sqrt() {
+            lo
+        } else {
+            high
+        })
+    }
+
+    /// Compare on the finer grid and prefer convergence at equal loss.
+    pub fn choose<T, E: std::fmt::Display>(
+        first: Result<T, E>,
+        second: Option<(f64, Result<T, E>)>,
+        initial: f64,
+        variance: Option<f64>,
+        describe: impl Fn(&T) -> StartResult,
+        evaluate: impl Fn(&T, usize) -> Option<f64>,
+    ) -> Result<(T, Self), E> {
+        let describe =
+            |fit: &Result<T, E>| fit.as_ref().map(&describe).map_err(ToString::to_string);
+        let Some((effective_k, second)) = second else {
+            let record = Self {
+                skipped: true,
+                requested_k: initial,
+                effective_k: initial,
+                first: describe(&first),
+                second: Err("Temperature range too narrow for a second start.".into()),
+                variance,
+                compared_losses: None,
+                replaced: false,
+            };
+            return Ok((first?, record));
+        };
+        let mut record = Self {
+            skipped: false,
+            requested_k: effective_k,
+            effective_k,
+            first: describe(&first),
+            second: describe(&second),
+            variance,
+            compared_losses: None,
+            replaced: false,
+        };
+        if let (Ok(a), Ok(b)) = (&record.first, &record.second) {
+            let level = a.level.max(b.level);
+            record.compared_losses = if a.level == b.level {
+                Some([a.loss, b.loss])
+            } else {
+                let loss = |fit: &Result<T, E>| {
+                    evaluate(fit.as_ref().ok()?, level).filter(|x| x.is_finite())
+                };
+                loss(&first).zip(loss(&second)).map(|(x, y)| [x, y])
+            };
+            if let Some([x, y]) = record.compared_losses {
+                let converged = a.status == "Roundoff"
+                    && matches!(b.status.as_str(), "Stationary" | "Statistical" | "StepSize");
+                record.replaced = match variance {
+                    Some(v) if v.is_finite() && v > 0. => {
+                        let gain = (x - y) / v;
+                        gain > 1e-5 || (gain.abs() <= 1e-5 && converged)
+                    }
+                    _ => x.is_finite() && x == y && converged,
+                };
+            }
+        } else {
+            record.replaced = first.is_err() && second.is_ok();
+        }
+        let winner = if record.replaced { second? } else { first? };
+        Ok((winner, record))
+    }
+}
