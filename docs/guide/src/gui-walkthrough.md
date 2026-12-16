@@ -289,6 +289,23 @@ Choose **Export**, select a folder and choose **Export results**. Use
 **Save** to keep the project. Embed the data if the original files will
 be unavailable when you reopen it.
 
+Projects and sessions use schema 2.2. Opening a 1.0, 2.0 or 2.1 project
+leaves the original intact. Save under a new name to keep an older copy.
+Saving creates a separate session. Older builds keep the original,
+including settings the new build cannot read. Changes in one build
+do not update the other copy. If a newer schema is reported, open the file with the version
+that wrote it or a later one.
+
+Existing readers cannot gain these warnings. Builds limited to 2.1
+reject 2.2 projects with a generic error. NEREIDS 0.3.0 reports a missing
+group. An older build may silently omit fields from another build's 2.1
+files. Check the isotope convention before recomputing a density.
+
+The fit and settings JSON exports and the MCP workflow summary carry
+`schema_version` and `writer_version` at the root. Check these before
+reading the results. The Markdown report lists both. TIFF labels remain
+a key-to-label dictionary and the image planes contain only data.
+
 When a declared two-dimensional pixel mask has the wrong shape, the GUI shows both
 dimensions and opens a read-only view. Expand **Fit settings**, **Fit
 report**, **Map report** or **Calibration report** to inspect the saved
