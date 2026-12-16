@@ -132,6 +132,15 @@ An unresolved slope uses quadrature at positive temperature. At 0 K the
 derivative request fails. Use `CrossSectionPlan::evaluate` for cold values
 alone. Fixed 0 K fits do not need the temperature derivative.
 
+At positive temperature, broadening needs data on both sides of the
+requested energy. NEREIDS integrates the missing fraction over gaps and
+beyond the evaluated range for two cross sections, a constant and 1/v.
+It refuses the value and derivative if either fraction exceeds 10⁻⁴.
+Smaller omissions are left out without renormalizing. The limit applies
+only to these two laws. It cannot bound an unknown resonance outside the
+evaluation or the relative error of a derivative. A reaction below its
+threshold still contributes zero within the evaluated range.
+
 ### Sample temperature of a Debye solid
 
 A separate conversion requires a material-specific Debye temperature and the
