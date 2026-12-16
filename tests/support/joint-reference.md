@@ -303,3 +303,28 @@ For two observations of 10100, take means 10000 + 1.000003x and
 mean reverses its computed sign. An endpoint score of −6e−6 against
 an initial 2e−6 fails even if the decrement contracts. A quadratic
 with curvature 1.51 against unit information needs the Armijo fallback.
+
+
+## Paired Poisson coverage
+
+Run `python tests/_joint_coverage.py --coverage` to emit the density
+truths and paired count arrays for 16 maps of eight pixels. The generator
+uses independent Poisson arms with 30 expected open counts per bin and
+seeds 78421 through 78436. It uses a common amplitude, fixed 293.6 K,
+reference energy 50 eV and a uniform incident spectrum. Density varies
+uniformly within 30% of 0.00035 atoms/barn and has a stated zero lower
+bound. Each map is fit with slopes fixed at 0.02 and −0.02, then
+estimated within [−0.05, 0.05] on the same draws.
+
+The fixed-slope control checks 64–110 out of 128 within one error,
+at least 109 within two, and absolute mean standardized bias below
+0.4. The limits allow for the small sample and common amplitude.
+The weak case checks identification, at least 12 maps on bounds and
+the conditional labels. Neither test establishes calibration.
+
+For larger experiments `NEREIDS_JOINT_DRAWS` names a JSON lines file
+of arrays [saturated, role, fit slopes, sample, open]. D shares amplitude,
+E fits amplitude locally and T shares amplitude with local temperature.
+The saturation case shares a floor. The control role holds temperature
+fixed. Each output includes the stop or failure so nonstationary fits
+can be tabulated separately.
