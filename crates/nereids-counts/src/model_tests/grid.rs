@@ -454,3 +454,65 @@ pub(super) fn conditional_density() {
         nereids_core::records::ReleaseFailure::Sensitive
     );
 }
+
+pub(super) fn temperature_retry() {
+    use nereids_core::records::{StartResult, TemperatureRetry};
+    for (t, requested, expected) in [(150., 900., 800.), (151., 1., 2.)] {
+        for (second, replaced) in [
+            (Ok((0, 0.)), true),
+            (Ok((1, 0.)), false),
+            (Ok((0, 1.)), false),
+            (Ok((0, 0.999999)), false),
+            (Err("iteration limit"), false),
+        ] {
+            let mut winner = (0, 1.);
+            let retry = TemperatureRetry::run(
+                &mut winner,
+                t,
+                (2., 800.),
+                Some(1.),
+                |&(level, loss)| StartResult {
+                    level,
+                    loss,
+                    status: "stationary".into(),
+                },
+                |start| {
+                    assert_eq!(start, expected);
+                    second
+                },
+            );
+            assert_eq!((retry.requested_k, retry.replaced), (requested, replaced));
+            assert_eq!(winner.1, if replaced { 0. } else { 1. });
+            assert_eq!(retry.second.is_err(), second.is_err());
+        }
+    }
+    let mut cfg = config();
+    cfg.groups = vec![material(26, 56, 55., 50., 0.0002)];
+    cfg.groups[0].density = Parameter::fixed(0.0002);
+    cfg.temperature = Parameter {
+        initial: 300.,
+        lower: 100.,
+        upper: 500.,
+    };
+    cfg.uniform_flux = true;
+    let mut d = data(8);
+    d.bin_edges_us = (0..=8).map(|i| 100. + 0.5 * f64::from(i)).collect();
+    let cube = CountsCube { regions: vec![d] };
+    let c = calibration();
+    for stop in [1, 2] {
+        let calls = std::cell::RefCell::new(vec![]);
+        let map = map_counts(&cube, &c, &cfg, &|i, n| {
+            calls.borrow_mut().push((i, n));
+            i == stop
+        })
+        .unwrap();
+        assert_eq!(map.complete, stop == 2);
+        assert_eq!(
+            *calls.borrow(),
+            (0..=stop).map(|i| (i, 2)).collect::<Vec<_>>()
+        );
+        if map.complete {
+            assert!(map.fits[0].as_ref().unwrap().temperature_retry.is_some());
+        }
+    }
+}

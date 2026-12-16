@@ -591,7 +591,9 @@ pub(super) fn map(
     )
     .map_err(error)?;
     if done == total {
-        progress(total, total, None);
+        let t = config.temperature;
+        let units = total * (1 + usize::from(t.lower < t.upper));
+        progress(units, units, None);
     }
     Ok(())
 }
