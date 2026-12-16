@@ -473,6 +473,8 @@ pub struct CalibrationError {
     pub name: String,
     pub standard_error: f64,
     #[serde(default)]
+    pub mean_shift: f64,
+    #[serde(default)]
     pub shifts: Vec<[f64; 2]>,
     /// Central changes per unit in calibration covariance order.
     pub sensitivity: Vec<f64>,
@@ -483,6 +485,8 @@ pub struct CalibrationTransfer {
     pub status: String,
     pub errors: Vec<CalibrationError>,
     #[serde(default)]
+    pub covariance: Vec<Vec<f64>>,
+    #[serde(default)]
     pub directions: Vec<Vec<f64>>,
 }
 
@@ -491,6 +495,7 @@ impl Default for CalibrationTransfer {
         Self {
             status: "not included: no recorded fit sensitivity".into(),
             errors: vec![],
+            covariance: vec![],
             directions: vec![],
         }
     }
