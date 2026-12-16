@@ -161,10 +161,16 @@ impl<'a> Prepared<'a> {
             .iter()
             .enumerate()
             .filter_map(|(j, (role, x, _))| {
-                (matches!(layout.instrument, crate::Instrument::Moderator(_))
-                    && matches!(role, Role::Resolution(4 | 5))
-                    && *x > 0.)
-                    .then_some(j)
+                let squared = match layout.instrument {
+                    crate::Instrument::Moderator(_) => {
+                        matches!(role, Role::Resolution(4 | 5)) && *x > 0.
+                    }
+                    crate::Instrument::Gaussian(_) => {
+                        edges.is_none() && matches!(role, Role::Resolution(0 | 1)) && *x == 0.
+                    }
+                    _ => false,
+                };
+                squared.then_some(j)
             })
             .collect();
         for (_, model) in &mut segments {

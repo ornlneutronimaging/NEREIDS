@@ -603,7 +603,7 @@ def _moderator_calibration(counts_path, index, truth, *, precise=True):
 def test_moderator_width_recovery(index, counts_path):
     recover = _moderator_calibration(counts_path, index, .05)
     recover(.2, "free")
-    recover(0., "undetermined" if counts_path else "free")
+    recover(0., "free")
     if counts_path:
         _moderator_calibration(True, index, .05, precise=False)(.2, "free")
 

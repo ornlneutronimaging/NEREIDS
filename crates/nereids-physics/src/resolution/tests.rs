@@ -39,6 +39,7 @@ fn error_function_values() {
 
 #[test]
 fn emission_area_and_mean() {
+    refinement::zero_width_folds();
     let (alpha, beta, r) = (1.0, 0.25, 0.25);
     let h = 0.005;
     let mut area = 0.0;
