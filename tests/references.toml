@@ -1461,7 +1461,7 @@ version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wign
 
 ["tests/test_counts.py::test_measured_edges_and_reference_only_geometry"]
 kind = "closed-form"
-source = "A histogram with K bins has K+1 measured edges. Geometry is fixed in the counts likelihood. Zero Gaussian widths yield the identity and a zero prompt rate cannot normalize the Erlang density. Reference geometry and manual instrument parameters are mutually exclusive. Held Gaussian widths and tabulated reference energies survive reference calibration."
+source = "For a single Breit-Wigner line the fixed-temperature density derivative is the negative projection of the geometry derivative onto the density column of exp(−nσ), using complex-step differentiation and the full 2×2 geometry covariance. A histogram with K bins has K+1 measured edges. Geometry is fixed in the counts likelihood. Zero Gaussian widths yield the identity and a zero prompt rate cannot normalize the Erlang density. Reference geometry and manual instrument parameters are mutually exclusive. Held Gaussian widths and tabulated reference energies survive reference calibration."
 
 ["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
 kind = "closed-form"
