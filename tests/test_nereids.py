@@ -91,7 +91,7 @@ def test_load_endf_file(tmp_path):
         nr.load_endf_file(str(required))
 
 
-def test_load_endf(monkeypatch, tmp_path):
+def test_load_endf(monkeypatch, tmp_path, caplog):
     with pytest.raises(ValueError, match="Unknown library"):
         nr.load_endf(26, 56, library="invalid")
     with pytest.raises(ValueError, match=r"Fe-60 .*ENDF/B-VIII.1.*JEFF-3.3, JENDL-5"):
@@ -164,10 +164,14 @@ def test_load_endf(monkeypatch, tmp_path):
         assert result.provenance.endf_library == "JEFF-3.3"
         assert data.endf_library == "ENDF/B-VIII.0"
         from support.subset import check_subset
-        check_subset(folder, E, DATA)
+        check_subset(folder, E, DATA, caplog)
 
 
 def test_cross_sections(iron):
+    energy = np.nextafter(2., 3.)
+    with pytest.warns(UserWarning, match=r"Minimum energy: 2 eV[.]"):
+        recorded = nr.cross_sections(np.array([energy, 6., 7.]), iron)["total"]
+    assert recorded.provenance["scattering_limit"]["minimum_ev"] == energy
     with pytest.warns(UserWarning, match="At or below 1 eV"):
         xs = nr.cross_sections(np.array([.9, 6., 7.]), iron)
     assert xs["total"].provenance["scattering_limit"]["minimum_ev"] == .9
