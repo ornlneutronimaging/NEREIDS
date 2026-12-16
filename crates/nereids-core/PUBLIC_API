@@ -309,3 +309,23 @@ let value = |m: &MeanCache| m.cached;
 ```rust
 let decision = |input: &nereids_core::records::JointInputs| input.mean_cache.as_ref().map(|m|m.cached);
 ```
+
+## JointOptimum
+```rust
+use nereids_core::records::JointOptimum;
+assert_ne!(JointOptimum::default(), JointOptimum::Verified(0.));
+```
+## optimum
+```rust
+use nereids_core::records::{JointOptimum, JointReport};
+fn checked_gain(report: &JointReport) -> Option<f64> {
+    match report.optimum {
+        JointOptimum::Verified(v) => Some(v),
+        JointOptimum::Unverified => None,
+    }
+}
+```
+## LIMIT
+```rust
+assert_eq!(nereids_core::records::JointOptimum::LIMIT, 0.001);
+```

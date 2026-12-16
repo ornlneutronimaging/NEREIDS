@@ -625,3 +625,18 @@ The predictor and corrector use the augmented rectangular system from
 For each normalized inequality with slack s and price y, eliminating
 their changes adds the constraint row scaled by √(y/s). The gain uses
 the original score and the quadratic rows without these additions.
+
+### Reporting a missed direction
+
+The stationarity threshold remains one millionth. At the final point
+a separate bounded solve checks the undamped gain without changing
+the estimate. A gain norm of 0.001 standard errors or more stops the
+fit and names the moving terms. A smaller value is recorded. The
+identity-row cases at 0.0001 and 0.001 distinguish the two results.
+
+The gain check and the curvature label are independent. Failure of the
+gain check to decide, including absence of a strictly feasible point,
+leaves the optimum unverified. Older records have the same default.
+The archive rejects a verified negative, nonfinite or excessive gain
+and verification attached to a round-off stop. Neither check rules out
+a better separate maximum.
