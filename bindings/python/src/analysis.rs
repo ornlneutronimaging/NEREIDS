@@ -549,6 +549,11 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     d.set_item("names", &map.names)?;
     d.set_item("default_bound_parameters", &map.default_bound_parameters)?;
     d.set_item("status_counts", &map.status_counts)?;
+    d.set_item("_converged", analysis::converged_mask(map).to_pyarray(py))?;
+    d.set_item(
+        "error_summary",
+        record(py, &analysis::map_error_summary(map))?,
+    )?;
     d.set_item("domain_excluded", &map.domain_excluded)?;
     d.set_item(
         "uniform_fallback_bins",
@@ -651,7 +656,9 @@ impl Replay {
                 )
             })
             .map_err(error)?;
-        record(py, &report)
+        let d = record(py, &report)?;
+        d.set_item("error_notes", analysis::pixel_error_notes(&report))?;
+        Ok(d)
     }
 }
 

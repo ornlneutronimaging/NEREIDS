@@ -710,12 +710,16 @@ fn extras(gui: &mut Gui) {
     access::walk(gui);
     if gui.state().state.input_mode == InputMode::TiffPair {
         gui.get_by_label_contains(" ± —");
+        gui.get_by_label_contains("sensitive to a limit for normalization coefficient 1");
         gui.get_by_label("Held by a default bound: normalization coefficient 1.");
     }
     access::pixels(gui);
     for name in ["Residuals", "Provenance", "Export", "Summary"] {
         press(gui, name);
         access::walk(gui);
+    }
+    if gui.state().state.input_mode == InputMode::TiffPair {
+        gui.get_by_label_contains("Limits were checked one at a time.");
     }
     prev(gui);
     number(gui, "Free-gas effective temperature", 315.);

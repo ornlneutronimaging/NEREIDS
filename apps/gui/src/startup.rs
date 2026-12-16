@@ -161,6 +161,16 @@ fn fits_embedded_project_in_both_panels() {
     assert_eq!(state.selected_pixel, None);
     let map = state.spatial_result.as_ref().unwrap();
     assert_eq!(map.rois, [region]);
+    if let Some(path) = std::env::var_os("NEREIDS_GUI_REPORTS") {
+        std::fs::write(
+            std::path::Path::new(&path).with_extension("map.json"),
+            serde_json::to_vec(&map.error_summary).unwrap(),
+        )
+        .unwrap();
+    }
+    crate::guided::result_widgets::export_markdown(temp.path(), &[], &[], map, &[]).unwrap();
+    let markdown = std::fs::read_to_string(temp.path().join("nereids_report.md")).unwrap();
+    assert!(map.error_summary.lines.iter().all(|s| markdown.contains(s)));
     let report = map.report.as_ref().unwrap();
     assert_eq!(report.threads_used, Some(1));
     assert_eq!(report.provenance.settings.threads, None);

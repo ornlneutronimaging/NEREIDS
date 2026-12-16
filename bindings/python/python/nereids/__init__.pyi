@@ -47,7 +47,6 @@ class BankSpectrum:
     def tof_edges_us(self) -> NDArray[np.float64]:
         """TOF bin edges in microseconds (length = n_bins + 1)."""
         ...
-
 class Calibration:
     """Reference geometry, instrument resolution and their fitted covariance."""
     @property
@@ -76,6 +75,8 @@ class CountsFit:
     default_bound_parameters: list[str]
     errors_conditional: bool
     provenance: Any
+    pixel_checks: dict | None
+    error_notes: list[str]
     fitted_calibration: Calibration | None
     detected_count: int
     exposure_source: str | None
@@ -149,6 +150,7 @@ class TransmissionDidNotConverge(FitDidNotConverge): ...
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
     provenance: Any
+    error_summary: dict | None
     default_bound_parameters: list[str]
     extensions: list[dict[str, str | float]]
     def __init__(
@@ -303,7 +305,6 @@ class NexusData:
     def tof_edges_us(self) -> NDArray[np.float64] | None:
         """Measured TOF bin edges in microseconds when present."""
         ...
-
 class NexusMetadata:
     """Result of probing a NeXus file for available data."""
     @property
@@ -330,7 +331,6 @@ class NexusMetadata:
     def tof_offset_ns(self) -> float | None:
         """TOF offset in nanoseconds, if present."""
         ...
-
 class ResonanceData:
     """Evaluated resonance parameters for one isotope."""
     @property
@@ -389,7 +389,6 @@ class RunHealth:
     def pause_fraction(self) -> float | None:
         """Time-weighted fraction of the run spent paused, if the pause PV is present."""
         ...
-
 class RunLog:
     """Transition log for a slow-control PV at `/entry/DASlogs/<pv>`."""
     @property
@@ -471,6 +470,8 @@ class TransmissionFit:
     default_bound_parameters: list[str]
     errors_conditional: bool
     provenance: Any
+    pixel_checks: dict | None
+    error_notes: list[str]
     detected_count: int
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool
@@ -529,6 +530,7 @@ class TransmissionFit:
 class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
     provenance: Any
+    error_summary: dict | None
     default_bound_parameters: list[str]
     extensions: list[dict[str, str | float]]
     @property
