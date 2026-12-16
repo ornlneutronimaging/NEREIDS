@@ -185,16 +185,17 @@ fn compare(
                     T::Fixed(0.01),
                     T::Fixed(0.),
                 ]);
-                let expected = nereids_transmission::fit::calibrate_transmission(
-                    &input,
-                    &nereids_transmission::fit::Reference {
-                        densities: &fixture::REFERENCE,
-                        temperature_k: fixture::TEMPERATURE_K,
-                    },
-                    &direct,
-                )
-                .unwrap();
-                compare_calibration(dataset, selection, isotopes, config, expected);
+                compare_calibration(dataset, selection, isotopes, config, |densities, t| {
+                    nereids_transmission::fit::calibrate_transmission(
+                        &input,
+                        &nereids_transmission::fit::Reference {
+                            densities: &densities,
+                            temperature_k: t,
+                        },
+                        &direct,
+                    )
+                    .unwrap()
+                });
             }
             assert_eq!(actual.estimates.len(), expected.parameters.len());
             for (report, parameter) in actual.estimates.iter().zip(expected.parameters) {
@@ -283,13 +284,14 @@ fn compare(
                         P::fixed(0.),
                     ]),
                 };
-                compare_calibration(
-                    dataset,
-                    selection,
-                    isotopes,
-                    config,
-                    counts::calibrate_counts(&input, &reference, &direct).unwrap(),
-                );
+                compare_calibration(dataset, selection, isotopes, config, |densities, t| {
+                    let mut probe = reference.clone();
+                    probe.temperature_k = t;
+                    for (g, d) in probe.composition.iter_mut().zip(densities) {
+                        g.density = P::fixed(d);
+                    }
+                    counts::calibrate_counts(&input, &probe, &direct).unwrap()
+                });
             }
             let report = actual.counts.as_ref().unwrap();
             assert_eq!(report.densities, expected.densities);
@@ -309,15 +311,20 @@ fn compare_calibration(
     selection: &Selection,
     isotopes: &Isotopes,
     settings: &FitSettings,
-    (mut expected, stats): (
+    direct: impl Fn(
+        [f64; 2],
+        f64,
+    ) -> (
         nereids_physics::calibration::Calibration,
         nereids_physics::calibration::CalibrationStatistics,
     ),
 ) {
+    let (mut expected, stats) = direct(fixture::REFERENCE, fixture::TEMPERATURE_K);
     let mut settings = settings.clone();
     settings.reference = Some(nereids_analysis::ReferenceValues {
         temperature_k: Some(fixture::TEMPERATURE_K),
         densities: fixture::REFERENCE.map(Some).to_vec(),
+        ..Default::default()
     });
     let r =
         nereids_analysis::calibrate(dataset, selection, isotopes, &settings, None, &|_, _, _| {
@@ -370,7 +377,43 @@ fn compare_calibration(
             }
         })
         .collect();
+    let terms = [
+        "reference density of Fe-56 per 1%",
+        "reference density of F per 1%",
+        "reference temperature per K",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, source)| {
+        let step = if index == 2 { 1. } else { 1e-5 };
+        let delta = |sign: f64| {
+            let mut d = fixture::REFERENCE;
+            let mut t = fixture::TEMPERATURE_K;
+            if index == 2 {
+                t += sign;
+            } else {
+                d[index] += sign * step;
+            }
+            let (c, _) = direct(d, t);
+            assert_eq!(c.covariance_roles, expected.covariance_roles);
+            c.values
+                .iter()
+                .zip(&expected.values)
+                .map(|(x, y)| (x - y) * step / step)
+                .collect()
+        };
+        nereids_core::records::ReferenceSensitivity {
+            source: source.into(),
+            step,
+            uncertainty: None,
+            minus: delta(-1.),
+            plus: delta(1.),
+            status: String::new(),
+        }
+    })
+    .collect();
     expected.reference_support = Some(ReferenceSupport {
+        terms,
         window,
         lines,
         width_reference_ev: None,
