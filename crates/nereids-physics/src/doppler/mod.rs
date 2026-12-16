@@ -97,6 +97,7 @@ pub fn broaden(
             return Err(CrossSectionError::InvalidEnergy(energy));
         }
         let v = energy.sqrt();
+        coverage::check(plan, energy, temperature_k, u)?;
         let result = if u > v / NARROW_WIDTH_DIVISOR as f64 {
             table.integral(plan, &knots, v, u, temperature_k)
         } else {
