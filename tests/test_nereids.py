@@ -266,6 +266,8 @@ def _check_subset(folder):
         assert sample["cold_peaks"]["total"]["energy_ev"] == 50.
         assert sample["cold_wings"]["points"] == 4
         assert abs(sample["cold_wings"]["capture"]["energy_ev"] - 50.) == pytest.approx(.475)
+        from support.window import check_residuals
+        check_residuals(expected, pixel, group, settings)
         alt.write_bytes((folder / "Fe-57.endf").read_bytes())
         wrong = nr.analysis.compare_libraries(fit)["members"][0]
         assert not wrong["comparisons"] and "JENDL-5" in wrong["errors"][0]
