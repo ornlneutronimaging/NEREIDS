@@ -10,6 +10,11 @@ Launch `nereids-gui` and choose **Open data**. To resume an analysis, use
 **Open project** or select a recent project. **Help** lists the keyboard
 shortcuts and lets you change text size, contrast, motion and theme.
 
+On Linux, the file picker and Help links start without open project files so
+they cannot keep a project locked after you close it. If the desktop is
+unavailable, choose files in the built-in browser. If desktop launches are
+blocked, Help offers the documentation link and log path for copying.
+
 ![Home with Open data and the recent projects list](images/counts-home-light-1440.png)
 
 ## Load
