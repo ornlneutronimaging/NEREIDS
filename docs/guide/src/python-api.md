@@ -102,6 +102,17 @@ checks use row-major pixel indices. `bound_i` is the limit plane for
 entry i of `names`, starting at zero. Its codes are 0 for interior,
 1 for lower, 2 for upper and 3 for fixed. `status` records fit outcomes.
 
+For counts maps, `pixel_checks.shape` records the likelihood rise two errors
+above and below each free density and temperature, after one bounded
+adjustment of the other parameters. A rise outside [4/1.2², 4×1.2²] or an
+unavailable probe gives a warning with the side. A larger rise suggests
+a narrower range and a smaller rise a wider one. A negative rise means
+the probe found a better fit nearby. The optimizer did not reach the
+best solution. A blocked or unavailable probe says nothing about shape.
+The check does not locate endpoints or change the estimate or error. A missing error is recorded separately. A result without a
+warning has no coverage guarantee. The thresholds come from synthetic
+independent counts.
+
 For both fitting paths, `bound_parameters` lists the names of free parameters that ended at a lower or upper bound. They have no standard error. When `errors_conditional` is true, the other errors assume those parameters are held at the reported values. These fields also appear on replayed pixels, analysis reports and in calibration statistics.
 
 `degrees_of_freedom` subtracts every declared free parameter from the included bin count, including parameters at bounds or with zero sensitivity. The minimum is zero. Counts use one observation per informative sample and open-beam pair. Without detector background templates, pairs with both counts zero contribute no information.
