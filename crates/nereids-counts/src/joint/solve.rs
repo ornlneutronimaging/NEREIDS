@@ -10,6 +10,7 @@ use nereids_core::records::JointAcceptance;
 pub(super) enum Reason {
     Limit,
     NoProgress,
+    NoProgressAtResolution,
     Cancelled,
     Model(CountsError),
 }
@@ -233,29 +234,30 @@ impl Layout {
                             .step(&v, &next)
                             .map_err(|(i, e)| fail(Reason::Model(e), i))?
                             .lambda
-                            <= 0.5 * step.lambda
+                            < step.lambda
                 };
+                let unresolved = near && !by_score && {
+                    let cost = t
+                        .iter()
+                        .zip(&displacement)
+                        .map(|(p, d)| {
+                            p.rows
+                                .iter()
+                                .map(|row| dot(&row[..d.len()], d).powi(2))
+                                .sum::<f64>()
+                        })
+                        .sum::<f64>();
+                    let predicted = slope - 0.5 * cost;
+                    !predicted.is_finite() || predicted <= change_resolution(&t, &next)
+                };
+                if unresolved && derivative(&next) == slope {
+                    return Err(fail(Reason::NoProgressAtResolution, None));
+                }
                 let by_likelihood = || {
-                    if near {
-                        let cost = t
-                            .iter()
-                            .zip(&displacement)
-                            .map(|(p, d)| {
-                                p.rows
-                                    .iter()
-                                    .map(|row| dot(&row[..d.len()], d).powi(2))
-                                    .sum::<f64>()
-                            })
-                            .sum::<f64>();
-                        let predicted = slope - 0.5 * cost;
-                        if !predicted.is_finite() || predicted <= change_resolution(&t, &next) {
-                            return false;
-                        }
-                    }
                     let gain: f64 = t.iter().zip(&next).map(|(a, b)| a.improvement(b)).sum();
                     gain.is_finite() && gain >= threshold
                 };
-                if by_score || by_likelihood() {
+                if by_score || (!unresolved && by_likelihood()) {
                     accepted_steps.push(if by_score {
                         JointAcceptance::Score
                     } else {
@@ -313,6 +315,25 @@ pub(crate) fn check_solve() {
             })
         })
     };
+    let calls = std::cell::Cell::new(0);
+    let stagnant = l
+        .solve(vec![vec![0.]], &ctl, |_, _| {
+            calls.set(calls.get() + 1);
+            Ok(Terms {
+                rows: vec![vec![1., 2e-6]],
+                score: vec![2e-6],
+                loss: 1.,
+                observations: vec![(0., 1e6)],
+            })
+        })
+        .err()
+        .unwrap();
+    assert_eq!(calls.get(), 2);
+    assert_eq!(stagnant.x[0], [0.]);
+    assert!(matches!(stagnant.reason, Reason::NoProgressAtResolution));
+    let slow = solve(0.35).unwrap();
+    assert_eq!(slow.accepted_steps, [JointAcceptance::Score; 2]);
+    assert!((slow.step.lambda - 8.45e-7).abs() < 1e-18);
     let pair = |x: f64| {
         let mut a = Terms::zero(1);
         let offset = 16777216.;
@@ -356,16 +377,20 @@ pub(crate) fn check_solve() {
     ));
     let armijo = l
         .solve(vec![vec![0.]], &ctl, |_, x| {
-            let r = 2e-6 - 1.51 * x[0];
+            let r = 2e-6 - 0.25 * x[0];
+            let scale = if x[0] == 0. { 1. } else { 0.5 };
             Ok(Terms {
-                rows: vec![vec![1., r]],
+                rows: vec![vec![scale, r / scale]],
                 score: vec![r],
-                loss: 1. - 2e-6 * x[0] + 0.755 * x[0] * x[0],
+                loss: 1. - 2e-6 * x[0] + 0.125 * x[0] * x[0],
                 observations: vec![],
             })
         })
         .unwrap();
-    assert_eq!(armijo.accepted_steps[0], JointAcceptance::Likelihood);
+    assert_eq!(
+        armijo.accepted_steps,
+        [JointAcceptance::Likelihood, JointAcceptance::Score]
+    );
     let fit = solve(1.).unwrap();
     assert_eq!(fit.iterations, 1);
     assert_eq!(fit.termination, CountsTermination::Stationary);
