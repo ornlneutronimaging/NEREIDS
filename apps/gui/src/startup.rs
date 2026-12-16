@@ -505,6 +505,42 @@ fn parsed_pixel_checks(state: &crate::state::AppState, dir: &std::path::Path) {
         bound_source: Default::default(),
     };
     let mask = ndarray::Array2::from_elem((1, 1), true);
+    {
+        let selection = nereids_analysis::Selection::Region(vec![nereids_analysis::Rect {
+            y_start: 0,
+            y_end: 1,
+            x_start: 0,
+            x_end: 1,
+        }]);
+        let regional = Arc::new(
+            nereids_analysis::fit(data, &selection, &isotopes, &settings, None, &|_, _, _| {
+                false
+            })
+            .unwrap(),
+        );
+        let scores = regional
+            .counts
+            .as_ref()
+            .unwrap()
+            .sensitivity
+            .as_ref()
+            .unwrap();
+        assert_eq!(scores.targets.len(), regional.estimates.len());
+        assert!(scores.targets[0].robust_se.is_some());
+        let file = dir.join("regional-iron.h5");
+        project.counts = settings.clone();
+        project.reports.fit = Some(regional.clone());
+        save_project(&file, &project).unwrap();
+        let loaded = load_project(&file).unwrap().reports.fit.unwrap();
+        assert_eq!(
+            loaded.counts.as_ref().unwrap().sensitivity.as_ref(),
+            Some(scores)
+        );
+        assert_eq!(
+            loaded.estimates[0].standard_error,
+            regional.estimates[0].standard_error
+        );
+    }
     let report = Arc::new(map(data, &mask, &isotopes, &settings, None, &|_, _, _| false).unwrap());
     let pixel = predict_pixel(data, &isotopes, &report, 0, 0).unwrap();
     let expected = &report.pixel_checks;

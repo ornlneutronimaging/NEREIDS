@@ -1,4 +1,3 @@
-#[cfg(test)]
 mod dependence;
 mod fit;
 mod flight_time;
@@ -7,6 +6,7 @@ mod poisson;
 mod profile;
 mod reference;
 pub use reference::binomial_deviance;
+mod region_error;
 mod types;
 
 pub use fit::{
