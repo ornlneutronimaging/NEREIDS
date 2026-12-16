@@ -627,6 +627,8 @@ fn independent_panel_settings_and_session_calibration() {
         loaded.reference_groups = crate::panel_settings::counts(&loaded).spectrum.groups;
         loaded.reference.temperature_k = Some(t);
         loaded.reference.densities = vec![Some(density)];
+        loaded.reference.density_uncertainties = vec![Some(density * 0.01)];
+        loaded.reference.temperature_uncertainty_k = Some(0.25);
         let reference_file = dir.path().join("reference.h5");
         save_project(&reference_file, &snapshot_from_state(&loaded)).unwrap();
         let mut reopened = AppState::default();
