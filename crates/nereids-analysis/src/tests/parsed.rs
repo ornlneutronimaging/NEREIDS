@@ -79,6 +79,7 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
             .as_ref()
             .unwrap(),
     ] {
+        assert!(provenance.scattering_limit.as_ref().unwrap().minimum_ev < 1.);
         assert_eq!(
             provenance.temperature_model,
             "free-gas effective temperature"

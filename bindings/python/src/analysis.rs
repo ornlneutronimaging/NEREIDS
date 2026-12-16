@@ -10,6 +10,16 @@ use pyo3::{IntoPyObjectExt, exceptions::PyValueError, prelude::*, types::PyDict}
 use serde::{Serialize, de::DeserializeOwned};
 
 pyo3::create_exception!(nereids, AnalysisError, PyValueError);
+pub(super) fn warn_scattering(
+    py: Python<'_>,
+    limit: Option<&analysis::ScatteringLimit>,
+) -> PyResult<()> {
+    if let Some(limit) = limit {
+        py.import("warnings")?
+            .call_method1("warn", (&limit.warning,))?;
+    }
+    Ok(())
+}
 
 pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
     Python::attach(|py| -> PyResult<PyErr> {
@@ -426,6 +436,7 @@ impl _Dataset {
                         })
                     })?
                     .map_err(error)?;
+                warn_scattering(py, result.provenance.scattering_limit.as_ref())?;
                 let fields = record(py, &result)?;
                 fields.set_item(
                     "_reduced",
@@ -441,6 +452,13 @@ impl _Dataset {
                         })
                     })?
                     .map_err(error)?;
+                warn_scattering(
+                    py,
+                    result
+                        .provenance
+                        .as_ref()
+                        .and_then(|p| p.scattering_limit.as_ref()),
+                )?;
                 record(py, &result)?.into_py_any(py)
             }
             "predict" => {
@@ -453,6 +471,7 @@ impl _Dataset {
                         )
                     })
                     .map_err(error)?;
+                warn_scattering(py, report.provenance.scattering_limit.as_ref())?;
                 (report.predicted, record(py, &report.provenance)?).into_py_any(py)
             }
             "map" => {
@@ -474,6 +493,7 @@ impl _Dataset {
                         })
                     })?
                     .map_err(error)?;
+                warn_scattering(py, map.provenance.scattering_limit.as_ref())?;
                 let d = planes(py, &map)?;
                 d.set_item(
                     "region_fit",

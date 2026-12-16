@@ -270,6 +270,7 @@ impl<'a> Inputs<'a> {
         })?;
         let provenance = Arc::new(Provenance {
             temperature_model: crate::TEMPERATURE_MODEL.into(),
+            scattering_limit: None,
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
             } else if settings.path == FitPath::Counts && !settings.uniform_flux {
@@ -368,13 +369,13 @@ pub fn predict_bins(
     level: usize,
 ) -> Result<PredictionReport<Arc<Provenance>>, AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
-    let predicted = match settings.path {
+    let (predicted, minimum) = match settings.path {
         FitPath::Transmission => transmission::predict_bins(&inputs, level),
         FitPath::Counts => counts::predict(&inputs, selection, beam, level),
     }?;
     Ok(PredictionReport {
         predicted,
-        provenance: inputs.provenance,
+        provenance: crate::report::with_support(&inputs.provenance, minimum),
     })
 }
 

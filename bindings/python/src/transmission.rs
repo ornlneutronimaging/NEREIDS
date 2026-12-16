@@ -81,6 +81,7 @@ fn forward_model<'py>(
             predict(&energies, &inputs, temperature_k, &resolution)
         })
         .map_err(super::analysis::error)?;
+    super::analysis::warn_scattering(py, t.provenance.scattering_limit.as_ref())?;
     let values = PyArray1::from_vec(py, t.predicted);
     let result = values.call_method1(
         "view",
@@ -217,6 +218,9 @@ fn py_trace_detectability(
             snr_threshold,
         )
     });
+    if let Some((_, r)) = results.first() {
+        super::analysis::warn_scattering(py, r.provenance.scattering_limit.as_ref())?;
+    }
     if let Some((_, error)) = errors.pop() {
         return Err(super::analysis::error(error));
     }
@@ -287,6 +291,9 @@ fn py_trace_detectability_survey(
             snr_threshold,
         )
     });
+    if let Some((_, r)) = results.first() {
+        super::analysis::warn_scattering(py, r.provenance.scattering_limit.as_ref())?;
+    }
     if let Some((_, error)) = errors.into_iter().next() {
         return Err(super::analysis::error(error));
     }
@@ -327,6 +334,9 @@ fn _detectability(
             snr_threshold,
         )
     });
+    if let Some((_, r)) = results.first() {
+        super::analysis::warn_scattering(py, r.provenance.scattering_limit.as_ref())?;
+    }
     if let Some((_, error)) = errors.into_iter().next() {
         return Err(super::analysis::error(error));
     }

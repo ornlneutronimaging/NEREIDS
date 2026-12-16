@@ -116,6 +116,18 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
     }
 }
 
+pub(crate) fn with_support(
+    source: &std::sync::Arc<Provenance>,
+    minimum: f64,
+) -> std::sync::Arc<Provenance> {
+    let mut p = source.clone();
+    let limit = ScatteringLimit::at(minimum);
+    if limit.is_some() || p.scattering_limit.is_some() {
+        std::sync::Arc::make_mut(&mut p).scattering_limit = limit;
+    }
+    p
+}
+
 pub(crate) fn store_pixel(
     out: &mut MapReport,
     p: (usize, usize),
@@ -157,6 +169,16 @@ pub(crate) fn store_pixel(
     }
     let (code, label) = match result {
         Ok(f) => {
+            if let Some(limit) = &f.provenance.scattering_limit
+                && out
+                    .provenance
+                    .scattering_limit
+                    .as_ref()
+                    .is_none_or(|old| limit.minimum_ev < old.minimum_ev)
+            {
+                std::sync::Arc::make_mut(&mut out.provenance).scattering_limit =
+                    Some(limit.clone());
+            }
             if out.names.is_empty() {
                 out.parameter_names = f.parameter_names;
                 out.names = f.estimates.iter().map(|e| e.name.clone()).collect();
@@ -230,7 +252,7 @@ pub(crate) fn calibration_report(
         errors_conditional: !s.bound_parameters.is_empty(),
         bound_parameters: s.bound_parameters,
         flux_weighting: provenance.flux_weighting.clone(),
-        provenance: Some(provenance),
+        provenance: Some(with_support(&provenance, s.minimum_energy_ev)),
         threads_used: Some(s.threads_used),
         errors_scaled_by_residual_variance,
         standard_errors: crate::calibration::standard_errors(&c),
