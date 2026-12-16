@@ -999,7 +999,7 @@ version = "mpmath 1.3.0, 70 decimal digits"
 
 ["nereids-counts::poisson::tests::rate_and_included_bins"]
 kind = "closed-form"
-source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x), including observed zeros. For seven counts, a rate bounded above by two has no interior covariance direction. Identical grids at the interior maximum of seven yield a measured shift of zero. Equal and opposite changes of 2500 from means of 10000 cancel in the score. The largest displacement of twice the square root is 2(100−√7500)."
+source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x), including observed zeros. A change in expected counts from zero to 0.01 gives a square-root distance of 0.2. For seven counts, a rate bounded above by two has no interior covariance direction. Identical grids at the interior maximum of seven yield a measured shift of zero. Equal and opposite changes of 2500 from means of 10000 cancel in the score. The largest displacement of twice the square root is 2(100−√7500)."
 
 ["nereids-counts::poisson::tests::open_and_sample"]
 kind = "closed-form"
@@ -1097,7 +1097,7 @@ source = "Ikeda and Carpenter, NIM A239 (1985), 536-544. Gamma(3, alpha) plus Be
 
 ["nereids-physics::resolution::tests::rates_on_emission_clock"]
 kind = "closed-form"
-source = "Positive gamma rate; mode of Gamma(3, alpha) = 2/alpha."
+source = "Positive gamma rate; mode of Gamma(3, alpha) = 2/alpha. At 4 eV the wavelength is h divided by the square root of eight times neutron mass times joules per eV, using SI and CODATA 2018."
 
 ["nereids-physics::resolution::tests::detector_bin_quadrature"]
 kind = "other-implementation"
@@ -2049,7 +2049,7 @@ version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response i
 
 ["nereids-physics::resolution::tests::gaussian_quadratic_moment"]
 kind = "closed-form"
-source = "Gaussian second central moment of the exp(-x²/W²) density is W²/2. Folding (E−10)² at e therefore gives (e−10)² + W²/2."
+source = "Gaussian second central moment of the exp(-x²/W²) density is W²/2. Folding (E−10)² at e therefore gives (e−10)² + W²/2. At a smooth mode the first and half-curvature weights approach 1/2 and 1/12 of the mass. For exponential decay time 2 the first fraction decreases by the cell width divided by 24."
 
 ["nereids-counts::model_tests::pooled_temperature_region"]
 tier = "slow"
