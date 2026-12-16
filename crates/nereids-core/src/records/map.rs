@@ -159,6 +159,7 @@ pub mod pixel_status {
 }
 
 impl MapReport {
+    /// Return saved checks or None for an unevaluated or absent pixel.
     pub fn checks(&self, row: usize, column: usize) -> Option<&PixelChecks> {
         self.status.get((row, column))?;
         self.pixel_checks.get(&(row * self.status.ncols() + column))
