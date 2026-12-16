@@ -84,6 +84,7 @@ mod tests {
         };
         state.geometry.flight_path_m = Some(15.);
         state.counts_settings.spectrum.temperature = Some(Free {
+            bound_source: nereids_analysis::BoundSource::User,
             start: 350.,
             lower: Some(200.),
             upper: Some(500.),
@@ -101,6 +102,7 @@ mod tests {
         state.counts_settings.spectrum.excluded = vec![true, false];
         state.counts_settings.spectrum.reference_ev = Some(5.);
         state.counts_settings.background[0] = Free {
+            bound_source: nereids_analysis::BoundSource::User,
             start: 0.01,
             lower: Some(0.),
             upper: Some(0.2),
@@ -115,6 +117,7 @@ mod tests {
         assert_eq!(
             config.spectrum.temperature,
             Some(Free {
+                bound_source: nereids_analysis::BoundSource::User,
                 start: 350.,
                 lower: Some(200.),
                 upper: Some(500.)
