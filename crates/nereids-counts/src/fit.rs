@@ -156,6 +156,38 @@ pub fn fit_counts_with_control(
     config: &CountsConfig,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
+    fit_spectrum(data, calibration, config, control, Output::Reported(true))
+}
+
+/// Fit a pooled spectrum for a thickness projection without reporting its solver warnings as pixel diagnostics.
+pub fn fit_counts_for_projection(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &CountsConfig,
+    control: &FitControl,
+) -> Result<CountsFit, CountsError> {
+    fit_spectrum(data, calibration, config, control, Output::Projection)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Output {
+    Reported(bool),
+    Projection,
+}
+
+impl Output {
+    pub(crate) fn spectra(self) -> bool {
+        !matches!(self, Self::Reported(false))
+    }
+}
+
+fn fit_spectrum(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &CountsConfig,
+    control: &FitControl,
+    output: Output,
+) -> Result<CountsFit, CountsError> {
     data.validate()?;
     let config = config.with_rates(data)?;
     solve(
@@ -164,7 +196,7 @@ pub fn fit_counts_with_control(
         &config,
         &mut Vec::new(),
         &data.observed(),
-        true,
+        output,
         control,
     )
 }
@@ -261,7 +293,7 @@ fn solve<'a>(
     config: &'a CountsConfig,
     levels: &mut Vec<Arc<Prepared<'a>>>,
     observed: &[Option<u64>],
-    keep_spectra: bool,
+    output: Output,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
     let positive = |counts: &[u64]| {
@@ -298,7 +330,7 @@ fn solve<'a>(
             calibration.energy_scale,
             config,
             m,
-            keep_spectra,
+            output,
             control,
         );
     }
@@ -322,7 +354,16 @@ fn solve<'a>(
     let (model, fit, max_grid_shift) = loop {
         let grid = selected.take().unwrap_or_else(|| levels[level].clone());
         let model = CountsModel::for_region(data, config, grid)?;
-        let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {
+        let fit = fit_poisson(
+            &model,
+            observed,
+            &start,
+            &bounds,
+            control,
+            offset,
+            !matches!(output, Output::Projection),
+        )
+        .map_err(|e| {
             let mut error = named_error(e, data, level, || counts_parameter_names(config, data));
             if matches!(
                 calibration.resolution,
@@ -404,7 +445,7 @@ fn solve<'a>(
         fit,
         level,
         max_grid_shift,
-        keep_spectra,
+        output.spectra(),
     )
 }
 
@@ -627,7 +668,7 @@ pub fn visit_counts_pixels<
                     config,
                     &mut cache.levels,
                     &region.observed(),
-                    config.keep_map_spectra,
+                    Output::Reported(config.keep_map_spectra),
                     local,
                 )
             });
