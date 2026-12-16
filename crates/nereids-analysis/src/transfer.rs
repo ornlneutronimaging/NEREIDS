@@ -405,6 +405,8 @@ fn propagate(
 }
 
 pub(super) fn attach(input: &Inputs<'_>, fit: &mut FitReport, control: Option<&FitControl<'_>>) {
+    let screen = crate::residual::screen(input, fit);
+    Arc::make_mut(&mut fit.provenance).residual_screen = screen;
     let coverage = crate::support::coverage(input, |i| {
         fit.residuals.values.get(i).is_some_and(Option::is_some)
     });

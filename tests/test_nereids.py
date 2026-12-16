@@ -266,6 +266,24 @@ def _check_subset(folder):
         assert sample["cold_peaks"]["total"]["energy_ev"] == 50.
         assert sample["cold_wings"]["points"] == 4
         assert abs(sample["cold_wings"]["capture"]["energy_ev"] - 50.) == pytest.approx(.475)
+        values = expected + np.repeat([-.01, .01], 4)
+        scan = nr.analysis.Dataset.transmission(values, [.01] * 8, energies_ev=np.arange(47., 55.))
+        result = nr.analysis.fit(scan, pixel, [group], settings)
+        screen = result.provenance.residual_screen
+        assert screen.trials == 6 and "unassessed" in screen.status
+        assert screen.deficit.bins == 4 and screen.deficit.score == pytest.approx(2., abs=1e-5)
+        np.testing.assert_allclose(screen.deficit.interval_ev, [47., 50.])
+        assert screen.independent_gaussian_union_bound == pytest.approx(6*np.exp(-2.),rel=1e-5)
+        matches = nr.analysis.residual_coincidences(result, control_maxima=[0., 1., 3.])
+        assert matches["control_upper_rank"] == .5
+        assert any(x["library"] == "JENDL-5" and x["energy_ev"] == 50.
+                   and x["in_fit"] and x["width_ev"] == pytest.approx(.95) for x in matches["lines"])
+        assert nr.analysis.residual_coincidences(result)["control_upper_rank"] is None
+        gap = nr.analysis.Dataset.transmission(values, [.01] * 8, energies_ev=[10., 11., 12., 13., 43., 44., 45., 46.])
+        assert nr.analysis.fit(gap, pixel, [group], settings).provenance.residual_screen.trials == 2
+        strong = nr.analysis.Dataset.transmission(values, [.001] * 8, energies_ev=np.arange(47., 55.))
+        bound = nr.analysis.fit(strong, pixel, [group], settings).provenance.residual_screen
+        assert bound.independent_gaussian_union_bound == pytest.approx(6*np.exp(-0.5*bound.deficit.score**2), rel=1e-5, abs=0.)
         alt.write_bytes((folder / "Fe-57.endf").read_bytes())
         wrong = nr.analysis.compare_libraries(fit)["members"][0]
         assert not wrong["comparisons"] and "JENDL-5" in wrong["errors"][0]

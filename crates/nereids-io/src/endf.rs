@@ -109,7 +109,7 @@ impl EndfLibrary {
     }
 }
 
-fn default_cache_dir(library: EndfLibrary) -> PathBuf {
+pub fn default_cache_dir(library: EndfLibrary) -> PathBuf {
     default_cache_root().join(library.cache_dir_name())
 }
 
