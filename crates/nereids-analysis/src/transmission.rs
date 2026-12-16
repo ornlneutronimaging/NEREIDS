@@ -4,11 +4,9 @@ use Parameter::{Fixed, Free};
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_io::settings::{FitParameter, TransmissionInstrument};
-use nereids_physics::calibration::CalibrationStatistics;
-use nereids_physics::resolution::Resolution;
+use nereids_physics::{calibration::CalibrationStatistics, resolution::Resolution};
 use nereids_transmission::fit::*;
 use nereids_transmission::{Instrument, Layout, Normalization, Parameter};
-
 mod errors;
 use errors::fit_error;
 fn bound(value: ActiveBound) -> Bound {
@@ -360,7 +358,9 @@ fn report(
         estimates,
         statistic,
         degrees_of_freedom: f.degrees_of_freedom,
+        stop_message: f.remaining_se.map(crate::report::stop_message),
         termination: match f.termination {
+            Termination::Roundoff => SEARCH_STOP,
             Termination::Statistical => STATISTICAL,
             Termination::StepSize => STEP_SIZE,
         }

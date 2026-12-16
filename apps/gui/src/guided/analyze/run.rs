@@ -317,7 +317,10 @@ pub(crate) fn execute(
         &|done, total, _| state.progress.update(done, total),
     )?;
     state.counts_pixel = f.counts.clone();
-    let summary = if f.termination == nereids_analysis::ROUNDOFF {
+    let summary = if matches!(
+        f.termination.as_str(),
+        nereids_analysis::ROUNDOFF | nereids_analysis::SEARCH_STOP
+    ) {
         f.termination.clone()
     } else {
         crate::guided::result_widgets::quality(&f)

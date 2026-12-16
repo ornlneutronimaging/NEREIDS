@@ -1,3 +1,6 @@
+mod remaining;
+pub use remaining::{remaining_step, retained_distance};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("The worker for pixel {pixel} stopped. Retry the map with one thread.")]
 pub struct PixelWorkerStopped {

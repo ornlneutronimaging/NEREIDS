@@ -68,6 +68,13 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
             .create("solver_failures")
             .map_err(error)?;
     }
+    if !m.stop_messages.is_empty() {
+        let data = serde_json::to_vec(&m.stop_messages).map_err(error)?;
+        g.new_dataset_builder()
+            .with_data(&data)
+            .create("stop_messages")
+            .map_err(error)?;
+    }
     if !m.failure_messages.is_empty() {
         let messages = serde_json::to_vec(&m.failure_messages).map_err(error)?;
         g.new_dataset_builder()
@@ -186,6 +193,15 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
         iterations: load(&g, "iterations", dim)?,
         refinement_level: load(&g, "refinement_level", dim)?,
         termination: load(&g, "termination", dim)?,
+        stop_messages: if g.link_exists("stop_messages") {
+            let data = g
+                .dataset("stop_messages")
+                .and_then(|d| d.read_raw::<u8>())
+                .map_err(error)?;
+            serde_json::from_slice(&data).map_err(error)?
+        } else {
+            BTreeMap::new()
+        },
         dropped_bins: load(&g, "dropped_bins", dim)?,
         max_shift: load(&g, "max_shift", dim)?,
         max_pre_origin_fraction: if g.link_exists("max_pre_origin_fraction") {

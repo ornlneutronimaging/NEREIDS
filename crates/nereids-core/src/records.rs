@@ -176,6 +176,8 @@ pub struct FitReport {
     pub statistic: Statistic,
     pub degrees_of_freedom: usize,
     pub termination: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_message: Option<String>,
     pub iterations: usize,
     pub grid: GridDiagnostics,
     pub undetermined: Vec<String>,
@@ -229,6 +231,8 @@ pub struct CalibrationReport {
     pub statistic: Statistic,
     pub degrees_of_freedom: usize,
     pub termination: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_message: Option<String>,
     pub iterations: usize,
     pub grid: GridDiagnostics,
     pub reference_energy_ev: f64,

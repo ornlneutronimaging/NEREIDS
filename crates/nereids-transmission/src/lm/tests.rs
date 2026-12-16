@@ -381,6 +381,53 @@ fn rounded_linear_solution() {
 
 #[test]
 fn nearly_parallel_columns() {
+    let offset = Curve {
+        x: vec![1., 0.],
+        equation: |x, p: &[f64]| (x * p[0], vec![x]),
+    };
+    let data = [Some(1e8), Some(2e11)];
+    for sign in [1., -1.] {
+        let bounds = if sign > 0. { (0., 1.) } else { (-1., 0.) };
+        let y = [Some(sign * 1e8), data[1]];
+        let fit = least_squares(&offset, &y, &[1.; 2], &[0.], &[bounds]).unwrap();
+        assert_eq!(fit.state.parameters, [sign]);
+    }
+    let pair = Curve {
+        x: vec![1., 0., 2.],
+        equation: |x, p: &[f64]| match x {
+            1. => (p[0], vec![1., 0.]),
+            2. => (p[1], vec![0., 1.]),
+            _ => (0., vec![0., 0.]),
+        },
+    };
+    let fit = least_squares(
+        &pair,
+        &[data[0], data[1], Some(0.5)],
+        &[1.; 3],
+        &[0.; 2],
+        &[(0., 1.), OPEN],
+    )
+    .unwrap();
+    assert_eq!(fit.state.parameters[0], 1.);
+    assert!((fit.state.parameters[1] - 0.5).abs() <= 1e-4);
+
+    for jump in [2., 1024.] {
+        let loss = Curve {
+            x: vec![1., 0.],
+            equation: |x, p: &[f64]| {
+                let u = p[0];
+                (
+                    x * (u - jump * u * u * (3. - 2. * u)),
+                    vec![x * (1. - 6. * jump * u * (1. - u))],
+                )
+            },
+        };
+        let fit = solve(&loss, &data, &[1.; 2], &[0.], &[(0., 1.)], 1).unwrap();
+        assert_eq!(fit.state.parameters, [0.]);
+        assert_eq!(fit.termination, Termination::Statistical);
+        assert_eq!(fit.state.iterations, 0);
+    }
+
     let ridge = Curve {
         x: vec![0., 1., 2.],
         equation: |x, p: &[f64]| {
@@ -627,6 +674,7 @@ fn exact_straight_line() {
 
 #[test]
 fn relative_step_uphill_bound() {
+    retained_cases();
     for jump in [2e-9, 1e-3] {
         let model = Curve {
             x: vec![0.; 2],
@@ -641,4 +689,73 @@ fn relative_step_uphill_bound() {
             assert!(matches!(fit, Err(LmError::NoProgress(_, _))));
         }
     }
+}
+
+mod curvature;
+
+fn retained_cases() {
+    curvature::cycle();
+    let rounded = Curve {
+        x: vec![0.],
+        equation: |_, p: &[f64]| ((1e16 + p[0]) - 1e16, vec![1.]),
+    };
+    let rate = |value| least_squares(&rounded, &[Some(value)], &[1.], &[0.], &[OPEN]);
+    assert!(matches!(rate(0.002), Err(LmError::NoProgress(..))));
+    let offset = Curve {
+        x: vec![0., 1.],
+        equation: |x, p: &[f64]| {
+            if x == 0. {
+                (1e11_f64.sqrt(), vec![0.])
+            } else {
+                (p[0], vec![1.])
+            }
+        },
+    };
+    let fit = least_squares(&offset, &[Some(0.), Some(0.002)], &[1.; 2], &[0.], &[OPEN]).unwrap();
+    assert_eq!(fit.termination, Termination::Roundoff);
+    assert!((fit.remaining_se.unwrap() - 0.002).abs() < 1e-15);
+    assert_eq!(fit.state.parameters, [0.]);
+    assert_eq!(fit.covariance, [vec![1.]]);
+    assert!(matches!(rate(0.1), Err(LmError::NoProgress(..))));
+
+    use nereids_core::solver::{remaining_step, retained_distance};
+    let h = [vec![100., 9.9], vec![9.9, 1.]];
+    let bounds = [(0., 10.), (-1., 1e-10)];
+    assert!(remaining_step(&[100., 11.], &h, &bounds).is_none());
+    let (step, _) = remaining_step(&[0.01, 0.0011], &h, &bounds).unwrap();
+    assert!((step[0] - (0.01 - 9.9e-10) / 100.).abs() < 1e-18);
+    assert_eq!(step[1], 1e-10);
+    assert!(remaining_step(&[0., 0.], &[vec![1.; 2], vec![1.; 2]], &bounds).is_none());
+    let checked = |a, b, r| retained_distance(a, b, r, 0., 0.001, (1e-6, 0.), |_| None);
+    assert!(checked(1e12, 1e12, 0.).is_none());
+    assert!(checked(1., 1.001, 0.).is_none());
+    assert!(checked(1., 1., -0.001).is_none());
+    curvature::endpoint_scores();
+
+    let steep = Curve {
+        x: vec![0., 1.],
+        equation: |x, p: &[f64]| {
+            let t = p[0] - 1e6;
+            let u = t / 1e-2;
+            if x == 0. {
+                (1e14 - 1e-2 + t, vec![1.])
+            } else {
+                (1e7 - 2.5e-8 * u * u, vec![-5e-6 * u])
+            }
+        },
+    };
+    let run = |limit| {
+        solve(
+            &steep,
+            &[Some(1e14), Some(0.)],
+            &[1.; 2],
+            &[1e6],
+            &[(-1e9, 1e9)],
+            limit,
+        )
+    };
+    assert!(matches!(run(0), Err(LmError::IterationLimit(_))));
+    let fit = run(500).unwrap();
+    assert!(fit.state.chi_square < 4.01e10);
+    assert_eq!(fit.state.iterations, 11);
 }

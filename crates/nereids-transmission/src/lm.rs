@@ -1,6 +1,7 @@
 use crate::model::ModelError;
 use nereids_core::solver::FitControl;
 use nereids_physics::resolution::ResolutionError;
+mod remaining;
 
 pub(crate) trait Model {
     fn pre_origin_binding(&self, _p: &[f64], _limit: f64) -> Result<bool, ModelError> {
@@ -45,7 +46,7 @@ impl ActiveBound {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct LmState {
     pub(crate) parameters: Vec<f64>,
     pub(crate) chi_square: f64,
@@ -60,10 +61,12 @@ pub(crate) struct LmState {
 pub enum Termination {
     Statistical,
     StepSize,
+    Roundoff,
 }
 
 #[derive(Debug)]
 pub(crate) struct LmFit {
+    pub(crate) remaining_se: Option<f64>,
     pub(crate) undetermined: Vec<usize>,
     pub(crate) termination: Termination,
     pub(crate) state: LmState,
@@ -627,6 +630,7 @@ pub(crate) fn solve_controlled(
                     free.retain(|&j| active_bounds[j] == ActiveBound::Free);
                     let covariance = linear.covariance(&free)?;
                     return Ok(LmFit {
+                        remaining_se: None,
                         undetermined: (0..start.len())
                             .filter(|&j| {
                                 linear.scales[j] == 0. && active_bounds[j] == ActiveBound::Free
@@ -760,12 +764,18 @@ pub(crate) fn solve_controlled(
                             return Err(error);
                         }
                     }
+                    let last = state(active_bounds);
+                    if let Some(fit) =
+                        problem.retained(&linear, &last, bounds, &residuals, roundoff)
+                    {
+                        return Ok(fit);
+                    }
                     let insensitive = (0..parameters.len())
                         .filter(|&j| {
-                            linear.scales[j] == 0. && active_bounds[j] != ActiveBound::Fixed
+                            linear.scales[j] == 0. && last.active_bounds[j] != ActiveBound::Fixed
                         })
                         .collect();
-                    return Err(LmError::NoProgress(state(active_bounds), insensitive));
+                    return Err(LmError::NoProgress(last, insensitive));
                 }
                 damping = (damping * growth).min(1.0 / f64::EPSILON);
                 growth *= 2.0;

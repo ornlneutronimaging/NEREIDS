@@ -170,7 +170,10 @@ fn fit_feedback_panel(ui: &mut egui::Ui, state: &AppState) {
 
     let c = crate::theme::ThemeColors::from_ctx(ui.ctx());
     let bg_color = c.bg3;
-    let border_color = if fb.summary == nereids_analysis::ROUNDOFF {
+    let border_color = if matches!(
+        fb.summary.as_str(),
+        nereids_analysis::ROUNDOFF | nereids_analysis::SEARCH_STOP
+    ) {
         c.warning
     } else if fb.success {
         c.success
@@ -366,6 +369,9 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         && r.errors_conditional()
     {
         conditional_errors(ui, &r.bound_parameters().collect::<Vec<_>>().join(", "));
+    }
+    if let Some(message) = report.and_then(|r| r.stop_message.as_deref()) {
+        ui.label(message);
     }
     if let Some(warning) = report.and_then(|r| r.region_warning.as_deref()) {
         ui.label(warning);

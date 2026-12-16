@@ -81,11 +81,16 @@ impl SpectrumDisplay {
                 .statistic
                 .reduced(f.degrees_of_freedom)
                 .unwrap_or(f64::NAN),
-            converged: !f.termination.is_empty() && f.termination != nereids_analysis::ROUNDOFF,
+            converged: !f.termination.is_empty()
+                && !matches!(
+                    f.termination.as_str(),
+                    nereids_analysis::ROUNDOFF | nereids_analysis::SEARCH_STOP
+                ),
             iterations: f.iterations,
             termination: match f.termination.as_str() {
                 "Statistical convergence" => Some("Statistical convergence"),
                 "Step-size convergence" => Some("Step-size convergence"),
+                nereids_analysis::SEARCH_STOP => Some(nereids_analysis::SEARCH_STOP),
                 nereids_analysis::ROUNDOFF => Some(nereids_analysis::ROUNDOFF),
                 "Stationary Poisson score" => Some(crate::quantity::COUNTS_CONVERGED),
                 _ => None,
@@ -188,7 +193,7 @@ impl MapDisplay {
             chi_squared_map: map.reduced_statistics(),
             converged_map,
             warnings: (roundoff > 0)
-                .then(|| format!("{roundoff} pixels stopped at deviance round-off"))
+                .then(|| format!("{roundoff} pixels retained estimates before convergence"))
                 .into_iter()
                 .chain(
                     map.provenance

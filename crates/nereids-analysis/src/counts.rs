@@ -291,8 +291,10 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
         estimates,
         statistic: Statistic::Deviance(2. * f.half_deviance),
         degrees_of_freedom: f.degrees_of_freedom,
+        stop_message: f.remaining_se.map(crate::report::stop_message),
         termination: match f.termination {
             nereids_counts::CountsTermination::Stationary => STATIONARY,
+            nereids_counts::CountsTermination::Roundoff if f.remaining_se.is_some() => SEARCH_STOP,
             nereids_counts::CountsTermination::Roundoff => ROUNDOFF,
         }
         .into(),

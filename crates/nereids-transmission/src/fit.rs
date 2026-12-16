@@ -63,6 +63,8 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    /// Local distance in standard errors when the search exhausted its steps.
+    pub remaining_se: Option<f64>,
     pub region_warning: Option<&'static str>,
     pub max_pre_origin_fraction: f64,
     pub minimum_energy_ev: f64,
@@ -399,6 +401,7 @@ impl<'a> Prepared<'a> {
             minimum_energy_ev = minimum_energy_ev.min(minimum);
         }
         Ok(TransmissionFit {
+            remaining_se: fit.remaining_se,
             region_warning: None,
             max_pre_origin_fraction,
             minimum_energy_ev,
@@ -735,6 +738,7 @@ pub fn calibrate_transmission_with_control(
     Ok((
         result,
         CalibrationStatistics {
+            remaining_se: fit.remaining_se,
             bound_parameters: fit.bound_parameters().map(str::to_owned).collect(),
             uniform_fallback_bins: 0,
             max_pre_origin_fraction: fit.max_pre_origin_fraction,
@@ -745,6 +749,7 @@ pub fn calibrate_transmission_with_control(
             termination: match fit.termination {
                 Termination::Statistical => "statistical",
                 Termination::StepSize => "step_size",
+                Termination::Roundoff => "roundoff",
             },
             iterations: fit.iterations,
             refinement_level: fit.refinement_level,

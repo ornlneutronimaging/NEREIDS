@@ -24,7 +24,7 @@ class CountsFit:
         "statistic", "degrees_of_freedom", "densities", "expected_open",
         "expected_sample", "fitted_background", "half_deviance", "iterations",
         "normalization", "background", "reference_energy_ev", "temperature_k", "temperature_uncertainty",
-        "uncertainties", "termination",
+        "uncertainties", "termination", "stop_message",
     )
 
 
@@ -95,7 +95,7 @@ class CountsMap(_Map):
     def n_total(self):
         if hasattr(self, "_report"):
             return int(self._report.fitted.sum()) + self.n_failed
-        return self.n_converged + self.n_failed
+        return sum(f is not None for f in self.fits.flat) + self.n_failed
 
 
 _counts = _policy["counts"]
