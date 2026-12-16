@@ -622,6 +622,7 @@ impl eframe::Storage for SessionStorage {
 }
 #[cfg(test)]
 pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
+    crate::app::session_versions(&SessionCache::from_state(state).unwrap());
     let mut storage = SessionStorage(String::new());
     let previous = state.geometry.time_zero_us;
     state.geometry.time_zero_us = Some(0.);

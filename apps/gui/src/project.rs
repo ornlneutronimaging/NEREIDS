@@ -37,7 +37,9 @@ pub(crate) fn save_project_dialog(state: &mut AppState) {
 
 /// Save to the current project path.
 pub(crate) fn save_project_quick(state: &mut AppState) {
-    if let Some(ref path) = state.project_file_path.clone() {
+    if let Some(ref path) = state.project_file_path.clone()
+        && !state.project_upgrade
+    {
         let mode = if state.last_save_mode == SaveDataMode::Embedded && state.sample_data.is_none()
         {
             state
@@ -95,6 +97,9 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
         .show(ctx, |ui| {
             let layer = ui.layer_id();
             ctx.memory_mut(|m| m.set_modal_layer(layer));
+            if state.project_upgrade {
+                ui.label("Saving upgrades this project to schema 2.2. Older NEREIDS versions cannot open it. Choose a new name to keep the original.");
+            }
             ui.label("Choose how to store raw data:");
             ui.add_space(8.0);
 
@@ -295,12 +300,14 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(FileError::Destination(e)),
             }
+            nereids_io::project::check_replacement(&path)?;
             state.progress.publish().map_err(IoError::WriteError)?;
             std::fs::rename(file, &path).map_err(FileError::Destination)
         };
         match save() {
             Ok(()) => {
                 state.project_file_path = Some(path);
+                state.project_upgrade = false;
                 state.last_save_mode = mode;
                 state
                     .notices

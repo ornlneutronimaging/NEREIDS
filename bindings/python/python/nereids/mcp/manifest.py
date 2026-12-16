@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import nereids
+from nereids import nereids as _native
 
 _MANIFEST_NAMES = (
     "manifest_intermediate.md",
@@ -122,6 +123,15 @@ def _find_manifest_path(dataset_path: Path) -> Path:
     )
 
 
+def _check_version(data):
+    if "schema_version" not in data:
+        return
+    version = data["schema_version"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+[.][0-9]+", version):
+        raise ValueError("Damaged schema version")
+    _native._check_version(version)
+
+
 def _read_manifest(dataset_path: str | Path) -> dict[str, Any]:
     """Read a manifest file and return metadata, frontmatter, and body."""
     path = Path(dataset_path).expanduser().resolve()
@@ -145,6 +155,7 @@ def _read_manifest(dataset_path: str | Path) -> dict[str, Any]:
         frontmatter = _parse_frontmatter(parts[1])
         body = parts[2].strip()
 
+    _check_version(frontmatter)
     return {
         "dataset_path": str(dataset_root),
         "manifest_path": str(manifest_path),
@@ -198,8 +209,13 @@ def _get_fit_config(config: dict[str, Any], base: Path) -> dict[str, Any]:
     fit = config.get("fit") or config.get("fitting") or {}
     if not isinstance(fit, dict):
         raise ValueError("workflow fit/fitting section must be an object")
-    if isinstance(fit.get("calibration"), str):
-        record = json.loads((base / fit["calibration"]).read_text())
+    record = fit.get("calibration")
+    if isinstance(record, str):
+        record = json.loads((base / record).read_text())
+    if record is not None:
+        if not isinstance(record, dict):
+            raise ValueError("Supply a calibration object or the path to one.")
+        _check_version(record)
         return {**fit, "calibration": record}
     return fit
 

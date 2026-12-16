@@ -329,6 +329,20 @@ fn test_declared_mask_must_match_data() {
     use egui_kittest::{Harness, kittest::Queryable};
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/nereids-io/tests/data/project-v21.h5");
+    let future = dir.path().join("newer.h5");
+    std::fs::copy(&source, &future).unwrap();
+    let v = "2.3".parse::<hdf5::types::VarLenUnicode>().unwrap();
+    let file = hdf5::File::open_rw(&future).unwrap();
+    let meta = file.group("meta").unwrap();
+    meta.attr("version").unwrap().write_scalar(&v).unwrap();
+    drop(meta);
+    drop(file);
+    load_project_from_path(&mut state, &future);
+    crate::jobs::wait(&mut state);
+    let summary = &state.notices.latest.summary;
+    for word in ["2.3", "2.2", "Open it"] {
+        assert!(summary.contains(word), "{summary}");
+    }
     let mut project = load_project(&source).unwrap();
     project.dead_pixels = Some(Array2::from_elem((2, 3), true));
     let path = dir.path().join("review.nrd.h5");

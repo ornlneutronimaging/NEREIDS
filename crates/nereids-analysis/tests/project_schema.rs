@@ -78,8 +78,8 @@ fn settings_calibration_and_edges() {
     assert_eq!(saved.counts, source.counts);
     assert_eq!(saved.calibration, source.calibration);
     assert_eq!(saved.measured_edges_us, source.measured_edges_us);
-    assert_eq!(saved.schema_version, "2.1");
-    for version in ["v1", "v2", "v2-beam"] {
+    assert_eq!(saved.schema_version, "2.2");
+    for version in ["v1", "v2", "v2-beam", "v21"] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../nereids-io/tests/data/project-{version}.h5"));
         let old = load_project(&path).unwrap();
@@ -95,7 +95,7 @@ fn settings_calibration_and_edges() {
         let migrated = dir.path().join(format!("{version}.h5"));
         save_project(&migrated, &old).unwrap();
         let reloaded = load_project(&migrated).unwrap();
-        assert_eq!(reloaded.schema_version, "2.1");
+        assert_eq!(reloaded.schema_version, "2.2");
         assert_eq!(reloaded.transmission, old.transmission);
         assert_eq!(reloaded.counts, old.counts);
         assert_eq!(reloaded.calibration, old.calibration);

@@ -10,12 +10,21 @@ use pyo3::prelude::*;
 
 #[pymodule]
 fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(_check_version, m)?)?;
+    m.add("_schema_version", nereids_io::export::SCHEMA_VERSION)?;
+    m.add("_writer_version", env!("CARGO_PKG_VERSION"))?;
     m.add_function(wrap_pyfunction!(_warning_log, m)?)?;
     core::register(m)?;
     physics::register(m)?;
     io::register(m)?;
     transmission::register(m)?;
     analysis::register(m)
+}
+
+#[pyfunction]
+fn _check_version(version: &str) -> PyResult<()> {
+    nereids_io::project::check_version(version)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
 }
 
 struct WarningLog;
