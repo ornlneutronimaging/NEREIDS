@@ -242,6 +242,11 @@ fn read_range(
             header.n1, header.n2
         )));
     }
+    if (header.l1, header.l2, header.n1) == (1, 7, 1) {
+        return Err(invalid(
+            "MF=2 MT=151 LRF=7 requires NRO=0 for channel radii",
+        ));
+    }
     let ap_table = if header.n1 == 1 {
         let mut table = parse_tab1(lines, pos)?;
         for (_, radius) in &mut table.points {

@@ -73,6 +73,25 @@ fn file_three_background_in_its_energy_interval() {
 mod coverage;
 
 fn file_two_table_limits() {
+    let rml = include_str!("../../../../tests/data/rml/Fe-56-lrf7.endf");
+    let flags = "          7          0          12631";
+    for naps in 0..=2 {
+        let file = rml.replacen(flags, &format!("          7          1{naps:>11}2631"), 1);
+        assert!(
+            parse_endf(&file)
+                .unwrap_err()
+                .to_string()
+                .contains("LRF=7 requires NRO=0")
+        );
+        if naps < 2 {
+            let file = rml.replacen(flags, &format!("          7          0{naps:>11}2631"), 1);
+            let data = parse_endf(&file).unwrap();
+            CrossSectionPlan::new(&data)
+                .unwrap()
+                .evaluate_one(10.)
+                .unwrap();
+        }
+    }
     for lrf in 1..=3 {
         let mut file = String::new();
         for fields in [
@@ -120,11 +139,17 @@ fn file_two_table_limits() {
                 .err()
                 .expect("decoded NAPS")
                 .to_string();
-            assert!(
-                error.contains("unsupported resolved NRO and NAPS"),
-                "{error}"
-            );
+            assert!(error.contains(&format!("NAPS={naps}")), "{error}");
         }
+        let mut limited = data.clone();
+        limited.ranges[0].formalism = ResonanceFormalism::RMatrixLimited;
+        assert!(
+            CrossSectionPlan::new(&limited)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("LRF=7 requires NRO=0")
+        );
         let plan = CrossSectionPlan::new(&data).unwrap();
         for e in [25., 1000.] {
             plan.evaluate_one(e).unwrap();
@@ -467,6 +492,19 @@ fn europium_competitive_width() {
         (capture / 0.933_915_484_202 - 1.0).abs() < 3e-8,
         "{capture}"
     );
+    for radiation in [true, false] {
+        let mut bad = data.clone();
+        let g = &mut bad.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups[0];
+        if radiation {
+            g.amug = None;
+        } else {
+            g.amux = None;
+        }
+        let error = CrossSectionPlan::new(&bad)
+            .err()
+            .expect("missing statistic");
+        assert_eq!(error.to_string(), "missing LRF=2 AMUG or AMUX");
+    }
     let group = &mut data.ranges[0].urr.as_mut().unwrap().l_groups[0].j_groups[0];
     assert_eq!(group.amux, Some(1.0135));
     group.amux = Some(2.5);
@@ -488,25 +526,50 @@ fn unresolved_interpolation() {
     let text = include_str!("../../../../tests/data/synthetic/lrf2_urr_int3_roundtrip.endf");
     let mut data = parse_endf(text).unwrap();
     let plan = CrossSectionPlan::new(&data).unwrap();
-    let mut stepped = data.clone();
-    let jump = 20_000.5_f64;
-    stepped.ranges[0].ap_table = Some(Tab1 {
-        boundaries: vec![3],
-        interp_codes: vec![1],
-        points: vec![(1000., 9.), (jump, 9.6), (100_000., 9.6)],
-    });
-    let step = CrossSectionPlan::new(&stepped).unwrap();
-    let before = step.evaluate_one(jump.next_down()).unwrap();
-    let after = step.evaluate_one(jump).unwrap();
-    // ENDF-102 D.86, D.99. Only the potential and interference terms jump.
-    let k = 0.000_219_680_768_908_492_65 * (236.006 / 237.006) * jump.sqrt();
-    let t = (jump / 1000.).ln() / 100_f64.ln();
-    let gn = 0.001 * (1. + t) * jump.sqrt();
-    let delta = 4. * PI / (100. * k * k)
-        * (1. - PI * gn / (20. + 2. * t))
-        * ((9.6 * k).sin().powi(2) - (9. * k).sin().powi(2));
-    assert!((after.elastic - before.elastic - delta).abs() < 1e-10);
-    assert!((after.capture - before.capture).abs() < 1e-12);
+    for (jump, boundaries, interp_codes, points) in [
+        (
+            20_000.5_f64,
+            vec![3],
+            vec![1],
+            vec![(1000., 9.), (20_000.5, 9.6), (100_000., 9.6)],
+        ),
+        (
+            10_000.,
+            vec![4],
+            vec![2],
+            vec![(1000., 9.), (10_000., 9.), (10_000., 9.6), (100_000., 9.6)],
+        ),
+        (
+            10_000.,
+            vec![2, 4],
+            vec![2, 1],
+            vec![(1000., 8.5), (5000., 9.), (10_000., 9.6), (100_000., 9.6)],
+        ),
+    ] {
+        let mut stepped = data.clone();
+        stepped.ranges[0].ap_table = Some(Tab1 {
+            boundaries,
+            interp_codes,
+            points,
+        });
+        let step = CrossSectionPlan::new(&stepped).unwrap();
+        let grid = step.integration_breaks();
+        assert!(
+            !grid.iter().any(|&e| jump - 1e-6 < e && e < jump),
+            "spurious refinement at {jump}"
+        );
+        let before = step.evaluate_one(jump.next_down()).unwrap();
+        let after = step.evaluate_one(jump).unwrap();
+        // ENDF-102 D.86, D.99. Only the potential and interference terms jump.
+        let k = 0.000_219_680_768_908_492_65 * (236.006 / 237.006) * jump.sqrt();
+        let t = (jump / 1000.).ln() / 100_f64.ln();
+        let gn = 0.001 * (1. + t) * jump.sqrt();
+        let delta = 4. * PI / (100. * k * k)
+            * (1. - PI * gn / (20. + 2. * t))
+            * ((9.6 * k).sin().powi(2) - (9. * k).sin().powi(2));
+        assert!((after.elastic - before.elastic - delta).abs() < 1e-10);
+        assert!((after.capture - before.capture).abs() < 1e-12);
+    }
     let breaks = plan.integration_breaks();
     for i in 0..=20 {
         let seed = 1000.0 * 10.0_f64.powf(f64::from(i) / 10.0);

@@ -19,7 +19,7 @@ fn integer(value: f64) -> Result<u32, EndfParseError> {
 
 pub(super) fn read(ctx: &mut RangeParseContext<'_>) -> Result<ResonanceRange, EndfParseError> {
     let header = parse_cont(ctx.lines, ctx.pos)?;
-    if !(0..=1).contains(&header.l1) || header.l2 != 3 || header.n2 != 0 || ctx.ap_table.is_some() {
+    if !(0..=1).contains(&header.l1) || header.l2 != 3 || header.n2 != 0 {
         return Err(invalid(
             "LRF=7 requires Reich-Moore, nonrelativistic kinematics and channel radii",
         ));
