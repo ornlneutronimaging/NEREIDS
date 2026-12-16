@@ -50,6 +50,7 @@ class CountsFit:
     provenance: Any
     pixel_checks: dict | None
     error_notes: list[str]
+    result_notes: dict
     fitted_calibration: Calibration | None
     detected_count: int
     exposure_source: str | None
@@ -124,6 +125,7 @@ class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
     provenance: Any
     error_summary: dict | None
+    result_notes: dict | None
     default_bound_parameters: list[str]
     extensions: list[dict[str, str | float]]
     def __init__(
@@ -337,6 +339,7 @@ class TransmissionFit:
     provenance: Any
     pixel_checks: dict | None
     error_notes: list[str]
+    result_notes: dict
     detected_count: int
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool
@@ -398,6 +401,7 @@ class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
     provenance: Any
     error_summary: dict | None
+    result_notes: dict | None
     default_bound_parameters: list[str]
     extensions: list[dict[str, str | float]]
     @property

@@ -287,6 +287,16 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             ));
         }
     });
+    if let Some(r) = report {
+        if state.inspecting_map() {
+            for line in nereids_analysis::presentation::fit(r).summary {
+                ui.label(line);
+            }
+            ui.weak("See Residuals for pixel checks and error details.");
+        } else {
+            result_notes(ui, nereids_analysis::presentation::fit(r));
+        }
+    }
     ui.add_space(6.);
     egui::Grid::new("fit_parameters")
         .num_columns(5)
@@ -440,18 +450,6 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 ui.label(note);
             }
         }
-        if !r.provenance.calibration_transfer.errors.is_empty() {
-            ui.label(
-                "For a counts reference, calibration errors assume independent reference counts.",
-            );
-        }
-        for err in &r.provenance.calibration_transfer.errors {
-            ui.label(format!(
-                "Calibration SE for {} · {}",
-                err.name,
-                q::NUMBER.value(err.standard_error)
-            ));
-        }
     }
     if let Some(r) = report
         && r.bound_parameters().next().is_some()
@@ -473,21 +471,6 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         && !state.inspecting_map()
     {
         let transfer = &r.provenance.calibration_transfer;
-        ui.label(&transfer.status);
-        for e in &transfer.errors {
-            let largest = e
-                .shifts
-                .iter()
-                .flatten()
-                .copied()
-                .max_by(|a, b| a.abs().total_cmp(&b.abs()));
-            if let Some(side) = largest {
-                ui.label(format!(
-                    "{}   calibration RMS {:.4e}   largest shift {side:+.4e}   estimated mean shift {:+.4e}",
-                    e.name, e.standard_error, e.mean_shift
-                ));
-            }
-        }
         for term in &transfer.reference_terms {
             if let Some(shift) = term.shift {
                 ui.label(format!(
@@ -497,9 +480,6 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             } else {
                 ui.label(format!("{}   {}", term.source, term.status));
             }
-        }
-        if !transfer.errors.is_empty() {
-            ui.label("Adding statistical and calibration variances assumes independent data. A shared open beam violates this assumption.");
         }
     }
     if let Some(r) = report {
@@ -581,6 +561,10 @@ pub(super) fn calibration_summary(
     cal: &nereids_physics::calibration::Calibration,
 ) {
     use nereids_physics::calibration::CalibrationRole;
+    result_notes(
+        ui,
+        nereids_analysis::presentation::calibration(cal.reference_support.as_ref()),
+    );
     let errors = nereids_analysis::calibration::standard_errors(cal);
     for (role, label, value, unit) in [
         (
@@ -605,5 +589,18 @@ pub(super) fn calibration_summary(
             },
         };
         ui.label(format!("{label}: {detail} {unit}"));
+    }
+}
+
+pub(crate) fn result_notes(ui: &mut egui::Ui, notes: nereids_analysis::presentation::ResultNotes) {
+    for line in notes.summary {
+        ui.label(line);
+    }
+    if !notes.details.is_empty() {
+        ui.collapsing("Checks and error details", |ui| {
+            for line in notes.details {
+                ui.label(line);
+            }
+        });
     }
 }

@@ -463,10 +463,7 @@ impl _Dataset {
                     })?
                     .map_err(error)?;
                 warn_scattering(py, result.provenance.scattering_limit.as_ref())?;
-                let fields = record(py, &result)?;
-                if analysis::missing_residual_scale(&result) {
-                    fields.set_item("error_notes", analysis::pixel_error_notes(&result))?;
-                }
+                let fields = fields::fit_fields(py, &result)?;
                 fields.set_item(
                     "_reduced",
                     result.statistic.reduced(result.degrees_of_freedom),
@@ -488,7 +485,19 @@ impl _Dataset {
                         .as_ref()
                         .and_then(|p| p.scattering_limit.as_ref()),
                 )?;
-                record(py, &result)?.into_py_any(py)
+                let fields = record(py, &result)?;
+                let mut notes = analysis::presentation::calibration(
+                    result.calibration.reference_support.as_ref(),
+                );
+                if let Some(note) = result
+                    .provenance
+                    .as_ref()
+                    .and_then(|p| p.light_time_note.as_ref())
+                {
+                    notes.summary.insert(0, note.clone());
+                }
+                fields.set_item("result_notes", record(py, &notes)?)?;
+                fields.into_py_any(py)
             }
             "predict" => {
                 let (beam, level) =
@@ -525,8 +534,14 @@ impl _Dataset {
                 warn_scattering(py, map.provenance.scattering_limit.as_ref())?;
                 let d = planes(py, &map)?;
                 d.set_item(
+                    "result_notes",
+                    record(py, &analysis::presentation::map(&map))?,
+                )?;
+                d.set_item(
                     "region_fit",
-                    fit.as_ref().map(|f| record(py, f)).transpose()?,
+                    fit.as_ref()
+                        .map(|f| fields::fit_fields(py, f))
+                        .transpose()?,
                 )?;
                 d.set_item("held_nuisance", held)?;
                 d.set_item(
@@ -674,7 +689,7 @@ impl Replay {
                 )
             })
             .map_err(error)?;
-        let d = record(py, &report)?;
+        let d = fields::fit_fields(py, &report)?;
         d.set_item("error_notes", analysis::pixel_error_notes(&report))?;
         Ok(d)
     }
@@ -762,6 +777,7 @@ fn _coincidences<'py>(
     record(py, &report)
 }
 
+mod fields;
 mod scores;
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

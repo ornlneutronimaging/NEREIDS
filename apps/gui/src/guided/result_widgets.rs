@@ -13,6 +13,9 @@ pub(crate) fn summary_card(ui: &mut egui::Ui, result: &crate::fit_display::MapDi
             ui.label(crate::state::MAP_CANCELLED);
         }
         ui.label(result.outcomes().to_string());
+        if let Some(map) = &result.report {
+            super::analyze::results::result_notes(ui, nereids_analysis::presentation::map(map));
+        }
         for line in &result.error_summary.lines {
             ui.label(line);
         }
@@ -709,6 +712,16 @@ pub(crate) fn export_markdown(
             "Mean free-gas effective temperature".into(),
             format!("{mean:.6e} K"),
         ));
+    }
+    if let Some(map) = &maps.report {
+        let notes = nereids_analysis::presentation::map(map);
+        provenance.extend(
+            notes
+                .summary
+                .into_iter()
+                .chain(notes.details)
+                .map(|s| ("Map".into(), s)),
+        );
     }
     provenance.extend(
         maps.error_summary
