@@ -317,8 +317,11 @@ fn solve<'a>(
         .collect();
     let mut level = 0;
     let mut offset = 0;
+    let mut repeats = 0;
+    let mut selected = None;
     let (model, fit, max_grid_shift) = loop {
-        let model = CountsModel::for_region(data, config, levels[level].clone())?;
+        let grid = selected.take().unwrap_or_else(|| levels[level].clone());
+        let model = CountsModel::for_region(data, config, grid)?;
         let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {
             let mut error = named_error(e, data, level, || counts_parameter_names(config, data));
             if matches!(
@@ -327,12 +330,48 @@ fn solve<'a>(
             ) && let CountsError::IterationLimit(state) | CountsError::NoProgress(state) =
                 &mut error
             {
-                state.omission =
-                    Some((model.max_pre_origin_fraction(), config.pre_origin_limit, 0));
+                state.omission = match model.fitted_omission(&state.parameters) {
+                    Ok(f) => Some((f, config.pre_origin_limit, repeats)),
+                    Err(cause) => return cause,
+                };
             }
             error
         })?;
         offset = fit.iterations;
+        let fraction = model.fitted_omission(&fit.parameters)?;
+        if fraction > config.pre_origin_limit {
+            if repeats == 3 {
+                let CountsError::NoProgress(mut state) =
+                    named_error(PoissonError::NoProgress(fit), data, level, || {
+                        counts_parameter_names(config, data)
+                    })
+                else {
+                    unreachable!()
+                };
+                state.omission = Some((fraction, config.pre_origin_limit, repeats));
+                return Err(CountsError::OmissionLimit {
+                    state,
+                    fraction,
+                    limit: config.pre_origin_limit,
+                });
+            }
+
+            repeats += 1;
+            start = fit.parameters;
+            // Pixel workers share the initial levels across fits.
+            selected = Some(Arc::new(Prepared::at_grid_temperature(
+                data,
+                calibration,
+                config,
+                level,
+                Some(&levels[0].plans),
+                None,
+                None,
+                start[config.groups.len()],
+            )?));
+            continue;
+        }
+        repeats = 0;
         if levels.len() == level + 1 {
             levels.push(Arc::new(Prepared::with_plans(
                 data,
@@ -378,6 +417,7 @@ pub(crate) fn summarize(
     max_grid_shift: Option<f64>,
     keep_spectra: bool,
 ) -> Result<CountsFit, CountsError> {
+    let fraction = model.fitted_omission(&fit.parameters)?;
     let p = &fit.parameters;
     let ng = config.groups.len();
     let errors: Vec<_> = fit
@@ -398,7 +438,7 @@ pub(crate) fn summarize(
         remaining_se: fit.remaining_se,
         termination: fit.termination.expect("successful Poisson fit"),
         fitted_calibration: None,
-        max_pre_origin_fraction: model.fitted_omission(p)?,
+        max_pre_origin_fraction: fraction,
         minimum_energy_ev: model.minimum_energy_ev(),
         parameter_names: counts_parameter_names(config, data),
         uniform_fallback_bins: model.prepared.fallback,
