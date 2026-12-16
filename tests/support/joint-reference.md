@@ -280,3 +280,26 @@ dataset. An absent payload leaves the independent result intact.
 Portable floating-point planes encode missing values as null and
 infinities as signed strings. A missing density retains its explicit
 reason in the joint record, independently of the display plane.
+
+## Derivative test for a trial step
+
+For a decrement up to 0.001, the mean of the two directional scores
+must reach 0.0001 of the initial directional score and the trial
+decrement must at least halve. The derivative inequality is the
+maximization form of the first inequality in Hager and Zhang,
+[SIAM J. Optim. 16 (2005), 170–192, Eq. 4.1](https://people.clas.ufl.edu/hager/files/cg_descent.pdf).
+The contraction test is an additional requirement.
+
+At that scale Armijo can still decide if the quadratic gain for the
+actual displacement exceeds four times the Euclidean norm of the
+per-observation sums of |1 − y/μ| ulp(μ) at both endpoints. A
+structural zero contributes zero. Larger decrements use Armijo.
+An archive without step history has an unknown acceptance history.
+
+For two observations of 10100, take means 10000 + 1.000003x and
+10000 − x. At x = 0.00014999955 the gain from zero is
+2.2274933175e−12 by 55-digit evaluation of 10100 ln(μ₁μ₂/10⁸)
+− (μ₁ + μ₂ − 20000). Adding and subtracting 2²⁴ around the first
+mean reverses its computed sign. An endpoint score of −6e−6 against
+an initial 2e−6 fails even if the decrement contracts. A quadratic
+with curvature 1.51 against unit information needs the Armijo fallback.

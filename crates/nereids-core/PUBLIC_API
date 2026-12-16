@@ -183,3 +183,16 @@ fn read(a: &nereids_core::records::JointArchive) -> usize {
 ```rust
 fn valid(m: &nereids_core::records::JointReport) -> bool { m.validate().is_ok() }
 ```
+
+## JointAcceptance
+```rust
+use nereids_core::records::JointAcceptance;
+assert_ne!(JointAcceptance::Score, JointAcceptance::Likelihood);
+assert_ne!(JointAcceptance::Score, JointAcceptance::Snap);
+```
+## accepted_steps
+```rust
+fn check(m: &nereids_core::records::JointReport) -> bool {
+    m.accepted_steps.as_ref().is_none_or(|v| v.len() == m.iterations)
+}
+```
