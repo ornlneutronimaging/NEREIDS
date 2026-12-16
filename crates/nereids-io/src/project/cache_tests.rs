@@ -49,4 +49,19 @@ fn obsolete_rml_cache_drops_only_its_isotope() {
         serde_json::to_value(&loaded.endf_cache[0].1).unwrap(),
         expected
     );
+    {
+        let file = hdf5::File::open_rw(&path).unwrap();
+        let data = file.dataset("endf_cache/Fe-56/resonance_data").unwrap();
+        let original = data.read_scalar::<VarLenUnicode>().unwrap();
+        let mut record: serde_json::Value = serde_json::from_str(original.as_str()).unwrap();
+        record["evaluation"]["source"] = "FutureLibrary".into();
+        data.write_scalar(&record.to_string().parse::<VarLenUnicode>().unwrap())
+            .unwrap();
+    }
+    let reopened = load_project(&path).unwrap();
+    assert!(reopened.load_notice.unwrap().contains("FutureLibrary"));
+    assert_eq!(
+        reopened.endf_cache[0].1.evaluation.source,
+        crate::records::EvaluationSource::Unknown
+    );
 }

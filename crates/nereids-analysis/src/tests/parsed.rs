@@ -41,6 +41,23 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
         invalid.replace_range(start..start + width, &format!("{:width$}", -1));
         let error = parse_endf(&invalid).unwrap_err().to_string();
         assert!(error.contains(&format!("negative {name}")), "{error}");
+        if matches!(name, "NLIB" | "NMOD" | "LREL" | "NVER") {
+            let mut invalid: String = text.split_inclusive('\n').take(4).collect();
+            let lrp = text.split_inclusive('\n').next().unwrap().len() + 22;
+            invalid.replace_range(lrp..lrp + 11, "          0");
+            invalid.replace_range(start..start + width, "unreadable ");
+            let mut messages = Vec::new();
+            let parsed =
+                nereids_endf::parser::parse_endf_with_warnings(&invalid, |w| messages.push(w))
+                    .unwrap();
+            assert!(messages.iter().any(|s| s.contains(name)));
+            let entry = parsed.evaluation;
+            match name {
+                "NLIB" => assert_eq!((entry.nlib, entry.nmod), (None, Some(0))),
+                "NMOD" => assert_eq!((entry.nlib, entry.nmod), (Some(0), None)),
+                _ => assert_eq!((entry.lrel, entry.nver), (None, None)),
+            }
+        }
     }
     let mut legacy = text.to_owned();
     let start = text
@@ -48,9 +65,7 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
         .take(3)
         .map(str::len)
         .sum::<usize>();
-    for offset in [22, 55] {
-        legacy.replace_range(start + offset..start + offset + 11, "OLD FORMAT ");
-    }
+    legacy.replace_range(start..start + 66, &format!("{:<66}", "OLD FORMAT"));
     let mut warnings = Vec::new();
     let old =
         nereids_endf::parser::parse_endf_with_warnings(&legacy, |w| warnings.push(w)).unwrap();
@@ -303,6 +318,14 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let partial = load_project(&path).unwrap();
     let entry = &partial.reports.fit.as_ref().unwrap().provenance.evaluations[0].evaluation;
     assert_eq!(entry.source, EvaluationSource::Unknown);
+    assert!(
+        partial
+            .load_notice
+            .as_deref()
+            .is_some_and(|s| s.contains(r#""Unrecognized""#) && s.contains("Unknown")),
+        "{:?}",
+        partial.load_notice
+    );
     assert!(!entry.embedded);
     assert_eq!(
         entry.sha256,

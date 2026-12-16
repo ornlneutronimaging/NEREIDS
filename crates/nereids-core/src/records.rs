@@ -67,10 +67,15 @@ impl ScatteringLimit {
             } else {
                 "Check the free-atom approximation for solids below 5 eV."
             };
+            let energy = if minimum_ev.abs() < 1e-4 && minimum_ev != 0. {
+                format!("{minimum_ev:.5e}")
+            } else {
+                format!("{minimum_ev:.6}").trim_end_matches('0').trim_end_matches('.').to_owned()
+            };
             Self {
                 minimum_ev,
                 warning: format!(
-                    "{caution} Minimum energy: {minimum_ev} eV. Bound-atom and coherent scattering are not modelled (ENDF-102 §7.1)."
+                    "{caution} Minimum energy: {energy} eV. Bound-atom and coherent scattering are not modelled (ENDF-102 §7.1)."
                 ),
             }
         })

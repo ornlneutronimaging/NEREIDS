@@ -194,6 +194,11 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
         Some("Supplied transmission weights cannot be checked against the original counts.".into());
     Arc::make_mut(&mut report.provenance).scattering_limit =
         nereids_core::records::ScatteringLimit::at(3.);
+    Arc::make_mut(&mut report.provenance).temperature_model = "map model".into();
+    assert_ne!(state.temperature_model, "map model");
+    let mut temperature = report.estimates[&report.names[0]].clone();
+    temperature.value.fill(310.);
+    report.estimates.insert("temperature".into(), temperature);
     let original = tempfile::tempdir().unwrap();
     state.export_directory = Some(original.path().to_owned());
     state.export_format = crate::state::ExportFormat::Markdown;
@@ -204,6 +209,18 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     feedback::export(state);
     {
         let file = hdf5::File::open(archive.path().join("nereids_results.hdf5")).unwrap();
+        let model = file
+            .dataset("temperature")
+            .unwrap()
+            .attr("temperature_model")
+            .unwrap();
+        assert_eq!(
+            model
+                .read_scalar::<hdf5::types::VarLenUnicode>()
+                .unwrap()
+                .as_str(),
+            "map model"
+        );
         let current = state.spatial_result.as_ref().unwrap();
         let records = current.report.as_ref().unwrap();
         let read = |key: &str| file.dataset(key).unwrap().read_raw::<u8>().unwrap();
