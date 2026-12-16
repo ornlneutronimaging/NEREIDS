@@ -21,7 +21,13 @@ impl KernelCoverage {
             .unwrap_or_default()
     }
 
-    fn check(&self, table: &str, refs: &[f64], low: f64, high: f64) -> Result<(), ResolutionError> {
+    pub(super) fn check(
+        &self,
+        table: &str,
+        refs: &[f64],
+        low: f64,
+        high: f64,
+    ) -> Result<(), ResolutionError> {
         let (a, b) = (refs[0], refs[refs.len() - 1]);
         if low >= a && high <= b {
             return Ok(());
@@ -57,13 +63,16 @@ impl Resolution {
     pub fn coverage(&self) -> Option<&KernelCoverage> {
         match self {
             Self::Tabulated(t) => Some(&t.coverage),
+            Self::IkedaCarpenter(t) => Some(&t.coverage),
             _ => None,
         }
     }
 
     pub fn set_coverage(&mut self, policy: KernelCoverage) {
-        if let Self::Tabulated(t) = self {
-            Arc::make_mut(t).coverage = policy;
+        match self {
+            Self::Tabulated(t) => Arc::make_mut(t).coverage = policy,
+            Self::IkedaCarpenter(t) => Arc::make_mut(t).coverage = policy,
+            Self::Gaussian(_) => {}
         }
     }
 
@@ -73,6 +82,7 @@ impl Resolution {
                 t.coverage
                     .check("tabulated response", t.ref_energies(), low, high)
             }
+            Self::IkedaCarpenter(t) => t.check_range(low, high),
             _ => Ok(()),
         }
     }
