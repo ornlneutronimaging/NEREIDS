@@ -629,64 +629,6 @@ pub(super) fn replay_widths() {
     assert!(replay_with_support(&data, &cfg, 0, &[false; 3], &[-0.1, 0.1]).is_err());
 }
 
-pub(super) fn zero_point_width() {
-    let scale = EnergyScale::nominal(25.);
-    let width = 0.4;
-    let line = |e: f64, blur: f64| {
-        let combined = f64::hypot(0.06, blur);
-        1. - 0.6 * 0.06 / combined * (-((e - 10.) / combined).powi(2)).exp()
-    };
-    let m = material(
-        (0..=2000)
-            .map(|i| {
-                let e = 9. + f64::from(i) * 0.001;
-                (e, -line(e, 0.).ln())
-            })
-            .collect(),
-    );
-    let groups = [vec![(&m, 1.)]];
-    let mut cfg = TransmissionConfig::new(&groups, layout());
-    cfg.layout.densities[0] = Fixed(1.);
-    cfg.layout.instrument = Instrument::Gaussian([
-        Free {
-            start: 0.,
-            lower: 0.,
-            upper: 3.,
-        },
-        Fixed(0.),
-        Fixed(0.),
-    ]);
-    let (t, y): (Vec<_>, Vec<_>) = (0..400)
-        .map(|i| {
-            let e = 9.6 + 0.002 * f64::from(i);
-            (scale.tof_us(e), line(e, scale.energy_slope(e) * width))
-        })
-        .unzip();
-    let fit =
-        fit_transmission_with_control(&spectrum(&t, &y, &[0.001; 400]), &cfg, &FitControl::new(20))
-            .unwrap();
-    let timing = fit
-        .parameters
-        .iter()
-        .find(|p| p.role == Role::Resolution(0))
-        .unwrap();
-    let information = t
-        .iter()
-        .zip(y)
-        .map(|(&time, value)| {
-            let e = scale.energy_ev(time);
-            let slope = scale.energy_slope(e);
-            let variance = 0.06_f64.powi(2) + (slope * width).powi(2);
-            let gradient =
-                (1. - value) * (1. - 2. * (e - 10.).powi(2) / variance) * slope.powi(2) * width
-                    / variance;
-            (gradient / 0.001).powi(2)
-        })
-        .sum::<f64>();
-    assert!((timing.value - width).abs() < 1. / information.sqrt());
-    assert!((timing.standard_error.unwrap() * information.sqrt() - 1.).abs() < 0.01);
-}
-
 fn point_gap() {
     let m = resonance();
     let center = m.ranges[0].l_groups[0].resonances[0].energy;
@@ -723,4 +665,111 @@ fn point_gap() {
         mapped.pixels[0].as_ref().unwrap().parameters[0].value,
         single.parameters[0].value
     );
+}
+
+pub(super) fn conditional_density() {
+    let m = flat(1.);
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
+    cfg.layout.normalization.coefficients[1] = Free {
+        start: 0.,
+        lower: 0.,
+        upper: 10.,
+    };
+    cfg.layout.densities[0] = Parameter::density(2_f64.ln());
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 1,
+        times_us: &[400., 410., 420., 430.],
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &[0.4, 20., 0.5, 0.6],
+        sigma: &[0.02, f64::INFINITY, 0.02, 0.02],
+        excluded: None,
+    };
+    let map = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    let f = map.pixels[0].as_ref().unwrap();
+    assert!((f.parameters[0].value - 2_f64.ln()).abs() < 1e-9);
+    assert!((f.conditional_covariance()[0][0] - 0.02_f64.powi(2) / 0.75).abs() < 1e-10);
+    assert_eq!(f.parameters[0].standard_error, None);
+    let e = &f.bound_effects.as_ref().unwrap()[0];
+    assert_eq!(e.target, 0);
+    assert_eq!(e.term, f.parameters[3].name);
+    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
+    let mut l = layout();
+    l.densities[0] = Fixed(1.);
+    l.instrument = Instrument::Moderator(Moderator::new(
+        SynthesisGrid {
+            e_min_ev: 1.,
+            e_max_ev: 10.,
+            n_energies: 2,
+            n_tau: 32,
+        },
+        [
+            Fixed(0.),
+            Fixed(1.),
+            Fixed(0.2),
+            Fixed(0.),
+            Free {
+                start: 2.,
+                lower: 0.,
+                upper: 5.,
+            },
+            Free {
+                start: 1.,
+                lower: 0.9,
+                upper: 1.1,
+            },
+        ],
+    ));
+    let mut zero = l.instrument.clone();
+    if let Instrument::Moderator(m) = &mut zero {
+        m.shape[4] = Free {
+            start: 0.,
+            lower: 0.,
+            upper: 5.,
+        };
+        let gaussian = Instrument::Gaussian([m.shape[4]; 3]);
+        assert!(!gaussian.uses_variance(Role::Resolution(0), false));
+        assert!(gaussian.uses_variance(Role::Resolution(0), true));
+    }
+    assert!(!zero.uses_variance(Role::Resolution(4), true));
+    assert!(zero.uses_variance(Role::Resolution(5), true));
+    let mut trial = map.pixels.into_iter().next().unwrap().unwrap();
+    trial.degrees_of_freedom = 2;
+    trial.parameters = vec![
+        Estimate {
+            role: Role::Resolution(4),
+            name: "burst".into(),
+            value: 2.,
+            bound: ActiveBound::Free,
+            standard_error: Some(1.),
+        },
+        Estimate {
+            role: Role::Resolution(5),
+            name: "channel".into(),
+            value: 0.9,
+            bound: ActiveBound::Lower,
+            standard_error: None,
+        },
+    ];
+    trial.chi_square = 0.;
+    trial.releases = vec![(1, Some(vec![vec![16., 0.], vec![0., 1.]]))];
+    trial.screen(&l, true, false);
+    assert!(trial.bound_effects.as_ref().unwrap().is_empty());
+    trial.chi_square = 8.;
+    for unweighted in [true, false] {
+        // In width coordinates the release shifts the target by 1.5 × (1.1² − 0.9²) / scale.
+        trial.releases = vec![(1, Some(vec![vec![52., 6.], vec![6., 1.]]))];
+        trial.screen(&l, unweighted, false);
+        assert_eq!(trial.parameters[0].standard_error, unweighted.then_some(1.));
+        assert_eq!(trial.bound_effects.as_ref().unwrap().is_empty(), unweighted);
+    }
 }

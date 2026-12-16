@@ -187,6 +187,19 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
     region: Option<(&RegionNuisance<'_>, Option<RegionSpectrum>)>,
     control: &FitControl,
     read: impl Fn(usize) -> Result<(V, V, Option<M>), TransmissionError> + Sync,
+    sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
+) -> Result<SpectrumFit, TransmissionError> {
+    visit_transmission_pixels_scaled(axis, config, progress, region, control, false, read, sink)
+}
+
+pub fn visit_transmission_pixels_scaled<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send>(
+    axis: PixelAxis<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<(&RegionNuisance<'_>, Option<RegionSpectrum>)>,
+    control: &FitControl,
+    unweighted: bool,
+    read: impl Fn(usize) -> Result<(V, V, Option<M>), TransmissionError> + Sync,
     mut sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
 ) -> Result<SpectrumFit, TransmissionError> {
     let n = axis.times.len();
@@ -333,7 +346,10 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
                 }
                 &*exceptional
             };
-            let result = fit_cached(&data, config, levels, Some(&domain), local);
+            let result = fit_cached(&data, config, levels, Some(&domain), local).map(|mut fit| {
+                fit.screen(&config.layout, unweighted, data.bin_edges_us.is_none());
+                fit
+            });
             Ok((values, result))
         },
         |i, result: Result<_, TransmissionError>| match result {

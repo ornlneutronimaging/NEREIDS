@@ -153,3 +153,62 @@ pub(super) fn line_coverage(
             .collect(),
     )
 }
+
+impl TransmissionFit {
+    pub fn conditional_covariance(&self) -> &[Vec<f64>] {
+        &self.covariance
+    }
+
+    pub(super) fn screen(&mut self, layout: &Layout, unweighted: bool, points: bool) {
+        use nereids_core::records::BoundEffect;
+        let scale = if unweighted {
+            (self.degrees_of_freedom > 0)
+                .then(|| (self.chi_square / self.degrees_of_freedom as f64).sqrt())
+        } else {
+            Some(1.)
+        };
+        let targets: Vec<_> = self
+            .parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.standard_error.map(|s| (i, s * s)))
+            .collect();
+        let mut effects = vec![];
+        let entries = layout.free_parameters();
+        for (j, mut covariance) in std::mem::take(&mut self.releases) {
+            let (role, _, (lo, hi)) = entries[j];
+            let name = &self
+                .parameters
+                .iter()
+                .find(|p| p.role == role)
+                .unwrap()
+                .name;
+            if let Some(c) = &mut covariance {
+                for (k, &(i, _)) in targets.iter().enumerate() {
+                    if layout
+                        .instrument
+                        .uses_variance(self.parameters[i].role, points)
+                    {
+                        c[k][k] /= (2. * self.parameters[i].value).powi(2);
+                    }
+                }
+            }
+            let width = if layout.instrument.uses_variance(role, points) {
+                hi.powi(2) - lo.max(0.).powi(2)
+            } else {
+                hi - lo
+            };
+            effects.extend(BoundEffect::check(
+                name,
+                width,
+                scale,
+                &targets,
+                covariance.as_deref(),
+            ));
+        }
+        for e in &effects {
+            self.parameters[e.target].standard_error = None;
+        }
+        self.bound_effects = Some(effects);
+    }
+}

@@ -324,7 +324,9 @@ fn report(
         .parameters
         .iter()
         .enumerate()
-        .filter_map(|(i, p)| p.standard_error.map(|_| i))
+        .filter_map(|(i, p)| {
+            (p.bound == ActiveBound::Free && !f.undetermined.contains(&p.role)).then_some(i)
+        })
         .collect();
     let mut covariance = vec![vec![None; estimates.len()]; estimates.len()];
     for (&i, row) in indices.iter().zip(&f.covariance) {
@@ -630,7 +632,7 @@ pub(super) fn map(
     let domain = out.domain_excluded.clone();
     let mut control = crate::run::parallel_control(input.settings, &|_, _, _| false);
     control.relative_weights = input.unweighted();
-    let (regional, held) = visit_transmission_pixels_with_spectrum(
+    let (regional, held) = visit_transmission_pixels_scaled(
         PixelAxis {
             count: valid.len(),
             times: &input.times,
@@ -644,6 +646,7 @@ pub(super) fn map(
         },
         nuisance.as_ref().map(|r| (r, pooled)),
         &control,
+        out.unweighted,
         |i| {
             let (y, x) = valid[i];
             let mut flags = input.excluded.clone();
