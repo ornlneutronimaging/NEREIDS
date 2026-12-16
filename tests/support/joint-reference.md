@@ -548,3 +548,15 @@ the upper triangle of the exact cross product has rows (128, 64, 192),
 (64, 128) and (448). With the intercept capped at 0.5 and both starts at
 zero, the fitted slope is 1.5 with variance 1/64. The residual sum
 of squares falls from 448 to 144.
+
+### Parallel pixel evaluation
+
+The worker count follows the fit control. Results enter the bound
+solver and shared reduction in pixel order. With failures at indices
+3 and 5, the first reported index is 3. A pair of unequal masks must
+give identical serialized reports with one and two workers.
+
+At a conditional center equal to the accepted trial the local
+displacement is zero. At a center equal to the starting point the
+initial score is available. Other centers require a model evaluation
+at the proposed shared values and the starting local values.
