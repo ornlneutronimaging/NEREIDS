@@ -8,6 +8,7 @@ use nereids_transmission::{Instrument, Parameter as T};
 pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project::ProjectSnapshot) {
     use hdf5::types::VarLenUnicode;
     super::parsed::diagnostic_reports(path, saved);
+    damaged_checks(path);
     let copy = path.with_file_name("reports.h5");
     std::fs::copy(path, &copy).unwrap();
     super::parsed::parsed_evaluation_reports_round_trip();
@@ -687,5 +688,58 @@ fn same_map(serial: &MapReport, parallel: &MapReport) {
         assert_eq!(bits(&a.standard_error), bits(&b.standard_error));
         assert_eq!(a.bound, b.bound);
         assert_eq!(a.determined, b.determined);
+    }
+}
+
+fn damaged_checks(path: &std::path::Path) {
+    use nereids_io::project::{read_project_review, save_project};
+    let copy = path.with_file_name("inconsistent.h5");
+    let mut data = load_project(path).unwrap();
+    let fit = Arc::make_mut(data.reports.fit.as_mut().unwrap());
+    let original = fit.pixel_checks.take();
+    let mut bad = data.reports.map.as_ref().unwrap().pixel_checks[&0].clone();
+    bad.conditional_covariance[0] = -1.;
+    fit.pixel_checks = Some(bad.clone());
+    assert!(save_project(&copy, &data).is_err());
+    Arc::make_mut(data.reports.fit.as_mut().unwrap()).pixel_checks = original;
+    let map = Arc::make_mut(data.reports.map.as_mut().unwrap());
+    let expected = map.statistic.clone();
+    let mut unknown = map.pixel_checks[&0].clone();
+    unknown.bound_effects.push(BoundEffect {
+        target: 0,
+        term: "absent".into(),
+        reason: ReleaseFailure::Sensitive,
+    });
+    for check in [bad, unknown] {
+        Arc::make_mut(data.reports.map.as_mut().unwrap())
+            .pixel_checks
+            .insert(0, check);
+        assert!(save_project(&copy, &data).is_err());
+    }
+    std::fs::copy(path, &copy).unwrap();
+    {
+        let file = hdf5::File::open_rw(&copy).unwrap();
+        let key = "results/map_report/pixel_checks";
+        let bytes = file.dataset(key).unwrap().read_raw::<u8>().unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        let (a, b) = text.split_once("\"conditional_covariance\":[").unwrap();
+        let (_, end) = b.split_once(']').unwrap();
+        let broken = format!("{a}\"conditional_covariance\":[-1]{end}");
+        file.unlink(key).unwrap();
+        file.new_dataset_builder()
+            .with_data(broken.as_bytes())
+            .create(key)
+            .unwrap();
+    }
+    let ordinary = load_project(&copy).unwrap();
+    let review = read_project_review(&copy, |p| defaults::fit(vec![], p)).unwrap();
+    for (notice, reports) in [
+        (ordinary.load_notice, ordinary.reports),
+        (review.notice, review.reports),
+    ] {
+        assert!(notice.unwrap().contains("diagnostic"));
+        let map = reports.map.unwrap();
+        assert_eq!(map.statistic, expected);
+        assert!(map.pixel_checks.is_empty() && reports.fit.is_some());
     }
 }

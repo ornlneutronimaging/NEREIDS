@@ -37,12 +37,15 @@ pub struct ProjectReports {
     pub calibration: Option<CalibrationReport>,
 }
 
+mod checks;
+
 fn valid_fit(f: &FitReport) -> bool {
     let bins = f.predicted.len();
     let expected_bins = f.provenance.axis.values.len().checked_sub(usize::from(
         f.provenance.axis.kind == crate::spectrum::SpectrumValueKind::BinEdges,
     ));
     expected_bins == Some(bins)
+        && f.pixel_checks.as_ref().is_none_or(|c| checks::fit(f, c))
         && f.residuals.values.len() == bins
         && match (&f.counts, f.provenance.settings.path) {
             (Some(c), crate::settings::FitPath::Counts) => [
@@ -64,7 +67,7 @@ fn validate_fit(fit: Option<&FitReport>) -> Result<(), IoError> {
     if fit.is_some_and(|f| !valid_fit(f)) {
         return Err(hdf5_err(
             "results/fit_report",
-            "inconsistent spectrum dimensions or fit path",
+            "inconsistent spectrum dimensions, fit path or diagnostics",
         ));
     }
     Ok(())
@@ -79,11 +82,12 @@ fn validate_map(map: Option<&MapReport>) -> Result<(), IoError> {
             || m.status
                 .iter()
                 .any(|&v| crate::records::pixel_status::decode(v).is_err())
+            || m.pixel_checks.iter().any(|(&i, c)| !checks::map(m, i, c))
             || m.complete != (!m.status.iter().any(|&s| s == 8))
         {
             return Err(hdf5_err(
                 "results/map_report",
-                "inconsistent detector dimensions, pixel identities or fit counts",
+                "inconsistent detector dimensions, pixel identities, diagnostics or fit counts",
             ));
         }
     }
@@ -177,10 +181,13 @@ fn read_with<T: DeserializeOwned>(
     decode(&bytes).map(Some).map_err(|e| hdf5_err(path, e))
 }
 
-pub(super) fn save(file: &hdf5::File, r: &ProjectReports) -> Result<(), IoError> {
+pub(super) fn validate(r: &ProjectReports) -> Result<(), IoError> {
     validate_fit(r.fit.as_deref())?;
     validate_map(r.map.as_deref())?;
-    validate_calibration(r.calibration.as_ref())?;
+    validate_calibration(r.calibration.as_ref())
+}
+
+pub(super) fn save(file: &hdf5::File, r: &ProjectReports) -> Result<(), IoError> {
     write(file, "results/inputs", r.inputs.as_ref())?;
     write(file, "results/fit_report", r.fit.as_deref())?;
     if let Some(map) = &r.map {
@@ -225,10 +232,38 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
             other => other,
         },
     );
+    let mut dropped = 0;
+    let fit = fit.map(|mut f: Option<FitReport>| {
+        if let Some(f) = &mut f
+            && f.pixel_checks.as_ref().is_some_and(|c| !checks::fit(f, c))
+        {
+            f.pixel_checks = None;
+            dropped += 1;
+        }
+        f
+    });
+    let map = super::map::read(file, &mut dropped).and_then(|mut m| {
+        if let Some(m) = &mut m {
+            let mut records = std::mem::take(&mut m.pixel_checks);
+            validate_map(Some(m))?;
+            let size = records.len();
+            records.retain(|&i, c| checks::map(m, i, c));
+            dropped += size - records.len();
+            m.pixel_checks = records;
+        }
+        Ok(m)
+    });
+    if dropped > 0 {
+        let s = notice.get_or_insert_with(String::new);
+        if !s.is_empty() {
+            s.push(' ');
+        }
+        s.push_str("Some saved diagnostics were unreadable or inconsistent and have been omitted.");
+    }
     ProjectReports {
         inputs: recover(notice, read(file, "results/inputs"), |_| Ok(())),
         fit: recover(notice, fit, validate_fit).map(Arc::new),
-        map: recover(notice, super::map::read(file), validate_map).map(Arc::new),
+        map: recover(notice, map, |_| Ok(())).map(Arc::new),
         map_rois: recover(notice, read(file, "results/map_rois"), |_| Ok(())),
         calibration: recover(
             notice,

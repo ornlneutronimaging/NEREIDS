@@ -467,7 +467,14 @@ fn independent_panel_settings_and_session_calibration() {
             .unlink("config/temperature_entered")
             .unwrap();
         let mut loaded = AppState::default();
+        loaded.archived_checks = Some(std::sync::Arc::new(crate::state::ArchivedChecks {
+            names: vec![],
+            shape: (1, 1),
+            path: nereids_analysis::FitPath::Counts,
+            pixels: Default::default(),
+        }));
         state_from_snapshot(load_project(&external).unwrap(), &mut loaded, &external).unwrap();
+        assert!(loaded.archived_checks.is_none());
         assert!(loaded.exposure().is_err());
         assert_eq!(loaded.temperature_k, (!fit).then_some(t));
         assert_eq!(

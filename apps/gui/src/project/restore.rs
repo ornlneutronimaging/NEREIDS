@@ -765,6 +765,7 @@ pub(super) fn state_from_snapshot(
         state.notices.info(status);
     }
 
+    state.archived_checks = None;
     state.cached_session = None;
     state.clear_dirty();
 

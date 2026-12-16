@@ -461,6 +461,7 @@ pub fn save_project_with_data(
     embedded: Option<&EmbeddedData<'_>>,
 ) -> Result<(), IoError> {
     snap.isotope_compositions()?;
+    reports::validate(&snap.reports)?;
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

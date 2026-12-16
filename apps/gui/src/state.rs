@@ -127,9 +127,9 @@ pub(crate) struct AppState {
     pub(crate) show_isotope_track_picker: bool,
     /// Hidden isotope markers indexed by atomic and mass number.
     pub(crate) hidden_isotope_tracks: std::collections::HashSet<(u32, u32)>,
-
     pub(crate) pixel_fit_result: Option<SpectrumDisplay>,
     pub(crate) counts_pixel: Option<Arc<nereids_analysis::CountSpectra>>,
+    pub(crate) archived_checks: Option<Arc<ArchivedChecks>>,
     pub(crate) spatial_result: Option<Arc<MapDisplay>>,
     pub(crate) map_inputs: Option<Arc<(nereids_analysis::Dataset, nereids_analysis::Isotopes)>>,
     pub(crate) map_pixel_cache: std::cell::RefCell<
@@ -639,9 +639,9 @@ impl Default for AppState {
             show_analyze_fit_info: false,
             show_isotope_track_picker: false,
             hidden_isotope_tracks: std::collections::HashSet::new(),
-
             pixel_fit_result: None,
             counts_pixel: None,
+            archived_checks: None,
             spatial_result: None,
             counts_spatial: None,
             map_inputs: None,
