@@ -622,13 +622,12 @@ fn fit_reference(
             layout: Default::default(),
             ..model.clone()
         };
-        let Some(shift) = crate::fit::grid_shift(&model, &fine, &observed, &fit)? else {
-            break (fit, None, fraction);
-        };
-        if shift <= 0.1 {
-            break (fit, Some(shift), fraction);
+        let shift = crate::fit::grid_shift(&model, &fine, &observed, &fit, data.exposure_ratio)?;
+        if shift.is_some_and(|s| s <= 0.1) || (model.level > 0 && shift.is_none()) {
+            break (fit, shift, fraction);
         }
         if model.level == 3 {
+            let shift = shift.unwrap();
             return Err(CountsError::GridNotConverged {
                 max_grid_shift: shift,
             });

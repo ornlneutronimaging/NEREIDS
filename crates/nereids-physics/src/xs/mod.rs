@@ -409,9 +409,23 @@ impl<'a> CrossSectionPlan<'a> {
         breaks
     }
 
-    /// Return resolved resonance centres and total natural widths in eV, including out-of-window poles.
+    /// Return resolved poles and tabulated extrema with their widths in eV.
     pub fn features(&self) -> Result<Vec<(f64, f64)>, CrossSectionError> {
         let mut lines = Vec::new();
+        for table in self.material.smooth.values() {
+            for w in table.points.windows(3) {
+                let [(lo, a), (e, b), (hi, c)] = [w[0], w[1], w[2]];
+                // A half-height crossing on either adjacent interval marks a sparsely sampled extremum.
+                if (b > a && b > c && a.min(c) <= b * 0.5)
+                    || (b < a && b < c && b <= a.max(c) * 0.5)
+                {
+                    let width = (e - lo).min(hi - e);
+                    if width > 0. {
+                        lines.push((e, width));
+                    }
+                }
+            }
+        }
         for range in &self.ranges {
             match &range.formalism {
                 Formalism::Limited(limited) => limited.features(&mut lines)?,

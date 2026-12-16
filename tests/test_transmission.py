@@ -576,12 +576,10 @@ def _moderator_calibration(counts_path, index, truth, *, precise=True):
         args = (np.floor(sample), np.floor(opened), edges, isotopes)
         calibrate = nereids.calibrate_counts
     else:
-        dummy = np.full(len(edges)-1, 500_000_000)
-        sigma = np.full(len(dummy), .001)
+        data = nereids.predict_binned_transmission(edges, isotopes, shape=shape, t0_us=0.,
+                                                    refinement_level=0, **common)
         common["bin_edges_us"] = edges
-        data = nereids.fit_transmission(None, dummy, sigma, isotopes,
-                                        fix_densities=True, shape=shape, t0_us=0., **common)
-        args = (None, data.predicted, sigma, isotopes)
+        args = (None, data, np.full(len(data), .001), isotopes)
         calibrate = nereids.calibrate_transmission
 
     def recover(start, bound):

@@ -11,6 +11,8 @@ pub struct PixelWorkerStopped {
 /// Single-fit iteration budget and cancellation callback.
 pub struct FitControl<'a> {
     pub max_iterations: usize,
+    /// Estimate the transmission noise scale from the residuals for grid refinement.
+    pub relative_weights: bool,
     /// Map and counts calibration worker limit, falling back to RAYON_NUM_THREADS or one.
     pub threads: Option<usize>,
     /// Receives the cumulative iteration, objective and largest fractional parameter change.
@@ -21,6 +23,7 @@ impl FitControl<'_> {
     pub fn new(max_iterations: usize) -> Self {
         Self {
             max_iterations,
+            relative_weights: false,
             threads: None,
             progress: &|_, _, _| false,
         }
@@ -58,7 +61,9 @@ impl FitControl<'_> {
         let stop = AtomicBool::new(false);
         let max_iterations = self.max_iterations;
         let cancelled = |_, _, _| stop.load(Ordering::Relaxed);
+        let relative_weights = self.relative_weights;
         let local = || FitControl {
+            relative_weights,
             max_iterations,
             threads: Some(1),
             progress: &cancelled,

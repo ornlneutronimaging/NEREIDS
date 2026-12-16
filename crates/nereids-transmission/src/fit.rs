@@ -349,7 +349,17 @@ impl<'a> Prepared<'a> {
                 (b == ActiveBound::Free && !fit.undetermined.contains(&j)).then_some(j)
             })
             .collect();
-        let mut max_grid_shift: f64 = 0.;
+        let noise = if control.relative_weights && fit.degrees_of_freedom > 0 {
+            (fit.state.chi_square / fit.degrees_of_freedom as f64).sqrt()
+        } else {
+            1.
+        };
+        let mut max_grid_shift: f64 = y
+            .iter()
+            .enumerate()
+            .filter(|(_, obs)| obs.is_some())
+            .map(|(i, _)| (finer[i] - predicted[i]).abs() / (data.sigma[i] * noise).max(1e-4))
+            .fold(0., f64::max);
         if !free.is_empty()
             && y.iter()
                 .enumerate()
@@ -378,7 +388,7 @@ impl<'a> Prepared<'a> {
                 if !shift.is_finite() {
                     return Err(TransmissionError::ArithmeticOverflow);
                 }
-                max_grid_shift = max_grid_shift.max(shift);
+                max_grid_shift = max_grid_shift.max(if noise > 0. { shift / noise } else { 0. });
             }
         }
         for (row, &i) in fit.covariance.iter_mut().zip(&free) {
@@ -415,7 +425,7 @@ impl<'a> Prepared<'a> {
             dropped_infinite_sigma: 0,
             bin_averaged: data.bin_edges_us.is_some(),
             refinement_level: level,
-            max_grid_shift: (!free.is_empty()).then_some(max_grid_shift),
+            max_grid_shift: (!free.is_empty() || max_grid_shift > 0.1).then_some(max_grid_shift),
             termination: fit.termination,
             reference_energy_ev: self.reference_energy_ev,
             predicted,
@@ -480,7 +490,9 @@ fn checked_fit<'a>(
         let fit = coarse.solve(data, &start, &fine, level, control, offset)?;
         coarse = fine;
         offset = fit.iterations;
-        if fit.max_grid_shift.is_none_or(|shift| shift <= 0.1) {
+        let pinned =
+            !start.is_empty() && fit.parameters.iter().all(|p| p.bound != ActiveBound::Free);
+        if !(pinned && level == 0) && fit.max_grid_shift.is_none_or(|shift| shift <= 0.1) {
             return Ok(fit);
         }
         if level == 5 {
