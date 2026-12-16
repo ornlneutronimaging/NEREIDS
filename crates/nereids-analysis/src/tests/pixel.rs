@@ -1,0 +1,115 @@
+use super::*;
+
+pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
+    let pixel = predict_pixel(data, isotopes, map, 0, 0).unwrap();
+    let checks = pixel.pixel_checks.unwrap();
+    assert_eq!(checks.temperature, RetryStatus::Held);
+    assert!(checks.bound_effects.is_empty());
+    assert_eq!(checks.interior, [0]);
+    let variance = match map.provenance.settings.path {
+        FitPath::Counts => 1. / 800. + 1. / 1600.,
+        FitPath::Transmission => 0.001875,
+    };
+    assert!((checks.conditional_covariance[0] - variance).abs() < 1e-11);
+    let mut saved = checks.clone();
+    let first = StartResult {
+        level: 1,
+        loss: 12.,
+        status: "stationary".into(),
+    };
+    saved.temperature = RetryStatus::Attempted(TemperatureRetry {
+        first: Ok(first),
+        compared_losses: None,
+        skipped: false,
+        requested_k: 900.,
+        effective_k: 700.,
+        second: Err("iteration limit".into()),
+        variance: Some(1.),
+        replaced: false,
+    });
+    saved.bound_effects.push(BoundEffect {
+        target: 0,
+        term: "temperature".into(),
+        reason: ReleaseFailure::Sensitive,
+    });
+    map.pixel_checks.insert(0, saved.clone());
+    let report = predict_pixel(data, isotopes, map, 0, 0).unwrap();
+    assert_eq!(report.pixel_checks.as_ref(), Some(&saved));
+    map.pixel_checks.clear();
+    assert!(
+        predict_pixel(data, isotopes, map, 0, 0)
+            .unwrap()
+            .pixel_checks
+            .is_none()
+    );
+    map.pixel_checks.insert(0, checks);
+}
+
+pub(super) fn limits(isotopes: &Isotopes, trans: FitSettings, counts: FitSettings) {
+    let cube = |v: [f64; 3]| Arc::new(ndarray::Array3::from_shape_fn((3, 1, 1), |(i, _, _)| v[i]));
+    for mut cfg in [trans, counts] {
+        let poisson = cfg.path == FitPath::Counts;
+        let d = Dataset {
+            axis: Axis {
+                values: vec![100., 101., 102., 103.],
+                kind: BinEdges,
+                unit: TofMicroseconds,
+            },
+            geometry: Geometry {
+                flight_path_m: Some(10.),
+                time_zero_us: Some(0.),
+            },
+            measurement: if poisson {
+                Measurement::Counts {
+                    sample: cube([40., 50., 60.]),
+                    open_beam: cube([100.; 3]),
+                    exposure: Exposure::Override(1.),
+                }
+            } else {
+                Measurement::Transmission {
+                    values: cube([0.4, 0.5, 0.6]),
+                    uncertainty: Uncertainty::Supplied(cube([0.02; 3])),
+                }
+            },
+            ..transmission()
+        };
+        let free = |start, lo| Param::Free {
+            bound_source: crate::BoundSource::User,
+            start,
+            lower: Some(lo),
+            upper: Some(10.),
+        };
+        cfg.spectrum.reference_ev = Some(10.);
+        cfg.spectrum.excluded = vec![false; 3];
+        cfg.spectrum.normalization[1] = free(0., 0.);
+        let (target, value, variance) = if poisson {
+            cfg.spectrum.groups[0].density = Param::Fixed(0.);
+            cfg.spectrum.normalization[0] = free(0.5, 0.01);
+            (2, 0.5, 0.25 * (1. / 150. + 1. / 300.))
+        } else {
+            (0, 2_f64.ln(), 0.02_f64.powi(2) / 0.75)
+        };
+        let calls = std::cell::RefCell::new(Vec::new());
+        let m = map(
+            &d,
+            &ndarray::arr2(&[[true]]),
+            isotopes,
+            &cfg,
+            None,
+            &|n, total, _| {
+                calls.borrow_mut().push((n, total));
+                false
+            },
+        )
+        .unwrap();
+        assert_eq!(*calls.borrow(), [(0, 1), (1, 1)]);
+        let check = &m.pixel_checks[&0];
+        assert_eq!(check.interior, [target]);
+        assert_eq!(check.bound_effects[0].target, target);
+        assert_eq!(check.bound_effects[0].term, m.names[3]);
+        assert!((check.conditional_covariance[0] - variance).abs() < 1e-10);
+        let e = &m.estimates[&m.names[target]];
+        assert!(e.standard_error[(0, 0)].is_nan());
+        assert!((e.value[(0, 0)] - value).abs() < 1e-8);
+    }
+}
