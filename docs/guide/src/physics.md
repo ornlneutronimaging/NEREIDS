@@ -34,7 +34,10 @@ values. Fission and radiation widths accept fractional values throughout 1–4. 
 agrees with the analytic one-channel neutron average to within 10⁻¹²
 relative error on the W-182 and W-184 samples at 10–100 keV.
 
-At the upper end of the last resonance range, a File 3 table that extends beyond the boundary supplies its right-hand value.
+ENDF-102 §§0.5.2.1 and 3.3.1 allow two values at a discontinuity.
+At the upper end of the last resonance range, NEREIDS chooses the
+right-hand File 3 value if its table continues beyond that energy.
+Without adjoining data the last File 2 point remains in the range.
 
 File 2 lookups require a finite energy within the table, including its endpoints.
 The plan checks AP(E) at every incident energy and absolute pole energy that uses it
@@ -52,7 +55,9 @@ NAPS=1 uses AP(E) or the constant AP if no table is present, and NAPS=2 uses
 constant AP for the channel and AP(E) for the phase. For l = 0 the width
 factor is independent of radius (D.95, D.99). For positive GN0 and D,
 the plan checks the selected channel at both ends of the covered interval
-and each interior knot. It uses the right-hand value at a step. Uncovered
+and each interior knot, even for a single-point overlap. It reports GN0
+if a positive channel factor yields a neutron width that underflows to zero.
+It uses the right-hand value at a step. Uncovered
 energies fail when sampled, including when the table and range do not overlap.
 The plan checks tabulated GF for LRF=1 and D, GN0, GG, GF and GX
 for LRF=2. Energy-independent parameters apply throughout the range (§§2.3.1, 2.4.2).
