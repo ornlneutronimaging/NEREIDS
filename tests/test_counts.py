@@ -314,6 +314,14 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
         mapped = nereids.map_counts(np.array([[[80, 200]]]), np.array([[[100, 100]]]), edges, [], **args)
         assert mapped.default_bound_parameters == mapped.fits[0, 0].default_bound_parameters == hits
         assert mapped.fits[0, 1].default_bound_parameters == []
+    from nereids.analysis import FitReport
+    stored = json.loads(json.dumps(fit._report.as_dict(), default=lambda a: a.tolist()))
+    stored["statistic"] = {stored.pop("statistic_kind"): stored["statistic"]}
+    assert FitReport(**stored).counts.sensitivity.version == 1
+    stored["counts"]["sensitivity"]["version"] = 999
+    with pytest.warns(UserWarning, match="count sensitivity"):
+        recovered = FitReport(**stored)
+    assert recovered.counts.sensitivity is None and recovered.statistic == fit._report.statistic
     assert fit.termination == "stationary"
 
     sample = np.array([500_000_000, 1_500_000_016])

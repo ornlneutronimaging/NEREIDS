@@ -157,7 +157,7 @@ pub fn fit_counts_with_control(
     config: &CountsConfig,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
-    fit_spectrum(data, calibration, config, control, Output::Reported(true))
+    fit_spectrum(data, calibration, config, control, Output::Reported)
 }
 
 /// Fit a pooled spectrum for a thickness projection without reporting its solver warnings as pixel diagnostics.
@@ -172,13 +172,14 @@ pub fn fit_counts_for_projection(
 
 #[derive(Clone, Copy)]
 pub(crate) enum Output {
-    Reported(bool),
+    Reported,
+    Pixel(bool),
     Projection,
 }
 
 impl Output {
     pub(crate) fn spectra(self) -> bool {
-        !matches!(self, Self::Reported(false))
+        !matches!(self, Self::Pixel(false))
     }
 }
 
@@ -447,6 +448,8 @@ fn solve<'a>(
     let effects = pixel
         .is_some()
         .then(|| fit.effects(&bounds, &counts_parameter_names(config, data)));
+    let sensitivity = matches!(output, Output::Reported)
+        .then(|| crate::region_error::region(data, config, &model, &fit));
     let mut result = summarize(
         &model,
         data,
@@ -456,6 +459,7 @@ fn solve<'a>(
         max_grid_shift,
         output.spectra(),
     )?;
+    result.sensitivity = sensitivity;
     if let Some(effects) = effects {
         for effect in &effects {
             if effect.target == result.densities.len() {
@@ -500,6 +504,7 @@ pub(crate) fn summarize(
         shape: None,
         temperature_retry: None,
         bound_effects: None,
+        sensitivity: None,
         termination: fit.termination.expect("successful Poisson fit"),
         fitted_calibration: None,
         max_pre_origin_fraction: fraction,
@@ -696,7 +701,7 @@ pub fn visit_counts_pixels<
                         config,
                         &mut cache.levels,
                         &observed,
-                        Output::Reported(config.keep_map_spectra),
+                        Output::Pixel(config.keep_map_spectra),
                         Some(temperature),
                         local,
                     )

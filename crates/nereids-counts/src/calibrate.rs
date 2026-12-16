@@ -664,11 +664,19 @@ fn fit_reference(
         .map(|(i, _)| i)
         .collect();
     let fitted = model.prepare(&fit.parameters)?;
+    let mut sensitivity = matches!(output, Some(Output::Reported))
+        .then(|| crate::region_error::region(data, config, &model, &fit));
     for i in 0..model.geometry.len() {
         if reference.variance(i) {
             fit.parameters[i] = fit.parameters[i].sqrt();
             if fit.active_bounds[i].is_none() {
                 let scale = 2. * fit.parameters[i];
+                if let Some(record) = &mut sensitivity {
+                    let target = &mut record.targets[i];
+                    target.robust_se = target.robust_se.map(|s| s / scale);
+                    target.imbalance = target.imbalance.map(|s| s / scale);
+                    target.lag_products = target.lag_products.map(|a| a.map(|v| v / scale.powi(2)));
+                }
                 for column in &mut fit.covariance[i] {
                     *column = column.map(|x| x / scale);
                 }
@@ -738,6 +746,10 @@ fn fit_reference(
             max_grid_shift,
             keep,
         )?;
+        counts.sensitivity = sensitivity.map(|mut record| {
+            record.targets = order.iter().map(|&i| record.targets[i].clone()).collect();
+            record
+        });
         counts.max_pre_origin_fraction = fraction;
         counts
             .parameter_names

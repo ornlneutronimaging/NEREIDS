@@ -237,6 +237,8 @@ pub struct FitReport {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CountSpectra {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<CountSensitivity>,
     pub expected_open: Vec<f64>,
     pub expected_sample: Vec<f64>,
     pub open: Vec<u64>,
@@ -700,3 +702,6 @@ pub struct CollisionPeak {
     pub energy_ev: f64,
     pub value: f64,
 }
+
+mod sensitivity;
+pub use sensitivity::*;

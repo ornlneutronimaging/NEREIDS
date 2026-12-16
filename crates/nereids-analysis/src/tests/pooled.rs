@@ -394,3 +394,116 @@ fn projection_warnings(isotopes: &Isotopes, mut settings: FitSettings) {
     assert_eq!(n, 26);
     assert!((pooled / (bound * 13_f64.sqrt()) - 1.).abs() < 5e-4);
 }
+
+pub(super) fn saved_scores(fixture: &std::path::Path, fit: &FitReport, dir: &std::path::Path) {
+    use nereids_io::project::{read_project_review, save_project};
+    let mut data = load_project(fixture).unwrap();
+    let file = dir.join("score.h5");
+    data.reports.fit = Some(Arc::new(fit.clone()));
+    save_project(&file, &data).unwrap();
+    let mut bad = fit.clone();
+    let s = Arc::make_mut(bad.counts.as_mut().unwrap())
+        .sensitivity
+        .as_mut()
+        .unwrap();
+    assert!(s.consistent(&fit.estimates, &fit.covariance_names, fit.predicted.len()));
+    let mut broken = s.clone();
+    broken.pairs[1] = s.bins;
+    assert!(!broken.consistent(&fit.estimates, &fit.covariance_names, fit.predicted.len()));
+    broken = s.clone();
+    broken.targets.pop();
+    assert!(!broken.consistent(&fit.estimates, &fit.covariance_names, fit.predicted.len()));
+    s.targets[0].robust_se = Some(-1.);
+    data.reports.fit = Some(Arc::new(bad));
+    assert!(save_project(&dir.join("invalid.h5"), &data).is_err());
+    hdf5::File::open_rw(&file)
+        .unwrap()
+        .group("results/fit_report/counts/sensitivity/version")
+        .unwrap()
+        .attr("value")
+        .unwrap()
+        .write_scalar(&999u64)
+        .unwrap();
+    let full = load_project(&file).unwrap();
+    let review = read_project_review(&file, |p| defaults::fit(vec![], p)).unwrap();
+    for (notice, reports) in [
+        (full.load_notice, full.reports),
+        (review.notice, review.reports),
+    ] {
+        let saved = reports.fit.unwrap();
+        assert!(notice.unwrap().contains("diagnostic"));
+        assert_eq!(saved.predicted, fit.predicted);
+        assert!(saved.counts.as_ref().unwrap().sensitivity.is_none());
+    }
+}
+
+pub(super) fn saved_support() {
+    use nereids_io::project::{read_project_review, save_project};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/gui/tests/data/single-pixel.h5");
+    let mut p = load_project(&path).unwrap();
+    let isotopes = Isotopes::from([((26, 56), Arc::new(p.endf_cache[0].1.clone()))]);
+    let mut d = transmission();
+    d.geometry = Geometry {
+        time_zero_us: Some(0.),
+        flight_path_m: Some(10.),
+    };
+    d.axis = Axis {
+        values: (0..=32).map(|i| 405. + 5. * i as f64).collect(),
+        unit: TofMicroseconds,
+        kind: BinEdges,
+    };
+    d.measurement = Measurement::Counts {
+        sample: Arc::new(Array3::from_shape_fn((32, 1, 1), |(i, _, _)| {
+            50. + (i % 2) as f64
+        })),
+        open_beam: Arc::new(Array3::from_elem((32, 1, 1), 100.)),
+        exposure: Exposure::Override(1.),
+    };
+    p.counts.instrument = Some(TransmissionInstrument::NoBroadening);
+    p.measured_edges_us = Some(d.axis.values.clone());
+    p.sample_data = None;
+    p.open_beam_data = None;
+    p.counts.spectrum.excluded = (0..32).map(|i| i == 4).collect();
+    let mut result = fit(
+        &d,
+        &Selection::Pixel(0, 0),
+        &isotopes,
+        &p.counts,
+        None,
+        &|_, _, _| false,
+    )
+    .unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("support.h5");
+    p.reports.fit = Some(Arc::new(result.clone()));
+    save_project(&file, &p).unwrap();
+    let s = Arc::make_mut(result.counts.as_mut().unwrap())
+        .sensitivity
+        .as_mut()
+        .unwrap();
+    assert_eq!(s.pairs, [29, 28]);
+    s.pairs[0] = 30;
+    assert!(s.consistent(&result.estimates, &result.covariance_names, 32));
+    p.reports.fit = Some(Arc::new(result.clone()));
+    assert!(save_project(&tmp.path().join("inconsistent.h5"), &p).is_err());
+    let dataset = "results/fit_report/counts/sensitivity/pairs/values";
+    hdf5::File::open_rw(&file)
+        .unwrap()
+        .dataset(dataset)
+        .unwrap()
+        .write_raw(&[30u64, 28])
+        .unwrap();
+    let full = load_project(&file).unwrap();
+    let review = read_project_review(&file, |p| defaults::fit(vec![], p)).unwrap();
+    for (notice, reports) in [
+        (full.load_notice, full.reports),
+        (review.notice, review.reports),
+    ] {
+        let saved = reports.fit.unwrap();
+        assert!(notice.unwrap().contains("diagnostic"));
+        assert_eq!(saved.predicted, result.predicted);
+        assert_eq!(saved.residuals.values, result.residuals.values);
+        assert!(saved.counts.as_ref().unwrap().sensitivity.is_none());
+    }
+}
