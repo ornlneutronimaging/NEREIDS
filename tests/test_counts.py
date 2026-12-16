@@ -71,7 +71,7 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     import h5py
     project_path = Path(__file__).resolve().parents[1] / "crates/nereids-io/tests/data/project-v21.h5"
     with h5py.File(project_path) as project:
-        assert set(gaussian) == set(project["results/calibration_report/calibration"])
+        assert set(gaussian) == set(project["results/calibration_report/calibration"]) | {"reference_support"}
     table = tmp_path / "delay.txt"
     table.write_text("triangular\n-----\n50.0 0\n-1 0\n0 1\n1 0\n\n100.0 0\n-1 0\n0 1\n1 0\n")
     resolution = nereids.load_resolution(str(table), 10.)
