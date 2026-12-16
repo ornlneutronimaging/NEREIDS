@@ -14,6 +14,7 @@ type Spectra = (Vec<Vec<f64>>, Vec<Vec<f64>>);
 thread_local! { pub(crate) static SPECTRUM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 pub(crate) struct Prepared<'a> {
+    thermal: Option<(Calibration, usize)>,
     edges: Vec<f64>,
     nominal: EnergyScale,
     minimum_energy_ev: f64,
@@ -230,8 +231,10 @@ impl<'a> Prepared<'a> {
         let mut run_starts = Vec::new();
         let mut first_bins = Vec::new();
         let mut minimum_energy_ev = f64::INFINITY;
-        let ceiling =
-            doppler::EvaluationEnd::common(plans.iter().flatten().map(|(p, _)| p.as_ref()))?;
+        let ceiling = doppler::EvaluationEnd::common(
+            plans.iter().flatten().map(|(p, _)| p.as_ref()),
+            config.temperature.initial,
+        )?;
         for (start, end) in runs {
             let quadrature = if let Some(base) = layout {
                 base.quadratures[quadratures.len()].translated_sample(
@@ -316,6 +319,10 @@ impl<'a> Prepared<'a> {
             )?)
         };
         Ok(Self {
+            thermal: config
+                .temperature
+                .free()
+                .then(|| (calibration.clone(), level)),
             nominal,
             minimum_energy_ev,
             edges,
@@ -337,14 +344,6 @@ impl<'a> Prepared<'a> {
 impl<'a> CountsModel<'a> {
     pub(crate) fn minimum_energy_ev(&self) -> f64 {
         self.prepared.minimum_energy_ev
-    }
-
-    pub(crate) fn max_pre_origin_fraction(&self) -> f64 {
-        self.prepared
-            .quadratures
-            .iter()
-            .map(|q| q.max_pre_origin_fraction)
-            .fold(0., f64::max)
     }
 
     #[cfg(test)]
@@ -473,6 +472,9 @@ impl<'a> CountsModel<'a> {
         p: &[f64],
         derivatives: bool,
     ) -> Result<(Vec<f64>, Vec<Vec<f64>>), CountsError> {
+        if self.moving(p) {
+            return self.thermal(p, derivatives);
+        }
         self.evaluate_on(p, derivatives, &self.prepared.quadratures)
     }
     fn evaluate_on(

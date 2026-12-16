@@ -29,6 +29,7 @@ pub struct SourceSpectrum<'a> {
     breaks: Vec<f64>,
     features: Vec<(f64, f64)>,
     extent: [f64; 2],
+    u: f64,
     level: usize,
     cache: Mutex<Cache>,
 }
@@ -113,6 +114,7 @@ impl<'a> SourceSpectrum<'a> {
             breaks,
             features,
             extent,
+            u,
             level,
             cache: Mutex::default(),
         })
@@ -215,6 +217,7 @@ impl<'a> SourceSpectrum<'a> {
         if energy <= 0. || !energy.is_finite() {
             return Err(CrossSectionError::InvalidEnergy(energy));
         }
+        super::coverage::check(&self.plan, energy, self.temperature, self.u)?;
         let w = energy.sqrt();
         if w < self.extent[0] || w > self.extent[1] {
             return Ok([0.; 2]);
