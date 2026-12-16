@@ -176,3 +176,14 @@ fn read(retry: &TemperatureRetry) -> Option<[f64; 2]> {
     retry.compared_losses
 }
 ```
+
+## visit_pixels
+
+```rust
+use nereids_core::solver::{FitControl, PixelWorkerStopped};
+let mut visited = Vec::new();
+FitControl::new(20).visit_pixels(2, |_| false,
+    |i, _: &mut (), _| Ok::<_, PixelWorkerStopped>(i),
+    |_, result| visited.push(result.unwrap()));
+assert_eq!(visited, [0, 1]);
+```
