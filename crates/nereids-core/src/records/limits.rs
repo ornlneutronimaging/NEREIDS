@@ -120,6 +120,8 @@ pub enum RetryStatus {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PixelChecks {
+    #[serde(default)]
+    pub shape: Option<Vec<ShapeCheck>>,
     pub bound_effects: Vec<BoundEffect>,
     pub temperature: RetryStatus,
     /// Interior parameter indices in covariance order.
@@ -130,6 +132,7 @@ pub struct PixelChecks {
 
 impl PixelChecks {
     pub fn from_fit(
+        shape: Option<Vec<ShapeCheck>>,
         effects: Option<Vec<BoundEffect>>,
         retry: Option<TemperatureRetry>,
         covariance: &[Vec<Option<f64>>],
@@ -147,6 +150,7 @@ impl PixelChecks {
             }
         }
         Some(Self {
+            shape,
             bound_effects,
             temperature: retry.map_or(RetryStatus::Held, RetryStatus::Attempted),
             interior,
