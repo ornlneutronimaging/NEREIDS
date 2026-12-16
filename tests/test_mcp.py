@@ -155,6 +155,7 @@ def _check_manifest(tmp_path, case, monkeypatch):
     assert validation["valid"] == dry["success"] == run["success"] == accepted, (validation, run)
     if accepted:
         result = run["results"]
+        assert set(result["result_notes"]) == {"summary", "details"}
         assert validation["mode"] == mode
         for key in ("provenance", "crop", "data_kind", "n_energy", "energy_range_ev"):
             assert validation[key] == dry["validation"][key] == result[key]

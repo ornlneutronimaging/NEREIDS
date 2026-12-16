@@ -220,7 +220,7 @@ pub fn fit(fit: &FitReport) -> ResultNotes {
     acquisition(&mut notes, p, Some(fit.reference_energy_ev));
     let transfer = &p.calibration_transfer;
     if transfer.errors.is_empty() {
-        let line = format!("Calibration error {}.", transfer.status);
+        let line = format!("Calibration error {}.", omission(&transfer.status));
         if p.calibration.is_some() {
             notes.summary.push(line);
         } else {
@@ -250,6 +250,7 @@ pub fn fit(fit: &FitReport) -> ResultNotes {
     if !matches!(fit.selection, Selection::Pixel(..)) {
         spread(&mut notes, &p.thickness);
     }
+    spectrum_checks(&mut notes, p);
     notes
 }
 
@@ -287,7 +288,7 @@ fn reference_probe(notes: &mut ResultNotes, t: &ReferenceSensitivity, roles: &[S
     if !t.status.is_empty() {
         notes
             .details
-            .push(format!("{heading} · shift {}.", t.status));
+            .push(format!("{heading} · shift {}.", omission(&t.status)));
         return;
     }
     let error = match t.uncertainty {
@@ -328,6 +329,7 @@ fn reference_probe(notes: &mut ResultNotes, t: &ReferenceSensitivity, roles: &[S
 
 fn reference_errors(notes: &mut ResultNotes, fit: &FitReport) {
     let transfer = &fit.provenance.calibration_transfer;
+    let mut missing: Vec<(&str, Vec<String>)> = vec![];
     for t in &transfer.reference_terms {
         if omitted(notes, &t.status) || (t.status == transfer.status && transfer.errors.is_empty())
         {
@@ -335,7 +337,7 @@ fn reference_errors(notes: &mut ResultNotes, fit: &FitReport) {
         }
         let heading = source(&t.source);
         let Some(shift) = t.shift else {
-            let line = format!("{heading} · shift {}.", t.status);
+            let line = format!("{heading} · shift {}.", omission(&t.status));
             if !notes.details.contains(&line) {
                 notes.details.push(line);
             }
@@ -343,7 +345,16 @@ fn reference_errors(notes: &mut ResultNotes, fit: &FitReport) {
         };
         let (digits, unit) = quantity(&t.name);
         let error = match t.standard_error {
-            None => format!("Error {}.", t.status),
+            None => {
+                let reason = omission(&t.status);
+                let label = format!("{heading} · {}", t.name);
+                if let Some((_, labels)) = missing.iter_mut().find(|(why, _)| *why == reason) {
+                    labels.push(label);
+                } else {
+                    missing.push((reason, vec![label]));
+                }
+                String::new()
+            }
             Some(v) => {
                 let value = fit
                     .estimates
@@ -351,16 +362,25 @@ fn reference_errors(notes: &mut ResultNotes, fit: &FitReport) {
                     .find(|e| e.name == t.name)
                     .map_or(shift, |e| e.value);
                 format!(
-                    "Error from this source {} {unit}.",
+                    " Error from this source {} {unit}.",
                     estimate(digits, value, Some(v), true)
                 )
             }
         };
         notes.details.push(format!(
-            "{heading} · estimated shift in {} {} {unit}. {error}",
+            "{heading} · estimated shift in {} {} {unit}.{error}",
             t.name,
             signed(shift, digits)
         ));
+    }
+    for (reason, labels) in missing {
+        if labels.len() == transfer.reference_terms.len() {
+            notes.details.push(format!("Reference error {reason}."));
+        } else {
+            notes
+                .details
+                .push(format!("{} · error {reason}.", labels.join(", ")));
+        }
     }
 }
 
@@ -388,6 +408,9 @@ fn spread(notes: &mut ResultNotes, t: &Thickness) {
         } else {
             notes.details.push(line);
         }
+    }
+    if !t.shifts.is_empty() {
+        notes.details.push("A shared open beam can hide real differences. Blur between pixels can exaggerate the evidence for uneven thickness.".into());
     }
     let reason = t.status.split(". Flag above").next().unwrap_or_default();
     if !reason.is_empty() {
@@ -460,5 +483,93 @@ fn refits(notes: &mut ResultNotes, fit: &FitReport) {
     }
     if !transfer.errors.is_empty() {
         notes.details.push("Combine statistical and calibration errors in quadrature only for independent data. A shared open beam makes them dependent.".into());
+    }
+}
+
+fn spectrum_checks(notes: &mut ResultNotes, p: &Provenance) {
+    let screen = &p.residual_screen;
+    if let Some(d) = &screen.deficit {
+        notes.details.push(format!(
+            "Data below model over {} eV. Mean residual {} {} across {} bins. Inspect this window first.",
+            ranges(&[d.interval_ev]), number(4,d.mean),screen.units,d.bins
+        ));
+        let risk = match screen.independent_gaussian_union_bound {
+            None => "This is a descriptive check. The false-alarm rate is unknown.".to_owned(),
+            Some(b) => {
+                let value = if b == 0. {
+                    "below numerical precision".into()
+                } else {
+                    number(4, b)
+                };
+                format!(
+                    "For independent Gaussian errors, the approximate upper bound on the false-alarm probability is {value}. Shared calibration errors can invalidate it."
+                )
+            }
+        };
+        notes.details.push(format!("Largest deficit in {} windows. {risk} A line here cannot identify or rule out an absorber.", screen.trials));
+    }
+    let Some(inventory) = &p.first_collision else {
+        return;
+    };
+    if let Some(peak) = &inventory.max_incident_fraction {
+        notes.details.push(format!(
+            "At {} eV, {}% of incident neutrons scatter elastically first (peak fraction).",
+            number(6, peak.energy_ev),
+            number(4, 100. * peak.value)
+        ));
+        notes.details.push("Uniform sample at bin centres before instrument averaging. This does not predict the scattered signal at the detector. No correction applied.".into());
+    } else if !inventory.scope.is_empty() {
+        notes.details.push(inventory.scope.clone());
+    }
+}
+
+fn omission(status: &str) -> &str {
+    match status.strip_prefix("not included: ").unwrap_or(status) {
+        "unreliable, zero reference density" => {
+            "not included. A percentage change from zero cannot measure the effect"
+        }
+        "unreliable, calibration at a bound" => "not included. Check the calibration limits",
+        "unreliable, reference perturbation failed"
+        | "unreliable, different fitted calibration parameters"
+        | "unreliable, nonfinite reference sensitivity"
+        | "invalid reference sensitivity" => {
+            "not included. Changing the reference did not give comparable fits"
+        }
+        "unreliable perturbation outside the model domain"
+        | "unreliable calibration perturbation" => {
+            "not included. Check the allowed range of the calibration settings"
+        }
+        "unreliable, negative reference perturbation" => {
+            "not included. The lower reference value would be negative"
+        }
+        "unreliable linear estimate from the two sample refits" => {
+            "not included. Refitting the sample gave inconsistent shifts"
+        }
+        "unreliable linear estimate crossing a sample bound" => {
+            "not included. The shift crosses a fit limit"
+        }
+        "unreliable linear estimate with asymmetric reference response" => {
+            "not included. Raising and lowering the reference gave unequal shifts"
+        }
+        "unreliable sample Jacobian rank" | "unreliable sample at a bound or deficient rank" => {
+            "not included. Check the sample fit limits and whether the data separate the parameters"
+        }
+        "unreliable calibration at a bound or deficient rank"
+        | "unreliable calibration covariance rank" => {
+            "not included. Check the calibration limits and whether the reference constrains all fitted parameters"
+        }
+        "reference uncertainty not supplied" => {
+            "not included. Enter the reference uncertainty and recalibrate"
+        }
+        "missing calibration covariance" => {
+            "not included. Recalibrate to supply the missing covariance"
+        }
+        "regional nuisance parameters held between fits" => {
+            "not included. Some settings were held at the values fitted to the region"
+        }
+        "no stored reference sensitivities" => {
+            "not included. Recalibrate to estimate the reference effects"
+        }
+        _ => status,
     }
 }

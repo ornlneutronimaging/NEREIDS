@@ -366,6 +366,11 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
     if not isinstance(keep, bool):
         raise ValueError("keep_map_spectra must be a Boolean.")
     keep = keep and spatial and kind in {"counts_npz", "nexus_histogram"}
+    inspect = options.pop("inspect_cached_lines", False)
+    if not isinstance(inspect, bool) or (inspect and spatial):
+        raise ValueError("Use inspect_cached_lines=true only for a single spectrum.")
+    if inspect:
+        used["inspect_cached_lines"] = True
     if "fit_energy_range" in options:
         options["fit_energy_range"] = _fit_energy_range(options["fit_energy_range"])
     length = meta.get("flight_path_m")
@@ -569,6 +574,8 @@ def _process_single_spectrum(base, manifest, output_dir, max_pixels=None, *, cro
         isotope_names=np.asarray(names),
     )
     summary = _fit_result_summary(result, names)
+    if used.get("inspect_cached_lines") and result.provenance.residual_screen.deficit is not None:
+        summary["cached_lines"] = nereids.analysis.residual_coincidences(result)
     summary.update(
         {
             "mode": "single_spectrum",
@@ -722,6 +729,10 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
     }
     if input_kind == "counts":
         summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins_map))
+    if result._report.region_fit is not None:
+        region = result._report.region_fit
+        summary["region_fit"] = dict(result_notes=region.result_notes.as_dict(),
+                                     error_summary=region.error_summary)
     if fit_param_stats:
         summary["fit_param_stats"] = fit_param_stats
     return summary

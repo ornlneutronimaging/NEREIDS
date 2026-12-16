@@ -47,6 +47,9 @@ def _calibration_transfer():
     incident = (1. - y) * share
     assert inventory.max_elastic_share.value == pytest.approx(max(share), rel=1e-5)
     assert inventory.max_incident_fraction.value == pytest.approx(max(incident), rel=1e-5)
+    text = " ".join(r.result_notes["details"])
+    assert f"{100*max(incident):.4g}% of incident neutrons" in text
+    assert "No correction applied" in text
     assert inventory.max_relative_to_direct.value == pytest.approx(max(incident / y), rel=1e-5)
     assert inventory.max_relative_to_direct.bin == np.argmax(incident / y)
     assert r.uncertainties == plain.uncertainties and r.densities == plain.densities
@@ -132,7 +135,7 @@ def _calibration_transfer():
     measured, _ = with_errors.provenance.calibration_transfer.reference_terms
     line = next(s for s in with_errors.result_notes["details"] if "1% of reference density" in s)
     assert "shift in density" in line and "Error from this source" in line
-    assert any("not supplied" in s for s in fit(calibration=c).result_notes["details"])
+    assert sum("Enter the reference uncertainty" in s for s in fit(calibration=c).result_notes["details"]) == 1
     assert measured.standard_error == pytest.approx(.5*abs(term.shift), rel=1e-6)
     sensitivity["uncertainty"] = sensitivity["step"]
     sensitivity["minus"], sensitivity["plus"] = [[-.02], [.02]]
