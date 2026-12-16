@@ -1,6 +1,7 @@
 use super::*;
 mod adapters;
 mod parsed;
+mod pixel;
 mod pooled;
 use ndarray::{Array2, arr3};
 use nereids_io::spectrum::{SpectrumUnit::*, SpectrumValueKind::*};
@@ -257,6 +258,7 @@ fn embedded_project_matches_library_calls() {
     let t = &project.transmission;
     let c = &project.counts;
     pooled::check(&isotopes, t.clone(), c.clone());
+    pixel::limits(&isotopes, t.clone(), c.clone());
     adapters::configurations(&d, &isotopes, t, c);
     adapters::descending_spectra(&d, &isotopes, t, &times);
     let selection = Selection::Pixel(0, 0);
@@ -492,6 +494,7 @@ fn embedded_project_matches_library_calls() {
     assert_eq!(replay(&unit), reference);
     for (config, single) in [(t, &tf), (c, &cf)] {
         let mut m = map(&d, &mask, &isotopes, config, None, &no_progress).unwrap();
+        pixel::replay(&d, &isotopes, &mut m);
         let pixel = predict_pixel(&d, &isotopes, &m, 0, 0).unwrap();
         match config.path {
             FitPath::Transmission => {
