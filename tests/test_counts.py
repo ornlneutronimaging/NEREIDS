@@ -51,6 +51,8 @@ def _calibration_transfer():
     shifts = np.array([[shift(*-d), shift(*d)] for d in directions])
     np.testing.assert_allclose(term.shifts, shifts, atol=1e-4*r.uncertainties[0])
     assert term.standard_error == pytest.approx(np.linalg.norm(shifts)/np.sqrt(2), rel=2e-5)
+    assert term.mean_shift == pytest.approx(shifts.sum()/2, abs=1e-4*r.uncertainties[0])
+    np.testing.assert_allclose(transfer.covariance, [[np.sum(np.diff(shifts, axis=1)**2)/4]], rtol=1e-4)
     beam = np.full(t.size, 1_000_000)
     counts = nereids.fit_counts(np.rint(beam * y).astype(int), beam, np.linspace(98.9375, 104.0625, 42),
         [(material, density)], c=1., temperature_k=0., calibration=cal, normalization=[1., 0., 0.])
