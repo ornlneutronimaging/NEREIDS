@@ -82,6 +82,8 @@ fn temperature_model() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
     #[serde(default)]
+    pub calibration_transfer: CalibrationTransfer,
+    #[serde(default)]
     pub calibration_coverage: CalibrationCoverage,
     #[serde(default = "temperature_model")]
     pub temperature_model: String,
@@ -454,4 +456,27 @@ pub enum CalibrationCoverage {
         sample: EnergySupport,
         extrapolated: bool,
     },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CalibrationError {
+    pub name: String,
+    pub standard_error: f64,
+    /// Derivatives in calibration covariance order.
+    pub sensitivity: Vec<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CalibrationTransfer {
+    pub status: String,
+    pub errors: Vec<CalibrationError>,
+}
+
+impl Default for CalibrationTransfer {
+    fn default() -> Self {
+        Self {
+            status: "not included: no recorded fit sensitivity".into(),
+            errors: vec![],
+        }
+    }
 }
