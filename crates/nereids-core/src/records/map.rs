@@ -12,6 +12,8 @@ pub struct EstimateMap {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MapReport {
     #[serde(default)]
+    pub pixel_checks: BTreeMap<usize, PixelChecks>,
+    #[serde(default)]
     pub default_bound_parameters: Vec<String>,
     #[serde(default)]
     pub region_warning: Option<String>,
@@ -147,6 +149,11 @@ pub mod pixel_status {
 }
 
 impl MapReport {
+    pub fn checks(&self, row: usize, column: usize) -> Option<&PixelChecks> {
+        self.status.get((row, column))?;
+        self.pixel_checks.get(&(row * self.status.ncols() + column))
+    }
+
     pub fn pixel(&self, row: usize, column: usize) -> Option<Result<Vec<Estimate>, PixelFailure>> {
         let p = (row, column);
         let status = *self.status.get(p)?;
