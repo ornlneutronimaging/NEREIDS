@@ -188,6 +188,8 @@ def _check_manifest(tmp_path, case):
                 row = limited["error_summary"]["counts"]["normalization coefficient 1"]
                 assert row["at limit"] == row["without usable error"] == 1
                 assert row["in mean"] == 2
+                assert any("normalization coefficient 1 includes 2 pixels, 1 with a usable error and 1 without one"
+                           in line for line in limited["error_summary"]["lines"])
                 with np.load(limited["output_npz"]) as archive:
                     for key in ("errors_conditional", "default_bound_normalization_coefficient_1"):
                         np.testing.assert_array_equal(archive[key], [[True, False]])
