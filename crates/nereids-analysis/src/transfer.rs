@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 type Check<T> = Result<T, &'static str>;
 
-fn shifted(c: &Calibration, i: usize, d: f64) -> Option<Calibration> {
+pub(super) fn shifted(c: &Calibration, i: usize, d: f64) -> Option<Calibration> {
     let mut p = calibration::save(c);
     let v = p.values[i];
     let value = v + d;
@@ -69,7 +69,7 @@ fn shifted(c: &Calibration, i: usize, d: f64) -> Option<Calibration> {
     calibration::load(p).ok()
 }
 
-fn factor(c: &Calibration) -> Check<Vec<Vec<f64>>> {
+pub(super) fn factor(c: &Calibration) -> Check<Vec<Vec<f64>>> {
     let n = c.covariance_roles.len();
     if n == 0 {
         return Err("no varied calibration parameters");
@@ -277,15 +277,18 @@ pub(super) fn attach(input: &Inputs<'_>, fit: &mut FitReport) {
         fit.residuals.values.get(i).is_some_and(Option::is_some)
     });
     Arc::make_mut(&mut fit.provenance).calibration_coverage = coverage;
-    let transfer = match propagate(input, fit) {
+    let mut transfer = match propagate(input, fit) {
         Ok(errors) => CalibrationTransfer {
+            reference_terms: vec![],
             status: "linear calibration covariance".into(),
             errors,
         },
         Err(reason) => CalibrationTransfer {
+            reference_terms: vec![],
             status: format!("not included: {reason}"),
             errors: vec![],
         },
     };
+    transfer.reference_terms = crate::reference::effects(input, fit, &transfer);
     Arc::make_mut(&mut fit.provenance).calibration_transfer = transfer;
 }
