@@ -325,9 +325,7 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
                 .iter()
                 .enumerate()
                 .map(|(j, &unused)| {
-                    unused
-                        || data.excluded.is_some_and(|m| m[j])
-                        || (data.bin_edges_us.is_some() && data.sigma[j] == f64::INFINITY)
+                    unused || data.excluded.is_some_and(|m| m[j]) || data.sigma[j] == f64::INFINITY
                 })
                 .collect();
             let levels = if domain == axis.global {
