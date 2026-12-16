@@ -113,6 +113,7 @@ pub(super) fn attach(
     map: &mut MapReport,
     fit: Option<&mut FitReport>,
     omitted: bool,
+    progress: &Progress<'_>,
 ) {
     let mut report = Thickness::default();
     let region = fit.as_ref().and_then(|f| match &f.selection {
@@ -151,18 +152,214 @@ pub(super) fn attach(
         "incomplete or differing pixel support"
     } else if ok.len() < 2 || report.density_sd.len() != groups.len() {
         "insufficient determined pixels or errors"
-    } else if report.density_sd.iter().any(|s| s.limited) {
-        "only free pixels with positive error variance enter the uniformity test"
+    } else if groups.iter().all(|g| matches!(g.density, Param::Fixed(_))) {
+        "no free densities"
     } else {
-        "the 1% map threshold assumes independent Gaussian errors with known variances"
+        match mixture(
+            inputs,
+            map,
+            &ok,
+            fit.as_deref(),
+            &report.density_sd,
+            progress,
+        ) {
+            Ok(shifts) => {
+                report.shifts = shifts;
+                if report.density_sd.iter().all(|s| s.excess_sd == 0.) {
+                    "no excess spread, mixture fit unnecessary"
+                } else {
+                    "mixture refitted with excess spread"
+                }
+            }
+            Err(reason) => reason,
+        }
+    };
+    let caveat = if report.density_sd.iter().any(|s| s.limited) {
+        " Only free pixels with positive error variance enter the uniformity test."
+    } else {
+        ""
     };
     report.status = format!(
-        "{reason}. Estimated errors at low degrees of freedom can cause excess warnings. A shared open beam can hide real steps. Blur between neighboring pixels can cause too many warnings."
+        "{reason}.{caveat} Flag above 0.5 statistical standard deviations with significant excess variance. Estimated errors at low degrees of freedom can cause excess warnings. A shared open beam can hide real steps. Blur between neighboring pixels can cause too many warnings."
     );
     if let Some(f) = fit {
         Arc::make_mut(&mut f.provenance).thickness = report.clone();
     }
     Arc::make_mut(&mut map.provenance).thickness = report;
+}
+
+type Check<T> = Result<T, &'static str>;
+
+fn mixture(
+    original: &Inputs<'_>,
+    map: &MapReport,
+    pixels: &[(usize, usize)],
+    region: Option<&FitReport>,
+    stats: &[DensitySpread],
+    progress: &Progress<'_>,
+) -> Check<Vec<DensityBias>> {
+    let mut settings = original.settings.clone();
+    settings.region_nuisance = None;
+    if settings.background_shapes.iter().any(Option::is_some) {
+        return Err("count background templates supplied");
+    }
+    let mut input = original.clone();
+    input.settings = &settings;
+    let selection = Selection::Map(map.status.mapv(|v| v == FITTED));
+    let cancel = std::cell::Cell::new(false);
+    let completed = map
+        .status
+        .iter()
+        .filter(|&&v| v != nereids_core::records::pixel_status::MASKED)
+        .count();
+    let notify = |_, value, _| {
+        cancel.set(cancel.get() || progress(completed, completed, Some(value)));
+        cancel.get()
+    };
+    let mut control = settings.control(&notify);
+    control.relative_weights = input.unweighted();
+    let failure = |_: AnalysisError| {
+        if cancel.get() {
+            transfer::CANCELLED
+        } else {
+            "pooled fit unavailable"
+        }
+    };
+    if progress(completed, completed, None) {
+        return Err(transfer::CANCELLED);
+    }
+    let pooled;
+    let fit = if let Some(f) = region {
+        f
+    } else {
+        pooled = match settings.path {
+            FitPath::Transmission => transmission::fit(
+                &input,
+                &dataset::masked_spectrum(input.dataset, &selection, &input.excluded)
+                    .map_err(failure)?,
+                &control,
+            ),
+            FitPath::Counts => counts::fit_using(
+                &input,
+                &selection,
+                &control,
+                nereids_counts::fit_counts_for_projection,
+            ),
+        }
+        .map_err(failure)?;
+        &pooled
+    };
+    if fit.errors_conditional() || !fit.undetermined.is_empty() {
+        return Err("pooled bound or deficient rank");
+    }
+    let mask: Vec<_> = fit.residuals.values.iter().map(Option::is_none).collect();
+    let mut sum = vec![0.; mask.len()];
+    let mut mass = vec![0.; mask.len()];
+    let mut centre = vec![0.; stats.len()];
+    let mut total = 0.;
+    let mut trial = fit.clone();
+    let significant = stats.iter().any(|s| s.significant);
+    if stats.iter().all(|s| s.excess_sd == 0.) {
+        return shifts(
+            fit,
+            fit,
+            &fit.estimates
+                .iter()
+                .take(stats.len())
+                .map(|e| e.value)
+                .collect::<Vec<_>>(),
+            false,
+        );
+    }
+    for &p in pixels {
+        if progress(completed, completed, None) {
+            return Err(transfer::CANCELLED);
+        }
+        for (e, s) in trial.estimates.iter_mut().zip(stats) {
+            let x = map.estimates[&s.name].value[p];
+            e.value = if s.sd > 0. {
+                s.mean + (x - s.mean) * (s.excess_sd / s.sd)
+            } else {
+                s.mean
+            };
+        }
+        if fit.counts.is_some() {
+            counts::replay(&input, &mut trial, true)
+        } else {
+            transmission::replay(&input, &mask, &mut trial, false, None)
+        }
+        .map_err(|_| "pixel prediction unavailable")?;
+        let mut weight = 0.;
+        for (k, &skip) in mask.iter().enumerate() {
+            if skip {
+                continue;
+            }
+            let w = exposure(&input, k, p);
+            sum[k] += w * trial.predicted[k];
+            mass[k] += w;
+            weight += w;
+        }
+        for (x, e) in centre.iter_mut().zip(&trial.estimates) {
+            *x += weight * e.value;
+        }
+        total += weight;
+    }
+    for x in &mut centre {
+        *x /= total;
+    }
+    for (i, y) in sum.iter_mut().enumerate() {
+        if !mask[i] {
+            if mass[i] <= 0. {
+                return Err("no illuminated pixels");
+            }
+            *y /= mass[i];
+        }
+    }
+    let seed = transfer::seeded(&input, fit);
+    input.settings = &seed;
+    let result = if fit.counts.is_some() {
+        counts::mixture(&input, &fit.selection, &sum, &control)
+    } else {
+        let mut data = dataset::masked_spectrum(input.dataset, &fit.selection, &input.excluded)
+            .map_err(failure)?;
+        data.values = sum;
+        transmission::fit(&input, &data, &control)
+    }
+    .map_err(failure)?;
+    if result.errors_conditional() || !result.undetermined.is_empty() {
+        return Err("mixture bound or deficient rank");
+    }
+    shifts(fit, &result, &centre, significant)
+}
+
+fn shifts(
+    fit: &FitReport,
+    result: &FitReport,
+    centre: &[f64],
+    significant: bool,
+) -> Check<Vec<DensityBias>> {
+    fit.estimates
+        .iter()
+        .take(centre.len() + 1)
+        .enumerate()
+        .filter(|(_, e)| e.bound == Bound::Free)
+        .map(|(i, e)| {
+            let shift = result.estimates[i].value - centre.get(i).copied().unwrap_or(e.value);
+            let sd = e
+                .standard_error
+                .filter(|x| *x > 0.)
+                .ok_or("pooled statistical error unavailable")?;
+            if !shift.is_finite() {
+                return Err("nonfinite mixture shift");
+            }
+            Ok(DensityBias {
+                name: e.name.clone(),
+                shift,
+                statistical_sd: sd,
+                flagged: significant && shift.abs() > 0.5 * sd,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

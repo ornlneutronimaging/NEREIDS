@@ -2,7 +2,8 @@ use super::*;
 use ndarray::Array3;
 use nereids_core::records::RegionNuisance;
 
-pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings) {
+pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings, counts: FitSettings) {
+    projection_warnings(isotopes, counts);
     let cube = |bins: [[f64; 4]; 6]| {
         Arc::new(Array3::from_shape_fn((6, 2, 2), |(i, y, x)| {
             bins[i][2 * y + x]
@@ -284,4 +285,86 @@ pub(super) fn pixel_reference(d: &Dataset, isotopes: &Isotopes, t: &FitSettings,
     assert_eq!(single.reference_energy_ev, pixel.reference_energy_ev);
     assert!(single.predicted[0].is_nan() && pixel.predicted[0].is_nan());
     assert_eq!(&single.predicted[1..], &pixel.predicted[1..]);
+}
+
+fn projection_warnings(isotopes: &Isotopes, mut settings: FitSettings) {
+    use std::cell::Cell;
+    thread_local! {
+        static EVENTS: Cell<(usize, f64)> = const { Cell::new((0, 0.)) };
+    }
+    struct Warnings;
+    impl log::Log for Warnings {
+        fn enabled(&self, meta: &log::Metadata) -> bool {
+            meta.level() == log::Level::Warn
+        }
+        fn log(&self, record: &log::Record) {
+            let message = record.args().to_string();
+            if let Some((_, end)) = message.split_once("projected score bound of ") {
+                let bound = end.split_whitespace().next().unwrap().parse().unwrap();
+                let (n, max) = EVENTS.get();
+                EVENTS.set((n + 1, max.max(bound)));
+            }
+        }
+        fn flush(&self) {}
+    }
+    log::set_logger(&Warnings).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
+    settings.threads = Some(1);
+    settings.spectrum.groups[0].density = Param::Fixed(0.);
+    settings.spectrum.temperature = Some(Param::Fixed(0.));
+    settings.spectrum.normalization[0] = Param::Free {
+        start: 1.,
+        lower: Some(1e-6),
+        upper: Some(100.),
+    };
+    let counts = |bins: [f64; 2]| {
+        Arc::new(Array3::from_shape_fn((2, 5, 5), |(i, y, x)| {
+            bins[i] * if (y, x) == (0, 0) { 2. } else { 1. }
+        }))
+    };
+    let data = Dataset {
+        axis: Axis {
+            values: vec![100., 101., 102.],
+            unit: TofMicroseconds,
+            kind: BinEdges,
+        },
+        geometry: Geometry {
+            time_zero_us: Some(0.),
+            flight_path_m: Some(10.),
+        },
+        measurement: Measurement::Counts {
+            sample: counts([500_000_000., 1_500_000_016.]),
+            open_beam: counts([1_000_000_000.; 2]),
+            exposure: Exposure::Override(1.),
+        },
+        ..transmission()
+    };
+    let mask = Array2::from_elem((5, 5), true);
+    let mapped = map(&data, &mask, isotopes, &settings, None, &|_, _, _| false).unwrap();
+    assert_eq!(mapped.provenance.thickness.pixels, 25);
+    assert!(mapped.termination.iter().all(|&code| code == ROUNDOFF_CODE));
+    let (n, maximum) = EVENTS.get();
+    assert_eq!(n, 25);
+    let open = 2e9_f64;
+    let half_deviance: f64 = [1e9, 3_000_000_032.]
+        .map(|sample| {
+            let expected = (sample + open) / 2.;
+            sample * (sample / expected).ln() + open * (open / expected).ln()
+        })
+        .iter()
+        .sum();
+    let bound = (128. * f64::EPSILON * half_deviance).sqrt();
+    assert!((maximum / bound - 1.).abs() < 5e-4);
+    fit(
+        &data,
+        &Selection::Map(mask),
+        isotopes,
+        &settings,
+        None,
+        &|_, _, _| false,
+    )
+    .unwrap();
+    let (n, pooled) = EVENTS.get();
+    assert_eq!(n, 26);
+    assert!((pooled / (bound * 13_f64.sqrt()) - 1.).abs() < 5e-4);
 }

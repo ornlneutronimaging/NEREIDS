@@ -103,8 +103,15 @@ fn bounded_offset(trust: bool) {
             sign: 1.,
             jump,
         };
-        let result =
-            super::super::fit_poisson(&model, &counts, &[0.], &[(0., 1.)], &FitControl::new(1), 0);
+        let result = super::super::fit_poisson(
+            &model,
+            &counts,
+            &[0.],
+            &[(0., 1.)],
+            &FitControl::new(1),
+            0,
+            true,
+        );
         let Err(PoissonError::IterationLimit(state)) = result else {
             panic!("{result:?}")
         };
