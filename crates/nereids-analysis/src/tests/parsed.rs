@@ -136,6 +136,17 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let mut saved = load_project(&path).unwrap();
     assert_eq!(saved.load_notice, None);
     let reports = &saved.reports;
+    let inventory = reports
+        .fit
+        .as_ref()
+        .unwrap()
+        .provenance
+        .first_collision
+        .as_ref()
+        .unwrap();
+    assert_eq!(inventory.bins.len(), 32, "{}", inventory.scope);
+    assert_eq!(inventory.energy_ev.len(), 32);
+    assert!(inventory.max_incident_fraction.as_ref().unwrap().value > 0.);
     let spread = &reports.map.as_ref().unwrap().provenance.thickness;
     assert_eq!(spread.pixels, 1);
     assert_eq!(spread.density_sd.len(), 1);
@@ -260,4 +271,46 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
             assert!(warning.contains(model), "{warning}");
         }
     }
+}
+
+pub(super) fn diagnostic_reports(path: &std::path::Path, saved: &ProjectSnapshot) {
+    let fit = saved.reports.fit.as_ref().unwrap();
+    let inventory = fit.provenance.first_collision.as_ref().unwrap();
+    assert!(inventory.bins.is_empty());
+    assert!(
+        inventory
+            .scope
+            .contains("no confirmed elastic contribution")
+    );
+    assert!(!fit.provenance.residual_screen.status.is_empty());
+    let transfer = &fit.provenance.calibration_transfer;
+    assert!(transfer.status.contains("not included"));
+    let mut sample = load_project(path).unwrap();
+    let report = Arc::make_mut(sample.reports.fit.as_mut().unwrap());
+    Arc::make_mut(&mut report.provenance).first_collision = Some(FirstCollision {
+        bins: vec![0, 1],
+        energy_ev: vec![25., 24.],
+        direct: vec![1., 0.5],
+        removed: vec![0., 0.5],
+        elastic_share: vec![None, Some(0.25)],
+        incident_fraction: vec![0., 0.125],
+        relative_to_direct: vec![Some(0.), Some(0.25)],
+        ..Default::default()
+    });
+    let map = Arc::make_mut(sample.reports.map.as_mut().unwrap());
+    Arc::make_mut(&mut map.provenance).thickness.density_sd = vec![DensitySpread {
+        name: "Fe-54/57".into(),
+        sd: 0.02,
+        ..Default::default()
+    }];
+    let alternate = path.with_file_name("nonuniform.h5");
+    nereids_io::project::save_project(&alternate, &sample).unwrap();
+    let reports = load_project(&alternate).unwrap().reports;
+    let fit = reports.fit.unwrap();
+    let stored = fit.provenance.first_collision.as_ref().unwrap();
+    assert_eq!(stored.elastic_share, [None, Some(0.25)]);
+    assert_eq!(stored.incident_fraction, [0., 0.125]);
+    let restored = reports.map.unwrap();
+    let spread = &restored.provenance.thickness.density_sd[0];
+    assert_eq!((spread.name.as_str(), spread.sd), ("Fe-54/57", 0.02));
 }
