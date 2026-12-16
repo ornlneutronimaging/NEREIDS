@@ -33,6 +33,13 @@ type Components = (f64, f64, f64, f64);
 #[derive(Clone, Debug)]
 pub enum CrossSectionError {
     InvalidEnergy(f64),
+    MissingWeight {
+        energy_ev: f64,
+        temperature_k: f64,
+        side: &'static str,
+        fraction: f64,
+        law: &'static str,
+    },
     TableRange {
         error: TableRangeError,
         isotope: nereids_core::types::Isotope,
@@ -78,6 +85,16 @@ impl std::fmt::Display for CrossSectionError {
                 }
                 Ok(())
             }
+            Self::MissingWeight {
+                energy_ev,
+                temperature_k,
+                side,
+                fraction,
+                law,
+            } => write!(
+                f,
+                "Doppler coverage at {energy_ev} eV and {temperature_k} K: {side} missing fraction {fraction:e} for the {law} law exceeds 1e-4"
+            ),
             Self::InvalidEnergy(e) => {
                 write!(f, "expected a positive finite neutron energy, got {e} eV")
             }
@@ -261,6 +278,7 @@ struct Range<'a> {
 pub struct CrossSectionPlan<'a> {
     pub(crate) material: &'a ResonanceData,
     ranges: Vec<Range<'a>>,
+    pub(crate) gaps: Vec<(f64, f64)>,
     pub(crate) doppler: std::sync::Mutex<crate::doppler::Table>,
 }
 
@@ -371,7 +389,22 @@ impl<'a> CrossSectionPlan<'a> {
                 formalism,
             });
         }
+        let spans = ranges
+            .iter()
+            .filter(|r| match &r.formalism {
+                Formalism::Resolved(groups) => !groups.is_empty(),
+                Formalism::Limited(_) | Formalism::Unresolved(_) => true,
+                _ => false,
+            })
+            .map(|r| (r.data.energy_low, r.data.energy_high))
+            .chain(
+                nereids_endf::parser::RECONSTRUCTION_MTS
+                    .iter()
+                    .filter_map(|mt| data.smooth.get(mt))
+                    .map(|t| (t.points[0].0, t.points[t.points.len() - 1].0)),
+            );
         Ok(Self {
+            gaps: crate::doppler::coverage::gaps(spans.collect()),
             material: data,
             doppler: Default::default(),
             ranges,

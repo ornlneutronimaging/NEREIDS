@@ -2,6 +2,7 @@ use crate::xs::{CrossSectionError, CrossSectionPlan, CrossSections};
 use nereids_core::units::BOLTZMANN_EV_PER_K;
 use std::f64::consts::PI;
 
+pub(crate) mod coverage;
 mod debye;
 pub use debye::{SampleTemperature, sample_temperature};
 mod quadrature;
@@ -95,6 +96,7 @@ pub fn broaden(
             return Err(CrossSectionError::InvalidEnergy(energy));
         }
         let v = energy.sqrt();
+        coverage::check(plan, energy, temperature_k, u)?;
         let result = if u > v / NARROW_WIDTH_DIVISOR as f64 {
             table.integral(plan, &knots, v, u, temperature_k)
         } else {
