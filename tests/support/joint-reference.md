@@ -379,3 +379,12 @@ assignment on 64 correlated three-variable examples. Each free
 system uses a dense information inverse only in the reference.
 On the nearly opposite pair in the three-bound example, equal
 inward displacements of 900000 gain 0.81 in log likelihood.
+
+## Final displacement
+
+The stopping test uses the undamped bounded gain. When it passes,
+apply the candidate displacement, check the decrement again and
+evaluate deviance and conditional covariance there. The active set
+comes from the displacement to that point. A terminal update is
+part of the stationarity evaluation and consumes no line search.
+A larger final decrement requires ordinary step acceptance.
