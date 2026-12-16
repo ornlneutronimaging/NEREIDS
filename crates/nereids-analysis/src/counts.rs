@@ -208,8 +208,8 @@ fn region(input: &Inputs<'_>, selection: &Selection) -> Result<CountsData, Analy
     }
     let pixels = dataset::selected_pixels(input.dataset, selection)?;
     Ok(CountsData {
-        sample: nereids_io::reduce::pool_counts(sample.view(), &pixels)?,
-        open: nereids_io::reduce::pool_counts(open_beam.view(), &pixels)?,
+        sample: nereids_io::reduce::pool_counts_masked(sample.view(), &pixels, &input.excluded)?,
+        open: nereids_io::reduce::pool_counts_masked(open_beam.view(), &pixels, &input.excluded)?,
         bin_edges_us: edges.clone().into(),
         exposure_ratio: exposure.ratio(),
         excluded: Some(input.excluded.clone().into()),
@@ -511,8 +511,9 @@ pub(super) fn map(
         let edges = input.edges.as_ref().ok_or_else(|| {
             AnalysisError::Input("Supply measured detector time-bin edges in microseconds.".into())
         })?;
-        let pool =
-            |pixels: &[(usize, usize)]| nereids_io::reduce::pool_counts(open_beam.view(), pixels);
+        let pool = |pixels: &[(usize, usize)]| {
+            nereids_io::reduce::pool_counts_masked(open_beam.view(), pixels, &input.excluded)
+        };
         let open = match pool(coords) {
             Ok(open) => open,
             Err(_) => {

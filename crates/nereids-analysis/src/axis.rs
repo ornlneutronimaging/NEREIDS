@@ -74,3 +74,115 @@ pub fn energy_scale(geometry: Geometry, physical: bool) -> Result<EnergyScale, A
         )),
     }
 }
+
+/// Energy in eV for each measured bin, with NaN for bins starting at or before light arrival.
+pub fn display_energies(axis: &crate::Axis, scale: EnergyScale) -> Result<Vec<f64>, AnalysisError> {
+    if axis.unit != nereids_io::spectrum::SpectrumUnit::TofMicroseconds {
+        return Ok(axis.energies(scale)?);
+    }
+    Ok(fit_axis(axis, scale, scale, &[], None)?.energies)
+}
+
+/// Residual energies in eV on the fitted scale, with NaN at or before light arrival.
+pub fn result_energies(source: &crate::Provenance) -> Result<Vec<f64>, AnalysisError> {
+    let scale = energy_scale(source.geometry, false)?;
+    let Some(c) = &source.calibration else {
+        return display_energies(&source.axis, scale);
+    };
+    let measured = EnergyScale {
+        t0_us: c.time_zero_us,
+        flight_path_m: c.flight_path_m,
+    };
+    Ok(fit_axis(&source.axis, scale, measured, &[], None)?.energies)
+}
+
+pub(crate) struct FitAxis {
+    energies: Vec<f64>,
+    pub times: Vec<f64>,
+    pub edges: Option<Vec<f64>>,
+    pub excluded: Vec<bool>,
+    pub light_time_note: Option<String>,
+}
+
+pub(crate) fn fit_axis(
+    axis: &crate::Axis,
+    scale: EnergyScale,
+    measured: EnergyScale,
+    flagged: &[bool],
+    window: Option<(f64, f64)>,
+) -> Result<FitAxis, AnalysisError> {
+    use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
+    let tof = axis.unit == SpectrumUnit::TofMicroseconds;
+    let edges = if tof {
+        (axis.kind == SpectrumValueKind::BinEdges).then(|| axis.values.clone())
+    } else {
+        axis.bin_edges_us(scale)?
+    };
+    let times = if !tof {
+        axis.detector_times(scale)?
+    } else if let Some(raw) = &edges {
+        raw.windows(2).map(|w| w[0].midpoint(w[1])).collect()
+    } else {
+        axis.values.clone()
+    };
+    let limit = measured.t0_us + measured.light_time_us();
+    if times.is_empty() || !limit.is_finite() {
+        return Err(AnalysisError::Geometry(
+            "Supply a nonempty axis and a finite light arrival time.".into(),
+        ));
+    }
+    let mut early = Vec::new();
+    let mut flags = exclusion_mask(&times, flagged, None)?;
+    let energies = if !tof && scale == measured {
+        axis.energies(scale)?
+    } else {
+        times
+            .iter()
+            .enumerate()
+            .map(|(i, &time)| {
+                if flags[i] {
+                    return f64::NAN;
+                }
+                let first = edges.as_ref().map_or(time, |e| e[i].min(e[i + 1]));
+                if tof && first.is_finite() && first <= limit {
+                    early.push(i);
+                    flags[i] = true;
+                    return f64::NAN;
+                }
+                measured.energy_ev(time)
+            })
+            .collect()
+    };
+    let excluded = exclusion_mask(&energies, &flags, window)?;
+    if (window.is_some() || !early.is_empty()) && excluded.iter().all(|v| *v) {
+        return Err(AnalysisError::Input(
+            crate::Diagnostic::from(
+                "The fit window contains no usable bins. Widen the fit window.",
+            )
+            .with_remedy(crate::Remedy::WidenFitRange),
+        ));
+    }
+    let light_time_note = (!early.is_empty()).then(|| {
+        let count = early.len();
+        let unit = if count == 1 { "bin" } else { "bins" };
+        let ranges = early
+            .chunk_by(|a, b| *b == *a + 1)
+            .map(|run| match run {
+                [i] => i.to_string(),
+                _ => format!("{}–{}", run[0], run[run.len() - 1]),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "Excluded {count} detector {unit} starting at or before the light arrival time \
+             ({limit} µs). Zero-based indices {ranges}."
+        )
+    });
+    Ok(FitAxis {
+        energies,
+        times,
+        edges,
+        excluded,
+        light_time_note,
+    })
+}

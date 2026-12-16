@@ -113,6 +113,7 @@ impl SpectrumDisplay {
                 .scattering_limit
                 .iter()
                 .map(|v| v.warning.clone())
+                .chain(f.provenance.light_time_note.iter().cloned())
                 .collect(),
             report: Some(f),
         }
@@ -201,6 +202,7 @@ impl MapDisplay {
                         .iter()
                         .map(|v| v.warning.clone()),
                 )
+                .chain(map.provenance.light_time_note.iter().cloned())
                 .collect(),
             grid: Array2::from_shape_fn(shape, |p| {
                 (map.status[p] == nereids_analysis::FITTED).then(|| GridDiagnostics {
