@@ -100,10 +100,10 @@ impl TransmissionModel<'_> {
         let probe = |value| {
             let mut trial = p.to_vec();
             trial[j] = value;
-            // Changing the detector clock leaves table knot energies unchanged.
-            let rebuild = self.edges.is_none()
-                && !self.source_breaks.is_empty()
-                && matches!(c.role, Role::TimeZero | Role::FlightPath);
+            // Away from the cutoff the clock stencil translates the current detector cells.
+            let rebuild = c.role == Role::Temperature
+                || matches!(c.role, Role::TimeZero | Role::FlightPath)
+                    && (base.truncated() || self.edges.is_none() && !self.source_breaks.is_empty());
             self.evaluate(&trial, false, (!rebuild).then_some(geometry))
         };
         let mut samples = Vec::new();

@@ -616,7 +616,7 @@ impl<'a> TransmissionModel<'a> {
         let g = match fixed {
             Some(g) => g,
             None => {
-                owned_geometry = self.geometry(&v, base, &[])?;
+                owned_geometry = self.trial_geometry(&v, base)?;
                 &owned_geometry
             }
         };

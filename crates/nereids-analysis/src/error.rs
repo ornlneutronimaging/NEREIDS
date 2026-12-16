@@ -263,7 +263,10 @@ fn stop_summary(last: &FitStop) -> String {
         return "Analysis cancelled. Run again to finish.".into();
     }
     if last.omission_limit_reached {
-        return "The omitted pulse fraction still exceeds the limit after three grid reselections. Refine the grid or narrow the pulse.".into();
+        return format!(
+            "The omitted pulse fraction {:.6e} exceeds the limit. Shorten the high-energy window or increase pre_origin_limit. For flat flux, unit bin mass and transmission in [0, 1], this fraction bounds the absolute transmission error.",
+            last.max_pre_origin_fraction.unwrap_or_default()
+        );
     }
     if last.no_progress {
         return "The fit stopped improving. Adjust the starting values or bounds.".into();
