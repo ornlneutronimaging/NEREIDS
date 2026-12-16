@@ -772,3 +772,32 @@ density 0.001 atoms/barn, amplitude 1.02, slopes 0.02 and −0.02, floor
 0.01 and temperature 293.6 K. Reuse the same count cubes with shared and
 per-pixel amplitude. An empty sample arm with a free floor at zero
 provides no density error even for a requested one-pixel mean.
+
+### Joint error study
+
+Run `python tests/_joint_dependence.py EXE --smoke` with the release
+counts library test executable. For full cells replace the last argument
+with `--cell i` for i from 0 to 14 in law-major order, then increasing
+open counts (3, 30, 300). Each of 1,500 fresh maps per cell is fitted
+twice. Density, amplitude, temperature, two slopes and floor start at
+truth. The two fitted slopes share bounds of ±0.05. The joint draw
+uses 64 pixels and 64 time bins.
+
+For frozen sample to open odds r and log-odds gradient D, conditioning on
+the total gives score D(S−rO)/(1+r) and expected information
+DDᵀ(S+O)r/(1+r)². Assemble one dense matrix on all interior coordinates.
+For each target l solve Au=l. The projected scores uᵀg per bin yield
+the full convolution with three ones, including both ends. Multiply its
+squared norm by B(N−1)/[3(B−1)(N−q)]. Compare both errors and the inverse
+concentration of the squared information contributions when the scaled
+condition number times machine epsilon is at most 10⁻¹¹. Tolerance is
+10⁻¹⁰ relative plus 64 machine epsilons times the largest reference value
+of that quantity.
+
+Report hits within two SEs over attempts and over available results.
+Use per-map paired hit differences with a three-standard-error margin
+plus 0.002. The separate scientific checks compare coverage with 95.45%
+within two percentage points and the SD of standardized pixel-minus-mean
+contrasts with 0.90–1.10. Fit failures and missing errors remain in the
+attempt denominator. A successful numerical comparison implies no coverage
+guarantee. The smoke run makes no coverage decision.

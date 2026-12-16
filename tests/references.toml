@@ -2037,7 +2037,7 @@ tier = "slow"
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/grid_counts.csv"
 generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
-version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947. Joint role comparisons and shared-temperature replay use thermal.jsonl and tests/_joint_thermal.py. Patch and time laws in tests/_joint_draws.py have analytic controls in tests/support/joint-reference.md."
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947. Joint role comparisons and shared-temperature replay use thermal.jsonl and tests/_joint_thermal.py. Patch and time laws in tests/_joint_draws.py and the dense oracle in tests/_joint_dependence.py have analytic controls in tests/support/joint-reference.md."
 
 ["nereids-counts::model_tests::grid::poisson_grid_recovery"]
 tier = "slow"
