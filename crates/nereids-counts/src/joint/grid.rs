@@ -239,7 +239,12 @@ fn refine_to(
             }
             for (i, arm) in ends.into_iter().enumerate() {
                 if let Some(end) = arm {
-                    end.mark(&models[i], &mut fit.x[i], &layout, &mut fit.step.local[i]);
+                    end.mark(&models[i], &mut fit.x[i], &layout, &mut fit.step.local[i])
+                        .map_err(|e| Stop {
+                            pixel: Some(roster.included[i]),
+                            iterations: total + fit.iterations,
+                            ..e.into()
+                        })?;
                 }
             }
             if let Some(p) = &previous {
@@ -346,4 +351,5 @@ pub(crate) fn check_grid(mut d: CountsData, mut cfg: CountsConfig, cal: Calibrat
 mod reference;
 pub(crate) use reference::{boundary, check_reference, masked, strip};
 
+mod detector;
 pub(super) mod report;

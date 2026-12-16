@@ -73,7 +73,8 @@ pub(in crate::joint) fn fit(
                     return JointValue::Estimate(x[j]);
                 }
                 if j < cfg.groups.len() {
-                    match Empty::arm(d) {
+                    let density = cfg.groups[j].density;
+                    match Empty::arm(d).filter(|arm| !arm.bound(density).0.is_finite()) {
                         Some(Empty::Sample) => return JointValue::NoSampleCounts,
                         Some(Empty::Open) => return JointValue::NoOpenCounts,
                         None => (),

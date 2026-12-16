@@ -7,6 +7,12 @@ pub(super) enum Empty {
     Sample,
     Open,
 }
+struct Limit {
+    x: Vec<f64>,
+    ratios: Vec<f64>,
+    rows: Matrix,
+    mass: Vec<f64>,
+}
 impl Empty {
     pub(super) fn arm(d: &CountsData) -> Option<Self> {
         let any = |v: &[u64]| v.iter().enumerate().any(|(i, &y)| y > 0 && d.included(i));
@@ -28,28 +34,38 @@ impl Empty {
         x: &mut [f64],
         layout: &Layout,
         local: &mut projection::Local,
-    ) {
+    ) -> Result<(), CountsError> {
+        let Limit {
+            x: at,
+            ratios,
+            rows,
+            mass,
+        } = self.limit(model, x)?;
+        let pairs = model.pairs(&at, &ratios, None)?;
         for (k, &j) in layout.local.iter().enumerate() {
             if j >= model.norm_start - 1 {
                 continue;
             }
             let (n, side) = self.bound(model.parameters[j]);
-            if n.is_finite() {
+            let sensitive = pairs.iter().enumerate().any(|(i, pair)| {
+                model.data.included(i)
+                    && pair.b > 0.
+                    && rows[i][j] != 0.
+                    && !(self == Self::Open && mass[i] > 0.)
+            });
+            if n.is_finite() && sensitive {
                 x[j] = n;
                 local.missing[k] = false;
                 local.active[k] = Some(side);
             } else {
                 local.missing[k] = true;
+                local.active[k] = None;
             }
         }
+        Ok(())
     }
 
-    pub(super) fn profile(
-        self,
-        model: &CountsModel<'_>,
-        values: &[f64],
-    ) -> Result<Terms, CountsError> {
-        let d = model.data;
+    fn limit(self, model: &CountsModel<'_>, values: &[f64]) -> Result<Limit, CountsError> {
         let groups = model.norm_start - 1;
         let mut x = values.to_vec();
         let mut opaque = vec![false; groups];
@@ -61,16 +77,41 @@ impl Empty {
             }
         }
         let mut mass = vec![];
-        let (mut ratios, mut rows) = model.limiting_ratios(&x, &opaque, &mut mass)?;
+        let (mut ratios, rows) = model.limiting_ratios(&x, &opaque, &mut mass)?;
+        if self == Self::Open {
+            for (v, &w) in ratios.iter_mut().zip(&mass) {
+                if w > 0. {
+                    *v = 1.;
+                }
+            }
+        }
+        Ok(Limit {
+            x,
+            ratios,
+            rows,
+            mass,
+        })
+    }
+
+    pub(super) fn profile(
+        self,
+        model: &CountsModel<'_>,
+        values: &[f64],
+    ) -> Result<Terms, CountsError> {
+        let d = model.data;
+        let groups = model.norm_start - 1;
+        let Limit {
+            x,
+            ratios,
+            mut rows,
+            mass,
+        } = self.limit(model, values)?;
         let diverges = |i: usize| self == Self::Open && mass[i] > 0.;
-        for (i, row) in rows.iter_mut().enumerate() {
+        for row in &mut rows {
             for (j, p) in model.parameters[..groups].iter().enumerate() {
                 if p.free() {
                     row[j] = 0.;
                 }
-            }
-            if diverges(i) {
-                ratios[i] = 1.;
             }
         }
         let mut jac = model.projected(&x, &ratios, rows, 0)?;

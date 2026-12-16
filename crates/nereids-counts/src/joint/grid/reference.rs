@@ -138,6 +138,7 @@ pub(crate) fn check_reference(
 }
 
 pub(crate) fn boundary(mut d: CountsData, mut cfg: CountsConfig, cal: Calibration) {
+    super::detector::check(d.clone(), cfg.clone(), &cal);
     use Role::*;
     let mut roles = [Fixed; 10];
     roles[0] = Pixel;
@@ -180,6 +181,7 @@ pub(crate) fn boundary(mut d: CountsData, mut cfg: CountsConfig, cal: Calibratio
     let mut boxed = cfg.clone();
     boxed.groups[0].density.upper = 1.;
     boxed.groups[0].density.lower = 0.;
+    check_flat(boxed.clone(), d.clone(), &cal);
     let f = refine(&sample, &boxed, &cal, &roles, &FitControl::new(100)).unwrap();
     assert_eq!(f.solution.x[0][0], 1.);
     assert_eq!(f.solution.x[1][0], 0.);
@@ -345,4 +347,51 @@ pub(crate) fn strip(group: CountsGroup, cal: Calibration) {
         assert_eq!(missing, expected);
         assert!(s.step.conditional());
     }
+}
+
+fn check_flat(mut cfg: CountsConfig, mut d: CountsData, cal: &Calibration) {
+    use nereids_core::records::{Bound, JointValue};
+    let run = |cfg: &CountsConfig, d: CountsData| {
+        let mut roles = vec![Role::Fixed; 10 + d.background.iter().flatten().count()];
+        roles[0] = Role::Pixel;
+        report::fit(&[Some(d)], cfg, cal, &roles, &FitControl::new(20)).unwrap()
+    };
+    let mut flat = cfg.clone();
+    let table = Arc::make_mut(&mut flat.groups[0].members[0].0)
+        .smooth
+        .get_mut(&1)
+        .unwrap();
+    for p in &mut table.points {
+        p.1 = 0.;
+    }
+    for arm in [0, 1] {
+        let mut blank = d.clone();
+        if arm == 0 {
+            blank.sample.fill(0)
+        } else {
+            blank.open.fill(0)
+        }
+        let mut dark = blank.clone();
+        dark.background[arm] = Some([200.; 2].into());
+        for m in [run(&flat, blank), run(&cfg, dark)] {
+            assert!(matches!(m.pixels[0].local[0], JointValue::Unidentified));
+            assert!(!m.conditional());
+            assert!(m.local_error(0, 0).is_none());
+            assert!(m.spatial_estimate(0, &[(0, 1.)]).is_none());
+            m.validate().unwrap();
+        }
+    }
+    d.sample.fill(0);
+    d.background[0] = Some([125., 10.].into());
+    let m = run(&cfg, d.clone());
+    assert_eq!(m.pixels[0].bound, [Bound::Upper]);
+    let r = 2. * (-2_f64).exp();
+    let a = crate::poisson::bin_deviance(100., 125.);
+    let b = 100. / (1. + r) - 10.;
+    let expected = a + crate::poisson::bin_deviance(100., b + 10.) + r * b;
+    assert!((m.deviance - 2. * expected).abs() < 1e-10);
+    cfg.groups[0].density.upper = f64::INFINITY;
+    let m = run(&cfg, d);
+    assert!(matches!(m.pixels[0].local[0], JointValue::NoSampleCounts));
+    assert!((m.deviance - 2. * a).abs() < 1e-10);
 }
