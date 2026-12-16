@@ -177,13 +177,13 @@ impl Layout {
             let near = step.lambda <= 1e-3;
             (damped_pixels, max_damping) = (0, 0.);
             if damping.iter().any(|&x| x > 0.) {
-                let delta = self
-                    .direction(&mut t, &step, &damping)
+                let damped = self
+                    .direction(&x, &mut t, &step, &damping)
                     .map_err(|(i, e)| fail(Reason::Model(e), i))?;
-                let raw = std::mem::replace(&mut step.delta, delta);
-                if self.trial(&x, &step, 1.) == x {
-                    step.delta = raw;
-                } else {
+                if self.trial(&x, &damped, 1.) != x {
+                    let lambda = step.lambda;
+                    step = damped;
+                    step.lambda = lambda;
                     for (i, l) in step.local.iter().enumerate() {
                         if damping[i] > 0.
                             && l.active

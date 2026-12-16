@@ -33,20 +33,52 @@ impl Column {
         };
         Some(var.sqrt())
     }
-    fn face(self, p: Parameter, x: &Matrix, s: &Step) -> Option<ActiveBound> {
-        let i = self.pixel.unwrap_or(0);
-        let v = x[i][self.index];
-        let d = s.delta[i][self.index];
-        let e = TOL * self.error(s)?;
-        let a = v - p.lower;
-        let b = p.upper - v;
-        if a <= b && a <= e && d <= e {
-            Some(ActiveBound::Lower)
-        } else if b <= a && b <= e && d >= -e {
-            Some(ActiveBound::Upper)
+    fn set(self, rows: &mut Matrix, v: f64) {
+        if let Some(i) = self.pixel {
+            rows[i][self.index] = v;
         } else {
-            None
+            for r in rows {
+                r[self.index] = v;
+            }
         }
+    }
+
+    fn inward(
+        self,
+        t: &[Terms],
+        d: &Matrix,
+        side: ActiveBound,
+    ) -> Result<bool, (Option<usize>, CountsError)> {
+        let mut sum = 0.;
+        let mut bound = 0.;
+        let mut count = 0;
+        let ids = self.pixel.map_or(0..t.len(), |i| i..i + 1);
+        for i in ids {
+            let n = d[i].len();
+            for row in &t[i].rows {
+                let v = row[self.index];
+                if v == 0. {
+                    continue;
+                }
+                let r = row[n] - super::step::dot(&row[..n], &d[i]);
+                let size = row[..n]
+                    .iter()
+                    .zip(&d[i])
+                    .fold(row[n].abs(), |a, (b, c)| a + (b * c).abs());
+                sum += v * r;
+                bound += v.abs() * size;
+                count += 1;
+            }
+            if !bound.is_finite() || !sum.is_finite() {
+                return Err((Some(i), CountsError::NumericalRange));
+            }
+        }
+        let inward = if side == ActiveBound::Lower {
+            sum
+        } else {
+            -sum
+        };
+        Ok(inward > bound * f64::EPSILON * (count + d[0].len() + 2) as f64)
     }
 }
 
@@ -88,52 +120,96 @@ impl Layout {
         x: &Matrix,
         t: &[Terms],
     ) -> Result<Step, (Option<usize>, CountsError)> {
+        let n = self.shared.len() + t.len() * self.local.len();
+        self.bounded(x, t, 10 * n + 1)
+    }
+
+    fn bounded(
+        &self,
+        x: &Matrix,
+        t: &[Terms],
+        limit: usize,
+    ) -> Result<Step, (Option<usize>, CountsError)> {
         let mut faces = self.interior(t.len());
-        let mut s = self.restricted(t, &faces)?;
-        let count = self.shared.len() + t.len() * self.local.len();
-        for _ in 0..=2 * count {
-            let mut added = false;
-            for c in self.columns(t.len()) {
-                if c.flag(&mut faces).is_none()
-                    && let Some(face) = c.face(self.parameters[c.index], x, &s)
-                {
-                    *c.flag(&mut faces) = Some(face);
-                    added = true;
+        let mut current = vec![vec![0.; self.parameters.len()]; t.len()];
+        let mut offset = current.clone();
+        for iteration in 0..limit {
+            let s = if iteration == 0 {
+                self.restricted(t, &faces)?
+            } else {
+                self.restricted_at(t, &faces, &offset)?
+            };
+            let mut alpha = 1.;
+            let mut hits = vec![];
+            for c in self.columns(x.len()) {
+                if c.flag(&mut faces).is_some() {
+                    continue;
                 }
-            }
-            if added {
-                s = self.restricted(t, &faces)?;
-                continue;
-            }
-            let mut released = false;
-            for c in self.columns(t.len()) {
-                let Some(face) = c.flag(&mut faces).take() else {
+                let i = c.pixel.unwrap_or(0);
+                let j = c.index;
+                let p = self.parameters[j];
+                let end = s.delta[i][j];
+                let start = current[i][j];
+                let (bound, side) = if end <= p.lower - x[i][j] {
+                    (p.lower, ActiveBound::Lower)
+                } else if end >= p.upper - x[i][j] {
+                    (p.upper, ActiveBound::Upper)
+                } else {
                     continue;
                 };
-                let trial = self.restricted(t, &faces)?;
-                if c.face(self.parameters[c.index], x, &trial) != Some(face) {
-                    s = trial;
-                    released = true;
+                if end == 0. && c.error(&s).is_none() {
+                    continue;
+                }
+                let d = bound - x[i][j];
+                let fraction = if start == end {
+                    1.
+                } else {
+                    ((d - start) / (end - start)).clamp(0., 1.)
+                };
+                if fraction < alpha {
+                    hits.clear();
+                    alpha = fraction;
+                }
+                if fraction == alpha {
+                    hits.push((c, side, d));
+                }
+            }
+            if !hits.is_empty() {
+                for (a, b) in current.iter_mut().flatten().zip(s.delta.iter().flatten()) {
+                    *a += alpha * (*b - *a);
+                }
+                for (c, side, d) in hits {
+                    *c.flag(&mut faces) = Some(side);
+                    c.set(&mut offset, d);
+                    c.set(&mut current, d);
+                }
+                continue;
+            }
+            let mut release = None;
+            for c in self.columns(x.len()) {
+                if let Some(side) = *c.flag(&mut faces)
+                    && c.inward(t, &s.delta, side)?
+                {
+                    release = Some(c);
                     break;
                 }
-                *c.flag(&mut faces) = Some(face);
             }
-            if !released {
-                return Ok(s);
-            }
+            let Some(c) = release else { return Ok(s) };
+            *c.flag(&mut faces) = None;
+            c.set(&mut offset, 0.);
+            current = s.delta;
         }
         Err((
             None,
-            CountsError::Unidentifiable("a stable set of active bounds"),
+            CountsError::Unidentifiable("bounded scoring step iteration limit"),
         ))
     }
-
     pub(super) fn trial(&self, x: &Matrix, step: &Step, scale: f64) -> Matrix {
         let mut trial = x.clone();
         for (i, row) in trial.iter_mut().enumerate() {
-            let mut set = |j: usize, active| {
+            let mut set = |j: usize, active: Option<ActiveBound>| {
                 let p = self.parameters[j];
-                row[j] = match active {
+                row[j] = match active.filter(|_| scale == 1.) {
                     Some(ActiveBound::Lower) => p.lower,
                     Some(ActiveBound::Upper) => p.upper,
                     _ => (x[i][j] + scale * step.delta[i][j]).clamp(p.lower, p.upper),
@@ -151,6 +227,8 @@ impl Layout {
 }
 
 pub(crate) fn check_faces() {
+    check_blocking();
+    enumerate_boxes();
     use Role::*;
     let p = Parameter {
         initial: 0.,
@@ -183,11 +261,152 @@ pub(crate) fn check_faces() {
     assert_eq!(s.local[0].active[0], Some(ActiveBound::Lower));
     assert!(s.local_variance(0, 0).is_none());
     assert!(s.local_variance(0, 1).unwrap().conditional);
-    assert_eq!(l.trial(&near, &s, 0.)[0][0], 0.);
+    assert_eq!(l.trial(&near, &s, 0.), near);
+    assert_eq!(l.trial(&near, &s, 1.)[0][0], 0.);
     let r = 1. - 1e-15_f64;
     let u = ((1. - r) * (1. + r)).sqrt();
     t.rows = vec![vec![r, 1., 0.], vec![u, 0., 1.9e-9 / u]];
     let s = l.step(&near, &[t]).unwrap();
     assert_eq!(s.local[0].active, [None, None]);
     assert!((s.lambda - 1.9e-9 / u).abs() < 1e-9);
+}
+
+fn check_blocking() {
+    let p = Parameter {
+        initial: 0.,
+        lower: 0.,
+        upper: 1e9,
+    };
+    let layout = Layout::new(&[p; 3], 0, &[Role::Pixel; 3]).unwrap();
+    let h = 0.5_f64.sqrt();
+    let w = (1. - 5e-13_f64).sqrt();
+    let t = Terms {
+        rows: vec![
+            vec![h, 0., 0., -9.1 / h],
+            vec![-h, h * 1e-6, h * 1e-6, 0.9 / h],
+            vec![0., w, -w, 0.],
+        ],
+        ..Terms::zero(3)
+    };
+    let x = vec![vec![0.; 3]];
+    assert!(layout.bounded(&x, std::slice::from_ref(&t), 1).is_err());
+    let s = layout.step(&x, &[t]).unwrap();
+    assert_eq!(s.local[0].active, [Some(ActiveBound::Lower), None, None]);
+    assert!((s.lambda.powi(2) - 1.62).abs() < 1e-8);
+    assert!((s.delta[0][1] / 9e5 - 1.).abs() < 1e-8);
+    let l = Layout::new(&[p; 2], 0, &[Role::Pixel; 2]).unwrap();
+    for x in [vec![0., 5.], vec![5., 0.]] {
+        let x = vec![x];
+        let t = Terms {
+            rows: vec![vec![1., 1., -10.]],
+            ..Terms::zero(2)
+        };
+        let s = l.step(&x, &[t]).unwrap();
+        assert_eq!(s.local[0].active, [Some(ActiveBound::Lower); 2]);
+        assert!((s.lambda.powi(2) - 75.).abs() < 1e-12);
+        assert_eq!(l.trial(&x, &s, 1.)[0], [0., 0.]);
+        assert_eq!(l.trial(&x, &s, 0.5)[0].iter().sum::<f64>(), 2.5);
+    }
+    let p = Parameter {
+        lower: -0.05,
+        upper: 0.05,
+        ..p
+    };
+    let l = Layout::new(&[p], 0, &[Role::Pixel]).unwrap();
+    let x = vec![vec![-0.01]];
+    let s = l
+        .step(
+            &x,
+            &[Terms {
+                rows: vec![vec![5e-6, 3.1e-7]],
+                ..Terms::zero(1)
+            }],
+        )
+        .unwrap();
+    assert_eq!(l.trial(&x, &s, 1.)[0][0], 0.05);
+    let near = vec![vec![-0.05 + 1e-8]];
+    let s = l
+        .step(
+            &near,
+            &[Terms {
+                rows: vec![vec![1., 1e-8]],
+                ..Terms::zero(1)
+            }],
+        )
+        .unwrap();
+    assert_eq!(s.local[0].active, [None]);
+    assert!(l.trial(&near, &s, 0.5)[0][0] > near[0][0]);
+}
+
+fn enumerate_boxes() {
+    use super::step::dot;
+    let p = Parameter {
+        lower: -1.,
+        upper: 1.,
+        initial: 0.,
+    };
+    let l = Layout::new(&[p; 3], 0, &[Role::Pixel, Role::Shared, Role::Shared]).unwrap();
+    let mut state = 97_u64;
+    let mut draw = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (state >> 11) as f64 / 4503599627370496. - 1.
+    };
+    for _ in 0..64 {
+        let rows: Matrix = (0..7)
+            .map(|_| {
+                let a = draw();
+                vec![a, a + 1e-4 * draw(), draw(), 3. * draw()]
+            })
+            .collect();
+        let value = |x: &[f64]| {
+            rows.iter()
+                .map(|r| (r[3] - dot(&r[..3], x)).powi(2))
+                .sum::<f64>()
+        };
+        let mut info = vec![vec![0.; 3]; 3];
+        for r in &rows {
+            for i in 0..3 {
+                for j in 0..3 {
+                    info[i][j] += r[i] * r[j];
+                }
+            }
+        }
+        let mut best = value(&[0.; 3]);
+        for mut code in 0..27 {
+            let mut x = vec![0.; 3];
+            let mut free = vec![];
+            for (i, v) in x.iter_mut().enumerate() {
+                match code % 3 {
+                    0 => free.push(i),
+                    1 => *v = -1.,
+                    _ => *v = 1.,
+                }
+                code /= 3;
+            }
+            if !free.is_empty() {
+                let cov = super::inverse(&info, &free).unwrap();
+                let rhs: Vec<_> = free
+                    .iter()
+                    .map(|&i| {
+                        rows.iter()
+                            .map(|r| r[i] * (r[3] - dot(&r[..3], &x)))
+                            .sum::<f64>()
+                    })
+                    .collect();
+                for (&i, v) in free.iter().zip(cov) {
+                    x[i] = dot(&v, &rhs);
+                }
+            }
+            if x.iter().all(|v| v.abs() <= 1.) {
+                best = best.min(value(&x));
+            }
+        }
+        let t = Terms {
+            rows: rows.clone(),
+            ..Terms::zero(3)
+        };
+        let s = l.step(&vec![vec![0.; 3]], &[t]).unwrap();
+        assert!((value(&s.delta[0]) - best).abs() < 1e-8);
+        assert!((value(&[0.; 3]) - best - s.lambda.powi(2)).abs() < 1e-8);
+    }
 }

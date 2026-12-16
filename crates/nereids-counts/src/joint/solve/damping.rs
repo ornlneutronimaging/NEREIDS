@@ -1,24 +1,20 @@
 use super::*;
-use crate::joint::step::Faces;
 
 impl Layout {
     pub(super) fn direction(
         &self,
+        x: &Matrix,
         t: &mut [Terms],
         step: &Step,
         damping: &[f64],
-    ) -> Result<Matrix, (Option<usize>, CountsError)> {
+    ) -> Result<Step, (Option<usize>, CountsError)> {
         let sizes: Vec<_> = t.iter().map(|p| p.rows.len()).collect();
-        let faces = Faces {
-            shared: step.active.clone(),
-            local: step.local.iter().map(|l| l.active.clone()).collect(),
-        };
         for (i, p) in t.iter_mut().enumerate() {
             if damping[i] == 0. {
                 continue;
             }
             for (k, &j) in self.local.iter().enumerate() {
-                if step.local[i].missing[k] || faces.local[i][k].is_some() {
+                if step.local[i].missing[k] || step.local[i].active[k].is_some() {
                     continue;
                 }
                 let mut row = vec![0.; p.score.len() + 1];
@@ -26,11 +22,11 @@ impl Layout {
                 p.rows.push(row);
             }
         }
-        let result = self.restricted(t, &faces);
+        let result = self.step(x, t);
         for (p, n) in t.iter_mut().zip(sizes) {
             p.rows.truncate(n);
         }
-        result.map(|s| s.delta)
+        result
     }
 }
 
