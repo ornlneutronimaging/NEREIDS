@@ -52,6 +52,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                                 ui.label(note);
                             }
                         }
+                        if let Some(warning) = &fit.low_count_warning {
+                            ui.label(warning);
+                        }
                         if let Some(warning) = &fit.region_warning {
                             ui.label(warning);
                         }
