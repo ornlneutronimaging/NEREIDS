@@ -46,8 +46,9 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
         let shape = norm.transmission.shape();
         let bins = format!("{}", shape[0]);
         let pixels = format!("{}", shape[1] * shape[2]);
-        let first = energies.first().copied().unwrap_or_default();
-        let last = energies.last().copied().unwrap_or_default();
+        let mut valid = energies.iter().copied().filter(|e| e.is_finite());
+        let first = valid.next().unwrap_or_default();
+        let last = valid.next_back().unwrap_or(first);
         let e_min = q::ENERGY.value(first.min(last));
         let e_max = q::ENERGY.value(first.max(last));
         design::stat_row(
@@ -606,7 +607,7 @@ pub(crate) fn compute_energies(
         state.geometry,
         state.axis.unit == SpectrumUnit::TofMicroseconds,
     )?;
-    let energies = state.axis.energies(scale)?;
+    let energies = nereids_analysis::display_energies(&state.axis, scale)?;
     if energies.len() != n_tof {
         return Err(crate::notice::operation::invalid_bin_count(
             energies.len(),

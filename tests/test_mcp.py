@@ -345,6 +345,12 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert fit["errors_scaled_by_residual_variance"]
     with np.load(tmp_path / "nereids_spectrum_fit.npz") as archive:
         assert "scattering_warning" not in archive
+    np.savez(tmp_path / "early.npz", tof_edges_us=[0., 98., 99., 100., 101.], transmission=[.8] * 4)
+    config["data"].update(path="early.npz", delay_us=0.)
+    early = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
+    assert "1 detector bin" in early["provenance"]["light_time_note"]
+    assert np.isfinite(early["energy_range_ev"]).all()
+    del config["data"]["delay_us"]
     np.savez(tmp_path / "low.npz", energies_ev=[4., 3., 2.], transmission=[.8] * 3)
     config["data"]["path"] = "low.npz"
     with pytest.warns(UserWarning, match="below 5 eV"):

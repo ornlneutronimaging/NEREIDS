@@ -328,7 +328,7 @@ def _process_single_spectrum(base, manifest, output_dir):
             "mode": "single_spectrum",
             "data_path": str(data_path),
             "output_npz": str(result_npz),
-            "energy_range_ev": [float(energies.min()), float(energies.max())],
+            "energy_range_ev": [float(np.nanmin(energies)), float(np.nanmax(energies))],
             "n_energy": int(energies.size),
         }
     )
@@ -433,7 +433,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         "input_kind": input_kind,
         "data_path": None if path is None else str(path),
         "output_npz": str(result_npz),
-        "energy_range_ev": [float(energies.min()), float(energies.max())],
+        "energy_range_ev": [float(np.nanmin(energies)), float(np.nanmax(energies))],
         "n_energy": int(energies.size),
         "map_shape": list(status.shape),
         "n_converged": int(result.n_converged),

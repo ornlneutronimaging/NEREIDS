@@ -209,45 +209,19 @@ impl<'a> Inputs<'a> {
         }
         let scale = energy_scale(dataset.geometry, reason.is_some())?;
         let measured = calibration.map_or(scale, |c| c.energy_scale);
-        let windowed_times = settings.path == FitPath::Transmission
-            && settings.spectrum.energy_range_ev.is_some()
-            && dataset.axis.unit == SpectrumUnit::TofMicroseconds
-            && dataset.axis.kind == SpectrumValueKind::BinCenters;
-        let times = if windowed_times {
-            dataset.axis.values.clone()
-        } else {
-            dataset.axis.detector_times(scale)?
-        };
-        let energies = if windowed_times {
-            times
-                .iter()
-                .map(|&t| {
-                    if t <= measured.t0_us {
-                        f64::NAN
-                    } else {
-                        measured.energy_ev(t)
-                    }
-                })
-                .collect()
-        } else if measured == scale {
-            dataset.axis.energies(scale)?
-        } else {
-            times.iter().map(|&t| measured.energy_ev(t)).collect()
-        };
-        let excluded = axis::exclusion_mask(
-            &energies,
+        let axis::FitAxis {
+            times,
+            edges,
+            excluded,
+            light_time_note,
+            ..
+        } = axis::fit_axis(
+            &dataset.axis,
+            scale,
+            measured,
             &settings.spectrum.excluded,
             settings.spectrum.energy_range_ev,
         )?;
-        if settings.spectrum.energy_range_ev.is_some() && excluded.iter().all(|v| *v) {
-            return Err(AnalysisError::Input(
-                crate::Diagnostic::from(
-                    "The fit window contains no usable bins. Widen the fit window.",
-                )
-                .with_remedy(crate::Remedy::WidenFitRange),
-            ));
-        }
-        let edges = dataset.axis.bin_edges_us(scale)?;
         let spec = &settings.spectrum;
         if settings.path == FitPath::Transmission && spec.groups.is_empty() {
             return Err(AnalysisError::Input(
@@ -280,6 +254,7 @@ impl<'a> Inputs<'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let provenance = Arc::new(Provenance {
+            light_time_note,
             temperature_model: crate::TEMPERATURE_MODEL.into(),
             scattering_limit: None,
             library_spread_assessed: false,
@@ -409,9 +384,11 @@ pub fn fit(
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let control = settings.control(&notify);
     match settings.path {
-        FitPath::Transmission => {
-            transmission::fit(&inputs, &spectrum(dataset, selection)?, &control)
-        }
+        FitPath::Transmission => transmission::fit(
+            &inputs,
+            &dataset::masked_spectrum(dataset, selection, &inputs.excluded)?,
+            &control,
+        ),
         FitPath::Counts => counts::fit(&inputs, selection, &control),
     }
 }
@@ -502,7 +479,7 @@ pub fn calibrate(
     let mut region_warning = None;
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
-            let data = spectrum(dataset, selection)?;
+            let data = dataset::masked_spectrum(dataset, selection, &inputs.excluded)?;
             let fit = transmission::calibrate(&inputs, &data, &control)?;
             region_warning = data.region_warning;
             fit

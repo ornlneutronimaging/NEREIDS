@@ -372,7 +372,7 @@ impl _Dataset {
             self.0.axis.unit == SpectrumUnit::TofMicroseconds,
         )
         .map_err(error)?;
-        self.0.axis.energies(scale).map_err(|e| error(e.into()))
+        analysis::display_energies(&self.0.axis, scale).map_err(error)
     }
 
     fn mask<'py>(&self, py: Python<'py>) -> Option<Bound<'py, numpy::PyArray2<bool>>> {

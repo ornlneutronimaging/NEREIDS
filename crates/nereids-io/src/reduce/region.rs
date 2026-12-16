@@ -47,9 +47,10 @@ pub fn combine_masks(
     }
 }
 
-pub fn pool_counts(
+pub fn pool_counts_masked(
     cube: ArrayView3<'_, f64>,
     pixels: &[(usize, usize)],
+    excluded: &[bool],
 ) -> Result<Vec<u64>, IoError> {
     let (bins, h, w) = cube.dim();
     if pixels.is_empty() || pixels.iter().any(|&(y, x)| y >= h || x >= w) {
@@ -59,6 +60,9 @@ pub fn pool_counts(
     }
     (0..bins)
         .map(|k| {
+            if excluded.get(k) == Some(&true) {
+                return Ok(0);
+            }
             pixels.iter().try_fold(0u64, |sum, &(y, x)| {
                 let v = cube[[k, y, x]];
                 if !v.is_finite() || v < 0. || v.fract() != 0. || v >= u64::MAX as f64 {
@@ -86,9 +90,10 @@ pub fn check_signal(value: f64) -> Result<(), IoError> {
     }
 }
 
-pub fn pool_signal(
+pub fn pool_signal_masked(
     cube: ArrayView3<'_, f64>,
     pixels: &[(usize, usize)],
+    excluded: &[bool],
 ) -> Result<Vec<f64>, IoError> {
     let (bins, rows, columns) = cube.dim();
     if pixels.is_empty() || pixels.iter().any(|&(y, x)| y >= rows || x >= columns) {
@@ -98,6 +103,9 @@ pub fn pool_signal(
     }
     (0..bins)
         .map(|k| {
+            if excluded.get(k) == Some(&true) {
+                return Ok(0.);
+            }
             pixels.iter().try_fold(0., |sum, &(y, x)| {
                 let value = cube[[k, y, x]];
                 check_signal(value)?;

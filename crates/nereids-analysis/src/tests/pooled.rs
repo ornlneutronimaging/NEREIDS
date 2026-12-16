@@ -122,3 +122,103 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings) {
         assert_eq!(map.region_warning.is_some(), two);
     }
 }
+
+pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
+    let mut shifted = d.clone();
+    shifted.geometry = Geometry {
+        time_zero_us: Some(0.),
+        flight_path_m: Some(25.),
+    };
+    shifted.axis.values[0] = 0.086;
+    let mut cal = nereids_physics::calibration::Calibration::new(
+        nereids_core::units::EnergyScale::nominal(25.),
+        calibration::gaussian(25., 0., 0.).unwrap(),
+    );
+    cal.energy_scale.t0_us = 0.005;
+    let mut settings = t.clone();
+    settings.instrument = None;
+    let result = fit(
+        &shifted,
+        &Selection::Pixel(0, 0),
+        isotopes,
+        &settings,
+        Some(&cal),
+        &|_, _, _| false,
+    )
+    .unwrap();
+    let p = &result.provenance;
+    let plotted = result_energies(p).unwrap();
+    assert!(plotted[0].is_nan() && result.residuals.values[0].is_none());
+    let time = p.axis.values[1].midpoint(p.axis.values[2]);
+    assert_eq!(plotted[1], cal.energy_scale.energy_ev(time));
+
+    let mut d = d.clone();
+    let limit =
+        d.geometry.time_zero_us.unwrap() + d.geometry.flight_path_m.unwrap() * 1e6 / 299_792_458.;
+    d.axis.values[..3].copy_from_slice(&[-1., 0., limit]);
+    let energies = display_energies(&d.axis, energy_scale(d.geometry, true).unwrap()).unwrap();
+    assert!(energies[..3].iter().all(|x| x.is_nan()) && energies[3].is_finite());
+    let Measurement::Counts { sample, .. } = &mut d.measurement else {
+        unreachable!()
+    };
+    Arc::make_mut(sample)[[0, 0, 0]] = f64::NAN;
+    for settings in [t, c] {
+        let mut s = settings.clone();
+        let run = |s: &FitSettings| {
+            fit(
+                &d,
+                &Selection::Pixel(0, 0),
+                isotopes,
+                s,
+                None,
+                &|_, _, _| false,
+            )
+            .unwrap()
+        };
+        for window in [None, Some((0.01, 100.))] {
+            s.spectrum.energy_range_ev = window;
+            s.spectrum.excluded.clear();
+            let result = run(&s);
+            assert!(
+                result
+                    .provenance
+                    .light_time_note
+                    .as_deref()
+                    .unwrap()
+                    .contains("3 detector bins")
+            );
+            if window.is_none() {
+                let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../apps/gui/tests/data/single-pixel.h5");
+                let mut project = load_project(&fixture).unwrap();
+                project.measured_edges_us = Some(d.axis.values.clone());
+                project.reports.fit = Some(Arc::new(result.clone()));
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("early.h5");
+                nereids_io::project::save_project(&path, &project).unwrap();
+                let saved = load_project(&path).unwrap().reports.fit.unwrap();
+                assert_eq!(
+                    saved.provenance.light_time_note,
+                    result.provenance.light_time_note
+                );
+            }
+            assert!(result.residuals.values[..3].iter().all(Option::is_none));
+            assert!(result.residuals.values[3].is_some());
+            assert!((result.estimates[0].value - 2_f64.ln()).abs() < 1e-10);
+            s.spectrum.excluded = (0..16).map(|i| i < 3).collect();
+            let masked = run(&s);
+            assert!(masked.provenance.light_time_note.is_none());
+            s.spectrum.excluded[..3].copy_from_slice(&[false, true, false]);
+            let partial = run(&s);
+            assert!(
+                partial
+                    .provenance
+                    .light_time_note
+                    .as_deref()
+                    .unwrap()
+                    .ends_with("indices 0, 2.")
+            );
+            assert_eq!(result.estimates[0].value, masked.estimates[0].value);
+        }
+    }
+}
