@@ -217,3 +217,43 @@ fn fill(m:&mut nereids_core::records::MapReport,j:nereids_core::records::JointRe
 ```rust
 fn check(m:&nereids_core::records::MapReport) {m.validate_joint().unwrap();}
 ```
+## JointInputs
+```rust
+fn check(v: &nereids_core::records::JointInputs) -> bool { !v.response.is_empty() }
+```
+## settings
+```rust
+fn check(v: &nereids_core::records::JointInputs) -> bool { !v.settings.is_empty() }
+```
+## reference
+```rust
+fn check(v: &nereids_core::records::JointInputs) -> bool { v.reference.is_some() }
+```
+## evaluations
+```rust
+fn check(v: &nereids_core::records::JointInputs) -> bool { !v.evaluations.is_empty() }
+```
+## response
+```rust
+fn check(v: &nereids_core::records::JointInputs) -> bool { !v.response.is_empty() }
+```
+## moderator
+```rust
+fn check(v: &nereids_core::records::JointInputs) -> bool { v.moderator.is_some() }
+```
+## grid_tolerance
+```rust
+fn check(v: &nereids_core::records::JointInputs) -> bool { v.grid_tolerance>0. }
+```
+## max_iterations
+```rust
+fn check(v: &nereids_core::records::JointInputs) -> bool { v.max_iterations>0 }
+```
+## pixels
+```rust
+fn check(v: &nereids_core::records::JointInputs) -> bool { !v.pixels.is_empty() }
+```
+## inputs
+```rust
+fn check(v: &nereids_core::records::JointReport) -> bool { v.inputs.is_some() }
+```

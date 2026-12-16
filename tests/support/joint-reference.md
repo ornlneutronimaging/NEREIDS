@@ -469,3 +469,17 @@ and errors in the planes. Each plane must agree with the joint record.
 Pixel degrees of freedom count observations less local terms, clipped
 at zero. Only the joint record subtracts the shared parameters. Weak
 terms keep their values with determination code zero.
+
+### Replay identity
+
+The joint record names each start and limit, the evaluation and isotope
+fractions, the effective moderator, instrument response, refinement tolerance
+and iteration budget. A null limit denotes an unbounded side. Pixel records
+include the fallback count for their own mask and fingerprints of the counts
+and both detector templates. FNV-1a with 128 bits identifies input changes
+without providing tamper protection. The fingerprints use little-endian
+integer or floating-point bytes for detector data and JSON for evaluations.
+
+Replay requires matching inputs. It takes the temperature and pooled flux
+from the report. A record without input identity remains readable but
+cannot verify a replay.
