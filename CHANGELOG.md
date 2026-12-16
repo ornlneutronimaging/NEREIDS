@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Replaying transmission fits with free burst or channel widths accepts
+  physical widths throughout the fitted interval.
+
 - Rust counts maps use the mean open rate per contributing pixel when
   masks differ between pixels. This assumes equal open exposures. GUI
   and Python analysis results were unaffected by this masking error.
