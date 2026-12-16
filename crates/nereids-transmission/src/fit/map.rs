@@ -15,7 +15,7 @@ pub struct TransmissionCube<'a> {
 }
 
 pub struct Progress<'a> {
-    /// Receives completed and total pixel counts and returns true to cancel remaining fits.
+    /// Receives completed and total start counts (two per free-temperature pixel) and returns true to cancel.
     pub cancel: &'a dyn Fn(usize, usize) -> bool,
 }
 
@@ -192,7 +192,9 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
     visit_transmission_pixels_scaled(axis, config, progress, region, control, false, read, sink)
 }
 
-/// Fit pixels using residual variance for the bound test when weights are relative.
+/// Fit pixels with absolute or relative weights.
+///
+/// With relative weights, the temperature comparison uses residual variance from the first fit. Missing or zero variance retains the first fit. The bound test uses the selected fit's variance.
 pub fn visit_transmission_pixels_scaled<'a, V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send>(
     axis: PixelAxis<'_>,
     config: &TransmissionConfig<'a>,
