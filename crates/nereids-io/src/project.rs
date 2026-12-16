@@ -500,7 +500,7 @@ pub fn save_project_with_data(
             .set_permissions(permissions)
             .map_err(|e| hdf5_err("project permissions", e))?;
     }
-    check_replacement(path)?;
+    check_replacement(path, tmp.path())?;
     tmp.persist(path).map_err(|e| hdf5_err("save project", e))?;
 
     Ok(())

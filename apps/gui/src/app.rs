@@ -54,6 +54,14 @@ fn read_session(storage: &dyn eframe::Storage, state: &mut AppState) -> Result<(
             .map_err(|e| e.to_string())?;
         let cache: SessionCache =
             serde_json::from_value(doc["payload"].clone()).map_err(|_| damaged())?;
+        let mut unknown = Vec::new();
+        unknown_keys("", &doc, &session_document(&cache), &mut unknown);
+        if !unknown.is_empty() {
+            return Err(format!(
+                "Session keys {} are unsupported. Use the NEREIDS version that saved them. This session will not be overwritten.",
+                unknown.join(", ")
+            ));
+        }
         state.cached_session = Some(cache);
     } else if storage.get_string(LEGACY).is_some_and(|s| !s.is_empty()) {
         state.cached_session = Some(eframe::get_value(storage, LEGACY).ok_or_else(damaged)?);
@@ -73,6 +81,33 @@ fn session_document(cache: &SessionCache) -> serde_json::Value {
         "writer_version": env!("CARGO_PKG_VERSION"),
         "payload": cache
     })
+}
+
+fn unknown_keys(
+    path: &str,
+    original: &serde_json::Value,
+    saved: &serde_json::Value,
+    keys: &mut Vec<String>,
+) {
+    use serde_json::Value;
+    match original {
+        Value::Object(map) => {
+            for (name, value) in map {
+                let key = format!("{path}/{name}");
+                if let Some(field) = saved.get(name) {
+                    unknown_keys(&key, value, field, keys);
+                } else {
+                    keys.push(key);
+                }
+            }
+        }
+        Value::Array(array) => {
+            for (i, value) in array.iter().enumerate() {
+                unknown_keys(&format!("{path}/{i}"), value, &saved[i], keys);
+            }
+        }
+        _ => {}
+    }
 }
 
 impl NereidsApp {
@@ -312,9 +347,12 @@ pub(crate) fn session_versions(cache: &SessionCache) {
         valid["payload"],
         serde_json::to_value(open(&store).state.cached_session.unwrap()).unwrap()
     );
+    let mut extra = valid.clone();
+    extra["payload"]["unknown_key"] = true.into();
     for (raw, word) in [
+        (extra.to_string(), "unknown_key"),
         (r#"{"schema_version":"3.0"}"#.into(), "3.0"),
-        ("invalid".to_owned(), "damaged"),
+        ("invalid".into(), "damaged"),
     ] {
         store.0.insert(SESSION.into(), raw.clone());
         let app = open(&store);
