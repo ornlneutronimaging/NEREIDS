@@ -2143,7 +2143,7 @@ version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squa
 
 ["nereids-analysis::tests::detector_clock_and_selection"]
 kind = "closed-form"
-source = "E = m L²/(2(t-t0)²) evaluated at each measured time midpoint. Two independent pixel means have standard error hypot(3,4)/2. Paired counts pool to 10 sample and 12 open with exposure ratio 2. An alternating six-pixel row gives edge correlation 2/11 and next-bin correlation -2/11 as derived in tests/support/dependence.md."
+source = "E = m L²/(2(t-t0)²) evaluated at each measured time midpoint. Two independent pixel means have standard error hypot(3,4)/2. Paired counts pool to 10 sample and 12 open with exposure ratio 2. An alternating six-pixel row gives edge correlation 2/11 and next-bin correlation -2/11, and a complete block has 125 adjacent pairs after one interior deletion, as derived in tests/support/dependence.md."
 
 ["nereids-analysis::tests::defaults_and_quality"]
 kind = "consistency"

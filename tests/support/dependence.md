@@ -46,3 +46,8 @@ of the larger selected field. Blocks align to the detector origin.
 A whole-field block cannot test itself. Gradients, gain drift,
 registration errors and finite-field centering can affect the
 diagnostic. No resolved excess does not establish independence.
+
+An eight-row, nine-column field contains one complete aligned eight-by-eight
+block and one extra column to estimate intensity against. Removing an
+interior time position deletes two of 127 consecutive pairs. The extra
+column cannot contribute a second block. A larger block has no support.

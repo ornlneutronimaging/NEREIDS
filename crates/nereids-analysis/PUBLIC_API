@@ -58,3 +58,15 @@ let estimate = |c: &nereids_analysis::Correlation| (c.value, c.standard_error);
 ```rust
 let next_bin = |c: &nereids_analysis::Correlation| c.lag == 1;
 ```
+
+## pairs
+
+```rust
+let support = |row: &nereids_analysis::Correlation| (row.pair.clone(), row.pairs);
+```
+
+## method
+
+```rust
+let definition = |report: &nereids_analysis::CountCorrelations| report.method.clone();
+```
