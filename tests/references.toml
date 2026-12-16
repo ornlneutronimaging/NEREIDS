@@ -877,7 +877,7 @@ source = "ENDF-102 section 2.4.20, Eq. 2.9: 4 pi (2l+1) sin²(phi_l) / k². CODA
 
 ["nereids-physics::xs::tests::file_three_background_in_its_energy_interval"]
 kind = "closed-form"
-source = "ENDF-102 §§0.5, 2.1, 2.3.1, 2.4.2, 3.3.1 and 3.4. D.2, D.4 and D.10–D.14 give capture and elastic at 50 eV for AP = 7.8 fm and AP(E) linear from 6 to 5 fm over [25, 1000] eV. For a Reich–Moore p wave with APL = 9 fm, the phase uses APL. The D.7 width ratio uses AP for NAPS=2 and APL by convention for NAPS=0 or 1 (§2.2.1.2). Decoded NAPS=3 and NAPS=2 without a table are invalid. Only NAPS=1 needs the table at |−10| and 1500 eV. Direct lookups at 1 eV (0 and 300 K) and thermal nodes for 26 and 899 eV at 300 K exceed coverage. At 25 and 900 eV the cold D.2 totals are 4.14075276540101 and 3.1950031233261016 b. At 0 and 0.001 K the central derivative samples lie outside the table. A one-knot table excludes 14.0625 eV. Radius-only records reject negative AP and AP(E). Decoded infinite AP is invalid. Active unresolved p waves reject a zero channel radius at a covered endpoint or interior knot. Short tables refuse uncovered samples. At 4242.64 eV and 10000 eV the U-233 and U-238 p-wave controls give 0.614507 and 0.0740994 b capture (D.86–D.99). Parsed and decoded AP, AP(E), APL and unresolved AP reject negative radii. A single GF knot at 600 eV excludes 601 eV. File 3 uses linear interpolation within the MT table and MT1 = MT2 + MT3."
+source = "ENDF-102 §§0.5, 2.1, 2.3.1, 2.4.2, 3.3.1 and 3.4. D.2, D.4 and D.10–D.14 give capture and elastic at 50 eV for AP = 7.8 fm and AP(E) linear from 6 to 5 fm over [25, 1000] eV. For a Reich–Moore p wave with APL = 9 fm, the phase uses APL. The D.7 width ratio uses AP for NAPS=2 and APL by convention for NAPS=0 or 1 (§2.2.1.2). Decoded NAPS=3 and NAPS=2 without a table are invalid. Only NAPS=1 needs the table at |−10| and 1500 eV. Direct lookups at 1 eV (0 and 300 K) and thermal nodes for 26 and 899 eV at 300 K exceed coverage. At 25 and 900 eV the cold D.2 totals are 4.14075276540101 and 3.1950031233261016 b. At 0 and 0.001 K the central derivative samples lie outside the table. A one-knot table excludes 14.0625 eV. Radius-only records reject negative AP and AP(E). Decoded infinite AP is invalid. Active unresolved p waves reject a zero channel radius at a covered endpoint or interior knot. Short tables refuse uncovered samples. A single-point overlap at 600 or 30000 eV still requires a positive channel radius. GN0 = 2⁻¹⁰⁷⁴ gives a width below half the smallest positive binary64 value at 600 eV for the U-233 p wave. At 4242.64 eV and 10000 eV the U-233 and U-238 p-wave controls give 0.614507 and 0.0740994 b capture (D.86–D.99). Parsed and decoded AP, AP(E), APL and unresolved AP reject negative radii. A single GF knot at 600 eV excludes 601 eV. File 3 uses linear interpolation within the MT table and MT1 = MT2 + MT3."
 
 ["nereids-physics::xs::tests::unresolved_file_three_ownership"]
 kind = "closed-form"
@@ -905,7 +905,7 @@ source = "SAMMY samtry distributed answer tests/data/samtry/tr050_co59_transmiss
 
 ["nereids-physics::xs::tests::file_three_owns_the_upper_resonance_limit"]
 kind = "published"
-source = "File 3 MT1 at the right limit of the last File 2 range in the distributed ENDF evaluations: Ta-181 at 5000 eV, 21.32 b; Hf-177 at 50000 eV, 9.728018 b."
+source = "File 3 MT1 at the right limit of the last File 2 range in the distributed ENDF evaluations: Ta-181 at 5000 eV, 21.32 b; Hf-177 at 50000 eV, 9.728018 b. ENDF-102 §§0.5.2.1, 2.4.4 and 3.3.1. The synthetic U-233 interval ends at 30000 eV with either File 2 alone or a right-hand MT1 value of 7 b by convention."
 
 ["nereids-physics::xs::tests::two_levels_interfere_in_one_spin_group"]
 kind = "closed-form"
@@ -934,7 +934,7 @@ source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7 in the zero-temperature limit gi
 
 ["nereids-physics::doppler::tests::narrow_free_gas_moments"]
 kind = "closed-form"
-source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: for constant sigma near E and small kT/AE the slope tends to k sigma/(2AE). At 0.10001 eV the narrow stencil cannot resolve this slope at 0 K. At positive temperature the same moment checks quadrature."
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: for constant sigma near E and small kT/AE the slope tends to k sigma/(2AE). At 0.10001 eV the narrow stencil cannot resolve this slope at 0 K. At positive temperature the same moment checks quadrature. At E = 1 eV and σ(E) = E − a, Gaussian moments of w⁴ − a w² give 1 − a + (3 − a/2)u² + 3u⁴/4 for a = (15/16)² and u² = kT/A."
 
 ["nereids-physics::doppler::tests::unsupported_interval_inside_kernel"]
 kind = "closed-form"
