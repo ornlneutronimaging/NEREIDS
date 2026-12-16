@@ -1879,7 +1879,7 @@ source = "The empty event stream leaves an unset export directory empty."
 
 ["nereids-gui::bin/nereids-gui::file_dialog::tests::native_dialog_lifecycle"]
 kind = "closed-form"
-source = "A completed path is delivered once and an idle picker has no pending request. Linux also checks native, fallback, cancellation and backend-failure transitions."
+source = "A completed path is delivered once and an idle picker has no pending request. Linux also checks native, fallback, cancellation and backend-failure transitions. Rendering without a desktop leaves the probe idle."
 
 ["nereids-gui::bin/nereids-gui::logging::tests::compute_log_dir_creates_the_directory"]
 kind = "closed-form"
