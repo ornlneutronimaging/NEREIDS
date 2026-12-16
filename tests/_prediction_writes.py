@@ -1,3 +1,5 @@
+import operator
+
 import numpy as np
 
 
@@ -12,9 +14,27 @@ def check_writes(xs):
         view = data[:]
         write(view)
         assert view.provenance is data.provenance is None
+    n = len(xs)
+    plain = np.asarray(xs)
+    for write in (lambda x: np.clip(x, 1, 2, x), lambda x: np.cumsum(plain, 0, None, x),
+                  lambda x: np.around(plain, 0, x), lambda x: np.take(plain, np.arange(n)[::-1], None, x),
+                  lambda x: np.mean(np.ones((2, n)), 0, None, x),
+                  lambda x: np.nan_to_num(x, copy=False), lambda x: np.nan_to_num(x, False)):
+        data = xs.copy()
+        write(data[:])
+        assert data.provenance is None
+    for compare in (operator.eq, operator.ne, operator.lt, operator.le, operator.gt, operator.ge):
+        np.testing.assert_array_equal(compare(xs.flat, plain[0]), compare(plain.flat, plain[0]))
+    assert xs[[2, 2, 2]].provenance is None
+    assert xs[np.ones(n, bool)].provenance is None
+    assert xs[::-1].provenance == xs.provenance
+    for read in (np.nan_to_num, np.cumsum, lambda x: np.clip(x, 1, 2)):
+        read(xs)
+        assert xs.provenance is not None
     fresh[1:].flat[0] = 0
     assert fresh.provenance is None
     for derived in (xs.argsort(), xs.argpartition(1), xs.argmax(keepdims=True),
-                    xs.argmin(keepdims=True), xs.byteswap(), xs.view(np.int64)):
+                    xs.argmin(keepdims=True), xs.byteswap(), xs.view(np.int64),
+                    xs.astype(int), xs.imag, xs.getfield(np.int32), xs.repeat(1), xs.repeat(2)):
         assert type(derived) is np.ndarray
     assert xs.provenance is not None

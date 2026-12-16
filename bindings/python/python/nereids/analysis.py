@@ -3,7 +3,9 @@
 Fitted temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
 """
 
+import inspect
 import json
+import operator
 import warnings
 from copy import deepcopy
 
@@ -411,7 +413,20 @@ def _values(value):
     return value
 
 
+def _comparison(compare):
+    def apply(self, other):
+        return compare(self._iter, other._iter if isinstance(other, _Flat) else other)
+    return apply
+
+
 class _Flat:
+    __eq__ = _comparison(operator.eq)
+    __ne__ = _comparison(operator.ne)
+    __lt__ = _comparison(operator.lt)
+    __le__ = _comparison(operator.le)
+    __gt__ = _comparison(operator.gt)
+    __ge__ = _comparison(operator.ge)
+
     def __init__(self, array):
         self.base = array
         self._iter = np.ndarray.flat.__get__(array)
@@ -452,6 +467,25 @@ class _Prediction(np.ndarray):
     setfield = _mutating(np.ndarray.setfield)
     resize = _mutating(np.ndarray.resize)
     flat = property(_Flat, _mutating(np.ndarray.flat.__set__))
+
+    @property
+    def imag(self):
+        return np.asarray(self).imag
+
+    def astype(self, *args, **kwargs):
+        return np.asarray(self).astype(*args, **kwargs)
+
+    def getfield(self, *args, **kwargs):
+        return np.asarray(self).getfield(*args, **kwargs)
+
+    def repeat(self, *args, **kwargs):
+        return np.asarray(self).repeat(*args, **kwargs)
+
+    def __getitem__(self, key):
+        result = super().__getitem__(key)
+        if isinstance(result, _Prediction) and not np.shares_memory(np.asarray(result), np.asarray(self)):
+            result.provenance = None
+        return result
 
     def byteswap(self, inplace=False):
         if not inplace:
@@ -526,6 +560,15 @@ class _Prediction(np.ndarray):
             return super().__array_function__(func, types, args, kwargs)
         result = func(*_values(args), **{k: _values(v) for k, v in kwargs.items()})
         target = kwargs.get("out")
+        if func is np.nan_to_num:
+            copy = args[1] if len(args) > 1 else kwargs.get("copy", True)
+            if not copy:
+                target = args[0] if args else kwargs["x"]
+        elif target is None and any(isinstance(x, _Prediction) for x in args[1:]):
+            try:
+                target = inspect.signature(func).bind(*args, **kwargs).arguments.get("out")
+            except (TypeError, ValueError):
+                pass
         if func in (np.copyto, np.put, np.putmask, np.place, np.fill_diagonal, np.put_along_axis):
             target = args[0] if args else kwargs.get("dst", kwargs.get("a", kwargs.get("arr")))
         if isinstance(target, _Prediction):
