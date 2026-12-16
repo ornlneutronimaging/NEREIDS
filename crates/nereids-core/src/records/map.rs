@@ -12,6 +12,8 @@ pub struct EstimateMap {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MapReport {
     #[serde(default)]
+    pub default_bound_parameters: Vec<String>,
+    #[serde(default)]
     pub region_warning: Option<String>,
     pub complete: bool,
     #[serde(default)]

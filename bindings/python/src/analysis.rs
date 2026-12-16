@@ -547,6 +547,7 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     d.set_item("threads_used", map.threads_used)?;
     d.set_item("unweighted", map.unweighted)?;
     d.set_item("names", &map.names)?;
+    d.set_item("default_bound_parameters", &map.default_bound_parameters)?;
     d.set_item("status_counts", &map.status_counts)?;
     d.set_item("domain_excluded", &map.domain_excluded)?;
     d.set_item(
