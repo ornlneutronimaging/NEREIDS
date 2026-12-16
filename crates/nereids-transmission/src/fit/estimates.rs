@@ -155,6 +155,7 @@ pub(super) fn line_coverage(
 }
 
 impl TransmissionFit {
+    /// Returns the unscaled inverse information on determined interior terms.
     pub fn conditional_covariance(&self) -> &[Vec<f64>] {
         &self.covariance
     }
