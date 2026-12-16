@@ -183,7 +183,9 @@ Pass `resolution="none"` to omit instrument broadening explicitly. A Gaussian ne
 
 Pickling, .copy(), np.copy and full reshapes sharing storage keep
 prediction and cross section records. Short slices, gathers, repetitions
-and casts carry no record.
+and casts carry no record. Detached selections, including `take`
+and index arrays on `.flat`, return plain arrays. Short views share
+invalidation with their parent.
 Use `np.asanyarray` to keep the subclass. Conversion with `np.asarray`,
 the default `np.array` and numeric `.npy` files omit the record.
 Arithmetic, stacking and concatenation produce plain arrays even for
@@ -193,8 +195,11 @@ its record, including when the output is a positional argument.
 Treat these arrays as immutable. Assignments, including through `.flat`,
 in-place arithmetic, `fill`, `sort`, `partition`, `put`, `setfield`,
 in-place `byteswap` and `np.put_along_axis` invalidate the record on
-prediction views sharing storage. Writes through raw buffers or plain
-NumPy views bypass tracking.
+prediction views sharing storage. This includes positional output
+arrays for `np.clip`, `np.cumsum`, `np.around`, `np.take` and `np.mean`,
+and in-place `np.nan_to_num`. Writes through raw buffers, plain NumPy
+views, methods of plain arrays with a prediction as destination,
+explicit base-class methods or `np.nditer` bypass tracking.
 
 ```python
 import numpy as np
