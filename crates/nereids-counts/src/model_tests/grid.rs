@@ -549,3 +549,33 @@ pub(super) fn edge_temperature() {
         );
     }
 }
+
+pub(super) fn conditional_density() {
+    let mut d = data(2);
+    d.sample = vec![70, 90];
+    let mut cfg = config();
+    cfg.reference_energy_ev = Some(10.);
+    cfg.groups[0].density.initial = -0.4_f64.ln() / 2.;
+    cfg.normalization[1] = Parameter {
+        initial: 0.,
+        lower: 0.,
+        upper: 1.,
+    };
+    let cube = CountsCube { regions: vec![d] };
+    let map = map_counts(&cube, &calibration(), &cfg, &|_, _| false).unwrap();
+    let f = map.fits[0].as_ref().unwrap();
+    close(f.densities[0], -0.4_f64.ln() / 2., 1e-8);
+    close(
+        f.conditional_covariance()[0][0].unwrap(),
+        (1. / 160. + 1. / 200.) / 4.,
+        1e-9,
+    );
+    assert_eq!(f.density_errors, [None]);
+    let effects = f.bound_effects.as_ref().unwrap();
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0].term, "normalization coefficient 2");
+    assert_eq!(
+        effects[0].reason,
+        nereids_core::records::ReleaseFailure::Sensitive
+    );
+}

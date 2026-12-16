@@ -709,7 +709,8 @@ fn extras(gui: &mut Gui) {
     combo(gui, "Map", "Fit status");
     access::walk(gui);
     if gui.state().state.input_mode == InputMode::TiffPair {
-        gui.get_by_label("0.000 ± 0.013");
+        gui.get_by_label_contains(" ± —");
+        gui.get_by_label("Held by a default bound: normalization coefficient 1.");
     }
     access::pixels(gui);
     for name in ["Residuals", "Provenance", "Export", "Summary"] {
