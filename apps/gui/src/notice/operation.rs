@@ -78,7 +78,7 @@ impl Operation {
 }
 
 impl Operation {
-    pub(super) fn io_summary(self, error: &nereids_io::error::IoError) -> &'static str {
+    pub(super) fn io_summary(self, error: &nereids_io::error::IoError) -> &str {
         use nereids_io::error::DataSource;
         error.summary_for(match self {
             Self::Beam => DataSource::OpenBeam,
@@ -208,7 +208,7 @@ impl From<IoError> for FileError {
 }
 
 impl FileError {
-    pub(super) fn report(self, op: Operation) -> (&'static str, String, Option<Action>) {
+    pub(super) fn report(self, op: Operation) -> (String, String, Option<Action>) {
         let summary = match &self {
             Self::Source(e) => op.io_summary(e),
             Self::ChangedTile(_) => {
@@ -251,7 +251,7 @@ impl FileError {
                 }
                 _ => "The output could not be created. Check free space and write access.",
             },
-        };
+        }.to_owned();
         let action = match &self {
             Self::MissingReport { map: true } => Some(Action::InspectMap),
             Self::MissingReport { map: false } => Some(Action::Refit),
@@ -272,7 +272,7 @@ impl FileError {
             | Self::LocalEvaluation(s)
             | Self::ChangedTile(s)
             | Self::ExportData(s) => s,
-            _ => summary.into(),
+            _ => summary.clone(),
         };
         (summary, detail, action)
     }

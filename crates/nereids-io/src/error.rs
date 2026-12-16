@@ -75,6 +75,9 @@ pub enum IoError {
     #[error("Write error: {0}")]
     WriteError(String),
 
+    #[error("{0}")]
+    Schema(String),
+
     /// HDF5 format or access error.
     #[error("HDF5 error: {0}")]
     Hdf5Error(String),
@@ -100,7 +103,7 @@ pub enum IoError {
 }
 
 impl IoError {
-    pub fn summary(&self) -> &'static str {
+    pub fn summary(&self) -> &str {
         match self {
             Self::FileNotFound(_, e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 "You cannot read this file. Check its permissions or choose another file."
@@ -137,6 +140,7 @@ impl IoError {
             Self::TiffEncode(_) | Self::WriteError(_) => {
                 "The file could not be written. Check free space and write access."
             }
+            Self::Schema(message) => message,
             Self::Hdf5Error(_) => {
                 "The archive could not be read. Check the selected file and its contents."
             }
@@ -155,7 +159,7 @@ pub enum DataSource {
 }
 
 impl IoError {
-    pub fn summary_for(&self, source: DataSource) -> &'static str {
+    pub fn summary_for(&self, source: DataSource) -> &str {
         use IoError::*;
         match (source, self) {
             (DataSource::OpenBeam, ShapeMismatch(_)) => {

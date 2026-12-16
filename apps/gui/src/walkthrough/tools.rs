@@ -182,6 +182,10 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     let state = &mut gui.state_mut().state;
     use nereids_core::types::{IsotopeGroup, SubsetMode};
     use std::sync::Arc;
+    let settings = tempfile::tempdir().unwrap();
+    state.export_directory = Some(settings.path().into());
+    feedback::export(state);
+    configuration::document(settings.path(), "fit-settings.json");
     let subset = IsotopeGroup::subset(26, &[56], SubsetMode::Natural).unwrap();
     let map = Arc::make_mut(state.spatial_result.as_mut().unwrap());
     let report = Arc::make_mut(map.report.as_mut().unwrap());
@@ -289,6 +293,7 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
     feedback::export(state);
     let report = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
     assert!(report.contains("Mean bulk density (atoms/barn)"));
+    assert!(report.contains("Schema 2.2 · NEREIDS "));
     configuration::check_statistics(&report);
     assert!(report.contains("| Fe-56 | 2.000000e0 |"));
     assert!(report.contains("| W | 3.000000e0 |"));

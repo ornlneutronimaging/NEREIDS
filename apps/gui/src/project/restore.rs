@@ -732,6 +732,7 @@ pub(super) fn state_from_snapshot(
     }
     state.file_geometry = state.geometry;
     let offset = state.restore_offset(snap.offset_subtracted);
+    state.project_upgrade = snap.schema_version != nereids_io::project::PROJECT_SCHEMA_VERSION;
     geometry_notices.extend(offset.map(String::from));
     let mut status = geometry_notices.join(" ");
     if !status.is_empty() {

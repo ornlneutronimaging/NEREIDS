@@ -406,6 +406,21 @@ pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
     }
 }
 
+fn export_json(record: &impl serde::Serialize) -> serde_json::Result<Vec<u8>> {
+    #[derive(serde::Serialize)]
+    struct Document<T> {
+        schema_version: &'static str,
+        writer_version: &'static str,
+        #[serde(flatten)]
+        record: T,
+    }
+    serde_json::to_vec_pretty(&Document {
+        schema_version: nereids_io::export::SCHEMA_VERSION,
+        writer_version: env!("CARGO_PKG_VERSION"),
+        record,
+    })
+}
+
 fn export_fit(
     dir: &std::path::Path,
     stage: &std::path::Path,
@@ -414,7 +429,7 @@ fn export_fit(
     progress: &crate::jobs::Progress,
 ) -> std::io::Result<String> {
     let file = stage.join(name);
-    let data = serde_json::to_vec_pretty(report)?;
+    let data = export_json(report)?;
     std::fs::write(&file, data)?;
     progress.publish().map_err(std::io::Error::other)?;
     publish_files(dir, &[file], |src, dst| std::fs::rename(src, dst))?;
@@ -481,8 +496,8 @@ fn write_export(
         }
     }
     if let Some(report) = &maps.report {
-        let data = serde_json::to_vec_pretty(&report.provenance)
-            .map_err(|e| IoError::WriteError(e.to_string()))?;
+        let data =
+            export_json(&report.provenance).map_err(|e| IoError::WriteError(e.to_string()))?;
         std::fs::write(stage.join("fit-settings.json"), data).map_err(FileError::Destination)?;
     }
     let entries = std::fs::read_dir(stage)

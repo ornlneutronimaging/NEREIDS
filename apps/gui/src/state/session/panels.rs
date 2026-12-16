@@ -87,3 +87,16 @@ impl SessionCache {
         })
     }
 }
+
+impl SessionCache {
+    pub(crate) fn upgrade_choices(&mut self) {
+        self.counts_charge_ratio_override = self
+            .counts_charge_ratio_override
+            .or_else(|| self.legacy_charge_ratio.filter(|&c| c != 1.));
+        if self.background.is_none() && self.transmission_background {
+            let mut b = [nereids_analysis::defaults::background(0., false); 5];
+            b[..3].fill(nereids_analysis::defaults::background(0., true));
+            self.background = Some(b);
+        }
+    }
+}

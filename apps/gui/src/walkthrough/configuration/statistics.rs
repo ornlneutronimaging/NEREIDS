@@ -341,3 +341,14 @@ pub(in crate::walkthrough) fn fit_input(gui: &Gui, is_transmission: bool) {
         !is_transmission
     );
 }
+
+pub(in crate::walkthrough) fn document(
+    directory: &std::path::Path,
+    name: &str,
+) -> serde_json::Value {
+    let bytes = std::fs::read(directory.join(name)).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["schema_version"], "2.2");
+    assert_eq!(doc["writer_version"], env!("CARGO_PKG_VERSION"));
+    doc
+}

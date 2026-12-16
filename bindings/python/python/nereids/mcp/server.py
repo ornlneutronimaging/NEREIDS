@@ -17,8 +17,10 @@ except ModuleNotFoundError as exc:
     ) from exc
 
 import nereids
+from nereids import nereids as _native
 from nereids.analysis import defaults, energy_grid
 from .manifest import (
+    _check_version,
     _json_safe,
     _read_manifest,
 )
@@ -593,10 +595,14 @@ def process_resonance_dataset(
             return {"success": validation["valid"], "dry_run": True, "validation": _validation(validation, details)}
 
         out = _output_directory(manifest, output_dir)
-        result = _execute(manifest, out, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
-
         summary_path = out / "nereids_mcp_result.json"
+        if summary_path.is_file():
+            previous = json.loads(summary_path.read_text())
+            _check_version(previous)
+        result = _execute(manifest, out, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
         summary = _json_safe({
+            "schema_version": _native._schema_version,
+            "writer_version": _native._writer_version,
             "success": True,
             "message": "NEREIDS resonance workflow completed",
             "manifest_path": manifest["manifest_path"],
