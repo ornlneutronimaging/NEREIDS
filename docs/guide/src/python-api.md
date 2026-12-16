@@ -359,6 +359,28 @@ with its original beam and reference energy.
 
 ### Compare cached evaluations
 
+Inspect `fit.provenance.residual_screen` for the largest negative sum of
+standardized residuals divided by the square root of the window length.
+The scan uses 4, 8, 16, 32 and 64 consecutive retained bins and splits at
+point gaps as for calibration. Counts use signed deviance residuals.
+A deficit cannot identify an absorber. A clean scan cannot exclude one.
+
+For independent Gaussian errors with known standard deviations, the
+linearized least-squares residual projection can only reduce the variance
+of a unit window. For M windows and score z, `independent_gaussian_union_bound`
+equals `min(1, M exp(−z²/2))`, an upper bound on the false-alarm probability.
+Calibration uncertainty can correlate residuals even for independent sample errors.
+Correlated errors require matched controls.
+The response interval is unavailable for a fitted moderator shape.
+
+Call `nereids.analysis.residual_coincidences(fit, control_maxima=...)`
+to scan cached evaluations for lines whose half-widths intersect the
+response envelope or the reported interval if no envelope is available.
+This is a separate lookup. No files are downloaded. The optional controls
+are independent null scan maxima exchangeable with the fitted spectrum
+under the null. The returned upper-tail rank adds one to both the number
+at least as large and the number of controls.
+
 Call `nereids.analysis.compare_libraries(fit)` on a single fit or a replayed
 map pixel from `report.pixel(row, column, dataset=data)`. It reads only the
 local cache. Each member lists missing libraries,

@@ -728,7 +728,7 @@ fn _coincidences<'py>(
     controls: Vec<f64>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let p = parse(provenance)?;
-    let report = py
+    let report: analysis::residual::Coincidences = py
         .detach(move || analysis::residual::coincidences(&p, &controls))
         .map_err(error)?;
     record(py, &report)
