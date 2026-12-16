@@ -416,6 +416,17 @@ pub(super) fn saved_scores(fixture: &std::path::Path, fit: &FitReport, dir: &std
     s.targets[0].robust_se = Some(-1.);
     data.reports.fit = Some(Arc::new(bad));
     assert!(save_project(&dir.join("invalid.h5"), &data).is_err());
+    {
+        let h = hdf5::File::open_rw(&file).unwrap();
+        let group = h.group("results/fit_report/counts/sensitivity").unwrap();
+        for field in ["excluded", "software", "method", "cautions"] {
+            group.unlink(field).unwrap();
+        }
+    }
+    let old = load_project(&file).unwrap().reports.fit.unwrap();
+    let scores = old.counts.as_ref().unwrap().sensitivity.as_ref().unwrap();
+    assert!(scores.excluded.is_none());
+    assert!(scores.cautions.iter().any(|s| s.contains("Short spectrum")));
     hdf5::File::open_rw(&file)
         .unwrap()
         .group("results/fit_report/counts/sensitivity/version")
@@ -438,7 +449,7 @@ pub(super) fn saved_scores(fixture: &std::path::Path, fit: &FitReport, dir: &std
 }
 
 pub(super) fn saved_support() {
-    use nereids_io::project::{read_project_review, save_project};
+    use nereids_io::project::save_project;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../apps/gui/tests/data/single-pixel.h5");
     let mut p = load_project(&path).unwrap();
@@ -483,6 +494,34 @@ pub(super) fn saved_support() {
         .as_mut()
         .unwrap();
     assert_eq!(s.pairs, [29, 28]);
+    assert_eq!(s.excluded.as_deref(), Some([4].as_slice()));
+    s.excluded = Some(vec![5]);
+    assert!(s.consistent(&result.estimates, &result.covariance_names, 32));
+    p.reports.fit = Some(Arc::new(result.clone()));
+    assert!(save_project(&tmp.path().join("shifted.h5"), &p).is_err());
+    let key = "results/fit_report/counts/sensitivity/excluded/values";
+    hdf5::File::open_rw(&file)
+        .unwrap()
+        .dataset(key)
+        .unwrap()
+        .write_raw(&[5u64])
+        .unwrap();
+    withheld(&file, &result);
+    hdf5::File::open_rw(&file)
+        .unwrap()
+        .dataset(key)
+        .unwrap()
+        .write_raw(&[4u64])
+        .unwrap();
+    hdf5::File::open_rw(&file)
+        .unwrap()
+        .unlink("results/fit_report/counts/sensitivity/excluded")
+        .unwrap();
+    let s = Arc::make_mut(result.counts.as_mut().unwrap())
+        .sensitivity
+        .as_mut()
+        .unwrap();
+    s.excluded = None;
     s.pairs[0] = 30;
     assert!(s.consistent(&result.estimates, &result.covariance_names, 32));
     p.reports.fit = Some(Arc::new(result.clone()));
@@ -494,8 +533,13 @@ pub(super) fn saved_support() {
         .unwrap()
         .write_raw(&[30u64, 28])
         .unwrap();
-    let full = load_project(&file).unwrap();
-    let review = read_project_review(&file, |p| defaults::fit(vec![], p)).unwrap();
+    withheld(&file, &result);
+}
+
+fn withheld(file: &std::path::Path, result: &FitReport) {
+    use nereids_io::project::read_project_review;
+    let full = load_project(file).unwrap();
+    let review = read_project_review(file, |p| defaults::fit(vec![], p)).unwrap();
     for (notice, reports) in [
         (full.load_notice, full.reports),
         (review.notice, review.reports),

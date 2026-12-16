@@ -276,6 +276,11 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
             }
         }
         if let Some(f) = &mut f {
+            if let Some(c) = &mut f.counts
+                && let Some(s) = &mut Arc::make_mut(c).sensitivity
+            {
+                s.complete();
+            }
             let [pixel, scores] = checks::diagnostics(f);
             if !pixel {
                 f.pixel_checks = None;

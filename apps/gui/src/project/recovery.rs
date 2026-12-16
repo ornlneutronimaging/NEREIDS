@@ -45,6 +45,20 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                 if let Some(fit) = &reports.fit {
                     ui.collapsing("Fit report", |ui| {
                         ui.label(&fit.termination);
+                        if let Some(s) = fit.counts.as_ref().and_then(|c| c.sensitivity.as_ref()) {
+                            for line in &s.cautions {
+                                ui.label(line);
+                            }
+                            for (e, t) in fit.estimates.iter().zip(&s.targets) {
+                                if let Some(error) = t.robust_se {
+                                    ui.label(format!(
+                                        "{} robust SE {}",
+                                        e.name,
+                                        NUMBER.value(error)
+                                    ));
+                                }
+                            }
+                        }
                         if nereids_analysis::missing_residual_scale(fit)
                             || fit.pixel_checks.is_some()
                             || matches!(fit.selection, nereids_analysis::Selection::Pixel(..))

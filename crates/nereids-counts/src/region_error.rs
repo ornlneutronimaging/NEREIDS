@@ -93,8 +93,18 @@ pub(crate) fn region(
         }
         value
     };
-    CountSensitivity {
+    let conditional = fit
+        .active_bounds
+        .iter()
+        .any(|a| matches!(a, Some(ActiveBound::Lower | ActiveBound::Upper)));
+    let provisional = fit.termination == Some(CountsTermination::Roundoff);
+    let targets: Vec<_> = (0..fit.parameters.len()).map(target).collect();
+    let mut scores = CountSensitivity {
         version: 1,
+        software: env!("CARGO_PKG_VERSION").into(),
+        method: "Projected Poisson scores of the fitted paired spectrum on the final grid. Two-lag Bartlett covariance with finite-sample adjustment.".into(),
+        excluded: Some((0..n).filter(|&i| !included(i)).collect()),
+        cautions: vec![],
         bins: support.bins,
         observations: support.observations,
         interior: q,
@@ -102,12 +112,11 @@ pub(crate) fn region(
         pairs: support.pairs,
         lag_two_us,
         weights: [1., 2. / 3., 1. / 3.],
-        conditional: fit
-            .active_bounds
-            .iter()
-            .any(|a| matches!(a, Some(ActiveBound::Lower | ActiveBound::Upper))),
-        provisional: fit.termination == Some(CountsTermination::Roundoff),
-        short_spectrum: support.bins <= 64,
-        targets: (0..fit.parameters.len()).map(target).collect(),
-    }
+        conditional,
+        provisional,
+        short_spectrum: false,
+        targets,
+    };
+    scores.complete();
+    scores
 }

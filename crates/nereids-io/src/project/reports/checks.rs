@@ -131,59 +131,24 @@ pub(super) fn map(m: &MapReport, i: usize, c: &PixelChecks) -> bool {
             .all(|&j| m.estimates[&m.names[j]].determined[p] == 1)
 }
 
-fn support(f: &FitReport, counts: &CountSpectra, s: &crate::records::CountSensitivity) -> bool {
-    use crate::settings::FitParameter;
-    let n = f.predicted.len();
-    let settings = &f.provenance.settings;
-    let masked = &settings.spectrum.excluded;
-    let residuals = &f.residuals.values;
-    if residuals.len() != n
-        || (!masked.is_empty() && masked.len() != n)
-        || settings
-            .background_shapes
-            .iter()
-            .flatten()
-            .any(|v| v.len() != n)
-        || masked
-            .iter()
-            .zip(residuals)
-            .any(|(&skip, r)| skip && r.is_some())
-    {
-        return false;
-    }
-    let background = |i: usize| {
-        settings
-            .background_shapes
-            .iter()
-            .zip(settings.background_scales)
-            .any(|(shape, scale)| {
-                let upper = match scale {
-                    FitParameter::Fixed(value) => value,
-                    FitParameter::Free { upper, .. } => upper.unwrap_or(f64::INFINITY),
-                };
-                upper > 0. && shape.as_ref().is_some_and(|v| v[i] > 0.)
-            })
-    };
-    let included = |i: usize| {
-        residuals[i].is_some()
-            && (counts.sample.get(i) != Some(&0) || counts.open.get(i) != Some(&0) || background(i))
-    };
-    s.bins == (0..n).filter(|&i| included(i)).count()
-        && (1..=2).all(|lag| {
-            s.pairs[lag - 1]
-                == (lag..n)
-                    .filter(|&i| included(i) && included(i - lag))
-                    .count()
-        })
-}
-
 pub(super) fn diagnostics(f: &FitReport) -> [bool; 2] {
     [
         f.pixel_checks.as_ref().is_none_or(|c| fit(f, c)),
         f.counts.as_ref().is_none_or(|counts| {
             counts.sensitivity.as_ref().is_none_or(|s| {
                 s.consistent(&f.estimates, &f.covariance_names, f.predicted.len())
-                    && support(f, counts, s)
+                    && s.matches_support(
+                        f.predicted.len(),
+                        &f.provenance.settings.spectrum.excluded,
+                        &f.residuals
+                            .values
+                            .iter()
+                            .map(Option::is_some)
+                            .collect::<Vec<_>>(),
+                        [&counts.sample, &counts.open],
+                        &f.provenance.settings.background_shapes,
+                        f.provenance.settings.background_scales,
+                    )
             })
         }),
     ]

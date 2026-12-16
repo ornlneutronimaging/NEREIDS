@@ -311,14 +311,65 @@ class _Result(_Record):
 
 
 class FitReport(_Result):
+    @property
+    def error_summary(self):
+        """Return paired standard errors, their status and the fitted-face assumptions."""
+        source = getattr(self.counts, "sensitivity", None)
+        counts = self.statistic_kind == "Deviance"
+        nominal = "Poisson-model SE" if counts else (
+            "Residual-scaled SE" if self.errors_scaled_by_residual_variance else "Supplied-error SE")
+        transfer = getattr(self.provenance, "calibration_transfer", None)
+        calibration = {item.name: item.standard_error for item in getattr(transfer, "errors", ())}
+        withheld = {effect.target for effect in getattr(self.pixel_checks, "bound_effects", ())}
+        rows = []
+        for i, e in enumerate(self.estimates):
+            target = source.targets[i] if source and i < len(source.targets) else None
+            reason = {"Lower": "At lower limit.", "Upper": "At upper limit.",
+                      "Fixed": "Fixed parameter."}.get(e.bound, "No identifiable variance.")
+            missing = "No stored count scores." if counts else "Count sensitivity unavailable. No count scores."
+            if self.pixel_checks is not None:
+                missing = "Regional sensitivity does not apply to map pixels."
+            if i in withheld:
+                reason = "Withheld by the pixel limit check."
+            rows.append(dict(name=e.name, bound=e.bound, nominal_method=nominal,
+                             calibration_se=calibration.get(e.name),
+                             robust_method="Robust SE (sensitivity)" if target else None,
+                             nominal_se=e.standard_error,
+                             nominal_reason=reason if e.standard_error is None else None,
+                             robust_se=target.robust_se if target else None,
+                             robust_reason=target.reason if target else missing,
+                             effective_bins=target.effective_bins if target else None,
+                             score_imbalance=target.imbalance if target else None))
+        cautions = list(getattr(source, "cautions", []))
+        if calibration:
+            cautions.append("For a counts reference, calibration errors assume independent reference counts.")
+        cautions.extend(note for note in (self.region_warning, self.low_count_warning, self.weight_warning)
+                        if note)
+        if self.pixel_checks is not None:
+            cautions.extend(self.error_notes)
+        return dict(estimates=rows, cautions=list(dict.fromkeys(cautions)), active=self.bound_parameters,
+                    calibration_status=getattr(transfer, "status", None),
+                    sensitivity=source.as_dict() if source else None)
+
     def __init__(self, **fields):
         fields.setdefault("pixel_checks", None)
         fields.setdefault("error_notes", [])
+        for key in ("region_warning", "weight_warning", "low_count_warning"):
+            fields.setdefault(key, None)
         arms = fields.get("counts")
         if arms and arms.get("sensitivity") is not None:
             try:
-                checked = _native._checked_scores(_json(arms["sensitivity"]), _json(fields["estimates"]),
-                                                   fields.get("covariance_names", []), len(fields["predicted"]))
+                settings = fields["provenance"].get("settings") or {}
+                spectrum = settings.get("spectrum") or {}
+                mask = spectrum.get("excluded")
+                support = dict(excluded=[] if mask is None else mask, fit_excluded=fields.get("fit_excluded"),
+                               sample=arms.get("sample", []), open=arms.get("open", []),
+                               shapes=settings.get("background_shapes", [None, None]),
+                               scales=settings.get("background_scales", [{"Fixed": 1.}] * 2))
+                checked = _native._checked_scores(
+                    _json(arms["sensitivity"]), _json(fields["estimates"]),
+                    fields.get("covariance_names", []), len(fields["predicted"]),
+                    _json(support), fields["residuals"]["values"])
             except (ValueError, TypeError, OverflowError, AnalysisError):
                 checked = None
             if checked is None:

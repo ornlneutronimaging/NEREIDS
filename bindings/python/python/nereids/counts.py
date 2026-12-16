@@ -16,6 +16,12 @@ class CountsFit:
 
     The temperature and its uncertainty are in kelvin for the free-gas model.
     """
+
+    @property
+    def error_summary(self):
+        """Return both standard errors, availability and fit cautions for each estimate."""
+        return self._report.error_summary
+
     __slots__ = (
         "pixel_checks", "error_notes", "bound_parameters", "default_bound_parameters", "errors_conditional", "extensions",
         "provenance",
