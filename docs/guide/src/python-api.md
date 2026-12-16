@@ -426,6 +426,25 @@ supplies a zero. Recalibrate and fit again after changing these inputs.
 Expand **Checks and error details** to see the requested shifts and the
 error from each supplied uncertainty that gave a reliable response.
 
+For a fitted map pixel, open **Residuals** to see its checks. Turn on **Expert** to inspect cached lines for that pixel.
+For a single fit, expand **Checks and error details**. The largest deficit
+identifies one window worth inspecting. A false-alarm bound applies only
+to independent Gaussian errors in the linear approximation.
+**Inspect cached lines** searches
+local evaluations on demand. Lines centred outside the window can overlap
+through their width or the instrument response. A coincidence alone cannot
+identify an absorber.
+
+In an MCP single-spectrum manifest, set `fit.inspect_cached_lines` to
+`true` to include `cached_lines` when a deficit exists. This can take
+time on a large cache. Python's `analysis.residual_coincidences` returns
+the same lines and display text. For each cached line, `library` names
+the cache location and `in_fit` means the fit included that isotope.
+Only `same_evaluation` confirms matching file digests. Even a match
+does not establish a contribution from this line. The peak first-elastic percentage uses
+all incident neutrons at the reported bin centre. No detector correction
+is applied.
+
 The map summary shows both the observed spread across pixels and the
 excess after subtracting measurement variance. One refit of the pooled
 spectrum estimates the shift due to excess spread. Compare smaller
