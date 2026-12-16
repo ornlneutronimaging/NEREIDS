@@ -593,6 +593,8 @@ fn test_roundtrip_endf_cache() {
     groups[0].amux = Some(1.);
     groups[1].amux = None;
     groups[1].amug = None;
+    groups.push(groups[0].clone());
+    groups[2].amux = Some(0.);
     snap.endf_cache = vec![("Ta-181".into(), ta)];
     for _ in 0..2 {
         save_project(&path, &snap).unwrap();
@@ -605,6 +607,7 @@ fn test_roundtrip_endf_cache() {
         let groups = &u.l_groups[0].j_groups;
         assert_eq!((groups[0].amux, groups[0].amug), (Some(1.), Some(0.)));
         assert_eq!((groups[1].amux, groups[1].amug), (None, None));
+        assert_eq!(groups[2].amux, Some(0.));
         let record = serde_json::to_value(&groups[1]).unwrap();
         assert!(record.get("amug").is_none() && record.get("amux").is_none());
     }
