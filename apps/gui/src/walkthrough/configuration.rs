@@ -780,3 +780,18 @@ pub(super) fn pulse_table(gui: &mut Gui, pulse: &std::path::Path) {
     pick(gui, "Load resolution file…", pulse);
     activate(gui, Role::CheckBox, "Use nearest kernel outside the table");
 }
+
+pub(super) fn fit_input(gui: &Gui, is_transmission: bool) {
+    use crate::state::FitInput;
+    let expected = if is_transmission {
+        FitInput::NormalizedTransmission
+    } else {
+        FitInput::RawCounts
+    };
+    assert_eq!(gui.state().state.fit_input, expected);
+    assert_eq!(
+        gui.query(By::new().role(Role::Button).label("Count dependence"))
+            .is_some(),
+        !is_transmission
+    );
+}
