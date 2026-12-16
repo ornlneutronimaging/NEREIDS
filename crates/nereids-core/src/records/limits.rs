@@ -52,3 +52,70 @@ impl BoundEffect {
             .collect()
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartResult {
+    pub level: usize,
+    pub loss: f64,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TemperatureRetry {
+    pub requested_k: f64,
+    pub effective_k: f64,
+    pub first: Result<StartResult, String>,
+    #[serde(default)]
+    pub compared_losses: Option<[f64; 2]>,
+    pub second: Result<StartResult, String>,
+    pub variance: Option<f64>,
+    pub replaced: bool,
+}
+
+impl TemperatureRetry {
+    /// Return the requested temperature and its value within the supplied limits.
+    pub fn start(temperature: f64, bounds: (f64, f64)) -> (f64, f64) {
+        let requested: f64 = if temperature <= 150. { 900. } else { 1. };
+        (requested, requested.clamp(bounds.0, bounds.1))
+    }
+
+    /// Compare both solutions at the finer grid, retaining the first on ties.
+    pub fn choose<T, E: std::fmt::Display>(
+        first: Result<T, E>,
+        second: Result<T, E>,
+        (requested_k, effective_k): (f64, f64),
+        variance: Option<f64>,
+        describe: impl Fn(&T) -> StartResult,
+        evaluate: impl Fn(&T, usize) -> Option<f64>,
+    ) -> Result<(T, Self), E> {
+        let describe =
+            |fit: &Result<T, E>| fit.as_ref().map(&describe).map_err(ToString::to_string);
+        let mut record = Self {
+            requested_k,
+            effective_k,
+            first: describe(&first),
+            second: describe(&second),
+            variance,
+            compared_losses: None,
+            replaced: false,
+        };
+        if let (Ok(a), Ok(b)) = (&record.first, &record.second) {
+            let level = a.level.max(b.level);
+            record.compared_losses = if a.level == b.level {
+                Some([a.loss, b.loss])
+            } else {
+                let loss = |fit: &Result<T, E>| {
+                    evaluate(fit.as_ref().ok()?, level).filter(|x| x.is_finite())
+                };
+                loss(&first).zip(loss(&second)).map(|(x, y)| [x, y])
+            };
+            if let (Some([x, y]), Some(v)) = (record.compared_losses, variance) {
+                record.replaced = v.is_finite() && v > 0. && (x - y) / v > 1e-5;
+            }
+        } else {
+            record.replaced = first.is_err() && second.is_ok();
+        }
+        let winner = if record.replaced { second? } else { first? };
+        Ok((winner, record))
+    }
+}
