@@ -418,6 +418,20 @@ from the standard deviation of a Monte Carlo ensemble.
 Statistical errors condition on the response. Adding statistical and calibration
 variances assumes independence. A shared open beam violates that assumption.
 
+In **Calibrate from a reference sample**, enter the reference temperature
+and each density. Use the error fields for their standard uncertainties.
+Clear a field to leave the uncertainty unspecified. A blank field never
+supplies a zero. Recalibrate and fit again after changing these inputs.
+
+Expand **Checks and error details** to see the requested shifts and the
+error from each supplied uncertainty that gave a reliable response.
+
+The map summary shows both the observed spread across pixels and the
+excess after subtracting measurement variance. One refit of the pooled
+spectrum estimates the shift due to excess spread. Compare smaller
+regions if the excess is significant and the shift exceeds half a
+statistical standard error. No refit is needed for zero excess.
+
 At calibration, optionally supply `reference_density_uncertainties` in atoms/barn
 (one standard uncertainty or `None` per component) and
 `reference_temperature_uncertainty_k` in K. In the analysis API these are
