@@ -180,17 +180,21 @@ Pass `resolution="none"` to omit instrument broadening explicitly. A Gaussian ne
 
 Pickling, copying and full reshapes preserve prediction and cross section
 records. A shorter slice has no record for its reduced energy range.
+An index array or mask also drops the record, even when the result
+has the same length. An index can repeat one energy and omit another.
 Use `np.asanyarray` to keep the subclass. Conversion with `np.asarray`,
 the default `np.array` and numeric `.npy` files omit the record.
 Arithmetic, stacking and concatenation produce plain arrays even for
-matching responses. Index results, byte-swapped copies and dtype-changing
-views also produce plain arrays.
+matching responses. Index calculations, byte-swapped copies, dtype-changing
+views, `astype`, `imag`, `getfield` and `repeat` also produce plain arrays.
 
 Treat these arrays as immutable. Assignments, including through `.flat`,
 in-place arithmetic, `fill`, `sort`, `partition`, `put`, `setfield`,
 in-place `byteswap` and `np.put_along_axis` invalidate the record on
-prediction views sharing storage. Writes through raw buffers or plain
-NumPy views bypass tracking.
+prediction views sharing storage. This includes positional output
+arrays for `np.clip`, `np.cumsum`, `np.around`, `np.take` and `np.mean`,
+and in-place `np.nan_to_num`. Writes through raw buffers, plain NumPy
+views, explicit base-class methods or `np.nditer` bypass tracking.
 
 ```python
 import numpy as np
