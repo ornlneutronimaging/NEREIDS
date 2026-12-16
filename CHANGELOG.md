@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Counts calibration can fit a moderator burst or channel width from zero.
+  A width at a bound is reported with that bound and without a standard error.
+  Gaussian timing and path widths can move away from zero in point
+  transmission fits. Sampling a moderator response as a table keeps the
+  delay spacing fixed as burst and channel widths approach zero.
+
 - Replaying transmission fits with free burst or channel widths accepts
   physical widths throughout the fitted interval.
 
