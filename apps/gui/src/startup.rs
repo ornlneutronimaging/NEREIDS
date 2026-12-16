@@ -266,6 +266,7 @@ fn confirm_free_temperature(fixture: &std::path::Path) {
     use nereids_io::project::{save_project, settings::FitParameter::Free};
     let mut snap = nereids_analysis::load_project(fixture).unwrap();
     let free = |start| Free {
+        bound_source: nereids_analysis::BoundSource::Unknown,
         start,
         lower: Some(1.),
         upper: Some(650.),
