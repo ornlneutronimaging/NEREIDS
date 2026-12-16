@@ -479,6 +479,26 @@ def detectability(matrix, traces, energies, *, temperature_k=defaults.temperatur
         matrix, traces, energies, temperature_k, i0, snr_threshold, resolution)]
 
 
+def compare_libraries(fit):
+    """Compare total and capture cross sections from locally cached evaluations.
+
+    Supply a fit or pixel replayed with its dataset. The result lists missing files and errors,
+    then the largest pairwise differences at cold peaks, cold wings and retained
+    detector centres at the fitted effective temperature. No files are downloaded.
+    """
+    report = getattr(fit, "_report", fit)
+    if not isinstance(report, FitReport):
+        raise _input("Supply a fit report or a fitted pixel.")
+    values = {e.name: e.value for e in report.estimates}
+    if "temperature" not in values or not report.residuals.values.size:
+        raise _input("Supply a fit with observations and temperature. Replay a pixel with its dataset.")
+    cal = report.fitted_calibration
+    return _native._compare_libraries(
+        _json(report.provenance), np.isfinite(report.residuals.values).tolist(), values["temperature"],
+        cal.t0_us if cal else values.get("time origin"),
+        cal.flight_path_m if cal else values.get("flight path"))
+
+
 def sample_temperature(effective_k, debye_k, lines):
     """Estimate a sample temperature from a free-gas effective temperature in kelvin.
 

@@ -221,28 +221,33 @@ def _check_subset(folder):
             assert record.provenance.scattering_limit.minimum_ev == 1.
         high = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=[5., 6., 7.])
         assert nr.analysis.fit(high, pixel, [group], settings).provenance.scattering_limit is None
-        values = np.full((4, 1, 2), expected)
-        errors = np.full_like(values, .01)
-        errors[0, 0, 1] = np.inf
-        mixed = nr.analysis.Dataset.transmission(values, errors, energies_ev=[3., 6., 7., 8.])
-        with pytest.warns(UserWarning, match="below 5 eV"):
-            image = nr.analysis.map(mixed, [[True, True]], [group], settings)
-        assert image.provenance.scattering_limit.minimum_ev == pytest.approx(3.)
-        for source in (None, mixed):
-            assert image.pixel(0, 0, source).provenance.scattering_limit.minimum_ev == pytest.approx(3.)
-            assert image.pixel(0, 1, source).provenance.scattering_limit is None
-        for origin in (512., 4096.):
-            shifted = dict(options, t0_us=origin)
-            for energy in (1., 5.):
-                end = origin + nr.energy_to_tof(energy, 10.)
-                bins = [end - 1., end]
-                for result in (nr.predict_binned_transmission(bins, **shifted),
-                               nr.predict_counts(bins, [100.], c=1., **shifted)):
-                    limit = result.provenance.get("scattering_limit")
-                    if energy == 1.:
-                        assert limit["minimum_ev"] == 1.
-                    else:
-                        assert limit is None
+        from _evaluations import check_support, check_windows
+        check_support(group, settings, expected, options)
+        other = folder.parent / "JENDL-5"
+        other.mkdir(exist_ok=True)
+        missing = nr.analysis.compare_libraries(fit)["members"][0]
+        assert not missing["comparisons"] and "JENDL-5" in missing["missing"]
+        alt = other / "Fe-54.endf"
+        alt.write_text((folder / "Fe-54.endf").read_text().replace(row(" 3  1", .001, 5, 1e6, 5),
+                                                                  row(" 3  1", .001, 9, 1e6, 9)))
+        member = nr.analysis.compare_libraries(fitted.pixel(0, 0, dataset=data))["members"][0]
+        assert member["matching_libraries"] == ["JEFF-3.3"]
+        pair, = member["comparisons"]
+        assert pair["cold_peaks"] is pair["cold_wings"] is None
+        diff = pair["doppler_at_centres"]
+        assert diff["points"] == 3 and diff["total"]["second_minus_first_b"] == 4.
+        assert diff["capture"]["absolute_difference_b"] == 0.
+        line = (DATA / "synthetic/mf3_mt91_decreasing.endf").read_text().splitlines()[:6]
+        alt.write_text("\n".join(line).replace("7.217800+4", "2.605400+4"))
+        check_windows(folder / "Fe-54.endf", alt, group, fit, expected)
+        sample = nr.analysis.compare_libraries(fit)["members"][0]["comparisons"][0]
+        assert sample["cold_peaks"]["total"]["energy_ev"] == 50.
+        assert sample["cold_wings"]["points"] == 4
+        assert abs(sample["cold_wings"]["capture"]["energy_ev"] - 50.) == pytest.approx(.475)
+        alt.write_bytes((folder / "Fe-57.endf").read_bytes())
+        wrong = nr.analysis.compare_libraries(fit)["members"][0]
+        assert not wrong["comparisons"] and "JENDL-5" in wrong["errors"][0]
+        alt.unlink()
         settings.spectrum.groups[0].subset.retained_fraction = .9
         with pytest.raises(nr.AnalysisError):
             nr.analysis.fit(data, pixel, [group], settings)
