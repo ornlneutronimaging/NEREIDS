@@ -33,6 +33,20 @@ pub struct ReactionChannel {
     pub effective_radius: f64,
     /// Penetrability and shift radius in fm.
     pub true_radius: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<LogarithmicBackground>,
+}
+
+/// ENDF-102 D.77, with energy limits in eV.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LogarithmicBackground {
+    pub ed: f64,
+    pub eu: f64,
+    pub r0: f64,
+    pub r1: f64,
+    pub r2: f64,
+    pub s0: f64,
+    pub s1: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

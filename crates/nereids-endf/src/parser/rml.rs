@@ -1,5 +1,5 @@
 use super::*;
-use crate::rml::{ChannelGroup, Level, ReactionChannel, RmlRange};
+use crate::rml::{ChannelGroup, Level, LogarithmicBackground, ReactionChannel, RmlRange};
 
 struct Pair {
     mt: u32,
@@ -83,7 +83,7 @@ pub(super) fn read(ctx: &mut RangeParseContext<'_>) -> Result<ResonanceRange, En
     for _ in 0..groups_count {
         let spin = parse_cont(ctx.lines, ctx.pos)?;
         let nch = checked_count(spin.n2, "NCH")?;
-        if nch == 0 || spin.n1 != spin.n2 * 6 || spin.l1 != 0 || spin.l2 != 0 {
+        if nch == 0 || spin.n1 != spin.n2 * 6 || !matches!(spin.l1, 0 | 1) || spin.l2 != 0 {
             return Err(invalid("invalid LRF=7 channel list or unsupported KBK/KPS"));
         }
         let mut capture = None;
@@ -120,6 +120,7 @@ pub(super) fn read(ctx: &mut RangeParseContext<'_>) -> Result<ResonanceRange, En
                 boundary: row[3],
                 effective_radius: row[4] * ENDF_RADIUS_TO_FM,
                 true_radius: row[5] * ENDF_RADIUS_TO_FM,
+                background: None,
             });
         }
         let list = parse_cont(ctx.lines, ctx.pos)?;
@@ -143,6 +144,39 @@ pub(super) fn read(ctx: &mut RangeParseContext<'_>) -> Result<ResonanceRange, En
                 energy: row[0],
                 gamma_gamma,
                 widths,
+            });
+        }
+        if spin.l1 == 1 {
+            let header = parse_cont(ctx.lines, ctx.pos)?;
+            if header.c1 != 0.0
+                || header.c2 != 0.0
+                || [header.l2, header.n1, header.n2] != [2, 0, 0]
+            {
+                return Err(invalid("unsupported LRF=7 background record"));
+            }
+            let column = checked_count(header.l1, "LCH")?
+                .checked_sub(1)
+                .filter(|&i| i < nch && Some(i) != capture)
+                .ok_or_else(|| invalid("invalid LRF=7 background channel"))?;
+            let index = column - usize::from(capture.is_some_and(|i| i < column));
+            let limits = parse_cont(ctx.lines, ctx.pos)?;
+            if [limits.l1, limits.l2, limits.n1, limits.n2] != [0, 0, 5, 0]
+                || limits.c1 >= ctx.energy_low
+                || limits.c2 <= ctx.energy_high
+            {
+                return Err(invalid(
+                    "invalid LRF=7 logarithmic background limits or layout",
+                ));
+            }
+            let v = parse_list_values(ctx.lines, ctx.pos, 5)?;
+            channels[index].background = Some(LogarithmicBackground {
+                ed: limits.c1,
+                eu: limits.c2,
+                r0: v[0],
+                r1: v[1],
+                r2: v[2],
+                s0: v[3],
+                s1: v[4],
             });
         }
         groups.push(ChannelGroup {

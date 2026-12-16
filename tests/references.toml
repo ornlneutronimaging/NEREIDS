@@ -743,7 +743,7 @@ source = "ORNL/TM-9179/R8 Table VI B.2 and Fortran formatted numeric input, appl
 
 ["nereids-endf::parser::parameters::independent_rml_section"]
 kind = "published"
-source = "ENDF-102 Section 2.2.1.6; W-182 ENDF/B-VIII.0, MAT 7431, first positive s-wave resonance."
+source = "ENDF-102 section 2.2.1.6. W-182 ENDF/B-VIII.0, MAT 7431, first positive s-wave resonance. Sr-88 ENDF/B-VIII.1, MAT 3837, first spin group with LBK=2 and NJS set to one for the excerpt."
 
 ["nereids-endf::parser::parameters::file_three_energy_order"]
 kind = "published"
@@ -961,7 +961,7 @@ source = "ENDF-102 Eqs. D.47-D.54. Single level with open or closed exit; decayi
 
 ["nereids-physics::xs::limited_tests::empty_group_phase"]
 kind = "closed-form"
-source = "ENDF-102 Appendix D: zero levels, sigma_el = 4 pi sin(ka)^2 / k^2."
+source = "ENDF-102 D.37, D.40–D.45, D.76 and D.77. For one channel U = exp(-2i phi)(1-SR+iPR)/(1-SR-iPR). Nobre et al., ENDF/B-VIII.1, Table XX gives 7.70983 b for Sr-88 scattering at 0 K without specifying the thermal energy or processing method. At the assumed 0.0253 eV the calculation gives 7.709123 b (−0.0092%). The 0.001 b tolerance admits a centre-of-mass D.77 energy, distinguished by the closed form. The capture difference of about −0.42% has no established link to the background."
 
 ["nereids-physics::xs::limited_tests::sammy_oxygen_alpha"]
 tier = "open"

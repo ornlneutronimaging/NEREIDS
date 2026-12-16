@@ -205,7 +205,11 @@ impl<'a> CrossSectionPlan<'a> {
                     }
                     ResonanceFormalism::RMatrixLimited => {
                         let rml = range.rml.as_deref().unwrap();
-                        Formalism::Limited(limited::Limited::new(rml, range.target_spin)?)
+                        Formalism::Limited(limited::Limited::new(
+                            rml,
+                            range.target_spin,
+                            [range.energy_low, range.energy_high],
+                        )?)
                     }
                     _ => Formalism::Resolved(
                         range
