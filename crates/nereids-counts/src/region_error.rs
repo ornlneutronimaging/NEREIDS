@@ -82,19 +82,41 @@ pub(crate) fn region(
         }
         value
     };
+    let conditional = fit
+        .active_bounds
+        .iter()
+        .any(|a| matches!(a, Some(ActiveBound::Lower | ActiveBound::Upper)));
+    let provisional = fit.termination == Some(CountsTermination::Roundoff);
+    let mut cautions = vec![
+        "The Poisson error assumes all counts are independent. The robust error shows how much the error can grow when counts in neighbouring pixels or time bins depend on each other. A poor fit can also enlarge it. Use it to check sensitivity. It does not give a confidence interval. In every simulation setting with dependent counts the robust error was closer to the actual scatter than the Poisson error, but it was often still too small.".into(),
+    ];
+    if support.bins <= 64 {
+        let bins = support.bins;
+        let unit = if bins == 1 { "bin" } else { "bins" };
+        cautions.push(format!(
+            "Short spectrum ({bins} {unit}). In simulations with 16 and 64 bins, 79.67% to 93.47% of estimates fell within two robust errors of the true value, below the expected 95.45%."
+        ));
+    }
+    if conditional {
+        cautions.push("Conditional on the fitted limits. Even with long spectra, the robust error can be too small at low counts.".into());
+    }
+    if provisional {
+        cautions.push("Provisional result at numerical resolution. Check score imbalance.".into());
+    }
     CountSensitivity {
         version: 1,
+        software: env!("CARGO_PKG_VERSION").into(),
+        method: "Projected Poisson scores of the fitted paired spectrum on the final grid. Two-lag Bartlett covariance with finite-sample adjustment.".into(),
+        excluded: (0..n).filter(|&i| !data.included(i)).collect(),
+        cautions,
         bins: support.bins,
         observations: support.observations,
         interior: q,
         factor: support.factor(q),
         pairs: support.pairs,
         weights: [1., 2. / 3., 1. / 3.],
-        conditional: fit
-            .active_bounds
-            .iter()
-            .any(|a| matches!(a, Some(ActiveBound::Lower | ActiveBound::Upper))),
-        provisional: fit.termination == Some(CountsTermination::Roundoff),
+        conditional,
+        provisional,
         short_spectrum: support.bins <= 64,
         targets: (0..fit.parameters.len()).map(target).collect(),
     }
