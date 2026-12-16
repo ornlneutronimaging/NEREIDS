@@ -369,6 +369,24 @@ The mean, RMS and largest absolute residual use the stated weighting.
 Small residuals on reference lines cannot verify the assumed pulse elsewhere.
 For unbounded point responses, each interval retains at least 99% of the normalized response on the level-zero response grid without resonance refinement. This share is relative to the truncated grid and can overstate coverage of the full pulse. `minimum_response_share` gives the smallest retained share across the points. Binned support uses the common evaluation limit at the configured temperature.
 
+Analysis reports expose `result_notes.summary` and `result_notes.details`.
+The fit and map convenience functions return these lists in a `result_notes`
+dictionary. Calibration statistics and MCP results use the same dictionary.
+The GUI shows the summary above **Checks and error details**. The Markdown
+map report includes both lists.
+
+Compare the sample intervals with the measured reference intervals and
+the energy range sampled by the instrument response. A gap between reference
+windows can leave part of the sample outside calibration coverage. Treat an
+unknown range as unverified. Read the calibration error separately from the
+statistical error. The sample is refitted for opposite shifts along each
+calibration direction. Each pair gives a root mean square shift. The
+calibration error combines these in quadrature. The signed shifts and
+estimated mean help reveal asymmetry. The check misses interactions
+and gives no confidence interval. It assumes independent counts for a
+counts reference. A shared open beam makes the sample and reference
+dependent. Pixel error planes omit calibration uncertainty.
+
 Check `result.provenance.calibration_coverage` for the sample window.
 `extrapolated` flags a measured interval or response envelope outside the
 corresponding reference intervals. Maps compare their common domain.
