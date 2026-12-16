@@ -656,6 +656,10 @@ fn both_panels_fit_and_restore_a_pixel() {
     configuration::bound_parameter(&mut gui);
     experiment::zero_open_beam_map(&mut gui);
     let state = &mut gui.state_mut().state;
+    let settings = tempfile::tempdir().unwrap();
+    state.export_directory = Some(settings.path().into());
+    feedback::export(state);
+    configuration::document(settings.path(), "fit-settings.json");
     state.export_directory = Some(dir.path().to_owned());
     state.spatial_result = Some(std::sync::Arc::new(crate::fit_display::MapDisplay {
         n_converged: 1,
@@ -687,6 +691,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     state.export_format = crate::state::ExportFormat::Markdown;
     feedback::export(state);
     let report = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
+    assert!(report.contains("Schema 2.2 · NEREIDS "));
     configuration::check_statistics(&report);
     assert!(report.contains("| Fe-56 | 2.000000e0 |"));
     assert!(report.contains("| W | 3.000000e0 |"));
