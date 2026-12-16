@@ -591,3 +591,31 @@ pub(super) fn worker_failure() {
         }
     }
 }
+
+pub(super) fn replay_widths() {
+    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
+    let m = flat(2.);
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
+    cfg.layout.densities[0] = Fixed(0.1);
+    let grid = SynthesisGrid {
+        e_min_ev: 1.,
+        e_max_ev: 100.,
+        n_energies: 2,
+        n_tau: 32,
+    };
+    let mut shape = [0., 0.5, 0.35, 0., 0., 0.].map(Fixed);
+    shape[4..].fill(Free {
+        start: 0.5,
+        lower: 0.,
+        upper: 0.8,
+    });
+    cfg.layout.instrument = Instrument::Moderator(Moderator::new(grid, shape));
+    let times = [390., 400., 410.];
+    let data = spectrum(&times, &[1.; 3], &[0.01; 3]);
+    let (values, _) = replay_with_support(&data, &cfg, 1, &[false; 3], &[0.70, 0.75]).unwrap();
+    for value in values {
+        assert!((value - (-0.2f64).exp()).abs() < 1e-12);
+    }
+    assert!(replay_with_support(&data, &cfg, 0, &[false; 3], &[-0.1, 0.1]).is_err());
+}

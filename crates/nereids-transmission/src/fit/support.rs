@@ -54,7 +54,14 @@ pub fn replay_with_support(
         fine = prepare(level, Some(&first))?;
         &fine
     };
-    let mut prediction = model.evaluate(parameters, false)?;
+    let mut coordinates = parameters.to_vec();
+    for &i in &model.variance {
+        if coordinates[i] < 0. {
+            return Err(TransmissionError::InvalidInput);
+        }
+        coordinates[i] = coordinates[i].powi(2);
+    }
+    let mut prediction = model.evaluate(&coordinates, false)?;
     for (i, value) in prediction.iter_mut().enumerate() {
         if data.sigma[i] == f64::INFINITY || data.excluded.is_some_and(|mask| mask[i]) {
             *value = f64::NAN;
@@ -66,7 +73,7 @@ pub fn replay_with_support(
             .iter()
             .map(|x| x.is_nan())
             .collect::<Vec<_>>();
-        minimum = minimum.min(segment.support(parameters, Some(&missing))?.1);
+        minimum = minimum.min(segment.support(&coordinates, Some(&missing))?.1);
     }
     Ok((prediction, minimum))
 }

@@ -624,7 +624,7 @@ fn errors_identify_physical_inputs() {
 
 #[test]
 fn prompt_moderator_reference() {
-    use nereids_physics::resolution::ikeda_carpenter::SynthesisGrid;
+    observations::replay_widths();
     let scale = EnergyScale::nominal(25.);
     let foil = material(
         (0..2801)
@@ -656,7 +656,7 @@ fn prompt_moderator_reference() {
         upper: 26.,
     };
     l.instrument = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
-        SynthesisGrid {
+        nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
             e_min_ev: scale.energy_ev(160.),
             e_max_ev: scale.energy_ev(65.),
             n_energies: 2,
