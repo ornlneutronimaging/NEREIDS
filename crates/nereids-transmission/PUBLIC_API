@@ -654,3 +654,13 @@ fn fit_pixels(axis: PixelAxis, config: &TransmissionConfig, values: &[Vec<f64>],
     Ok(())
 }
 ```
+
+## predict_at_level
+
+```rust
+use nereids_transmission::fit::{predict_at_level, TransmissionConfig, TransmissionData, TransmissionError};
+fn replay(data: &TransmissionData, config: &TransmissionConfig, domain: &[bool], parameters: &[f64])
+    -> Result<Vec<f64>, TransmissionError> {
+    predict_at_level(data, config, 0, domain, parameters)
+}
+```

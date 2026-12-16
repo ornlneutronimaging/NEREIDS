@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Results warn when retained energies, including instrument response, extend
+  below 5 eV where scattering from bound atoms and crystals can matter.
+
 - The GUI shows positive standard errors with two significant digits and
   rounds each estimate to the same decimal place. Saved and exported values
   keep their existing precision.

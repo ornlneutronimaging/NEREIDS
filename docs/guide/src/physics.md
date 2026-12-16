@@ -82,6 +82,20 @@ direct evaluation of every partial cross section and their sum to within
 bound the error at every interior energy. Failure to converge after 48
 bisections along one path returns an error.
 
+## Low-energy scattering
+
+The free-atom model omits bound-atom and coherent scattering in solids, including
+Bragg edges. ENDF-102 §7.1 places thermal scattering data for moderators below
+5 eV. NEREIDS uses that energy as a warning threshold for every sample because
+it does not know the material phase. The stronger warning at or below 1 eV
+is a NEREIDS policy choice.
+
+Fit, calibration, map and prediction reports record the lowest retained energy
+and a warning in `provenance.scattering_limit` below 5 eV. The check includes
+response beyond the selected points or bins. A map uses the lowest energy
+across successful pixels. A replay uses only the selected pixel's support.
+The warning leaves data and calculations unchanged.
+
 ## Broadening Models
 
 ### Doppler Broadening
