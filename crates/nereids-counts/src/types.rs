@@ -242,7 +242,7 @@ pub enum CountsError {
     },
     #[error("The likelihood or its information matrix exceeded the floating-point range.")]
     NumericalRange,
-    #[error("grid refinement shifts a parameter by {max_grid_shift} standard errors")]
+    #[error("The largest normalized grid change is {max_grid_shift} (limit 0.1).")]
     GridNotConverged { max_grid_shift: f64 },
     #[error(transparent)]
     Resolution(nereids_physics::resolution::ResolutionError),

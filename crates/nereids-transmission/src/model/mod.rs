@@ -285,7 +285,12 @@ impl<'a> TransmissionModel<'a> {
                     Some(shared) => Arc::clone(&shared[k][members.len()].0),
                     None => Arc::new(CrossSectionPlan::new(data)?),
                 };
-                if edges.is_some() {
+                if edges.is_some()
+                    || matches!(
+                        layout.instrument,
+                        Instrument::Moderator(_) | Instrument::Fixed(Resolution::IkedaCarpenter(_))
+                    )
+                {
                     source_breaks.extend(plan.integration_breaks());
                 }
                 for (centre, natural) in plan.features()? {
@@ -454,8 +459,10 @@ impl<'a> TransmissionModel<'a> {
             match &base.sampling {
                 Sampling::Points(grid, _) => {
                     let mut grid = grid.clone();
-                    for e in &mut grid.energies {
-                        *e = v.scale.energy_ev(base.scale.tof_us(*e));
+                    if v.scale != base.scale {
+                        for e in &mut grid.energies {
+                            *e = v.scale.energy_ev(base.scale.tof_us(*e));
+                        }
                     }
                     Sampling::Points(grid, resolution)
                 }
@@ -482,10 +489,9 @@ impl<'a> TransmissionModel<'a> {
             let smooth_gaussian = self.features.is_empty()
                 && matches!(&resolution, Resolution::Gaussian(g) if g.delta_e_us() == 0.);
             let level = self.level + usize::from(smooth_gaussian);
-            Sampling::Points(
-                working_grid(&energies, &resolution, &self.features, level)?,
-                resolution,
-            )
+            let mut grid = working_grid(&energies, &resolution, &self.features, level)?;
+            grid.insert_breaks(&self.source_breaks);
+            Sampling::Points(grid, resolution)
         };
         let basis_energies = match &sampling {
             Sampling::Points(_, _) => energies.as_slice(),

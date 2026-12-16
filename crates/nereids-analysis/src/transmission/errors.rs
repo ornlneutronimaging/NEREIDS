@@ -58,7 +58,7 @@ pub(super) fn fit_error(error: TransmissionError) -> String {
         TransmissionError::GridNotConverged { level, max_grid_shift } => {
             let mut message = format!("Narrow the fit window or refine the pulse grid beyond level {level}.");
             if let Some(shift) = max_grid_shift {
-                message.push_str(&format!(" Largest shift: {shift:.3e} standard errors."));
+                message.push_str(&format!(" The largest normalized grid change is {shift:.3e} (limit 0.1)."));
             }
             message
         }

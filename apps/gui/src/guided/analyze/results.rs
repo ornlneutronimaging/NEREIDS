@@ -390,11 +390,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 ui.label(format!("Grid refinement level: {}", grid.level));
                 if let Some(shift) = grid.max_shift {
                     ui.label(format!(
-                        "Largest grid shift: {} standard errors",
+                        "Largest normalized grid change: {} (limit 0.1)",
                         q::NUMBER.value(shift)
                     ));
                 } else {
-                    ui.label("Grid check requires a free parameter away from its bounds");
+                    ui.label("No interior parameter shift to report");
                 }
             }
             if let Some(reason) = result.termination

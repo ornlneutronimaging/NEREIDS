@@ -281,6 +281,16 @@ impl<'a> Inputs<'a> {
         })
     }
 
+    pub(crate) fn unweighted(&self) -> bool {
+        matches!(
+            self.dataset.measurement,
+            Measurement::Transmission {
+                uncertainty: Uncertainty::Unweighted,
+                ..
+            }
+        )
+    }
+
     pub(crate) fn member(&self, z: u32, a: u32) -> Result<&Arc<ResonanceData>, AnalysisError> {
         self.isotopes
             .get(&(z, a))
@@ -370,7 +380,8 @@ pub fn fit(
     }
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
-    let control = settings.control(&notify);
+    let mut control = settings.control(&notify);
+    control.relative_weights = inputs.unweighted();
     match settings.path {
         FitPath::Transmission => transmission::fit(
             &inputs,
@@ -457,13 +468,14 @@ pub fn calibrate(
         Operation::Calibration,
     )?;
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
-    let control = if settings.path == FitPath::Counts
+    let mut control = if settings.path == FitPath::Counts
         && dataset.shape().0 >= nereids_counts::MIN_PARALLEL_CALIBRATION_BINS
     {
         parallel_control(&settings, &notify)
     } else {
         settings.control(&notify)
     };
+    control.relative_weights = inputs.unweighted();
     let mut region_warning = None;
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
@@ -474,13 +486,7 @@ pub fn calibrate(
         }
         FitPath::Counts => counts::calibrate(&inputs, selection, &control)?,
     };
-    let unweighted = matches!(
-        dataset.measurement,
-        Measurement::Transmission {
-            uncertainty: Uncertainty::Unweighted,
-            ..
-        }
-    );
+    let unweighted = inputs.unweighted();
     if unweighted
         && let nereids_physics::calibration::FitStatistic::ChiSquare(value) = stats.statistic
     {

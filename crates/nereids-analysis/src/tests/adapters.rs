@@ -612,10 +612,6 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
             T::IterationLimit(last(1)),
             T::IterationLimit(last(0)),
             T::NoProgress(last(2)),
-            T::GridNotConverged {
-                level: 3,
-                max_grid_shift: Some(0.2),
-            },
             T::Model(M::InvalidConfiguration("normalization reference energy")),
             T::Model(M::OutsideBounds(role.to_string())),
             T::Model(M::InvalidTimes),
@@ -664,9 +660,6 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
                 parameter: role.to_string(),
                 reason: "panicked",
             },
-            C::GridNotConverged {
-                max_grid_shift: 0.2,
-            },
             C::IterationLimit(last(2)),
             C::IterationLimit(last(1)),
             C::IterationLimit(last(0)),
@@ -677,6 +670,19 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
         .into_iter()
         .map(crate::counts::error),
     );
+    for error in [
+        crate::transmission::analysis_error(T::GridNotConverged {
+            level: 3,
+            max_grid_shift: Some(0.2),
+        }),
+        crate::counts::error(C::GridNotConverged {
+            max_grid_shift: 0.2,
+        }),
+    ] {
+        assert!(error.detail().contains("normalized grid change"));
+        assert!(!error.detail().contains("standard errors"));
+        cases.push(error);
+    }
 }
 
 pub(super) fn parallel_maps(

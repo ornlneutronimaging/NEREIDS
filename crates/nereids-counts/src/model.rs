@@ -203,9 +203,6 @@ impl<'a> Prepared<'a> {
         if config.nodes_per_bin == 0 {
             return Err(crate::GridError::ZeroNodes.into());
         }
-        if features.is_empty() {
-            source_knots.clear();
-        }
         if let Some(f) = &config.incident_flux {
             if config.uniform_flux
                 || f.is_empty()

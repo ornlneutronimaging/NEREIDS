@@ -174,15 +174,33 @@ pub(crate) fn grid_shift(
     fine: &impl PoissonModel,
     observed: &[Option<u64>],
     fit: &PoissonFit,
+    exposure: f64,
 ) -> Result<Option<f64>, CountsError> {
-    if fit.active_bounds.iter().all(Option::is_some) {
-        return Ok(None);
-    }
+    let pinned = fit.active_bounds.iter().all(Option::is_some);
     let p = &fit.parameters;
     let coarse = model.expected(p)?;
     let finer = fine.expected(p)?;
     if finer == coarse {
-        return Ok(Some(0.));
+        return Ok((!pinned).then_some(0.));
+    }
+    let mut largest = 0_f64;
+    let bins = observed.len() / 2;
+    for (i, obs) in observed.iter().enumerate() {
+        if obs.is_none() || coarse[i] == finer[i] {
+            continue;
+        }
+        // Twice the square-root difference stays finite at zero expected counts.
+        let noise = 0.5 * (coarse[i].sqrt() + finer[i].sqrt());
+        let beam = coarse[i % bins.max(1)];
+        let floor = 1e-4 * beam * if i >= bins { exposure } else { 1. };
+        let change = (finer[i] - coarse[i]).abs() / noise.max(floor);
+        if !change.is_finite() {
+            return Err(CountsError::NumericalRange);
+        }
+        largest = largest.max(change);
+    }
+    if pinned {
+        return Ok((largest > 0.1).then_some(largest));
     }
     let jac = model.jacobian(p)?;
     let mut score = vec![0.; p.len()];
@@ -198,7 +216,6 @@ pub(crate) fn grid_shift(
             *s += residual * j;
         }
     }
-    let mut largest: f64 = 0.;
     for (i, row) in fit.covariance.iter().enumerate() {
         let Some(v) = row[i] else { continue };
         let shift = row
@@ -320,14 +337,13 @@ fn solve<'a>(
             )?));
         }
         let fine = CountsModel::for_region(data, config, levels[level + 1].clone())?;
-        let shift = grid_shift(&model, &fine, observed, &fit)?;
-        let Some(shift) = shift else {
-            break (model, fit, None);
-        };
-        if shift <= 0.1 {
-            break (model, fit, Some(shift));
+        let shift = grid_shift(&model, &fine, observed, &fit, data.exposure_ratio)?;
+        let pinned = shift.is_none() && bounds.iter().any(|(lo, hi)| lo < hi);
+        if !(level == 0 && pinned) && shift.is_none_or(|s| s <= 0.1) {
+            break (model, fit, shift);
         }
         if level == 3 {
+            let shift = shift.unwrap();
             return Err(CountsError::GridNotConverged {
                 max_grid_shift: shift,
             });

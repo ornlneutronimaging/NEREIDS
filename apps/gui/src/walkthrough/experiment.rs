@@ -121,7 +121,7 @@ pub(super) fn check_grid(gui: &Gui, grid: crate::fit_display::GridDiagnostics) {
     gui.get_by_label("Bin-averaged prediction");
     gui.get_by_label(&format!("Grid refinement level: {}", grid.level));
     gui.get_by_label(&format!(
-        "Largest grid shift: {} standard errors",
+        "Largest normalized grid change: {} (limit 0.1)",
         crate::quantity::NUMBER.value(grid.max_shift.unwrap())
     ));
 }

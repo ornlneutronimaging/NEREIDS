@@ -71,7 +71,6 @@ fn reference_geometry_termination() {
         assert!((path - 10.).abs() < 0.0002);
         if matches!(cfg.layout.path_m, Fixed(_)) {
             assert!(time.abs() < 3e-8);
-            // A zero origin makes the relative step threshold vanish at the solution.
             let original = cfg.layout.time_zero_us;
             cfg.layout.time_zero_us = Free {
                 start: 2.01,
@@ -111,6 +110,7 @@ pub(super) fn refinement_budget() {
     let seen = std::cell::Cell::new(None);
     let budget = std::cell::Cell::new(None);
     let control = FitControl {
+        relative_weights: false,
         threads: None,
         max_iterations: 60,
         progress: &|i, _, _| {

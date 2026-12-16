@@ -170,6 +170,7 @@ fn mapped_spectra_and_cancellation() {
     assert!(!partial.complete);
     assert_eq!(partial.pixels.len(), 2);
     let control = FitControl {
+        relative_weights: false,
         threads: Some(3),
         max_iterations: 500,
         progress: &|_, _, _| panic!("unexpected pixel iteration"),
