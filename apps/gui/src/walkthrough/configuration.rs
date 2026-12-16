@@ -164,6 +164,24 @@ fn expanded_reference(gui: &mut Gui) {
     }
 }
 
+pub(super) fn check_density_bound(state: &crate::state::AppState, expected: Option<f64>) {
+    use crate::state::FitInput;
+    let panel = match state.fit_input {
+        FitInput::RawCounts => crate::panel_settings::counts(state),
+        FitInput::NormalizedTransmission => crate::panel_settings::transmission(state),
+    };
+    let nereids_analysis::Param::Free {
+        lower,
+        bound_source,
+        ..
+    } = panel.spectrum.groups[0].density
+    else {
+        panic!()
+    };
+    assert_eq!(lower, expected);
+    assert_eq!(bound_source, nereids_analysis::BoundSource::User);
+}
+
 pub(super) fn bound_parameter(gui: &mut Gui) {
     let original = gui.state().state.pixel_fit_result.clone().unwrap();
     let mut report = original.report.as_deref().unwrap().clone();
@@ -174,6 +192,7 @@ pub(super) fn bound_parameter(gui: &mut Gui) {
         .unwrap();
     estimate.bound = nereids_analysis::Bound::Upper;
     estimate.standard_error = None;
+    report.default_bound_parameters = vec![estimate.name.clone()];
     let serialized = serde_json::to_value(&report).unwrap();
     assert_eq!(
         serialized["bound_parameters"],
@@ -185,6 +204,7 @@ pub(super) fn bound_parameter(gui: &mut Gui) {
     );
     gui.run_steps(2);
     gui.get_by_label_contains("Parameters at a bound (normalization coefficient 1)");
+    gui.get_by_label_contains("Held by a default bound: normalization coefficient 1");
     gui.state_mut().state.pixel_fit_result = Some(original);
     gui.run_steps(2);
 }

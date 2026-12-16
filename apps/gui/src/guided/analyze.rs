@@ -314,7 +314,12 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 changed = true;
             }
             if state.expert
-                && let Param::Free { lower, upper, .. } = &mut group.density
+                && let Param::Free {
+                    lower,
+                    upper,
+                    bound_source,
+                    ..
+                } = &mut group.density
                 && (lower.is_none() || *lower == Some(0.))
                 && upper.is_none_or(|v| v > 0.)
             {
@@ -327,6 +332,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                 });
                 if bound.changed() {
                     *lower = bounded.then_some(0.);
+                    *bound_source = nereids_analysis::BoundSource::User;
                     changed = true;
                 }
             }
@@ -542,7 +548,11 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         if let Some(report) = &state.calibration_report
             && report.errors_conditional
         {
-            results::conditional_errors(ui, &report.bound_parameters.join(", "));
+            results::conditional_errors(
+                ui,
+                &report.bound_parameters.join(", "),
+                &report.default_bound_parameters,
+            );
         }
         if let Some(limit) = state
             .calibration_report

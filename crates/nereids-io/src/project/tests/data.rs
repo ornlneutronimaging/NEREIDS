@@ -231,6 +231,7 @@ fn test_roundtrip_baseline_fields() {
 
     snap.baseline_enabled = Some(true);
     snap.counts.spectrum.normalization[1] = settings::FitParameter::Free {
+        bound_source: crate::records::BoundSource::User,
         start: 0.,
         lower: Some(-0.05),
         upper: Some(0.05),

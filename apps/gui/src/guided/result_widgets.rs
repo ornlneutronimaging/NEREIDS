@@ -22,6 +22,9 @@ pub(crate) fn summary_card(
         }
         ui.label(result.outcomes().to_string());
         if let Some(map) = &result.report {
+            if let Some(note) = map_bound_note(map) {
+                ui.label(note);
+            }
             for span in &map.provenance.extensions {
                 ui.label(span.to_string());
             }
@@ -629,6 +632,14 @@ fn export_hdf5(
     Ok(())
 }
 
+fn map_bound_note(map: &nereids_analysis::MapReport) -> Option<String> {
+    let names = &map.default_bound_parameters;
+    (!names.is_empty()).then(|| format!(
+        "Held by a default bound in one or more pixels: {}. Other errors in each affected pixel assume the held values are fixed.",
+        names.join(", ")
+    ))
+}
+
 pub(crate) fn export_markdown(
     dir: &std::path::Path,
     labels: &[String],
@@ -637,10 +648,13 @@ pub(crate) fn export_markdown(
     provenance_log: &[crate::state::ProvenanceEvent],
 ) -> Result<(), IoError> {
     let path = dir.join("nereids_report.md");
-    let provenance: Vec<(String, String)> = provenance_log
+    let mut provenance: Vec<(String, String)> = provenance_log
         .iter()
         .map(|ev| (ev.formatted_timestamp(), ev.message.clone()))
         .collect();
+    if let Some(note) = maps.report.as_deref().and_then(map_bound_note) {
+        provenance.push(("Fit bounds".into(), note));
+    }
     nereids_io::export::export_markdown_summary(
         &path,
         labels,

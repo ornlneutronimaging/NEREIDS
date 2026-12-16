@@ -786,6 +786,7 @@ pub fn predict_pixel_with_exclusions(
             .collect(),
         covariance_names: vec![],
         covariance: vec![],
+        default_bound_parameters: crate::report::policy_hits(&settings, &estimates),
         estimates,
         statistic: map.pixel_statistic(p),
         degrees_of_freedom: map.degrees_of_freedom[p],
