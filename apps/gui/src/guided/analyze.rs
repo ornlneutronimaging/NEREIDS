@@ -154,11 +154,23 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
                 };
                 state.settings_changed();
             }
+            if display_as_counts(state) {
+                let id = ui.id().with("dependence_window");
+                let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+                if ui.button("Count dependence").clicked() {
+                    open = true;
+                }
+                egui::Window::new("Count dependence")
+                    .open(&mut open)
+                    .vscroll(true)
+                    .default_width(590.)
+                    .show(ui.ctx(), |ui| dependence::panel(ui, state));
+                ui.data_mut(|d| d.insert_temp(id, open));
+            }
         });
         fit_controls(ui, state);
         if display_as_counts(state) {
             ui.label(q::FIT_PAIRED);
-            ui.collapsing("Count dependence", |ui| dependence::panel(ui, state));
         } else {
             ui.label(q::FIT_DIRECT);
         }

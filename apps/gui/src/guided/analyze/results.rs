@@ -271,10 +271,10 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         .show(ui, |ui| {
             let label = match report {
                 Some(r) if r.statistic.half_deviance().is_some() => {
-                    "Value · Poisson-model SE · Robust SE"
+                    "Value ± Poisson-model SE\nRobust SE"
                 }
-                Some(r) if r.errors_scaled_by_residual_variance => "Value · Residual-scaled SE",
-                Some(_) => "Value · Supplied-error SE",
+                Some(r) if r.errors_scaled_by_residual_variance => "Value ± Residual-scaled SE",
+                Some(_) => "Value ± Supplied-error SE",
                 None => "Value ± error",
             };
             for header in ["Quantity", label, "Unit", "Setting", "At bound"] {
@@ -308,19 +308,14 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     };
                     let quantity = q::for_unit(unit);
                     let fixed = e.bound == Bound::Fixed;
-                    let mut value = quantity.value(e.value);
-                    let unavailable = match e.bound {
-                        Bound::Lower | Bound::Upper => "At limit",
-                        Bound::Fixed => "Fixed",
-                        Bound::Free => "No identifiable variance",
+                    let estimate = if fixed {
+                        quantity.value(e.value)
+                    } else {
+                        quantity.estimate(e.value, e.standard_error)
                     };
-                    value += " · ";
-                    value += &e
-                        .standard_error
-                        .map(|x| quantity.value(x))
-                        .unwrap_or_else(|| unavailable.into());
+                    ui.label(name);
                     if report.statistic.half_deviance().is_some() {
-                        value += " · ";
+                        let mut value = String::new();
                         if let Some(target) = sensitivity.and_then(|s| s.targets.get(i)) {
                             value +=
                                 &target
@@ -343,9 +338,14 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                         } else {
                             value += "No stored count scores";
                         }
+                        ui.vertical(|ui| {
+                            ui.set_max_width(255.);
+                            ui.monospace(estimate);
+                            ui.add(egui::Label::new(value).wrap());
+                        });
+                    } else {
+                        ui.monospace(estimate);
                     }
-                    ui.label(name);
-                    ui.monospace(value);
                     ui.label(unit);
                     ui.label(if report.undetermined.contains(&e.name) {
                         "Undetermined"

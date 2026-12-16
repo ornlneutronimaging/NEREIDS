@@ -173,7 +173,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             }) = &data.event_stats
             {
                 state.notices.info(format!(
-                    "Histogrammed {}/{} events ({} bins, {}×{} px) — dropped: {} {axis} range, {} spatial, {} non-finite",
+                    "Histogrammed {} of {} events ({} bins, {}×{} px) — dropped: {} {axis} range, {} spatial, {} non-finite",
                     kept,
                     total,
                     shape[0],
