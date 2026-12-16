@@ -21,6 +21,19 @@ pub enum JointStop {
     Roundoff,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum JointOptimum {
+    /// Square root of twice the independent predicted gain.
+    Verified(f64),
+    #[default]
+    #[serde(rename = "optimum not verified")]
+    Unverified,
+}
+
+impl JointOptimum {
+    pub const LIMIT: f64 = 1e-3;
+}
+
 /// Local curvature cannot exclude a separate higher peak.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum JointMaximum {
@@ -92,6 +105,8 @@ pub struct JointReport {
     pub inputs: Option<JointInputs>,
     #[serde(default)]
     pub maximum: JointMaximum,
+    #[serde(default)]
+    pub optimum: JointOptimum,
     pub names: Vec<String>,
     pub data_do_not_determine: Vec<String>,
     pub no_counts: Vec<usize>,
@@ -279,6 +294,8 @@ impl<'de> Deserialize<'de> for JointReport {
             inputs: Option<JointInputs>,
             #[serde(default)]
             maximum: JointMaximum,
+            #[serde(default)]
+            optimum: JointOptimum,
             names: Vec<String>,
             data_do_not_determine: Vec<String>,
             no_counts: Vec<usize>,
@@ -430,6 +447,7 @@ impl JointReport {
             || (self.maximum == JointMaximum::Local
                 && (self.termination != JointStop::Stationary
                     || !self.active_zero_means.is_empty()))
+            || matches!(self.optimum, JointOptimum::Verified(gain) if self.termination!=JointStop::Stationary || !(0.0..JointOptimum::LIMIT).contains(&gain))
             || self.score_norm < 0.
             || self
                 .accepted_steps

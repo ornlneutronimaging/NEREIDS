@@ -4,11 +4,12 @@ use super::score::Terms;
 use super::step::{Step, dot};
 use super::*;
 use crate::{CountsTermination, FitControl};
-use nereids_core::records::JointAcceptance;
+use nereids_core::records::{JointAcceptance, JointOptimum};
 
 #[derive(Debug)]
 pub(super) enum Reason {
     NotMaximum,
+    MissedGain(String),
     Limit,
     NoProgress,
     NoProgressAtResolution,
@@ -40,6 +41,7 @@ impl From<CountsError> for Stop {
 
 pub(super) struct Solution {
     pub(super) verified: bool,
+    pub(super) optimum: JointOptimum,
     pub(super) x: Matrix,
     pub(super) step: Step,
     pub(super) termination: CountsTermination,
@@ -139,7 +141,9 @@ impl Layout {
     ) -> Result<Solution, Stop> {
         let n = x.len();
         let mut solution = self.solve_with(x, control, &evaluate, vec![0.; n], None)?;
-        self.verify(&mut solution, control, evaluate)?;
+        self.verify(&mut solution, control, evaluate, |j| {
+            format!("term {}", j + 1)
+        })?;
         Ok(solution)
     }
 
@@ -148,8 +152,10 @@ impl Layout {
         fit: &mut Solution,
         control: &FitControl<'_>,
         evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync,
+        name: impl Fn(usize) -> String,
     ) -> Result<(), Stop> {
         fit.verified = false;
+        fit.optimum = JointOptimum::Unverified;
         if fit.termination == CountsTermination::Stationary {
             let failed = |(pixel, reason)| Stop {
                 reason,
@@ -173,6 +179,11 @@ impl Layout {
             fit.verified = self
                 .maximum(&fit.x, |i| t[i].as_ref(), &fit.step, &phase, evaluate)
                 .map_err(failed)?;
+            if let Some(terms) = t.into_iter().collect::<Option<Vec<_>>>() {
+                fit.optimum = self
+                    .optimum(&fit.x, &terms, &phase, name)
+                    .map_err(|reason| failed((None, reason)))?;
+            }
         }
         Ok(())
     }
@@ -281,6 +292,7 @@ impl Layout {
                 }
                 return Ok(Solution {
                     verified: false,
+                    optimum: JointOptimum::Unverified,
                     unresolved,
                     accepted_steps,
                     x: full,
@@ -531,6 +543,7 @@ pub(crate) fn check_solve() {
     };
     let mut stationary = l.solve(vec![vec![0.]; 12], &two, quadratic).unwrap();
     assert!(stationary.verified);
+    assert_eq!(stationary.optimum, JointOptimum::Verified(0.));
     calls.set(0);
     let during_curvature = FitControl {
         progress: &|_, _, _| {
@@ -540,7 +553,12 @@ pub(crate) fn check_solve() {
         ..two
     };
     let stop = l
-        .verify(&mut stationary, &during_curvature, quadratic)
+        .verify(
+            &mut stationary,
+            &during_curvature,
+            quadratic,
+            |_| unreachable!(),
+        )
         .unwrap_err();
     assert!(matches!(stop.reason, Reason::Cancelled) && !stationary.verified);
     let half = l

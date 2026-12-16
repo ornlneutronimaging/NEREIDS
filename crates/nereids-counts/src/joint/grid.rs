@@ -327,8 +327,9 @@ fn refine_to(
                     }
                     .map(Terms::compact)
                 };
+                let names = crate::fit::counts_parameter_names(cfg, first);
                 layout
-                    .verify(&mut fit, control, at_endpoint)
+                    .verify(&mut fit, control, at_endpoint, |j| names[j].clone())
                     .map_err(|mut stop| {
                         stop.pixel = stop.pixel.map(|i| roster.included[i]);
                         stop

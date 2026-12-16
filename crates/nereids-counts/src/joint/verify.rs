@@ -1,6 +1,8 @@
 use super::score::Terms;
+use super::solve::Reason;
 use super::step::{Faces, dot};
 use super::*;
+use nereids_core::records::JointOptimum;
 
 pub(super) struct Gain {
     pub(super) lambda: f64,
@@ -27,6 +29,41 @@ struct Direction {
     dual: f64,
 }
 impl Layout {
+    pub(super) fn optimum(
+        &self,
+        x: &Matrix,
+        t: &[Terms],
+        control: &crate::FitControl<'_>,
+        name: impl Fn(usize) -> String,
+    ) -> Result<JointOptimum, Reason> {
+        let cancelled = std::cell::Cell::new(false);
+        let result = self.verify_gain(x, t, || {
+            cancelled.set((control.progress)(0, f64::NAN, 0.));
+            cancelled.get()
+        });
+        if cancelled.get() {
+            return Err(Reason::Cancelled);
+        }
+        let Some(g) = result else {
+            return Ok(JointOptimum::Unverified);
+        };
+        if g.lambda < JointOptimum::LIMIT {
+            return Ok(JointOptimum::Verified(g.lambda));
+        }
+        let names = self
+            .local
+            .iter()
+            .chain(&self.shared)
+            .filter(|&&j| g.delta.iter().any(|r| r[j] != 0.))
+            .map(|&j| name(j))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Err(Reason::MissedGain(format!(
+            "The fit stopped with a predicted gain of {:.8e} standard errors in {names}.",
+            g.lambda
+        )))
+    }
+
     fn inequalities(&self, x: &Matrix, t: &[Terms]) -> Vec<Bound> {
         let n = self.parameters.len();
         let mut scale: Matrix = t.iter().map(|v| super::qr::norms(&v.rows, n)).collect();
@@ -313,6 +350,24 @@ pub(super) fn check() {
         score: vec![3., 5.],
         ..Terms::zero(2)
     }];
+    let control = crate::FitControl::new(10);
+    let names = |j: usize| ["density", "amplitude"][j].to_string();
+    let Err(Reason::MissedGain(message)) = l.optimum(&x, &t, &control, names) else {
+        panic!()
+    };
+    assert!(message.contains("4.00000000e0 standard errors in density, amplitude"));
+    let stop = l
+        .solve(x.clone(), &control, |_, _| {
+            Ok(Terms {
+                rows: t[0].rows.clone(),
+                linear: t[0].linear.clone(),
+                score: t[0].score.clone(),
+                ..Terms::zero(2)
+            })
+        })
+        .err()
+        .unwrap();
+    assert!(stop.x.is_empty() && matches!(stop.reason, Reason::MissedGain(_)));
     let v = l.verify_gain(&x, &t, || false).unwrap();
     assert!((v.lambda - 4.).abs() < 1e-10 && v.delta[0].iter().all(|d| (d - 2.).abs() < 1e-10));
     assert!(l.verify_gain(&x, &t, || true).is_none());
@@ -331,5 +386,27 @@ pub(super) fn check() {
         score: vec![1.],
         ..Terms::zero(1)
     }];
-    assert!(l.verify_gain(&x, &t, || false).is_none());
+    assert_eq!(
+        l.optimum(&x, &t, &control, names).unwrap(),
+        JointOptimum::Unverified
+    );
+    let p = Parameter {
+        lower: f64::NEG_INFINITY,
+        upper: f64::INFINITY,
+        ..p
+    };
+    let l = Layout::new(&[p], 0, &[Role::Shared]).unwrap();
+    for gain in [1e-4, 1e-3] {
+        let t = [Terms {
+            rows: vec![vec![1., gain]],
+            score: vec![gain],
+            ..Terms::zero(1)
+        }];
+        let check = l.optimum(&x, &t, &control, names);
+        if gain == 1e-4 {
+            assert_eq!(check.unwrap(), JointOptimum::Verified(gain));
+        } else {
+            assert!(matches!(check, Err(Reason::MissedGain(_))));
+        }
+    }
 }

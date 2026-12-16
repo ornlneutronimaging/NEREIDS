@@ -142,6 +142,7 @@ fn with_cache(
     }
     let report = JointReport {
         inputs: Some(source),
+        optimum: s.optimum,
         maximum: if s.verified {
             JointMaximum::Local
         } else {
@@ -404,6 +405,16 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
         assert!(serde_json::from_slice::<JointArchive>(&bytes).is_err());
     };
     reject(&invalid);
+    use nereids_core::records::JointOptimum;
+    let mut record = serde_json::to_value(&m).unwrap();
+    record.as_object_mut().unwrap().remove("optimum");
+    let old: JointReport = serde_json::from_value(record).unwrap();
+    assert_eq!(old.optimum, JointOptimum::Unverified);
+    for v in [1e-3, -1., f64::NAN] {
+        let mut bad = m.clone();
+        bad.optimum = JointOptimum::Verified(v);
+        reject(&bad);
+    }
     let mut bad = m.clone();
     bad.shared_bounds[0] = Bound::Fixed;
     reject(&bad);

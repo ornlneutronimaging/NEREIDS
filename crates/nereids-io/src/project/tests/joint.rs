@@ -33,6 +33,7 @@ pub(super) fn round_trip() {
     let joint = JointReport {
         inputs: None,
         maximum: crate::records::JointMaximum::Unverified,
+        optimum: Default::default(),
         names: vec![key, "slope".into()],
         roles: vec![JointRole::Pixel, JointRole::Shared],
         fixed: vec![],
