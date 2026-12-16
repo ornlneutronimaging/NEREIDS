@@ -710,7 +710,7 @@ fn extras(gui: &mut Gui) {
     access::walk(gui);
     if gui.state().state.input_mode == InputMode::TiffPair {
         gui.get_by_label_contains(" ± —");
-        gui.get_by_label_contains("sensitive to a limit for normalization coefficient 1");
+        gui.get_by_label("For this pixel, the Fe-56 density error was withheld because it depended too strongly on the limit on normalization coefficient 1.");
         gui.get_by_label("Held by a default bound: normalization coefficient 1.");
     }
     access::pixels(gui);
