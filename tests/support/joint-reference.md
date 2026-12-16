@@ -144,13 +144,11 @@ working residual is the maximum predicted move of a linear contrast
 in units of its error. Stationary requires at most 10⁻⁶. This criterion
 alone cannot rule out a stationary saddle of the nonlinear likelihood.
 
-The numerical resolution estimate is four times the root sum of squared
-products of each mean's ULP and its absolute loss derivative. Below
-that scale a full step must at least halve the projected norm. At
-residual 2×10⁻⁶ and unit slope it removes the error. With slope two
-the residual changes sign without contracting and the fit stops with
-NoProgress. A unit step at 10²⁰ leaves the represented value unchanged.
-Only this latter condition above tolerance permits Roundoff.
+At residual 2×10⁻⁶ and unit slope the full step removes the error.
+With slope two the residual changes sign without contracting and a
+half step removes the error. A unit step at 10²⁰ leaves the represented
+value unchanged. Only the latter condition above tolerance permits
+Roundoff.
 
 ## Incident rates
 
@@ -285,7 +283,7 @@ reason in the joint record, independently of the display plane.
 
 For a decrement up to 0.001, the mean of the two directional scores
 must reach 0.0001 of the initial directional score and the trial
-decrement must at least halve. The derivative inequality is the
+decrement must decrease. The derivative inequality is the
 maximization form of the first inequality in Hager and Zhang,
 [SIAM J. Optim. 16 (2005), 170–192, Eq. 4.1](https://people.clas.ufl.edu/hager/files/cg_descent.pdf).
 The contraction test is an additional requirement.
@@ -301,9 +299,18 @@ For two observations of 10100, take means 10000 + 1.000003x and
 2.2274933175e−12 by 55-digit evaluation of 10100 ln(μ₁μ₂/10⁸)
 − (μ₁ + μ₂ − 20000). Adding and subtracting 2²⁴ around the first
 mean reverses its computed sign. An endpoint score of −6e−6 against
-an initial 2e−6 fails even if the decrement contracts. A quadratic
-with curvature 1.51 against unit information needs the Armijo fallback.
+an initial 2e−6 fails even if the decrement contracts. With initial
+score 2×10⁻⁶ and curvature ¼, changing the information from one to
+¼ at the first trial increases the decrement to 3×10⁻⁶ even though
+the likelihood rises. Armijo accepts that step.
 
+
+With score 2×10⁻⁶ − 0.35x and unit information, the decrement falls
+by 35% twice, to 8.45×10⁻⁷. A positive mean directional score and
+strict decrease suffice even when the likelihood gains round to zero.
+If the directional score is unchanged, the decrement does not contract
+and the predicted gain cannot be resolved, the fit stops immediately
+with NoProgressAtResolution. A reversal of the score permits shortening.
 
 ## Paired Poisson coverage
 
