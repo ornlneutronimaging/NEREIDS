@@ -93,8 +93,54 @@ pub(crate) fn region(
         }
         value
     };
+    let conditional = fit
+        .active_bounds
+        .iter()
+        .any(|a| matches!(a, Some(ActiveBound::Lower | ActiveBound::Upper)));
+    let provisional = fit.termination == Some(CountsTermination::Roundoff);
+    let targets: Vec<_> = (0..fit.parameters.len()).map(target).collect();
+    let concentrated = targets
+        .iter()
+        .any(|t| t.effective_bins.is_some_and(|b| b <= 26.));
+    let short_spectrum = support.bins <= 64 || concentrated;
+    let mut cautions = vec![
+        "The robust error checks dependence between neighbouring pixels and up to two time bins apart. It can be smaller than the Poisson error. For short simulated spectra with independent counts, the Poisson error was more reliable.".into(),
+        "At low counts the robust error can be too small even for long spectra.".into(),
+    ];
+    if let Some([a, b]) = lag_two_us {
+        let span = if a == b {
+            format!("{a:.4e}")
+        } else {
+            format!("{a:.4e}–{b:.4e}")
+        };
+        cautions.push(format!(
+            "Bin centres two positions apart are separated by {span} µs."
+        ));
+    }
+    if short_spectrum {
+        let bins = support.bins;
+        let unit = if bins == 1 { "bin" } else { "bins" };
+        let why = if bins <= 64 {
+            format!("Short spectrum ({bins} {unit})")
+        } else {
+            "At most 26 effective bins for at least one estimate".into()
+        };
+        cautions.push(format!(
+            "{why}. In simulations with 16 and 64 bins, 79.67% to 93.47% of estimates fell within two robust errors of the true value, below the expected 95.45%."
+        ));
+    }
+    if conditional {
+        cautions.push("Conditional on the fitted limits.".into());
+    }
+    if provisional {
+        cautions.push("Provisional result at numerical resolution. Check score imbalance.".into());
+    }
     CountSensitivity {
         version: 1,
+        software: env!("CARGO_PKG_VERSION").into(),
+        method: "Projected Poisson scores of the fitted paired spectrum on the final grid. Two-lag Bartlett covariance with finite-sample adjustment.".into(),
+        excluded: (0..n).filter(|&i| !included(i)).collect(),
+        cautions,
         bins: support.bins,
         observations: support.observations,
         interior: q,
@@ -102,12 +148,9 @@ pub(crate) fn region(
         pairs: support.pairs,
         lag_two_us,
         weights: [1., 2. / 3., 1. / 3.],
-        conditional: fit
-            .active_bounds
-            .iter()
-            .any(|a| matches!(a, Some(ActiveBound::Lower | ActiveBound::Upper))),
-        provisional: fit.termination == Some(CountsTermination::Roundoff),
-        short_spectrum: support.bins <= 64,
-        targets: (0..fit.parameters.len()).map(target).collect(),
+        conditional,
+        provisional,
+        short_spectrum,
+        targets,
     }
 }
