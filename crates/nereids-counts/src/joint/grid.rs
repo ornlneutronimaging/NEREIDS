@@ -240,7 +240,7 @@ fn refine_to(
                 fit.damped_pixels = p.damped_pixels;
                 fit.max_damping = p.max_damping;
             }
-            for (i, arm) in ends.into_iter().enumerate() {
+            for (i, arm) in ends.iter().copied().enumerate() {
                 if let Some(end) = arm {
                     end.mark(&models[i], &mut fit.x[i], &layout, &mut fit.step.local[i])
                         .map_err(|e| Stop {
@@ -266,6 +266,22 @@ fn refine_to(
                     ..e.into()
                 })?;
             if let Some(status) = decision {
+                let at_endpoint = |i: usize, x: &[f64]| {
+                    if let Some(arm) = ends[i]
+                        && cfg
+                            .groups
+                            .iter()
+                            .any(|g| g.density.free() && !arm.bound(g.density).0.is_finite())
+                    {
+                        arm.profile(&models[i], x)
+                    } else {
+                        Terms::counts(&models[i], x)
+                    }
+                };
+                layout.verify(&mut fit, at_endpoint).map_err(|mut stop| {
+                    stop.pixel = stop.pixel.map(|i| roster.included[i]);
+                    stop
+                })?;
                 return Ok(GridFit {
                     roster: Roster {
                         included: roster.included.clone(),

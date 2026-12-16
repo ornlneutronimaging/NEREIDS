@@ -88,7 +88,37 @@ impl Layout {
         evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError>,
     ) -> Result<Solution, Stop> {
         let n = x.len();
-        self.solve_with(x, control, evaluate, vec![0.; n])
+        let mut solution = self.solve_with(x, control, &evaluate, vec![0.; n])?;
+        self.verify(&mut solution, evaluate)?;
+        Ok(solution)
+    }
+
+    pub(super) fn verify(
+        &self,
+        fit: &mut Solution,
+        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError>,
+    ) -> Result<(), Stop> {
+        if fit.termination == CountsTermination::Stationary {
+            let t = fit
+                .x
+                .iter()
+                .enumerate()
+                .map(|(i, x)| evaluate(i, x))
+                .collect::<Result<Vec<_>, _>>();
+            if let Ok(t) = t {
+                fit.verified = self
+                    .maximum(&fit.x, &t, &fit.step, evaluate)
+                    .map_err(|pixel| Stop {
+                        reason: Reason::NotMaximum,
+                        x: vec![],
+                        deviance: Some(fit.deviance),
+                        pixel,
+                        iterations: fit.iterations,
+                        excluded: vec![],
+                    })?;
+            }
+        }
+        Ok(())
     }
     pub(super) fn solve_with(
         &self,
@@ -175,21 +205,8 @@ impl Layout {
                 if !deviance.is_finite() {
                     return Err(fail(Reason::Model(CountsError::NumericalRange), None));
                 }
-                let verified = if done {
-                    self.maximum(&full, &t, &step, &evaluate)
-                        .map_err(|pixel| Stop {
-                            reason: Reason::NotMaximum,
-                            x: vec![],
-                            deviance: Some(deviance),
-                            pixel,
-                            iterations,
-                            excluded: vec![],
-                        })?
-                } else {
-                    false
-                };
                 return Ok(Solution {
-                    verified,
+                    verified: false,
                     unresolved,
                     accepted_steps,
                     x: full,

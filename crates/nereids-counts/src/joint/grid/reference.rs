@@ -183,6 +183,7 @@ pub(crate) fn boundary(mut d: CountsData, mut cfg: CountsConfig, cal: Calibratio
     boxed.groups[0].density.lower = 0.;
     check_flat(boxed.clone(), d.clone(), &cal);
     let f = refine(&sample, &boxed, &cal, &roles, &FitControl::new(100)).unwrap();
+    assert!(f.solution.verified);
     assert_eq!(f.solution.x[0][0], 1.);
     assert_eq!(f.solution.x[1][0], 0.);
     assert_eq!(

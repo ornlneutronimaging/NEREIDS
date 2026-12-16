@@ -195,8 +195,8 @@ impl Layout {
                     }
                     weak.push((Some(i), j));
                 } else if l.missing[k] {
+                    // Zero first derivative does not imply zero second derivative.
                     clear = false;
-                    continue;
                 }
                 terms.push(j);
             }
@@ -207,7 +207,11 @@ impl Layout {
                 let scale = t[i].rows.iter().fold(0_f64, |v, r| v.hypot(r[j]));
                 let unit = if scale > 0. { 1. / scale } else { 1. };
                 let Some(d) = column(&x[i], j, self.parameters[j], unit, &t[i], &eval) else {
-                    return Ok(false);
+                    for v in &mut h[k] {
+                        v.error = f64::INFINITY;
+                    }
+                    clear = false;
+                    continue;
                 };
                 for (b, &idx) in h[k].iter_mut().zip(&terms) {
                     *b = d[idx];
@@ -221,6 +225,26 @@ impl Layout {
                         value: a.value.midpoint(b.value),
                         error: a.error.max(b.error) + (a.value - b.value).abs() / 2.,
                     };
+                }
+            }
+            for k in 0..n {
+                let inward = |a: usize| {
+                    let j = terms[a];
+                    weak.contains(&(Some(i), j))
+                        .then_some(if x[i][j] == self.parameters[j].lower {
+                            1.
+                        } else {
+                            -1.
+                        })
+                };
+                let Some(u) = inward(k) else { continue };
+                for j in 0..k {
+                    let Some(v) = inward(j) else { continue };
+                    let upper = |p: Entry| (p.value + p.error).sqrt();
+                    let c = h[k][j];
+                    if u * v * c.value + c.error < -upper(h[k][k]) * upper(h[j][j]) {
+                        return Err(Some(i));
+                    }
                 }
             }
             blocks.push((terms, n, h));
@@ -287,6 +311,51 @@ pub(super) fn check() {
             .contains(&nereids_core::records::JointAcceptance::Score)
     );
     assert!(fit.damped_pixels > 0);
+    let local = Layout::new(&[p], 0, &[Role::Pixel]).unwrap();
+    for (y, negative) in [(4., true), (2., false)] {
+        let result = local.solve(vec![vec![0.]], &crate::FitControl::new(1), |_, x| {
+            let mut t = Terms::zero(1);
+            t.observe(y, 2. + x[0] * x[0], &[2. * x[0]], &[p])?;
+            Ok(t)
+        });
+        if negative {
+            let stop = result
+                .err()
+                .expect("zero sensitivity hides negative curvature");
+            assert!(matches!(stop.reason, super::solve::Reason::NotMaximum));
+            assert!(stop.x.is_empty());
+        } else {
+            assert!(!result.unwrap().verified);
+        }
+    }
+    let two = vec![vec![0.]; 2];
+    let eval = |i: usize, x: &[f64]| {
+        if i == 0 && x[0] != 0. {
+            return Err(CountsError::NumericalRange);
+        }
+        let mut t = Terms::zero(1);
+        t.observe(4., 2. + x[0] * x[0], &[2. * x[0]], &[p])?;
+        Ok(t)
+    };
+    let both = [eval(0, &two[0]).unwrap(), eval(1, &two[1]).unwrap()];
+    let step = local.step(&two, &both).unwrap();
+    assert_eq!(local.maximum(&two, &both, &step, eval), Err(Some(1)));
+    let corner = Layout::new(&[Parameter { lower: 0., ..p }; 2], 0, &[Role::Pixel; 2]).unwrap();
+    for c in [-2., 2.] {
+        let eval = |_: usize, x: &[f64]| {
+            let mut t = Terms::zero(2);
+            t.score = vec![-x[0] - c * x[1], -c * x[0] - x[1]];
+            t.rows = vec![vec![1., 0., 0.], vec![0., 1., 0.]];
+            Ok(t)
+        };
+        let x = vec![vec![0.; 2]];
+        let t = [eval(0, &x[0]).unwrap()];
+        let step = corner.step(&x, &t).unwrap();
+        assert_eq!(
+            corner.maximum(&x, &t, &step, eval),
+            if c < 0. { Err(Some(0)) } else { Ok(false) }
+        );
+    }
     let x = vec![vec![0.; 2]; 2];
     for cross in [0., 1., 2.] {
         let layout = Layout::new(&[p, p], 0, &[Role::Pixel, Role::Shared]).unwrap();
