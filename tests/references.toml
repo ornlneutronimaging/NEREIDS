@@ -1710,7 +1710,7 @@ source = "An unsupported version of the detected mask does not contribute to the
 
 ["nereids-io::project::tests::test_roundtrip_endf_cache"]
 kind = "closed-form"
-source = "Synthetic W-182 with ZA 74182. Ta-181 LSSF=1 control with AMUX=1 and AMUG=0 (ENDF/B-VIII.1 MF2 MT151 record 575) and a second group missing both fields and a third with explicit AMUX=0. The input MF1 MT451 records have MAT 7328, NVER 8, LREL 0 and NFOR 6."
+source = "Synthetic W-182 with ZA 74182 is replaced in place by the Ta-181 LSSF=1 control with AMUX=1 and AMUG=0 (ENDF/B-VIII.1 MF2 MT151 record 575) and a second group missing both fields and a third with explicit AMUX=0. The input MF1 MT451 records have MAT 7328, NVER 8, LREL 0 and NFOR 6."
 
 ["nereids-io::project::tests::test_roundtrip_provenance"]
 kind = "closed-form"
@@ -1730,7 +1730,7 @@ source = "Schema version is required in an HDF5 project."
 
 ["nereids-io::project::tests::test_load_future_version"]
 kind = "closed-form"
-source = "Version 99.0 lies outside the supported set {1.0,2.0}."
+source = "Unknown groups and attributes preserve the original bytes. A chunked 400 by 1024 by 1024 array has no allocated chunks. Version 99.0 lies outside the supported set {1.0,2.0}."
 
 ["nereids-io::project::tests::test_roundtrip_empty_isotopes"]
 kind = "closed-form"
@@ -1802,7 +1802,7 @@ source = "With no raw counts the active mask equals the union of the two saved m
 
 ["nereids-gui::bin/nereids-gui::project::tests::test_save_restore_refit_active_mask_with_raw_stacks"]
 kind = "closed-form"
-source = "A saturated (1,1) pixel remains detected after restoring the raw stack."
+source = "Project saves replace W-182 with Ta-181, switch the fit to transmission, drop the beam and masks, and link data. The schema fixtures reopen after upgrade. A saturated (1,1) pixel remains detected after restoring the raw stack."
 
 ["nereids-gui::bin/nereids-gui::project::tests::test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask"]
 kind = "closed-form"
@@ -1988,7 +1988,7 @@ source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 
 
 ["nereids-gui::bin/nereids-gui::walkthrough::both_panels_fit_and_restore_a_pixel"]
 kind = "closed-form"
-source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. With one zero open-beam bin, all 800 sample counts enter the Poisson estimate ln(1500/800). The GUI preserves Hf (nat), Fe-56 and W as TIFF and HDF5 keys. Fe-54/57 maps to group-2 when group-1 is reserved. Both HDF5 label attributes and the TIFF sidecar carry Fe-54/57. Markdown records the subset mode, retained fraction and a single scattering caution at 3 eV. The labels correspond to bulk densities 1, 2 and 3 atoms/barn and uncertainties 0.1, 0.2 and 0.3 atoms/barn. The map temperature label takes precedence over the project label on export."
+source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. With one zero open-beam bin, all 800 sample counts enter the Poisson estimate ln(1500/800). The GUI preserves Hf (nat), Fe-56 and W as TIFF and HDF5 keys. Fe-54/57 maps to group-2 when group-1 is reserved. Both HDF5 label attributes and the TIFF sidecar carry Fe-54/57. Markdown records the subset mode, retained fraction and a single scattering caution at 3 eV. The labels correspond to bulk densities 1, 2 and 3 atoms/barn and uncertainties 0.1, 0.2 and 0.3 atoms/barn. The map temperature label takes precedence over the project label on export. The label survives replacement of the older file."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_region_on_measured_edges"]
 kind = "closed-form"
@@ -2227,3 +2227,8 @@ source = "In 4096 full-rank systems with y = A x and feasible x, all active mult
 tier = "slow"
 kind = "other-implementation"
 source = "Profiling a beam for a ratio r gives the conditional binomial score (S−rO)/(1+r) for log r and information (S+O)r/(1+r)^2. A variable line shape and 16 nonempty bins give independent log amplitude and density columns. The independent dense inverse and padded-sum checks are specified in tests/support/dependence.md."
+
+["nereids-analysis::tests::replacement::saved_json_fields"]
+tier = "slow"
+kind = "closed-form"
+source = "Inject a foreign key or element into each JSON record of a complete project, including pixel zero. Each refused replacement preserves every byte. An unmodified round trip remains writable."
