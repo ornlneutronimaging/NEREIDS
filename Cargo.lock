@@ -2745,6 +2745,7 @@ name = "nereids-endf"
 version = "0.4.0"
 dependencies = [
  "nereids-core",
+ "ring",
  "serde",
  "serde_json",
  "thiserror 2.0.18",

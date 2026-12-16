@@ -246,7 +246,10 @@ pub(super) fn read_endf_cache_into(
                     "Dropped the cache for {name} because it lacks AMUG or AMUX. Reload its ENDF evaluation."
                 ));
             }
-            Ok(rd) => snap.endf_cache.push((name.clone(), rd)),
+            Ok(mut rd) => {
+                rd.evaluation.embedded = true;
+                snap.endf_cache.push((name.clone(), rd));
+            }
             Err(_) if has_obsolete_rml(json.as_str()) => {
                 snap.endf_cache_notices.push(format!(
                     "Dropped the obsolete LRF=7 cache for {name}. Its ENDF data will be fetched when needed."

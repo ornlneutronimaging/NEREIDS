@@ -750,6 +750,7 @@ mod fit_input_tests {
                 endf_status: EndfStatus::Loaded,
                 resonance_data: Some(std::sync::Arc::new(
                     nereids_endf::resonance::ResonanceData {
+                        evaluation: Default::default(),
                         isotope: nereids_core::types::Isotope::new(73, 181).unwrap(),
                         za: 73181,
                         awr: 179.4,

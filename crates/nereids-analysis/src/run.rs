@@ -271,6 +271,18 @@ impl<'a> Inputs<'a> {
         let provenance = Arc::new(Provenance {
             temperature_model: crate::TEMPERATURE_MODEL.into(),
             scattering_limit: None,
+            library_spread_assessed: false,
+            evaluations: spec
+                .groups
+                .iter()
+                .flat_map(|g| &g.members)
+                .map(|&(z, a, _)| {
+                    isotopes
+                        .get(&(z, a))
+                        .map(|r| r.identity())
+                        .ok_or_else(|| AnalysisError::missing_isotope(z, a))
+                })
+                .collect::<Result<_, _>>()?,
             flux_weighting: if dataset.incident_flux.is_some() {
                 "explicit"
             } else if settings.path == FitPath::Counts && !settings.uniform_flux {

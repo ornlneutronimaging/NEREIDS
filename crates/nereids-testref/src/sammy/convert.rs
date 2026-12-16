@@ -217,6 +217,7 @@ pub(super) fn sammy_to_resonance_data_multi(
         };
 
         let resonance_data = ResonanceData {
+            evaluation: Default::default(),
             smooth: Default::default(),
             isotope: Isotope::new(z, a)
                 .map_err(|e| SammyParseError::new(format!("invalid isotope: {e}")))?,

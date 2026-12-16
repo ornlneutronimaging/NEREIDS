@@ -7,6 +7,7 @@ use nereids_endf::resonance::{ResonanceData, Tab1};
 fn material(points: Vec<(f64, f64)>) -> ResonanceData {
     let n = points.len();
     ResonanceData {
+        evaluation: Default::default(),
         isotope: Isotope::new(26, 56).unwrap(),
         za: 26056,
         awr: 55.419792158976,

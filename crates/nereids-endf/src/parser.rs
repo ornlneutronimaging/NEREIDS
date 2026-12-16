@@ -45,14 +45,15 @@ pub fn parse_endf_with_warnings(
             return Err(invalid("multiple materials"));
         }
         let section = sections.entry((mf, mt)).or_default();
-        if mf != 1 || section.is_empty() {
+        if mf != 1 || section.len() < 3 {
             section.push(line);
         }
     }
-    let info = sections
-        .remove(&(1, 451))
-        .map(|rows| parse_cont(&rows, &mut 0))
+    let header = sections.remove(&(1, 451)).unwrap_or_default();
+    let info = (!header.is_empty())
+        .then(|| parse_cont(&header, &mut 0))
         .transpose()?;
+    let evaluation = identity(text, material, &header, info.as_ref());
     if info.as_ref().is_some_and(|head| head.l1 == 2) {
         return Err(invalid("LRP=2 reconstructed evaluations are unsupported"));
     }
@@ -128,12 +129,45 @@ pub fn parse_endf_with_warnings(
         }
     }
     Ok(ResonanceData {
+        evaluation,
         isotope,
         za,
         awr: head.c2,
         ranges,
         smooth,
     })
+}
+
+// ENDF-102 §1.1, MF=1 MT=451.
+fn identity(
+    text: &str,
+    mat: Option<i32>,
+    rows: &[&str],
+    head: Option<&records::ContRecord>,
+) -> nereids_core::records::Evaluation {
+    use nereids_core::records::{Evaluation, EvaluationSource};
+    use ring::digest::{SHA256, digest};
+    use std::fmt::Write;
+    let mut sha = String::with_capacity(64);
+    for byte in digest(&SHA256, text.as_bytes()).as_ref() {
+        write!(sha, "{byte:02x}").unwrap();
+    }
+    let state = parse_cont(rows, &mut 1).ok();
+    let release = parse_cont(rows, &mut 2).ok();
+    Evaluation {
+        source: EvaluationSource::Text,
+        embedded: false,
+        library: None,
+        sha256: Some(sha),
+        mat,
+        nlib: head.map(|r| r.n1),
+        nmod: head.map(|r| r.n2),
+        lis: state.as_ref().map(|r| r.l1),
+        liso: state.as_ref().map(|r| r.l2),
+        nfor: state.map(|r| r.n2),
+        nver: release.as_ref().map(|r| r.n2),
+        lrel: release.map(|r| r.l1),
+    }
 }
 
 /// File 3 reactions used for total, elastic, nonelastic, fission and capture cross sections.

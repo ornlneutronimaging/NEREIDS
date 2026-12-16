@@ -250,11 +250,17 @@ impl PyIkedaCarpenter {
 
 fn cross_section_arrays<'py>(
     py: Python<'py>,
+    data: &PyResonanceData,
     energies: &[f64],
 ) -> PyResult<impl Fn(Vec<f64>) -> PyResult<Bound<'py, PyArray1<f64>>> + use<'py>> {
     let limit = energies.first().copied().and_then(ScatteringLimit::at);
     super::analysis::warn_scattering(py, limit.as_ref())?;
     let provenance = PyDict::new(py);
+    provenance.set_item(
+        "evaluations",
+        [super::analysis::record(py, &data.inner.identity())?],
+    )?;
+    provenance.set_item("library_spread_assessed", false)?;
     provenance.set_item(
         "scattering_limit",
         limit.map(|l| super::analysis::record(py, &l)).transpose()?,
@@ -311,7 +317,7 @@ fn cross_sections<'py>(
     }
 
     let dict = pyo3::types::PyDict::new(py);
-    let array = cross_section_arrays(py, e_slice)?;
+    let array = cross_section_arrays(py, data, e_slice)?;
     dict.set_item("total", array(total)?)?;
     dict.set_item("elastic", array(elastic)?)?;
     dict.set_item("capture", array(capture)?)?;
@@ -465,7 +471,7 @@ fn doppler_broaden<'py>(
             }
         })
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-    cross_section_arrays(py, e)?(values.into_iter().map(select).collect())
+    cross_section_arrays(py, data, e)?(values.into_iter().map(select).collect())
 }
 
 /// Apply Gaussian resolution broadening to a cross-section or spectrum array.
