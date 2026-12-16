@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Fit and prediction reports list the source of each isotope evaluation and
+  identify its input text by SHA-256 when available. Reports state whether
+  the spread between libraries was assessed.
+
 - Results warn when retained energies, including instrument response, extend
   below 5 eV where scattering from bound atoms and crystals can matter.
 

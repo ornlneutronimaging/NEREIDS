@@ -196,6 +196,20 @@ deviance per degree of freedom need not be close to one.
 
 ## ENDF Nuclear Data
 
+Read `provenance.evaluations` for each group member. The library is the
+selection at load time. Compare it with the material number (MAT), library
+number (NLIB), version (NVER), release (LREL), format (NFOR), state (LIS
+and LISO) and revision (NMOD) from File 1, MT 451. A local file or a table
+without a full header can lack some of these fields.
+
+The SHA-256 digest covers the input text, including line endings, after any
+archive extraction. It identifies the source text even if a parameter is
+later edited. Embedded project records retain this information when present.
+Older caches with no source record have unknown origin. Synthetic inputs
+have no evaluation text. `library_spread_assessed` is false for a single
+fit or prediction. Its parameter uncertainties do not include the spread
+between evaluations.
+
 Resonance parameters are sourced from evaluated nuclear data libraries
 (ENDF/B from NNDC with IAEA fallback; the other libraries from IAEA):
 
