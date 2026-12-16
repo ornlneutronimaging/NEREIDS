@@ -367,6 +367,18 @@ nearest resolved line in its interval, with ties going to the lower energy.
 The mean, RMS and largest absolute residual use the stated weighting.
 Small residuals on reference lines cannot verify the assumed pulse elsewhere.
 
+Analysis reports expose `result_notes.summary` and `result_notes.details`.
+The fit and map convenience functions return these lists in a `result_notes`
+dictionary. Calibration statistics and MCP results use the same dictionary.
+The GUI shows the summary above **Checks and error details**. The Markdown
+map report includes both lists.
+
+Compare the sample intervals with the measured reference intervals and
+the energy range sampled by the instrument response. A gap between reference
+windows can leave part of the sample outside calibration coverage. Treat an
+unknown range as unverified. Read the calibration standard error separately
+from the statistical error. Pixel error planes omit calibration uncertainty.
+
 Check `result.provenance.calibration_coverage` for the sample window.
 `extrapolated` flags a measured interval or response envelope outside the
 corresponding reference intervals. Maps compare their common domain.
