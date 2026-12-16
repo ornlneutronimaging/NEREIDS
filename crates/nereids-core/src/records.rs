@@ -86,6 +86,8 @@ pub struct Provenance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light_time_note: Option<String>,
     #[serde(default)]
+    pub thickness: Thickness,
+    #[serde(default)]
     pub residual_screen: ResidualScreen,
     #[serde(default)]
     pub calibration_transfer: CalibrationTransfer,
@@ -555,4 +557,32 @@ pub struct Deficit {
     pub minimum_response_share: Option<f64>,
     pub mean: f64,
     pub score: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Thickness {
+    pub status: String,
+    pub pixels: usize,
+    pub density_sd: Vec<DensitySpread>,
+}
+impl Default for Thickness {
+    fn default() -> Self {
+        Self {
+            status: "Region not checked for uneven thickness: no fitted map.".into(),
+            pixels: 0,
+            density_sd: vec![],
+        }
+    }
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DensitySpread {
+    pub mean: f64,
+    pub noise_variance: f64,
+    pub excess_sd: f64,
+    pub variance_se: f64,
+    pub significant: bool,
+    pub limited: bool,
+    pub name: String,
+    pub sd: f64,
 }
