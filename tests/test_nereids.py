@@ -144,6 +144,9 @@ def test_load_endf(monkeypatch, tmp_path):
             assert fit.provenance.endf_library == "JEFF-3.3"
             assert not fit.provenance.library_spread_assessed
             assert fit.provenance.evaluations[0].evaluation.as_dict() == iron.evaluation
+            inventory = fit.provenance.first_collision
+            assert inventory.max_elastic_share is None and len(inventory.bins) == 3
+            assert inventory.removed == [0.] * 3 and inventory.direct == [1.] * 3
         local_settings = nr.analysis.defaults.fit(data, [local])
         local_settings.instrument = "None"
         local_settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
