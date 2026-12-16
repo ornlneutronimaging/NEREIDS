@@ -196,6 +196,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         )
     summary: dict[str, Any] = {
         "density_fits": entries,
+        "error_notes": result.error_notes,
         "default_bound_parameters": result.default_bound_parameters,
         "bound_parameters": result.bound_parameters,
         "errors_conditional": result.errors_conditional,
@@ -581,17 +582,23 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         return plane[..., region.y_start:region.y_end, region.x_start:region.x_end]
 
     conditional = np.zeros(result._report.status.shape, dtype=bool)
+    usable = np.zeros_like(conditional)
     for name, estimate in result._report.estimates.items():
         active = (estimate.bound == 1) | (estimate.bound == 2)
         conditional |= active
+        usable |= np.isfinite(estimate.standard_error) & (estimate.standard_error > 0.)
         if name in result.default_bound_parameters:
             arrays_to_save["default_bound_" + _safe_npz_key(name)] = active
-    arrays_to_save["errors_conditional"] = conditional
+    arrays_to_save["errors_conditional"] = conditional & usable
     for key, plane in arrays_to_save.items():
         if isinstance(plane, np.ndarray) and plane.ndim >= 2:
             arrays_to_save[key] = crop_plane(plane)
     if exclusions is not None:
         arrays_to_save["pixel_exclusions"] = exclusions
+
+    def map_stats(plane):
+        return _array_stats(np.where(arrays_to_save["converged_map"], plane, np.nan))
+
     density_stats = []
     for name, density_map, uncertainty_map in zip(
         names, result.density_maps, result.uncertainty_maps
@@ -604,15 +611,15 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         density_stats.append(
             {
                 "isotope": name,
-                "density_atoms_per_barn": _array_stats(density_arr),
-                "uncertainty_atoms_per_barn": _array_stats(uncertainty_arr),
+                "density_atoms_per_barn": map_stats(density_arr),
+                "uncertainty_atoms_per_barn": map_stats(uncertainty_arr),
             }
         )
 
     fit_param_stats = {}
     if input_kind == "counts" and "background" in fit_config:
         arrays_to_save["background_map"] = crop_plane(result.background_maps)
-        fit_param_stats["background"] = _array_stats(arrays_to_save["background_map"])
+        fit_param_stats["background"] = map_stats(arrays_to_save["background_map"])
     if input_kind == "transmission":
         for key in ("background", "normalization", "temperature_k", "t0_us", "flight_path_m"):
             if key not in fit_config and not (key == "temperature_k" and fit_config.get("fit_temperature")) and not (key in ("t0_us", "flight_path_m") and fit_config.get("fit_energy_scale")):
@@ -620,7 +627,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
             size = {"background": 5, "normalization": 3}.get(key)
             array = crop_plane(result._field(key, size))
             arrays_to_save[key + "_map"] = array
-            fit_param_stats[key] = _array_stats(array)
+            fit_param_stats[key] = map_stats(array)
     status = arrays_to_save["status"]
     counts = result._report.status_counts.as_dict()
     counts["masked"] -= result._report.status.size - status.size
@@ -636,6 +643,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         "default_bound_parameters": result.default_bound_parameters,
         "errors_scaled_by_residual_variance": result._report.unweighted,
         "status_counts": counts,
+        "error_summary": result.error_summary,
         "input_kind": input_kind,
         "data_path": None if path is None else str(path),
         "output_npz": str(result_npz),

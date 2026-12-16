@@ -19,7 +19,7 @@ class TransmissionFit:
     The temperature and its uncertainty are in kelvin for the free-gas model.
     """
     __slots__ = (
-        "bound_parameters", "default_bound_parameters", "errors_conditional", "extensions",
+        "pixel_checks", "error_notes", "bound_parameters", "default_bound_parameters", "errors_conditional", "extensions",
         "provenance",
         "max_pre_origin_fraction", "_report", "detected_count", "exposure_source", "errors_scaled_by_residual_variance", "undetermined", "dropped_infinite_sigma", "bin_averaged",
         "refinement_level", "max_grid_shift", "active_bounds", "background",
@@ -40,6 +40,7 @@ class TransmissionMap(_Map):
 
     provenance: object = field(init=False, default=None)
     exposure_source: str | None = field(init=False, default=None)
+    error_summary: dict | None = field(init=False, default=None)
     default_bound_parameters: list[str] = field(init=False, default_factory=list)
     extensions: list[dict[str, str | float]] = field(init=False, default_factory=list)
     detected_count: int = field(init=False, default=0)
@@ -155,7 +156,7 @@ class TransmissionMap(_Map):
     @property
     def _fitted(self):
         if hasattr(self, "_report"):
-            return self._report.fitted
+            return self._report._converged
         return self.fits != None  # noqa: E711
 
     @property

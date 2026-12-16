@@ -298,7 +298,9 @@ fn report(
     let scaled = input.unweighted();
     let statistic = Statistic::ChiSquare(f.chi_square);
     let variance = if scaled {
-        statistic.reduced(f.degrees_of_freedom)
+        statistic
+            .reduced(f.degrees_of_freedom)
+            .filter(|v| v.is_finite() && *v > 0.)
     } else {
         Some(1.)
     };

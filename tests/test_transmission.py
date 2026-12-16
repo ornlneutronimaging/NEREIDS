@@ -144,6 +144,16 @@ def test_density_map_and_cancellation():
     isotope, times, values, sigma = _reference()
     arms = dict(isotopes=isotope, family="none", temperature_k=0., t0_us=0., flight_path_m=10.,
                 normalization=(1., 0., 0.), detect_pixels=False)
+    exact = np.ones((len(times), 1, 1))
+    zero = dict(arms, isotopes=[(isotope[0][0], 0.)], unweighted=True)
+    perfect = nereids.map_transmission(times, exact, None, **zero)
+    direct = nereids.fit_transmission(times, exact[:, 0, 0], None,
+                                      **{k: v for k, v in zero.items() if k != "detect_pixels"})
+    assert perfect.density_maps.item() == 0 and np.isnan(perfect.uncertainty_maps.item())
+    for result in (direct, perfect.fits[0, 0]):
+        assert result.chi_square == 0 and np.isnan(np.asarray(result.covariance, dtype=float)).all()
+        assert any("residual scale" in note for note in result.error_notes)
+    assert "residual scale" in str(perfect.error_summary)
     from support.density_spread import check_spread
     check_spread(isotope, times, values, sigma, arms)
     edge_pair = [102.15, 102.25, 102.35]

@@ -190,7 +190,9 @@ impl Quantity {
     }
     pub(crate) fn estimate(self, value: f64, error: Option<f64>) -> String {
         let Some(error) = error.filter(|x| x.is_finite() && *x > 0. && value.is_finite()) else {
-            let error = error.map_or_else(|| "—".into(), |x| self.value(x));
+            let error = error
+                .filter(|x| x.is_finite() && *x > 0.)
+                .map_or_else(|| "—".into(), |x| self.value(x));
             return format!("{} ± {error}", self.value(value));
         };
         let rounded = format!("{error:.1e}");

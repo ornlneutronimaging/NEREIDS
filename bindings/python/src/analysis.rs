@@ -450,6 +450,9 @@ impl _Dataset {
                     .map_err(error)?;
                 warn_scattering(py, result.provenance.scattering_limit.as_ref())?;
                 let fields = record(py, &result)?;
+                if analysis::missing_residual_scale(&result) {
+                    fields.set_item("error_notes", analysis::pixel_error_notes(&result))?;
+                }
                 fields.set_item(
                     "_reduced",
                     result.statistic.reduced(result.degrees_of_freedom),
@@ -552,6 +555,11 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     d.set_item("held_default_bound_parameters", held_defaults)?;
     d.set_item("held_bound_parameters", &map.held_bound_parameters)?;
     d.set_item("status_counts", &map.status_counts)?;
+    d.set_item("_converged", analysis::converged_mask(map).to_pyarray(py))?;
+    d.set_item(
+        "error_summary",
+        record(py, &analysis::map_error_summary(map))?,
+    )?;
     d.set_item("domain_excluded", &map.domain_excluded)?;
     d.set_item(
         "max_pre_origin_fraction",
@@ -651,7 +659,9 @@ impl Replay {
                 )
             })
             .map_err(error)?;
-        record(py, &report)
+        let d = record(py, &report)?;
+        d.set_item("error_notes", analysis::pixel_error_notes(&report))?;
+        Ok(d)
     }
 }
 

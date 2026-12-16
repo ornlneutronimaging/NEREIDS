@@ -520,6 +520,11 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
                 ui,
                 &report.bound_parameters.join(", "),
                 &report.default_bound_parameters,
+                report
+                    .standard_errors
+                    .iter()
+                    .flatten()
+                    .any(|s| s.is_finite() && *s > 0.),
             );
         }
         if let Some(p) = state
