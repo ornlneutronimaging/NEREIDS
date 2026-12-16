@@ -193,9 +193,9 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
 }
 
 /// Fit pixels using residual variance for the bound test when weights are relative.
-pub fn visit_transmission_pixels_scaled<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send>(
+pub fn visit_transmission_pixels_scaled<'a, V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send>(
     axis: PixelAxis<'_>,
-    config: &TransmissionConfig<'_>,
+    config: &TransmissionConfig<'a>,
     progress: &Progress<'_>,
     region: Option<(&RegionNuisance<'_>, Option<RegionSpectrum>)>,
     control: &FitControl,
@@ -324,10 +324,14 @@ pub fn visit_transmission_pixels_scaled<V: AsRef<[f64]> + Send, M: AsRef<[bool]>
             excluded: mask.as_ref().map(AsRef::as_ref),
         }
     }
-    control.visit_pixels(
+    let retry = matches!(config.layout.temperature_k, Parameter::Free { .. });
+    let units = count * (1 + usize::from(retry));
+    let mut delivered = 0;
+    control.visit_starts(
         count,
-        |i| (progress.cancel)(i, count),
-        |i, (previous, exceptional): &mut (Vec<bool>, Mutex<_>), local| {
+        retry,
+        |i| (progress.cancel)(i, units),
+        |i, (previous, exceptional): &mut (Vec<bool>, Mutex<_>), local, checkpoint| {
             let values = pixel(i)?;
             let data = data(&axis, &values);
             let domain: Vec<_> = axis
@@ -349,27 +353,97 @@ pub fn visit_transmission_pixels_scaled<V: AsRef<[f64]> + Send, M: AsRef<[bool]>
                 }
                 &*exceptional
             };
-            let result = fit_cached(&data, config, levels, Some(&domain), local).map(|mut fit| {
+            let run =
+                |cfg: &TransmissionConfig<'a>| fit_cached(&data, cfg, levels, Some(&domain), local);
+            let result = run(config).map(|mut fit| {
+                if let Parameter::Free { lower, upper, .. } = config.layout.temperature_k
+                    && !checkpoint()
+                {
+                    use nereids_core::records::{StartResult, TemperatureRetry};
+                    let t = fit
+                        .parameters
+                        .iter()
+                        .find(|p| p.role == Role::Temperature)
+                        .unwrap()
+                        .value;
+                    let variance = if unweighted {
+                        (fit.degrees_of_freedom > 0)
+                            .then(|| fit.chi_square / fit.degrees_of_freedom as f64)
+                            .filter(|v| v.is_finite() && *v > 0.)
+                    } else {
+                        Some(1.)
+                    };
+                    let retry = TemperatureRetry::run(
+                        &mut fit,
+                        t,
+                        (lower, upper),
+                        variance,
+                        |f| StartResult {
+                            level: f.refinement_level,
+                            loss: f.chi_square,
+                            status: format!("{:?}", f.termination),
+                        },
+                        |start| {
+                            let mut layout = config.layout.clone();
+                            layout.temperature_k = Parameter::Free {
+                                start,
+                                lower,
+                                upper,
+                            };
+                            run(&TransmissionConfig { layout, ..*config })
+                        },
+                    );
+                    fit.temperature_retry = Some(retry);
+                }
                 fit.screen(&config.layout, unweighted);
                 fit
             });
             Ok((values, result))
         },
-        |i, result: Result<_, TransmissionError>| match result {
-            Ok((values, fit)) => sink(i, &data(&axis, &values), fit),
-            Err(error) => sink(
-                i,
-                &TransmissionData {
-                    times_us: axis.times,
-                    bin_edges_us: axis.edges,
-                    incident_flux: axis.flux,
-                    transmission: &[],
-                    sigma: &[],
-                    excluded: None,
-                },
-                Err(error),
-            ),
+        |i, result: Result<_, TransmissionError>| {
+            delivered += 1;
+            match result {
+                Ok((values, fit)) => sink(i, &data(&axis, &values), fit),
+                Err(error) => sink(
+                    i,
+                    &TransmissionData {
+                        times_us: axis.times,
+                        bin_edges_us: axis.edges,
+                        incident_flux: axis.flux,
+                        transmission: &[],
+                        sigma: &[],
+                        excluded: None,
+                    },
+                    Err(error),
+                ),
+            }
         },
     );
+    if retry && delivered == count {
+        (progress.cancel)(units, units);
+    }
     Ok((region_fit, held_nuisance))
+}
+
+impl<'a> Prepared<'a> {
+    pub(super) fn start_at(&self, temperature: Parameter) -> Vec<f64> {
+        let mut values = self.start.clone();
+        if let Parameter::Free { start, .. } = temperature {
+            let index = self
+                .entries
+                .iter()
+                .filter(|(_, p)| matches!(p, Parameter::Free { .. }))
+                .position(|(r, _)| *r == Role::Temperature)
+                .unwrap();
+            values[index] = start;
+        }
+        values
+    }
+    #[cfg(test)]
+    pub(super) fn new(
+        times: &[f64],
+        config: &TransmissionConfig<'a>,
+    ) -> Result<Self, TransmissionError> {
+        Self::at_level(times, config, 0, None, None, None, None)
+    }
 }

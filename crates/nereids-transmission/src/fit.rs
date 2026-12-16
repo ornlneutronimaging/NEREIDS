@@ -64,6 +64,7 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub temperature_retry: Option<nereids_core::records::TemperatureRetry>,
     releases: Vec<(usize, Option<Vec<Vec<f64>>>)>,
     pub bound_effects: Option<Vec<nereids_core::records::BoundEffect>>,
     pub region_warning: Option<&'static str>,
@@ -107,11 +108,6 @@ use estimates::line_coverage;
 thread_local! { static PREPARED_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 impl<'a> Prepared<'a> {
-    #[cfg(test)]
-    fn new(times: &[f64], config: &TransmissionConfig<'a>) -> Result<Self, TransmissionError> {
-        Self::at_level(times, config, 0, None, None, None, None)
-    }
-
     fn at_level(
         times: &[f64],
         config: &TransmissionConfig<'a>,
@@ -400,6 +396,7 @@ impl<'a> Prepared<'a> {
                 max_pre_origin_fraction.max(model.pre_origin_fraction(p, mask)?);
         }
         Ok(TransmissionFit {
+            temperature_retry: None,
             releases: fit.releases,
             bound_effects: None,
             region_warning: None,
@@ -456,7 +453,7 @@ fn checked_fit<'a>(
 ) -> Result<TransmissionFit, TransmissionError> {
     let mut coarse = levels.lock().unwrap()[0].clone();
     coarse.validate(data)?;
-    let mut start = coarse.start.clone();
+    let mut start = coarse.start_at(config.layout.temperature_k);
     let mut level = 0;
     let mut offset = 0;
     loop {
