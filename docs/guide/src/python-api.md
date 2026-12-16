@@ -117,6 +117,11 @@ isotope and section. They never reorder energy points.
 Forward models and detectability calculations require an instrument response.
 Pass `resolution="none"` to omit instrument broadening explicitly. A Gaussian needs all three of `flight_path_m`, `delta_t_us` and `delta_l_m` even when `delta_e_us` is supplied. Prediction arrays and detectability reports record the response in `.provenance`.
 
+Copies, slices and reshapes of predictions and cross sections retain provenance.
+Arithmetic, stacking and concatenation return plain arrays. Writes to a
+prediction invalidate the record on views sharing its storage. Treat the
+arrays as immutable because writes through plain NumPy views bypass tracking.
+
 ```python
 import numpy as np
 import nereids
