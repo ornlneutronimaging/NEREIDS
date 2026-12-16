@@ -382,7 +382,7 @@ fn report(
 
 pub(super) fn replay(
     input: &Inputs<'_>,
-    map: &MapReport,
+    domain_excluded: &[bool],
     report: &mut FitReport,
     observed: bool,
     missing: Option<&[bool]>,
@@ -452,8 +452,7 @@ pub(super) fn replay(
             excluded: Some(&input.excluded),
         }
     };
-    let domain = map
-        .domain_excluded
+    let domain = domain_excluded
         .iter()
         .enumerate()
         .map(|(i, &global)| global || input.excluded[i] || data.sigma[i] == f64::INFINITY)
@@ -473,7 +472,7 @@ pub(super) fn replay(
             .enumerate()
             .map(|(i, (v, p))| (!input.excluded[i] && !data.missing[i]).then_some(v - p)),
     );
-    let variance = if map.unweighted {
+    let variance = if report.errors_scaled_by_residual_variance {
         report.statistic.reduced(report.degrees_of_freedom)
     } else {
         Some(1.)

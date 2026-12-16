@@ -82,6 +82,7 @@ pub fn requires_flight_path(dataset: &Dataset, settings: &FitSettings) -> Option
     )
 }
 
+#[derive(Clone)]
 pub(crate) struct Inputs<'a> {
     pub(crate) dataset: &'a Dataset,
     pub(crate) isotopes: &'a Isotopes,
@@ -256,6 +257,7 @@ impl<'a> Inputs<'a> {
         let provenance = Arc::new(Provenance {
             light_time_note,
             calibration_coverage: Default::default(),
+            calibration_transfer: Default::default(),
             temperature_model: crate::TEMPERATURE_MODEL.into(),
             scattering_limit: None,
             library_spread_assessed: false,
@@ -403,8 +405,7 @@ pub fn fit(
         ),
         FitPath::Counts => counts::fit(&inputs, selection, &control),
     }?;
-    let coverage = crate::support::coverage(&inputs, |i| result.residuals.values[i].is_some());
-    Arc::make_mut(&mut result.provenance).calibration_coverage = coverage;
+    crate::transfer::attach(&inputs, &mut result, Some(&control));
     Ok(result)
 }
 
@@ -574,10 +575,7 @@ pub fn map_with_region(
             !inputs.excluded[i] && out.domain_excluded.get(i) != Some(&true)
         });
     if let Some(fit) = &mut region.fit {
-        let coverage = crate::support::coverage(&inputs, |i| {
-            fit.residuals.values.get(i).is_some_and(Option::is_some)
-        });
-        Arc::make_mut(&mut fit.provenance).calibration_coverage = coverage;
+        crate::transfer::attach(&inputs, fit, None);
     }
     out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
@@ -769,14 +767,17 @@ pub fn predict_pixel_with_exclusions(
         counts: None,
     };
     match provenance.settings.path {
-        FitPath::Transmission => {
-            transmission::replay(&inputs, map, &mut report, observed, missing)?
-        }
+        FitPath::Transmission => transmission::replay(
+            &inputs,
+            &map.domain_excluded,
+            &mut report,
+            observed,
+            missing,
+        )?,
         FitPath::Counts => counts::replay(&inputs, &mut report, observed)?,
     }
     if observed {
-        let coverage = crate::support::coverage(&inputs, |i| report.residuals.values[i].is_some());
-        Arc::make_mut(&mut report.provenance).calibration_coverage = coverage;
+        crate::transfer::attach(&inputs, &mut report, None);
     }
     Ok(report)
 }
