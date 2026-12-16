@@ -305,8 +305,9 @@ fn report(
         f.parameter_names.iter().map(String::as_str),
         &estimates,
     );
+    let retry = f.temperature_retry;
     let mut report = FitReport {
-        pixel_checks: PixelChecks::from_fit(f.bound_effects, f.temperature_retry, &f.covariance),
+        pixel_checks: PixelChecks::from_fit(f.shape, f.bound_effects, retry, &f.covariance),
         region_warning: None,
         fitted_calibration: f.fitted_calibration.as_ref().map(calibration::save),
         parameter_names: f.parameter_names,
