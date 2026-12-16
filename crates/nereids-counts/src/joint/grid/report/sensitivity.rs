@@ -149,10 +149,22 @@ pub(in crate::joint) fn fit_errors(
     let requested: Vec<_> = targets
         .iter()
         .map(|t| {
-            r.spatial_estimate(t.term, &t.weights)
-                .ok_or(CountsError::InvalidInput(
+            let mut seen = std::collections::BTreeSet::new();
+            if t.weights.is_empty()
+                || t.term >= r.roles.iter().filter(|&&k| k == Role::Pixel).count()
+                || t.weights.iter().any(|&(i, w)| {
+                    !w.is_finite()
+                        || !seen.insert(i)
+                        || r.pixels.binary_search_by_key(&i, |p| p.index).is_err()
+                })
+            {
+                return Err(CountsError::InvalidInput(
                     "Use distinct fitted pixels and finite weights for each spatial target.",
-                ))
+                ));
+            }
+            Ok(r.spatial_estimate(t.term, &t.weights)
+                .and_then(|v| v.1)
+                .map(|v| v.0))
         })
         .collect::<Result<_, _>>()?;
     let result = match blocked(&r) {
@@ -296,11 +308,7 @@ pub(in crate::joint) fn fit_errors(
                         [t.term]
                         != Bound::Free
             });
-            error(
-                requested[i].1.map(|v| v.0),
-                active,
-                windows.map(|w| &w.summaries[i]),
-            )
+            error(requested[i], active, windows.map(|w| &w.summaries[i]))
         })
         .collect();
     let mut cautions = vec![

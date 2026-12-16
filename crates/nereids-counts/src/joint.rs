@@ -161,7 +161,7 @@ pub(super) use grid::{boundary, check_reference, masked, strip};
 pub(super) use grid::report::check_report;
 
 mod coverage;
-pub(super) use coverage::check_coverage;
+pub(super) use coverage::{check_coverage, study};
 mod rank_tests;
 
 mod influence;

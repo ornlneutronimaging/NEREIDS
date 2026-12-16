@@ -39,9 +39,13 @@ pub(super) fn check(mut d: CountsData, mut cfg: CountsConfig, cal: &Calibration)
         cal,
         &roles,
         &FitControl::new(100),
-        &[],
+        &[crate::joint::influence::Target {
+            term: 0,
+            weights: vec![(0, 1.)],
+        }],
     )
     .unwrap();
+    assert_eq!(errors.summaries[0].reason, Some(JointReport::ZERO_MEAN));
     assert_eq!(errors.shared[0].reason, Some(JointReport::ZERO_MEAN));
     assert_eq!(report.shared, [0.]);
     assert_eq!(report.shared_error_checks[&report.names[5]], unavailable);
