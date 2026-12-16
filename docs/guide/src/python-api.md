@@ -716,3 +716,19 @@ The projection uses contributing pixels per bin and open-beam weights for
 counts. The diagnostic fits a pooled spectrum if none was requested.
 A failed pooled fit, rank loss, bounds, different pixel masks or a count
 background template can prevent the projection. Inspect `thickness.status`.
+
+
+### Elastic first collisions
+
+`fit.provenance.first_collision` lists retained detector bin centres and
+the maxima of three fractions for a homogeneous sample. With total and
+elastic optical depths τ and τₑ, the elastic share of removals is τₑ/τ
+and the incident fraction is (1 − exp(−τ)) τₑ/τ. The third quantity
+divides that incident fraction by exp(−τ). A transparent bin has no
+defined share. Inspect `scope` for unavailable or inconsistent inputs.
+
+These are incident-energy inventories before instrument averaging.
+The calculation excludes angular acceptance, rescattering, inelastic
+feed, detector efficiency and migration between bins. Neither solid
+angle alone nor this inventory bounds the signal scattered into a
+detector bin. Replay a pixel with its observations for its inventory.
