@@ -33,14 +33,16 @@ pub(super) fn check(mut d: CountsData, mut cfg: CountsConfig, cal: &Calibration)
     assert!(s.step.shared_variance(0).is_none());
     use nereids_core::records::{JointErrorCheck, JointReport};
     let unavailable = JointErrorCheck::Unavailable(JointReport::ZERO_MEAN.into());
-    let report = report::fit(
+    let (report, errors) = report::sensitivity::fit_errors(
         &[Some(opaque.clone())],
         &floor,
         cal,
         &roles,
         &FitControl::new(100),
+        &[],
     )
     .unwrap();
+    assert_eq!(errors.shared[0].reason, Some(JointReport::ZERO_MEAN));
     assert_eq!(report.shared, [0.]);
     assert_eq!(report.shared_error_checks[&report.names[5]], unavailable);
     assert!(report.shared_error(0).is_none());
@@ -54,14 +56,16 @@ pub(super) fn check(mut d: CountsData, mut cfg: CountsConfig, cal: &Calibration)
     let mut roles = [Fixed; 11];
     roles[0] = Pixel;
     roles[10] = Pixel;
-    let report = report::fit(
+    let (report, errors) = report::sensitivity::fit_errors(
         &[Some(opaque.clone())],
         &detector,
         cal,
         &roles,
         &FitControl::new(100),
+        &[],
     )
     .unwrap();
+    assert_eq!(errors.local[0][1].reason, Some(JointReport::ZERO_MEAN));
     assert_eq!(
         report.pixels[0].error_checks[&report.names[10]],
         unavailable

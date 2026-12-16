@@ -300,6 +300,7 @@ pub(super) fn replay(
 }
 
 pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibration) {
+    sensitivity::check(d.clone(), cfg.clone(), &cal);
     cfg.max_iterations = 100;
     let mut roles = vec![Role::Fixed; 10];
     roles[0] = Role::Pixel;
@@ -655,3 +656,5 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     assert_eq!(spread(1., -1.), 40_f64.sqrt());
     crate::joint::influence::check(dense);
 }
+
+pub(in crate::joint) mod sensitivity;
