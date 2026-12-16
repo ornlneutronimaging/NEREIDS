@@ -180,6 +180,13 @@ def _safe_npz_key(name: str) -> str:
     return key or "isotope"
 
 
+def _fit_notes(notes, errors):
+    shown = notes["cautions"] + notes["details"]
+    return dict(result_notes=notes, error_summary={
+        **errors, "cautions": [s for s in errors["cautions"] if s not in shown],
+    })
+
+
 def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     densities = np.asarray(result.densities, dtype=float)
     uncertainties = np.asarray(result.uncertainties, dtype=float)
@@ -198,8 +205,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         "density_fits": entries,
         "error_notes": result.error_notes,
         "default_bound_parameters": result.default_bound_parameters,
-        "error_summary": result.error_summary,
-        "result_notes": result.result_notes,
+        **_fit_notes(result.result_notes, result.error_summary),
         "bound_parameters": result.bound_parameters,
         "errors_conditional": result.errors_conditional,
         **({"stop_message": result.stop_message} if getattr(result, "stop_message", None) else {}),
@@ -731,8 +737,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins_map))
     if result._report.region_fit is not None:
         region = result._report.region_fit
-        summary["region_fit"] = dict(result_notes=region.result_notes.as_dict(),
-                                     error_summary=region.error_summary)
+        summary["region_fit"] = _fit_notes(region.result_notes.as_dict(), region.error_summary)
     if fit_param_stats:
         summary["fit_param_stats"] = fit_param_stats
     return summary

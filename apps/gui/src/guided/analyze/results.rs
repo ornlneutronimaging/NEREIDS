@@ -223,7 +223,7 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
     }
     ui.label(
         egui::RichText::new(format!(
-            "{}{} converged",
+            "Optimizer converged: {}{}",
             result
                 .n_converged
                 .map_or_else(|| "unknown".into(), |n| n.to_string()),
@@ -249,15 +249,20 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             || (state.map_cursor.is_some()
                 && matches!(r.selection, nereids_analysis::Selection::Pixel(..)))
     });
+    let (quality, mut notes) = result
+        .report
+        .as_ref()
+        .map(|fit| cached_notes(ui, fit))
+        .unwrap_or_default();
+    for line in notes.cautions.drain(..) {
+        ui.colored_label(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning, line);
+    }
     ui.horizontal_wrapped(|ui| {
         let (label, color) = crate::guided::result_widgets::fit_status(ui, result);
-        let mark = if label == "Converged" { "✓" } else { "⚠" };
-        let label = if label == "Converged"
-            && report.is_some_and(|r| r.counts.as_ref().is_some_and(|c| c.sensitivity.is_some()))
-        {
-            "Optimizer converged"
+        let mark = if label == "Optimizer converged" {
+            "✓"
         } else {
-            label
+            "⚠"
         };
         ui.label(
             egui::RichText::new(format!("{mark} {label}"))
@@ -265,20 +270,8 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 .strong(),
         );
         ui.separator();
-        if let Some(fit) = &result.report {
-            type Entry = (std::sync::Weak<nereids_analysis::FitReport>, String);
-            let key = ui.id().with("fit statistic");
-            let current = std::sync::Arc::downgrade(fit);
-            let cached = ui.data(|data| data.get_temp::<Entry>(key));
-            let label = cached
-                .filter(|(prior, _)| prior.ptr_eq(&current))
-                .map(|(_, s)| s)
-                .unwrap_or_else(|| {
-                    let text = crate::guided::result_widgets::quality(fit);
-                    ui.data_mut(|data| data.insert_temp(key, (current, text.clone())));
-                    text
-                });
-            ui.label(label);
+        if report.is_some() {
+            ui.label(quality);
         } else {
             ui.label(crate::guided::result_widgets::saved_summary(
                 result.metric,
@@ -289,12 +282,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     });
     if let Some(r) = report {
         if state.inspecting_map() {
-            for line in nereids_analysis::presentation::fit(r).summary {
+            for line in &notes.details[..notes.visible] {
                 ui.label(line);
             }
             ui.weak("See Residuals for pixel checks and error details.");
         } else {
-            let mut notes = nereids_analysis::presentation::fit(r);
             if !r.errors_scaled_by_residual_variance
                 && let Some(warning) = &r.weight_warning
             {
@@ -452,7 +444,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 "{} included bins · {} and {} pairs at lags one and two",
                 s.bins, s.pairs[0], s.pairs[1]
             ));
-            for note in &s.cautions {
+            for note in s
+                .cautions
+                .iter()
+                .filter(|s| !s.starts_with("High deviance."))
+            {
                 ui.label(note);
             }
         }
@@ -591,6 +587,29 @@ pub(super) fn calibration_summary(
     }
 }
 
+pub(crate) fn cached_notes(
+    ui: &egui::Ui,
+    fit: &Arc<nereids_analysis::FitReport>,
+) -> (String, nereids_analysis::presentation::ResultNotes) {
+    type Entry = (
+        std::sync::Weak<nereids_analysis::FitReport>,
+        (String, nereids_analysis::presentation::ResultNotes),
+    );
+    let key = egui::Id::new("fit statistic");
+    let current = Arc::downgrade(fit);
+    if let Some((prior, value)) = ui.data(|data| data.get_temp::<Entry>(key))
+        && prior.ptr_eq(&current)
+    {
+        return value;
+    }
+    let value = (
+        crate::guided::result_widgets::quality(fit),
+        nereids_analysis::presentation::fit(fit),
+    );
+    ui.data_mut(|data| data.insert_temp(key, (current, value.clone())));
+    value
+}
+
 pub(crate) fn result_notes(ui: &mut egui::Ui, notes: nereids_analysis::presentation::ResultNotes) {
     notes_panel(ui, notes, None);
 }
@@ -600,12 +619,15 @@ fn notes_panel(
     notes: nereids_analysis::presentation::ResultNotes,
     provenance: Option<&Arc<nereids_analysis::Provenance>>,
 ) {
-    for line in notes.summary {
+    for line in notes.cautions {
+        ui.colored_label(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning, line);
+    }
+    for line in &notes.details[..notes.visible] {
         ui.label(line);
     }
-    if !notes.details.is_empty() {
+    if notes.details.len() > notes.visible {
         ui.collapsing("Checks and error details", |ui| {
-            for line in notes.details {
+            for line in &notes.details[notes.visible..] {
                 ui.label(line);
             }
             if let Some(p) = provenance.filter(|p| p.residual_screen.deficit.is_some()) {

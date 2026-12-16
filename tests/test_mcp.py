@@ -155,7 +155,7 @@ def _check_manifest(tmp_path, case, monkeypatch):
     assert validation["valid"] == dry["success"] == run["success"] == accepted, (validation, run)
     if accepted:
         result = run["results"]
-        assert set(result["result_notes"]) == {"summary", "details"}
+        assert set(result["result_notes"]) == {"cautions", "details"}
         assert validation["mode"] == mode
         for key in ("provenance", "crop", "data_kind", "n_energy", "energy_range_ev"):
             assert validation[key] == dry["validation"][key] == result[key]
@@ -668,7 +668,7 @@ def _check_calibration_warnings():
                                            [dict(IRON, initial_density=density)],
                                            dict(t0_us=.02, flight_path_m=10.001, temperature_k=0., c=1., resolution="none"))
         notes = response["fit_statistics"]["result_notes"]
-        assert notes["summary"][0].startswith("Reference measured over")
+        assert notes["details"][0].startswith("Reference measured over")
         assert sum("Request reference sensitivities" in s for s in notes["details"]) == 1
         assert response["fit_statistics"]["termination"] == stop
         assert any("Calibration stopped" in w for w in response["warnings"]) == (stop == "roundoff")

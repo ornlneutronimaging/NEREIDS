@@ -89,7 +89,24 @@ pub fn display_energies(axis: &crate::Axis, scale: EnergyScale) -> Result<Vec<f6
         .collect())
 }
 
+/// Energy in eV at the measured bins on the scale used to select the fit window.
+pub fn result_energies(p: &crate::Provenance) -> Result<Vec<f64>, AnalysisError> {
+    let scale = energy_scale(p.geometry, false)?;
+    let Some(c) = &p.calibration else {
+        return display_energies(&p.axis, scale);
+    };
+    let measured = energy_scale(
+        Geometry {
+            time_zero_us: Some(c.time_zero_us),
+            flight_path_m: Some(c.flight_path_m),
+        },
+        true,
+    )?;
+    Ok(fit_axis(&p.axis, scale, measured, &[], None)?.energies)
+}
+
 pub(crate) struct FitAxis {
+    pub energies: Vec<f64>,
     pub times: Vec<f64>,
     pub edges: Option<Vec<f64>>,
     pub excluded: Vec<bool>,
@@ -171,6 +188,7 @@ pub(crate) fn fit_axis(
         )
     });
     Ok(FitAxis {
+        energies,
         times,
         edges,
         excluded,

@@ -53,7 +53,7 @@ pub(crate) const CALIBRATE_PATH: &str = "Calibrate flight path";
 pub(crate) const FIT_TEMPERATURE: &str = "Fit free-gas effective temperature";
 
 pub(crate) const SIMULATED: &str = "Simulated transmission";
-pub(crate) const COUNTS_CONVERGED: &str = "Counts fit converged";
+pub(crate) const COUNTS_CONVERGED: &str = "Optimizer converged";
 pub(crate) const DENSITY_MAP: &str = "Density map";
 pub(crate) const OPEN_BEAM_REQUIRED: &str =
     " — An open beam is required to normalize and fit counts.";

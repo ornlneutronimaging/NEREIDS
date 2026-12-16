@@ -12,7 +12,9 @@ mod error;
 pub use error::{AnalysisError, Diagnostic, IoFailure, Remedy, map_failure};
 pub use nereids_core::records::*;
 
-pub use axis::{Spacing, detector_time, display_energies, energy_grid, energy_scale};
+pub use axis::{
+    Spacing, detector_time, display_energies, energy_grid, energy_scale, result_energies,
+};
 pub use counts::restore_observations;
 pub use dataset::{
     NormalizationResult, detected_mask, effective_pixel_mask, member_density, normalize,

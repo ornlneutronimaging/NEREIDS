@@ -31,6 +31,7 @@ pub(super) fn fit(gui: &mut Gui) {
         .into(),
     );
     gui.run_steps(2);
+    gui.get_by_label_contains("High deviance. Deviance per degree of freedom is 2.00.");
     gui.get_by_label_contains("conditional mean 1.21, SD 1.152 · 12.84 SD above");
     let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
     let f = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
@@ -67,12 +68,16 @@ pub(super) fn fit(gui: &mut Gui) {
             "at the expected value to displayed precision",
         ),
         (12.0001, "1 standard deviation above 1"),
+        (24., "4 standard deviations above 1"),
         (16., "2 standard deviations above 1"),
     ] {
         let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
         let report = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
         report.statistic = nereids_analysis::Statistic::ChiSquare(value);
         gui.run_steps(2);
+        if value == 24. {
+            gui.get_by_label_contains("High χ² per degree of freedom (3).");
+        }
         gui.get_by_label_contains(&format!(
             "approximate reference 1 ± 0.5 (8 degrees of freedom) · {label}"
         ));
@@ -140,7 +145,7 @@ pub(super) fn fit(gui: &mut Gui) {
 
 pub(in crate::walkthrough) fn check_statistics(report: &str) {
     assert!(report.contains("| Hf (nat) | 1.000000e0 |"));
-    assert!(report.contains("Converged: 1. Other pixel outcomes unavailable."));
+    assert!(report.contains("Optimizer converged: 1. Other pixel outcomes unavailable."));
     assert!(!report.contains("failed:"));
     assert!(report.contains("Pixel errors may be correlated"));
 }
@@ -153,7 +158,7 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
         let (view, _) = crate::fit_display::MapDisplay::from_report(stale.clone().into());
         assert_eq!(
             view.outcomes().to_string().lines().next().unwrap(),
-            "Converged: 0 · stopped at round-off: 0 · failed: 0 · masked: 1 · cancelled or unvisited: 1"
+            "Optimizer converged: 0 · stopped at round-off: 0 · failed: 0 · masked: 1 · cancelled or unvisited: 1"
         );
     }
     let mut sample = original.clone();
@@ -200,7 +205,7 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
     };
     assert_eq!(
         display.outcomes().to_string(),
-        "Converged: 7 · stopped at round-off: 2 · failed: 3 · masked: 4 · cancelled or unvisited: 5\nAmong converged and round-off fits: 6 on a bound · 8 with undetermined parameters. These counts can overlap."
+        "Optimizer converged: 7 · stopped at round-off: 2 · failed: 3 · masked: 4 · cancelled or unvisited: 5\nAmong converged and round-off fits: 6 on a bound · 8 with undetermined parameters. These counts can overlap."
     );
     let legacy = crate::fit_display::MapDisplay {
         n_converged: Some(7),
@@ -209,7 +214,7 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
         converged_map: ndarray::Array2::from_shape_fn((1, 17), |(_, i)| i < 7),
         ..Default::default()
     };
-    let expected = "Converged: 7 / 17 · failed: 3. Other pixel outcomes unavailable.";
+    let expected = "Optimizer converged: 7 / 17 · failed: 3. Other pixel outcomes unavailable.";
     let dir = tempfile::tempdir().unwrap();
     crate::guided::result_widgets::export_markdown(dir.path(), &[], &[], &legacy, &[]).unwrap();
     let text = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
@@ -250,7 +255,7 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
         );
     }
     press(gui, "Summary");
-    gui.get_by_label_contains("Converged: 2 · stopped at round-off: 0 · failed: 0");
+    gui.get_by_label_contains("Optimizer converged: 2 · stopped at round-off: 0 · failed: 0");
     gui.get_by_label_contains("Pixel errors may be correlated");
     press(gui, "Fit");
     let mut map = original.clone();
@@ -288,7 +293,7 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
     assert!(
         view.outcomes()
             .to_string()
-            .contains("Converged: 1 · stopped at round-off: 1 · failed: 0")
+            .contains("Optimizer converged: 1 · stopped at round-off: 1 · failed: 0")
     );
     let values = ndarray::arr2(&[[2., 12.]]);
     assert_eq!(
@@ -308,7 +313,7 @@ pub(in crate::walkthrough) fn map_outcomes(gui: &mut Gui, original: &nereids_ana
     let summary = std::fs::read_to_string(file.path()).unwrap();
     assert!(summary.contains("| Hf | 2.000000e0 |") && summary.contains("stopped at round-off: 1"));
     assert!(
-        summary.contains("- Converged: 1")
+        summary.contains("- Optimizer converged: 1")
             && summary.contains("\n- Among converged and round-off fits: 1 on a bound")
     );
     assert!(summary.contains("Equal-weight statistics"));

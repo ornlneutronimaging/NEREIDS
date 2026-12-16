@@ -140,6 +140,7 @@ impl<'a> Inputs<'a> {
         let scale = energy_scale(dataset.geometry, reason.is_some())?;
         let measured = calibration.map_or(scale, |c| c.energy_scale);
         let axis::FitAxis {
+            energies: _,
             times,
             edges,
             excluded,
