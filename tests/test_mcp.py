@@ -450,6 +450,11 @@ def _check_cube_mean(tmp_path, monkeypatch):
         low = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
     with np.load(tmp_path / "nereids_spectrum_fit.npz") as archive:
         assert archive["scattering_warning"].item() == low["scattering_limit"]["warning"]
+    np.savez(tmp_path / "low.npz", energies_ev=[4., 3., 2.], transmission=np.full((3, 1, 1), .8))
+    with pytest.warns(UserWarning, match="below 5 eV"):
+        low_map = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
+    with np.load(tmp_path / "nereids_density_map.npz") as archive:
+        assert archive["scattering_warning"].item() == low_map["scattering_limit"]["warning"]
     config["data"]["path"] = "roi.npz"
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2

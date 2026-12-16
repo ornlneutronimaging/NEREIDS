@@ -50,16 +50,22 @@ pub fn parse_endf_with_warnings(
         }
     }
     let header = sections.remove(&(1, 451)).unwrap_or_default();
-    let info = (!header.is_empty())
-        .then(|| parse_cont(&header, &mut 0))
+    let info = header
+        .first()
+        .map(|line| -> Result<_, EndfParseError> {
+            let za = records::parse_endf_float(line, 0)?;
+            let awr = records::parse_endf_float(line, 1)?;
+            let lrp = records::parse_endf_int(line, 2)?;
+            Ok((za, awr, lrp))
+        })
         .transpose()?;
     let evaluation = identity(text, material, &header, &mut warn)?;
-    if info.as_ref().is_some_and(|head| head.l1 == 2) {
+    if let Some((_, _, 2)) = info {
         return Err(invalid("LRP=2 reconstructed evaluations are unsupported"));
     }
     let mut ranges = Vec::new();
     let has_material_headers = info.is_some() && sections.contains_key(&(2, 151));
-    let head = if let Some(lines) = sections.remove(&(2, 151)) {
+    let (material_za, awr) = if let Some(lines) = sections.remove(&(2, 151)) {
         let mut pos = 0;
         let head = parse_cont(&lines, &mut pos)?;
         if head.n1 != 1 {
@@ -75,9 +81,7 @@ pub fn parse_endf_with_warnings(
         if !matches!(iso.l2, 0 | 1) {
             return Err(invalid("unsupported LFW"));
         }
-        let radius_only = (info
-            .as_ref()
-            .is_some_and(|meta| meta.l1 == 0 && meta.c1 == head.c1)
+        let radius_only = (info.is_some_and(|(za, _, lrp)| lrp == 0 && za == head.c1)
             && iso.n1 == 1
             && iso.l2 == 0)
             .then(|| Isotope::from_za(head.c1 as u32))
@@ -90,25 +94,26 @@ pub fn parse_endf_with_warnings(
         if pos != lines.len() {
             return Err(invalid("unconsumed File 2 records"));
         }
-        if info.as_ref().is_some_and(|meta| meta.c1 != head.c1) {
+        if info.is_some_and(|(za, _, _)| za != head.c1) {
             return Err(invalid("File 1 and File 2 ZA differ"));
         }
-        head
+        (head.c1, head.c2)
+    } else if let Some((za, awr, -1 | 0)) = info {
+        (za, awr)
     } else {
-        info.filter(|head| head.l1 == -1 || head.l1 == 0)
-            .ok_or_else(|| EndfParseError::MissingSection("MF=2 MT=151".into()))?
+        return Err(EndfParseError::MissingSection("MF=2 MT=151".into()));
     };
-    if head.c1.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&head.c1) || head.c2 <= 0.0 {
+    if material_za.fract() != 0.0 || !(1.0..=u32::MAX as f64).contains(&material_za) || awr <= 0.0 {
         return Err(invalid("invalid material ZA or AWR"));
     }
-    let za = head.c1 as u32;
+    let za = material_za as u32;
     let isotope = Isotope::from_za(za)?;
     let mut smooth = SmoothCrossSections::new();
     for ((_, mt), rows) in sections {
         let mt = mt as u32;
         match read_cross_section(
             &rows,
-            head.c1,
+            material_za,
             (mt == 1 && has_material_headers).then_some(isotope),
             &mut warn,
         ) {
@@ -132,7 +137,7 @@ pub fn parse_endf_with_warnings(
         evaluation,
         isotope,
         za,
-        awr: head.c2,
+        awr,
         ranges,
         smooth,
     })
@@ -156,6 +161,13 @@ fn identity(
         let Some(line) = rows.get(row) else {
             return Ok(None);
         };
+        if line
+            .get(11 * column..11 * (column + 1))
+            .is_some_and(|s| s.trim().is_empty())
+        {
+            warn(format!("Omitted blank MF=1 MT=451 {name}"));
+            return Ok(None);
+        }
         match records::parse_endf_int(line, column) {
             Ok(value) => u32::try_from(value)
                 .map(Some)
@@ -164,10 +176,26 @@ fn identity(
                 Err(invalid(&format!("negative {name}")))
             }
             Err(error) => {
-                warn(format!("Omitted unreadable MF=1 MT=451 {name}: {error}"));
+                if row != 2 {
+                    warn(format!("Omitted unreadable MF=1 MT=451 {name}: {error}"));
+                }
                 Ok(None)
             }
         }
+    };
+    let nlib = field(0, 4, "NLIB")?;
+    let nmod = field(0, 5, "NMOD")?;
+    let lis = field(1, 2, "LIS")?;
+    let liso = field(1, 3, "LISO")?;
+    let nfor = field(1, 5, "NFOR")?;
+    let nver = field(2, 5, "NVER")?;
+    let lrel = field(2, 2, "LREL")?;
+    // Text in a legacy header can leave apparently numeric blanks on the same row.
+    let (nver, lrel) = if rows.len() >= 3 && parse_cont(rows, &mut 2).is_err() {
+        warn("Omitted NVER and LREL from unreadable MF=1 MT=451 header line 3.".into());
+        (None, None)
+    } else {
+        (nver, lrel)
     };
     Ok(Evaluation {
         source: EvaluationSource::Text,
@@ -175,13 +203,13 @@ fn identity(
         library: None,
         sha256: Some(sha),
         mat,
-        nlib: field(0, 4, "NLIB")?,
-        nmod: field(0, 5, "NMOD")?,
-        lis: field(1, 2, "LIS")?,
-        liso: field(1, 3, "LISO")?,
-        nfor: field(1, 5, "NFOR")?,
-        nver: field(2, 5, "NVER")?,
-        lrel: field(2, 2, "LREL")?,
+        nlib,
+        nmod,
+        lis,
+        liso,
+        nfor,
+        nver,
+        lrel,
     })
 }
 
