@@ -125,6 +125,16 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let mut saved = load_project(&path).unwrap();
     assert_eq!(saved.load_notice, None);
     let reports = &saved.reports;
+    let transfer = &reports
+        .fit
+        .as_ref()
+        .unwrap()
+        .provenance
+        .calibration_transfer;
+    assert_eq!(transfer.errors.len(), 1, "{}", transfer.status);
+    let error = &transfer.errors[0];
+    assert_eq!(error.sensitivity.len(), 1);
+    assert!(error.standard_error.is_finite() && error.standard_error > 0.);
     let calibration = &reports.calibration.as_ref().unwrap().calibration;
     assert_eq!(saved.calibration.as_ref(), Some(calibration));
     let support = calibration.reference_support.as_ref().unwrap();
