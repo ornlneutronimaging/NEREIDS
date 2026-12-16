@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Narrow energy cells retain exponential-tail moments. The inverse-wavelength
+  pulse law uses the neutron wavelength from CODATA 2018. An empty counts
+  bin that gains a small predicted population can pass the grid check when
+  that change is below the noise threshold.
+
 - A missing transmission point splits the response grid in maps just as in a
   single fit. Pixel-specific missing data leave the default normalization
   energy unchanged. Counts replay keeps the fitted energy when masking bins.
