@@ -118,6 +118,7 @@ pub struct CountsData {
 pub struct CountsFit {
     /// Local distance in standard errors when the search exhausted its steps.
     pub remaining_se: Option<f64>,
+    pub shape: Option<Vec<nereids_core::records::ShapeCheck>>,
     /// Extra temperature start for a pixel with free temperature.
     pub temperature_retry: Option<nereids_core::records::TemperatureRetry>,
     /// Withheld pixel errors by parameter index and limiting term, absent outside maps.

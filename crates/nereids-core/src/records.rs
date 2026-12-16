@@ -247,6 +247,8 @@ pub struct CountSpectra {
 
 mod limits;
 pub use limits::*;
+mod shape;
+pub use shape::*;
 mod map;
 pub use map::*;
 

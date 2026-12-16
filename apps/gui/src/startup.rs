@@ -600,6 +600,7 @@ fn parsed_pixel_checks(state: &crate::state::AppState, dir: &std::path::Path) {
     let path = dir.join("iron-retry.h5");
     save_project(&path, &project).unwrap();
     let reopened = load_project(&path).unwrap().reports;
+    assert!(attempts.shape.as_ref().is_some_and(|s| !s.is_empty()));
     assert_eq!(reopened.fit.unwrap().pixel_checks.as_ref(), Some(&attempts));
     assert_eq!(reopened.map.unwrap().checks(0, 0), Some(&attempts));
     let mut session = crate::state::AppState::default();

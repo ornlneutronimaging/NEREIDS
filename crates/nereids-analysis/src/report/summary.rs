@@ -80,6 +80,15 @@ fn error_notes(checks: Option<&PixelChecks>, estimates: &[Estimate]) -> Vec<Stri
             "Limits were checked one at a time. Their combined effect was not tested.".into(),
         );
     }
+    if let Some(shape) = &checks.shape {
+        for c in shape {
+            if let Some(p) = estimates.get(c.target) {
+                notes.extend(shape_notes(&p.name, c));
+            }
+        }
+    } else {
+        notes.push("Likelihood shape not evaluated.".into());
+    }
     if matches!(checks.temperature, RetryStatus::TooNarrow) {
         notes.push("Temperature range too narrow for a second start.".into());
     }
@@ -107,6 +116,7 @@ fn error_notes(checks: Option<&PixelChecks>, estimates: &[Estimate]) -> Vec<Stri
 pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
     let mut out = ErrorSummary::default();
     let mut missing = 0;
+    let mut shapes = BTreeMap::<String, usize>::new();
     let mut tested_limits = false;
     let mut retry = BTreeMap::<String, usize>::new();
     for (p, &s) in map.status.indexed_iter() {
@@ -146,6 +156,24 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
                     .or_default() += 1;
             }
             let available = m.standard_error[p].is_finite() && m.standard_error[p] > 0.;
+            if let Some(c) = checks
+                .and_then(|c| c.shape.as_ref())
+                .and_then(|s| s.iter().find(|c| c.target == i))
+            {
+                for sentence in shape_notes(name, c) {
+                    *shapes.entry(sentence).or_default() += 1;
+                }
+                for (side, probe) in [("lower", &c.lower), ("upper", &c.upper)] {
+                    if let Some(why) = probe.warning() {
+                        *row.entry(format!("{side} side ({why})")).or_default() += 1;
+                    }
+                }
+            } else if checks.is_none_or(|c| c.shape.is_none())
+                && (name == "temperature" || name.starts_with("density of "))
+                && m.bound[p] != 3
+            {
+                *row.entry("shape not evaluated".into()).or_default() += 1;
+            }
             let class = match m.bound[p] {
                 3 => "fixed",
                 1 | 2 => "at limit",
@@ -178,7 +206,9 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
     for (name, row) in &out.counts {
         let mut classes: Vec<_> = row
             .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "in mean" | "without usable error"))
+            .filter(|(k, _)| {
+                !k.contains(" side (") && !matches!(k.as_str(), "in mean" | "without usable error")
+            })
             .map(|(k, n)| format!("{n} {k}"))
             .collect();
         if let Some(n) = row.get("in mean") {
@@ -193,10 +223,45 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
         out.lines
             .push(format!("Fitted pixels without a residual scale ({missing}). Standard errors and covariance are unavailable for these pixels."));
     }
+    for (sentence, n) in shapes {
+        let unit = if n == 1 { "pixel" } else { "pixels" };
+        out.lines.push(format!("{n} {unit}. {sentence}"));
+    }
     if tested_limits {
         out.lines.push(
             "Limits were checked one at a time. Their combined effect was not tested.".into(),
         );
     }
     out
+}
+
+fn shape_notes(name: &str, c: &ShapeCheck) -> Vec<String> {
+    let mut messages = vec![];
+    let lower = c.lower.warning();
+    let upper = c.upper.warning();
+    let sides = if lower == upper {
+        [("both sides", lower), ("", None)]
+    } else {
+        [("the lower side", lower), ("the upper side", upper)]
+    };
+    for (side, reason) in sides {
+        let Some(why) = reason else {
+            continue;
+        };
+        let text = match why {
+            "large rise" => {
+                "the rise is larger than expected, so the range appears narrower than the error suggests"
+            }
+            "small rise" => {
+                "the rise is smaller than expected, so the range appears wider than the error suggests"
+            }
+            "one-sided at the limit" => "a limit prevents the check",
+            "better fit at probe" => {
+                "a better fit was found nearby, so the fit did not end at the best solution"
+            }
+            _ => "the shape check was unavailable",
+        };
+        messages.push(format!("On {side} of {name}, {text}."));
+    }
+    messages
 }

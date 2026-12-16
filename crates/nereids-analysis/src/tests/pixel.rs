@@ -12,6 +12,11 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
     };
     assert!((checks.conditional_covariance[0] - variance).abs() < 1e-11);
     let mut saved = checks.clone();
+    saved.shape = Some(vec![ShapeCheck {
+        target: 0,
+        lower: ShapeSide::Outside,
+        upper: ShapeSide::Rise(6.),
+    }]);
     let first = StartResult {
         level: 1,
         loss: 12.,
@@ -38,6 +43,7 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
     map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = f64::NAN;
     let summary = map_error_summary(map);
     assert_eq!(summary.counts["temperature starts"]["failed"], 1);
+    assert_eq!(summary.counts[&name]["upper side (large rise)"], 1);
     assert_eq!(summary.counts[&name]["sensitive to a limit"], 1);
     assert_eq!(summary.counts[&name]["without usable error"], 1);
     assert!(
@@ -50,6 +56,17 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
     let report = predict_pixel(data, isotopes, map, 0, 0).unwrap();
     assert_eq!(report.pixel_checks.as_ref(), Some(&saved));
     assert_eq!(saved_pixel_notes(map, (0, 0)), pixel_error_notes(&report));
+    let notes = pixel_error_notes(&report);
+    assert!(
+        notes
+            .iter()
+            .any(|s| s.contains("upper side") && s.contains("rise is larger than expected"))
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|s| s.contains("lower side") && s.contains("a limit prevents"))
+    );
     assert!(pixel_error_notes(&report)[0].contains("sensitive to a limit for temperature"));
     let RetryStatus::Attempted(retry) = &mut map.pixel_checks.get_mut(&0).unwrap().temperature
     else {
@@ -67,6 +84,34 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
         map_error_summary(map).counts["temperature starts"]["not comparable"],
         1
     );
+    for (probe, expected) in [
+        (ShapeSide::Invalid, "unavailable"),
+        (ShapeSide::Rise(-0.1), "did not end at the best solution"),
+        (ShapeSide::Rise(2.), "wider"),
+        (ShapeSide::Rise(6.), "narrower"),
+    ] {
+        let shape = &mut map
+            .pixel_checks
+            .get_mut(&0)
+            .unwrap()
+            .shape
+            .as_mut()
+            .unwrap()[0];
+        shape.lower = probe.clone();
+        shape.upper = probe;
+        let text = saved_pixel_notes(map, (0, 0)).join(" ");
+        assert!(
+            text.contains(expected)
+                && text.contains("both sides")
+                && !text.contains("not symmetric"),
+            "{text}"
+        );
+        let all = map_error_summary(map).lines.join(" ");
+        assert!(
+            all.contains(expected) && all.contains("both sides"),
+            "{all}"
+        );
+    }
     map.pixel_checks.get_mut(&0).unwrap().temperature = RetryStatus::TooNarrow;
     assert_eq!(
         map_error_summary(map).counts["temperature starts"]["skipped"],
