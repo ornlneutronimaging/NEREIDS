@@ -790,3 +790,19 @@ A significant excess in any density and a shift larger than half the
 pooled statistical error set `flagged`. A missing pooled fit, incompatible
 masks, rank loss, pooled or mixture bounds or count background templates can prevent the
 estimate. Check `status`. Only pixel fits contribute to solver warning counts.
+
+
+### Elastic first collisions
+
+`fit.provenance.first_collision` lists retained detector bin centres and
+the maxima of three fractions for a homogeneous sample. With total and
+elastic optical depths τ and τₑ, the elastic share of removals is τₑ/τ
+and the incident fraction is (1 − exp(−τ)) τₑ/τ. The third quantity
+divides that incident fraction by exp(−τ). A transparent bin has no
+defined share. Inspect `scope` for unavailable or inconsistent inputs.
+
+These are incident-energy inventories before instrument averaging.
+The calculation excludes angular acceptance, rescattering, inelastic
+feed, detector efficiency and migration between bins. Neither solid
+angle alone nor this inventory bounds the signal scattered into a
+detector bin. Replay a pixel with its observations for its inventory.
