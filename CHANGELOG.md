@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Point transmission fits fold normalization and background with the sample
+  response, as binned fits do. With a sloped baseline this can change fitted
+  densities. In a synthetic 21-point example near 20 eV with a 6 µs mean
+  delay and 1% transmission noise, density increased by 0.49 standard errors.
+
 - Counts calibration can fit a moderator burst or channel width from zero.
   A width at a bound is reported with that bound and without a standard error.
   Gaussian timing and path widths can move away from zero in point
