@@ -635,6 +635,27 @@ fn neutral_channel_functions_at_unit_radius() {
 
 #[test]
 fn file_three_owns_the_upper_resonance_limit() {
+    let mut data = parse_endf(include_str!(
+        "../../../../tests/data/synthetic/lrf1_urr_roundtrip.endf"
+    ))
+    .unwrap();
+    let end = 30000_f64;
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let left = plan.evaluate_one(end.next_down()).unwrap().total;
+    assert!(left > 0.);
+    assert!((plan.evaluate_one(end).unwrap().total - left).abs() < 1e-10);
+    data.smooth.insert(
+        1,
+        Tab1 {
+            boundaries: vec![4],
+            interp_codes: vec![2],
+            points: vec![(1e-5, 0.), (end, 0.), (end, 7.), (2e7, 7.)],
+        },
+    );
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    assert_eq!(plan.evaluate_one(end.next_down()).unwrap().total, left);
+    assert_eq!(plan.evaluate_one(end).unwrap().total, 7.);
+
     for (file, energy, total) in [
         (
             include_str!("../../../../tests/data/endf/Ta-181.endf"),
