@@ -1963,7 +1963,7 @@ source = "For a constant one-barn cross section, Beer-Lambert density = -ln(50/1
 
 ["nereids-transmission::fit::tests::geometry::reference_geometry_termination"]
 kind = "closed-form"
-source = "Single-level Breit–Wigner total cross section with a 50 eV resonance, neutron and capture widths of 0.15 and 0.8 eV, a 10 m path and zero time offset; Beer–Lambert transmission at 0.00015 atoms/barn."
+source = "Single-level Breit–Wigner total cross section with a 50 eV resonance, neutron and capture widths of 0.15 and 0.8 eV, a 10 m path and zero time offset; Beer–Lambert transmission at 0.00015 atoms/barn. At fixed 10 m, generate E = mc²(γ−1) from the 41 times. Interpolate √E σ with degree-seven Legendre polynomials through the eight Gaussian nodes on each velocity panel and minimize the squared transmission residuals. Exact and eight-decimal spectra give time offsets of 2.0684794e-8 and 1.8960508e-8 µs for starts at 0.01 or 0.0088 µs."
 
 ["nereids-transmission::fit::tests::noisy_thermometry_termination"]
 kind = "consistency"
