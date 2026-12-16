@@ -223,6 +223,9 @@ def _check_manifest(tmp_path, case, monkeypatch):
                 row = limited["error_summary"]["counts"]["normalization coefficient 1"]
                 assert row["at limit"] == 1 and "in mean" not in row
                 assert all("in mean" not in r for r in limited["error_summary"]["counts"].values())
+                lines = limited["error_summary"]["lines"]
+                assert any("limit on normalization coefficient 1 was reached" in line for line in lines)
+                assert not any("The mean for normalization" in line for line in lines)
                 with np.load(limited["output_npz"]) as archive:
                     assert not archive["errors_conditional"].any()
                     np.testing.assert_array_equal(archive["default_bound_normalization_coefficient_1"], [[True, False]])
