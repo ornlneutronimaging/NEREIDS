@@ -273,6 +273,7 @@ impl<'a> Inputs<'a> {
             calibration_coverage: Default::default(),
             calibration_transfer: Default::default(),
             residual_screen: Default::default(),
+            thickness: Default::default(),
             temperature_model: crate::TEMPERATURE_MODEL.into(),
             scattering_limit: None,
             library_spread_assessed: false,
@@ -596,6 +597,7 @@ pub fn map_with_region(
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);
+    crate::spread::attach(&inputs, &mut out, region.fit.as_mut(), excluded.is_some());
     Ok((out, region))
 }
 pub fn predict_pixel(
