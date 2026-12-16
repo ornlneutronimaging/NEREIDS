@@ -52,6 +52,7 @@ pub enum CrossSectionError {
     },
     InvalidData(&'static str),
     InvalidRadius(String),
+    WidthUnderflow(String),
     Derivative(String),
     InvalidDegreesOfFreedom {
         field: &'static str,
@@ -105,7 +106,9 @@ impl std::fmt::Display for CrossSectionError {
                 f,
                 "resonance range {range_index} cannot be evaluated at {energy_ev} eV"
             ),
-            Self::InvalidRadius(reason) | Self::Derivative(reason) => f.write_str(reason),
+            Self::InvalidRadius(reason)
+            | Self::WidthUnderflow(reason)
+            | Self::Derivative(reason) => f.write_str(reason),
             Self::InvalidData(reason) => f.write_str(reason),
             Self::InvalidDegreesOfFreedom { field, value, l, j } => {
                 write!(f, "invalid {field}={value} for l={l}, J={j}")
@@ -165,13 +168,13 @@ fn validate_unresolved_channel(
         if group.l == 0 {
             continue;
         }
-        let Some(gn0) = group
+        let Some((scaled, gn0)) = group
             .j_groups
             .iter()
             .filter(|g| g.d.iter().any(|&d| d > 0.))
-            .flat_map(|g| g.gn.iter().map(move |&n| g.amun * n))
-            .filter(|&n| n > 0.)
-            .min_by(f64::total_cmp)
+            .flat_map(|g| g.gn.iter().map(move |&n| (g.amun * n, n)))
+            .filter(|&(width, _)| width > 0.)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
         else {
             continue;
         };
@@ -186,11 +189,19 @@ fn validate_unresolved_channel(
             } else {
                 penetrability::penetrability(group.l, rho) / rho
             };
-            if radius == 0. || (e > 0. && gn0 * e.sqrt() * nu == 0.) {
+            if radius == 0. || (e > 0. && nu == 0.) {
                 return Err(CrossSectionError::InvalidRadius(format!(
                     "{}-{} File 2 range [{lo}, {hi}] eV: unresolved channel radius {field} at {e} eV gives zero neutron width",
                     data.isotope.element_symbol().unwrap_or("?"),
                     data.isotope.a()
+                )));
+            }
+            if e > 0. && scaled * e.sqrt() * nu == 0. {
+                return Err(CrossSectionError::WidthUnderflow(format!(
+                    "{}-{} File 2 range [{lo}, {hi}] eV: GN0 {gn0:e} for l={} at {e} eV gives zero neutron width",
+                    data.isotope.element_symbol().unwrap_or("?"),
+                    data.isotope.a(),
+                    group.l
                 )));
             }
         }
