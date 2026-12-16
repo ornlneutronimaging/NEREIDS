@@ -219,7 +219,7 @@ impl From<nereids_physics::resolution::ResolutionError> for AnalysisError {
                 ..
             } => Self::Model {
                 message: Diagnostic::explained(
-                    "Too much of the pulse arrives before the time origin. Narrow the pulse or change the fit window.",
+                    "Too much of the pulse falls outside the usable flight times. Narrow the pulse or change the fit window.",
                     error,
                 ),
                 context: Box::new(ModelContext {

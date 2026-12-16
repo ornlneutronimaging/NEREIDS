@@ -1,11 +1,23 @@
 use super::*;
 
+pub(super) fn storage_fixture(mut limited: ResonanceData) -> (ResonanceData, Vec<f64>, Vec<f64>) {
+    limited.smooth.clear();
+    limited.ranges[0].energy_high = 2500.;
+    limited.ranges[0].l_groups[0].resonances.truncate(1);
+    limited.ranges[0].l_groups[0].resonances[0].energy = 195.;
+    let early: Vec<_> = (0..=12).map(|i| 127.8 + f64::from(i) * 0.16).collect();
+    let mid: Vec<_> = early.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+    (limited, mid, early)
+}
+
 fn fixture() -> (ResonanceData, Vec<f64>, Vec<f64>) {
     let tungsten = nereids_endf::parser::parse_endf(include_str!(
         "../../../../../tests/data/rml/W-182-lrf3.endf"
     ))
     .unwrap();
-    storage_fixture(tungsten)
+    let (mut full, mid, early) = storage_fixture(tungsten);
+    full.ranges[0].energy_high = 20e6;
+    (full, mid, early)
 }
 
 fn storage_model<'a>(
@@ -100,6 +112,7 @@ pub(super) fn storage_objective() {
             .sum::<f64>()
     };
     let r = 0.13;
+    crossing(&model_at(1), &limited, &mid, &early, &target);
     let derivative = |level| (objective(level, r + h) - objective(level, r - h)) / (2. * h);
     let model = model_at(1);
     let score: f64 = model
@@ -128,4 +141,76 @@ pub(super) fn storage_objective() {
         .sum();
     assert!(delta < 1e-12);
     eprintln!("pre-origin objective change {delta:e}");
+}
+
+fn crossing(
+    base: &TransmissionModel<'_>,
+    full: &ResonanceData,
+    mid: &[f64],
+    edges: &[f64],
+    target: &[f64],
+) {
+    let r = 0.13;
+    let params = base.expand(&[r]).unwrap();
+    let v = Values::new(&params, 1);
+    let resolution = base.layout.instrument.build(v.widths, 25.).unwrap();
+    let q = resolution
+        .detector_quadrature_with_limit(edges, &[], &base.features, 1, 4, 1e-6)
+        .unwrap();
+    let time = *q.source_nodes().iter().find(|&&t| t > 0.5).unwrap();
+    let mut limited = full.clone();
+    limited.ranges[0].energy_high = v.scale.energy_ev(time);
+    let mut layout = base.layout.clone();
+    layout.time_zero_us = Free {
+        start: 0.,
+        lower: -0.1,
+        upper: 0.1,
+    };
+    let model = TransmissionModel::at_level(
+        mid,
+        &[vec![(full, 0.5), (&limited, 0.5)]],
+        layout,
+        1,
+        Some(edges),
+        None,
+    )
+    .unwrap();
+    let mut absent = limited.clone();
+    absent.ranges[0].energy_high = 100.;
+    let mut pair = model.layout.clone();
+    pair.densities.push(Fixed(0.));
+    let pair = TransmissionModel::at_level(
+        mid,
+        &[vec![(full, 1.)], vec![(&absent, 1.)]],
+        pair,
+        1,
+        Some(edges),
+        None,
+    )
+    .unwrap();
+    assert_eq!(pair.predict(&[0., r]).unwrap(), base.predict(&[r]).unwrap());
+    let alpha = 0.48 * 300_f64.sqrt() + 0.27;
+    let at = |dt: f64| {
+        let p = [dt, r];
+        let (mass, _) = model.support(&p, None).unwrap();
+        let tail = r
+            * (alpha / (alpha - 0.1)).powi(3)
+            * (-0.1 * (edges[0] - dt - time)).exp()
+            * -(-0.016_f64).exp_m1()
+            / 0.016;
+        assert!((mass - tail).abs() < 1e-16, "{mass} vs {tail}");
+        let y = model.predict(&p).unwrap();
+        let cost = y
+            .iter()
+            .zip(target)
+            .map(|(a, b)| ((a - b) / 0.003).powi(2))
+            .sum::<f64>();
+        (mass, cost)
+    };
+    let (left, a) = at(-1e-9);
+    let (right, b) = at(1e-9);
+    assert!(
+        left < right && (b - a).abs() / (1. + a) < 1e-6,
+        "{left} {right} {a} {b}"
+    );
 }

@@ -596,6 +596,7 @@ fn uphill_jump_rejects_small_predicted_gain() {
                         limit: self.crossing,
                         cutoff: 101.,
                         remedy: "Narrow the pulse",
+                        boundary: "the light transit time L/c".into(),
                     },
                 ));
             }
