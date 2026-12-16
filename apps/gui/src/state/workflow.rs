@@ -246,6 +246,29 @@ pub(crate) enum ResolutionMode {
 }
 
 impl ResolutionMode {
+    pub(crate) fn restore_table(
+        state: &crate::state::AppState,
+        path: PathBuf,
+        saved: Option<Arc<nereids_io::project::sources::Source>>,
+    ) -> Self {
+        let mut mode = Self::default();
+        crate::widgets::design::apply_resolution_file(
+            &mut mode,
+            path,
+            state.geometry.flight_path_m.unwrap_or_default(),
+        );
+        if let Self::Tabulated { source, data, .. } = &mut mode {
+            *source = saved;
+            if state.transmission_settings.extend_response_nearest
+                && let Some(tab) = data
+            {
+                Arc::make_mut(tab).coverage =
+                    nereids_physics::resolution::KernelCoverage::nearest();
+            }
+        }
+        mode
+    }
+
     pub(crate) fn moderator() -> Self {
         Self::Moderator {
             shape: [None; 6],

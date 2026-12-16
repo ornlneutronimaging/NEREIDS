@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Tabulated responses require coverage or an explicit choice to use the
+  nearest kernel. Results show the energy ranges using that extension.
+
 - Incident flux tables must cover the bins unless you request the nearest
   rate beyond the ends. Reports include the extended intervals, including
   the outer half-bins of rates derived from open counts.
