@@ -37,6 +37,8 @@ def _calibration_transfer():
     plain = fit(family="none", t0_us=0., flight_path_m=10.)
     assert r.uncertainties == plain.uncertainties and r.densities == plain.densities
     assert "not included" in plain.provenance.calibration_transfer.status
+    absent, = r.provenance.calibration_transfer.reference_terms
+    assert "no stored reference sensitivities" in absent.status
     term, = r.provenance.calibration_transfer.errors
     transfer = r.provenance.calibration_transfer
     directions = np.asarray(transfer.directions)
@@ -61,6 +63,48 @@ def _calibration_transfer():
     for change in [dict(active_bounds=["Lower", None]), dict(covariance=[[1., 1.], [1., 1.]])]:
         refused = fit(calibration=cal | change).provenance.calibration_transfer
         assert not refused.errors and "unreliable" in refused.status
+
+    sigma = np.full_like(y, .001)
+    def calibrate(known, **options):
+        return nereids.calibrate_transmission(t, y, sigma, [(material, known)], family="none",
+            temperature_k=0., normalization=[1., 0., 0.], t0_us=(0., -.3, .3), flight_path_m=10., **options)[0]
+    with pytest.raises(ValueError, match="standard uncertainty"):
+        calibrate(density, reference_density_uncertainties=[-1.])
+    skipped = calibrate(density).as_dict()["reference_support"]["terms"]
+    assert all(x["status"] == "not computed" for x in skipped)
+    c = calibrate(density, reference_sensitivities=True)
+    saved = c.as_dict()
+    sensitivity, zero = saved["reference_support"]["terms"]
+    assert not sensitivity["status"] and "unreliable" in zero["status"]
+    signed = []
+    for sign in [-1, 1]:
+        trial = calibrate(density * (1. + .01*sign))
+        signed.append(trial.t0_us - c.t0_us)
+    np.testing.assert_allclose([sensitivity["minus"][0], sensitivity["plus"][0]], signed)
+    term, boundary = fit(calibration=saved).provenance.calibration_transfer.reference_terms
+    assert "not supplied" in term.status and term.standard_error is None
+    direct = np.array([shift(x, 0.) for x in signed])
+    np.testing.assert_allclose([term.minus, term.plus], direct, atol=1e-4*r.uncertainties[0])
+    assert term.shift == pytest.approx((term.plus-term.minus)/2)
+    blocked = fit(calibration=saved | dict(active_bounds=["Lower"])).provenance.calibration_transfer
+    assert not blocked.errors
+    assert blocked.reference_terms[0].shift == pytest.approx(term.shift)
+    assert "unreliable" in boundary.status
+    given = calibrate(density, reference_density_uncertainties=[.005*density])
+    measured, _ = fit(calibration=given).provenance.calibration_transfer.reference_terms
+    assert measured.standard_error == pytest.approx(.5*abs(term.shift), rel=1e-6)
+    sensitivity["uncertainty"] = sensitivity["step"]
+    sensitivity["minus"], sensitivity["plus"] = [[-.02], [.02]]
+    limited, _ = fit(calibration=saved, density_bounds=[(density-1e-10, density+1e-10)]).provenance.calibration_transfer.reference_terms
+    assert "sample bound" in limited.status and limited.standard_error is None
+    sensitivity["plus"] = [signed[1]]
+    sensitivity["uncertainty"] = None
+    sensitivity["minus"] = sensitivity["plus"]
+    asym, _ = fit(calibration=saved).provenance.calibration_transfer.reference_terms
+    assert "not supplied" in asym.status and asym.standard_error is None
+    sensitivity["minus"] = sensitivity["plus"] = [.01]
+    asym, _ = fit(calibration=saved).provenance.calibration_transfer.reference_terms
+    assert "unreliable" in asym.status and asym.standard_error is None
 
 
 def test_measured_edges_and_reference_only_geometry(tmp_path):

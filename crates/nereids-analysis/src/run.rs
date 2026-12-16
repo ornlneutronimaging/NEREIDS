@@ -426,9 +426,7 @@ pub(super) fn parallel_control<'a>(
     control
 }
 
-/// Start from the dataset's time origin and flight path, holding any supplied calibration's
-/// pulse kernel constant and using its energy scale for bin selection.
-pub fn calibrate(
+pub(super) fn calibrate_once(
     dataset: &Dataset,
     selection: &Selection,
     reference: &Isotopes,
