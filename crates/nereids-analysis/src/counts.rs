@@ -9,6 +9,9 @@ use nereids_physics::calibration::CalibrationStatistics;
 use std::sync::Arc;
 
 pub(super) fn error(e: CountsError) -> AnalysisError {
+    if let CountsError::BothStarts(first, second) = e {
+        return error(*first).both_starts(second);
+    }
     let no_progress = matches!(e, CountsError::NoProgress(_));
     let detail = e.to_string();
     let exhausted = matches!(e, CountsError::OmissionLimit { .. });
@@ -309,6 +312,7 @@ fn report(
     let mut report = FitReport {
         pixel_checks: PixelChecks::from_fit(f.shape, f.bound_effects, retry, &f.covariance),
         region_warning: None,
+        low_count_warning: None,
         fitted_calibration: f.fitted_calibration.as_ref().map(calibration::save),
         parameter_names: f.parameter_names,
         selection,

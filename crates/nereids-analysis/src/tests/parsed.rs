@@ -105,6 +105,44 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
         temperature_uncertainty_k: None,
         sensitivities: true,
     });
+    {
+        let mut counted = dataset.clone();
+        if let Measurement::Transmission {
+            values,
+            uncertainty,
+        } = &mut counted.measurement
+        {
+            *uncertainty =
+                Uncertainty::Supplied(Arc::new(values.mapv(|t| (t * (1. + t) / 10.).sqrt())));
+        }
+        let mut cfg = settings.clone();
+        cfg.reference = None;
+        let single = fit(&counted, &pixel, &isotopes, &cfg, None, &progress).unwrap();
+        let plane = map(
+            &counted,
+            &Array2::from_elem((1, 1), true),
+            &isotopes,
+            &cfg,
+            None,
+            &progress,
+        )
+        .unwrap();
+        let mut snapshot = ProjectSnapshot::default();
+        snapshot.reports.fit = Some(Arc::new(single));
+        snapshot.reports.map = Some(Arc::new(plane));
+        let stored = dir.path().join("counting-errors.h5");
+        save_project(&stored, &snapshot).unwrap();
+        let saved = load_project(&stored).unwrap().reports;
+        let fit = saved.fit.unwrap();
+        let map = saved.map.unwrap();
+        let count = map.checks(0, 0).unwrap().weight_counts.unwrap();
+        assert!((count - 10.).abs() < 1e-10);
+        assert_eq!(fit.low_count_warning, Some(weights::warning(count)));
+        assert_eq!(fit.low_count_warning, weights::replay(&map, (0, 0)));
+        let selected = saved_pixel_notes(&map, (0, 0)).join(" ");
+        assert_eq!(selected.matches("effective open").count(), 1);
+        assert!(map_error_summary(&map).lines[0].contains("flagged"));
+    }
     let cal = calibrate(&dataset, &pixel, &isotopes, &settings, None, &progress).unwrap();
     let response = calibration::load(cal.calibration.clone()).unwrap();
     project.calibration = Some(cal.calibration.clone());

@@ -324,6 +324,7 @@ def legacy_fit(report, keep=True):
 
     else:
         result.region_warning = report.region_warning
+        result.low_count_warning = report.low_count_warning
         result.errors_scaled_by_residual_variance = report.errors_scaled_by_residual_variance
 
         result.values = [e.value for e in estimates]

@@ -104,6 +104,19 @@ pub fn plot_point(x: f64, y: f64) -> Option<[f64; 2]> {
     (x.is_finite() && y.is_finite()).then_some([x, y])
 }
 
+pub(crate) fn standardized(
+    raw: &Residuals,
+    sigma: &[f64],
+    variance: Option<f64>,
+) -> Option<Residuals> {
+    let scale = variance.filter(|v| v.is_finite() && *v > 0.)?.sqrt();
+    Some(residuals(raw.values.iter().zip(sigma).map(|(r, s)| {
+        (s.is_finite() && *s > 0.)
+            .then(|| r.map(|v| v / (s * scale)))
+            .flatten()
+    })))
+}
+
 pub(crate) fn residuals(values: impl Iterator<Item = Option<f64>>) -> Residuals {
     let values: Vec<_> = values.map(|v| v.filter(|x| x.is_finite())).collect();
     let n = values.iter().flatten().count();

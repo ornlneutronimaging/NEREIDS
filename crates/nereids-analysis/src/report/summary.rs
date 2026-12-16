@@ -4,6 +4,7 @@ use super::*;
 pub struct ErrorSummary {
     pub counts: BTreeMap<String, BTreeMap<String, usize>>,
     pub lines: Vec<String>,
+    pub low_count_warning: Option<String>,
 }
 
 fn label(name: &str) -> String {
@@ -88,10 +89,25 @@ fn missing_scale(map: &MapReport, p: (usize, usize)) -> bool {
 
 pub fn saved_pixel_notes(map: &MapReport, (row, col): (usize, usize)) -> Vec<String> {
     match map.pixel(row, col) {
-        Some(Ok(estimates)) => scale_notes(
-            error_notes(map.checks(row, col), &estimates),
-            missing_scale(map, (row, col)),
-        ),
+        Some(Ok(estimates)) => {
+            let mut notes = scale_notes(
+                error_notes(map.checks(row, col), &estimates),
+                missing_scale(map, (row, col)),
+            );
+            if let Some(count) = map.checks(row, col).and_then(|c| c.weight_counts) {
+                notes.push(weights::warning(count));
+            }
+            if estimates
+                .iter()
+                .any(|e| matches!(e.bound, Bound::Lower | Bound::Upper))
+                && estimates
+                    .iter()
+                    .any(|e| e.standard_error.is_some_and(|s| s > 0.))
+            {
+                notes.push("The remaining errors assume that terms at a limit stay there.".into());
+            }
+            notes
+        }
         _ => Vec::new(),
     }
 }
@@ -132,7 +148,7 @@ fn error_notes(checks: Option<&PixelChecks>, estimates: &[Estimate]) -> Vec<Stri
         let result = match &r.second {
             Err(e) => format!("failed ({e})"),
             Ok(_) if r.first.is_err() => "used after the first start failed".into(),
-            Ok(_) if r.replaced => "replaced the first fit".into(),
+            Ok(_) if r.replaced => "the second fit was selected".into(),
             Ok(_) if r.compared_losses.is_none() => {
                 "could not compare the starts on the finer grid, first fit retained".into()
             }
@@ -167,7 +183,11 @@ fn cause(
 }
 
 pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
-    let mut out = ErrorSummary::default();
+    let mut out = ErrorSummary {
+        low_count_warning: weights::map_warning(map),
+        ..Default::default()
+    };
+    out.lines.extend(out.low_count_warning.iter().cloned());
     let mut missing = 0;
     let mut reasons = BTreeMap::<String, BTreeMap<String, usize>>::new();
     let mut shapes = BTreeMap::<String, usize>::new();
@@ -292,7 +312,7 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
                     "not comparable" => {
                         "the two temperature starts could not be compared, so the first fit was kept"
                     }
-                    "replaced" => "the second temperature start gave a better fit",
+                    "replaced" => "the second fit was selected",
                     "retained" => "the first fit was kept after a second temperature start",
                     "failed" => "the second temperature start failed and the first fit was kept",
                     "held" => "temperature was fixed",
@@ -300,7 +320,8 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
                     "not evaluated" => "the second temperature start was not evaluated",
                     _ => continue,
                 };
-                out.lines.push(format!("In {}, {text}.", pixels(n)));
+                let unit = if n == 1 { "pixel" } else { "pixels" };
+                out.lines.push(format!("In {n} fitted {unit}, {text}."));
             }
             continue;
         }

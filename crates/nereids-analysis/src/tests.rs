@@ -27,6 +27,7 @@ fn transmission() -> Dataset {
 
 #[test]
 fn detector_clock_and_selection() {
+    pixel::counting_weights();
     let scale = nereids_core::units::EnergyScale {
         t0_us: 3.,
         flight_path_m: 12.,
@@ -264,6 +265,12 @@ fn embedded_project_matches_library_calls() {
     let selection = Selection::Pixel(0, 0);
     let no_progress = |_: usize, _: usize, _: Option<f64>| false;
     let tf = fit(&d, &selection, &isotopes, t, None, &|_, _, _| false).unwrap();
+    assert!(
+        tf.low_count_warning
+            .as_ref()
+            .unwrap()
+            .contains("not checked")
+    );
     let cf = fit(&d, &selection, &isotopes, c, None, &|_, _, _| false).unwrap();
     let Measurement::Counts {
         sample, open_beam, ..
@@ -689,6 +696,14 @@ fn embedded_project_matches_library_calls() {
         limited.max_iterations = 0;
         let mask = Array2::from_elem((1, 1), true);
         let report = map(&d, &mask, &isotopes, &limited, None, &no_progress).unwrap();
+        let mut two = limited.clone();
+        two.spectrum.temperature = Some(defaults::temperature(300., true));
+        let both = map(&d, &mask, &isotopes, &two, None, &no_progress).unwrap();
+        let reason = &both.failure_messages[&0];
+        assert!(
+            reason.contains("First start") && reason.contains("Second start"),
+            "{reason}"
+        );
         let expected = predict_pixel(&d, &isotopes, &report, 0, 0).unwrap_err();
         assert!(matches!(&expected, AnalysisError::Convergence { last, .. }
             if last.iterations == 0 && !last.parameters.is_empty()
