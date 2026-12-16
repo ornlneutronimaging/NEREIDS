@@ -56,6 +56,8 @@ pub struct CountsConfig {
     pub moderator: Option<nereids_physics::resolution::Moderator<Parameter>>,
     /// Maximum flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
     pub pre_origin_limit: f64,
+    /// Hold the nearest incident rate beyond the supplied times.
+    pub extend_flux_nearest: bool,
     pub groups: Vec<CountsGroup>,
     pub temperature: Parameter,
     pub uniform_flux: bool,
@@ -80,6 +82,7 @@ impl CountsConfig {
             pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: vec![],
             temperature,
+            extend_flux_nearest: false,
             uniform_flux: false,
             incident_flux: None,
             nodes_per_bin: 4,

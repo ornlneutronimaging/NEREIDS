@@ -378,6 +378,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     {
         conditional_errors(ui, &r.bound_parameters().collect::<Vec<_>>().join(", "));
     }
+    if let Some(r) = report {
+        for span in &r.provenance.extensions {
+            ui.label(span.to_string());
+        }
+    }
     if let Some(warning) = report.and_then(|r| r.region_warning.as_deref()) {
         ui.label(warning);
     }
