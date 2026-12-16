@@ -89,10 +89,22 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 /// Returns the full bounded quadratic step and its predicted distance in standard errors.
 ///
 /// Supply the score, symmetric positive definite information and displacement bounds for every nonfixed parameter. Returns None for unresolved curvature, failed optimality checks or a predicted half-statistic gain above 5e-5.
+pub fn remaining_step(
+    score: &[f64],
+    information: &[Vec<f64>],
+    bounds: &[(f64, f64)],
+) -> Option<(Vec<f64>, f64)> {
+    let (step, gain) = bounded_quadratic_step(score, information, bounds)?;
+    (gain <= LIMIT).then(|| (step, (2. * gain).sqrt()))
+}
+
+/// Maximizes the quadratic gain on a box and returns the displacement and gain.
+///
+/// Supply a score, symmetric positive definite curvature and displacement bounds containing zero. Returns None for unresolved curvature or failed optimality checks.
 ///
 /// # References
 /// Nocedal and Wright, Numerical Optimization, second edition, Algorithm 16.3.
-pub fn remaining_step(
+pub fn bounded_quadratic_step(
     score: &[f64],
     information: &[Vec<f64>],
     bounds: &[(f64, f64)],
@@ -178,16 +190,17 @@ pub fn remaining_step(
             if !r.is_finite() {
                 return None;
             }
+            let magnitude =
+                g[i].abs() + h[i].iter().zip(&x).map(|(a, b)| (a * b).abs()).sum::<f64>();
+            let tolerance = 32. * n as f64 * f64::EPSILON * magnitude;
             if held[i] {
-                if (x[i] == limits[i].0 && r > 0.) || (x[i] == limits[i].1 && r < 0.) {
+                // A weakly active bound can switch sides within the solve's backward error.
+                if (x[i] == limits[i].0 && r > tolerance) || (x[i] == limits[i].1 && r < -tolerance)
+                {
                     release = Some(i);
                 }
-            } else {
-                let magnitude =
-                    g[i].abs() + h[i].iter().zip(&x).map(|(a, b)| (a * b).abs()).sum::<f64>();
-                if r.abs() > 32. * n as f64 * f64::EPSILON * magnitude {
-                    return None;
-                }
+            } else if r.abs() > tolerance {
+                return None;
             }
             gain += x[i] * (g[i] - 0.5 * hx);
         }
@@ -195,7 +208,7 @@ pub fn remaining_step(
             held[j] = false;
             continue;
         }
-        if !(0. ..=LIMIT).contains(&gain) {
+        if !gain.is_finite() || gain < 0. {
             return None;
         }
         let step: Vec<_> = (0..n)
@@ -209,10 +222,7 @@ pub fn remaining_step(
                 }
             })
             .collect();
-        return step
-            .iter()
-            .all(|v| v.is_finite())
-            .then_some((step, (2. * gain).sqrt()));
+        return step.iter().all(|v| v.is_finite()).then_some((step, gain));
     }
     None
 }

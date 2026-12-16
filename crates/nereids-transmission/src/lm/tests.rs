@@ -691,9 +691,11 @@ fn relative_step_uphill_bound() {
     }
 }
 
+mod bounds;
 mod curvature;
 
 fn retained_cases() {
+    bounds::random_boxes();
     curvature::cycle();
     let rounded = Curve {
         x: vec![0.],
@@ -719,6 +721,28 @@ fn retained_cases() {
     assert!(matches!(rate(0.1), Err(LmError::NoProgress(..))));
 
     use nereids_core::solver::{remaining_step, retained_distance};
+    let a = 0.0199_f64.sqrt();
+    let correlated = Curve {
+        x: vec![0., 1.],
+        equation: |x, p: &[f64]| {
+            if x == 0. {
+                (10. * p[0] + 0.99 * p[1], vec![10., 0.99])
+            } else {
+                (a * p[1], vec![0., a])
+            }
+        },
+    };
+    let fit = least_squares(
+        &correlated,
+        &[Some(10.), Some(1.1 / a)],
+        &[1.; 2],
+        &[0., -1e-18],
+        &[(0., 10.), (-1., 0.)],
+    )
+    .unwrap();
+    close(fit.state.parameters[0], 1.);
+    assert_eq!(fit.state.parameters[1], 0.);
+    close(fit.state.chi_square, 1.21 / 0.0199);
     let h = [vec![100., 9.9], vec![9.9, 1.]];
     let bounds = [(0., 10.), (-1., 1e-10)];
     assert!(remaining_step(&[100., 11.], &h, &bounds).is_none());

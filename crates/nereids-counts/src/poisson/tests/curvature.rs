@@ -127,15 +127,15 @@ impl PoissonModel for ProductRate {
     }
 }
 
-struct Correlated(bool);
+struct Correlated(bool, f64);
 impl PoissonModel for Correlated {
     fn trust_region(&self) -> bool {
         self.0
     }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
         Ok(vec![
-            1e6 + 1e4 * p[0] + 990. * p[1],
-            1e6 + 0.0199_f64.sqrt() * 1e3 * p[1],
+            1e6 + 1e4 * p[0] + 990. * (p[1] - self.1),
+            1e6 + 0.0199_f64.sqrt() * 1e3 * (p[1] - self.1),
             5e5 + 1e-4 * p[0],
             5e5 - 1e-4 * p[0],
         ])
@@ -151,6 +151,7 @@ impl PoissonModel for Correlated {
 }
 
 pub(super) fn stalled() {
+    vanished_column();
     for trust in [false, true] {
         endpoint_scores(trust);
         bracketed_width(trust);
@@ -168,16 +169,18 @@ pub(super) fn stalled() {
         assert_eq!(fit.parameters, start);
         close(fit.remaining_se.unwrap(), 1.9e-4, 1e-8);
         close(fit.covariance[0][0].unwrap(), 5e6, 1.);
-        let fit = fit_poisson(
-            &Correlated(trust),
-            &[Some(1_010_000), Some(1_007_798), Some(0), Some(0)],
-            &[0., -1e-10],
-            &[(0., 10.), (-1., 0.)],
-        )
-        .unwrap();
-        close(fit.parameters[0], 1., 1e-8);
-        assert_eq!(fit.parameters[1], 0.);
-        assert_eq!(fit.termination, Some(crate::CountsTermination::Stationary));
+        for top in [0., 1.] {
+            let fit = fit_poisson(
+                &Correlated(trust, top),
+                &[Some(1_010_000), Some(1_007_798), Some(0), Some(0)],
+                &[0., top - 1e-10],
+                &[(0., 10.), (top - 1., top)],
+            )
+            .unwrap();
+            close(fit.parameters[0], 1., 1e-8);
+            assert_eq!(fit.parameters[1], top);
+            assert_eq!(fit.termination, Some(crate::CountsTermination::Stationary));
+        }
     }
 
     struct Cycle;
@@ -332,4 +335,39 @@ fn bracketed_width(trust: bool) {
     assert_eq!(fit.termination, Some(crate::CountsTermination::Roundoff));
     assert_eq!(fit.parameters, [0., 1.]);
     close(fit.remaining_se.unwrap(), 0.001, 1e-8);
+}
+
+fn vanished_column() {
+    struct Wedge;
+    impl PoissonModel for Wedge {
+        fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+            let s = p[1] + p[2];
+            let d = p[1] - p[2];
+            Ok(vec![
+                1e6 + 1e5 * s,
+                1e-9 + d + 10. * s * s,
+                1e6 + 1e5 * d,
+                1e6 + 1e4 * p[3],
+                1e6 + 1e5 * p[0] * p[1],
+            ])
+        }
+        fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+            let t = 20. * (p[1] + p[2]);
+            Ok(vec![
+                vec![0., 1e5, 1e5, 0.],
+                vec![0., 1. + t, -1. + t, 0.],
+                vec![0., 1e5, -1e5, 0.],
+                vec![0., 0., 0., 1e4],
+                vec![1e5 * p[1], 1e5 * p[0], 0., 0.],
+            ])
+        }
+    }
+    let y = [2_000_000, 0, 500_000, 1_100_000, 1_100_000].map(Some);
+    let mut bounds = [(-10., 10.); 4];
+    bounds[3].1 = 1e-10;
+    let fit = fit_poisson(&Wedge, &y, &[0.; 4], &bounds).unwrap();
+    assert_eq!(fit.termination, Some(crate::CountsTermination::Stationary));
+    assert_eq!(fit.iterations, 4);
+    assert_eq!(fit.parameters[3], bounds[3].1);
+    assert!(fit.half_deviance < 5833.);
 }

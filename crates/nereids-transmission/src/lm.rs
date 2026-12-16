@@ -279,43 +279,45 @@ impl Linearization {
         damping: f64,
         residuals: &[f64],
     ) -> Result<(Vec<f64>, f64), LmError> {
-        let change_at = |p: &[f64]| {
-            let mut change = vec![0.; residuals.len()];
-            for &j in free {
-                let delta = (p[j] - parameters[j]) * self.scales[j];
-                if delta != 0. {
-                    for (c, derivative) in change.iter_mut().zip(&self.columns[j]) {
-                        *c += delta * derivative;
-                    }
+        use nereids_core::solver::{bounded_quadratic_step, project_step};
+        let factor = self.factor(free, damping)?;
+        let mut step: Vec<_> = free.iter().map(|&j| self.gradient[j]).collect();
+        substitute(&factor, &mut step);
+        let limits = |j: usize| {
+            let (lo, hi) = bounds[j];
+            (
+                (lo - parameters[j]) * self.scales[j],
+                (hi - parameters[j]) * self.scales[j],
+            )
+        };
+        if free.iter().zip(&step).any(|(&j, &d)| {
+            let (lo, hi) = limits(j);
+            d < lo || d > hi
+        }) {
+            let (score, mut h) = self.quadratic(free);
+            for (i, row) in h.iter_mut().enumerate() {
+                row[i] += damping;
+            }
+            let bounds: Vec<_> = free.iter().copied().map(limits).collect();
+            step = bounded_quadratic_step(&score, &h, &bounds)
+                .ok_or(LmError::SingularNormalMatrix)?
+                .0;
+        }
+        let mut trial = parameters.to_vec();
+        let mut change = vec![0.; residuals.len()];
+        for (&j, d) in free.iter().zip(step) {
+            let displacement = d / self.scales[j];
+            if !displacement.is_finite() {
+                return Err(LmError::ArithmeticOverflow);
+            }
+            trial[j] = project_step(parameters[j], displacement, bounds[j]);
+            let delta = (trial[j] - parameters[j]) * self.scales[j];
+            if delta != 0. {
+                for (c, derivative) in change.iter_mut().zip(&self.columns[j]) {
+                    *c += delta * derivative;
                 }
             }
-            change
-        };
-        let trial = nereids_core::solver::bounded_quadratic_step(
-            parameters,
-            bounds,
-            free,
-            |p, remaining| {
-                let factor = self.factor(remaining, damping)?;
-                let mut step: Vec<_> = remaining.iter().map(|&j| self.gradient[j]).collect();
-                if remaining.len() != free.len() {
-                    let change = change_at(p);
-                    for (s, &j) in step.iter_mut().zip(remaining) {
-                        *s -= dot(&self.columns[j], &change)
-                            + damping * (p[j] - parameters[j]) * self.scales[j];
-                    }
-                }
-                substitute(&factor, &mut step);
-                for (s, &j) in step.iter_mut().zip(remaining) {
-                    *s /= self.scales[j];
-                    if !s.is_finite() {
-                        return Err(LmError::ArithmeticOverflow);
-                    }
-                }
-                Ok(step)
-            },
-        )?;
-        let change = change_at(&trial);
+        }
         let predicted = change
             .iter()
             .zip(residuals)

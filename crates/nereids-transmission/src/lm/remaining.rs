@@ -26,16 +26,7 @@ impl<M: Model> Problem<'_, M> {
                 ((bounds[j].0 - p[j]) * scale, (bounds[j].1 - p[j]) * scale)
             })
             .collect();
-        let score: Vec<_> = varied.iter().map(|&j| linear.gradient[j]).collect();
-        let h: Vec<Vec<_>> = varied
-            .iter()
-            .map(|&i| {
-                varied
-                    .iter()
-                    .map(|&j| dot(&linear.columns[i], &linear.columns[j]))
-                    .collect()
-            })
-            .collect();
+        let (score, h) = linear.quadratic(&varied);
         let (step, distance) = nereids_core::solver::remaining_step(&score, &h, &limits)?;
         let mut trial = p.clone();
         for (&j, d) in varied.iter().zip(step) {
@@ -98,5 +89,21 @@ impl<M: Model> Problem<'_, M> {
             undetermined: vec![],
             state: last.clone(),
         })
+    }
+}
+
+impl Linearization {
+    pub(super) fn quadratic(&self, varied: &[usize]) -> (Vec<f64>, Vec<Vec<f64>>) {
+        let score: Vec<_> = varied.iter().map(|&j| self.gradient[j]).collect();
+        let h: Vec<Vec<_>> = varied
+            .iter()
+            .map(|&i| {
+                varied
+                    .iter()
+                    .map(|&j| dot(&self.columns[i], &self.columns[j]))
+                    .collect()
+            })
+            .collect();
+        (score, h)
     }
 }

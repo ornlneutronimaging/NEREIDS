@@ -452,34 +452,47 @@ impl Scoring {
         indices: &[usize],
         damping: f64,
     ) -> Result<Vec<f64>, PoissonError> {
-        let trial = nereids_core::solver::bounded_quadratic_step(
-            local,
-            limits,
-            indices,
-            |p, remaining| {
-                if remaining.len() == local.len() {
-                    return Cholesky::factor(curvature, damping)
-                        .map_err(|_| PoissonError::SingularInformation)?
-                        .solve(&self.score);
-                }
-                let mut rhs = Vec::new();
-                let mut matrix = Vec::new();
-                for &j in remaining {
-                    let row = &curvature[j];
-                    let h_step: f64 = row
-                        .iter()
-                        .zip(p.iter().zip(local))
-                        .map(|(h, (x, x0))| h * (x - x0))
-                        .sum();
-                    rhs.push(self.score[j] - h_step - damping * row[j] * (p[j] - local[j]));
-                    matrix.push(remaining.iter().map(|&k| row[k]).collect());
-                }
-                Cholesky::factor(&matrix, damping)
-                    .map_err(|_| PoissonError::SingularInformation)?
-                    .solve(&rhs)
-            },
-        )?;
-        Ok(trial.iter().zip(local).map(|(x, x0)| x - x0).collect())
+        use nereids_core::solver::{bounded_quadratic_step, project_step};
+        let score: Vec<_> = indices.iter().map(|&i| self.score[i]).collect();
+        let restricted;
+        let matrix = if indices.len() == local.len() {
+            curvature
+        } else {
+            restricted = indices
+                .iter()
+                .map(|&i| indices.iter().map(|&j| curvature[i][j]).collect())
+                .collect::<Vec<Vec<_>>>();
+            &restricted
+        };
+        let mut step = Cholesky::factor(matrix, damping)
+            .map_err(|_| PoissonError::SingularInformation)?
+            .solve(&score)?;
+        if indices
+            .iter()
+            .zip(&step)
+            .any(|(&i, &d)| d < limits[i].0 - local[i] || d > limits[i].1 - local[i])
+        {
+            let bounds: Vec<_> = indices
+                .iter()
+                .map(|&i| (limits[i].0 - local[i], limits[i].1 - local[i]))
+                .collect();
+            let mut h = matrix.to_vec();
+            for (i, row) in h.iter_mut().enumerate() {
+                row[i] += if row[i] == 0. {
+                    damping
+                } else {
+                    damping * row[i]
+                };
+            }
+            step = bounded_quadratic_step(&score, &h, &bounds)
+                .ok_or(PoissonError::SingularInformation)?
+                .0;
+        }
+        let mut result = vec![0.; local.len()];
+        for (&j, d) in indices.iter().zip(step) {
+            result[j] = project_step(local[j], d, limits[j]) - local[j];
+        }
+        Ok(result)
     }
 }
 
