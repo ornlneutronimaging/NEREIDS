@@ -55,6 +55,14 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
         )
         .create("domain_excluded")
         .map_err(error)?;
+    if !m.pixel_checks.is_empty() {
+        let data = serde_json::to_vec(&m.pixel_checks).map_err(error)?;
+        g.new_dataset_builder()
+            .with_data(&data)
+            .deflate(4)
+            .create("pixel_checks")
+            .map_err(error)?;
+    }
     if !m.parameter_names.is_empty() {
         let data = serde_json::to_vec(&m.parameter_names).map_err(error)?;
         g.new_dataset_builder()
@@ -143,7 +151,15 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
     }
     let status_counts = crate::records::counts_by_status(&status);
     Ok(Some(MapReport {
-        pixel_checks: BTreeMap::new(),
+        pixel_checks: if g.link_exists("pixel_checks") {
+            let bytes = g
+                .dataset("pixel_checks")
+                .and_then(|d| d.read_raw::<u8>())
+                .map_err(error)?;
+            serde_json::from_slice(&bytes).map_err(error)?
+        } else {
+            BTreeMap::new()
+        },
         default_bound_parameters: if g.link_exists("default_bound_parameters") {
             super::fields::read(&g, "default_bound_parameters")?
         } else {

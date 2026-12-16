@@ -167,6 +167,7 @@ macro_rules! session {
                 selected_roi,
                 pixel_fit_result,
                 counts_pixel,
+                archived_checks,
                 spatial_result,
                 map_inputs,
                 counts_spatial,
