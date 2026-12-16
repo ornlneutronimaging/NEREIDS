@@ -450,3 +450,11 @@ At x = 0 the means 2+x² and 1+x with counts 4 and 1 give zero score,
 unit expected information and observed curvature −1. The same rejection
 applies at a lower bound of zero. Near stationarity a score test can
 accept a small likelihood loss (8.33 × 10⁻⁹ in the cubic example).
+
+### Joint covariance records
+
+Read the same validation rules through a standalone report or its archive.
+A fixed term has no fitted column. Missing and constrained terms have
+zero rows and columns in the fitted covariance and zero loadings on
+shared uncertainty. Test symmetry and positive semidefiniteness after
+diagonal scaling. A singular covariance can represent a linear constraint.
