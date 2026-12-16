@@ -50,5 +50,8 @@ def check_spread(isotope, times, values, sigma, arms):
     counts = nereids.map_counts(sample[:, None, :], beam[:, None, :], edges, isotope, detect_pixels=False, **options)
     pooled = nereids.fit_counts(sample.sum(1), beam.sum(1), edges, isotope, **options)
     assert counts._report.provenance.thickness.density_sd[0].mean == pytest.approx(.0001575, rel=1e-4)
+    assert any("Possible pooled shift" in s for s in counts.result_notes["summary"])
+    assert any("Observed spread" in s and "Excess" in s for s in counts.result_notes["details"])
+    assert any("One refit" in s for s in counts.result_notes["details"])
     weighted, = counts._report.provenance.thickness.shifts
     assert weighted.flagged and weighted.shift == pytest.approx(pooled.densities[0] - .0001575, rel=.05)

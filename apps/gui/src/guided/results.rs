@@ -155,6 +155,13 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 for line in nereids_analysis::presentation::fit(&report).details {
                     ui.label(line);
                 }
+                if report.provenance.residual_screen.deficit.is_some() {
+                    if state.expert {
+                        analyze::results::cached_lines(ui, &report.provenance);
+                    } else {
+                        ui.weak("Turn on Expert to inspect cached lines for this pixel.");
+                    }
+                }
             }
             let mut ratio = ui.data(|d| {
                 d.get_temp(egui::Id::new("ratio residuals"))
