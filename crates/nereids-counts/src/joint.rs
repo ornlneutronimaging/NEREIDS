@@ -137,6 +137,7 @@ mod projection;
 pub(super) use projection::check_projection;
 
 mod curvature;
+mod verify;
 mod domain;
 mod linear;
 mod step;

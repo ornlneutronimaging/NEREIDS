@@ -467,6 +467,7 @@ impl Layout {
 pub(crate) fn check_solve() {
     use Role::*;
     super::curvature::check();
+    super::verify::check();
     let two = FitControl {
         threads: Some(2),
         ..FitControl::new(10)
