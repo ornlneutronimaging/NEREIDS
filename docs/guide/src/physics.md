@@ -23,6 +23,34 @@ In an unresolved range with LSSF=1, File 3 supplies the full cross section.
 Unresolved averages with LSSF=0 omit the width-fluctuation correction.
 At the upper end of the last resonance range, a File 3 table that extends beyond the boundary supplies its right-hand value.
 
+File 2 lookups require a finite energy within the table, including its endpoints.
+The plan checks AP(E) at every incident energy and absolute pole energy that uses it
+(ENDF-102 §2.1). For resolved SLBW, MLBW and Reich–Moore ranges with NRO=1
+and NAPS=2, the phase uses AP(E) while the
+penetrability and shift use constant AP, including at poles outside the table.
+With NAPS=1 the table also supplies the channel radius. A nonzero Reich–Moore APL
+sets the phase for that orbital and leaves the NAPS=2 channel radius at AP.
+Resolved levels require a positive channel radius. Active unresolved LRF=1 groups
+use the scattering radius for penetration. Where GN0 and D can both be positive,
+the plan checks both ends of the overlap between the range and AP(E) and all
+interior knots. At a step the right-hand value applies. A positive reduced
+width must give a positive neutron width at positive energy. An empty overlap
+requires no checks. An uncovered request fails at the sampled energy.
+The plan checks tabulated GF for LRF=1 and D, GN0, GG, GF and GX
+for LRF=2. Energy-independent parameters apply throughout the range (§§2.3.1, 2.4.2).
+A coverage error identifies the isotope, File 2 interval, table bounds and energy.
+Direct lookups report the requested energy alone, including at 0 K.
+A thermal integration node outside the table also reports the requested energy
+and temperature. A derivative sample must also be covered. At a table end inside
+a range, direct cold lookups remain valid. Broadening and the temperature derivative
+are refused if a sample falls outside the table, including at 0 K. The error names
+the sample, requested energy and temperature. File 2 radii must be nonnegative, including every AP(E) entry. In Rust, `Tab1::evaluate` and
+`ResonanceRange::scattering_radius_at` return a `Result`.
+
+A File 3 reaction contributes only inside its tabulated interval. The contribution
+below its threshold is zero (§3.3.1). Outside all evaluated ranges a returned
+zero does not establish that the physical cross section vanishes.
+
 ## Broadening Models
 
 ### Doppler Broadening

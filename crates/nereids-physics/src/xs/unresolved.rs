@@ -1,16 +1,30 @@
 use super::{Components, CrossSectionError, channel, penetrability};
-use nereids_endf::resonance::{Tab1, UrrData};
+use nereids_endf::resonance::{Tab1, TableRangeError, UrrData};
 use std::f64::consts::PI;
+
+enum Parameter {
+    Constant(f64),
+    Tabulated(Tab1),
+}
+
+impl Parameter {
+    fn value(&self, energy: f64, name: &'static str) -> Result<f64, TableRangeError> {
+        match self {
+            Self::Constant(value) => Ok(*value),
+            Self::Tabulated(table) => table.evaluate_named(energy, name),
+        }
+    }
+}
 
 struct AverageGroup {
     l: u32,
     awr: f64,
     weight: f64,
-    spacing: Tab1,
-    neutron: Tab1,
-    capture: Tab1,
-    fission: Tab1,
-    competitive: Tab1,
+    spacing: Parameter,
+    neutron: Parameter,
+    capture: Parameter,
+    fission: Parameter,
+    competitive: Parameter,
 }
 
 /// Unresolved averages without width-fluctuation corrections.
@@ -48,30 +62,30 @@ impl Unresolved {
                         "invalid unresolved interpolation grid",
                     ));
                 }
-                let table = |values: &[f64], constant: bool| -> Result<Tab1, CrossSectionError> {
-                    let energies = if constant {
-                        &[urr.e_low][..]
-                    } else {
-                        &g.energies
+                let table =
+                    |values: &[f64], constant: bool| -> Result<Parameter, CrossSectionError> {
+                        let energies = &g.energies;
+                        if values.is_empty()
+                            || values.len() != if constant { 1 } else { energies.len() }
+                            || values.iter().any(|v| !v.is_finite())
+                        {
+                            return Err(CrossSectionError::InvalidData(
+                                "invalid unresolved parameter table",
+                            ));
+                        }
+                        if constant {
+                            return Ok(Parameter::Constant(values[0]));
+                        }
+                        Ok(Parameter::Tabulated(Tab1 {
+                            boundaries: vec![values.len()],
+                            interp_codes: vec![law],
+                            points: energies
+                                .iter()
+                                .copied()
+                                .zip(values.iter().copied())
+                                .collect(),
+                        }))
                     };
-                    if values.is_empty()
-                        || values.len() != energies.len()
-                        || values.iter().any(|v| !v.is_finite())
-                    {
-                        return Err(CrossSectionError::InvalidData(
-                            "invalid unresolved parameter table",
-                        ));
-                    }
-                    Ok(Tab1 {
-                        boundaries: vec![values.len()],
-                        interp_codes: vec![law],
-                        points: energies
-                            .iter()
-                            .copied()
-                            .zip(values.iter().copied())
-                            .collect(),
-                    })
-                };
                 groups.push(AverageGroup {
                     l: orbital.l,
                     awr: orbital.awri,
@@ -79,7 +93,7 @@ impl Unresolved {
                     spacing: table(&g.d, reduced_widths)?,
                     neutron: table(&g.gn, reduced_widths)?,
                     capture: table(&g.gg, reduced_widths)?,
-                    fission: table(&g.gf, reduced_widths && g.gf.len() == 1)?,
+                    fission: table(&g.gf, reduced_widths && g.energies.is_empty())?,
                     competitive: table(&g.gx, reduced_widths)?,
                 });
             }
@@ -90,20 +104,24 @@ impl Unresolved {
         })
     }
 
-    pub(super) fn evaluate(&self, energy: f64, radius: f64) -> (Components, f64) {
+    pub(super) fn evaluate(
+        &self,
+        energy: f64,
+        radius: f64,
+    ) -> Result<(Components, f64), TableRangeError> {
         let mut elastic = 4.0 * PI * radius.powi(2) / 100.0;
         let mut capture = 0.0;
         let mut fission = 0.0;
         let mut competitive = 0.0;
         for g in &self.groups {
-            let d = g.spacing.evaluate(energy);
-            let mut gn = g.neutron.evaluate(energy);
+            let d = g.spacing.value(energy, "D")?;
+            let mut gn = g.neutron.value(energy, "GN0")?;
             if self.reduced_widths {
                 gn *= 2.0 * penetrability::penetrability(g.l, channel::rho(energy, g.awr, radius));
             }
-            let gg = g.capture.evaluate(energy);
-            let gf = g.fission.evaluate(energy);
-            let gx = g.competitive.evaluate(energy);
+            let gg = g.capture.value(energy, "GG")?;
+            let gf = g.fission.value(energy, "GF")?;
+            let gx = g.competitive.value(energy, "GX")?;
             let gamma = gn + gg + gf + gx;
             if d <= 0.0 || gn <= 0.0 || gamma <= 0.0 {
                 continue;
@@ -115,7 +133,7 @@ impl Unresolved {
             fission += scale * gf / gamma;
             competitive += scale * gx / gamma;
         }
-        (
+        Ok((
             (
                 elastic + capture + fission + competitive,
                 elastic,
@@ -123,6 +141,6 @@ impl Unresolved {
                 fission,
             ),
             competitive,
-        )
+        ))
     }
 }

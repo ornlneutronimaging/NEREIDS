@@ -184,8 +184,14 @@ fn read_range(
             && header.c2 == 0.0
             && [header.l1, header.l2, header.n1, header.n2] == [0; 4]
     });
-    if (header.c1 >= header.c2 && zero_bounds.is_none()) || !matches!(header.n1, 0 | 1) {
-        return Err(invalid("invalid resonance interval or NRO"));
+    if header.c1 >= header.c2 && zero_bounds.is_none() {
+        return Err(invalid("invalid resonance interval"));
+    }
+    if !matches!((header.n1, header.n2), (0, 0 | 1) | (1, 0..=2)) {
+        return Err(invalid(&format!(
+            "MF=2 MT=151 unsupported NRO={}, NAPS={}",
+            header.n1, header.n2
+        )));
     }
     let ap_table = if header.n1 == 1 {
         let mut table = parse_tab1(lines, pos)?;
@@ -206,9 +212,19 @@ fn read_range(
     };
     let range = match (header.l1, header.l2) {
         (0, 0) => {
-            let radius = parse_cont(lines, pos)?;
+            let radius = parse_cont(ctx.lines, ctx.pos)?;
             if [radius.l1, radius.l2, radius.n1, radius.n2] != [0; 4] {
                 return Err(invalid("invalid scattering-radius record"));
+            }
+            if radius.c2 < 0. {
+                return Err(invalid("negative AP in MF=2 MT=151 radius-only record"));
+            }
+            if ctx
+                .ap_table
+                .as_ref()
+                .is_some_and(|t| t.points.iter().any(|p| p.1 < 0.))
+            {
+                return Err(invalid("negative AP(E) in MF=2 MT=151 radius-only record"));
             }
             if let Some(isotope) = zero_bounds {
                 warn(format!(
@@ -225,6 +241,9 @@ fn read_range(
         (2, lrf @ (1 | 2)) => unresolved::read(&mut ctx, lrf, lfw)?,
         _ => return Err(invalid("unsupported LRU/LRF combination")),
     };
+    range
+        .validate_radii()
+        .map_err(EndfParseError::UnsupportedFormat)?;
     Ok(Some(range))
 }
 

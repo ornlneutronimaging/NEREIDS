@@ -876,7 +876,7 @@ source = "ENDF-102 section 2.4.20, Eq. 2.9: 4 pi (2l+1) sin²(phi_l) / k². CODA
 
 ["nereids-physics::xs::tests::file_three_background_in_its_energy_interval"]
 kind = "closed-form"
-source = "ENDF-102 sections 0.5 and 3.4: linear interpolation within the MT table and MT1 = MT2 + MT3."
+source = "ENDF-102 §§0.5, 2.1, 2.3.1, 2.4.2, 3.3.1 and 3.4. D.2, D.4 and D.10–D.14 give capture and elastic at 50 eV for AP = 7.8 fm and AP(E) linear from 6 to 5 fm over [25, 1000] eV. A Reich–Moore p wave with APL = 9 fm uses its phase and AP in the neutron width ratio (§2.2.1.2). Only NAPS=1 needs the table at |−10| and 1500 eV. Direct lookups at 1 eV (0 and 300 K) and thermal nodes for 26 and 899 eV at 300 K exceed coverage. At 25 and 900 eV the cold D.2 totals are 4.14075276540101 and 3.1950031233261016 b. At 0 and 0.001 K the central derivative samples lie outside the table. A one-knot table excludes 14.0625 eV. Radius-only records reject negative AP and AP(E). Decoded infinite AP is invalid. Active LRF=1 rejects a zero radius or underflowing neutron width within the covered interval. A short 9 fm U-233 table gives 10.313842945838909 b at 4242.640687 eV. Uncovered endpoints fail on lookup. Parsed and decoded AP, AP(E), APL and unresolved AP reject negative radii. A single GF knot at 600 eV excludes 601 eV. File 3 uses linear interpolation within the MT table and MT1 = MT2 + MT3."
 
 ["nereids-physics::xs::tests::unresolved_file_three_ownership"]
 kind = "closed-form"

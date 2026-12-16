@@ -99,6 +99,10 @@ pub fn broaden(
             None
         };
         let (value, slope) = match result {
+            Some(Err(err @ CrossSectionError::TableRange { .. })) => {
+                plan.evaluate_one(energy)?;
+                return Err(node_error(err, energy, temperature_k));
+            }
             Some(pair) => pair?,
             None => {
                 let result = plain(plan, &[energy], temperature_k, &knots)?;
@@ -109,6 +113,13 @@ pub fn broaden(
         dsigma_dt.push(slope);
     }
     Ok(Broadened { sigma, dsigma_dt })
+}
+
+fn node_error(mut err: CrossSectionError, energy: f64, temperature: f64) -> CrossSectionError {
+    if let CrossSectionError::TableRange { broadening, .. } = &mut err {
+        *broadening = Some((energy, temperature));
+    }
+    err
 }
 
 fn plain(
@@ -124,7 +135,9 @@ fn plain(
         let cold = plan.evaluate_one(energy)?;
         let v = energy.sqrt();
         if u <= v / NARROW_WIDTH_DIVISOR as f64 {
-            if let Some((value, slope)) = narrow_kernel(plan, v, u, cold, knots)? {
+            if let Some((value, slope)) =
+                narrow_kernel(plan, energy, temperature_k, u, cold, knots)?
+            {
                 sigma.push(value);
                 dsigma_dt.push(slope);
                 continue;
@@ -138,7 +151,10 @@ fn plain(
         let upper = 12.0;
         let integrand = |x: f64| {
             let w = u.mul_add(x, v);
-            let xs = channels(plan.evaluate_one(w * w)?);
+            let xs = channels(
+                plan.evaluate_one(w * w)
+                    .map_err(|err| node_error(err, energy, temperature_k))?,
+            );
             let q = 4.0 * z * (w / u);
             let difference = -(-q).exp_m1();
             let image = if q.is_infinite() { 0.0 } else { q * (-q).exp() };
@@ -243,11 +259,19 @@ fn integration_knots(plan: &CrossSectionPlan<'_>) -> Vec<f64> {
 
 fn narrow_kernel(
     plan: &CrossSectionPlan<'_>,
-    v: f64,
+    energy: f64,
+    temperature_k: f64,
     u: f64,
     cold: CrossSections,
     knots: &[f64],
 ) -> Result<Option<(CrossSections, CrossSections)>, CrossSectionError> {
+    let v = energy.sqrt();
+    let failure = |sample: f64, cause: CrossSectionError| {
+        CrossSectionError::Derivative(format!(
+            "derivative sample at {} eV for {energy} eV at {temperature_k} K: {cause}",
+            sample * sample
+        ))
+    };
     let mut h = 0.25 * v;
     let below = knots.partition_point(|w| *w < v);
     let above = knots.partition_point(|w| *w <= v);
@@ -260,7 +284,10 @@ fn narrow_kernel(
         h = h.min(0.5 * (w - v).abs());
     }
     let weighted = |w: f64| -> Result<_, CrossSectionError> {
-        Ok(channels(plan.evaluate_one(w * w)?).map(|xs| xs * (w / v).powi(2)))
+        Ok(
+            channels(plan.evaluate_one(w * w).map_err(|e| failure(w, e))?)
+                .map(|xs| xs * (w / v).powi(2)),
+        )
     };
     let center = channels(cold);
     let curvature = |h: f64| -> Result<[f64; CHANNELS], CrossSectionError> {
@@ -305,8 +332,9 @@ fn narrow_kernel(
         previous = Some(slope);
         coarse = fine;
     }
-    Err(CrossSectionError::InvalidData(
-        "unresolved narrow-kernel derivative",
+    Err(failure(
+        v + h,
+        CrossSectionError::InvalidData("unresolved narrow-kernel derivative"),
     ))
 }
 

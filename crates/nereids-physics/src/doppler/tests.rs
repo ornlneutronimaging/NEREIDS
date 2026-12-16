@@ -106,9 +106,9 @@ fn step_limits(text: &str, left: f64, right: f64) -> f64 {
             .windows(2)
             .any(|w| w == [(e, left), (e, right)])
     );
-    assert!((table.evaluate(e.next_down()) - left).abs() < 1e-12 * left);
-    assert_eq!(table.evaluate(e), right);
-    assert!((table.evaluate(e.next_up()) - right).abs() < 1e-12 * right);
+    assert!((table.evaluate(e.next_down()).unwrap() - left).abs() < 1e-12 * left);
+    assert_eq!(table.evaluate(e).unwrap(), right);
+    assert!((table.evaluate(e.next_up()).unwrap() - right).abs() < 1e-12 * right);
     let plan = CrossSectionPlan::new(&data).unwrap();
     let probes = [e.next_down(), e, e.next_up()];
     let values = broaden(&plan, &probes, 296.).unwrap();

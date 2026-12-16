@@ -14,32 +14,42 @@ pub struct Tab1 {
     pub points: Vec<(f64, f64)>,
 }
 
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("{table} does not cover {energy_ev} eV (table [{low}, {high}] eV)")]
+pub struct TableRangeError {
+    pub table: &'static str,
+    pub low: f64,
+    pub high: f64,
+    pub energy_ev: f64,
+}
+
 impl Tab1 {
     /// Interpolate under ENDF-102 section 0.5.
     ///
-    /// Values outside the table take the nearest endpoint value. Equal energies define a discontinuity. The value at a discontinuity is the right limit.
-    pub fn evaluate(&self, x: f64) -> f64 {
+    /// Equal energies define a discontinuity. The value at a discontinuity is the right limit.
+    ///
+    /// # Errors
+    /// The energy must be finite and inside the closed table interval.
+    pub fn evaluate(&self, x: f64) -> Result<f64, TableRangeError> {
+        self.evaluate_named(x, "TAB1")
+    }
+
+    pub fn evaluate_named(&self, x: f64, table: &'static str) -> Result<f64, TableRangeError> {
         let pts = &self.points;
-        if pts.is_empty() {
-            debug_assert!(
-                !pts.is_empty(),
-                "Tab1::evaluate called with empty points table"
-            );
-            return 0.0;
+        let error = TableRangeError {
+            table,
+            energy_ev: x,
+            low: pts.first().map_or(f64::NAN, |p| p.0),
+            high: pts.last().map_or(f64::NAN, |p| p.0),
+        };
+        let Some(&(last, value)) = pts.last() else {
+            return Err(error);
+        };
+        if !x.is_finite() || !(pts[0].0..=last).contains(&x) {
+            return Err(error);
         }
-        if !x.is_finite() {
-            debug_assert!(x.is_finite(), "Tab1::evaluate: non-finite argument {x}");
-            return if x > 0.0 {
-                pts[pts.len() - 1].1
-            } else {
-                pts[0].1
-            };
-        }
-        if x < pts[0].0 {
-            return pts[0].1;
-        }
-        if x >= pts[pts.len() - 1].0 {
-            return pts[pts.len() - 1].1;
+        if x == last {
+            return Ok(value);
         }
 
         let i = pts.partition_point(|(xi, _)| *xi <= x);
@@ -51,7 +61,7 @@ impl Tab1 {
             y0 + t * (y1 - y0)
         };
 
-        match self.interp_code_for_interval(i - 1) {
+        Ok(match self.interp_code_for_interval(i - 1) {
             1 => y0,
             3 => {
                 if x0 > 0.0 && x1 > 0.0 && x > 0.0 {
@@ -78,7 +88,7 @@ impl Tab1 {
                 }
             }
             _ => lin_lin(),
-        }
+        })
     }
 
     /// Return the ENDF interpolation code for the interval [pts[idx], pts[idx+1]].
@@ -263,6 +273,33 @@ impl ResonanceData {
 }
 
 impl ResonanceRange {
+    /// Check the sign and finiteness of File 2 scattering radii in femtometers.
+    pub fn validate_radii(&self) -> Result<(), String> {
+        let check = |name: &str, radius: f64| {
+            if radius.is_finite() && radius >= 0. {
+                Ok(())
+            } else {
+                Err(format!(
+                    "File 2 range [{}, {}] eV: invalid {name} radius {radius} fm",
+                    self.energy_low, self.energy_high
+                ))
+            }
+        };
+        if let Some(urr) = &self.urr {
+            check("unresolved AP", urr.ap)?;
+        }
+        check("AP", self.scattering_radius)?;
+        for g in &self.l_groups {
+            check("APL", g.apl).map_err(|e| format!("{e} for L={}", g.l))?;
+        }
+        if let Some(table) = &self.ap_table {
+            for &(energy, radius) in &table.points {
+                check("AP(E)", radius).map_err(|e| format!("{e} at {energy} eV"))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Reports whether the resonance evaluator supports this range at the lab energy in eV.
     ///
     /// A Breit-Wigner range is supported while all its competitive channels are closed.
@@ -289,11 +326,13 @@ impl ResonanceRange {
     ///
     /// # Arguments
     /// * `energy_ev` — Lab-frame neutron energy in eV.
-    pub fn scattering_radius_at(&self, energy_ev: f64) -> f64 {
-        if let Some(table) = &self.ap_table {
-            table.evaluate(energy_ev)
-        } else {
-            self.scattering_radius
+    ///
+    /// # Errors
+    /// The tabulated radius must cover the requested energy.
+    pub fn scattering_radius_at(&self, energy_ev: f64) -> Result<f64, TableRangeError> {
+        match &self.ap_table {
+            Some(table) => table.evaluate_named(energy_ev, "AP(E)"),
+            None => Ok(self.scattering_radius),
         }
     }
 
@@ -335,18 +374,21 @@ mod tests {
                 interp_codes: vec![i as u32 + 1],
                 points: vec![(1.0, 1.0), (4.0, 16.0)],
             };
-            assert!((table.evaluate(2.0) - expected).abs() <= 4.0 * f64::EPSILON);
+            assert!((table.evaluate(2.0).unwrap() - expected).abs() <= 4.0 * f64::EPSILON);
         }
         let table = Tab1 {
             boundaries: vec![2, 4],
             interp_codes: vec![1, 2],
             points: vec![(1.0, 1.0), (2.0, 1.0), (2.0, 4.0), (3.0, 6.0)],
         };
+        for x in [1.0_f64.next_down(), 3.0_f64.next_up(), f64::NAN] {
+            assert!(table.evaluate(x).is_err());
+        }
         assert_eq!(
             [
-                table.evaluate(1.5),
-                table.evaluate(2.0),
-                table.evaluate(2.5)
+                table.evaluate(1.5).unwrap(),
+                table.evaluate(2.0).unwrap(),
+                table.evaluate(2.5).unwrap()
             ],
             [1.0, 4.0, 5.0]
         );
