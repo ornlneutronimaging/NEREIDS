@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+kit=$(cd "$(dirname "$0")" && pwd)
+sha=$(git rev-parse HEAD)
+id=$(awk -v sha="$sha" '$3 == sha {print $1}' "$kit/heads.tsv")
+test -n "$id" || { echo "HEAD is missing from heads.tsv"; exit 1; }
+test -z "$(git status --porcelain)" || { echo 'Use a clean checkout.'; exit 1; }
+export L="${GATE_LOGS:-$PWD/target/per-head}/$id-$sha"
+mkdir -p "$L"
+L=$(cd "$L" && pwd)
+export CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 RAYON_NUM_THREADS=1
+export PYTHONPATH="$PWD/bindings/python/python${PYTHONPATH:+:$PYTHONPATH}"
+export REAL_CARGO=$(command -v cargo)
+export PATH="$kit:$PATH"
+guard=${NARRATION_GUARD:-"$HOME/.githooks/narration_guard.py"}
+test -f "$guard" || { echo "Set NARRATION_GUARD to the narration guard."; exit 1; }
+group=combo1
+case "$id" in
+    1.*) group=base;;
+    2.31|3.*|4.[123]) group=combo2;;
+    4.[45678]|R.*|5.*) group=combo4;;
+esac
+step() {
+    local key=$1
+    shift
+    date >> "$L/steps"
+    echo "$id $key" | tee -a "$L/steps"
+    if "$@" > "$L/$key.log" 2>&1; then
+        echo "$key pass" >> "$L/result"
+    else
+        echo "$key fail" >> "$L/result"
+        tail -24 "$L/$key.log"
+        return 1
+    fi
+}
+step sources python scripts/check_sources.py
+step compile cargo test --workspace --all-targets --no-run -j1
+step wheel maturin develop --offline -j1 --skip-install --config profile.dev.package.nereids-physics.opt-level=3 --config profile.dev.package.nereids-counts.opt-level=3 --config profile.dev.package.nereids-transmission.opt-level=3
+step guard python "$guard" --report 72409234~2...HEAD
+step comments python scripts/check_comments.py
+if [[ $group == base ]]; then step graph python scripts/check_graph.py; fi
+step drift python scripts/check_python_api_drift.py
+step collect python -m pytest --collect-only -q tests/
+step refs python scripts/branch_tests.py references
+step reach python scripts/check_reachability.py
+step count python "$kit/count.py"
+step lean python scripts/branch_tests.py lean
+step matrix python scripts/check_gui.py
+export NEREIDS_GUI_REPORTS="$L/reports.json"
+step gui cargo test -j1 -p nereids-gui --bin nereids-gui -- --exact startup::fits_embedded_project_in_both_panels
+test -s "$NEREIDS_GUI_REPORTS"
+step compare python -m pytest -q --timeout=2 tests/test_counts.py::test_counts_bindings_receive_numpy
+unset NEREIDS_GUI_REPORTS
+if [[ $group != base ]]; then
+    step exchange python -I "$kit/exchange.py" "$group"
+fi
+test -z "$(git status --porcelain)"
+test "$sha" = "$(git rev-parse HEAD)"
+echo done >> "$L/steps"
+cat "$L/result"
