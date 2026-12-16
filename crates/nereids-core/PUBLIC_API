@@ -208,3 +208,12 @@ fn check(m: &nereids_core::records::JointReport) -> bool {
     m.accepted_steps.as_ref().is_none_or(|v| v.len() == m.iterations)
 }
 ```
+
+## set_joint
+```rust
+fn fill(m:&mut nereids_core::records::MapReport,j:nereids_core::records::JointReport) {m.set_joint(j).unwrap();}
+```
+## validate_joint
+```rust
+fn check(m:&nereids_core::records::MapReport) {m.validate_joint().unwrap();}
+```

@@ -458,3 +458,14 @@ A fixed term has no fitted column. Missing and constrained terms have
 zero rows and columns in the fitted covariance and zero loadings on
 shared uncertainty. Test symmetry and positive semidefiniteness after
 diagonal scaling. A singular covariance can represent a linear constraint.
+
+### Map estimates
+
+A joint map has one plane per pixel term, in role order. Shared and
+fixed terms belong to the joint record. Read conditional status from
+that record. Missing values use explicit states there and blank values
+and errors in the planes. Each plane must agree with the joint record.
+
+Pixel degrees of freedom count observations less local terms, clipped
+at zero. Only the joint record subtracts the shared parameters. Weak
+terms keep their values with determination code zero.

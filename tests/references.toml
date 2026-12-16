@@ -1636,7 +1636,7 @@ source = "Required HDF5 meta, config, data, intermediate, results, cache and pro
 
 ["nereids-io::project::tests::test_save_with_results"]
 kind = "closed-form"
-source = "A 3 by 4 W map has density 0.001 at the first pixel. Conditional variance 1 and loading -2 on a shared variance 1/4 give marginal variance 2. An empty sample arm with no finite upper density has no finite estimate."
+source = "A 3 by 4 W map has density 0.001 at the first pixel. Conditional variance 1 and loading -2 on a shared variance 1/4 give marginal variance 2. An empty sample arm with no finite upper density has no finite estimate. Its density and error planes must both be blank with determination code zero."
 
 ["nereids-io::project::tests::test_save_with_intermediate"]
 kind = "closed-form"
