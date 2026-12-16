@@ -201,7 +201,7 @@ fn attempted(checks: &PixelChecks) -> bool {
 
 ```rust
 use nereids_core::records::PixelChecks;
-let checks = PixelChecks::from_fit(Some(vec![]), None, &[vec![Some(2.)]]).unwrap();
+let checks = PixelChecks::from_fit(None, Some(vec![]), None, &[vec![Some(2.)]]).unwrap();
 assert_eq!(checks.interior, [0]);
 ```
 
@@ -209,6 +209,14 @@ assert_eq!(checks.interior, [0]);
 
 ```rust
 use nereids_core::records::PixelChecks;
-let checks = PixelChecks::from_fit(Some(vec![]), None, &[vec![Some(2.)]]).unwrap();
+let checks = PixelChecks::from_fit(None, Some(vec![]), None, &[vec![Some(2.)]]).unwrap();
 assert_eq!(checks.conditional_covariance, [2.]);
+```
+
+## ShapeSide
+
+```rust
+use nereids_core::records::ShapeSide;
+assert_eq!(ShapeSide::Rise(6.).warning(), Some("large rise"));
+assert_eq!(ShapeSide::Rise(4.).warning(), None);
 ```
