@@ -170,6 +170,9 @@ pub enum RetryStatus {
 pub struct PixelChecks {
     #[serde(default)]
     pub shape: Option<Vec<ShapeCheck>>,
+    /// Effective open counts per bin for a transmission weighting warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight_counts: Option<f64>,
     pub bound_effects: Vec<BoundEffect>,
     pub temperature: RetryStatus,
     /// Interior parameter indices in covariance order.
@@ -199,6 +202,7 @@ impl PixelChecks {
         }
         Some(Self {
             shape,
+            weight_counts: None,
             bound_effects,
             temperature: match retry {
                 None => RetryStatus::Held,

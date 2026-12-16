@@ -53,6 +53,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                                 ui.label(note);
                             }
                         }
+                        if let Some(warning) = &fit.low_count_warning {
+                            ui.label(warning);
+                        }
                         if let Some(warning) = &fit.region_warning {
                             ui.label(warning);
                         }
@@ -95,15 +98,19 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                                     ui.label(note);
                                 }
                                 for (name, e) in &map.estimates {
-                                    ui.label(format!(
-                                        "{name}  {}",
-                                        NUMBER.estimate(
-                                            e.value[point],
+                                    let value = e.value[point];
+                                    let measured = match e.bound[point] {
+                                        1 => format!("{} (lower limit)", NUMBER.value(value)),
+                                        2 => format!("{} (upper limit)", NUMBER.value(value)),
+                                        3 => format!("{} (fixed)", NUMBER.value(value)),
+                                        _ => NUMBER.estimate(
+                                            value,
                                             e.standard_error[point]
                                                 .is_finite()
-                                                .then_some(e.standard_error[point])
-                                        )
-                                    ));
+                                                .then_some(e.standard_error[point]),
+                                        ),
+                                    };
+                                    ui.label(format!("{name}  {measured}"));
                                 }
                             } else {
                                 ui.label("No fitted values at this pixel.");

@@ -203,6 +203,8 @@ pub struct FitReport {
     #[serde(default)]
     pub region_warning: Option<String>,
     #[serde(default)]
+    pub low_count_warning: Option<String>,
+    #[serde(default)]
     pub fitted_calibration: Option<SavedCalibration>,
     #[serde(default)]
     pub parameter_names: Vec<String>,

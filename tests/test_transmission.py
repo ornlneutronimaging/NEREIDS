@@ -54,7 +54,9 @@ def test_exact_two_group_densities():
 
 
 def test_weighted_normalization_and_fit_window():
-    isotope, times, _, sigma = _reference()
+    from _counting_weights import check
+    isotope, times, values, sigma = _reference()
+    check(isotope, times, values)
     times, sigma = times[:4], sigma[:4] * [2, 4, 1, 0]
     fit = nereids.fit_transmission(times, [1, 2, 3, np.nan], sigma, [(isotope[0][0], 0.)],
                                   family="none", t0_us=0., flight_path_m=10., fix_densities=True, temperature_k=0.,

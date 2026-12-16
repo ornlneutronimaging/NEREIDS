@@ -44,6 +44,7 @@ pub(super) fn model_error(error: ModelError) -> String {
 pub(super) fn fit_error(error: TransmissionError) -> String {
     match error {
         TransmissionError::Model(error) => model_error(error),
+        TransmissionError::BothStarts(_, _) => error.to_string(),
         TransmissionError::InvalidInput => "Check the lengths and values of the transmission inputs.".into(),
         TransmissionError::NoResonance => "Include a resonance in the fit window.".into(),
         TransmissionError::InvalidReference => "Supply a reference with known composition, positive density and valid temperature. Free a geometry or resolution parameter.".into(),
