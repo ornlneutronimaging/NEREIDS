@@ -463,7 +463,7 @@ impl _Dataset {
                     })?
                     .map_err(error)?;
                 warn_scattering(py, result.provenance.scattering_limit.as_ref())?;
-                let fields = record(py, &result)?;
+                let fields = fit_fields(py, &result)?;
                 fields.set_item(
                     "_reduced",
                     result.statistic.reduced(result.degrees_of_freedom),
@@ -485,7 +485,19 @@ impl _Dataset {
                         .as_ref()
                         .and_then(|p| p.scattering_limit.as_ref()),
                 )?;
-                record(py, &result)?.into_py_any(py)
+                let fields = record(py, &result)?;
+                let mut notes = analysis::presentation::calibration(
+                    result.calibration.reference_support.as_ref(),
+                );
+                if let Some(note) = result
+                    .provenance
+                    .as_ref()
+                    .and_then(|p| p.light_time_note.as_ref())
+                {
+                    notes.summary.insert(0, note.clone());
+                }
+                fields.set_item("result_notes", record(py, &notes)?)?;
+                fields.into_py_any(py)
             }
             "predict" => {
                 let (beam, level) =
@@ -522,8 +534,12 @@ impl _Dataset {
                 warn_scattering(py, map.provenance.scattering_limit.as_ref())?;
                 let d = planes(py, &map)?;
                 d.set_item(
+                    "result_notes",
+                    record(py, &analysis::presentation::map(&map))?,
+                )?;
+                d.set_item(
                     "region_fit",
-                    fit.as_ref().map(|f| record(py, f)).transpose()?,
+                    fit.as_ref().map(|f| fit_fields(py, f)).transpose()?,
                 )?;
                 d.set_item("held_nuisance", held)?;
                 d.set_item(
@@ -671,7 +687,7 @@ impl Replay {
                 )
             })
             .map_err(error)?;
-        let d = record(py, &report)?;
+        let d = fit_fields(py, &report)?;
         d.set_item("error_notes", analysis::pixel_error_notes(&report))?;
         Ok(d)
     }
@@ -769,4 +785,13 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_calibration_defaults, m)?)?;
     m.add_function(wrap_pyfunction!(_resolution, m)?)?;
     m.add_function(wrap_pyfunction!(_energy_grid, m)?)
+}
+
+fn fit_fields<'py>(py: Python<'py>, fit: &analysis::FitReport) -> PyResult<Bound<'py, PyDict>> {
+    let d = record(py, fit)?;
+    d.set_item(
+        "result_notes",
+        record(py, &analysis::presentation::fit(fit))?,
+    )?;
+    Ok(d)
 }
