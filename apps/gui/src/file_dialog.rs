@@ -18,6 +18,7 @@ pub(crate) enum DialogIntent {
     },
     /// Export directory for maps and spectrum reports.
     ExportDirectory,
+    SaveDependence(Vec<u8>),
     /// Save one result tile as a colormapped PNG (tile toolbelt).
     SaveTilePng {
         tile_idx: usize,
@@ -605,6 +606,21 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
                 .active
                 .retain(|n| n.operation != Some(Op::Export));
             state.export_directory = Some(path);
+            return;
+        }
+        SaveDependence(data) => {
+            use std::io::Write;
+            match std::fs::File::create_new(&path).and_then(|mut f| f.write_all(&data)) {
+                Ok(()) => state
+                    .notices
+                    .info(format!("Saved count dependence to {}", path.display())),
+                Err(e) => state.notices.error(
+                    Op::Export,
+                    "Choose a new file for the count dependence report.".into(),
+                    e.to_string(),
+                    None,
+                ),
+            }
             return;
         }
         SaveTilePng { .. } => Op::Export,

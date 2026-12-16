@@ -641,6 +641,22 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
     for cube in calls:
         np.testing.assert_array_equal(cube[:, 0, 0], y)
 
+    field = 10 + np.outer((-1)**np.arange(128), [1, 1, -2, -2, 1, 1])[:, None, :]
+    raw = analysis.Dataset.counts(field, field, np.arange(1.,130.), exposure_ratio=1., detect_pixels=False)
+    selected = analysis.Selection.region([(0, 1, 0, 6)])
+    view = analysis.count_correlations(raw, selected, [(0, 64), (64, 128)])
+    assert view.sample[0].value == pytest.approx(2 / 11)
+    assert view.open[1].pairs == 1260 and view.open[1].lag == 1
+    assert view.selection.as_dict() == selected.as_dict()
+    assert view.axis.values == list(range(1, 130))
+    assert view.fold_bins == [64, 64] and view.groups == 4
+    assert "jackknife" in view.method
+    assert "does not establish" in view.cautions and "fit residuals" in view.cautions
+    json.dumps(view.as_dict(), allow_nan=False)
+    with pytest.raises(analysis.AnalysisError, match="Boolean"):
+        analysis.count_correlations(raw, selected, mask=[True])
+    single = analysis.count_correlations(raw, analysis.Selection.pixel(0, 0))
+    assert single.sample[0].value is None and single.sample[0].reason
     root = Path(__file__).resolve().parents[1]
     assert analysis.defaults.markdown() == (root / "docs/guide/src/defaults.md").read_text()
     fixture = tmp_path / "single-pixel.h5"
