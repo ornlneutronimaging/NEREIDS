@@ -229,28 +229,20 @@ impl Linearization {
         predicted: f64,
         gradient_roundoff: &[f64],
         variance: f64,
-    ) -> (Option<f64>, Option<f64>) {
+    ) -> (Option<f64>, bool) {
         let xtol = f64::EPSILON.sqrt();
-        let mut radius = 0.0_f64;
-        let mut step = 0.0_f64;
-        let mut gradient = 0.0_f64;
+        let mut small = true;
         let mut predicted_roundoff = 0.0;
         for &j in free {
             let delta = (trial[j] - parameters[j]) * self.scales[j];
-            radius = radius.hypot(xtol * parameters[j] * self.scales[j]);
-            step = step.hypot(delta);
-            gradient = gradient.hypot(self.gradient[j]);
+            small &= (trial[j] - parameters[j]).abs() <= xtol * parameters[j].abs().max(1.);
             predicted_roundoff += 2.0 * delta.abs() * gradient_roundoff[j];
         }
         let statistical = 1e-8 * variance;
         let statistical_passes = predicted.abs() <= statistical
             && (predicted >= 0.0 || -predicted <= predicted_roundoff);
-        // For unit-column B and ‖s‖ ≤ R, |2gᵀs − ‖Bs‖²| ≤ 2‖g‖R + nR² since ‖B‖₂ ≤ √n.
-        let step_bound = radius * (2.0 * gradient + free.len() as f64 * radius);
-        (
-            statistical_passes.then_some(statistical),
-            (step <= radius && step_bound.is_finite()).then_some(step_bound),
-        )
+        let step_size = small && predicted.abs() <= 1e-4;
+        (statistical_passes.then_some(statistical), step_size)
     }
 
     fn covariance(&self, free: &[usize]) -> Result<Vec<Vec<f64>>, LmError> {
@@ -357,23 +349,6 @@ struct Trial {
     cost: f64,
     reduction: f64,
     predicted: f64,
-}
-
-impl Trial {
-    fn termination(
-        &self,
-        statistical: Option<f64>,
-        step_size: Option<f64>,
-        roundoff: f64,
-    ) -> Option<Termination> {
-        let acceptable = |bound: &f64| (-(bound + roundoff)..=roundoff).contains(&self.reduction);
-        match (statistical.filter(acceptable), step_size.filter(acceptable)) {
-            (Some(t), Some(_)) if t < roundoff => Some(Termination::StepSize),
-            (Some(_), _) => Some(Termination::Statistical),
-            (_, Some(_)) => Some(Termination::StepSize),
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -577,7 +552,7 @@ pub(crate) fn solve_controlled(
                 &gradient_roundoff,
                 variance,
             );
-            if (statistical.is_some() || step_size.is_some())
+            if (statistical.is_some() || step_size)
                 && let Some(trial) = match evaluate((parameters_gn, predicted), false) {
                     Ok(t) => Some(t),
                     Err(e @ LmError::Model(_)) => {
@@ -587,7 +562,15 @@ pub(crate) fn solve_controlled(
                     Err(_) => None,
                 }
             {
-                if let Some(termination) = trial.termination(statistical, step_size, roundoff) {
+                let stop = trial
+                    .termination(statistical, step_size, roundoff, &residuals)
+                    .or_else(|| {
+                        statistical?;
+                        trial.short_descent(&parameters, &linear, roundoff, |p| {
+                            evaluate((p, 0.), false).ok()
+                        })
+                    });
+                if let Some(termination) = stop {
                     for j in 0..start.len() {
                         if linear.scales[j] != 0. {
                             continue;
