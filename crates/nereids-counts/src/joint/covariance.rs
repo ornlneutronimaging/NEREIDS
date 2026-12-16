@@ -33,14 +33,17 @@ impl Step {
 
     pub(super) fn local_variance(&self, pixel: usize, term: usize) -> Option<Variance> {
         let l = self.local.get(pixel)?;
-        if *l.missing.get(term)? || l.active.get(term)?.is_some() {
+        if self.zero.contains(&(Some(pixel), term))
+            || *l.missing.get(term)?
+            || l.active.get(term)?.is_some()
+        {
             return None;
         }
         self.estimate(l.cov[term][term] + quadratic(&self.common, &l.loading[term]))
     }
 
     pub(super) fn shared_variance(&self, term: usize) -> Option<Variance> {
-        if self.active.get(term)?.is_some() {
+        if self.zero.contains(&(None, term)) || self.active.get(term)?.is_some() {
             return None;
         }
         self.estimate(self.common[term][term])
@@ -66,6 +69,13 @@ impl Step {
             return Err(CountsError::InvalidInput(
                 "Specify finite weights for every pixel and shared term.",
             ));
+        }
+        if self
+            .zero
+            .iter()
+            .any(|&(pixel, k)| pixel.map_or_else(|| shared[k], |i| weights[i][k]) != 0.)
+        {
+            return Ok(None);
         }
         let mut response = shared.to_vec();
         if self

@@ -31,6 +31,20 @@ pub(super) fn check(mut d: CountsData, mut cfg: CountsConfig, cal: &Calibration)
     assert_eq!(s.step.lambda, 0.);
     assert_eq!(s.step.active, [Some(crate::ActiveBound::Lower)]);
     assert!(s.step.shared_variance(0).is_none());
+    use nereids_core::records::{JointErrorCheck, JointReport};
+    let unavailable = JointErrorCheck::Unavailable(JointReport::ZERO_MEAN.into());
+    let report = report::fit(
+        &[Some(opaque.clone())],
+        &floor,
+        cal,
+        &roles,
+        &FitControl::new(100),
+    )
+    .unwrap();
+    assert_eq!(report.shared, [0.]);
+    assert_eq!(report.shared_error_checks[&report.names[5]], unavailable);
+    assert!(report.shared_error(0).is_none());
+    assert!(report.active_zero_means.contains(&0));
     opaque.background[1] = Some([3., 7.].into());
     let mut detector = cfg.clone();
     detector.background_scales[1] = zero;
@@ -40,6 +54,19 @@ pub(super) fn check(mut d: CountsData, mut cfg: CountsConfig, cal: &Calibration)
     let mut roles = [Fixed; 11];
     roles[0] = Pixel;
     roles[10] = Pixel;
+    let report = report::fit(
+        &[Some(opaque.clone())],
+        &detector,
+        cal,
+        &roles,
+        &FitControl::new(100),
+    )
+    .unwrap();
+    assert_eq!(
+        report.pixels[0].error_checks[&report.names[10]],
+        unavailable
+    );
+    assert_eq!(report.spatial_estimate(1, &[(0, 1.)]), Some((0., None)));
     let s = refine(
         &[Some(opaque)],
         &detector,

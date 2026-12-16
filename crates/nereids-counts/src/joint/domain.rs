@@ -43,6 +43,54 @@ fn remove(matrix: &mut Matrix, u: &[f64], v: &[f64], denom: f64) {
 }
 
 impl Layout {
+    pub(super) fn conditional_errors(
+        &self,
+        s: &mut Step,
+        t: &[Terms],
+    ) -> Result<(), (Option<usize>, CountsError)> {
+        if t.iter().all(|p| p.linear.is_empty()) {
+            return Ok(());
+        }
+        let mut faces = super::step::Faces {
+            shared: s.active.clone(),
+            local: s.local.iter().map(|l| l.active.clone()).collect(),
+        };
+        s.domain.clear();
+        for (i, p) in t.iter().enumerate() {
+            for (r, a) in p.linear.iter().enumerate() {
+                s.domain.push((i, r));
+                for (k, &j) in self.local.iter().enumerate() {
+                    if a[j] != 0. {
+                        faces.local[i][k] = Some(crate::ActiveBound::Both);
+                        s.zero.insert((Some(i), k));
+                    }
+                }
+                for (k, &j) in self.shared.iter().enumerate() {
+                    if a[j] != 0. {
+                        faces.shared[k] = Some(crate::ActiveBound::Both);
+                        s.zero.insert((None, k));
+                    }
+                }
+            }
+        }
+        // Conditional QR avoids cancellation in a projected covariance.
+        let c = self.restricted(t, &faces)?;
+        s.common = c.common;
+        for (block, clean) in s.local.iter_mut().zip(c.local) {
+            block.missing = clean.missing;
+            block.cov = clean.cov;
+            block.loading = clean.loading;
+            for row in &mut block.loading {
+                for (v, hold) in row.iter_mut().zip(&faces.shared) {
+                    if hold.is_some() {
+                        *v = 0.;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn project_mean(&self, s: &mut Step, i: usize, a: &[f64]) -> Option<(f64, Matrix)> {
         let p = &s.local[i];
         let local: Vec<_> = self.local.iter().map(|&j| a[j]).collect();
@@ -132,6 +180,38 @@ pub(super) fn check() {
         lower: -10.,
         upper: 10.,
     };
+    for (roles, cols, normal) in [
+        (vec![Role::Pixel], vec![0.7278], vec![0.8914]),
+        (vec![Role::Pixel, Role::Shared], vec![1e8, 1.], vec![1., 1.]),
+        (vec![Role::Shared; 2], vec![1., 1e-3], vec![2., 1.]),
+    ] {
+        let n = roles.len();
+        let layout = Layout::new(&vec![p; n], 0, &roles).unwrap();
+        let mut t = Terms::zero(n);
+        t.observe(0., 0., &normal, &vec![p; n]).unwrap();
+        for (i, v) in cols.into_iter().enumerate() {
+            let mut row = vec![0.; n + 1];
+            row[i] = v;
+            row[n] = -1.;
+            t.rows.push(row);
+        }
+        let mut s = layout
+            .step(&vec![vec![0.; n]], std::slice::from_ref(&t))
+            .unwrap();
+        let before = (s.delta.clone(), s.lambda);
+        layout.conditional_errors(&mut s, &[t]).unwrap();
+        assert_eq!((&s.delta, s.lambda), (&before.0, before.1));
+        assert_eq!(s.zero.len(), n);
+        assert!(
+            s.common
+                .iter()
+                .chain(&s.local[0].cov)
+                .flatten()
+                .all(|&x| x == 0.)
+        );
+        assert!(s.shared_variance(0).is_none());
+        assert!(s.local_variance(0, 0).is_none());
+    }
     let layout = Layout::new(&[p; 3], 0, &[Role::Pixel, Role::Shared, Role::Shared]).unwrap();
     let mut t = Terms::zero(3);
     t.observe(0., 0., &[1., 1., 0.], &[p; 3]).unwrap();
@@ -160,6 +240,32 @@ pub(super) fn check() {
     assert!((s.lambda.powi(2) - 4. / 3.).abs() < 1e-13);
     assert!((s.common[0][0] - 1. / 3.).abs() < 1e-13);
     assert!((s.local_variance(0, 0).unwrap().value - 1. / 3.).abs() < 1e-13);
+    let both = Layout::new(&[p; 2], 0, &[Role::Pixel, Role::Shared]).unwrap();
+    let mut left = Terms::zero(2);
+    left.rows = vec![vec![1., 0., 0.], vec![0., 1., 0.]];
+    left.observe(0., 0., &[1., 1.], &[p; 2]).unwrap();
+    let mut right = Terms::zero(2);
+    right.rows = vec![vec![2., 3., 0.]];
+    let terms = [left, right];
+    let mut pair = both.step(&vec![vec![0.; 2]; 2], &terms).unwrap();
+    both.conditional_errors(&mut pair, &terms).unwrap();
+    assert!(pair.local_variance(0, 0).is_none());
+    let remaining = pair.local_variance(1, 0).unwrap();
+    assert!(remaining.conditional && remaining.value == 0.25);
+    assert_eq!(pair.local[1].loading[0], [0.]);
+    let mut t2 = Terms::zero(3);
+    t2.rows = vec![
+        vec![1., 0., 1., 0.],
+        vec![0., 1., 0., 0.],
+        vec![0., 0., 2., 0.],
+    ];
+    t2.observe(0., 0., &[1., 1., 0.], &[p; 3]).unwrap();
+    let mut s = layout.step(&x, std::slice::from_ref(&t2)).unwrap();
+    layout.conditional_errors(&mut s, &[t2]).unwrap();
+    let v = s.shared_variance(1).unwrap();
+    assert!(v.conditional && (v.value - 0.2).abs() < 1e-13);
+    assert!(s.variance(&vec![vec![1.]], &[0., 1.]).unwrap().is_none());
+    assert!(s.variance(&vec![vec![0.]], &[1., 1.]).unwrap().is_none());
     t.rows[1][3] = 4.;
     let s = layout.step(&x, &[t]).unwrap();
     assert!(s.domain.is_empty());

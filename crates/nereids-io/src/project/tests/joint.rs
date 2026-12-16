@@ -31,11 +31,12 @@ pub(super) fn round_trip() {
     m.max_shift.fill(0.);
     m.max_pre_origin_fraction = None;
     let joint = JointReport {
+        shared_error_checks: Default::default(),
         rank_evidence: None,
         inputs: None,
         maximum: crate::records::JointMaximum::Unverified,
         optimum: Default::default(),
-        names: vec![key, "slope".into()],
+        names: vec![key.clone(), "slope".into()],
         roles: vec![JointRole::Pixel, JointRole::Shared],
         fixed: vec![],
         shared: vec![0.],
@@ -93,9 +94,25 @@ pub(super) fn round_trip() {
         .map(|(i, why)| (i, why.to_owned()))
         .into();
     partial.active_zero_means.insert(0);
+    assert!(partial.validate().is_err());
+    let zero = crate::records::JointErrorCheck::Unavailable(JointReport::ZERO_MEAN.into());
+    partial
+        .shared_error_checks
+        .insert("slope".into(), zero.clone());
+    assert!(partial.validate().is_err());
+    partial.shared_covariance[0][0] = 0.;
+    partial.pixels[0].loading[0][0] = 0.;
+    assert_eq!(partial.local_error(0, 0), Some((1., true)));
+    partial.pixels[0].error_checks.insert(key.clone(), zero);
+    assert!(partial.validate().is_err());
+    partial.pixels[0].covariance[0][0] = 0.;
     let bytes = serde_json::to_vec(&JointArchive::V1(partial.clone())).unwrap();
     let JointArchive::V1(again) = serde_json::from_slice(&bytes).unwrap();
     assert!(again.conditional());
+    assert_eq!(again.shared_error(0), None);
+    assert_eq!(again.spatial_estimate(0, &[(0, 1.)]), Some((0.5, None)));
+    assert_eq!(again.shared_error_checks, partial.shared_error_checks);
+    assert_eq!(again.pixels[0].error_checks, partial.pixels[0].error_checks);
     assert_eq!(again.active_zero_means, partial.active_zero_means);
     partial.active_zero_means.insert(1);
     assert!(partial.validate().is_err());

@@ -87,6 +87,23 @@ fn with_cache(
         }
     }
     let mut local_rank = s.unresolved.local.into_iter();
+    let withheld = |pixel, role| {
+        names
+            .iter()
+            .zip(roles)
+            .filter(|(_, r)| **r == role)
+            .enumerate()
+            .filter(|(k, _)| s.step.zero.contains(&(pixel, *k)))
+            .map(|(_, (n, _))| {
+                (
+                    n.clone(),
+                    nereids_core::records::JointErrorCheck::Unavailable(
+                        JointReport::ZERO_MEAN.into(),
+                    ),
+                )
+            })
+            .collect()
+    };
     let mut rows = Vec::new();
     let mut remaining = 0;
     for ((&index, x), mut block) in r.roster.included.iter().zip(&s.x).zip(s.step.local) {
@@ -130,7 +147,7 @@ fn with_cache(
         remaining += observations as i64 - local.len() as i64;
         rows.push(JointPixel {
             rank_evidence: local_rank.next(),
-            error_checks: Default::default(),
+            error_checks: withheld(Some(rows.len()), Role::Pixel),
             index,
             local,
             data_do_not_determine: std::mem::take(&mut unresolved[rows.len()]),
@@ -151,6 +168,7 @@ fn with_cache(
         } else {
             JointMaximum::Unverified
         },
+        shared_error_checks: withheld(None, Role::Shared),
         names,
         data_do_not_determine: shared_unresolved,
         no_counts: pixels

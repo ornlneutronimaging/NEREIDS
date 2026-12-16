@@ -70,12 +70,19 @@ impl Layout {
             }
             Ok(())
         };
+        let limit = |s: &Solution, i: Option<usize>, k: usize| {
+            if s.step.zero.contains(&(i, k)) {
+                Some(crate::ActiveBound::Both)
+            } else {
+                i.map_or_else(|| s.step.active[k], |i| s.step.local[i].active[k])
+            }
+        };
         for (k, &j) in self.shared.iter().enumerate() {
             compare(
                 0,
                 j,
-                a.step.active[k],
-                fine.step.active[k],
+                limit(a, None, k),
+                limit(fine, None, k),
                 fine.step
                     .shared_variance(k)
                     .or_else(|| a.step.shared_variance(k)),
@@ -96,8 +103,8 @@ impl Layout {
                 compare(
                     i,
                     j,
-                    a.step.local[i].active[k],
-                    fine.step.local[i].active[k],
+                    limit(a, Some(i), k),
+                    limit(fine, Some(i), k),
                     fine.step
                         .local_variance(i, k)
                         .or_else(|| a.step.local_variance(i, k)),

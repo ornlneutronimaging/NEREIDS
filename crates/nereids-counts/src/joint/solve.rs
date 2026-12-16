@@ -283,6 +283,8 @@ impl Layout {
                 }
             }
             if finish {
+                self.conditional_errors(&mut step, &t)
+                    .map_err(|(i, e)| fail(Reason::Model(e), i))?;
                 let unresolved = self
                     .unresolved(&full, &t)
                     .map_err(|(i, e)| fail(Reason::Model(e), i))?;

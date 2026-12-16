@@ -133,6 +133,8 @@ pub struct JointInputs {
 #[derive(Clone, Debug, Serialize)]
 pub struct JointReport {
     #[serde(default)]
+    pub shared_error_checks: std::collections::BTreeMap<String, JointErrorCheck>,
+    #[serde(default)]
     pub rank_evidence: Option<JointRank>,
     #[serde(default)]
     pub inputs: Option<JointInputs>,
@@ -177,7 +179,13 @@ pub struct JointReport {
     pub degrees_of_freedom: i64,
 }
 
+fn at_zero(check: Option<&JointErrorCheck>) -> bool {
+    matches!(check, Some(JointErrorCheck::Unavailable(s)) if s == JointReport::ZERO_MEAN)
+}
+
 impl JointReport {
+    pub const ZERO_MEAN: &'static str = "an expected count is at zero";
+
     pub fn conditional(&self) -> bool {
         !self.active_zero_means.is_empty()
             || self
@@ -326,6 +334,8 @@ impl<'de> Deserialize<'de> for JointReport {
         #[serde(remote = "JointReport")]
         struct Wire {
             #[serde(default)]
+            shared_error_checks: std::collections::BTreeMap<String, JointErrorCheck>,
+            #[serde(default)]
             rank_evidence: Option<JointRank>,
             #[serde(default)]
             inputs: Option<JointInputs>,
@@ -424,6 +434,20 @@ fn covariance(a: &[Vec<f64>], inactive: impl Fn(usize) -> bool) -> bool {
 
 impl JointReport {
     pub fn validate(&self) -> Result<(), &'static str> {
+        let shared: Vec<_> = self
+            .names
+            .iter()
+            .zip(&self.roles)
+            .filter_map(|(n, &r)| (r == JointRole::Shared).then_some(n))
+            .collect();
+        if self.shared_error_checks.iter().any(|(n, c)| {
+            self.active_zero_means.is_empty() || !shared.contains(&n) || !at_zero(Some(c))
+        }) {
+            return Err("Invalid shared zero-mean error assessment.");
+        }
+        let held = |k: usize| {
+            self.shared_bounds[k] != Bound::Free || at_zero(self.shared_error_checks.get(shared[k]))
+        };
         let count = |role| self.roles.iter().filter(|&&r| r == role).count();
         let n = count(JointRole::Pixel);
         let m = count(JointRole::Shared);
@@ -523,9 +547,7 @@ impl JointReport {
             || self.shared.len() != m
             || self.shared_bounds.len() != m
             || !matrix(&self.shared_covariance, m, m)
-            || !covariance(&self.shared_covariance, |k| {
-                self.shared_bounds[k] != Bound::Free
-            })
+            || !covariance(&self.shared_covariance, held)
             || self.pixels.is_empty()
             || self.shared_pixel_count != if m == 0 { 0 } else { self.pixels.len() }
             || self
@@ -645,9 +667,16 @@ impl JointReport {
         let mut sum = 0.;
         for p in &self.pixels {
             let inactive = |k: usize| {
-                p.bound[k] != Bound::Free || !matches!(p.local[k], JointValue::Estimate(_))
+                p.bound[k] != Bound::Free
+                    || !matches!(p.local[k], JointValue::Estimate(_))
+                    || at_zero(p.error_checks.get(local[k]))
             };
-            if p.index >= self.pixel_count
+            let zero = p.error_checks.values().any(|c| at_zero(Some(c)));
+            if (zero && !self.active_zero_means.contains(&p.index))
+                || (!zero
+                    && self.shared_error_checks.is_empty()
+                    && self.active_zero_means.contains(&p.index))
+                || p.index >= self.pixel_count
                 || self.excluded.contains_key(&p.index)
                 || p.local.len() != n
                 || !known(&p.data_do_not_determine, JointRole::Pixel)
@@ -668,9 +697,9 @@ impl JointReport {
                 || !matrix(&p.loading, n, m)
                 || !covariance(&p.covariance, inactive)
                 || p.loading.iter().enumerate().any(|(i, row)| {
-                    row.iter().enumerate().any(|(j, &v)| {
-                        v != 0. && (inactive(i) || self.shared_bounds[j] != Bound::Free)
-                    })
+                    row.iter()
+                        .enumerate()
+                        .any(|(j, &v)| v != 0. && (inactive(i) || held(j)))
                 })
                 || !mask(&p.excluded_bins)
                 || p.observations > self.edges_us.len() - 1 - p.excluded_bins.len()

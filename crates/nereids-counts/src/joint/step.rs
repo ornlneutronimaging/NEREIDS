@@ -15,6 +15,7 @@ pub(super) struct Step {
     pub(super) active: Vec<Option<ActiveBound>>,
     pub(super) delta: Matrix,
     pub(super) lambda: f64,
+    pub(super) zero: std::collections::BTreeSet<(Option<usize>, usize)>,
     pub(super) domain: Vec<super::domain::Edge>,
 }
 
@@ -114,6 +115,7 @@ impl Layout {
             active: faces.shared.clone(),
             delta,
             lambda: a.lambda,
+            zero: Default::default(),
             domain: vec![],
         })
     }
