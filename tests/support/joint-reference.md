@@ -594,3 +594,18 @@ The input configuration allows 100 steps and a separate control allows
 comes from the fitted vector. The sum of squared replay residuals gives
 the stored deviance even when the fitted temperature differs from its
 start by more than one kelvin.
+
+### Inward curvature after profiling free terms
+
+With one local and one shared variable, the symmetric matrix with
+diagonal (0, 1) and cross term 2 has determinant −4. For unit diagonal
+and cross term ±2 at two weak limits, the inward pair lowers the loss
+when the cross term is negative at like limits or positive at opposite
+limits. Adding 9 to the shared diagonal from another pixel makes the
+matrix positive definite for either sign.
+
+Eliminating a free variable of unit curvature coupled with coefficient
+one to two lower limits changes their diagonal matrix 1.5 I into one
+with diagonal 0.5 and cross term −1. The inward direction (1, 1) has
+curvature −1. Missing current scores prevent a shared certificate but
+leave tests of other pixels at fixed shared values valid.
