@@ -280,6 +280,15 @@ Check `result.provenance.calibration_coverage` for the sample window.
 corresponding reference intervals. Maps compare their common domain.
 `Unknown` means support is unavailable, including for older calibrations.
 
+The separate `result.provenance.calibration_transfer` reports each free density
+and temperature sensitivity in calibration parameter order and its standard
+error from the full calibration covariance. The fit's statistical errors stay
+conditional on the response. The linear projection uses central differences
+on the fitted grid with inverse-variance weights for transmission and Poisson
+weights for the two profiled count means. It assumes independent reference
+and sample data. Inspect `status` for unavailable or unreliable estimates.
+For maps, replay a pixel with its observed data to compute its contribution.
+
 Every fit, map and calibration requires an instrument response. Supply a calibration for a sample fit or map, specify a pulse, or choose `family="none"` for no broadening. In `nereids.analysis`, set `settings.instrument = "None"` for this choice. The report records it in `provenance.settings.instrument`. Selecting `family="gaussian"` requires at least one positive width among `delta_t_us` (µs), `delta_l_m` (m) and `delta_e_us` (µs), or the equivalent three entries in `shape`.
 
 During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. To fit Gaussian timing, supply a positive starting width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. A held time width may be zero when another Gaussian width is positive. For `family="tabulated"`, supply a table. The default `shape=(1, 0)` starts from the measured table. Scale varies from 0.1 to 10 and exponent from −1 to 1.
