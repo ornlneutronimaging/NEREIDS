@@ -1354,7 +1354,7 @@ source = "Binomial deviance for p=r/(1+r) and half-deviance derivative (Np-S)/r,
 
 ["nereids-counts::profile::tests::constrained_background"]
 kind = "other-implementation"
-source = "Direct ternary minimization of joint Poisson loss for b >= 0 and centered differences of the minimum in each parameter across the b=0 boundary."
+source = "Direct ternary minimization of joint Poisson loss for b >= 0 and centered differences of the minimum in each parameter across the b=0 boundary. For interior b, subtract the squared beam cross information divided by beam information from the raw information. At r=0 the open background and beam columns coincide. A zero mean with a positive observation is inadmissible."
 
 ["nereids-counts::model_tests::sparse_pixel_density"]
 kind = "closed-form"
