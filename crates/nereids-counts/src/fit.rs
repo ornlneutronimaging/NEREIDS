@@ -484,7 +484,7 @@ pub fn map_counts(
     let mut regional = config.clone();
     if !regional.uniform_flux && regional.incident_flux.is_none() {
         let mut sum = vec![0.; first.open.len()];
-        let mut included = vec![false; first.open.len()];
+        let mut contributors = vec![0_usize; first.open.len()];
         for region in &cube.regions {
             for (i, &v) in region
                 .open
@@ -493,11 +493,17 @@ pub fn map_counts(
                 .filter(|(i, _)| region.included(*i))
             {
                 sum[i] += v as f64;
-                included[i] = true;
+                contributors[i] += 1;
+            }
+        }
+        // Each open spectrum covers the same exposure, even when sample exposures differ.
+        for (value, &count) in sum.iter_mut().zip(&contributors) {
+            if count > 0 {
+                *value /= count as f64;
             }
         }
         regional.incident_flux = Some(crate::profile::rates(&first.bin_edges_us, &sum, |i| {
-            included[i]
+            contributors[i] > 0
         }));
     }
     let mut fits = Vec::with_capacity(cube.regions.len());

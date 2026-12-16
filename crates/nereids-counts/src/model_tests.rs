@@ -505,6 +505,7 @@ fn thermal_jacobian_and_resonance_window() {
 
 #[test]
 fn pooled_rates_and_model_domains() {
+    grid::masked_beam();
     let mut cfg = config();
     let c = calibration();
     let mut isotope = group(0.);

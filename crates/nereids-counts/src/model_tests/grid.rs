@@ -421,3 +421,31 @@ pub(super) fn empty_arm_density() {
         0.
     );
 }
+
+pub(super) fn masked_beam() {
+    let mut cfg = config();
+    cfg.groups = vec![material(26, 56, 55., 48., 0.0001)];
+    let mut first = data(13);
+    first.bin_edges_us = (0..=13).map(|i| 254. + i as f64).collect();
+    first.exposure_ratio = 1.;
+    first.open.fill(100000);
+    first.sample.fill(98000);
+    first.sample[6] = 70000;
+    let mut second = first.clone();
+    second.exposure_ratio = 2.;
+    second.sample.iter_mut().for_each(|s| *s *= 2);
+    second.excluded = Some((0..13).map(|i| i == 6).collect());
+    let cal = Calibration::new(
+        EnergyScale::nominal(25.),
+        Resolution::Gaussian(GaussianParams::new(25., 0.8, 0., 0.).unwrap()),
+    );
+    let cube = CountsCube {
+        regions: vec![first, second],
+    };
+    let mapped = map_counts(&cube, &cal, &cfg, &|_, _| false).unwrap();
+    cfg.incident_flux = Some(vec![(254., 100000.), (267., 100000.)].into());
+    for (d, fit) in cube.regions.iter().zip(mapped.fits) {
+        let uniform = fit_counts(d, &cal, &cfg).unwrap();
+        close(fit.unwrap().densities[0], uniform.densities[0], 1e-12);
+    }
+}
