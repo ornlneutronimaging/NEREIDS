@@ -245,6 +245,12 @@ fn check(v: &nereids_core::records::JointInputs) -> bool { v.moderator.is_some()
 ```rust
 fn check(v: &nereids_core::records::JointInputs) -> bool { v.grid_tolerance>0. }
 ```
+## configured_iterations
+```rust
+fn limit(v: &nereids_core::records::JointInputs) -> usize {
+    v.configured_iterations.unwrap_or(v.max_iterations)
+}
+```
 ## max_iterations
 ```rust
 fn check(v: &nereids_core::records::JointInputs) -> bool { v.max_iterations>0 }

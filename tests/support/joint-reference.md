@@ -575,3 +575,22 @@ again while evaluating a trial and returns a scalar likelihood change.
 Both modes reduce changes in pixel order. The two serialized reports
 must agree byte for byte outside the cache record. The record stores
 the required bytes, limit and decision. Older records may lack it.
+
+### Damping, trial validity and replay
+
+For a unit row with target one, adding a unit damping row with target
+zero gives the interior minimum one half even when the undamped target
+is the upper bound. For score 5 × 10⁻⁷ − 2x and expected information
+one, the initial full trial from zero exceeds a domain ending at
+4 × 10⁻⁷. The half trial has zero score.
+
+Cancellation on the fourth poll interrupts a 100-pixel pass. With
+12 quadratic pixels, poll 16 of verification falls inside the score
+difference pass after the 12 current evaluations. A worker failure
+takes precedence over any earlier invalid mean.
+
+The input configuration allows 100 steps and a separate control allows
+90. Replay checks the original configuration. The shared temperature
+comes from the fitted vector. The sum of squared replay residuals gives
+the stored deviance even when the fitted temperature differs from its
+start by more than one kelvin.
