@@ -116,6 +116,7 @@ mod tests {
         assert_eq!(
             config.spectrum.normalization[2],
             FitParameter::Free {
+                bound_source: nereids_analysis::BoundSource::Policy,
                 start: 0.,
                 lower: Some(-0.05),
                 upper: Some(0.05)
@@ -125,11 +126,13 @@ mod tests {
             config.time_zero_us.zip(config.flight_path_m),
             Some((
                 FitParameter::Free {
+                    bound_source: nereids_analysis::BoundSource::Policy,
                     start: 2.,
                     lower: Some(-8.),
                     upper: Some(12.)
                 },
                 FitParameter::Free {
+                    bound_source: nereids_analysis::BoundSource::Policy,
                     start: 20.,
                     lower: Some(19.),
                     upper: Some(21.)

@@ -127,6 +127,7 @@ fn parameter(p: Param) -> Parameter {
             start,
             lower,
             upper,
+            ..
         } => Parameter {
             initial: start,
             lower: lower.unwrap_or(f64::NEG_INFINITY),
@@ -291,6 +292,7 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
         selection,
         provenance: input.provenance.clone(),
         covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
+        default_bound_parameters: crate::report::policy_hits(input.settings, &estimates),
         estimates,
         statistic: Statistic::Deviance(2. * f.half_deviance),
         degrees_of_freedom: f.degrees_of_freedom,
