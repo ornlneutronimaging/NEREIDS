@@ -27,3 +27,46 @@ let provenance = InstrumentResponse::NoBroadening.provenance();
 let result = PredictionReport { predicted: vec![1.0, 0.9], provenance };
 assert_eq!(result.predicted.len(), 2);
 ```
+
+## count_correlations
+
+```rust
+use nereids_analysis::{Dataset, Selection, count_correlations};
+let run = |d: &Dataset| count_correlations(d, &Selection::Region(vec![]), &[], &vec![false; d.shape().0]);
+```
+
+## CountCorrelations
+
+```rust
+let arms = |c: nereids_analysis::CountCorrelations| (c.sample, c.open);
+```
+
+## fold_bins
+
+```rust
+let bins = |c: &nereids_analysis::CountCorrelations| c.fold_bins.iter().sum::<usize>();
+```
+
+## Correlation
+
+```rust
+let estimate = |c: &nereids_analysis::Correlation| (c.value, c.standard_error);
+```
+
+## lag
+
+```rust
+let next_bin = |c: &nereids_analysis::Correlation| c.lag == 1;
+```
+
+## pairs
+
+```rust
+let support = |row: &nereids_analysis::Correlation| (row.pair.clone(), row.pairs);
+```
+
+## method
+
+```rust
+let definition = |report: &nereids_analysis::CountCorrelations| report.method.clone();
+```
