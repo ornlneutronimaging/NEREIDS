@@ -79,3 +79,28 @@ let info = fe.subset_info().unwrap();
 assert_eq!(info.omitted, [(26, 56)]);
 assert_eq!(info.density_scale(), 1.0);
 ```
+
+## ReleaseFailure
+
+```rust
+use nereids_core::records::{BoundEffect, ReleaseFailure};
+let effects = BoundEffect::check("temperature", 30., Some(1.), &[(0, 1.)], None);
+assert_eq!(effects[0].reason, ReleaseFailure::Indeterminate);
+```
+
+## term
+
+```rust
+use nereids_core::records::BoundEffect;
+let effects = BoundEffect::check("floor", 1., Some(1.), &[(0, 1.)], None);
+assert_eq!(effects[0].term, "floor");
+```
+
+## reason
+
+```rust
+use nereids_core::records::{BoundEffect, ReleaseFailure};
+let c = [vec![2., 1.], vec![1., 1.]];
+let effects = BoundEffect::check("floor", 2., Some(1.), &[(0, 1.)], Some(&c));
+assert_eq!(effects[0].reason, ReleaseFailure::Sensitive);
+```
