@@ -9,6 +9,13 @@ pub enum JointRole {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum JointAcceptance {
+    Score,
+    Likelihood,
+    Snap,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum JointStop {
     Stationary,
     Roundoff,
@@ -63,6 +70,8 @@ pub struct JointReport {
     pub grid: GridDiagnostics,
     pub termination: JointStop,
     pub iterations: usize,
+    #[serde(default)]
+    pub accepted_steps: Option<Vec<JointAcceptance>>,
     pub score_norm: f64,
     pub damped_pixels: usize,
     pub max_damping: f64,
@@ -255,6 +264,10 @@ impl JointReport {
             || self.no_counts.iter().any(|&k| k >= self.pixel_count)
             || self.excluded.len().checked_add(self.pixels.len()) != Some(self.pixel_count)
             || self.score_norm < 0.
+            || self
+                .accepted_steps
+                .as_ref()
+                .is_some_and(|a| a.len() != self.iterations)
             || self.max_damping < 0.
             || self.damped_pixels > self.pixels.len()
             || (self.max_damping == 0.) != (self.damped_pixels == 0)

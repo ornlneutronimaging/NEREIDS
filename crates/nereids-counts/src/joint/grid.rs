@@ -242,6 +242,10 @@ fn refine_to(
                     end.mark(&models[i], &mut fit.x[i], &layout, &mut fit.step.local[i]);
                 }
             }
+            if let Some(p) = &previous {
+                fit.accepted_steps
+                    .splice(..0, p.accepted_steps.iter().copied());
+            }
             total += fit.iterations;
             fit.iterations = total;
 

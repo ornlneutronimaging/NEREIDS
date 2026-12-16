@@ -1,7 +1,7 @@
 use super::*;
 use crate::records::{
-    Bound, GridDiagnostics, JointArchive, JointPixel, JointReport, JointRole, JointStop,
-    JointValue, MapReport,
+    Bound, GridDiagnostics, JointAcceptance, JointArchive, JointPixel, JointReport, JointRole,
+    JointStop, JointValue, MapReport,
 };
 
 pub(super) fn round_trip() {
@@ -71,6 +71,7 @@ pub(super) fn round_trip() {
         },
         termination: JointStop::Roundoff,
         iterations: 5,
+        accepted_steps: Some(vec![JointAcceptance::Likelihood; 5]),
         score_norm: 1.,
         data_do_not_determine: vec!["slope".into()],
         no_counts: vec![],
@@ -86,6 +87,7 @@ pub(super) fn round_trip() {
         .into();
     let bytes = serde_json::to_vec(&JointArchive::V1(partial.clone())).unwrap();
     let JointArchive::V1(again) = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(again.accepted_steps, partial.accepted_steps);
     assert_eq!(again.excluded, partial.excluded);
     assert_eq!(again.shared_pixel_count, 1);
     partial.shared_pixel_count = 4;
@@ -127,6 +129,7 @@ pub(super) fn round_trip() {
         assert_eq!(j.shared_pixel_count, 1);
         assert_eq!(j.bounds_changed, None);
         assert_eq!(j.termination, JointStop::Roundoff);
+        assert_eq!(j.accepted_steps, Some(vec![JointAcceptance::Likelihood; 5]));
     }
     let mut bad = snap.reports.map.take().unwrap();
     let Some(JointArchive::V1(j)) = &mut std::sync::Arc::make_mut(&mut bad).joint else {

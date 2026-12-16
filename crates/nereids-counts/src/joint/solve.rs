@@ -4,6 +4,7 @@ use super::score::Terms;
 use super::step::{Step, dot};
 use super::*;
 use crate::{CountsTermination, FitControl};
+use nereids_core::records::JointAcceptance;
 
 #[derive(Debug)]
 pub(super) enum Reason {
@@ -41,11 +42,29 @@ pub(super) struct Solution {
     pub(super) termination: CountsTermination,
     pub(super) iterations: usize,
     pub(super) deviance: f64,
+    pub(super) accepted_steps: Vec<JointAcceptance>,
     pub(super) damped_pixels: usize,
     pub(super) max_damping: f64,
     pub(super) unresolved: Vec<(Option<usize>, usize)>,
     pub(super) damping: Vec<f64>,
     pub(super) losses: Vec<f64>,
+}
+
+fn change_resolution(t: &[Terms], trial: &[Terms]) -> f64 {
+    let sensitivity = |y: f64, mu: f64| {
+        if mu > 0. {
+            (1. - y / mu).abs() * (mu.next_up() - mu)
+        } else {
+            0.
+        }
+    };
+    let mut norm = 0_f64;
+    for (p, q) in t.iter().zip(trial) {
+        for (&(y, a), &(_, b)) in p.observations.iter().zip(&q.observations) {
+            norm = norm.hypot(sensitivity(y, a) + sensitivity(y, b));
+        }
+    }
+    4. * norm
 }
 
 fn resolution(t: &[Terms]) -> f64 {
@@ -99,6 +118,7 @@ impl Layout {
             pixel: Some(i),
             ..e.into()
         })?;
+        let mut accepted_steps = Vec::new();
         let (mut damped_pixels, mut max_damping) = (0, 0.);
         for iterations in 0..=control.max_iterations {
             let deviance = 2. * t.iter().map(|r| r.loss).sum::<f64>();
@@ -127,6 +147,7 @@ impl Layout {
                     .map_err(|(i, e)| fail(Reason::Model(e), i))?;
                 return Ok(Solution {
                     unresolved,
+                    accepted_steps,
                     x,
                     step,
                     iterations,
@@ -146,12 +167,13 @@ impl Layout {
                 return Err(fail(Reason::Limit, None));
             }
             if done {
+                accepted_steps.push(JointAcceptance::Snap);
                 (damped_pixels, max_damping) = (0, 0.);
                 t = profile(&full).map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?;
                 x = full;
                 continue;
             }
-            let near = 0.5 * step.lambda.powi(2) <= resolution(&t);
+            let near = step.lambda <= 1e-3;
             (damped_pixels, max_damping) = (0, 0.);
             if damping.iter().any(|&x| x > 0.) {
                 let delta = self
@@ -176,17 +198,21 @@ impl Layout {
             }
             let mut accepted = None;
             let mut invalid = None;
-            for k in 0..if near { 1 } else { 40 } {
+            for k in 0..40 {
                 let v = self.trial(&x, &step, 0.5_f64.powi(k));
-                let slope = t
+                let displacement: Matrix = v
                     .iter()
-                    .zip(&v)
                     .zip(&x)
-                    .map(|((p, a), b)| {
-                        let d: Vec<_> = a.iter().zip(b).map(|(u, v)| u - v).collect();
-                        dot(&p.score, &d)
-                    })
-                    .sum::<f64>();
+                    .map(|(a, b)| a.iter().zip(b).map(|(u, v)| u - v).collect())
+                    .collect();
+                let derivative = |terms: &[Terms]| {
+                    terms
+                        .iter()
+                        .zip(&displacement)
+                        .map(|(p, d)| dot(&p.score, d))
+                        .sum::<f64>()
+                };
+                let slope = derivative(&t);
                 if slope <= 0. || !slope.is_finite() {
                     break;
                 }
@@ -198,16 +224,43 @@ impl Layout {
                     }
                     Err((i, e)) => return Err(fail(Reason::Model(e), Some(i))),
                 };
-                let accept = if near {
-                    self.step(&v, &next)
-                        .map_err(|(i, e)| fail(Reason::Model(e), i))?
-                        .lambda
-                        <= 0.5 * step.lambda
-                } else {
-                    let gain: f64 = t.iter().zip(&next).map(|(a, b)| a.improvement(b)).sum();
-                    gain.is_finite() && gain >= 1e-4 * slope
+                let threshold = 1e-4 * slope;
+                let by_score = near && {
+                    let gain = 0.5 * (slope + derivative(&next));
+                    gain.is_finite()
+                        && gain >= threshold
+                        && self
+                            .step(&v, &next)
+                            .map_err(|(i, e)| fail(Reason::Model(e), i))?
+                            .lambda
+                            <= 0.5 * step.lambda
                 };
-                if accept {
+                let by_likelihood = || {
+                    if near {
+                        let cost = t
+                            .iter()
+                            .zip(&displacement)
+                            .map(|(p, d)| {
+                                p.rows
+                                    .iter()
+                                    .map(|row| dot(&row[..d.len()], d).powi(2))
+                                    .sum::<f64>()
+                            })
+                            .sum::<f64>();
+                        let predicted = slope - 0.5 * cost;
+                        if !predicted.is_finite() || predicted <= change_resolution(&t, &next) {
+                            return false;
+                        }
+                    }
+                    let gain: f64 = t.iter().zip(&next).map(|(a, b)| a.improvement(b)).sum();
+                    gain.is_finite() && gain >= threshold
+                };
+                if by_score || by_likelihood() {
+                    accepted_steps.push(if by_score {
+                        JointAcceptance::Score
+                    } else {
+                        JointAcceptance::Likelihood
+                    });
                     if !self.local.is_empty() {
                         for (i, mu) in damping.iter_mut().enumerate() {
                             let mut center = x[i].clone();
@@ -260,16 +313,66 @@ pub(crate) fn check_solve() {
             })
         })
     };
+    let pair = |x: f64| {
+        let mut a = Terms::zero(1);
+        let offset = 16777216.;
+        let mu = (offset + 10000. + 1.000003 * x) - offset;
+        a.observe(10100., mu, &[1.000003], &[p]).unwrap();
+        a.observe(10100., 10000. - x, &[-1.], &[p]).unwrap();
+        a
+    };
+    let initial = pair(0.);
+    let d = 0.00014999955;
+    assert!(initial.improvement(&pair(d)) < 0.);
+    let answer = l
+        .solve(vec![vec![0.]], &FitControl::new(1), |_, x| Ok(pair(x[0])))
+        .unwrap();
+    assert!((answer.x[0][0] - d).abs() < 1e-12);
+    assert_eq!(answer.accepted_steps, [JointAcceptance::Score]);
+    let adverse = l.solve(vec![vec![0.]], &ctl, |_, x| {
+        let (a, r) = if x[0] == 0. {
+            (1., 2e-6)
+        } else {
+            (8., -0.75e-6)
+        };
+        Ok(Terms {
+            rows: vec![vec![a, r]],
+            score: vec![a * r],
+            loss: 1.,
+            observations: vec![(0., 1e6)],
+        })
+    });
+    let stopped = adverse.err().unwrap();
+    assert_eq!(stopped.x[0], [0.]);
+    assert_eq!(stopped.deviance, Some(2.));
+    assert!(stopped.excluded.is_empty() && stopped.pixel.is_none());
+    assert!(matches!(
+        stopped,
+        Stop {
+            reason: Reason::NoProgress,
+            iterations: 0,
+            ..
+        }
+    ));
+    let armijo = l
+        .solve(vec![vec![0.]], &ctl, |_, x| {
+            let r = 2e-6 - 1.51 * x[0];
+            Ok(Terms {
+                rows: vec![vec![1., r]],
+                score: vec![r],
+                loss: 1. - 2e-6 * x[0] + 0.755 * x[0] * x[0],
+                observations: vec![],
+            })
+        })
+        .unwrap();
+    assert_eq!(armijo.accepted_steps[0], JointAcceptance::Likelihood);
     let fit = solve(1.).unwrap();
     assert_eq!(fit.iterations, 1);
     assert_eq!(fit.termination, CountsTermination::Stationary);
     assert_eq!(fit.x[0], [2e-6]);
-    let stop = solve(2.).err().unwrap();
-    assert!(matches!(stop.reason, Reason::NoProgress));
-    assert_eq!(stop.x[0], [0.]);
-    assert_eq!(stop.iterations, 0);
-    assert!(stop.excluded.is_empty() && stop.pixel.is_none());
-    assert_eq!(stop.deviance, Some(2.));
+    let shorter = solve(2.).unwrap();
+    assert_eq!(shorter.x[0], [1e-6]);
+    assert_eq!(shorter.accepted_steps, [JointAcceptance::Score]);
     let stuck = l
         .solve(vec![vec![1e20]], &ctl, |_, _| {
             Ok(Terms {

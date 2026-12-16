@@ -154,6 +154,7 @@ pub(in crate::joint) fn fit(
             CountsTermination::Roundoff => JointStop::Roundoff,
         },
         iterations: s.iterations,
+        accepted_steps: Some(s.accepted_steps),
         score_norm: s.step.lambda,
         damped_pixels: s.damped_pixels,
         max_damping: s.max_damping,
@@ -237,6 +238,10 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     let m = fit(&pixels, &cfg, &cal, &roles, &FitControl::new(100)).unwrap();
     let bytes = serde_json::to_vec(&JointArchive::V1(m)).unwrap();
     let JointArchive::V1(m) = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(m.accepted_steps.as_ref().unwrap().len(), m.iterations);
+    let mut invalid = m.clone();
+    invalid.accepted_steps = Some(vec![]);
+    assert!(invalid.iterations > 0 && invalid.validate().is_err());
     let mut invalid = m.clone();
     invalid.damped_pixels = invalid.pixel_count + 1;
     assert!(invalid.validate().is_err());
