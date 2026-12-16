@@ -361,8 +361,25 @@ fn report(
                 residuals: f.residuals,
             },
         );
+        let mut sensitivity = f.sensitivity;
+        if let Some(scores) = &mut sensitivity
+            && report.termination == STATIONARY
+            && let Ok(reference) = deviance_reference(&report)
+            && let Statistic::Deviance(value) = report.statistic
+            && reference.spread > 0.
+            && value > reference.mean + 3. * reference.spread
+        {
+            let ratio = report
+                .statistic
+                .reduced(report.degrees_of_freedom)
+                .map(|x| format!("Deviance per degree of freedom is {x:.2}."))
+                .unwrap_or_else(|| "No degrees of freedom remain.".into());
+            scores.cautions.insert(0, format!(
+                "High deviance. {ratio} Counts may depend on each other, or the model may not describe the spectrum. Check the residuals. Structure at the resonance lines points to a model mismatch. Neither error accounts for model bias."
+            ));
+        }
         if let Some(counts) = &mut report.counts {
-            Arc::make_mut(counts).sensitivity = f.sensitivity;
+            Arc::make_mut(counts).sensitivity = sensitivity;
         }
     }
     report

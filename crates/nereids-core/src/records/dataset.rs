@@ -47,7 +47,7 @@ pub struct SpectrumData {
     pub pixels: usize,
 }
 
-pub const PIXEL_MEAN_WARNING: &str = "Region spectrum is a mean of pixel transmissions. Without counts, low-count bias cannot be checked.";
+pub const PIXEL_MEAN_WARNING: &str = "This region averages pixel transmissions. The low-count bias of individual ratios cannot be checked from their mean.";
 
 impl Dataset {
     pub fn shape(&self) -> (usize, usize, usize) {

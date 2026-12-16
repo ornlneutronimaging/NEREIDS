@@ -168,6 +168,9 @@ fn support(f: &FitReport, counts: &CountSpectra, s: &crate::records::CountSensit
         residuals[i].is_some()
             && (counts.sample.get(i) != Some(&0) || counts.open.get(i) != Some(&0) || background(i))
     };
+    if let Some(indices) = &s.excluded {
+        return indices.iter().copied().eq((0..n).filter(|&i| !included(i)));
+    }
     s.bins == (0..n).filter(|&i| included(i)).count()
         && (1..=2).all(|lag| {
             s.pairs[lag - 1]

@@ -14,6 +14,8 @@ def check(isotope, times, y):
         fit = nereids.fit_transmission(times, y, sigma, isotope, **options)
     assert len(caught) == 1
     assert fit.low_count_warning == str(caught[0].message) == _fit_result_summary(fit, ["Fe"])["low_count_warning"]
+    messages = fit.error_summary["cautions"]
+    assert messages.count(fit.low_count_warning) == messages.count(fit.weight_warning) == 1
     assert "biased upward" in fit.low_count_warning and "smooth or independent" in fit.low_count_warning
     cube = np.broadcast_to(y[:, None, None], (len(y), 1, 4))
     errors = np.stack([sigma, sigma * np.sqrt(.003), np.full_like(y, .15), sigma], axis=-1)[:, None]

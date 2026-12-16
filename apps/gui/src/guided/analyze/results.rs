@@ -244,9 +244,21 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
 pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
     use nereids_analysis::{Bound, EstimateRole};
     let report = result.report.as_deref();
+    let pixel = report.is_some_and(|r| {
+        r.pixel_checks.is_some()
+            || (state.map_cursor.is_some()
+                && matches!(r.selection, nereids_analysis::Selection::Pixel(..)))
+    });
     ui.horizontal_wrapped(|ui| {
         let (label, color) = crate::guided::result_widgets::fit_status(ui, result);
         let mark = if label == "Converged" { "✓" } else { "⚠" };
+        let label = if label == "Converged"
+            && report.is_some_and(|r| r.counts.as_ref().is_some_and(|c| c.sensitivity.is_some()))
+        {
+            "Optimizer converged"
+        } else {
+            label
+        };
         ui.label(
             egui::RichText::new(format!("{mark} {label}"))
                 .color(color)
@@ -281,13 +293,26 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         .striped(true)
         .spacing([20., 6.])
         .show(ui, |ui| {
-            for header in ["Quantity", "Value ± error", "Unit", "Setting", "At bound"] {
+            let label = match report {
+                Some(r) if r.statistic.half_deviance().is_some() => {
+                    if pixel {
+                        "Value ± Poisson-model SE"
+                    } else {
+                        "Value ± Poisson-model SE\nRobust SE (sensitivity)"
+                    }
+                }
+                Some(r) if r.errors_scaled_by_residual_variance => "Value ± Residual-scaled SE",
+                Some(_) => "Value ± Supplied-error SE",
+                None => "Value ± error",
+            };
+            for header in ["Quantity", label, "Unit", "Setting", "At bound"] {
                 ui.strong(header);
             }
             ui.end_row();
             if let Some(report) = report {
                 let groups = &report.provenance.settings.spectrum.groups;
-                for e in &report.estimates {
+                let sensitivity = report.counts.as_ref().and_then(|c| c.sensitivity.as_ref());
+                for (i, e) in report.estimates.iter().enumerate() {
                     let group = groups
                         .iter()
                         .find(|g| EstimateRole::Density(g).name() == e.name);
@@ -311,13 +336,43 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     };
                     let quantity = q::for_unit(unit);
                     let fixed = e.bound == Bound::Fixed;
-                    let value = if fixed {
+                    let estimate = if fixed {
                         quantity.value(e.value)
                     } else {
                         quantity.estimate(e.value, e.standard_error)
                     };
                     ui.label(name);
-                    ui.monospace(value);
+                    if !pixel && report.statistic.half_deviance().is_some() {
+                        let mut value = String::new();
+                        if let Some(target) = sensitivity.and_then(|s| s.targets.get(i)) {
+                            value += &target
+                                .robust_se
+                                .map(|x| quantity.uncertainty(e.value, x))
+                                .unwrap_or_else(|| {
+                                    target
+                                        .reason
+                                        .clone()
+                                        .unwrap_or_else(|| "Unavailable".into())
+                                });
+                            if let Some(b) = target.effective_bins {
+                                value += &format!(" ({b:.1} effective bins)");
+                            }
+                            if sensitivity.is_some_and(|s| s.provisional)
+                                && let Some(h) = target.imbalance
+                            {
+                                value += &format!(" · score imbalance {h:.3e}");
+                            }
+                        } else {
+                            value += "No stored count scores";
+                        }
+                        ui.vertical(|ui| {
+                            ui.set_max_width(255.);
+                            ui.monospace(estimate);
+                            ui.add(egui::Label::new(value).wrap());
+                        });
+                    } else {
+                        ui.monospace(estimate);
+                    }
                     ui.label(unit);
                     ui.label(if report.undetermined.contains(&e.name) {
                         "Undetermined"
@@ -375,6 +430,29 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 }
             }
         });
+    if let Some(r) = report {
+        if let Some(s) = r.counts.as_ref().and_then(|c| c.sensitivity.as_ref()) {
+            ui.label(format!(
+                "{} included bins · {} and {} pairs at lags one and two",
+                s.bins, s.pairs[0], s.pairs[1]
+            ));
+            for note in &s.cautions {
+                ui.label(note);
+            }
+        }
+        if !r.provenance.calibration_transfer.errors.is_empty() {
+            ui.label(
+                "For a counts reference, calibration errors assume independent reference counts.",
+            );
+        }
+        for err in &r.provenance.calibration_transfer.errors {
+            ui.label(format!(
+                "Calibration SE for {} · {}",
+                err.name,
+                q::NUMBER.value(err.standard_error)
+            ));
+        }
+    }
     if let Some(r) = report
         && r.bound_parameters().next().is_some()
     {
@@ -425,10 +503,7 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         }
     }
     if let Some(r) = report {
-        if nereids_analysis::missing_residual_scale(r)
-            || r.pixel_checks.is_some()
-            || state.map_cursor.is_some()
-        {
+        if pixel || nereids_analysis::missing_residual_scale(r) {
             for note in nereids_analysis::pixel_error_notes(r) {
                 ui.label(note);
             }
