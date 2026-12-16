@@ -50,11 +50,6 @@ impl Orbital {
         } else {
             None
         };
-        if !(matches!(range.naps, 0 | 1) || range.naps == 2 && range.ap_table.is_some()) {
-            return Err(CrossSectionError::InvalidData(
-                "unsupported resolved NRO and NAPS combination",
-            ));
-        }
         if !group.resonances.is_empty() {
             if let Some(t) = table {
                 if t.points.iter().any(|&(_, r)| r <= 0.) {
