@@ -1415,7 +1415,7 @@ source = "Constant attenuation exp(-0.2) with exposure ratio two and per-arm add
 
 ["nereids-counts::model_tests::map_and_invalid_acquisitions"]
 kind = "closed-form"
-source = "A zero total provides no binomial information. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. At constant cross section 2 and zero slope the density variance is (1/160 + 1/200)/4. A decreasing log energy with increasing observed ratio pins the slope at zero. Two completed fits report (2, 2). With three regions, cancellation before the last region retains two regional outcomes, including the masked region error."
+source = "A zero total provides no binomial information. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. At constant cross section 2 and zero slope the density variance is (1/160 + 1/200)/4. A decreasing log energy with increasing observed ratio pins the slope at zero. Two completed fits report (2, 2). Both free temperature starts report the same completed pixel count. Doppler width varies with the square root of temperature. From 300 K in [0,900] K the farther endpoint is zero. Opposite endpoints give distinct starts for both [4,100] and [200,1000] K. A stationary fit wins at equal loss. A deviance gain of one on the finer grid replaces the first fit, while a gain of one millionth or a failed retry retains it. A successful retry replaces a failed first fit. With three regions, cancellation before the last region retains two regional outcomes, including the masked region error."
 
 ["nereids-physics::resolution::tests::prepared_rows_match_plain_at_window_edges"]
 kind = "consistency"
