@@ -56,7 +56,14 @@ impl TransmissionModel<'_> {
             return Err(ModelError::DifferenceStep(c.name.clone()));
         }
         let moderator = matches!(self.layout.instrument, Instrument::Moderator(_));
-        if moderator && matches!(c.role, Role::Resolution(4 | 5)) && !c.variance && x == 0. {
+        // The identity point grid has linear interpolation corners. A symmetric pulse has zero slope at zero.
+        let gaussian_point = self.edges.is_none()
+            && matches!(self.layout.instrument, Instrument::Gaussian(_))
+            && matches!(c.role, Role::Resolution(0 | 1));
+        if x == 0.
+            && !c.variance
+            && (gaussian_point || moderator && matches!(c.role, Role::Resolution(4 | 5)))
+        {
             return Ok(vec![0.; self.times_us.len()]);
         }
         let shared;
