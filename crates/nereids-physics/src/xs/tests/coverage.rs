@@ -73,6 +73,33 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
     let error = CrossSectionPlan::new(&data).err().unwrap().to_string();
     assert!(error.contains("invalid AP radius inf fm"), "{error}");
     let file = include_str!("../../../../../tests/data/synthetic/lrf1_urr_roundtrip.endf");
+    for lrf in [1, 2] {
+        let mut decoded = parse_endf(file).unwrap();
+        let urr = decoded.ranges[1].urr.as_mut().unwrap();
+        urr.lrf = lrf;
+        urr.l_groups[0].l = 1;
+        for naps in [-1, 2, 3] {
+            decoded.ranges[1].naps = naps;
+            let error = CrossSectionPlan::new(&decoded)
+                .err()
+                .expect("invalid unresolved NAPS");
+            assert_eq!(
+                error.to_string(),
+                format!("U-233 File 2 range [600, 30000] eV: unsupported NRO=0, NAPS={naps}")
+            );
+        }
+        decoded.ranges[1].naps = 1;
+        let urr = decoded.ranges[1].urr.as_mut().unwrap();
+        urr.self_shielding_only = lrf == 2;
+        urr.lrf = 3;
+        let error = CrossSectionPlan::new(&decoded)
+            .err()
+            .expect("invalid unresolved LRF");
+        assert_eq!(
+            error.to_string(),
+            "U-233 File 2 range [600, 30000] eV: unsupported unresolved LRF=3"
+        );
+    }
     for zero in [" 0.000000+0", "-0.000000+0"] {
         let parsed = parse_endf(&file.replace(" 9.693100-1", zero)).unwrap();
         let mut decoded = parse_endf(file).unwrap();
@@ -82,6 +109,8 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
             let xs = plan.evaluate_one(4242.640687).unwrap();
             assert!((xs.capture / 16.61564 - 1.).abs() < 0.003);
             data.ranges[1].naps = 1;
+            let s = CrossSectionPlan::new(&data).expect("s wave with zero radius");
+            assert_eq!(s.evaluate_one(4242.640687).unwrap().capture, xs.capture);
             data.ranges[1].urr.as_mut().unwrap().l_groups[0].l = 1;
             let data = &data;
             let error = CrossSectionPlan::new(data).err().unwrap();
