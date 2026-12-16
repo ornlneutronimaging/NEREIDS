@@ -197,6 +197,7 @@ pub(super) fn round_trip() {
     ];
     settings.extend([(0., Some(0.), Some(0.)); 7]);
     joint.inputs = Some(crate::records::JointInputs {
+        mean_cache: None,
         settings,
         reference: Some(4.),
         evaluations: vec![vec![("Fe-56".into(), 1., "a".repeat(32))]],

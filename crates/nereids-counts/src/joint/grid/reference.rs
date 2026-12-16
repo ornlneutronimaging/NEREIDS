@@ -79,6 +79,7 @@ pub(crate) fn check_reference(
         }
         let f = refine_to(
             tolerance,
+            MEAN_LIMIT,
             &pixels,
             &cfg,
             &cal,

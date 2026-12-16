@@ -106,6 +106,7 @@ fn settings(
     let resolved = crate::fit::initial_moderator(cfg, cal)?;
     let moderator = cfg.moderator.as_ref().map(|m| m.shape.map(|p| p.initial));
     Ok(JointInputs {
+        mean_cache: None,
         settings: parameters
             .iter()
             .map(|p| {
@@ -134,6 +135,7 @@ pub(super) fn inputs(
     control: &FitControl<'_>,
 ) -> Result<JointInputs, CountsError> {
     let mut inputs = settings(cfg, cal, pixels[r.roster.included[0]].as_ref().unwrap())?;
+    inputs.mean_cache = Some(r.mean_cache.clone());
     inputs.max_iterations = control.max_iterations;
     inputs.grid_tolerance = r.tolerance;
     inputs.pixels = r

@@ -15,7 +15,11 @@ enum GridStatus {
     },
 }
 
+use nereids_core::records::MeanCache;
+const MEAN_LIMIT: u64 = 8 << 30;
+
 struct GridFit {
+    mean_cache: MeanCache,
     roster: Roster,
     solution: Solution,
     level: usize,
@@ -122,11 +126,12 @@ fn refine(
     roles: &[Role],
     control: &FitControl<'_>,
 ) -> Result<GridFit, Stop> {
-    refine_to(GRID_TOLERANCE, pixels, cfg, cal, roles, control)
+    refine_to(GRID_TOLERANCE, MEAN_LIMIT, pixels, cfg, cal, roles, control)
 }
 
 fn refine_to(
     tolerance: f64,
+    limit_bytes: u64,
     pixels: &[Option<CountsData>],
     cfg: &CountsConfig,
     cal: &Calibration,
@@ -134,6 +139,20 @@ fn refine_to(
     control: &FitControl<'_>,
 ) -> Result<GridFit, Stop> {
     let roster = Roster::new(pixels, cfg)?;
+    let required_bytes = roster
+        .included
+        .iter()
+        .try_fold(0u64, |sum, &i| {
+            let d = pixels[i].as_ref().unwrap();
+            let bins = (0..d.open.len()).filter(|&j| d.included(j)).count() as u64;
+            sum.checked_add(bins.checked_mul(32)?)
+        })
+        .ok_or(CountsError::NumericalRange)?;
+    let mean_cache = MeanCache {
+        required_bytes,
+        limit_bytes,
+        cached: required_bytes <= limit_bytes,
+    };
     let result = (|| {
         let poll = |iter| {
             if (control.progress)(iter, f64::NAN, 0.) {
@@ -230,8 +249,34 @@ fn refine_to(
                 }
                 .map(Terms::compact)
             };
+            let means = |i: usize, x: &[f64]| {
+                if ends[i].is_some() {
+                    return evaluate(i, x);
+                }
+                let mut out = Terms::zero(x.len());
+                let (ratios, _) = models[i].evaluate(x, false)?;
+                let d = models[i].data;
+                for (j, pair) in models[i].pairs(x, &ratios, None)?.iter().enumerate() {
+                    if d.included(j) {
+                        let (u, v) = pair.means();
+                        out.observations
+                            .extend([(d.open[j] as f64, u), (d.sample[j] as f64, v)]);
+                    }
+                }
+                Ok(out)
+            };
             let mut fit = layout
-                .solve_with(start, &budget, evaluate, damping)
+                .solve_with(
+                    start,
+                    &budget,
+                    evaluate,
+                    damping,
+                    if mean_cache.cached {
+                        None
+                    } else {
+                        Some(&means)
+                    },
+                )
                 .map_err(|mut stop| {
                     stop.iterations += total;
                     stop.pixel = stop.pixel.map(|k| roster.included[k]);
@@ -289,6 +334,7 @@ fn refine_to(
                         stop
                     })?;
                 return Ok(GridFit {
+                    mean_cache,
                     roster: Roster {
                         included: roster.included.clone(),
                         excluded: roster.excluded.clone(),

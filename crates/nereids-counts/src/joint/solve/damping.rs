@@ -31,6 +31,9 @@ impl Layout {
 }
 
 pub(super) fn update(mu: f64, a: &Terms, b: &Terms, d: &[f64]) -> f64 {
+    update_at(mu, a, a, b, d)
+}
+pub(super) fn update_at(mu: f64, a: &Terms, old: &Terms, b: &Terms, d: &[f64]) -> f64 {
     let curvature = a
         .rows
         .iter()
@@ -38,7 +41,7 @@ pub(super) fn update(mu: f64, a: &Terms, b: &Terms, d: &[f64]) -> f64 {
         .sum::<f64>();
     let predicted = dot(&a.score, d) - 0.5 * curvature;
     let release = || if mu <= 4. * f64::EPSILON { 0. } else { mu / 4. };
-    if predicted <= super::resolution(std::slice::from_ref(a)) {
+    if predicted <= super::resolution(std::slice::from_ref(old)) {
         if mu > 0. && predicted > 0. {
             let gain = 0.5 * (dot(&a.score, d) + dot(&b.score, d));
             if gain.is_finite() && gain > 0.75 * predicted {
@@ -47,7 +50,7 @@ pub(super) fn update(mu: f64, a: &Terms, b: &Terms, d: &[f64]) -> f64 {
         }
         return mu;
     }
-    let actual = a.improvement(b);
+    let actual = old.improvement(b);
     if actual < 0.25 * predicted {
         if mu > 0. {
             return 2. * mu;
@@ -84,6 +87,7 @@ pub(super) fn check(l: &Layout) {
                 })
             },
             vec![initial],
+            None,
         )
         .unwrap()
     };

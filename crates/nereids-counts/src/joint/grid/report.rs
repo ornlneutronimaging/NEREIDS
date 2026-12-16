@@ -45,7 +45,18 @@ pub(in crate::joint) fn assemble(
     roles: &[Role],
     control: &FitControl<'_>,
 ) -> Result<JointReport, Stop> {
-    let r = refine(pixels, cfg, cal, roles, control)?;
+    with_cache(pixels, cfg, cal, roles, control, MEAN_LIMIT)
+}
+
+fn with_cache(
+    pixels: &[Option<CountsData>],
+    cfg: &CountsConfig,
+    cal: &Calibration,
+    roles: &[Role],
+    control: &FitControl<'_>,
+    limit: u64,
+) -> Result<JointReport, Stop> {
+    let r = refine_to(GRID_TOLERANCE, limit, pixels, cfg, cal, roles, control)?;
     let source = inputs::inputs(&r, pixels, cfg, cal, control)?;
     let first = pixels[r.roster.included[0]].as_ref().unwrap();
     let (max_shift, bounds_changed) = match r.status {
@@ -314,6 +325,31 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     flux.normalization[1] = Parameter::fixed(0.);
     let pair = [Some(d.clone()), Some(other.clone())];
     let a = fit(&pair, &flux, &cal, &simple, &FitControl::new(100)).unwrap();
+    let provenance = a.inputs.as_ref().unwrap().mean_cache.as_ref().unwrap();
+    assert!(provenance.cached);
+    assert_eq!(
+        (provenance.required_bytes, provenance.limit_bytes),
+        (160, 8 << 30)
+    );
+    for limit in [159, 160] {
+        let mut test =
+            with_cache(&pair, &flux, &cal, &simple, &FitControl::new(100), limit).unwrap();
+        let cache = test.inputs.as_mut().unwrap().mean_cache.as_mut().unwrap();
+        assert_eq!(cache.cached, limit == 160);
+        *cache = provenance.clone();
+        assert_eq!(
+            serde_json::to_vec(&a).unwrap(),
+            serde_json::to_vec(&test).unwrap()
+        );
+        test.inputs
+            .as_mut()
+            .unwrap()
+            .mean_cache
+            .as_mut()
+            .unwrap()
+            .required_bytes += 32;
+        assert!(test.validate().is_err());
+    }
     let run = |threads| {
         fit(
             &pair,

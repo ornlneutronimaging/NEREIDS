@@ -64,7 +64,16 @@ pub struct JointPixel {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct MeanCache {
+    pub required_bytes: u64,
+    pub limit_bytes: u64,
+    pub cached: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct JointInputs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_cache: Option<MeanCache>,
     pub settings: Vec<(f64, Option<f64>, Option<f64>)>,
     pub reference: Option<f64>,
     pub evaluations: Vec<Vec<(String, f64, String)>>,
@@ -471,6 +480,21 @@ impl JointReport {
             return Err("Invalid joint map dimensions or roles.");
         }
         if let Some(v) = &self.inputs {
+            if let Some(cache) = &v.mean_cache {
+                let bytes = self.pixels.iter().try_fold(0u64, |sum, p| {
+                    let bins = self
+                        .edges_us
+                        .len()
+                        .checked_sub(1)?
+                        .checked_sub(p.excluded_bins.len())?;
+                    sum.checked_add((bins as u64).checked_mul(32)?)
+                });
+                if bytes != Some(cache.required_bytes)
+                    || cache.cached != (cache.required_bytes <= cache.limit_bytes)
+                {
+                    return Err("Inconsistent mean cache record.");
+                }
+            }
             if v.settings.len() != self.roles.len()
                 || v.pixels.len() != self.pixels.len()
                 || !v.grid_tolerance.is_finite()

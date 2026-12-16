@@ -95,6 +95,25 @@ pub(super) fn ordered<T: Send>(
     values.into_iter().collect()
 }
 
+pub(super) type Means<'a> = dyn Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync + 'a;
+impl Terms {
+    fn separate(mut self, cache: bool) -> (Self, Box<[f64]>) {
+        let means = if cache {
+            std::mem::take(&mut self.observations)
+                .into_iter()
+                .map(|(_, mu)| mu)
+                .collect()
+        } else {
+            Box::default()
+        };
+        (self.summary(), means)
+    }
+
+    fn summary(mut self) -> Self {
+        self.observations = Vec::new();
+        self
+    }
+}
 impl Layout {
     pub(super) fn solve(
         &self,
@@ -103,7 +122,7 @@ impl Layout {
         evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync,
     ) -> Result<Solution, Stop> {
         let n = x.len();
-        let mut solution = self.solve_with(x, control, &evaluate, vec![0.; n])?;
+        let mut solution = self.solve_with(x, control, &evaluate, vec![0.; n], None)?;
         self.verify(&mut solution, control, evaluate)?;
         Ok(solution)
     }
@@ -123,7 +142,9 @@ impl Layout {
                 iterations: fit.iterations,
                 excluded: vec![],
             };
-            let t = match ordered(control, fit.x.len(), |i| evaluate(i, &fit.x[i])) {
+            let t = match ordered(control, fit.x.len(), |i| {
+                evaluate(i, &fit.x[i]).map(Terms::summary)
+            }) {
                 Ok(t) => t,
                 Err((i, e @ CountsError::WorkerStopped(_))) => {
                     return Err(failed((Some(i), Reason::Model(e))));
@@ -142,6 +163,7 @@ impl Layout {
         control: &FitControl<'_>,
         evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync,
         mut damping: Vec<f64>,
+        means: Option<&Means>,
     ) -> Result<Solution, Stop> {
         if x.is_empty()
             || x.iter().any(|row| {
@@ -156,12 +178,19 @@ impl Layout {
         {
             return Err(CountsError::InvalidInput("Inconsistent map starts.").into());
         }
-        let profile = |v: &Matrix| ordered(control, v.len(), |i| evaluate(i, &v[i]));
-        let mut t = profile(&x).map_err(|(i, e)| Stop {
-            x: x.clone(),
-            pixel: Some(i),
-            ..e.into()
-        })?;
+        let profile = |v: &Matrix, cache| {
+            ordered(control, v.len(), |i| {
+                evaluate(i, &v[i]).map(|t| t.separate(cache))
+            })
+        };
+        let (mut t, mut cached): (Vec<_>, Vec<_>) = profile(&x, means.is_none())
+            .map_err(|(i, e)| Stop {
+                x: x.clone(),
+                pixel: Some(i),
+                ..e.into()
+            })?
+            .into_iter()
+            .unzip();
         let mut accepted_steps = Vec::new();
         let (mut damped_pixels, mut max_damping) = (0, 0.);
         for iterations in 0..=control.max_iterations {
@@ -187,7 +216,11 @@ impl Layout {
             let full = self.trial(&x, &step, 1.);
             let mut finish = full == x;
             if done && !finish {
-                let at = profile(&full).map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?;
+                let at: Vec<_> = profile(&full, false)
+                    .map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?
+                    .into_iter()
+                    .map(|v| v.0)
+                    .collect();
                 let check = self
                     .step(&full, &at)
                     .map_err(|(i, e)| fail(Reason::Model(e), i))?;
@@ -281,8 +314,59 @@ impl Layout {
                 if slope <= 0. || !slope.is_finite() {
                     break;
                 }
-                let next = match profile(&v) {
-                    Ok(next) => next,
+                let candidates = ordered(control, v.len(), |i| {
+                    let trial = evaluate(i, &v[i])?;
+                    let old = if let Some(means) = means {
+                        means(i, &x[i])?
+                    } else {
+                        let mut before = Terms::zero(0);
+                        before.loss = t[i].loss;
+                        if cached[i].len() != trial.observations.len() {
+                            return Err(CountsError::InvalidInput(
+                                "Inconsistent trial bin selection.",
+                            ));
+                        }
+                        before.observations = trial
+                            .observations
+                            .iter()
+                            .zip(&cached[i])
+                            .map(|(&(y, _), &mu)| (y, mu))
+                            .collect();
+                        before
+                    };
+                    let gain = old.improvement(&trial);
+                    let noise = if near {
+                        change_resolution(std::slice::from_ref(&old), std::slice::from_ref(&trial))
+                    } else {
+                        0.
+                    };
+                    let adapt = || {
+                        let mu = damping[i];
+                        let mut center = x[i].clone();
+                        for &j in &self.shared {
+                            center[j] = v[i][j];
+                        }
+                        let d: Vec<_> = v[i].iter().zip(&center).map(|(a, b)| a - b).collect();
+                        if center == v[i] {
+                            return Ok(mu);
+                        }
+                        if center == x[i] {
+                            return Ok(damping::update_at(mu, &t[i], &old, &trial, &d));
+                        }
+                        match evaluate(i, &center) {
+                            Ok(mid) => Ok(damping::update(mu, &mid, &trial, &d)),
+                            Err(CountsError::InvalidBin { .. } | CountsError::NumericalRange) => {
+                                Ok(mu)
+                            }
+                            Err(e) => Err(e),
+                        }
+                    };
+                    let mu = adapt().map_err(|e| (i, e));
+                    let (t, keep) = trial.separate(means.is_none());
+                    Ok((t, (gain, noise, mu, keep)))
+                });
+                let (next, changes): (Vec<_>, Vec<_>) = match candidates {
+                    Ok(next) => next.into_iter().unzip(),
                     Err((i, CountsError::InvalidBin { .. } | CountsError::NumericalRange)) => {
                         invalid = Some(i);
                         continue;
@@ -312,13 +396,14 @@ impl Layout {
                         })
                         .sum::<f64>();
                     let predicted = slope - 0.5 * cost;
-                    !predicted.is_finite() || predicted <= change_resolution(&t, &next)
+                    !predicted.is_finite()
+                        || predicted <= changes.iter().fold(0f64, |n, c| n.hypot(c.1))
                 };
                 if unresolved && derivative(&next) == slope {
                     return Err(fail(Reason::NoProgressAtResolution, None));
                 }
                 let by_likelihood = || {
-                    let gain: f64 = t.iter().zip(&next).map(|(a, b)| a.improvement(b)).sum();
+                    let gain: f64 = changes.iter().map(|c| c.0).sum();
                     gain.is_finite() && gain >= threshold
                 };
                 if by_score || (!unresolved && by_likelihood()) {
@@ -327,30 +412,14 @@ impl Layout {
                     } else {
                         JointAcceptance::Likelihood
                     });
-                    if !self.local.is_empty() {
-                        damping = ordered(control, damping.len(), |i| {
-                            let mu = damping[i];
-                            let mut center = x[i].clone();
-                            for &j in &self.shared {
-                                center[j] = v[i][j];
-                            }
-                            let d: Vec<_> = v[i].iter().zip(&center).map(|(a, b)| a - b).collect();
-                            if center == v[i] {
-                                return Ok(mu);
-                            }
-                            if center == x[i] {
-                                return Ok(damping::update(mu, &t[i], &next[i], &d));
-                            }
-                            match evaluate(i, &center) {
-                                Ok(mid) => Ok(damping::update(mu, &mid, &next[i], &d)),
-                                Err(
-                                    CountsError::InvalidBin { .. } | CountsError::NumericalRange,
-                                ) => Ok(mu),
-                                Err(e) => Err(e),
-                            }
-                        })
-                        .map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?;
-                    }
+                    let updates: Result<Vec<_>, _> = changes
+                        .into_iter()
+                        .map(|(_, _, mu, keep)| mu.map(|value| (value, keep)))
+                        .collect();
+                    (damping, cached) = updates
+                        .map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?
+                        .into_iter()
+                        .unzip();
                     accepted = Some((v, next));
                     break;
                 }
