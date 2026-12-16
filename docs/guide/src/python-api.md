@@ -393,6 +393,22 @@ weights for the two profiled count means. It assumes independent reference
 and sample data. Inspect `status` for unavailable or unreliable estimates.
 For maps, replay a pixel with its observed data to compute its contribution.
 
+In **Calibrate from a reference sample**, enter the reference temperature
+and each density. Use the error fields for their standard uncertainties.
+Clear a field to leave the uncertainty unspecified. A blank field never
+supplies a zero. Recalibrate and fit again after changing these inputs.
+
+Expand **Checks and error details** to see the estimated shifts for a
+1% increase in each reference density and a 1 K increase in reference
+temperature. A shift describes sensitivity. An error contribution also
+requires an uncertainty and a reliable response to the reference change.
+
+The map summary reports the standard deviation across fitted pixels.
+The projected shift estimates how much that spread could bias a pooled fit.
+Compare smaller regions if the shift exceeds half a statistical standard
+error. Noise contributes to the spread. Independent spatial information
+is needed to establish uneven thickness.
+
 At calibration, optionally supply `reference_density_uncertainties` in atoms/barn
 (one standard uncertainty or `None` per component) and
 `reference_temperature_uncertainty_k` in K. In the analysis API these are
