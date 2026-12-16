@@ -1,3 +1,5 @@
+mod correlations;
+pub use correlations::{Correlation, CountCorrelations, count_correlations};
 mod axis;
 pub mod calibration;
 mod dataset;

@@ -28,6 +28,7 @@ fn transmission() -> Dataset {
 
 #[test]
 fn detector_clock_and_selection() {
+    crate::correlations::check(transmission());
     let scale = EnergyScale {
         t0_us: 3.,
         flight_path_m: 12.,
