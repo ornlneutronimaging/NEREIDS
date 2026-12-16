@@ -30,10 +30,8 @@ impl BinResponse {
             .iter()
             .map(|&(t, _)| t - scale.t0_us)
             .collect();
-        if !features.is_empty() {
-            let nominal = EnergyScale::nominal(scale.flight_path_m);
-            knots.extend(source_breaks.iter().map(|&e| nominal.tof_us(e)));
-        }
+        let nominal = EnergyScale::nominal(scale.flight_path_m);
+        knots.extend(source_breaks.iter().map(|&e| nominal.tof_us(e)));
         let q = resolution.stencil_quadrature(
             &flight,
             &knots,

@@ -45,11 +45,17 @@ fn rate_and_included_bins() {
     let model = Rate(vec![1.]);
     let fine = Rate(vec![1.01]);
     let bounded = fit_poisson(&model, &counts, &[2.], &[(0., 2.)]).unwrap();
-    let shift = crate::fit::grid_shift(&model, &fine, &counts, &bounded).unwrap();
+    let shift = crate::fit::grid_shift(&model, &fine, &counts, &bounded, 1.).unwrap();
     assert_eq!(shift, None);
     let interior = fit_poisson(&model, &counts, &[2.], &[(0., 10.)]).unwrap();
-    let shift = crate::fit::grid_shift(&model, &model, &counts, &interior).unwrap();
+    let shift = crate::fit::grid_shift(&model, &model, &counts, &interior, 1.).unwrap();
     assert_eq!(shift, Some(0.));
+    let model = Rate(vec![1., 1.]);
+    let counts = [Some(10000); 2];
+    let fit = fit_poisson(&model, &counts, &[10000.], &[(0., 20000.)]).unwrap();
+    let change =
+        crate::fit::grid_shift(&model, &Rate(vec![0.75, 1.25]), &counts, &fit, 1.).unwrap();
+    close(change.unwrap(), 2. * (100. - 7500_f64.sqrt()), 1e-12);
 }
 
 struct Arms {

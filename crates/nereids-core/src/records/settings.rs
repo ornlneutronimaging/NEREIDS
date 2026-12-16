@@ -219,6 +219,7 @@ impl FitSettings {
         progress: &'a dyn Fn(usize, f64, f64) -> bool,
     ) -> crate::solver::FitControl<'a> {
         crate::solver::FitControl {
+            relative_weights: false,
             max_iterations: self.max_iterations,
             threads: self.threads,
             progress,

@@ -79,8 +79,23 @@ impl WorkingGrid {
                 }
             }
         }
+        self.insert_breaks(&extra);
+    }
+
+    /// Include interior tabulation knots on a nontrivial convolution grid.
+    pub fn insert_breaks(&mut self, knots: &[f64]) {
+        if self.is_identity() || self.energies.len() < 2 {
+            return;
+        }
+        let lo = self.energies[0];
+        let hi = self.energies[self.energies.len() - 1];
+        let extra = knots
+            .iter()
+            .copied()
+            .filter(|&e| e > lo && e < hi)
+            .collect::<Vec<_>>();
         if !extra.is_empty() {
-            let data = self.extract(base);
+            let data = self.extract(&self.energies);
             self.quadratic = false;
             self.energies.extend(extra);
             self.energies.sort_unstable_by(f64::total_cmp);
