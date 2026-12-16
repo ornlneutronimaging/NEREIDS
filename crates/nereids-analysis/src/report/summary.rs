@@ -6,10 +6,59 @@ pub struct ErrorSummary {
     pub lines: Vec<String>,
 }
 
-fn reason(reason: &ReleaseFailure) -> &'static str {
-    match reason {
-        ReleaseFailure::Sensitive => "sensitive to a limit",
-        ReleaseFailure::Indeterminate => "release indeterminate",
+fn label(name: &str) -> String {
+    match name {
+        "background coefficient 1" => "background floor".into(),
+        _ => name
+            .strip_prefix("density of ")
+            .map_or_else(|| name.into(), |s| format!("{s} density")),
+    }
+}
+
+fn pixels(n: usize) -> String {
+    if n == 1 {
+        "1 pixel".into()
+    } else {
+        format!("{n} pixels")
+    }
+}
+
+fn limit(name: &str, value: Option<f64>) -> String {
+    match (name, value) {
+        ("temperature", Some(t)) => format!("the {t} K temperature limit"),
+        ("background coefficient 1", Some(0.)) => "the zero background floor".into(),
+        _ => format!("the limit on {}", label(name)),
+    }
+}
+
+fn withheld(name: &str, sensitive: &[String], uncertain: &[String]) -> String {
+    let mut reasons = Vec::new();
+    if !sensitive.is_empty() {
+        reasons.push(format!(
+            "it depended too strongly on {}",
+            sensitive.join(" and ")
+        ));
+    }
+    if !uncertain.is_empty() {
+        reasons.push(format!(
+            "the effect of releasing {} could not be determined",
+            uncertain.join(" and ")
+        ));
+    }
+    format!(
+        "the {} error was withheld because {}.",
+        label(name),
+        reasons.join(" and ")
+    )
+}
+
+fn shape(why: &str) -> &'static str {
+    match why {
+        "large rise" => "the range appears narrower than the error suggests",
+        "small rise" => "the range appears wider than the error suggests",
+        "one-sided at the limit" => "a limit prevents checking this side",
+        "better fit at probe" => "the check found a better fit",
+        _ => "the shape check was unavailable",
     }
 }
 
@@ -18,22 +67,26 @@ pub fn pixel_error_notes(fit: &FitReport) -> Vec<String> {
         return vec!["Pixel error checks not evaluated.".into()];
     };
     let mut notes = vec![];
-    for e in &checks.bound_effects {
-        if let Some(p) = fit.estimates.get(e.target) {
-            notes.push(format!(
-                "{} error withheld ({} for {}).",
-                p.name,
-                reason(&e.reason),
-                e.term
-            ));
+    for (i, p) in fit.estimates.iter().enumerate() {
+        if let Some(sentence) = cause(&p.name, i, &checks.bound_effects, |term| {
+            fit.estimates
+                .iter()
+                .find(|q| q.name == term)
+                .map(|q| q.value)
+        }) {
+            notes.push(format!("For this pixel, {sentence}"));
         }
     }
-    if let Some(shape) = &checks.shape {
-        for c in shape {
+    if let Some(probes) = &checks.shape {
+        for c in probes {
             if let Some(p) = fit.estimates.get(c.target) {
                 for (side, probe) in [("lower", &c.lower), ("upper", &c.upper)] {
                     if let Some(why) = probe.warning() {
-                        notes.push(format!("{} ({side} side, {why}) · {SHAPE_NOTE}", p.name));
+                        notes.push(format!(
+                            "On the {side} side of {}, {}. {SHAPE_NOTE}",
+                            label(&p.name),
+                            shape(why)
+                        ));
                     }
                 }
             }
@@ -57,8 +110,26 @@ pub fn pixel_error_notes(fit: &FitReport) -> Vec<String> {
     notes
 }
 
+fn cause(
+    name: &str,
+    i: usize,
+    effects: &[BoundEffect],
+    value: impl Fn(&str) -> Option<f64>,
+) -> Option<String> {
+    let (mut sensitive, mut uncertain) = (vec![], vec![]);
+    for e in effects.iter().filter(|e| e.target == i) {
+        let phrase = limit(&e.term, value(&e.term));
+        match e.reason {
+            ReleaseFailure::Sensitive => sensitive.push(phrase),
+            ReleaseFailure::Indeterminate => uncertain.push(phrase),
+        }
+    }
+    (!sensitive.is_empty() || !uncertain.is_empty()).then(|| withheld(name, &sensitive, &uncertain))
+}
+
 pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
     let mut out = ErrorSummary::default();
+    let mut reasons = BTreeMap::<String, BTreeMap<String, usize>>::new();
     let mut retry = BTreeMap::<String, usize>::new();
     for (p, &s) in map.status.indexed_iter() {
         if s != FITTED {
@@ -85,6 +156,23 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
             let effects = checks.map_or(&[][..], |c| c.bound_effects.as_slice());
             for effect in effects.iter().filter(|e| e.target == i) {
                 *row.entry(format!("withheld for {}", effect.term))
+                    .or_default() += 1;
+            }
+            let reason = match m.bound[p] {
+                1 | 2 => Some(format!(
+                    "{} was reached, so no error is available for {}.",
+                    limit(name, Some(m.value[p])),
+                    label(name)
+                )),
+                _ => cause(name, i, effects, |term| {
+                    map.estimates.get(term).map(|v| v.value[p])
+                }),
+            };
+            if let Some(sentence) = reason {
+                *reasons
+                    .entry(name.clone())
+                    .or_default()
+                    .entry(sentence)
                     .or_default() += 1;
             }
             let available = m.standard_error[p].is_finite() && m.standard_error[p] > 0.;
@@ -127,26 +215,66 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
     if !retry.is_empty() {
         out.counts.insert("temperature starts".into(), retry);
     }
-    if out
-        .counts
-        .values()
-        .any(|row| row.keys().any(|k| k.contains(" side (")))
-    {
-        out.lines.push(SHAPE_NOTE.into());
-    }
+    let selected = map
+        .status
+        .iter()
+        .filter(|&&s| s != pixel_status::MASKED)
+        .count();
+    let fitted = map.status.iter().filter(|&&s| s == FITTED).count();
+    out.lines.push(format!(
+        "Fits returned values for {fitted} of {}.",
+        pixels(selected)
+    ));
+    let mut shapes = vec![];
     for (name, row) in &out.counts {
-        let mut classes: Vec<_> = row
-            .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "in mean" | "without usable error"))
-            .map(|(k, n)| format!("{n} {k}"))
-            .collect();
-        if let Some(n) = row.get("in mean") {
-            classes.push(format!(
-                "pixels in the mean without a usable error {} of {n}",
-                row["without usable error"]
-            ));
+        if name == "temperature starts" {
+            for (class, &n) in row {
+                let text = match class.as_str() {
+                    "replaced" => "the second temperature start gave a better fit",
+                    "retained" => "the first fit was kept after a second temperature start",
+                    "failed" => "the second temperature start failed and the first fit was kept",
+                    "held" => "temperature was fixed",
+                    "not evaluated" => "the second temperature start was not evaluated",
+                    _ => continue,
+                };
+                out.lines.push(format!("In {}, {text}.", pixels(n)));
+            }
+            continue;
         }
-        out.lines.push(format!("{name} · {}", classes.join(", ")));
+        let term = label(name);
+        if let Some(&n) = row.get("in mean") {
+            let missing = row["without usable error"];
+            out.lines.push(format!("The mean for {term} includes {}, {} with a usable error and {missing} without one.", pixels(n), n-missing));
+        }
+        if let Some(group) = reasons.get(name) {
+            for (text, &n) in group {
+                out.lines.push(format!("In {}, {text}", pixels(n)));
+            }
+        }
+        for (class, &n) in row {
+            let text = match class.as_str() {
+                "not evaluated" => "limit sensitivity was not evaluated",
+                "shape not evaluated" => "likelihood shape was not evaluated",
+                "fixed" if name != "temperature" => "the value was fixed",
+                "unavailable" => "no error was available",
+                _ => {
+                    if let Some((side, why)) = class.split_once(" side (") {
+                        shapes.push(format!(
+                            "On the {side} side of {term}, {1} in {0}.",
+                            pixels(n),
+                            shape(why.trim_end_matches(')'))
+                        ));
+                    }
+                    continue;
+                }
+            };
+            out.lines
+                .push(format!("For {term}, {text} in {}.", pixels(n)));
+        }
+    }
+    if !shapes.is_empty() {
+        out.lines.push(SHAPE_NOTE.into());
+        out.lines.extend(shapes);
     }
     out
 }
