@@ -21,6 +21,8 @@ struct GridFit {
     level: usize,
     status: GridStatus,
     fallback: usize,
+    per_pixel: Vec<usize>,
+    tolerance: f64,
     omission: f64,
     reference_ev: f64,
     incident_flux: Option<Arc<[(f64, f64)]>>,
@@ -112,6 +114,7 @@ impl Layout {
         }))
     }
 }
+const GRID_TOLERANCE: f64 = 0.1;
 fn refine(
     pixels: &[Option<CountsData>],
     cfg: &CountsConfig,
@@ -119,7 +122,7 @@ fn refine(
     roles: &[Role],
     control: &FitControl<'_>,
 ) -> Result<GridFit, Stop> {
-    refine_to(0.1, pixels, cfg, cal, roles, control)
+    refine_to(GRID_TOLERANCE, pixels, cfg, cal, roles, control)
 }
 
 fn refine_to(
@@ -272,6 +275,8 @@ fn refine_to(
                     level,
                     status,
                     fallback: grid.fallback,
+                    tolerance,
+                    per_pixel: models.iter().map(|m| m.prepared.fallback).collect(),
                     omission: models
                         .iter()
                         .map(CountsModel::max_pre_origin_fraction)

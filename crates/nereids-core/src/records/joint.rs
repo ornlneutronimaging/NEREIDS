@@ -50,8 +50,22 @@ pub struct JointPixel {
     pub deviance: f64,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct JointInputs {
+    pub settings: Vec<(f64, Option<f64>, Option<f64>)>,
+    pub reference: Option<f64>,
+    pub evaluations: Vec<Vec<(String, f64, String)>>,
+    pub response: String,
+    pub moderator: Option<String>,
+    pub grid_tolerance: f64,
+    pub max_iterations: usize,
+    pub pixels: Vec<(String, usize)>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct JointReport {
+    #[serde(default)]
+    pub inputs: Option<JointInputs>,
     #[serde(default)]
     pub maximum: JointMaximum,
     pub names: Vec<String>,
@@ -224,6 +238,8 @@ impl<'de> Deserialize<'de> for JointReport {
         #[derive(Deserialize)]
         #[serde(remote = "JointReport")]
         struct Wire {
+            #[serde(default)]
+            inputs: Option<JointInputs>,
             #[serde(default)]
             maximum: JointMaximum,
             names: Vec<String>,
@@ -427,6 +443,35 @@ impl JointReport {
             || !mask(&self.excluded_bins)
         {
             return Err("Invalid joint map dimensions or roles.");
+        }
+        if let Some(v) = &self.inputs {
+            if v.settings.len() != self.roles.len()
+                || v.pixels.len() != self.pixels.len()
+                || !v.grid_tolerance.is_finite()
+                || v.grid_tolerance <= 0.
+                || self.iterations > v.max_iterations
+                || v.evaluations.is_empty()
+                || !(9..=11).contains(&self.roles.len().saturating_sub(v.evaluations.len()))
+                || self.names[v.evaluations.len()] != "temperature"
+                || self.grid.max_shift.is_some_and(|s| s > v.grid_tolerance)
+                || self.roles[..v.evaluations.len()].contains(&JointRole::Shared)
+                || v.evaluations.iter().any(|g| {
+                    g.is_empty()
+                        || g.iter().any(|(n, w, h)| {
+                            n.is_empty()
+                                || !w.is_finite()
+                                || h.len() != 32
+                                || !h.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                })
+                || v.response.is_empty()
+                || v.pixels
+                    .iter()
+                    .any(|(h, n)| h.is_empty() || *n >= self.edges_us.len())
+                || v.reference.is_some_and(|r| r != self.reference_ev)
+            {
+                return Err("Invalid joint map input record.");
+            }
         }
         let mut degrees = 0i64;
         let mut sum = 0.;

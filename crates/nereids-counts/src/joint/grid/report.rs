@@ -1,3 +1,4 @@
+mod inputs;
 use super::*;
 use crate::CountPrediction;
 use crate::{ActiveBound, CountsTermination};
@@ -30,6 +31,7 @@ pub(in crate::joint) fn fit(
     control: &FitControl<'_>,
 ) -> Result<JointReport, Stop> {
     let r = refine(pixels, cfg, cal, roles, control)?;
+    let source = inputs::inputs(&r, pixels, cfg, cal, control)?;
     let first = pixels[r.roster.included[0]].as_ref().unwrap();
     let (max_shift, bounds_changed) = match r.status {
         GridStatus::Compared {
@@ -112,6 +114,7 @@ pub(in crate::joint) fn fit(
         });
     }
     let report = JointReport {
+        inputs: Some(source),
         maximum: if s.verified {
             JointMaximum::Local
         } else {
@@ -197,9 +200,11 @@ fn replay(
     cfg: &CountsConfig,
     cal: &Calibration,
 ) -> Result<CountPrediction, CountsError> {
+    report.validate().map_err(CountsError::InvalidInput)?;
     let p = report.parameters(index).ok_or(CountsError::NoCounts)?;
     data.validate()?;
-    if data.bin_edges_us.as_ref() != report.edges_us
+    if !inputs::matches_input(report, index, data, cfg, cal)?
+        || data.bin_edges_us.as_ref() != report.edges_us
         || report.exposure_ratio != data.exposure_ratio
         || report.flight_path_m != cal.energy_scale.flight_path_m
         || report.time_zero_us != cal.energy_scale.t0_us
@@ -210,24 +215,10 @@ fn replay(
             "Restore the recorded map inputs to replay this pixel.",
         ));
     }
-    let mut pixel = data.clone();
-    let mask = |bins: &[usize]| -> Result<_, CountsError> {
-        let mut excluded = vec![false; data.open.len()];
-        for &i in bins {
-            *excluded
-                .get_mut(i)
-                .ok_or(CountsError::InvalidInput("Invalid recorded bin mask."))? = true;
-        }
-        Ok(Some(excluded.into()))
-    };
-    let row = report
-        .pixels
-        .iter()
-        .find(|r| r.index == index)
-        .ok_or(CountsError::NoCounts)?;
-    pixel.excluded = mask(&row.excluded_bins)?;
-    pixel.validate()?;
+    let mut temperature = cfg.temperature;
+    temperature.initial = p[cfg.groups.len()];
     let config = CountsConfig {
+        temperature,
         nodes_per_bin: report.nodes_per_bin,
         pre_origin_limit: report.pre_origin_limit,
         reference_energy_ev: Some(report.reference_ev),
@@ -237,16 +228,28 @@ fn replay(
     };
     let resolved = crate::fit::initial_moderator(cfg, cal)?;
     let grid = Prepared::new(
-        &pixel,
+        data,
         resolved.as_ref().unwrap_or(cal),
         &config,
         report.grid.level,
     )?;
-    let model = CountsModel::with_support(&pixel, &config, Arc::new(grid), [false; 2])?;
+    if grid.fallback
+        != report.inputs.as_ref().unwrap().pixels[report
+            .pixels
+            .binary_search_by_key(&index, |p| p.index)
+            .unwrap()]
+        .1
+    {
+        return Err(CountsError::InvalidInput(
+            "The flat flux fallback differs from the stored map.",
+        ));
+    }
+    let model = CountsModel::with_support(data, &config, Arc::new(grid), [false; 2])?;
     model.spectra(&p)
 }
 
 pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibration) {
+    cfg.max_iterations = 100;
     let mut roles = vec![Role::Fixed; 10];
     roles[0] = Role::Pixel;
     roles[3] = Role::Shared;
@@ -299,6 +302,7 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     bad.names[3] = "density group 2 (X)".into();
     reject(&bad);
     let mut bad = m.clone();
+    bad.inputs = None;
     bad.roles[4] = Role::Shared;
     bad.fixed.remove(1);
     bad.shared.push(1.);
@@ -329,7 +333,74 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     bad.shared_covariance[0][1] = 2.;
     bad.shared_covariance[1][0] = 2.;
     reject(&bad);
-    cfg.max_iterations = 0;
+    let inputs = m.inputs.as_ref().unwrap();
+    assert_eq!(inputs.pixels.len(), 3);
+    assert_eq!(inputs.max_iterations, 100);
+    assert_eq!(inputs.grid_tolerance, 0.1);
+    assert_eq!(inputs.settings[0].1, None);
+    let rejected = |other: &CountsConfig| assert!(replay(&m, 0, &d, other, &cal).is_err());
+    let mut changed = cfg.clone();
+    changed.temperature = Parameter::fixed(cfg.temperature.initial + 1.);
+    rejected(&changed);
+    changed = cfg.clone();
+    changed.groups[0].members[0].1 *= 0.75;
+    rejected(&changed);
+    changed = cfg.clone();
+    Arc::make_mut(&mut changed.groups[0].members[0].0).awr += 1.;
+    rejected(&changed);
+    changed = cfg.clone();
+    changed.groups[0].density.initial += 0.01;
+    rejected(&changed);
+    changed = cfg.clone();
+    changed.normalization[1].lower = -2.;
+    rejected(&changed);
+    let mut counts = d.clone();
+    counts.open[0] += 1;
+    assert!(replay(&m, 0, &counts, &cfg, &cal).is_err());
+    let mut geometry = cal.clone();
+    use nereids_physics::resolution::{
+        GaussianParams, Moderator, Resolution, ikeda_carpenter::SynthesisGrid,
+    };
+    geometry.resolution = Resolution::Gaussian(
+        GaussianParams::new(cal.energy_scale.flight_path_m, 1., 0., 0.).unwrap(),
+    );
+    assert!(replay(&m, 0, &d, &cfg, &geometry).is_err());
+    changed = cfg.clone();
+    let grid = SynthesisGrid {
+        e_min_ev: 5.,
+        e_max_ev: 300.,
+        n_energies: 3,
+        n_tau: 129,
+    };
+    changed.moderator = Some(Moderator::new(
+        grid,
+        [0., 1., 0.1, 0., 0., 0.].map(Parameter::fixed),
+    ));
+    rejected(&changed);
+    let mut detector = d.clone();
+    detector.background[0] = Some([1., 1., 1.].into());
+    let mut terms = roles.clone();
+    terms.push(Role::Fixed);
+    let c = fit(
+        &[Some(detector.clone())],
+        &cfg,
+        &cal,
+        &terms,
+        &FitControl::new(100),
+    )
+    .unwrap();
+    replay(&c, 0, &detector, &cfg, &cal).unwrap();
+    detector.background[0] = Some([2., 1., 1.].into());
+    assert!(replay(&c, 0, &detector, &cfg, &cal).is_err());
+    let mut no_inputs = m.clone();
+    no_inputs.inputs = None;
+    assert!(replay(&no_inputs, 0, &d, &cfg, &cal).is_err());
+    let mut different = m.clone();
+    different.inputs.as_mut().unwrap().grid_tolerance = 0.2;
+    assert!(replay(&different, 0, &d, &cfg, &cal).is_err());
+    changed = cfg.clone();
+    changed.max_iterations = 0;
+    rejected(&changed);
     let stored = replay(&m, 0, &d, &cfg, &cal).unwrap();
     assert!((stored.open[0] - 100.).abs() < 1e-5 && stored.open[1] == 0.);
     assert!(replay(&m, 3, &d, &cfg, &cal).is_err());
