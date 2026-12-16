@@ -28,6 +28,8 @@ def _edit(param, start, vary, bounds):
         start = param.start
     if not vary:
         return Param.fixed(start)
+    if bounds is None and param.vary:
+        return Param.free(start, param.lower, param.upper, bound_source=param.bound_source)
     return _parameter((start, *(bounds if bounds is not None else (param.lower, param.upper))))
 
 
@@ -247,6 +249,7 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
         key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
         return report.calibration, {"provenance": report.provenance.as_dict(), key: report.statistic,
             "degrees_of_freedom": report.degrees_of_freedom,
+            "default_bound_parameters": report.default_bound_parameters,
             "bound_parameters": report.bound_parameters, "errors_conditional": report.errors_conditional,
             "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
             "flux_weighting": report.flux_weighting, "uniform_fallback_bins": report.grid.uniform_fallback_bins,
@@ -324,6 +327,7 @@ def legacy_fit(report, keep=True):
         result.dropped_infinite_sigma = report.dropped_bins
     result.termination = _policy["termination"][report.termination]
     result.active_bounds = [e.bound.lower() for e in estimates]
+    result.default_bound_parameters = report.default_bound_parameters
     result.bound_parameters = report.bound_parameters
     result.errors_conditional = report.errors_conditional
     return result
@@ -356,6 +360,7 @@ class _Map:
         obj._report, obj._keep = report, keep
         obj.extensions = [x.as_dict() for x in report.provenance.extensions]
         obj.complete = report.complete
+        obj.default_bound_parameters = report.default_bound_parameters
         obj.threads_used = report.threads_used
         obj.exposure_source = report.exposure_source
         obj.detected_count = report.detected_count
