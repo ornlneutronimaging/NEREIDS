@@ -104,6 +104,40 @@ pub(super) fn round_trip() {
     partial.excluded.insert(1, String::new());
     assert!(partial.validate().is_err());
     assert_eq!(joint.local_error(0, 0), Some((2_f64.sqrt(), false)));
+    m.status.fill(crate::records::pixel_status::FITTED);
+    let provenance = std::sync::Arc::make_mut(&mut m.provenance);
+    provenance.settings.path = crate::records::FitPath::Counts;
+    m.set_joint(joint.clone()).unwrap();
+    m.validate_joint().unwrap();
+    let key = joint.names[0].clone();
+    let name = &key;
+    assert_eq!(m.estimates[name].standard_error[[0, 0]], 2_f64.sqrt());
+    for k in 0..13 {
+        let mut bad = m.clone();
+        let p = bad.estimates.get_mut(name).unwrap();
+        match k {
+            0 => p.value.fill(2.),
+            1 => p.bound.fill(1),
+            2 => p.standard_error.fill(1.),
+            3 => p.determined.fill(0),
+            4 => bad.names.clear(),
+            5 => bad.status.fill(0),
+            6 => bad.statistic.fill(9.),
+            7 => bad.termination.fill(3),
+            8 => bad.degrees_of_freedom.fill(0),
+            9 => bad.iterations.fill(0),
+            10 => bad.uniform_fallback_bins.fill(1),
+            11 => bad.reference_ev.fill(2.),
+            _ => bad.parameter_names.clear(),
+        }
+        assert!(bad.validate_joint().is_err(), "{k}");
+        let bytes = serde_json::to_vec(&bad).unwrap();
+        assert!(serde_json::from_slice::<MapReport>(&bytes).is_err());
+    }
+    let mut weak = joint.clone();
+    weak.pixels[0].data_do_not_determine.push(key.clone());
+    m.set_joint(weak).unwrap();
+    assert_eq!(m.estimates[name].determined[[0, 0]], 0);
     let mut joint = joint;
     let plane = m.estimates.get_mut(&joint.names[0]).unwrap();
     plane.value.fill(f64::NAN);
@@ -113,7 +147,15 @@ pub(super) fn round_trip() {
     joint.pixels[0].loading[0][0] = 0.;
     joint.damped_pixels = 0;
     joint.max_damping = 0.;
-    m.joint = Some(JointArchive::V1(joint));
+    m.set_joint(joint).unwrap();
+    let mut invalid_plane = m.clone();
+    invalid_plane
+        .estimates
+        .get_mut(name)
+        .unwrap()
+        .value
+        .fill(0.);
+    assert!(invalid_plane.validate_joint().is_err());
     let bytes = serde_json::to_vec(m).unwrap();
     let from_text: MapReport = serde_json::from_slice(&bytes).unwrap();
     let mut invalid = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
