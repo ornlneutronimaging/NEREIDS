@@ -103,6 +103,7 @@ pub(super) fn check(l: &Layout) {
                     loss: 0.5 * r * r,
                     linear: vec![],
                     reduction: None,
+                    sensitivity: vec![],
                     observations: vec![],
                 })
             },
@@ -128,6 +129,7 @@ pub(super) fn check(l: &Layout) {
         loss,
         linear: vec![],
         reduction: None,
+        sensitivity: vec![],
         observations: vec![],
     };
     let a = terms(1.);
@@ -139,6 +141,7 @@ pub(super) fn check(l: &Layout) {
         score: vec![score],
         rows: vec![vec![1., score]],
         reduction: None,
+        sensitivity: vec![],
         observations: vec![(2., 1.)],
         ..Terms::zero(1)
     };
@@ -158,6 +161,7 @@ pub(super) fn check(l: &Layout) {
                 loss: 0.5 * (a * a + b * b),
                 linear: vec![],
                 reduction: None,
+                sensitivity: vec![],
                 observations: vec![],
             })
         })

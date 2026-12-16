@@ -10,6 +10,7 @@ pub(super) struct Reduction {
 
 pub(super) struct Terms {
     pub(super) reduction: Option<Reduction>,
+    pub(super) sensitivity: Vec<f64>,
     pub(super) loss: f64,
     pub(super) score: Vec<f64>,
     pub(super) rows: Matrix,
@@ -23,6 +24,7 @@ impl Terms {
             loss: 0.,
             linear: vec![],
             reduction: None,
+            sensitivity: vec![],
             observations: vec![],
             score: vec![0.; n],
             rows: vec![],
@@ -119,9 +121,25 @@ impl Terms {
     }
     pub(super) fn counts(model: &CountsModel<'_>, values: &[f64]) -> Result<Self, CountsError> {
         let (ratios, rows) = model.evaluate(values, true)?;
-        let jac = model.projected(values, &ratios, rows, 0)?;
         let data = model.data;
         let mut out = Self::zero(values.len());
+        let k = model.norm_start;
+        if model.parameters[..k - 1]
+            .iter()
+            .any(|p| !(p.upper - p.lower).is_finite())
+        {
+            out.sensitivity.resize(k - 1, 0.);
+            for (_, row) in rows.iter().enumerate().filter(|(i, _)| data.included(*i)) {
+                // The normalization derivatives isolate the transmitted signal from additive backgrounds.
+                let signal = super::step::dot(&row[k..k + 3], &values[k..k + 3]);
+                for (s, v) in out.sensitivity.iter_mut().zip(row) {
+                    if signal > 0. {
+                        *s = s.max((v / signal).abs());
+                    }
+                }
+            }
+        }
+        let jac = model.projected(values, &ratios, rows, 0)?;
         for (i, pair) in model.pairs(values, &ratios, None)?.iter().enumerate() {
             if data.included(i) {
                 let (u, v) = pair.means();
@@ -225,6 +243,7 @@ pub(crate) fn check_score(mut data: CountsData, mut cfg: CountsConfig, cal: Cali
     let model = CountsModel::new(&data, &cal, &cfg).unwrap();
     let x = model.fit_start();
     let terms = Terms::counts(&model, &x).unwrap();
+    assert!((terms.sensitivity[0] - 2.).abs() < 1e-12);
     let odds = 2. * (-0.2_f64).exp();
     let p = odds / (1. + odds);
     let weight = 180. * p * (1. - p);

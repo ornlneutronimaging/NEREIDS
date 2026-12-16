@@ -44,4 +44,42 @@ pub(super) fn check() {
     let f = proj.shared(&l, &[0]).unwrap();
     assert!((f.covariance()[0][0] * 4096. * 25. - 1.).abs() < 1e-12);
     assert!(proj.shared(&l, &[0, 1]).is_err());
+
+    let unbounded = Parameter {
+        upper: f64::INFINITY,
+        ..p
+    };
+    let l = Layout::new(&[unbounded], 1, &[Pixel]).unwrap();
+    let mut t = Terms::zero(1);
+    t.rows = vec![vec![0.25, 0.]];
+    let x = vec![vec![0.]];
+    for (s, weak) in [(2.5, false), (2.51, true), (0., true)] {
+        t.sensitivity = vec![s];
+        assert_eq!(
+            !l.unresolved(&x, std::slice::from_ref(&t))
+                .unwrap()
+                .is_empty(),
+            weak
+        );
+    }
+    for role in [Pixel, Shared] {
+        let l = Layout::new(&[p; 2], 0, &[role; 2]).unwrap();
+        let mut t = Terms::zero(2);
+        for (r, n) in [(20., 2), (1e5, 0)] {
+            t.rows = vec![vec![1e16, 1e16, 0.], vec![0., r, 0.]];
+            assert_eq!(
+                l.unresolved(&vec![vec![0.; 2]], std::slice::from_ref(&t))
+                    .unwrap()
+                    .len(),
+                n
+            );
+        }
+    }
+    let l = Layout::new(&[p; 2], 1, &[Pixel; 2]).unwrap();
+    let mut t = Terms::zero(2);
+    t.rows = vec![vec![1., 1., 10.]];
+    assert_eq!(
+        l.unresolved(&vec![vec![0.; 2]], &[t]).unwrap(),
+        [(Some(0), 0), (Some(0), 1)]
+    );
 }

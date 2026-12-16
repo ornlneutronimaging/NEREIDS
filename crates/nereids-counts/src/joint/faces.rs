@@ -110,6 +110,16 @@ impl Column {
     }
 }
 
+fn certified(noise: &[f64], covariance: &Matrix) -> bool {
+    // Each inverse row norm is the conditional standard error of its column.
+    noise
+        .iter()
+        .enumerate()
+        .map(|(k, e)| e * covariance[k][k].sqrt())
+        .sum::<f64>()
+        < 1.
+}
+
 impl Layout {
     fn columns(&self, n: usize) -> impl Iterator<Item = Column> + '_ {
         let shared = self.shared.iter().enumerate().map(|(term, &index)| Column {
@@ -135,11 +145,44 @@ impl Layout {
         t: &[Terms],
     ) -> Result<Vec<(Option<usize>, usize)>, (Option<usize>, CountsError)> {
         let free = self.restricted(t, &self.linear_faces(x, t))?;
+        let shared = certified(&free.uncertainty, &free.common);
+        let local: Vec<_> = t
+            .iter()
+            .zip(&free.local)
+            .map(|(rows, block)| {
+                let norms = rows
+                    .reduction
+                    .as_ref()
+                    .map(|r| r.norms.clone())
+                    .unwrap_or_else(|| super::qr::norms(&rows.rows, self.parameters.len()));
+                let noise: Vec<_> = self
+                    .local
+                    .iter()
+                    .map(|&j| 8. * f64::EPSILON * rows.row_count() as f64 * norms[j])
+                    .collect();
+                certified(&noise, &block.cov)
+            })
+            .collect();
         Ok(self
             .columns(t.len())
             .filter_map(|c| {
                 let p = self.parameters[c.index];
-                (c.error(&free)? > p.upper - p.lower).then_some((c.pixel, c.index))
+                let mut width = p.upper - p.lower;
+                let supported = match c.pixel {
+                    Some(i) => {
+                        if !width.is_finite()
+                            && let Some(&s) = t[i].sensitivity.get(c.index)
+                        {
+                            width = if s > 0. { 10. / s } else { 0. };
+                        }
+                        local[i]
+                            && (shared || free.local[i].loading[c.term].iter().all(|&v| v == 0.))
+                    }
+                    None => shared,
+                };
+                let determined =
+                    supported && c.error(&free).is_some_and(|v| v.is_finite() && v <= width);
+                (!determined).then_some((c.pixel, c.index))
             })
             .collect())
     }

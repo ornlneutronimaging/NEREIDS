@@ -15,6 +15,7 @@ pub(super) struct Projection {
     pub(super) triangle: Matrix,
     pub(super) scales: Vec<f64>,
     noise: Vec<f64>,
+    tail_rows: usize,
     pub(super) lambda: f64,
     pub(super) local: Vec<Local>,
 }
@@ -25,6 +26,7 @@ impl Projection {
             triangle: vec![vec![0.; m + 1]; m],
             scales: vec![0.; m],
             noise: vec![0.; m],
+            tail_rows: 0,
             lambda: 0.,
             local: vec![],
         }
@@ -106,11 +108,25 @@ impl Projection {
         for row in &f.rows[..f.rank] {
             self.lambda = self.lambda.hypot(row[d + m]);
         }
+        self.tail_rows += f.rows.len() - f.rank;
         for row in &f.rows[f.rank..] {
             append(&mut self.triangle, row[d..].to_vec());
         }
         self.local.push(block);
         Ok(())
+    }
+
+    pub(super) fn uncertainty(&self) -> Vec<f64> {
+        let m = self.scales.len();
+        let operations = 8. * m as f64 * (self.tail_rows + m) as f64;
+        let u = operations * f64::EPSILON;
+        // Sequential rotations act on the projected columns only.
+        let drift = if u < 1. { u / (1. - u) } else { f64::INFINITY };
+        norms(&self.triangle, m)
+            .into_iter()
+            .zip(&self.noise)
+            .map(|(v, error)| 8. * error + drift * v)
+            .collect()
     }
 
     pub(super) fn shared(&self, layout: &Layout, live: &[usize]) -> Result<Factor, CountsError> {

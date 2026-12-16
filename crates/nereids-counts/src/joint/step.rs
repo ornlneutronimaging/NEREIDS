@@ -11,6 +11,7 @@ pub(super) fn dot(x: &[f64], y: &[f64]) -> f64 {
 pub(super) struct Step {
     pub(super) local: Vec<Local>,
     pub(super) common: Matrix,
+    pub(super) uncertainty: Vec<f64>,
     pub(super) active: Vec<Option<ActiveBound>>,
     pub(super) delta: Matrix,
     pub(super) lambda: f64,
@@ -107,6 +108,7 @@ impl Layout {
             return Err((None, CountsError::NumericalRange));
         }
         Ok(Step {
+            uncertainty: a.uncertainty(),
             local: a.local,
             common,
             active: faces.shared.clone(),
