@@ -497,6 +497,7 @@ pub(crate) fn summarize(
     };
     Ok(CountsFit {
         remaining_se: fit.remaining_se,
+        shape: None,
         temperature_retry: None,
         bound_effects: None,
         termination: fit.termination.expect("successful Poisson fit"),
@@ -704,7 +705,7 @@ pub fn visit_counts_pixels<
                 if t.free() && checkpoint() {
                     return first;
                 }
-                let fit = if t.free() {
+                let mut fit = if t.free() {
                     let second =
                         TemperatureRetry::start(t.initial, (t.lower, t.upper)).map(|k| (k, run(k)));
                     let (mut fit, retry) = TemperatureRetry::choose(
@@ -738,6 +739,13 @@ pub fn visit_counts_pixels<
                 } else {
                     first?
                 };
+                if let Ok(model) = CountsModel::for_region(
+                    region,
+                    config,
+                    cache.levels[fit.refinement_level].clone(),
+                ) {
+                    fit.shape = Some(crate::poisson::check_shape(&model, &observed, &fit));
+                }
                 Ok(fit)
             });
             Ok((pixel, result))

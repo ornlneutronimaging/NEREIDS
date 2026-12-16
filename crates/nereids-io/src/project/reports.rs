@@ -38,7 +38,10 @@ pub struct ProjectReports {
 }
 
 fn valid_checks(c: &crate::records::PixelChecks, n: usize) -> bool {
-    c.interior.windows(2).all(|w| w[0] < w[1])
+    c.shape
+        .as_ref()
+        .is_none_or(|s| s.iter().all(|p| p.target < n))
+        && c.interior.windows(2).all(|w| w[0] < w[1])
         && c.interior.iter().all(|&i| i < n)
         && c.conditional_covariance.len() == c.interior.len().pow(2)
         && c.conditional_covariance.iter().all(|v| v.is_finite())
