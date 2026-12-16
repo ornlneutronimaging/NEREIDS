@@ -664,3 +664,34 @@ fn replay(data: &TransmissionData, config: &TransmissionConfig, domain: &[bool],
     predict_at_level(data, config, 0, domain, parameters)
 }
 ```
+
+## conditional_covariance
+
+```rust
+use nereids_transmission::fit::TransmissionFit;
+fn conditional_covariance(fit: &TransmissionFit) -> &[Vec<f64>] {
+    fit.conditional_covariance()
+}
+```
+
+## bound_effects
+
+```rust
+use nereids_transmission::fit::TransmissionFit;
+fn checked(fit: &TransmissionFit) -> bool {
+    fit.bound_effects.is_some()
+}
+```
+
+## visit_transmission_pixels_with_spectrum
+
+```rust
+use nereids_transmission::fit::*;
+fn pixels(axis: PixelAxis, config: &TransmissionConfig, y: &[Vec<f64>], s: &[Vec<f64>])
+    -> Result<(), TransmissionError> {
+    let progress = Progress { cancel: &|_, _| false };
+    visit_transmission_pixels_with_spectrum(axis, config, &progress, None, &FitControl::new(500),
+        |i| Ok((&y[i], &s[i], None::<&[bool]>)), |_, _, _| {})?;
+    Ok(())
+}
+```
