@@ -91,6 +91,7 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
 
 pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
     super::pooled::light_time(d, isotopes, t, c);
+    super::pooled::pixel_reference(d, isotopes, t, c);
     for path in [FitPath::Transmission, FitPath::Counts] {
         let mut base = defaults::fit(vec![], path);
         let missing = Inputs::new(d, isotopes, &base, None);

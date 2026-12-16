@@ -243,6 +243,7 @@ pub(super) fn layout(input: &Inputs<'_>, missing: &[bool]) -> Result<Layout, Ana
         l.instrument = instrument(i.clone(), input.scale.flight_path_m)?;
     }
     let scale = input.calibration.map_or(input.scale, |c| c.energy_scale);
+    // Pixel availability changes the domain, but a map needs one normalization origin.
     let mut excluded = input.excluded.clone();
     for (flag, &absent) in excluded.iter_mut().zip(missing) {
         *flag |= absent;
@@ -390,7 +391,7 @@ pub(super) fn replay(
         .then(|| dataset::masked_spectrum(input.dataset, &report.selection, &input.excluded))
         .transpose()?;
     let groups = groups(input)?;
-    let mut layout = layout(input, &map.domain_excluded)?;
+    let mut layout = layout(input, &[])?;
     layout.normalization.reference_ev = report.reference_energy_ev;
     if let Some(r) = &input.settings.region_nuisance {
         let value = |role| -> Result<Parameter, AnalysisError> {
@@ -455,11 +456,7 @@ pub(super) fn replay(
         .domain_excluded
         .iter()
         .enumerate()
-        .map(|(i, &global)| {
-            global
-                || input.excluded[i]
-                || (data.bin_edges_us.is_some() && data.sigma[i] == f64::INFINITY)
-        })
+        .map(|(i, &global)| global || input.excluded[i] || data.sigma[i] == f64::INFINITY)
         .collect::<Vec<_>>();
     let minimum;
     (report.predicted, minimum) =
@@ -494,7 +491,7 @@ pub(super) fn fit(
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
         groups: &groups,
-        layout: layout(input, &data.missing)?,
+        layout: layout(input, &[])?,
     };
     fit_transmission_with_control(&observations(input, data), &config, control)
         .map(|mut f| {
@@ -616,7 +613,7 @@ pub(super) fn map(
     let config = TransmissionConfig {
         pre_origin_limit: input.settings.pre_origin_limit,
         groups: &groups,
-        layout: layout(input, &out.domain_excluded)?,
+        layout: layout(input, &[])?,
     };
     let region = input.settings.region_nuisance.as_ref();
     if region
