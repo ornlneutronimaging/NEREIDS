@@ -122,6 +122,16 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
     let step = check(vec![(1000., 0.), (1000., 9.), (30000., 9.)], 4242.640687).unwrap();
     assert!((step.total - control).abs() < 1e-12);
     assert!(check(vec![(4242., 9.)], 4242.).is_ok());
+    for e in [600., 30000.] {
+        let xs = check(vec![(e, 9.)], e).unwrap();
+        assert!(xs.capture > 0.);
+        let error = check(vec![(e, 0.)], e).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("radius AP(E) at {e} eV"))
+        );
+    }
     let outside = check(vec![(1., 0.), (2., 0.)], 1500.).unwrap_err();
     assert!(outside.to_string().contains("AP(E) does not cover 1500 eV"));
     let interior = check(vec![(1000., 9.), (5000., -0.), (20000., 9.)], 4242.64).unwrap_err();
@@ -147,6 +157,14 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
     let mut data = parse_endf(file).unwrap();
     data.ranges[1].naps = 1;
     data.ranges[1].urr.as_mut().unwrap().l_groups[0].l = 1;
+    let mut tiny = data.clone();
+    let spins = &mut tiny.ranges[1].urr.as_mut().unwrap().l_groups[0].j_groups;
+    spins[1].gn[0] = f64::from_bits(1);
+    let error = CrossSectionPlan::new(&tiny).err().unwrap().to_string();
+    assert_eq!(
+        error,
+        "U-233 File 2 range [600, 30000] eV: GN0 5e-324 for l=1 at 600 eV gives zero neutron width"
+    );
     for radius in [f64::from_bits(1), 1e-321] {
         data.ranges[1].scattering_radius = radius;
         let error = CrossSectionPlan::new(&data).err().unwrap().to_string();
