@@ -367,10 +367,21 @@ impl CountsData {
     pub(crate) fn included(&self, i: usize) -> bool {
         self.excluded.as_ref().is_none_or(|m| !m[i])
     }
-    pub(crate) fn informative_bins(&self) -> usize {
-        let background = self.background.iter().any(Option::is_some);
+    pub(crate) fn informative(&self, i: usize, config: &CountsConfig) -> bool {
+        self.included(i)
+            && (self.open[i] > 0
+                || self.sample[i] > 0
+                || self
+                    .background
+                    .iter()
+                    .zip(config.background_scales)
+                    .any(|(shape, scale)| {
+                        scale.upper > 0. && shape.as_ref().is_some_and(|v| v[i] > 0.)
+                    }))
+    }
+    pub(crate) fn informative_bins(&self, config: &CountsConfig) -> usize {
         (0..self.open.len())
-            .filter(|&i| self.included(i) && (background || self.open[i] > 0 || self.sample[i] > 0))
+            .filter(|&i| self.informative(i, config))
             .count()
     }
     pub(crate) fn observed(&self) -> Vec<Option<u64>> {
