@@ -191,7 +191,7 @@ impl Region {
                 let scoring = Scoring::evaluate(
                     counts,
                     mu,
-                    &jac,
+                    jac,
                     &active_bounds(&trial, bounds),
                     model.bins(counts),
                 )?;

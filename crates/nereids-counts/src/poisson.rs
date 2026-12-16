@@ -3,6 +3,7 @@ use nereids_core::solver::FitControl;
 use nereids_physics::resolution::ResolutionError;
 mod fallback;
 mod linear;
+mod release;
 mod trust;
 
 use linear::Cholesky;
@@ -34,6 +35,7 @@ pub enum ActiveBound {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct PoissonFit {
+    pub(crate) releases: Vec<(usize, Option<Vec<Vec<f64>>>)>,
     pub(crate) termination: Option<crate::CountsTermination>,
     pub(crate) response_error: Option<Box<nereids_physics::resolution::ResolutionError>>,
     pub(crate) last_invalid: Option<Box<crate::CountsError>>,
@@ -253,6 +255,7 @@ fn active_bounds(parameters: &[f64], bounds: &Bounds) -> Vec<Option<ActiveBound>
 }
 
 struct Scoring {
+    jacobian: Vec<Vec<f64>>,
     means: Vec<f64>,
     fitted_deviance: f64,
     free: Vec<usize>,
@@ -266,7 +269,7 @@ impl Scoring {
     fn evaluate(
         counts: &[Option<u64>],
         expected: Vec<f64>,
-        jacobian: &[Vec<f64>],
+        jacobian: Vec<Vec<f64>>,
         active: &[Option<ActiveBound>],
         included: usize,
     ) -> Result<Self, PoissonError> {
@@ -275,7 +278,7 @@ impl Scoring {
             return Err(PoissonError::InvalidDimensions);
         }
         let mut score = vec![0.0; n];
-        for (bin, (&y, row)) in counts.iter().zip(jacobian).enumerate() {
+        for (bin, (&y, row)) in counts.iter().zip(&jacobian).enumerate() {
             let Some(y) = y else { continue };
             if row.len() != n {
                 return Err(PoissonError::InvalidDimensions);
@@ -352,12 +355,13 @@ impl Scoring {
                 active[j] != Some(ActiveBound::Both)
                     && counts
                         .iter()
-                        .zip(jacobian)
+                        .zip(&jacobian)
                         .all(|(y, row)| y.is_none() || row[j] == 0.)
             })
             .collect();
         let score = free.iter().map(|&i| score[i]).collect();
         Ok(Self {
+            jacobian,
             means: expected,
             fitted_deviance,
             free,
@@ -554,6 +558,7 @@ pub(crate) fn fit_poisson(
         previous.clone_from(&parameters);
         if cancelled {
             return Err(PoissonError::IterationLimit(PoissonFit {
+                releases: vec![],
                 termination: None,
                 response_error: None,
                 last_invalid: None,
@@ -573,7 +578,7 @@ pub(crate) fn fit_poisson(
             None => Scoring::evaluate(
                 counts,
                 initial.take().unwrap(),
-                &model.jacobian(&parameters)?,
+                model.jacobian(&parameters)?,
                 &active,
                 included,
             )?,
@@ -660,6 +665,7 @@ pub(crate) fn fit_poisson(
         let degrees_of_freedom =
             included.saturating_sub(bounds.iter().filter(|(l, h)| l < h).count());
         let mut fit = PoissonFit {
+            releases: vec![],
             termination,
             response_error,
             last_invalid,
@@ -675,6 +681,7 @@ pub(crate) fn fit_poisson(
         };
         if termination.is_some() {
             scoring.fill_covariance(model, &mut fit)?;
+            fit.releases = scoring.releases(counts, &fit);
             return Ok(fit);
         }
         if factor.is_ok() {

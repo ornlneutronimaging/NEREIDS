@@ -236,6 +236,8 @@ pub struct CountSpectra {
     pub scaled_open: Vec<f64>,
 }
 
+mod limits;
+pub use limits::*;
 mod map;
 pub use map::*;
 
