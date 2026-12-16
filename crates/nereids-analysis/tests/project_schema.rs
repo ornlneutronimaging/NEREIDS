@@ -29,6 +29,14 @@ fn settings_calibration_and_edges() {
     source.measured_edges_us = Some(vec![1., 3., 7.]);
     source.calibration = Some(SavedCalibration {
         reference_support: Some(nereids_analysis::ReferenceSupport {
+            terms: vec![nereids_analysis::ReferenceSensitivity {
+                source: "temperature".into(),
+                step: 1.,
+                uncertainty: None,
+                minus: vec![-1.],
+                plus: vec![1.],
+                status: String::new(),
+            }],
             window: nereids_analysis::EnergySupport {
                 intervals_ev: vec![[1., 2.], [4., 5.]],
                 gaps_ev: vec![[2., 4.]],

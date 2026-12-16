@@ -318,6 +318,7 @@ fn compare_calibration(
     settings.reference = Some(nereids_analysis::ReferenceValues {
         temperature_k: Some(fixture::TEMPERATURE_K),
         densities: fixture::REFERENCE.map(Some).to_vec(),
+        ..Default::default()
     });
     let r =
         nereids_analysis::calibrate(dataset, selection, isotopes, &settings, None, &|_, _, _| {
