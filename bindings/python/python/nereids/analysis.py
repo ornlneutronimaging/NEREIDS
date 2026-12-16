@@ -347,7 +347,7 @@ class MapReport(_Result):
         return (self.status > _policy["fitted"]) & (self.status < _policy["unvisited"])
 
     def pixel(self, row, column, dataset=None):
-        """Replay a pixel without covariance and include observations only when given the dataset."""
+        """Replay a pixel with any saved conditional covariance and include observations only with a dataset."""
         return FitReport(**self._replay.pixel(row, column, dataset._data if dataset is not None else None))
 
 

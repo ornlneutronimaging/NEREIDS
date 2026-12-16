@@ -342,8 +342,13 @@ names those at a default limit. Neither list changes the pixel flags.
 The summary names estimates held by a default limit in `default_bound_parameters`.
 The map archive includes a Boolean `default_bound_<parameter>` plane for each
 such name, with spaces replaced by underscores. Its `errors_conditional` plane
-marks pixels whose other errors assume an active user or policy bound is fixed.
+marks pixels with at least one usable error conditional on an active user or policy bound.
+Means use finite values where `converged_map` is true. Pixels stopped at
+round-off retain their fitted values in the archive and do not enter means.
 `pixels_with_conditional_errors` counts those pixels.
+`error_summary.counts` gives each parameter’s error classes, terms that
+caused withholding, and mean contributors without a usable error.
+`error_summary.lines` gives the same text as the map report.
 
 Use `statistic_map` for the raw per-pixel chi-square (transmission) or Poisson deviance (counts).
 Divide by `degrees_of_freedom_map` where it is positive to obtain the reduced statistic.
