@@ -241,13 +241,21 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let report = fit_result_for_overlay
         .as_ref()
         .and_then(|r| r.report.as_deref());
-    let saved = report.map(|r| r.provenance.as_ref());
-    let geometry = saved.map_or(state.geometry, |p| p.geometry);
+    let map = state
+        .spatial_result
+        .as_ref()
+        .filter(|_| state.inspecting_map())
+        .and_then(|r| r.report.as_deref());
+    let saved = report
+        .map(|r| r.provenance.as_ref())
+        .or_else(|| map.map(|r| r.provenance.as_ref()));
+    let mut geometry = saved.map_or(state.geometry, |p| p.geometry);
+    if let Some(c) = saved.and_then(|p| p.calibration.as_ref()) {
+        geometry.flight_path_m = Some(c.flight_path_m);
+        geometry.time_zero_us = Some(c.time_zero_us);
+    }
     let axis = saved.map_or(&state.axis, |p| &p.axis);
-    let saved_energies = saved.and_then(|p| {
-        let scale = nereids_analysis::energy_scale(p.geometry, false).ok()?;
-        nereids_analysis::display_energies(&p.axis, scale).ok()
-    });
+    let saved_energies = saved.and_then(|p| nereids_analysis::result_energies(p).ok());
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
         axis: state.analyze_spectrum_axis,
         energies: if saved.is_some() {
@@ -303,6 +311,10 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let show_counts = show_counts && !ratios;
     let data = if let Some(r) = report {
         super::run::result_spectrum(state, r)
+    } else if let (Some(m), SpectrumSelection::Pixel { y, x }) = (map, selection) {
+        super::run::dataset(state, Some(norm), Some((&m.provenance, m.unweighted)))
+            .and_then(|d| nereids_analysis::spectrum(&d, &nereids_analysis::Selection::Pixel(y, x)))
+            .map_err(|e| e.to_string())
     } else {
         match selection {
             SpectrumSelection::Pixel { y, x } => {

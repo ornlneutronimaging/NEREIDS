@@ -20,7 +20,7 @@ struct Panel {
     calibration: Option<Calibration>,
 }
 
-fn dataset(
+pub(super) fn dataset(
     state: &AppState,
     norm: Option<&NormalizedData>,
     replay: Option<(&nereids_analysis::Provenance, bool)>,
@@ -333,7 +333,7 @@ pub(crate) fn execute(
             let message = nereids_analysis::map_failure(&report);
             let (mut map, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(report));
             let detail = format!(
-                "{} of {} pixels converged",
+                "Optimizer converged: {} of {} pixels",
                 map.n_converged.unwrap(),
                 map.n_total.expect("a fitted map has a pixel total")
             );

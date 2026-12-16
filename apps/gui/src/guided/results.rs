@@ -152,7 +152,8 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
             });
         if let Some(report) = report {
             if state.inspecting_map() {
-                for line in nereids_analysis::presentation::fit(&report).details {
+                let (_, notes) = analyze::results::cached_notes(ui, &report);
+                for line in &notes.details[notes.visible..] {
                     ui.label(line);
                 }
                 if report.provenance.residual_screen.deficit.is_some() {
@@ -222,7 +223,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
             let points: Vec<[f64; 2]> = energies
                 .into_iter()
                 .zip(&residuals.values)
-                .filter_map(|(energy, v)| Some([energy, (*v)?]))
+                .filter_map(|(energy, v)| nereids_analysis::plot_point(energy, (*v)?))
                 .collect();
             if state.expert
                 && let Some(max) = residuals.max_abs

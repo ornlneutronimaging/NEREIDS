@@ -495,7 +495,7 @@ impl _Dataset {
                     .as_ref()
                     .and_then(|p| p.light_time_note.as_ref())
                 {
-                    notes.summary.insert(0, note.clone());
+                    notes.cautions.insert(0, note.clone());
                 }
                 fields.set_item("result_notes", record(py, &notes)?)?;
                 fields.into_py_any(py)
