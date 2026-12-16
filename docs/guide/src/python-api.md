@@ -361,8 +361,12 @@ When neither search can find an improving step, a fit or calibration can return 
 
 ### Pre-origin limits
 
+Each detector bin must start at or after the flight time for the highest
+usable energy. Shorten the high-energy window if an edge crosses that limit.
+Increasing `pre_origin_limit` only permits a larger omitted pulse tail.
+
 For each measured bin, `pre_origin_limit` bounds the fraction of the response
-to a flat beam that comes from flight times at or below the light transit time L/c. It defaults to `1e-6`
+to a flat beam that comes from flight times at or below the light transit time L/c or above the lowest usable sample evaluation end. It defaults to `1e-6`
 and must lie strictly between zero and one. When this bound prevents a fit
 or calibration from reaching its optimum, the counts solver raises
 `CountsPreOriginLimitError` and the transmission solver raises

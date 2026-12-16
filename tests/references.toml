@@ -1394,7 +1394,7 @@ source = "For a transparent sample and B=sqrt(E), the derivative with respect to
 
 ["nereids-transmission::model::tests::moderator_rates_and_physical_path"]
 kind = "closed-form"
-source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission, giving zero intercept derivative even when the negative probe crosses the rate boundary. Positive neutron flight length is required independently of free shape parameters. At the 195 eV resonance the R column at zero is compared with refined common-grid predictions."
+source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission, giving zero intercept derivative even when the negative probe crosses the rate boundary. Positive neutron flight length is required independently of free shape parameters. At the 195 eV resonance the R column at zero is compared with refined common-grid predictions. Translating a source node through the lower of two evaluation ends checks objective continuity and the analytic bin-averaged storage tail."
 
 ["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
 kind = "closed-form"
@@ -1532,7 +1532,7 @@ source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1
 
 ["tests/test_transmission.py::test_moderator_pre_origin_limit"]
 kind = "other-implementation"
-source = "For the six-bin moderator case the first-bin storage tail is 3.79384167575198e-7 at the 25 m light transit boundary. Summing the smallest four-point Gauss-Legendre contributions proportional to w exp(0.1 t) gives a total omission of 4.99509934896305e-7."
+source = "For the six-bin moderator case the first-bin storage tail is 3.79384167575198e-7 at the 25 m light transit boundary. Summing the smallest four-point Gauss-Legendre contributions proportional to w exp(0.1 t) gives a total omission of 4.99509934896305e-7. At the synthetic 1 MeV end the bin average of R (α/(α−β))³ exp(−β delay) gives the sample tail."
 
 ["tests/test_transmission.py::test_storage_fraction_iteration_limit"]
 kind = "consistency"
@@ -2087,7 +2087,7 @@ version = "SciPy 1.18.1 Voigt profile of a Lorentzian with 0.08 eV half-width an
 kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
 generator = "crates/nereids-physics/tests/data/voigt_reference.py"
-version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins and the flat-flux mass over positive flight times for a path-dependent exponentially modified Gaussian. Each detector energy requests at most one eight-sample source panel, including with remote resonance and File 3 data. The held moderator grid excludes all times at or below L/c."
+version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins and the flat-flux mass over positive flight times for a path-dependent exponentially modified Gaussian. Each detector energy requests at most one eight-sample source panel, including with remote resonance and File 3 data. The held moderator grid excludes all times at or below L/c. At the evaluation boundary a unit-width bin omits sigma/sqrt(2 pi) of a Gaussian with sigma=0.01 us, up to the negligible tail beyond 100 sigma. When the first edge coincides with the evaluation boundary, moving the detector later by 0.001 us adds that interval to the moderator grid."
 
 ["nereids-physics::resolution::tests::refinement::resonant_tail_moment"]
 kind = "other-implementation"
@@ -2110,7 +2110,7 @@ version = "CPython 3.12.12, 512 midpoint panels per detector bin"
 
 ["nereids-transmission::model::tests::gaussian_geometry_columns"]
 kind = "closed-form"
-source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w²+(dE/dt)² (dt²+(t dL/L)²), E=(gamma-1)mc². Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements. A free time origin must admit both derivative probes when the first bin starts at 83 us. Fixed-geometry predictions give direct comparisons for tabulated, moderator and Gaussian decay kernels, including a 2.4 us decay above the material range."
+source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w²+(dE/dt)² (dt²+(t dL/L)²), E=(gamma-1)mc². Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements. A free time origin must admit both derivative probes when the first bin starts at 83 us. Fixed-geometry predictions give direct comparisons for tabulated, moderator and Gaussian decay kernels, including a 2.4 us decay with full energy coverage. With the range truncated at 2500 eV both geometries integrate the same supported interval and the omitted exponential tail is below the flat-flux limit."
 
 ["nereids-counts::model_tests::grid::saturated_detector_bins"]
 kind = "other-implementation"
@@ -2133,7 +2133,7 @@ source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 636413
 ["nereids-gui::doppler_speed::moderator_window_calibration"]
 tier = "slow"
 kind = "consistency"
-source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows use measured and uniform weighting from R=0. Both 2773-bin paths fit R and a free burst width starting at 0.2 µs with bounds [0,2] µs. The narrow-window reference uses a sinusoidal beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1. The 2773-bin prompt-only cases use R=0, either a free slope starting at 0.504 or a free flight path starting at 25.003 m."
+source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The 2500 eV range alone excludes more than one part per million of the full window. A zero background from 2500 eV to 20 MeV supplies the high-energy continuation. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows use measured and uniform weighting from R=0. Both 2773-bin paths fit R and a free burst width starting at 0.2 µs with bounds [0,2] µs. The narrow-window reference uses a sinusoidal beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1. The 2773-bin prompt-only cases use R=0, either a free slope starting at 0.504 or a free flight path starting at 25.003 m."
 
 ["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
 tier = "slow"
