@@ -52,3 +52,85 @@ pub(super) fn spectra(
     }
     Ok((values, slopes))
 }
+
+impl CountsModel<'_> {
+    pub(crate) fn max_pre_origin_fraction(&self) -> f64 {
+        self.prepared
+            .quadratures
+            .iter()
+            .map(|q| q.max_pre_origin_fraction)
+            .fold(0., f64::max)
+    }
+
+    pub(super) fn moving(&self, p: &[f64]) -> bool {
+        let i = self.prepared.plans.len();
+        self.prepared.thermal.is_some()
+            && p.get(i).is_some_and(|&t| {
+                self.prepared.quadratures.iter().any(|q| {
+                    self.prepared.plans.iter().flatten().any(|(plan, _)| {
+                        q.temperature_sensitive(plan, t.max(self.config.temperature.initial))
+                    })
+                })
+            })
+    }
+
+    fn at_temperature<T>(
+        &self,
+        t: f64,
+        apply: impl FnOnce(&CountsModel<'_>) -> Result<T, CountsError>,
+    ) -> Result<T, CountsError> {
+        let (cal, level) = self.prepared.thermal.as_ref().unwrap();
+        let mut config = self.config.clone();
+        config.temperature.initial = t;
+        let grid = Prepared::with_stencil(
+            self.data,
+            cal,
+            &config,
+            *level,
+            Some(&self.prepared.plans),
+            None,
+            matches!(cal.resolution, Resolution::IkedaCarpenter(_)).then_some(&self.prepared),
+        )?;
+        apply(&CountsModel::for_region(
+            self.data,
+            &config,
+            Arc::new(grid),
+        )?)
+    }
+
+    pub(crate) fn fitted_omission(&self, p: &[f64]) -> Result<f64, CountsError> {
+        if !self.moving(p) {
+            return Ok(self.max_pre_origin_fraction());
+        }
+        let (cal, _) = self.prepared.thermal.as_ref().unwrap();
+        self.at_temperature(p[self.prepared.plans.len()], |m| {
+            m.final_omission(&cal.resolution)
+        })
+    }
+
+    pub(super) fn thermal(
+        &self,
+        p: &[f64],
+        derivatives: bool,
+    ) -> Result<(Vec<f64>, Vec<Vec<f64>>), CountsError> {
+        let i = self.prepared.plans.len();
+        let t = p[i];
+        let evaluate = |t, d| {
+            let mut trial = p.to_vec();
+            trial[i] = t;
+            self.at_temperature(t, |m| m.evaluate_on(&trial, d, &m.prepared.quadratures))
+        };
+        let (y, mut jac) = evaluate(t, derivatives)?;
+        if derivatives {
+            let h = f64::EPSILON.cbrt() * t.max(1.);
+            let a = (t - h).max(self.config.temperature.lower);
+            let b = (t + h).min(self.config.temperature.upper);
+            let (lo, _) = evaluate(a, false)?;
+            let (hi, _) = evaluate(b, false)?;
+            for ((row, x), y) in jac.iter_mut().zip(lo).zip(hi) {
+                row[i] = (y - x) / (b - a);
+            }
+        }
+        Ok((y, jac))
+    }
+}

@@ -85,7 +85,7 @@ fn earliest_time(
 ) -> Result<f64, ResolutionError> {
     let early = edges[0];
     let light = scale.light_time_us();
-    let floor = end.map_or(light, |e| scale.tof_us(e.end_ev).max(light));
+    let floor = end.map_or(light, |e| scale.tof_us(e.usable_ev).max(light));
     if early < floor {
         return Err(ResolutionError::InvalidFormat(format!(
             "Detector bin {early} to {} µs crosses {}",
@@ -100,9 +100,10 @@ fn boundary(end: Option<EvaluationEnd>) -> String {
     match end {
         None => "the light transit time L/c".into(),
         Some(e) => format!(
-            "the usable flight time for {}-{} (evaluation ends at {} eV)",
+            "the usable flight time for {}-{} ({} eV, evaluation ends at {} eV)",
             e.isotope.element_symbol().unwrap_or("?"),
             e.isotope.a(),
+            e.usable_ev,
             e.end_ev
         ),
     }
