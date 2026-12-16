@@ -273,6 +273,8 @@ fn propagate(input: &Inputs<'_>, fit: &FitReport) -> Check<Vec<CalibrationError>
 }
 
 pub(super) fn attach(input: &Inputs<'_>, fit: &mut FitReport) {
+    let screen = crate::residual::screen(input, fit);
+    Arc::make_mut(&mut fit.provenance).residual_screen = screen;
     let coverage = crate::support::coverage(input, |i| {
         fit.residuals.values.get(i).is_some_and(Option::is_some)
     });
