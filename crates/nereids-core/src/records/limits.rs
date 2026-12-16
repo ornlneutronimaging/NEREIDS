@@ -72,6 +72,7 @@ pub struct TemperatureRetry {
     #[serde(default)]
     pub compared_losses: Option<[f64; 2]>,
     pub second: Result<StartResult, String>,
+    /// Frozen variance divisor for the loss difference, absent if unavailable.
     pub variance: Option<f64>,
     pub replaced: bool,
 }
