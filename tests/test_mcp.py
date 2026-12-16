@@ -287,6 +287,13 @@ def _check_input_kind(root):
     config["mode"] = "single_spectrum"
     np.savez(source, **pair, **supplied)
     result = check("counts")
+    assert result["error_summary"]["sensitivity"]["bins"] == 4
+    field = (10 + np.outer((-1)**np.arange(128), [1, 1, -2, -2, 1, 1])[:, None, :]).tolist()
+    view = server.count_correlations(field, field, list(range(1, 130)), [(0, 1, 0, 6)], [],
+                                     detect_pixels=False)
+    assert view["sample"][0]["value"] == pytest.approx(2 / 11)
+    assert view["open"][1]["pairs"] == 1270
+    assert view["windows"] == [[0, 128]]
     with np.load(result["output_npz"]) as saved:
         assert np.isnan(saved["transmission"][0]) and saved["open_beam_counts"][0] == 0
         for key, values in pair.items():

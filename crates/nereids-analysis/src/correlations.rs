@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct CountCorrelations {
     pub version: String,
     pub method: String,
+    pub axis: crate::Axis,
+    pub detected_count: usize,
+    pub cautions: String,
     pub selection: Selection,
     pub windows: Vec<(usize, usize)>,
     pub excluded: Vec<usize>,
@@ -326,8 +329,11 @@ pub fn count_correlations(
         }
     }
     let mut r = CountCorrelations {
-        method: "Opposite alternating 32-bin gain folds. Horizontal and vertical pairs pooled in both time directions. Delete one 32-bin group and refit gains for each jackknife replicate.".into(),
+        method: "Opposite alternating 32-bin gain folds. Horizontal and vertical pairs pooled in both time directions. The difference uses the smaller pair count as its reported support. Delete one 32-bin group and refit gains for each jackknife replicate.".into(),
         version: env!("CARGO_PKG_VERSION").into(),
+        axis: dataset.axis.clone(),
+        detected_count: dataset.detected_count,
+        cautions: "Dependent counts can raise the deviance of a summed spectrum. Check the fit residuals for structure at resonance lines and use a flat patch to test for dependence. Check registration, stable gains and local uniformity. Gradients, drift and centering on a finite field can affect these estimates. No resolved excess does not establish independence. Correlations do not identify a detector mechanism.".into(),
         selection: selection.clone(),
         windows,
         excluded: (0..n).filter(|&i| mask[i]).collect(),
