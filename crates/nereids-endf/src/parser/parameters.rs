@@ -334,9 +334,14 @@ fn unresolved_fission_flag_layouts() {
     for (name, header) in [
         ("lrf1_urr_roundtrip", 7),
         ("lfw1_urr_gracefully_skipped", 3),
+        ("u233_lfw1_lrf2_urr", 7),
     ] {
         let text = fs::read_to_string(root.join(format!("{name}.endf"))).unwrap();
         let mut records: Vec<_> = text.lines().map(String::from).collect();
+        let case_c = name == "u233_lfw1_lrf2_urr";
+        if case_c {
+            records[10].replace_range(22..66, " 2.000000+0 1.000000+0 3.000000+0 4.000000+0");
+        }
         for flag in [0, 1, 2] {
             records[header].replace_range(22..33, &format!("{flag:11}"));
             let result = parse_endf(&records.join("\n"));
@@ -346,6 +351,15 @@ fn unresolved_fission_flag_layouts() {
                 let data = result.unwrap();
                 let urr = data.ranges.iter().find_map(|r| r.urr.as_ref()).unwrap();
                 assert_eq!(urr.self_shielding_only, flag == 1, "{name}");
+                let g = &urr.l_groups[0].j_groups[0];
+                if case_c {
+                    assert_eq!(
+                        (g.amux, g.amun, g.amug, g.amuf),
+                        (Some(2.), 1., Some(3.), 4.)
+                    );
+                } else {
+                    assert_eq!([g.amux, g.amug], [None, None]);
+                }
             }
         }
     }

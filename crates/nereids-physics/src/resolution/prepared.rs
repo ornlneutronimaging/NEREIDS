@@ -69,7 +69,7 @@ impl Prepared {
                     let mut entries: Vec<(usize, f64)> = Vec::new();
                     g.kernel(t).energy_intervals(
                         e,
-                        2.0 * e / t,
+                        -scale.energy_slope(e),
                         &grid.energies,
                         grid.quadratic,
                         |j, p, upper, curvature| {

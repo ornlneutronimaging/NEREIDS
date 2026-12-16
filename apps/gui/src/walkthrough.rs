@@ -223,7 +223,7 @@ fn accessible_workflow_steps() {
     );
     assert_eq!(s.geometry.time_zero_us.unwrap_or(f64::NAN), 0.);
     assert_eq!(s.spectrum_values().unwrap().as_slice(), [0.75, 2.75, 8.75]);
-    let e = |raw: f64| 0.5 * 1.67492749804e-27 * (20e6 / (raw - 0.25)).powi(2) / 1.602176634e-19;
+    let e = |raw: f64| fixture::reference_energy(20., raw - 0.25);
     for (&actual, (lo, hi)) in s
         .energies
         .as_ref()
@@ -390,7 +390,7 @@ fn measured_tiff_axis_and_normalization() {
     assert_eq!(state.provenance_log.len(), events);
     assert!(gui.query_by_label("Spatial Binning").is_none());
     assert!(gui.query_by_label("ROI → Single Spectrum").is_none());
-    let energy = |t: f64| 0.5 * 1.67492749804e-27 * (25e6 / t).powi(2) / 1.602176634e-19;
+    let energy = |t: f64| fixture::reference_energy(25., t);
     for (i, &actual) in state.energies.as_ref().unwrap().iter().enumerate() {
         let expected = energy((fixture::edge(i) + fixture::edge(i + 1)) / 2.);
         assert!(
@@ -425,11 +425,11 @@ fn measured_tiff_axis_and_normalization() {
     );
     assert_eq!(state.counts_charge_ratio(), 2.);
     let times = state.axis.values.clone();
-    let energy = state.energies.as_ref().unwrap()[0];
+    let expected = fixture::reference_energy(50., fixture::edge(0).midpoint(fixture::edge(1)));
     step(&mut gui, GuidedStep::Configure);
     number(&mut gui, "Flight path", 50.);
     assert_eq!(gui.state().state.spectrum_values().unwrap(), &times);
-    assert!((gui.state().state.energies.as_ref().unwrap()[0] / energy - 4.).abs() < 1e-10);
+    assert!((gui.state().state.energies.as_ref().unwrap()[0] / expected - 1.).abs() < 1e-10);
     step(&mut gui, GuidedStep::Analyze);
     experiment::region(&mut gui);
     let selected = gui.state().state.rois[0];
@@ -665,60 +665,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     );
     configuration::bound_parameter(&mut gui);
     experiment::zero_open_beam_map(&mut gui);
-    let state = &mut gui.state_mut().state;
-    state.export_directory = Some(dir.path().to_owned());
-    state.spatial_result = Some(std::sync::Arc::new(crate::fit_display::MapDisplay {
-        isotope_labels: ["Hf", "Fe-56", "W"].map(String::from).to_vec(),
-        density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
-        uncertainty_maps: vec![ndarray::arr2(&[[0.1]]); 3],
-        chi_squared_map: ndarray::arr2(&[[1.]]),
-        converged_map: ndarray::arr2(&[[true]]),
-        ..Default::default()
-    }));
-    feedback::export(state);
-    for (label, expected) in [("Hf", 1.), ("Fe-56", 2.), ("W", 3.)] {
-        let file = std::fs::File::open(dir.path().join(format!("{label}_density.tiff"))).unwrap();
-        let mut decoder = tiff::decoder::Decoder::new(file).unwrap();
-        let tiff::decoder::DecodingResult::F32(values) = decoder.read_image().unwrap() else {
-            panic!()
-        };
-        assert_eq!(values, [expected]);
-    }
-    let existing = dir.path().join("W_density.tiff");
-    std::fs::write(&existing, b"keep").unwrap();
-    feedback::export(state);
-    assert!(state.notices.latest.severity == crate::notice::Severity::Warning);
-    assert!(matches!(
-        state.notices.latest.action,
-        Some(crate::notice::Action::ExportAs(_, 2))
-    ));
-    assert_eq!(std::fs::read(existing).unwrap(), b"keep");
-    state.export_format = crate::state::ExportFormat::Markdown;
-    feedback::export(state);
-    let report = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
-    assert!(report.contains("| Hf | 1.000000e0 |"));
-    assert!(report.contains("| Fe-56 | 2.000000e0 |"));
-    assert!(report.contains("| W | 3.000000e0 |"));
-    state.export_format = crate::state::ExportFormat::Hdf5;
-    feedback::export(state);
-    let tree =
-        nereids_io::nexus::list_hdf5_tree(&dir.path().join("nereids_results.hdf5"), 2).unwrap();
-    for label in ["Hf", "Fe-56", "W"] {
-        for group in ["density", "uncertainty"] {
-            assert!(
-                tree.iter()
-                    .any(|entry| entry.path == format!("/{group}/{label}"))
-            );
-        }
-    }
-    std::sync::Arc::make_mut(state.spatial_result.as_mut().unwrap()).isotope_labels[1] =
-        "Hf".into();
-    state.export_format = crate::state::ExportFormat::Tiff;
-    let clean = tempfile::tempdir().unwrap();
-    state.export_directory = Some(clean.path().to_owned());
-    feedback::export(state);
-    assert!(state.notices.latest.detail.contains("duplicate"));
-    assert_eq!(std::fs::read_dir(clean.path()).unwrap().count(), 0);
+    tools::density_exports(&mut gui, &dir);
 }
 
 #[test]

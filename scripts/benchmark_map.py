@@ -21,7 +21,7 @@ def main():
     items = [(isotope, .0001)]
     mask = np.ones((args.side, args.side), dtype=bool)
     times = np.linspace(97., 107., args.bins)
-    energies = .5 * 1.67492749804e-27 * (1e7 / times)**2 / 1.602176634e-19
+    energies = np.array([nereids.tof_to_energy(t, 10.) for t in times])
     values = nereids.forward_model(energies[::-1].copy(), [(isotope, .00015)], temperature_k=0., resolution="none")[::-1]
     cube = np.broadcast_to(values[:, None, None], (len(times), *mask.shape))
     dataset = analysis.Dataset.transmission(cube, np.full(cube.shape, .001),

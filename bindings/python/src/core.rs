@@ -1,4 +1,4 @@
-use nereids_core::types::{Isotope, IsotopeGroup};
+use nereids_core::types::{Isotope, IsotopeGroup, SubsetMode};
 use nereids_endf::resonance::{
     LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
 };
@@ -169,10 +169,19 @@ impl PyIsotopeGroup {
         })
     }
 
-    /// Create a group from a subset of natural isotopes, re-normalized.
+    /// Select isotopes at their natural shares or renormalize them to the entire material.
     #[staticmethod]
-    fn subset(z: u32, mass_numbers: Vec<u32>) -> PyResult<Self> {
-        let group = IsotopeGroup::subset(z, &mass_numbers)
+    fn subset(z: u32, mass_numbers: Vec<u32>, mode: &str) -> PyResult<Self> {
+        let mode = match mode {
+            "natural" => SubsetMode::Natural,
+            "renormalized" => SubsetMode::Renormalized,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "Choose 'natural' or 'renormalized' for mode.",
+                ));
+            }
+        };
+        let group = IsotopeGroup::subset(z, &mass_numbers, mode)
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
         let n = group.n_members();
         Ok(Self {
@@ -252,6 +261,18 @@ impl PyIsotopeGroup {
         Ok(())
     }
 
+    /// Subset mode, omitted (Z, A) pairs and retained natural fraction.
+    #[getter]
+    fn subset_info<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+        self.inner
+            .subset_info()
+            .map(|info| super::analysis::record(py, info))
+            .transpose()
+    }
+
     /// Group display name.
     #[getter]
     fn name(&self) -> String {
@@ -321,8 +342,7 @@ impl PyIsotopeGroup {
 ///     Energy in eV.
 ///
 /// # Errors
-/// - `ValueError` — If ``tof_us`` or ``flight_path_m`` is non-positive or
-///         non-finite.
+/// - `ValueError` — The path must be positive and finite. The time must be finite and exceed L/c.
 #[pyfunction]
 fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> PyResult<f64> {
     if !tof_us.is_finite() || tof_us <= 0.0 {
@@ -335,7 +355,14 @@ fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> PyResult<f64> {
             "flight_path_m must be positive and finite, got {flight_path_m}"
         )));
     }
-    Ok(nereids_core::units::EnergyScale::nominal(flight_path_m).energy_ev(tof_us))
+    let scale = nereids_core::units::EnergyScale::nominal(flight_path_m);
+    if tof_us <= scale.light_time_us() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "tof_us {tof_us} µs must exceed the light transit time {} µs",
+            scale.light_time_us()
+        )));
+    }
+    Ok(scale.energy_ev(tof_us))
 }
 
 /// Convert energy (eV) to time-of-flight (μs).
@@ -348,8 +375,7 @@ fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> PyResult<f64> {
 ///     Time-of-flight in microseconds.
 ///
 /// # Errors
-/// - `ValueError` — If ``energy_ev`` or ``flight_path_m`` is non-positive or
-///         non-finite.
+/// - `ValueError` — The inputs must be positive and finite and the time must be representable above L/c.
 #[pyfunction]
 fn energy_to_tof(energy_ev: f64, flight_path_m: f64) -> PyResult<f64> {
     if !energy_ev.is_finite() || energy_ev <= 0.0 {
@@ -362,7 +388,15 @@ fn energy_to_tof(energy_ev: f64, flight_path_m: f64) -> PyResult<f64> {
             "flight_path_m must be positive and finite, got {flight_path_m}"
         )));
     }
-    Ok(nereids_core::units::EnergyScale::nominal(flight_path_m).tof_us(energy_ev))
+    let scale = nereids_core::units::EnergyScale::nominal(flight_path_m);
+    let tof = scale.tof_us(energy_ev);
+    if !tof.is_finite() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "flight time for {energy_ev} eV cannot be represented above the light transit time {} µs",
+            scale.light_time_us()
+        )));
+    }
+    Ok(tof)
 }
 
 /// Load the selected library evaluation and verify its isotope.

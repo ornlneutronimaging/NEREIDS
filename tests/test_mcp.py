@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("fastmcp")
 from nereids.mcp import server
+from scripts.reference_flight import time_at
 
 
 IRON = {"isotope": "Fe-56", "initial_density": 0., "synthetic_resonance": {
@@ -55,7 +56,7 @@ def _check_manifest(tmp_path, case):
     flight_path_m, delay_us = 10., 0.
     energies = np.array([51., 50., 49.])
     edges_ev = np.append(energies + .5, energies[-1] - .5)
-    edges_us = delay_us + 1e6 * flight_path_m * np.sqrt(1.67492749804e-27 / (2 * 1.602176634e-19 * edges_ev))
+    edges_us = delay_us + time_at(edges_ev, flight_path_m)
     arrays = dict(energies_ev=energies, transmission=np.full(shape, .8),
                   uncertainty=np.full(shape, .01), sample_counts=np.full(shape, 80),
                   open_beam_counts=np.full(shape, 100), tof_edges_us=edges_us)

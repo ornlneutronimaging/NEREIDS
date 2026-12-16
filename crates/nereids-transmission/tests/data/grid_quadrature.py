@@ -5,6 +5,8 @@ from pathlib import Path
 import numpy as np
 from scipy.special import ndtr, roots_hermite, roots_legendre
 
+from reference_flight import energy_at, slope_at
+
 ROOT = Path(__file__).resolve().parents[3]
 H, WH = roots_hermite(96)
 WH /= np.sqrt(np.pi)
@@ -35,19 +37,20 @@ def generate():
         edges = np.arange(219., 279.+dt/2, dt)
         times = (edges[1:]+edges[:-1])/2
         for t in times:
-            e = TOF/t**2
+            e = energy_at(t)
             width = np.hypot(1., t*0.01/25)
-            point = attenuation(e + H*(2*e/t)*width) @ WH
+            point = attenuation(e + H*slope_at(e)*width) @ WH
             trans.append((dt, t+2, point))
         panels = np.arange(edges[0]-9, edges[-1]+9.125, .25)
         u = ((panels[:-1,None]+panels[1:,None])/2 + .125*G).ravel()
         weights = np.tile(.125*WG, len(panels)-1)
-        sample = attenuation(TOF/u**2)
+        sample = attenuation(energy_at(u))
+        seeded = attenuation(TOF/u**2)
         spread = np.hypot(1., u*.01/25) / np.sqrt(2)
         for a,b in zip(edges[:-1], edges[1:]):
             prob = ndtr((b-u)/spread) - ndtr((a-u)/spread)
             o, s = prob@weights, prob@(weights*sample)
-            counts.append((dt, a+2, round(1e10*o), round(1e10*s), rng.poisson(2e6*o), rng.poisson(2e6*s)))
+            counts.append((dt, a+2, round(1e10*o), round(1e10*s), rng.poisson(2e6*o), rng.poisson(2e6 * (prob @ (weights*seeded)))))
     np.savetxt(ROOT/'nereids-transmission/tests/data/grid_points.csv', trans, delimiter=',', fmt='%.17g')
     np.savetxt(ROOT/'nereids-counts/src/model_tests/grid_counts.csv', counts, delimiter=',', fmt='%.17g')
 

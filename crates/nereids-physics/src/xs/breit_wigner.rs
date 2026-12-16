@@ -7,6 +7,19 @@ pub(super) struct PrecomputedSlbwResonance {
     pub(super) gamma_f: f64,
     pub(super) gn_abs: f64,
     pub(super) p_at_er: f64,
+    s_at_er: f64,
+}
+impl PrecomputedSlbwResonance {
+    fn width_and_detuning(&self, energy: f64, p: f64, s: f64) -> (f64, f64) {
+        let de = energy - self.energy;
+        if self.p_at_er <= PIVOT_FLOOR {
+            return (0.0, de);
+        }
+        // ENDF-102 D.7, D.9.
+        let width = self.gn_abs * p / self.p_at_er;
+        let shift = (self.s_at_er - s) * self.gn_abs / (2.0 * self.p_at_er);
+        (width, de - shift)
+    }
 }
 pub(super) type PrecomputedSlbwJGroup = SpinGroup<PrecomputedSlbwResonance>;
 pub(super) fn precompute_slbw_jgroups(
@@ -19,26 +32,27 @@ pub(super) fn precompute_slbw_jgroups(
 ) -> Result<Vec<PrecomputedSlbwJGroup>, TableRangeError> {
     group_resonances(resonances, target_spin, |res| {
         let e_r = res.energy;
-        let p_at_er = super::penetrability_at_resonance(e_r, l, awr_l, channel_radius, ap_table)?;
+        let (p_at_er, s_at_er) = super::pole_factors(e_r, l, awr_l, channel_radius, ap_table)?;
         Ok(PrecomputedSlbwResonance {
             energy: e_r,
             gamma_g: res.gg,
             gamma_f: res.gfa.abs() + res.gfb.abs(),
             gn_abs: res.gn.abs(),
             p_at_er,
+            s_at_er,
         })
     })
 }
-#[allow(clippy::too_many_arguments)]
 pub(super) fn single_level(
     jgroups: &[PrecomputedSlbwJGroup],
     energy_ev: f64,
     pi_over_k2: f64,
     p_at_e: f64,
-    sin_phi: f64,
-    cos_phi: f64,
-    sin2_phi: f64,
+    s_at_e: f64,
+    phi: f64,
 ) -> (f64, f64, f64, f64) {
+    let (sin_phi, cos_phi) = phi.sin_cos();
+    let sin2_phi = sin_phi.powi(2);
     let mut total = 0.0;
     let mut elastic = 0.0;
     let mut capture = 0.0;
@@ -51,15 +65,8 @@ pub(super) fn single_level(
         total += pot_scatter;
 
         for res in &jg.resonances {
-            let e_r = res.energy;
-            let gamma_n = if e_r.abs() > PIVOT_FLOOR && res.p_at_er > PIVOT_FLOOR {
-                res.gn_abs * p_at_e / res.p_at_er
-            } else {
-                0.0
-            };
-
+            let (gamma_n, de) = res.width_and_detuning(energy_ev, p_at_e, s_at_e);
             let gamma_total = gamma_n + res.gamma_g + res.gamma_f;
-            let de = energy_ev - e_r;
             let denom = de * de + (gamma_total / 2.0).powi(2);
 
             if denom < DIVISION_FLOOR {
@@ -92,6 +99,7 @@ pub(super) fn multi_level(
     energy_ev: f64,
     pi_over_k2: f64,
     p_at_e: f64,
+    s_at_e: f64,
     phi: f64,
 ) -> (f64, f64, f64, f64) {
     use num_complex::Complex64;
@@ -106,15 +114,8 @@ pub(super) fn multi_level(
         let mut x_sum = Complex64::new(0.0, 0.0);
 
         for res in &jg.resonances {
-            let e_r = res.energy;
-            let gamma_n = if e_r.abs() > PIVOT_FLOOR && res.p_at_er > PIVOT_FLOOR {
-                res.gn_abs * p_at_e / res.p_at_er
-            } else {
-                0.0
-            };
-
+            let (gamma_n, de) = res.width_and_detuning(energy_ev, p_at_e, s_at_e);
             let gamma_total = gamma_n + res.gamma_g + res.gamma_f;
-            let de = energy_ev - e_r;
             let denom = de * de + (gamma_total / 2.0).powi(2);
 
             if denom < DIVISION_FLOOR {

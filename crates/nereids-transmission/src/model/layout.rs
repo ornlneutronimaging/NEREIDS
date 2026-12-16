@@ -172,6 +172,8 @@ impl Instrument {
 
 #[derive(Clone, Debug)]
 pub struct Layout {
+    /// Retained fraction per bulk density, or empty for unit scales.
+    pub density_scales: Vec<f64>,
     /// One areal density in atoms per barn per isotope group.
     pub densities: Vec<Parameter>,
     pub temperature_k: Parameter,

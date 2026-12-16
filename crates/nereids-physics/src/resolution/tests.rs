@@ -187,7 +187,7 @@ fn exponential_area_and_mean() {
 fn gaussian_widths_and_quadrature() {
     let scale = EnergyScale::nominal(25.);
     let center = 10.;
-    let jac = 2. * center / scale.tof_us(center);
+    let jac = -scale.energy_slope(center);
     let w = 0.02;
     let width = jac * w;
     let energies: Vec<_> = (-250..=250)
@@ -294,7 +294,7 @@ fn narrow_line_between_detector_samples() {
     let extent = 0.01;
     let line_width = 0.0003;
     let scale = EnergyScale::nominal(25.0);
-    let w = 0.001 * scale.tof_us(center) / (2.0 * center);
+    let w = -0.001 / scale.energy_slope(center);
     let res = Resolution::Gaussian(GaussianParams::new(25.0, w, 0.0, 0.0).unwrap());
     for count in [10, 1000] {
         let data: Vec<_> = (0..=count)
@@ -309,7 +309,7 @@ fn narrow_line_between_detector_samples() {
             .collect();
         let result = res.broaden(&grid, &input).unwrap();
         let target = data[count / 2];
-        let combined = line_width.hypot(2.0 * target / scale.tof_us(target) * w);
+        let combined = line_width.hypot(-scale.energy_slope(target) * w);
         let expected = line_width / combined * (-((target - center) / combined).powi(2)).exp();
         assert!((result[count / 2] - expected).abs() < 0.0005);
     }
@@ -489,6 +489,17 @@ fn nested_moderator_bin_quadrature() {
 
 #[test]
 fn folded_moderator_quadrature_between_references() {
+    let limit = EnergyScale::nominal(30.).light_time_us();
+    let first = limit.next_up();
+    let params = IkedaCarpenterParams::constant(1e9, 0.05, 0.);
+    let grid = SynthesisGrid::new(1., 10.);
+    let ic = IkedaCarpenter::new(params, 30., &grid).unwrap();
+    let res = Resolution::IkedaCarpenter(Arc::new(ic));
+    let near = res
+        .stencil_response(&[first, first + 1.], &[], &[], 0, 4, 1e-6)
+        .unwrap();
+    assert!(near.source_nodes().iter().all(|&t| t > limit));
+    assert!(res.with_flight_path(f64::MAX).is_err());
     let params = IkedaCarpenterParams {
         alpha: EnergyLaw::SqrtE { a0: 0.5, a1: 0.5 },
         channel_fwhm_us: Some(0.35),
@@ -556,12 +567,25 @@ fn folded_moderator_quadrature_between_references() {
         }
     }
     let edges: Vec<_> = (0..=91).map(|i| 127.8 + f64::from(i) * 0.16).collect();
-    for (fraction, beta, expected) in [
-        (0.13, 0.1, 3.7623359887561433e-7),
-        (0.134, 0.1286, 1.0107573280931877e-8),
-    ] {
+    let light = 25e6 / 299_792_458.;
+    let alpha = 0.48 * 300_f64.sqrt() + 0.27;
+    for (fraction, beta) in [(0.13, 0.1_f64), (0.134, 0.1286)] {
+        let expected = fraction
+            * (alpha / (alpha - beta)).powi(3)
+            * (-beta * (127.8 - light)).exp()
+            * -(-beta * 0.16).exp_m1()
+            / (beta * 0.16);
         let res = Resolution::IkedaCarpenter(Arc::new(moderator(fraction, beta, 0., 0.)));
+        assert!(matches!(
+            res.detector_window(&[light, 1.], 1e-6),
+            Err(ResolutionError::InvalidTime)
+        ));
+        assert!(matches!(
+            res.detector_bin_probabilities(&[light], &edges),
+            Err(ResolutionError::InvalidTime)
+        ));
         let window = res.detector_window(&edges, 1e-6).unwrap();
+        assert!(window.bounds.0 > light);
         assert!((window.max_pre_origin_fraction - expected).abs() < 1e-16);
         let refusal = res.detector_window(&edges, 1e-8).unwrap_err().to_string();
         assert!(refusal.contains("127.800000") && refusal.contains("storage fraction"));
@@ -628,11 +652,24 @@ fn folded_moderator_quadrature_between_references() {
         .detector_window(&[110., 110.16], 1e-6)
         .unwrap_err()
         .to_string();
-    assert!(refusal.contains("118.0246") && refusal.contains("pre_origin_limit"));
+    assert!(refusal.contains("118.1080") && refusal.contains("pre_origin_limit"));
 }
 
 #[test]
 fn tabulated_midpoint_preserves_delay_and_width() {
+    let reference = 1e40;
+    let kernel = (vec![0., 1., 2.], vec![0., 1., 0.]);
+    let result =
+        TabulatedResolution::from_kernels(vec![1., reference], vec![kernel.clone(), kernel], 25.);
+    assert!(
+        matches!(result, Err(ResolutionError::InvalidFormat(s)) if s.contains(&reference.to_string()))
+    );
+    let grid = SynthesisGrid::new(1., reference);
+    let params = IkedaCarpenterParams::constant(1., 0.1, 0.);
+    let result = IkedaCarpenter::new(params, 25., &grid);
+    assert!(
+        matches!(result, Err(ResolutionError::InvalidFormat(s)) if s.contains("reference energy"))
+    );
     let table = TabulatedResolution::from_kernels(
         vec![1.0, 16.0],
         vec![
@@ -643,6 +680,7 @@ fn tabulated_midpoint_preserves_delay_and_width() {
     )
     .unwrap();
     let resolution = Resolution::Tabulated(Arc::new(table));
+    assert!(resolution.with_flight_path(f64::MAX).is_err());
     let t = EnergyScale::nominal(25.0).tof_us(4.0);
     let edges = [t + 1.0, t + 2.0, t + 3.0, t + 4.0, t + 5.0];
     let masses = resolution.detector_bin_probabilities(&[t], &edges).unwrap();
@@ -732,7 +770,7 @@ fn gaussian_quadratic_moment() {
     let output = res.broaden(&grid, &values).unwrap();
     let plain = res.broaden_plain(&grid, &values).unwrap();
     for ((&e, value), other) in energies.iter().zip(output).zip(plain) {
-        let width = 2. * e * 1.2 / EnergyScale::nominal(25.).tof_us(e);
+        let width = -1.2 * EnergyScale::nominal(25.).energy_slope(e);
         let expected = (e - 10.).powi(2) + width.powi(2) / 2.;
         assert!((value - expected).abs() < 1e-13);
         assert!((value - other).abs() < 1e-14);

@@ -15,6 +15,7 @@ pub struct DetectorQuadrature {
     /// Initial omitted fraction or pre-origin bound for a translated counts layout.
     pub max_pre_origin_fraction: f64,
     pre_origin_limit: f64,
+    light_time_us: f64,
     pulse: Option<super::pulse_response::PulseResponse>,
     omitted: Option<std::sync::Arc<Omission>>,
     bins: usize,
@@ -194,7 +195,7 @@ impl Resolution {
         };
         let fraction = window.max_pre_origin_fraction;
         let (low, high) = window.bounds;
-        if low <= 0. || !high.is_finite() {
+        if low <= EnergyScale::nominal(self.flight_path_m()).light_time_us() || !high.is_finite() {
             return Err(ResolutionError::GridRange);
         }
         let base = FlightTimeGrid::new(edges, 1, edges[0] - low, high - last)?;
@@ -337,6 +338,13 @@ impl DetectorQuadrature {
         compact: bool,
     ) -> Result<Self, ResolutionError> {
         let scale = EnergyScale::nominal(resolution.flight_path_m());
+        if grid.nodes()[0] <= scale.light_time_us()
+            || source
+                .as_ref()
+                .is_some_and(|g| g.nodes()[0] <= scale.light_time_us())
+        {
+            return Err(ResolutionError::InvalidTime);
+        }
         let constant = match resolution {
             Resolution::Gaussian(g) if g.delta_l_m() == 0. => Some(Kernel::Gaussian(g.kernel(1.))),
             _ => None,
@@ -434,6 +442,7 @@ impl DetectorQuadrature {
             grid,
             max_pre_origin_fraction,
             pre_origin_limit,
+            light_time_us: scale.light_time_us(),
             pulse,
             omitted: None,
             bins: edges.len() - 1,
@@ -654,8 +663,9 @@ impl DetectorQuadrature {
         edges: &[f64],
         shift: f64,
     ) -> Result<Self, ResolutionError> {
+        let light = EnergyScale::nominal(resolution.flight_path_m()).light_time_us();
         if edges.len() < 2
-            || edges.iter().any(|&e| !e.is_finite() || e <= 0.)
+            || edges.iter().any(|&e| !e.is_finite() || e <= light)
             || edges.windows(2).any(|w| w[0] >= w[1])
         {
             return Err(ResolutionError::InvalidTime);
@@ -664,19 +674,24 @@ impl DetectorQuadrature {
             let Resolution::IkedaCarpenter(_) = resolution else {
                 return Err(ResolutionError::InvalidTime);
             };
-            if edges.len() != self.bins + 1 || !shift.is_finite() || edges[0] <= shift {
+            if edges.len() != self.bins + 1
+                || !shift.is_finite()
+                || edges[0] - shift <= self.light_time_us
+            {
                 return Err(ResolutionError::InvalidTime);
             }
             // The first edge bounds every bin average because survival is decreasing.
             let mut bound = resolution
-                .kernel(0., f64::MAX)
-                .probability(edges[0], f64::INFINITY);
+                .kernel(light, f64::MAX)
+                .probability(edges[0] - light, f64::INFINITY);
             if bound > self.pre_origin_limit {
                 bound = resolution
                     .window(&edges[..2], self.pre_origin_limit, Some(&mut Vec::new()))?
                     .max_pre_origin_fraction;
             }
-            let move_grid = |g: &FlightTimeGrid| g.reanchored(edges[0] - shift, shift);
+            let move_grid = |g: &FlightTimeGrid| {
+                g.reanchored(edges[0] - shift, shift, self.light_time_us, light)
+            };
             let mut q = Self::on_grid(
                 resolution,
                 edges,

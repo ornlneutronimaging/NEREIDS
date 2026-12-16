@@ -45,9 +45,9 @@
 "nereids-io::runlog::tests::final_pulse_survives_f32_duration_quantization" = { kind = "closed-form", source = "One binary32 ULP above a rounded acquisition duration covers pulses that precede the unrounded duration." }
 "nereids-io::runlog::tests::intersect_basic_disjoint_nested_touching_and_unsorted" = { kind = "closed-form", source = "Intersection endpoints are max(left) and min(right). Empty and touching intersections contribute no interval." }
 "nereids-io::tof::tests::test_invalid_time_grid" = { kind = "closed-form", source = "Positive bin width requires finite increasing nonnegative endpoints and a positive bin count." }
-"nereids-io::tof::tests::test_invalid_energy_conversion" = { kind = "closed-form", source = "A time interval requires two edges. E=m_n L^2/(2 e (t-t0)^2) requires finite times and offset, plus a finite positive path." }
-"nereids-io::tof::tests::test_tof_to_energy_with_delay" = { kind = "closed-form", source = "E in eV equals m_n (25e6/(t-10))^2/(2 e), with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
-"nereids-io::tof::tests::test_energy_at_time_midpoint" = { kind = "closed-form", source = "E = m_n (25e6)^2/(2 e t^2) at detector midpoints 150, 250 and 350 us, with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
+"nereids-io::tof::tests::test_invalid_energy_conversion" = { kind = "closed-form", source = "A time interval requires two edges. The detector time must exceed t0+L/c for a finite positive path L." }
+"nereids-io::tof::tests::test_tof_to_energy_with_delay" = { kind = "closed-form", source = "E=(gamma-1) mc² evaluated at 70 digits for 25 m and a delay of 10 us, with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
+"nereids-io::tof::tests::test_energy_at_time_midpoint" = { kind = "closed-form", source = "E = (gamma-1) mc² for a 25 m flight path at detector midpoints 150, 250 and 350 us, with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
 "nereids-io::tof::tests::test_linspace_tof_edges" = { kind = "closed-form", source = "Five equal bins from 100 to 200 have six edges and width 20." }
 
 "endf-mat::za::tests::test_za_known_values" = { kind = "closed-form", source = "ENDF-102 section 0.5: ZA=1000Z+A; integer division and remainder recover Z and A." }
@@ -61,15 +61,15 @@
 "tests/test_nereids.py::test_parse_isotope_str" = { kind = "closed-form", source = "IUPAC isotope notation: Fe-56 denotes Z=26 and A=56." }
 "tests/test_nereids.py::test_natural_abundance" = { kind = "published", source = "IUPAC Isotopic Compositions of the Elements 2013, iron-56 abundance 0.91754." }
 "tests/test_nereids.py::test_natural_isotopes" = { kind = "published", source = "IUPAC Isotopic Compositions of the Elements 2013, iron-54/56/57/58 fractions." }
-"tests/test_nereids.py::test_tof_to_energy" = { kind = "closed-form", source = "E = m_n (L/t)^2 / 2, with seconds and joules converted to microseconds and electronvolts." }
-"tests/test_nereids.py::test_energy_to_tof" = { kind = "closed-form", source = "t = L sqrt(m_n/(2E)); CODATA neutron mass and SI elementary charge." }
-"tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "m_n L^2 / (2(t-t0)^2) at detector midpoints, ascending in eV." }
+"tests/test_nereids.py::test_tof_to_energy" = { kind = "closed-form", source = "E = (gamma-1) mc², with seconds and joules converted to microseconds and electronvolts." }
+"tests/test_nereids.py::test_energy_to_tof" = { kind = "closed-form", source = "t = (L/c)(1+x)/sqrt(x(2+x)), x=E/(mc²), CODATA neutron mass and SI elementary charge." }
+"tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "(gamma-1) mc² at detector midpoints, ascending in eV." }
 "tests/test_nereids.py::test_create_resonance_data" = { kind = "closed-form", source = "One supplied Fe-56 s-wave level has L=0, isotope (26,56), and AWR=55." }
-"tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain. IAEA neutron listings for ENDF/B-VIII.1, JEFF-3.3 and JENDL-5 distinguish Fe-60." }
+"tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain. IAEA neutron listings for ENDF/B-VIII.1, JEFF-3.3 and JENDL-5 distinguish Fe-60. IUPAC 2016 Fe-54 fraction 0.05845 and T = exp(−0.1 × 5 × s) for a constant 5 b total, with s = 0.05845 or 1. Adding Fe-57 gives 0.05845 × 5 + 0.02119 × 11 barns in natural mode and that value divided by 0.07964 when renormalized." }
 "tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12. ENDF-102 §0.5.2.1 and §3.1 require ordered points in each reaction table. The synthetic Hf-178 fragment has one resonance and a decrease from 1.8 to 1.7 MeV. ENDF/B-VIII.1 K-40 and S-36 zero bounds and N-14 MT1 ZA=7014.001." }
 "tests/test_nereids.py::test_cross_sections" = { kind = "published", source = "ENDF-102 MF2, LRF=1 s-wave Breit-Wigner total cross section with negligible potential scattering." }
 "tests/test_nereids.py::test_imperfect_counts_calibration" = { kind = "other-implementation", source = "Two independent SLBW levels at 47 and 53 eV integrated with an Erlang-3 moderator on a 5 ns mesh. Check the Gaussian fit with a scalar Newton solve for amplitude and the conditional binomial score at a 1 µm flight-path displacement." }
-"tests/test_nereids.py::test_counts_moderator_probe_at_rate_boundary" = { kind = "other-implementation", source = "Independent 5 ns Erlang-3 integration of a single Breit-Wigner line. At the lowest energy 0.001 eV, alpha = 0.48 sqrt(E) + b is positive by 1e-6 per µs. A step of 6e-6 crosses zero. At 1 eV the first representable intercept above -0.48 has no feasible downward displacement. The nine integer pairs with 150000 incident counts have a negative intercept score at the start, so an improving step must remain between b and the root." }
+"tests/test_nereids.py::test_counts_moderator_probe_at_rate_boundary" = { kind = "other-implementation", source = "Independent 5 ns Erlang-3 integration of a single Breit-Wigner line. At the lowest energy 0.001 eV, alpha = 0.48 sqrt(E) + b is positive by 1e-6 per µs. A step of 6e-6 crosses zero. At 1 eV the first representable intercept above -0.48 has no feasible downward displacement. For the nine integer pairs with 150000 incident counts the energy floor is 0.00099 eV. The independent conditional Poisson score is negative 1e-6 above the root, so an improving feasible step stays between the start and the root." }
 "tests/test_nereids.py::test_joint_moderator_calibration" = { kind = "other-implementation", source = "Single-level Breit-Wigner transmission integrated on a 5 ns midpoint mesh. Each 1.5 µs bin uses the Erlang-3 CDF minus the surviving stored population from exponential decay at 0.2 per µs and storage fraction 0.15. Both detector arms are rounded to integer counts." }
 "tests/test_nereids.py::test_doppler_broaden" = { kind = "published", source = "At zero temperature the Doppler kernel is the identity; ENDF-102 MF2 single-level Breit-Wigner." }
 "tests/test_nereids.py::test_forward_model" = { kind = "closed-form", source = "Beer-Lambert exp(-n sigma) with the independently evaluated ENDF-102 SLBW cross section." }
@@ -96,18 +96,18 @@
 "tests/test_nereids.py::test_run_health" = { kind = "closed-form", source = "One second paused in a three-second acquisition." }
 "tests/test_nereids.py::test_intervals_where" = { kind = "closed-form", source = "Step value 1 holds only on [1,2)." }
 "tests/test_nereids.py::test_intervals_intersect" = { kind = "closed-form", source = "Intersection of [0,2) union [4,5) with [1,4) equals [1,2)." }
-"tests/test_mcp.py::test_manifest_validation_matches_execution[accepted]" = { kind = "closed-form", source = "S/O = 0.8 for zero density and free normalization. At unit fitted transmission, expected open and sample counts both equal (S + O)/2 even at a round-off stop. Energy centres follow E = m_n L²/(2t²) for the measured time bins. Independent errors give sigma(mean) = sqrt(sum(sigma_i^2))/N over valid pixels. For positive energies detector flight time decreases with energy. Converting time of flight to energy requires a known positive flight path. Reference transmission calibration requires known areal density for each component. Three transmission residuals of -2, 0, and 2 standard deviations give chi-square 8 with 2 degrees of freedom." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[accepted]" = { kind = "closed-form", source = "S/O = 0.8 for zero density and free normalization. At unit fitted transmission, expected open and sample counts both equal (S + O)/2 even at a round-off stop. Energy centres follow E = (gamma-1) mc² for the measured time bins. Independent errors give sigma(mean) = sqrt(sum(sigma_i^2))/N over valid pixels. For positive energies detector flight time decreases with energy. Converting time of flight to energy requires a known positive flight path. Reference transmission calibration requires known areal density for each component. Three transmission residuals of -2, 0, and 2 standard deviations give chi-square 8 with 2 degrees of freedom." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_data]" = { kind = "closed-form", source = "Poisson observations require ordered time bins and nonnegative integral counts with positive exposure. Each energy centre must lie in its bin and Gaussian errors must be positive." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_manifest]" = { kind = "closed-form", source = "The manifest schema requires recognized modes and fit options, a readable input file and a directory for output. The IAEA JENDL-5 neutron listing includes Be-10 and JEFF-3.3 omits it. ENDF/B-VIII.1 K-40 has EL=EH=0 in MF=2 MT=151." }
-"tests/test_transmission.py::test_reference_geometry_transmission[time]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_transmission[time]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L/(c sqrt(1-1/gamma²)), L=10 m and t0=0 us." }
 "tests/test_transmission.py::test_reference_geometry_counts[time]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
-"tests/test_transmission.py::test_reference_geometry_transmission[path]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_transmission[path]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L/(c sqrt(1-1/gamma²)), L=10 m and t0=0 us." }
 "tests/test_transmission.py::test_reference_geometry_counts[path]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
-"tests/test_transmission.py::test_reference_geometry_transmission[time_and_path]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_transmission[time_and_path]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L/(c sqrt(1-1/gamma²)), L=10 m and t0=0 us." }
 "tests/test_transmission.py::test_reference_geometry_counts[time_and_path]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
-"tests/test_transmission.py::test_reference_geometry_transmission[resolution]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_transmission[resolution]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L/(c sqrt(1-1/gamma²)), L=10 m and t0=0 us." }
 "tests/test_transmission.py::test_reference_geometry_counts[resolution]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
-"tests/test_mapping_guide.py::test_mapping_guide" = { kind = "closed-form", source = "Beer-Lambert transmission for ENDF-102 SLBW, integrated by 32-node Gauss-Legendre quadrature at densities 0.0001 and 0.0002 atoms/barn in examples/density_mapping/make_example.py." }
+"tests/test_mapping_guide.py::test_mapping_guide" = { kind = "closed-form", source = "Beer-Lambert transmission for ENDF-102 SLBW, integrated by 32-node Gauss-Legendre quadrature at densities 0.0001 and 0.0002 atoms/barn in examples/density_mapping/make_example.py. The beam, reference and sample histograms contain the rounded integer counts." }
 
 "nereids-transmission::lm::nist::misra1a" = { kind = "published", source = "NIST StRD Misra1a, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Misra1a.dat" }
 "nereids-transmission::lm::nist::chwirut2" = { kind = "published", source = "NIST StRD Chwirut2, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Chwirut2.dat" }
@@ -220,7 +220,7 @@ source = "Layer domain: nonempty composition, finite areal density and absolute 
 
 ["nereids-core::types::tests::test_natural_group_w"]
 kind = "closed-form"
-source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0. Fe-54, Fe-57 and Fe-58 retain 0.05845 + 0.02119 + 0.00282 = 0.08246."
 
 ["nereids-core::types::tests::test_natural_group_au_monoisotopic"]
 kind = "closed-form"
@@ -772,7 +772,7 @@ source = "SAMMY tr157a original listing, extracted by scripts/sammy_lpt_referenc
 
 ["nereids-endf::parser::parameters::unresolved_fission_flag_layouts"]
 kind = "published"
-source = "ENDF-102 section 2.3, LRU=2 LRF=1, cases A and B. LSSF occupies L1 of the spin and radius record."
+source = "ENDF-102 section 2.3, LRU=2 cases A–C. LSSF occupies L1 of the spin and radius record. Case C lists AMUX, AMUN, AMUG, AMUF in order."
 
 ["nereids-physics::xs::channel::tests::test_wave_number_u238"]
 kind = "closed-form"
@@ -856,7 +856,7 @@ source = "ENDF-102 Appendix D, isolated s-wave scattering from pi g |1-U|^2 / k^
 
 ["nereids-physics::slbw_elastic_oracle::slbw_elastic_matches_u_matrix_oracle_high_rho_off_peak"]
 kind = "closed-form"
-source = "ENDF-102 Appendix D, isolated s-wave scattering from pi g |1-U|^2 / k^2."
+source = "ENDF-102 Appendix D, s-wave scattering from pi g |1-U|^2 / k^2 and isolated p-wave elastic and capture from D.2, D.4 and D.9–D.14. ENDF/B-VIII.1 Zr-91 MAT 4028, MF 2 MT 151, J=4 at 181.73 eV. For constant channel radius, E−Er′ = (E−Er)(1 + GN/(2 Er rho_r (1+rho²)))."
 
 ["nereids-physics::slbw_elastic_oracle::slbw_elastic_matches_u_matrix_oracle_low_rho_swave"]
 kind = "closed-form"
@@ -876,11 +876,11 @@ source = "ENDF-102 section 2.4.20, Eq. 2.9: 4 pi (2l+1) sin²(phi_l) / k². CODA
 
 ["nereids-physics::xs::tests::file_three_background_in_its_energy_interval"]
 kind = "closed-form"
-source = "ENDF-102 §§0.5, 2.1, 2.3.1, 2.4.2, 3.3.1 and 3.4. D.2, D.4 and D.10–D.14 give capture and elastic at 50 eV for AP = 7.8 fm and AP(E) linear from 6 to 5 fm over [25, 1000] eV. A Reich–Moore p wave with APL = 9 fm uses its phase and AP in the neutron width ratio (§2.2.1.2). Only NAPS=1 needs the table at |−10| and 1500 eV. Direct lookups at 1 eV (0 and 300 K) and thermal nodes for 26 and 899 eV at 300 K exceed coverage. At 25 and 900 eV the cold D.2 totals are 4.14075276540101 and 3.1950031233261016 b. At 0 and 0.001 K the central derivative samples lie outside the table. A one-knot table excludes 14.0625 eV. Radius-only records reject negative AP and AP(E). Decoded infinite AP is invalid. Active LRF=1 rejects a zero radius or underflowing neutron width within the covered interval. A short 9 fm U-233 table gives 10.313842945838909 b at 4242.640687 eV. Uncovered endpoints fail on lookup. Parsed and decoded AP, AP(E), APL and unresolved AP reject negative radii. A single GF knot at 600 eV excludes 601 eV. File 3 uses linear interpolation within the MT table and MT1 = MT2 + MT3."
+source = "ENDF-102 §§0.5, 2.1, 2.3.1, 2.4.2, 3.3.1 and 3.4. D.2, D.4 and D.10–D.14 give capture and elastic at 50 eV for AP = 7.8 fm and AP(E) linear from 6 to 5 fm over [25, 1000] eV. For a Reich–Moore p wave with APL = 9 fm, the phase uses APL. The D.7 width ratio uses AP for NAPS=2 and APL by convention for NAPS=0 or 1 (§2.2.1.2). Decoded NAPS=3 and NAPS=2 without a table are invalid. Only NAPS=1 needs the table at |−10| and 1500 eV. Direct lookups at 1 eV (0 and 300 K) and thermal nodes for 26 and 899 eV at 300 K exceed coverage. At 25 and 900 eV the cold D.2 totals are 4.14075276540101 and 3.1950031233261016 b. At 0 and 0.001 K the central derivative samples lie outside the table. A one-knot table excludes 14.0625 eV. Radius-only records reject negative AP and AP(E). Decoded infinite AP is invalid. Active unresolved p waves reject a zero channel radius at a covered endpoint or interior knot. Short tables refuse uncovered samples. At 4242.64 eV and 10000 eV the U-233 and U-238 p-wave controls give 0.614507 and 0.0740994 b capture (D.86–D.99). Parsed and decoded AP, AP(E), APL and unresolved AP reject negative radii. A single GF knot at 600 eV excludes 601 eV. File 3 uses linear interpolation within the MT table and MT1 = MT2 + MT3."
 
 ["nereids-physics::xs::tests::unresolved_file_three_ownership"]
 kind = "closed-form"
-source = "ENDF-102 section 2.3, LSSF=0 versus LSSF=1; for zero compound widths the s-wave potential cross section is 4 pi a²."
+source = "ENDF-102 sections 2.3 and 2.4.17, D.86–D.90 and D.99. The 20,000.5 eV radius step changes the s-wave potential and interference terms by 4π(1−πΓn/D) Δsin²φ/k². At 4 eV the s-wave potential is 4π sin²(ka)/k². With mean neutron and constant radiation widths of 1 eV, E[X²/(X+1)] for X distributed as χ²₁ is sqrt(π/2) exp(1/2) erfc(1/sqrt(2)). With independent χ² widths of means 2 and ν eV and degrees 2 and ν the neutron fraction is Beta(1,ν/2). The two averages are 8/(4+ν) and 2ν/(4+ν) eV. ENDF/B-VIII.1 Eu-151, l=0, J=3, 90 keV, AMUX=1.0135. Integrating the Laplace representation of 1/Γ gives 0.933915484202 b capture. Section 2.4.2. Ten intervals per decade seed 21 knots over two decades. At geometric midpoint energy INT=3 gives the arithmetic mean and INT=5 the geometric mean. For both LRF=1 layouts the arithmetic midpoint gives the arithmetic mean. ENDF/B-VIII.1 Ge-76, 50–150 keV. For mean neutron width N, fixed radiation width G and u = G/(2N), the capture average is G(1 − sqrt(πu) exp(u) erfc(sqrt(u))). Sections 3.4.1 and D.3.3. Replacing fission by the same competitive width preserves elastic scattering and removes the 2/5 eV term from the File 2 sum. Of 9 b in File 3, 2 b elastic and 3 b capture leave 4 b competitive with or without explicit MT3."
 
 ["nereids-physics::xs::tests::neutral_channel_functions_at_unit_radius"]
 kind = "closed-form"
@@ -1084,7 +1084,7 @@ source = "A singleton interval admits only its endpoint; the inverse on its zero
 
 ["nereids-core::units::tests::thermal_neutron_with_time_offset"]
 kind = "published"
-source = "IAEA-TECDOC-1681, p. 23 (PDF p. 33), thermal neutron velocity 2200 m/s at 0.0253 eV. Flight time over 22 m is 10 ms."
+source = "IAEA-TECDOC-1681, p. 23 (PDF p. 33), thermal neutron velocity 2200 m/s at 0.0253 eV. Flight time over 22 m is 10 ms. At 25 m the 70-digit references use E=(gamma-1)mc² and dE/dt=−mc² gamma³ beta²/t for beta=L/(ct). The lower limit is 22 m divided by the exact SI light speed 299792458 m/s. A nonpositive path or nonfinite geometry has no valid threshold."
 
 ["nereids-physics::resolution::tests::error_function_values"]
 kind = "other-implementation"
@@ -1143,11 +1143,11 @@ version = "SciPy 1.18.1 hyp1f1 and Gauss-Legendre integration of the Erlang dens
 
 ["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
 kind = "other-implementation"
-source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2. scripts/moderator_bin_reference.py generates crates/nereids-physics/tests/data/moderator_bins.csv by Gauss-Legendre integration over incident time and emission delay with the Erlang density and its exponential storage convolution (SciPy 1.18.1 hyp1f1), including multiple source energies, unequal folds, and consecutive and deep-tail bins."
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2. scripts/moderator_bin_reference.py generates crates/nereids-physics/tests/data/moderator_bins.csv by Gauss-Legendre integration over incident time and emission delay with the Erlang density and its exponential storage convolution (SciPy 1.18.1 hyp1f1), including multiple source energies, unequal folds, and consecutive and deep-tail bins. The late storage fraction is proportional to exp(-beta (t-L/c)), averaged over the bin. At the first representable edge above L/c the pre-edge margin is zero."
 
 ["nereids-physics::resolution::tests::tabulated_midpoint_preserves_delay_and_width"]
 kind = "closed-form"
-source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecewise-linear integration about the common mean 3 gives masses 1/8, 3/8, 3/8, 1/8."
+source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecewise-linear integration about the common mean 3 gives masses 1/8, 3/8, 3/8, 1/8. Reference times must be finite and strictly greater than L/c."
 
 ["nereids-physics::resolution::tests::extreme_width_and_rate_limits"]
 kind = "closed-form"
@@ -1389,7 +1389,7 @@ source = "A normalized triangular kernel of mean delay 1 us maps T(t)=0.6+0.01(t
 
 ["nereids-transmission::model::tests::time_origin_stencil_at_bounds"]
 kind = "closed-form"
-source = "For a transparent sample and B=sqrt(E), the derivative with respect to t0 is sqrt(E)/(t-t0) at either endpoint of the allowed interval."
+source = "For a transparent sample and B=sqrt(E), the derivative with respect to t0 is −(dE/dt)/(2 sqrt(E)) at either endpoint of the allowed interval."
 
 ["nereids-transmission::model::tests::moderator_rates_and_physical_path"]
 kind = "closed-form"
@@ -1397,7 +1397,7 @@ source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel 
 
 ["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
 kind = "closed-form"
-source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T)=1/S+1/O on each included interval. An empty open arm gives no finite n without a lower bound. The beam rate is O/width. Excluded bins contribute zero expected counts. Near-zero resolved flight times with positive open flux and finite attenuation yield positive means in both arms."
+source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T)=1/S+1/O on each included interval. An empty open arm gives no finite n without a lower bound. The beam rate is O/width. Excluded bins contribute zero expected counts. Resolved flight times above L/c with positive open flux and finite attenuation yield positive means in both arms."
 
 ["nereids-counts::model_tests::sample_normalization_and_group_density"]
 kind = "closed-form"
@@ -1482,7 +1482,7 @@ source = "Poisson deviance is nonnegative at every valid fitted pixel. Server su
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
 generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us."
-version = "CPython 3.15, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization. In twelve 0.16 µs bins the moderator columns and Poisson score use central differences with a 1e-5 step on two grid levels."
+version = "CPython 3.12.12, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization. In twelve 0.16 µs bins the moderator columns and Poisson score use central differences with a 1e-5 step on two grid levels."
 source = "Central differences of resonant bin means and Poisson half deviance on two grid levels check storage fraction, storage rate and burst width on 1.92 and 20 microsecond windows. Summed bin probabilities check the fixed omission set across a threshold on one and eleven bins."
 
 ["nereids-counts::model_tests::pooled_rates_and_model_domains"]
@@ -1523,7 +1523,7 @@ source = "tests/data/zero_storage.csv generated by the adjacent zero_storage.py 
 
 ["tests/test_transmission.py::test_weighted_normalization_and_fit_window"]
 kind = "closed-form"
-source = "The fitted constant is sum(w*y)/sum(w), with variance 1/sum(w) and w=1/sigma^2. Four unweighted bins and a slope at its bound give two degrees of freedom and intercept variance chi-square/(2*4). Single-level Breit-Wigner attenuation restricted to positive flight times."
+source = "The fitted constant is sum(w*y)/sum(w), with variance 1/sum(w) and w=1/sigma^2. Four unweighted bins and a slope at its bound give two degrees of freedom and intercept variance chi-square/(2*4). Single-level Breit-Wigner attenuation restricted to flight times above L/c."
 
 ["tests/test_transmission.py::test_density_map_and_cancellation"]
 kind = "closed-form"
@@ -1531,7 +1531,7 @@ source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1
 
 ["tests/test_transmission.py::test_moderator_pre_origin_limit"]
 kind = "other-implementation"
-source = "For the six-bin moderator case the first-bin storage tail is 3.762335988756144e-7. Summing the 84 smallest four-point Gauss-Legendre contributions proportional to w exp(0.1 t) gives a total omission of 4.99509934896305e-7."
+source = "For the six-bin moderator case the first-bin storage tail is 3.79384167575198e-7 at the 25 m light transit boundary. Summing the smallest four-point Gauss-Legendre contributions proportional to w exp(0.1 t) gives a total omission of 4.99509934896305e-7."
 
 ["tests/test_transmission.py::test_storage_fraction_iteration_limit"]
 kind = "consistency"
@@ -1604,7 +1604,7 @@ source = "crates/nereids-io/tests/data/project-v1.h5 generated by the v0.3.0 Pro
 
 ["nereids-transmission::fit::tests::independent_geometry_calibration"]
 kind = "closed-form"
-source = "For sigma(E)=E and density 0.1, T(t)=exp[-0.1 m_n L^2/(2 e (t-t0)^2)] with L=25 m and t0=2 microseconds."
+source = "For sigma(E)=E and density 0.1, T(t)=exp[-0.1 E(t)] with E=(gamma-1)mc² in eV with L=25 m and t0=2 microseconds."
 
 ["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::saved_input_choice_selects_pair_or_normalized_data"]
 kind = "closed-form"
@@ -1704,7 +1704,7 @@ source = "An unsupported version of the detected mask does not contribute to the
 
 ["nereids-io::project::tests::test_roundtrip_endf_cache"]
 kind = "closed-form"
-source = "One synthetic W-182 cache entry with Z=74 and A=182."
+source = "Synthetic W-182 with ZA 74182. Ta-181 LSSF=1 control with AMUX=1 and AMUG=0 (ENDF/B-VIII.1 MF2 MT151 record 575) and a second group missing both fields."
 
 ["nereids-io::project::tests::test_roundtrip_provenance"]
 kind = "closed-form"
@@ -1816,7 +1816,7 @@ source = "Neither mask matches the detector dimensions, so both are absent in th
 
 ["nereids-gui::bin/nereids-gui::project::tests::independent_panel_settings_and_session_calibration"]
 kind = "closed-form"
-source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. The first bin is the geometric mean of the energies at 400 and 410 µs."
+source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. Fe-56 at bulk density 0.4 contributes 0.4 × 0.91754 or 0.4 atoms/barn according to the subset mode. The mode must survive disabling a group and switching panels. A saved subset must match the members and only the first project member carries it. The first bin is the geometric mean of the energies at 400 and 410 µs."
 
 ["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
 kind = "other-implementation"
@@ -1970,11 +1970,11 @@ source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model pr
 
 ["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_steps"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3, AccessKit navigation and file pickers on Home and the five numbered steps. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=mL²/[2(t-0.25 microseconds)²]. A histogram and event fixture omits the flight path. After entry of 12.5 m, its first energy is the energy of the midpoint at 405 us."
+source = "egui_kittest 0.34.3, AccessKit navigation and file pickers on Home and the five numbered steps. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=(gamma-1)mc² at flight time t-0.25 microseconds. A histogram and event fixture omits the flight path. After entry of 12.5 m, its first energy is the energy of the midpoint at 405 us."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::measured_tiff_axis_and_normalization"]
 kind = "closed-form"
-source = "Four 4-by-4 TIFF frames start at S=50 and O=100, increasing by one count per frame. T=(S/O)(Q_open/Q_sample) and var(T)=T²(1/S+1/O). Each frame energy uses the midpoint between its time edges, E=mL²/(2t²). An energy-axis transmission of 0.5 at unit cross section gives density ln(2) without a flight path."
+source = "Four 4-by-4 TIFF frames start at S=50 and O=100, increasing by one count per frame. T=(S/O)(Q_open/Q_sample) and var(T)=T²(1/S+1/O). Each frame energy uses the midpoint between its time edges, E=(gamma-1)mc². An energy-axis transmission of 0.5 at unit cross section gives density ln(2) without a flight path."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::configured_single_and_natural_group"]
 kind = "closed-form"
@@ -1982,7 +1982,7 @@ source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 
 
 ["nereids-gui::bin/nereids-gui::walkthrough::both_panels_fit_and_restore_a_pixel"]
 kind = "closed-form"
-source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. One zero open-beam bin reduces the usable observations from 16 to 15 in one pixel. Export labels Hf, Fe-56 and W correspond to map values 1, 2 and 3."
+source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. One zero open-beam bin reduces the usable observations from 16 to 15 in one pixel. The GUI preserves Hf (nat), Fe-56 and W as TIFF and HDF5 keys. Fe-54/57 maps to group-2 when group-1 is reserved. Both HDF5 label attributes and the TIFF sidecar carry Fe-54/57. Markdown records the subset mode and retained fraction. The labels correspond to bulk densities 1, 2 and 3 atoms/barn and uncertainties 0.1, 0.2 and 0.3 atoms/barn."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_region_on_measured_edges"]
 kind = "closed-form"
@@ -1996,7 +1996,7 @@ tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::reference_calibration_in_both_panels"]
 kind = "closed-form"
-source = "walkthrough/fixture.rs: t=t0+L sqrt(m/2E) for L=25 m and t0=2 μs, known reference densities 0.001 atoms/barn each, Gaussian timing width 1 μs and path width 0.01 m. The status shows the returned chi-square or deviance to one decimal place and the integer degrees of freedom."
+source = "E=(gamma-1)mc² with beta=L/(c(t-t0)), L=25 m and t0=2 μs, known reference densities 0.001 atoms/barn each, Gaussian timing width 1 μs and path width 0.01 m. The status shows the returned chi-square or deviance to one decimal place and the integer degrees of freedom."
 tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::tools::forward_and_trace_tools"]
@@ -2066,8 +2066,8 @@ kind = "closed-form"
 source = "Means 10+x and 10+xy match 12 and 16 at x=2, y=3. At x=0 the y column vanishes. The variance of y is (16+9*12)/4 at the optimum."
 
 ["tests/test_transmission.py::test_bin_flux_and_orientation"]
-kind = "closed-form"
-source = "A delta response integrates the background 1/t to log(b/a)/(b−a) with flat flux and 2/(a+b) with incident rate proportional to t."
+kind = "other-implementation"
+source = "Sixteen-point Gauss-Legendre integration of sqrt(E(t)) weighted by flat, linear and triangular incident flux, split at all flux knots."
 
 ["tests/test_transmission.py::test_common_bin_integrals"]
 tier = "slow"
@@ -2086,13 +2086,13 @@ version = "SciPy 1.18.1 Voigt profile of a Lorentzian with 0.08 eV half-width an
 kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
 generator = "crates/nereids-physics/tests/data/voigt_reference.py"
-version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins and the flat-flux mass over positive flight times for a path-dependent exponentially modified Gaussian. Each detector energy requests at most one eight-sample source panel, including with remote resonance and File 3 data."
+version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins and the flat-flux mass over positive flight times for a path-dependent exponentially modified Gaussian. Each detector energy requests at most one eight-sample source panel, including with remote resonance and File 3 data. The held moderator grid excludes all times at or below L/c."
 
 ["nereids-physics::resolution::tests::refinement::resonant_tail_moment"]
 kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
 generator = "crates/nereids-physics/tests/data/voigt_reference.py"
-version = "SciPy 1.18.1 root of the ex-Gaussian mode equation and analytic second moment of independent Gaussian and exponential delays."
+version = "SciPy 1.18.1 root of the ex-Gaussian mode equation and analytic second moment of independent Gaussian and exponential delays. At 25 m the Gaussian response below L/c exceeds the default limit for the 1.00–1.16 µs bin."
 
 ["nereids-transmission::fit::tests::grid::poisson_ratio_weight_bias"]
 kind = "other-implementation"
@@ -2103,20 +2103,20 @@ version = "SciPy 1.18.1 independent free-gas and detector quadrature, 32 indepen
 ["nereids-counts::model_tests::poisson_joint_geometry_calibration"]
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/geometry_counts.csv"
-generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us with six Lorentzian absorber lines and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling a rate in each bin. Explicit sums check omitted probability on translated stencils. In forty 0.5 µs bins central differences with a 1e-5 step check moderator columns and the Poisson score on two grid levels."
-version = "CPython 3.15, 512 midpoint panels per detector bin"
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us with six Lorentzian absorber lines and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling a rate in each bin. Explicit sums check omitted probability on translated stencils. Pre-edge weights scale with the interval length from L/c to the first edge. In forty 0.5 µs bins central differences with a 1e-5 step check moderator columns and the Poisson score on two grid levels."
+version = "CPython 3.12.12, 512 midpoint panels per detector bin"
 
 
 ["nereids-transmission::model::tests::gaussian_geometry_columns"]
 kind = "closed-form"
-source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements. A free time origin must admit both derivative probes when the first bin starts at 83 us. Fixed-geometry predictions give direct comparisons for tabulated, moderator and Gaussian decay kernels, including a 2.4 us decay above the material range."
+source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w²+(dE/dt)² (dt²+(t dL/L)²), E=(gamma-1)mc². Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements. A free time origin must admit both derivative probes when the first bin starts at 83 us. Fixed-geometry predictions give direct comparisons for tabulated, moderator and Gaussian decay kernels, including a 2.4 us decay above the material range."
 
 ["nereids-counts::model_tests::grid::saturated_detector_bins"]
 kind = "other-implementation"
 fixture = "crates/nereids-transmission/tests/data/saturated.csv"
 generator = "crates/nereids-transmission/tests/data/saturated.py"
 version = "SciPy 1.18.1, independent SLBW attenuation, Gaussian CDF and composite 20-point Gauss-Legendre integration."
-source = "The saturated fixture checks detector bin means."
+source = "The saturated fixture checks detector bin means. Grid rows 731 and 131 and thermal row 15 come from grid_quadrature.py and generate.py at the relativistic flight coordinates."
 
 ["nereids-transmission::fit::tests::grid::saturated_detector_bins"]
 kind = "other-implementation"
@@ -2143,7 +2143,7 @@ version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squa
 
 ["nereids-analysis::tests::detector_clock_and_selection"]
 kind = "closed-form"
-source = "E = m L²/(2(t-t0)²) evaluated at each measured time midpoint. Two independent pixel means have standard error hypot(3,4)/2. Paired counts pool to 10 sample and 12 open with exposure ratio 2."
+source = "E=(gamma-1)mc² at each measured time midpoint, with beta=L/(c(t-t0)). Two independent pixel means have standard error hypot(3,4)/2. Paired counts pool to 10 sample and 12 open with exposure ratio 2."
 
 ["nereids-analysis::tests::defaults_and_quality"]
 kind = "consistency"

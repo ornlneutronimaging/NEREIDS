@@ -59,7 +59,7 @@ fn resonant_bin_quadrature() {
     let edges = [97., 98.5, 99.7, 100.4, 102.7];
     let scale = EnergyScale::nominal(25.);
     let centre = scale.energy_ev(100.);
-    let line = [(centre, 0.74 * 2. * centre / 100.)];
+    let line = [(centre, -0.74 * scale.energy_slope(centre))];
     let profile = |t: f64| 1. / (1. + ((t - 100.) / 0.37).powi(2));
     let (lo, hi) = res.detector_flight_bounds(edges[0], edges[4]).unwrap();
     let fine = grid::refine_intervals(
@@ -109,6 +109,14 @@ fn resonant_bin_quadrature() {
 
 #[test]
 fn resonant_tail_moment() {
+    let early = Resolution::Gaussian(GaussianParams::new(25., 0.3, 0.2, 0.).unwrap());
+    let window = early.detector_window(&[1., 1.16], 1e-5).unwrap();
+    let omitted = window.max_pre_origin_fraction;
+    assert!((omitted - 2.13e-6).abs() < 5e-9, "{omitted}");
+    assert!(matches!(
+        early.detector_window(&[1., 1.16], 1e-6),
+        Err(ResolutionError::PreOrigin { .. })
+    ));
     let res = Resolution::Gaussian(GaussianParams::new(25., 1.2, 0., 0.85).unwrap());
     let grid = working_grid(&[9.92, 10., 10.08], &res, &[(10., 0.16)], 0).unwrap();
     let spectrum: Vec<_> = grid.energies.iter().map(|e| (e - 10.).powi(2)).collect();
@@ -130,7 +138,17 @@ fn negligible_pre_origin_tail() {
     for &(i, w) in q.response.iter().flatten() {
         mass[i] += w;
     }
-    assert!(q.grid.nodes().iter().all(|&t| t > 0.));
+    assert!(q.grid.nodes().iter().all(|&t| t > 25e6 / 299_792_458.));
+    let edges: Vec<_> = (0..=6).map(|i| 127.8 + f64::from(i) * 0.16).collect();
+    let pulse = Resolution::IkedaCarpenter(Arc::new(moderator(0.13, 0.1, 0., 0.)));
+    let held = pulse
+        .stencil_response(&edges, &[], &[], 0, 4, 1e-6)
+        .unwrap();
+    let outside = held
+        .source_nodes()
+        .iter()
+        .filter(|&&t| t <= 25e6 / 299_792_458.);
+    assert_eq!(outside.count(), 0);
     for (observed, expected) in mass.iter().zip(&reference()[10..]) {
         assert!(
             (observed - expected).abs() < 3e-10,

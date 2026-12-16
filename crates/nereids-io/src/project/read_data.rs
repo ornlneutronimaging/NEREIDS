@@ -208,6 +208,16 @@ fn has_obsolete_rml(json: &str) -> bool {
     })
 }
 
+fn missing_width_statistics(data: &ResonanceData) -> bool {
+    data.ranges
+        .iter()
+        .filter_map(|r| r.urr.as_ref())
+        .filter(|u| u.lrf == 2 && !u.self_shielding_only)
+        .flat_map(|u| &u.l_groups)
+        .flat_map(|l| &l.j_groups)
+        .any(|g| g.amug.is_none() || g.amux.is_none())
+}
+
 pub(super) fn read_endf_cache_into(
     file: &hdf5::File,
     snap: &mut ProjectSnapshot,
@@ -231,6 +241,11 @@ pub(super) fn read_endf_cache_into(
             .read_scalar()
             .map_err(|e| hdf5_err(&format!("/endf_cache/{name}/resonance_data"), e))?;
         match serde_json::from_str(json.as_str()) {
+            Ok(rd) if missing_width_statistics(&rd) => {
+                snap.endf_cache_notices.push(format!(
+                    "Dropped the cache for {name} because it lacks AMUG or AMUX. Reload its ENDF evaluation."
+                ));
+            }
             Ok(rd) => snap.endf_cache.push((name.clone(), rd)),
             Err(_) if has_obsolete_rml(json.as_str()) => {
                 snap.endf_cache_notices.push(format!(

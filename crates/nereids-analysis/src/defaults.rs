@@ -300,6 +300,7 @@ pub fn sync_geometry(panel: &mut FitSettings, fit: bool, t: f64, l: f64) {
 
 pub fn markdown() -> String {
     let example = FitGroup {
+        subset: None,
         name: String::new(),
         members: vec![],
         density: Param::Fixed(0.),

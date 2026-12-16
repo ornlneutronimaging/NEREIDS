@@ -134,22 +134,22 @@ impl FlightTimeGrid {
         })
     }
 
-    pub(super) fn reanchored(&self, first: f64, shift: f64) -> Self {
-        // Retain the physical origin when the first detector edge moves.
-        let map = |&t: &f64| t + shift * (t / first).min(1.);
+    pub(super) fn reanchored(&self, first: f64, shift: f64, old_light: f64, light: f64) -> Self {
+        let stretch = (first + shift - light) / (first - old_light);
+        let map = |&t: &f64| {
+            if t < first {
+                (t - old_light).mul_add(stretch, light)
+            } else {
+                t + shift
+            }
+        };
         Self {
             nodes: self.nodes.iter().map(map).collect(),
             weights: self
                 .weights
                 .iter()
                 .zip(&self.nodes)
-                .map(|(&w, &t)| {
-                    if t < first {
-                        w * (1. + shift / first)
-                    } else {
-                        w
-                    }
-                })
+                .map(|(&w, &t)| if t < first { w * stretch } else { w })
                 .collect(),
             boundaries: self.boundaries.iter().map(map).collect(),
         }
@@ -214,7 +214,7 @@ fn legendre(n: usize, x: f64) -> (f64, f64) {
     (value, derivative)
 }
 
-fn gauss_legendre(n: usize) -> Result<Vec<(f64, f64)>, GridError> {
+pub(crate) fn gauss_legendre(n: usize) -> Result<Vec<(f64, f64)>, GridError> {
     let mut rule = Vec::new();
     rule.try_reserve_exact(n)
         .map_err(|_| GridError::UnrepresentableGrid)?;

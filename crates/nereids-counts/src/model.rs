@@ -144,6 +144,9 @@ impl<'a> Prepared<'a> {
         let mut source_knots = Vec::new();
         for (k, group) in config.groups.iter().enumerate() {
             group.density.validate()?;
+            if !(0. < group.density_scale && group.density_scale <= 1.) {
+                return Err(CountsError::InvalidInput("invalid retained fraction"));
+            }
             if group
                 .members
                 .iter()
@@ -178,7 +181,7 @@ impl<'a> Prepared<'a> {
                     };
                     features.push((centre, width));
                 }
-                plan.push((material, *f));
+                plan.push((material, *f * group.density_scale));
                 for range in isotope.ranges.iter().filter(|r| r.resolved) {
                     for l in &range.l_groups {
                         peaks.extend(l.resonances.iter().map(|r| r.energy));

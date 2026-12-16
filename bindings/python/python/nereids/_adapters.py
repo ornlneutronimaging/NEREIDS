@@ -273,6 +273,7 @@ def legacy_fit(report, keep=True):
     counts = report.counts
     result = CountsFit() if counts else TransmissionFit()
     result._report = report
+    result.provenance = report.provenance
     groups = report.provenance.settings.spectrum.groups
     estimates = report.estimates
     result.roles = report.parameter_names or [e.name for e in estimates]
@@ -347,6 +348,7 @@ class _Map:
     def _from_report(cls, report, keep):
         obj = cls.__new__(cls)
         obj._report, obj._keep = report, keep
+        obj.provenance = report.provenance
         obj.complete = report.complete
         obj.threads_used = report.threads_used
         obj.exposure_source = report.exposure_source

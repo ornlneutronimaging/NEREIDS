@@ -76,6 +76,7 @@ fn poisson_ratio_weight_bias() {
     let analytic = rows.next().unwrap();
     let beam = rows.next().unwrap();
     let expected = rows.next().unwrap();
+    assert!((expected[10] - 0.5421745991000926).abs() < 1e-9);
     let mut values = Vec::new();
     let mut observed_sigma = Vec::new();
     let mut expected_sigma = Vec::new();

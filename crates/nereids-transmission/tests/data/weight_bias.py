@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 from scipy.special import ndtr
 
+from reference_flight import energy_at
 from grid_quadrature import G, TOF, WG, attenuation
 
 
@@ -20,7 +21,7 @@ def generate():
     density = np.array([.00025, .00045])
 
     def predict(n):
-        return response @ attenuation(TOF/times**2, n)
+        return response @ attenuation(energy_at(times), n)
 
     t = predict(density)
     jac = np.column_stack([(predict(density+h) - predict(density-h))/(2*h.sum())
@@ -29,7 +30,8 @@ def generate():
     cov = np.linalg.inv(jac.T @ (w[:, None]*jac))
     pull = (cov @ jac.T @ (-w*(1+2*t)/beam)) / np.sqrt(cov.diagonal())
     rng = np.random.default_rng(1947)
-    arms = rng.poisson(np.column_stack((beam*t, beam)), size=(32, len(t), 2))
+    seeded = response @ attenuation(TOF/times**2, density)
+    arms = rng.poisson(np.column_stack((beam*seeded, beam)), size=(32, len(t), 2))
     with Path(__file__).with_name("weight_bias.csv").open("w") as f:
         for row in [pull, beam, t]:
             np.savetxt(f, row[None, :], fmt="%.17g", delimiter=",")

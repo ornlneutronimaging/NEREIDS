@@ -3,6 +3,7 @@
 mod breit_wigner;
 pub(crate) mod channel;
 mod charged;
+mod interpolation;
 mod limited;
 pub(crate) mod penetrability;
 mod reich;
@@ -45,6 +46,12 @@ pub enum CrossSectionError {
     InvalidData(&'static str),
     InvalidRadius(String),
     Derivative(String),
+    InvalidDegreesOfFreedom {
+        field: &'static str,
+        value: f64,
+        l: u32,
+        j: f64,
+    },
     SourcePanelLimit {
         limit: usize,
         requested_ev: [f64; 2],
@@ -83,6 +90,9 @@ impl std::fmt::Display for CrossSectionError {
             ),
             Self::InvalidRadius(reason) | Self::Derivative(reason) => f.write_str(reason),
             Self::InvalidData(reason) => f.write_str(reason),
+            Self::InvalidDegreesOfFreedom { field, value, l, j } => {
+                write!(f, "invalid {field}={value} for l={l}, J={j}")
+            }
             Self::SourcePanelLimit {
                 limit,
                 requested_ev,
@@ -113,6 +123,9 @@ fn validate_unresolved_channel(
     r: &ResonanceRange,
 ) -> Result<(), CrossSectionError> {
     let (lo, hi) = (r.energy_low, r.energy_high);
+    if r.naps == 0 {
+        return Ok(());
+    }
     let (start, end) = r.ap_table.as_ref().map_or((lo, hi), |table| {
         let points = &table.points;
         (lo.max(points[0].0), hi.min(points[points.len() - 1].0))
@@ -126,23 +139,37 @@ fn validate_unresolved_channel(
         .flat_map(|t| &t.points)
         .map(|p| p.0)
         .filter(|&e| start < e && e < end);
-    let field = if r.ap_table.is_some() { "AP(E)" } else { "AP" };
+    let field = if r.naps == 1 && r.ap_table.is_some() {
+        "AP(E)"
+    } else {
+        "AP"
+    };
     for group in &r.urr.as_ref().unwrap().l_groups {
+        if group.l == 0 {
+            continue;
+        }
         let Some(gn0) = group
             .j_groups
             .iter()
             .filter(|g| g.d.iter().any(|&d| d > 0.))
-            .flat_map(|g| g.gn.iter().copied())
+            .flat_map(|g| g.gn.iter().map(move |&n| g.amun * n))
             .filter(|&n| n > 0.)
             .min_by(f64::total_cmp)
         else {
             continue;
         };
         for e in [start, end].into_iter().chain(knots.clone()) {
-            let radius = r.scattering_radius_at(e).map_err(table_error(data, r))?;
+            let radius = match r.naps {
+                2 => r.scattering_radius,
+                _ => r.scattering_radius_at(e).map_err(table_error(data, r))?,
+            };
             let rho = channel::rho(e, group.awri, radius);
-            let width = gn0 * (2. * penetrability::penetrability(group.l, rho));
-            if radius == 0. || (e > 0. && width == 0.) {
+            let nu = if rho == 0. {
+                0.
+            } else {
+                penetrability::penetrability(group.l, rho) / rho
+            };
+            if radius == 0. || (e > 0. && gn0 * e.sqrt() * nu == 0.) {
                 return Err(CrossSectionError::InvalidRadius(format!(
                     "{}-{} File 2 range [{lo}, {hi}] eV: unresolved channel radius {field} at {e} eV gives zero neutron width",
                     data.isotope.element_symbol().unwrap_or("?"),
@@ -154,6 +181,28 @@ fn validate_unresolved_channel(
     Ok(())
 }
 
+fn pole_factors(
+    e_r: f64,
+    l: u32,
+    awr: f64,
+    channel_radius: f64,
+    ap_table: Option<&Tab1>,
+) -> Result<(f64, f64), TableRangeError> {
+    if e_r.abs() > PIVOT_FLOOR {
+        let radius_at_er = match ap_table {
+            Some(t) => t.evaluate_named(e_r.abs(), "AP(E)")?,
+            None => channel_radius,
+        };
+        let rho_r = channel::rho(e_r.abs(), awr, radius_at_er);
+        Ok((
+            penetrability::penetrability(l, rho_r),
+            penetrability::shift_factor(l, rho_r),
+        ))
+    } else {
+        Ok((0.0, 0.0))
+    }
+}
+
 fn penetrability_at_resonance(
     e_r: f64,
     l: u32,
@@ -161,16 +210,7 @@ fn penetrability_at_resonance(
     channel_radius: f64,
     ap_table: Option<&Tab1>,
 ) -> Result<f64, TableRangeError> {
-    if e_r.abs() > PIVOT_FLOOR {
-        let radius_at_er = match ap_table {
-            Some(t) => t.evaluate_named(e_r.abs(), "AP(E)")?,
-            None => channel_radius,
-        };
-        let rho_r = channel::rho(e_r.abs(), awr, radius_at_er);
-        Ok(penetrability::penetrability(l, rho_r))
-    } else {
-        Ok(0.0)
-    }
+    pole_factors(e_r, l, awr, channel_radius, ap_table).map(|(p, _)| p)
 }
 
 struct SpinGroup<R> {
@@ -206,7 +246,7 @@ fn group_resonances<R>(
 enum Formalism<'a> {
     Resolved(Vec<Orbital>),
     Limited(limited::Limited<'a>),
-    Unresolved(Unresolved),
+    Unresolved(interpolation::Averages),
     SmoothOnly,
     Unsupported,
 }
@@ -304,10 +344,8 @@ impl<'a> CrossSectionPlan<'a> {
                         if urr.self_shielding_only {
                             Formalism::SmoothOnly
                         } else {
-                            if urr.lrf == 1 {
-                                validate_unresolved_channel(data, range)?;
-                            }
-                            Formalism::Unresolved(Unresolved::new(urr)?)
+                            validate_unresolved_channel(data, range)?;
+                            Formalism::Unresolved(interpolation::Averages::new(urr, range, data)?)
                         }
                     }
                     ResonanceFormalism::RMatrixLimited => {
@@ -346,7 +384,8 @@ impl<'a> CrossSectionPlan<'a> {
         for table in self.material.smooth.values() {
             breaks.extend(table.points.iter().map(|p| p.0));
         }
-        for range in &self.material.ranges {
+        for plan in &self.ranges {
+            let range = plan.data;
             breaks.extend([range.energy_low, range.energy_high]);
             if let Some(table) = &range.ap_table {
                 breaks.extend(table.points.iter().map(|p| p.0));
@@ -354,7 +393,9 @@ impl<'a> CrossSectionPlan<'a> {
             for background in &range.r_external {
                 breaks.extend([background.e_low, background.e_up]);
             }
-            if let Some(urr) = &range.urr {
+            if let Formalism::Unresolved(tables) = &plan.formalism {
+                breaks.extend(tables.energies());
+            } else if let Some(urr) = &range.urr {
                 for l in &urr.l_groups {
                     for group in &l.j_groups {
                         breaks.extend(&group.energies);
@@ -483,12 +524,10 @@ impl<'a> CrossSectionPlan<'a> {
                     xs.other_reactions += limited.other_reactions;
                 }
                 Formalism::Unresolved(urr) => {
-                    let (components, competitive) = r
-                        .scattering_radius_at(energy_ev)
-                        .and_then(|radius| urr.evaluate(energy_ev, radius))
-                        .map_err(context)?;
-                    add(components);
-                    xs.other_reactions += competitive;
+                    if let Some(ap) = &r.ap_table {
+                        ap.evaluate_named(energy_ev, "AP(E)").map_err(&context)?;
+                    }
+                    add(urr.evaluate(energy_ev).map_err(context)?);
                 }
                 Formalism::SmoothOnly => (),
                 Formalism::Unsupported => {

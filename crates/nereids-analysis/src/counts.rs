@@ -148,6 +148,7 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
                 .map(|&(z, a, f)| Ok((input.member(z, a)?.clone(), f)))
                 .collect::<Result<_, AnalysisError>>()?;
             Ok(CountsGroup {
+                density_scale: g.density_scale(),
                 members,
                 density: parameter(g.density),
             })

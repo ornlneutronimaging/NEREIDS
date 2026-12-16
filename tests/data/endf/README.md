@@ -7,6 +7,8 @@ regression tests that depend on real-world resonance structure.
 
 | File          | Formalism | Source                                  | Why committed |
 |---------------|-----------|-----------------------------------------|---------------|
+| `Eu-151-urr.endf` | URR (LRF=2) | NNDC ENDF/B-VIII.1, MAT 6325, MF2 MT151 | The 90 and 100 keV rows for l=0, J=3 have AMUX=1.0135. Bounds and counts describe this excerpt. |
+| `Ge-76-urr.endf` | URR (LRF=2) | NNDC ENDF/B-VIII.1, MAT 3243, MF2 MT151 | The 50 and 150 keV rows span a factor of three for all five spin groups. Bounds and counts describe this excerpt. |
 | `Hf-177.endf` | MLBW (LRF=2) | NNDC ENDF/B-VIII.1 (2023), NIST PML | Supplies resolved and unresolved parameters for the thermal capture and File 3 boundary tests. |
 | `Ta-181.endf` | MLBW (LRF=2) + URR (LRU=2) | NNDC ENDF/B-VIII.0 (73-Ta-181 LLNL EVAL-Jan11), MAT 7328 | Supplies the VIII.0 resolved and unresolved parameters for the thermal capture and File 3 boundary tests. |
 

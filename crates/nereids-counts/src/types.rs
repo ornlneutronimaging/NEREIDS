@@ -33,6 +33,8 @@ impl Parameter {
 
 #[derive(Clone, Debug)]
 pub struct CountsGroup {
+    /// Fraction of the bulk density represented by the listed isotopes.
+    pub density_scale: f64,
     pub members: Vec<(Arc<ResonanceData>, f64)>,
     /// Areal density in atoms per barn, unbounded by default.
     pub density: Parameter,
@@ -41,6 +43,7 @@ pub struct CountsGroup {
 impl CountsGroup {
     pub fn new(members: Vec<(Arc<ResonanceData>, f64)>, initial: f64) -> Self {
         Self {
+            density_scale: 1.,
             members,
             density: Parameter {
                 initial,
@@ -54,7 +57,7 @@ impl CountsGroup {
 #[derive(Clone, Debug)]
 pub struct CountsConfig {
     pub moderator: Option<nereids_physics::resolution::Moderator<Parameter>>,
-    /// Maximum flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
+    /// Maximum flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.
     pub pre_origin_limit: f64,
     pub groups: Vec<CountsGroup>,
     pub temperature: Parameter,
@@ -111,7 +114,7 @@ pub struct CountsData {
 pub struct CountsFit {
     pub termination: CountsTermination,
     pub fitted_calibration: Option<crate::Calibration>,
-    /// Largest flat-flux bin fraction omitted before the origin, outside the grid and at discarded moderator nodes.
+    /// Largest flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.
     pub max_pre_origin_fraction: f64,
     pub parameter_names: Vec<String>,
     pub uniform_fallback_bins: usize,

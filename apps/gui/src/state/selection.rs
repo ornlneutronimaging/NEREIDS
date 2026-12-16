@@ -47,6 +47,7 @@ impl IsotopeEntry {
 /// A group of isotopes sharing one density parameter (e.g., all natural W).
 #[derive(Clone)]
 pub(crate) struct IsotopeGroupEntry {
+    pub(crate) subset: Option<nereids_core::types::SubsetInfo>,
     pub(crate) z: u32,
     pub(crate) name: String,
     pub(crate) members: Vec<GroupMemberState>,

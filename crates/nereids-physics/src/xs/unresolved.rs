@@ -1,5 +1,5 @@
 use super::{Components, CrossSectionError, channel, penetrability};
-use nereids_endf::resonance::{Tab1, TableRangeError, UrrData};
+use nereids_endf::resonance::{ResonanceRange, Tab1, TableRangeError, UrrData};
 use std::f64::consts::PI;
 
 enum Parameter {
@@ -20,6 +20,9 @@ struct AverageGroup {
     l: u32,
     awr: f64,
     weight: f64,
+    potential_weight: f64,
+    widths: [Vec<(f64, f64)>; 4],
+    amun: f64,
     spacing: Parameter,
     neutron: Parameter,
     capture: Parameter,
@@ -27,16 +30,61 @@ struct AverageGroup {
     competitive: Parameter,
 }
 
-/// Unresolved averages without width-fluctuation corrections.
+/// Infinitely dilute File 2 averages.
 pub(super) struct Unresolved {
-    reduced_widths: bool,
     groups: Vec<AverageGroup>,
+}
+
+fn distribution(dof: f64, rule: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    if dof == 0.0 {
+        return vec![(1.0, 1.0)];
+    }
+    let shape = dof / 2.0;
+    let norm = 2.0 * shape.powf(shape) / libm::tgamma(shape);
+    rule.iter()
+        .map(|&(node, weight)| {
+            let t = 0.5 * (node + 1.0);
+            let x = 10.0 * t * t;
+            let density = norm * x.powf(dof - 1.0) * (-shape * x * x).exp();
+            (x * x, weight * 10.0 * t * density)
+        })
+        .collect()
+}
+
+impl AverageGroup {
+    // ENDF-102 D.89–D.90.
+    fn averages(&self, means: [f64; 4]) -> [f64; 4] {
+        let nodes = |i: usize| -> &[(f64, f64)] {
+            if means[i] == 0.0 {
+                &[(1.0, 1.0)]
+            } else {
+                &self.widths[i]
+            }
+        };
+        let mut sum = [0.0; 4];
+        for &(n, wn) in nodes(0) {
+            for &(g, wg) in nodes(1) {
+                for &(f, wf) in nodes(2) {
+                    for &(x, wx) in nodes(3) {
+                        let widths = [n * means[0], g * means[1], f * means[2], x * means[3]];
+                        let weight = wn * wg * wf * wx * widths[0] / widths.iter().sum::<f64>();
+                        for i in 0..4 {
+                            sum[i] += weight * widths[i];
+                        }
+                    }
+                }
+            }
+        }
+        sum
+    }
 }
 
 impl Unresolved {
     pub(super) fn new(urr: &UrrData) -> Result<Self, CrossSectionError> {
         let mut groups = Vec::new();
-        let reduced_widths = match urr.lrf {
+        let rule = crate::resolution::gauss_legendre(48)
+            .map_err(|_| CrossSectionError::InvalidData("invalid width quadrature"))?;
+        let constant = match urr.lrf {
             1 => true,
             2 => false,
             _ => {
@@ -51,8 +99,30 @@ impl Unresolved {
                     "invalid unresolved mass ratio or spin",
                 ));
             }
-            for g in &orbital.j_groups {
-                let law = if reduced_widths { 2 } else { g.int_code };
+            for (index, g) in orbital.j_groups.iter().enumerate() {
+                let law = if constant { 2 } else { g.int_code };
+                let (amug, amux) = match (urr.lrf, g.amug, g.amux) {
+                    (1, _, _) => (0., 0.),
+                    (_, Some(gg), Some(gx)) => (gg, gx),
+                    _ => return Err(CrossSectionError::InvalidData("missing LRF=2 AMUG or AMUX")),
+                };
+                let dof = [g.amun, amug, g.amuf, amux];
+                let valid = |v, max| v == 0.0 || (1.0..=max).contains(&v);
+                for (field, value, allowed) in [
+                    ("AMUN", g.amun, matches!(g.amun, 1.0 | 2.0)),
+                    ("AMUG", amug, valid(amug, 4.0)),
+                    ("AMUF", g.amuf, valid(g.amuf, 4.0)),
+                    ("AMUX", amux, valid(amux, 2.0)),
+                ] {
+                    if !allowed {
+                        return Err(CrossSectionError::InvalidDegreesOfFreedom {
+                            field,
+                            value,
+                            l: orbital.l,
+                            j: g.j,
+                        });
+                    }
+                }
                 if !g.j.is_finite()
                     || !(1..=5).contains(&law)
                     || g.energies.iter().any(|x| !x.is_finite())
@@ -67,7 +137,7 @@ impl Unresolved {
                         let energies = &g.energies;
                         if values.is_empty()
                             || values.len() != if constant { 1 } else { energies.len() }
-                            || values.iter().any(|v| !v.is_finite())
+                            || values.iter().any(|v| !v.is_finite() || *v < 0.0)
                         {
                             return Err(CrossSectionError::InvalidData(
                                 "invalid unresolved parameter table",
@@ -90,56 +160,71 @@ impl Unresolved {
                     l: orbital.l,
                     awr: orbital.awri,
                     weight: channel::statistical_weight(g.j, urr.spi),
-                    spacing: table(&g.d, reduced_widths)?,
-                    neutron: table(&g.gn, reduced_widths)?,
-                    capture: table(&g.gg, reduced_widths)?,
-                    fission: table(&g.gf, reduced_widths && g.energies.is_empty())?,
-                    competitive: table(&g.gx, reduced_widths)?,
+                    potential_weight: if index == 0 {
+                        2.0 * f64::from(orbital.l) + 1.0
+                    } else {
+                        0.0
+                    },
+                    widths: dof.map(|v| distribution(v, &rule)),
+                    amun: g.amun,
+                    spacing: table(&g.d, constant)?,
+                    neutron: table(&g.gn, constant)?,
+                    capture: table(&g.gg, constant)?,
+                    fission: table(&g.gf, constant && g.energies.is_empty())?,
+                    competitive: table(&g.gx, constant)?,
                 });
             }
         }
-        Ok(Self {
-            reduced_widths,
-            groups,
-        })
+        Ok(Self { groups })
     }
 
     pub(super) fn evaluate(
         &self,
         energy: f64,
-        radius: f64,
+        range: &ResonanceRange,
     ) -> Result<(Components, f64), TableRangeError> {
-        let mut elastic = 4.0 * PI * radius.powi(2) / 100.0;
+        let scattering = range.scattering_radius_at(energy)?;
+        let mut elastic = 0.0;
         let mut capture = 0.0;
         let mut fission = 0.0;
         let mut competitive = 0.0;
         for g in &self.groups {
             let d = g.spacing.value(energy, "D")?;
-            let mut gn = g.neutron.value(energy, "GN0")?;
-            if self.reduced_widths {
-                gn *= 2.0 * penetrability::penetrability(g.l, channel::rho(energy, g.awr, radius));
-            }
+            let radius = match range.naps {
+                0 => channel::endf_channel_radius_fm(g.awr),
+                2 => range.scattering_radius,
+                _ => scattering,
+            };
+            let rho = channel::rho(energy, g.awr, radius);
+            let phi = penetrability::phase_shift(g.l, channel::rho(energy, g.awr, scattering));
+            let sin2 = phi.sin().powi(2);
+            let factor = channel::pi_over_k_squared_barns(energy, g.awr);
+            elastic += 4.0 * factor * g.potential_weight * sin2;
+            // ENDF-102 D.95, D.99.
+            let nu = if g.l == 0 {
+                1.0
+            } else if rho == 0.0 {
+                0.0
+            } else {
+                penetrability::penetrability(g.l, rho) / rho
+            };
+            let gn = g.amun * g.neutron.value(energy, "GN0")? * energy.sqrt() * nu;
             let gg = g.capture.value(energy, "GG")?;
             let gf = g.fission.value(energy, "GF")?;
             let gx = g.competitive.value(energy, "GX")?;
-            let gamma = gn + gg + gf + gx;
-            if d <= 0.0 || gn <= 0.0 || gamma <= 0.0 {
+            if d <= 0.0 || gn <= 0.0 {
                 continue;
             }
-            let scale =
-                channel::pi_over_k_squared_barns(energy, g.awr) * g.weight * (2.0 * PI * gn) / d;
-            elastic += scale * gn / gamma;
-            capture += scale * gg / gamma;
-            fission += scale * gf / gamma;
-            competitive += scale * gx / gamma;
+            // ENDF-102 D.86–D.88.
+            let [nn, ng, nf, nx] = g.averages([gn, gg, gf, gx]);
+            let scale = factor * g.weight * (2.0 * PI) / d;
+            elastic += scale * (nn - 2.0 * gn * sin2);
+            capture += scale * ng;
+            fission += scale * nf;
+            competitive += scale * nx;
         }
         Ok((
-            (
-                elastic + capture + fission + competitive,
-                elastic,
-                capture,
-                fission,
-            ),
+            (elastic + capture + fission, elastic, capture, fission),
             competitive,
         ))
     }

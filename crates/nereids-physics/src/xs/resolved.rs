@@ -129,22 +129,14 @@ impl Orbital {
         let radius = self.penetration_radius.unwrap_or(scattering);
         let rho = channel::rho(energy, self.awr, radius);
         let p = penetrability::penetrability(self.l, rho);
+        let s = penetrability::shift_factor(self.l, rho);
         let phi = penetrability::phase_shift(self.l, channel::rho(energy, self.awr, scattering));
         let factor = channel::pi_over_k_squared_barns(energy, self.awr);
         let hard_sphere = 4.0 * factor * self.uncovered * phi.sin().powi(2);
         let (t, e, c, f) = match &self.groups {
-            Groups::SingleLevel(gs) => bw::single_level(
-                gs,
-                energy,
-                factor,
-                p,
-                phi.sin(),
-                phi.cos(),
-                phi.sin().powi(2),
-            ),
-            Groups::MultiLevel(gs) => bw::multi_level(gs, energy, factor, p, phi),
+            Groups::SingleLevel(gs) => bw::single_level(gs, energy, factor, p, s, phi),
+            Groups::MultiLevel(gs) => bw::multi_level(gs, energy, factor, p, s, phi),
             groups => {
-                let s = penetrability::shift_factor(self.l, rho);
                 let external = |j: f64| {
                     range
                         .r_external

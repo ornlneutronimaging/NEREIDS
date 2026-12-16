@@ -35,9 +35,47 @@ pub fn export_map_tiff(path: &Path, data: &Array2<f64>, name: &str) -> Result<()
     Ok(())
 }
 
+fn map_keys(labels: &[String], max_bytes: usize) -> Vec<String> {
+    let mut reserved = std::collections::HashSet::new();
+    let keep: Vec<_> = labels
+        .iter()
+        .map(|name| {
+            name.len() <= max_bytes
+                && !matches!(name.as_str(), "" | "." | "..")
+                && !name.contains(['/', '\\'])
+                && !name.chars().any(char::is_control)
+                && reserved.insert(name.to_lowercase())
+        })
+        .collect();
+    let mut next = 0;
+    labels
+        .iter()
+        .zip(keep)
+        .map(|(label, keep)| {
+            if keep {
+                return label.clone();
+            }
+            loop {
+                next += 1;
+                let key = format!("group-{next}");
+                if reserved.insert(key.clone()) {
+                    return key;
+                }
+            }
+        })
+        .collect()
+}
+
+/// Return distinct label keys that leave room for the TIFF density suffix.
+pub fn density_tiff_keys(labels: &[String]) -> Vec<String> {
+    map_keys(labels, 255 - "_density.tiff".len())
+}
+
 /// Write fitted maps and named statistics to an HDF5 file.
 ///
-/// Density and uncertainty datasets use isotope labels. Convergence is stored as zero or one. Optional temperature values are in kelvin.
+/// Density and uncertainty datasets carry a `label` attribute. Unsafe or
+/// colliding names use numbered keys. Convergence is stored as zero or one.
+/// Optional temperature values are in kelvin.
 #[cfg(feature = "hdf5")]
 pub fn export_fit_maps_hdf5(
     path: &Path,
@@ -48,40 +86,44 @@ pub fn export_fit_maps_hdf5(
     labels: &[String],
     temperature_map: Option<&Array2<f64>>,
 ) -> Result<(), IoError> {
+    let names: Vec<_> = (0..density_maps.len().max(uncertainty_maps.len()))
+        .map(|i| {
+            labels
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| format!("isotope_{i}"))
+        })
+        .collect();
+    let keys = map_keys(&names, usize::MAX);
+    let labels = names
+        .iter()
+        .zip(&keys)
+        .map(|(name, key)| {
+            name.parse::<hdf5::types::VarLenUnicode>()
+                .map_err(|e| IoError::Hdf5Error(format!("invalid label for {key}: {e}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let file = hdf5::File::create(path).map_err(|e| IoError::Hdf5Error(format!("create: {e}")))?;
-
-    let density_group = file
-        .create_group("density")
-        .map_err(|e| IoError::Hdf5Error(format!("create group /density: {e}")))?;
-    for (i, map) in density_maps.iter().enumerate() {
-        let name = labels
-            .get(i)
-            .map_or_else(|| format!("isotope_{i}"), |s| s.clone());
-        let shape = [map.shape()[0], map.shape()[1]];
-        let data: Vec<f64> = map.iter().copied().collect();
-        density_group
-            .new_dataset::<f64>()
-            .shape(shape)
-            .create(name.as_str())
-            .and_then(|ds| ds.write_raw(&data))
-            .map_err(|e| IoError::Hdf5Error(format!("write /density/{name}: {e}")))?;
-    }
-
-    let unc_group = file
-        .create_group("uncertainty")
-        .map_err(|e| IoError::Hdf5Error(format!("create group /uncertainty: {e}")))?;
-    for (i, map) in uncertainty_maps.iter().enumerate() {
-        let name = labels
-            .get(i)
-            .map_or_else(|| format!("isotope_{i}"), |s| s.clone());
-        let shape = [map.shape()[0], map.shape()[1]];
-        let data: Vec<f64> = map.iter().copied().collect();
-        unc_group
-            .new_dataset::<f64>()
-            .shape(shape)
-            .create(name.as_str())
-            .and_then(|ds| ds.write_raw(&data))
-            .map_err(|e| IoError::Hdf5Error(format!("write /uncertainty/{name}: {e}")))?;
+    for (kind, maps) in [("density", density_maps), ("uncertainty", uncertainty_maps)] {
+        let group = file
+            .create_group(kind)
+            .map_err(|e| IoError::Hdf5Error(format!("create group /{kind}: {e}")))?;
+        for (i, map) in maps.iter().enumerate() {
+            let key = &keys[i];
+            let data: Vec<f64> = map.iter().copied().collect();
+            group
+                .new_dataset::<f64>()
+                .shape(map.dim())
+                .create(key.as_str())
+                .and_then(|ds| {
+                    ds.write_raw(&data)?;
+                    ds.new_attr::<hdf5::types::VarLenUnicode>()
+                        .shape(())
+                        .create("label")?
+                        .write_scalar(&labels[i])
+                })
+                .map_err(|e| IoError::Hdf5Error(format!("write /{kind}/{key}: {e}")))?;
+        }
     }
 
     for &(name, map) in statistics {
@@ -138,8 +180,8 @@ pub fn export_markdown_report(
         "## Convergence\n\n- Converged: {n_converged} / {n_total} ({pct:.1}%)\n\n"
     ));
 
-    report.push_str("## Per-Isotope Density Statistics\n\n");
-    report.push_str("| Isotope | Mean Density (atoms/barn) | Std Dev |\n");
+    report.push_str("## Bulk areal density by fit group\n\n");
+    report.push_str("| Fit group | Mean bulk density (atoms/barn) | Std Dev |\n");
     report.push_str("|---------|--------------------------|----------|\n");
     for (i, map) in density_maps.iter().enumerate() {
         let label = escape_md_cell(labels.get(i).map_or("unknown", |s| s.as_str()));

@@ -252,6 +252,12 @@ impl<'a> TransmissionModel<'a> {
         if reversed {
             times_us.reverse();
         }
+        if !layout.density_scales.is_empty()
+            && (groups.len() != layout.density_scales.len()
+                || layout.density_scales.iter().any(|&f| !(0. < f && f <= 1.)))
+        {
+            return Err(ModelError::InvalidConfiguration("retained fractions"));
+        }
         if groups.len() != layout.densities.len()
             || groups.is_empty()
             || !layout.normalization.reference_ev.is_finite()
@@ -294,7 +300,8 @@ impl<'a> TransmissionModel<'a> {
                     };
                     features.push((centre, width));
                 }
-                members.push((plan, fraction));
+                let scale = layout.density_scales.get(k).copied().unwrap_or(1.);
+                members.push((plan, fraction * scale));
             }
             plans.push(members);
         }

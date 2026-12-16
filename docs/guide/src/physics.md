@@ -20,7 +20,20 @@ tabulated phase shifts are unsupported.
 
 The plan adds File 3 backgrounds to resolved and unresolved cross sections.
 In an unresolved range with LSSF=1, File 3 supplies the full cross section.
-Unresolved averages with LSSF=0 omit the width-fluctuation correction.
+With LSSF=0, the plan evaluates the infinitely dilute averages in ENDF-102
+D.86–D.90 and D.99. GX enters the total width in File 2. File 3 alone
+supplies the competitive cross section (D.3.3). The grid refinement
+test includes the competitive partial and the sum of all four partials.
+
+Each independent fluctuating width uses 48-point Gauss–Legendre quadrature
+over the width divided by its mean, transformed as 100t⁴ for 0 ≤ t ≤ 1.
+Zero radiation, fission or competitive degrees of freedom give a constant
+width. Neutron widths require one or two degrees of freedom. Fluctuating
+competitive widths accept 1–2 degrees of freedom, including fractional
+values. Fission and radiation widths accept fractional values throughout 1–4. The quadrature
+agrees with the analytic one-channel neutron average to within 10⁻¹²
+relative error on the W-182 and W-184 samples at 10–100 keV.
+
 At the upper end of the last resonance range, a File 3 table that extends beyond the boundary supplies its right-hand value.
 
 File 2 lookups require a finite energy within the table, including its endpoints.
@@ -29,13 +42,18 @@ The plan checks AP(E) at every incident energy and absolute pole energy that use
 and NAPS=2, the phase uses AP(E) while the
 penetrability and shift use constant AP, including at poles outside the table.
 With NAPS=1 the table also supplies the channel radius. A nonzero Reich–Moore APL
-sets the phase for that orbital and leaves the NAPS=2 channel radius at AP.
-Resolved levels require a positive channel radius. Active unresolved LRF=1 groups
-use the scattering radius for penetration. Where GN0 and D can both be positive,
-the plan checks both ends of the overlap between the range and AP(E) and all
-interior knots. At a step the right-hand value applies. A positive reduced
-width must give a positive neutron width at positive energy. An empty overlap
-requires no checks. An uncovered request fails at the sampled energy.
+sets the phase for that orbital. NEREIDS also uses APL as the channel radius
+for NAPS=0 and NAPS=1. This is an implementation convention. ENDF-102
+§2.2.1.2 defines APL without specifying how it combines with NAPS.
+For NAPS=2 the channel radius remains AP.
+Resolved levels require a positive channel radius. In active unresolved groups
+with l > 0 the channel radius must be positive. NAPS=0 uses D.14,
+NAPS=1 uses AP(E) or the constant AP if no table is present, and NAPS=2 uses
+constant AP for the channel and AP(E) for the phase. For l = 0 the width
+factor is independent of radius (D.95, D.99). For positive GN0 and D,
+the plan checks the selected channel at both ends of the covered interval
+and each interior knot. It uses the right-hand value at a step. Uncovered
+energies fail when sampled, including when the table and range do not overlap.
 The plan checks tabulated GF for LRF=1 and D, GN0, GG, GF and GX
 for LRF=2. Energy-independent parameters apply throughout the range (§§2.3.1, 2.4.2).
 A coverage error identifies the isotope, File 2 interval, table bounds and energy.
@@ -50,6 +68,19 @@ the sample, requested energy and temperature. File 2 radii must be nonnegative, 
 A File 3 reaction contributes only inside its tabulated interval. The contribution
 below its threshold is zero (§3.3.1). Outside all evaluated ranges a returned
 zero does not establish that the physical cross section vanishes.
+
+For LSSF=0 the plan interpolates the File 2 partial cross sections on a
+common grid before adding File 3. LRF=1 uses linear interpolation. LRF=2
+requires a shared interpolation law across spin groups. The plan samples
+constant parameters and fills energy gaps wider than a factor of three
+with about ten logarithmic intervals per decade (ENDF-102 §2.4.2).
+Radius knots split the grid. At a radius jump the left limit uses the
+preceding representable energy and the knot takes the right-hand value.
+The plan bisects each interval until interpolation at the midpoint agrees with
+direct evaluation of every partial cross section and their sum to within
+0.25% of the direct value plus 10⁻¹² b. The midpoint check does not
+bound the error at every interior energy. Failure to converge after 48
+bisections along one path returns an error.
 
 ## Broadening Models
 

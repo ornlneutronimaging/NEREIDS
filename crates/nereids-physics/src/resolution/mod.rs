@@ -12,7 +12,7 @@ mod tabulated;
 
 pub use detector::DetectorQuadrature;
 
-/// Default maximum flat-flux response fraction below zero flight time.
+/// Default maximum flat-flux response fraction below the light transit time.
 pub const DEFAULT_PRE_ORIGIN_LIMIT: f64 = 1e-6;
 
 #[derive(Clone, Copy, Debug)]
@@ -21,6 +21,7 @@ pub struct DetectorWindow {
     pub max_pre_origin_fraction: f64,
 }
 
+pub(crate) use flight_time::gauss_legendre;
 pub use flight_time::{FlightTimeGrid, GridError};
 pub use gaussian::GaussianParams;
 pub use grid::{WorkingGrid, refine_energy_grid, working_grid};
@@ -43,7 +44,9 @@ pub enum ResolutionError {
     InvalidWidth(&'static str),
     #[error("moderator rates must be positive and finite")]
     InvalidRate,
-    #[error("invalid flight time or detector bin edges")]
+    #[error(
+        "invalid flight time or detector bin edges. Flight times must exceed the light transit time L/c"
+    )]
     InvalidTime,
     #[error(
         "resolution support exceeds the representable working grid. Narrow the time window, reduce the pulse widths or use a coarser detector grid."
@@ -54,7 +57,7 @@ pub enum ResolutionError {
     )]
     ResponseSize { needed: usize, limit: usize },
     #[error(
-        "The bin from {low:.6} to {high:.6} µs after time zero ({energy:.6} eV) has {fraction:.16e} of its response before the origin, exceeding the limit {limit:.16e}. {remedy}, exclude bins starting before {cutoff:.4} µs, or increase pre_origin_limit to accept the omission."
+        "The bin from {low:.6} to {high:.6} µs after time zero ({energy:.6} eV) has {fraction:.16e} of its response below the light transit time L/c, exceeding the limit {limit:.16e}. {remedy}, exclude bins starting before {cutoff:.4} µs, or increase pre_origin_limit to accept the omission."
     )]
     PreOrigin {
         low: f64,
@@ -71,6 +74,16 @@ pub enum ResolutionError {
     GridNotConverged { level: usize },
     #[error("{0}")]
     InvalidFormat(String),
+}
+
+fn validate_reference_times(energies: &[f64], flight_path_m: f64) -> Result<(), ResolutionError> {
+    let scale = EnergyScale::nominal(flight_path_m);
+    if let Some(&e) = energies.iter().find(|&&e| !scale.tof_us(e).is_finite()) {
+        return Err(ResolutionError::InvalidFormat(format!(
+            "reference energy {e} eV has no representable flight time above L/c at {flight_path_m} m"
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -122,8 +135,14 @@ impl Resolution {
         if path != self.flight_path_m() {
             match &mut result {
                 Self::Gaussian(g) => g.flight_path_m = path,
-                Self::Tabulated(t) => Arc::make_mut(t).flight_path_m = path,
-                Self::IkedaCarpenter(ic) => Arc::make_mut(ic).flight_path_m = path,
+                Self::Tabulated(t) => {
+                    validate_reference_times(t.ref_energies(), path)?;
+                    Arc::make_mut(t).flight_path_m = path;
+                }
+                Self::IkedaCarpenter(ic) => {
+                    validate_reference_times(ic.ref_energies(), path)?;
+                    Arc::make_mut(ic).flight_path_m = path;
+                }
             }
         }
         Ok(result)
@@ -137,6 +156,9 @@ impl Resolution {
     }
 
     fn flight_bounds(&self, lo: f64, hi: f64) -> Result<(f64, f64), ResolutionError> {
+        if !lo.is_finite() || !hi.is_finite() {
+            return Err(ResolutionError::InvalidTime);
+        }
         if let Self::Gaussian(g) = self {
             let scale = EnergyScale::nominal(g.flight_path_m());
             let mut minimum = lo;
@@ -144,9 +166,15 @@ impl Resolution {
             for t in [lo, hi] {
                 let e = scale.energy_ev(t);
                 let (a, b) = g.kernel(t).support();
-                let low = e + a * (2.0 * e / t);
-                let high = e + b * (2.0 * e / t);
-                minimum = minimum.min(scale.tof_us(high));
+                let slope = scale.energy_slope(e);
+                let low = e - a * slope;
+                let high = e - b * slope;
+                let start = scale.tof_us(high);
+                minimum = minimum.min(if start.is_finite() {
+                    start
+                } else {
+                    scale.light_time_us()
+                });
                 maximum = if low > 0.0 {
                     maximum.max(scale.tof_us(low))
                 } else {
@@ -176,7 +204,7 @@ impl Resolution {
             } else {
                 scale.energy_ev(hi).min(low_ev)
             },
-            if lo <= 0.0 {
+            if lo <= scale.light_time_us() {
                 f64::INFINITY
             } else {
                 scale.energy_ev(lo).max(high_ev)
@@ -186,7 +214,7 @@ impl Resolution {
 
     /// Bounds true flight times contributing to a detector-time interval in microseconds relative to t0.
     ///
-    /// The default pre-origin limit is one part per million of a flat-flux bin. Tabulated and moderator kernels use their zero-flight limit below the origin.
+    /// The default pre-origin limit is one part per million of a flat-flux bin. Tabulated and moderator kernels use their high-energy limit below the light transit time.
     pub fn detector_flight_bounds(
         &self,
         early: f64,
@@ -225,33 +253,34 @@ impl Resolution {
                 "pre_origin_limit must lie strictly between zero and one".into(),
             ));
         }
+        let scale = EnergyScale::nominal(self.flight_path_m());
+        let light = scale.light_time_us();
         if edges.len() < 2
-            || edges.iter().any(|&x| !x.is_finite() || x <= 0.)
+            || edges.iter().any(|&x| !x.is_finite() || x <= light)
             || edges.windows(2).any(|w| w[0] >= w[1])
         {
             return Err(ResolutionError::InvalidTime);
         }
         let (early, late) = (edges[0], edges[edges.len() - 1]);
         let (lo, hi) = self.detector_support(early, late)?;
-        if lo > 0. && !matches!(self, Self::IkedaCarpenter(_)) {
+        if lo > light && !matches!(self, Self::IkedaCarpenter(_)) {
             return Ok(DetectorWindow {
                 bounds: (lo, hi),
                 max_pre_origin_fraction: 0.,
             });
         }
-        let origin = self.kernel(0., f64::MAX);
+        let origin = self.kernel(light, f64::MAX);
         let extent = match self {
             Self::Gaussian(g) => {
                 let slope = 7. * g.delta_l_m() / g.flight_path_m();
                 if slope >= 1. {
                     return Err(ResolutionError::GridRange);
                 }
-                -lo * (1. + slope) / (1. - slope)
+                light - lo.min(lo * (1. + slope) / (1. - slope))
             }
-            _ => (origin.support().1 - early).max(0.),
+            _ => (origin.support().1 - early + light).max(0.),
         };
         let rule = FlightTimeGrid::on_boundaries(vec![0., 1.], 12)?;
-        let scale = EnergyScale::nominal(self.flight_path_m());
         let decreasing_after = match self {
             Self::Gaussian(_) => 0.,
             Self::Tabulated(t) => t.decreasing_after(None),
@@ -270,9 +299,13 @@ impl Resolution {
                         let variable;
                         let kernel = match self {
                             Self::Gaussian(g) if g.delta_l_m() == 0. => &origin,
-                            _ if t <= 0. && !matches!(self, Self::Gaussian(_)) => &origin,
+                            Self::Gaussian(g) => {
+                                variable = Kernel::Gaussian(g.kernel(t.abs()));
+                                &variable
+                            }
+                            _ if t <= light => &origin,
                             _ => {
-                                variable = self.kernel(t.abs(), scale.energy_ev(t.abs()));
+                                variable = self.kernel(t, scale.energy_ev(t));
                                 &variable
                             }
                         };
@@ -284,22 +317,30 @@ impl Resolution {
             let omitted = |start: f64| -> f64 {
                 match &origin {
                     Kernel::Pulse(p) => {
-                        return p.mean_survival(start, width, &rule, 2. * p.horizon(), |t| {
-                            p.survival(t)
-                        });
+                        return p.mean_survival(
+                            start - light,
+                            width,
+                            &rule,
+                            2. * p.horizon(),
+                            |t| p.survival(t),
+                        );
                     }
                     Kernel::Folded(f) => {
-                        return f
-                            .pulse
-                            .mean_survival(start, width, &rule, f.support().1, |t| f.survival(t));
+                        return f.pulse.mean_survival(
+                            start - light,
+                            width,
+                            &rule,
+                            f.support().1,
+                            |t| f.survival(t),
+                        );
                     }
                     _ => (),
                 }
                 (0..16)
                     .map(|i| {
                         integrate(
-                            -extent * (1. - f64::from(i) / 16.),
-                            -extent * (1. - f64::from(i + 1) / 16.),
+                            light - extent * (1. - f64::from(i) / 16.),
+                            light - extent * (1. - f64::from(i + 1) / 16.),
                             start,
                         )
                     })
@@ -346,7 +387,7 @@ impl Resolution {
             }
             let limit = pre_origin_limit.min(1e-8) * width;
             let mut mass = 0.;
-            let lower = lo.max(0.);
+            let lower = lo.max(light);
             // A weak storage tail can span many thousands of prompt lifetimes.
             let split = match self.kernel(bin[0], scale.energy_ev(bin[0])) {
                 Kernel::Pulse(p) => (bin[0] - 32. / p.alpha).clamp(lower, cut),
@@ -384,9 +425,9 @@ impl Resolution {
             }
         }
         if fractions.is_some() {
-            cut = lo.max(early * f64::EPSILON);
+            cut = lo.max((light + early * f64::EPSILON).clamp(light.next_up(), early));
         }
-        if cut <= 0. {
+        if cut <= light {
             return Err(ResolutionError::GridRange);
         }
         Ok(DetectorWindow {
@@ -408,14 +449,16 @@ impl Resolution {
         flight_times_us: &[f64],
         bin_edges_us: &[f64],
     ) -> Result<Vec<Vec<f64>>, ResolutionError> {
+        let scale = EnergyScale::nominal(self.flight_path_m());
         if bin_edges_us.len() < 2
             || bin_edges_us.iter().any(|t| t.is_nan())
             || bin_edges_us.windows(2).any(|t| t[1] <= t[0])
-            || flight_times_us.iter().any(|t| !t.is_finite() || *t <= 0.0)
+            || flight_times_us
+                .iter()
+                .any(|t| !t.is_finite() || *t <= scale.light_time_us())
         {
             return Err(ResolutionError::InvalidTime);
         }
-        let scale = EnergyScale::nominal(self.flight_path_m());
         let constant = match self {
             Self::Gaussian(g) if g.delta_l_m() == 0. => Some(Kernel::Gaussian(g.kernel(1.))),
             _ => None,
@@ -477,6 +520,12 @@ impl Resolution {
             return Ok(grid.extract(spectrum));
         }
         let scale = EnergyScale::nominal(self.flight_path_m());
+        if !scale
+            .tof_us(grid.energies[grid.energies.len() - 1])
+            .is_finite()
+        {
+            return Err(ResolutionError::InvalidTime);
+        }
         if let Self::Gaussian(g) = self {
             return Ok(grid
                 .data_indices
@@ -488,7 +537,7 @@ impl Resolution {
                     let mut mass = 0.0;
                     g.kernel(t).energy_intervals(
                         e,
-                        2.0 * e / t,
+                        -scale.energy_slope(e),
                         &grid.energies,
                         grid.quadratic && grid.energies.len() >= 3,
                         |j, p, upper, curvature| {
@@ -543,7 +592,7 @@ impl Resolution {
             let left = if i > 0 {
                 0.5 * (time + times[i - 1])
             } else {
-                (time - 0.5 * (times[1] - time)).max(0.0)
+                (time - 0.5 * (times[1] - time)).max(scale.light_time_us())
             };
             let right = if i + 1 < times.len() {
                 0.5 * (time + times[i + 1])

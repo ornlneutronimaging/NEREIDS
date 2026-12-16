@@ -71,6 +71,7 @@ class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
     bound_parameters: list[str]
     errors_conditional: bool
+    provenance: Any
     fitted_calibration: Calibration | None
     detected_count: int
     exposure_source: str | None
@@ -146,6 +147,7 @@ class TransmissionDidNotConverge(FitDidNotConverge): ...
 
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
+    provenance: Any
     def __init__(
         self, density_maps: np.ndarray, uncertainty_maps: np.ndarray, half_deviance_map: np.ndarray,
         degrees_of_freedom_map: np.ndarray, temperature_map: np.ndarray, temperature_uncertainty_map: np.ndarray,
@@ -231,42 +233,35 @@ class IsotopeGroup:
     @staticmethod
     def custom(name: str, members: list[tuple[int, int, float]]) -> IsotopeGroup:
         """Create a group with arbitrary isotope/ratio pairs."""
-        ...
     @staticmethod
     def from_data(name: str, members: list[tuple[ResonanceData, float]]) -> IsotopeGroup:
         """Build a group from loaded isotope evaluations and their specified fractions."""
-        ...
     @property
     def is_loaded(self) -> bool:
         """Whether ENDF data has been loaded for all members."""
-        ...
     def load_endf(self, /, library: str | None = None) -> None:
         """Fetch and validate ENDF data for all members."""
-        ...
     @property
     def members(self) -> list[tuple[tuple[int, int], float]]:
         """Member isotopes with their fractional ratios."""
-        ...
     @property
     def n_members(self) -> int:
         """Number of member isotopes."""
-        ...
     @property
     def name(self) -> str:
         """Group display name."""
-        ...
     @staticmethod
     def natural(z: int) -> IsotopeGroup:
         """Create a group from all natural isotopes of element Z at IUPAC abundances."""
-        ...
     @property
     def resonance_data(self) -> list[ResonanceData]:
         """Get loaded resonance data for all members."""
-        ...
     @staticmethod
-    def subset(z: int, mass_numbers: list[int]) -> IsotopeGroup:
-        """Create a group from a subset of natural isotopes, re-normalized."""
-        ...
+    def subset(z: int, mass_numbers: list[int], mode: Literal["natural", "renormalized"]) -> IsotopeGroup:
+        """Select isotopes at their natural shares or renormalize them to the entire material."""
+    @property
+    def subset_info(self) -> dict[str, Any] | None:
+        """Subset mode, omitted (Z, A) pairs and retained natural fraction."""
 
 class NexusData:
     """Result of loading NeXus histogram or event data."""
@@ -477,6 +472,7 @@ class TransmissionFit:
     """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
     bound_parameters: list[str]
     errors_conditional: bool
+    provenance: Any
     detected_count: int
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool
@@ -534,6 +530,7 @@ class TransmissionFit:
 
 class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
+    provenance: Any
     @property
     def errors_scaled_by_residual_variance(self) -> bool: ...
     def __init__(self, fits: np.ndarray, errors: np.ndarray, complete: bool, n_groups: int, region_fit: TransmissionFit | None=None, held_nuisance: tuple[tuple[str, str, bool], ...]=()) -> None: ...

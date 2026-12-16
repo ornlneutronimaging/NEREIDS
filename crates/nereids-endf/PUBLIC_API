@@ -90,6 +90,20 @@ use nereids_endf::resonance::*;
 fn amun(entry: &UrrJGroup) -> f64 { entry.amun }
 ```
 
+## amug
+
+```rust
+use nereids_endf::resonance::UrrJGroup;
+fn amug(entry: &UrrJGroup) -> Option<f64> { entry.amug }
+```
+
+## amux
+
+```rust
+use nereids_endf::resonance::UrrJGroup;
+fn amux(entry: &UrrJGroup) -> Option<f64> { entry.amux }
+```
+
 ## amuf
 
 ```rust

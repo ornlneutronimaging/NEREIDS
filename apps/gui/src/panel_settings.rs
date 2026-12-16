@@ -36,6 +36,7 @@ pub(crate) fn groups(state: &AppState, old: &SpectrumSettings) -> Vec<FitGroup> 
         .iter()
         .filter(|e| e.enabled)
         .map(|e| FitGroup {
+            subset: None,
             name: e.symbol.clone(),
             members: vec![(e.z, e.a, 1.)],
             density: density(&e.symbol, e.initial_density),
@@ -46,6 +47,7 @@ pub(crate) fn groups(state: &AppState, old: &SpectrumSettings) -> Vec<FitGroup> 
                 .iter()
                 .filter(|g| g.enabled)
                 .map(|g| FitGroup {
+                    subset: g.subset.clone(),
                     name: g.name.clone(),
                     members: g.members.iter().map(|m| (m.z, m.a, m.ratio)).collect(),
                     density: density(&g.name, g.initial_density),
@@ -183,7 +185,8 @@ pub(crate) fn apply(state: &mut AppState) {
         let Some(&(z, a, _)) = group.members.first() else {
             continue;
         };
-        if group.members.len() == 1
+        if group.subset.is_none()
+            && group.members.len() == 1
             && let Some(e) = state
                 .isotope_entries
                 .iter_mut()
@@ -217,6 +220,7 @@ pub(crate) fn apply(state: &mut AppState) {
             })
             .collect();
         let entry = crate::state::IsotopeGroupEntry {
+            subset: group.subset,
             z,
             name: group.name,
             members,

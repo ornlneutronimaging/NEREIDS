@@ -6,11 +6,11 @@ import numpy as np
 import pytest
 
 import nereids as nr
+from scripts.reference_flight import energy_at, time_at
 
 
 DATA = Path(__file__).parent / "data"
 E = np.array([47., 50., 53.])
-ENERGY_TIME = .5 * 1.67492749804e-27 * 1e12 / 1.602176634e-19
 
 
 @pytest.fixture
@@ -47,16 +47,25 @@ def test_natural_isotopes():
 
 
 def test_tof_to_energy():
-    assert nr.tof_to_energy(100., 10.) == pytest.approx(ENERGY_TIME / 100)
+    light = 25e6 / 299_792_458
+    for t in (light / 2, light):
+        with pytest.raises(ValueError, match=f"{t} µs must exceed the light transit time {light} µs"):
+            nr.tof_to_energy(t, 25.)
+    with pytest.raises(ValueError, match=f"for 1[0]+ eV .*light transit time {light} µs"):
+        nr.energy_to_tof(1e30, 25.)
+    assert np.isfinite(nr.tof_to_energy(np.nextafter(light, np.inf), 25.))
+    assert nr.tof_to_energy(100., 10.) == pytest.approx(energy_at(100., 10.))
 
 
 def test_energy_to_tof():
-    assert nr.energy_to_tof(5., 10.) == pytest.approx(10 * np.sqrt(ENERGY_TIME / 5))
+    assert nr.energy_to_tof(5., 10.) == pytest.approx(time_at(5., 10.))
 
 
 def test_tof_to_energy_centers():
+    with pytest.raises(ValueError, match="light transit time"):
+        nr.tof_to_energy_centers(np.array([2. + 10e6 / 299_792_458, 100.]), 10., 2.)
     centers = nr.tof_to_energy_centers(np.array([100., 120., 150.]), 10., 2.)
-    np.testing.assert_allclose(centers, ENERGY_TIME * 100 / np.array([133**2, 108**2]))
+    np.testing.assert_allclose(centers, energy_at(np.array([133., 108.]), 10.))
 
 
 def test_create_resonance_data(iron):
@@ -84,6 +93,10 @@ def test_load_endf(monkeypatch, tmp_path):
         nr.load_endf(26, 56, library="invalid")
     with pytest.raises(ValueError, match=r"Fe-60 .*ENDF/B-VIII.1.*JEFF-3.3, JENDL-5"):
         nr.load_endf(26, 60)
+    with pytest.raises(TypeError):
+        nr.IsotopeGroup.subset(26, [54])
+    with pytest.raises(ValueError, match="renormalized"):
+        nr.IsotopeGroup.subset(26, [54], mode="partial")
     if sys.platform in ("linux", "darwin"):
         monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
@@ -104,6 +117,62 @@ def test_load_endf(monkeypatch, tmp_path):
             fit = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [item], settings)
             assert fit.provenance.endf_library == "JEFF-3.3"
         assert data.endf_library == "ENDF/B-VIII.0"
+        _check_subset(folder)
+
+
+def _check_subset(folder):
+    def row(section, *fields):
+        return "".join(f"{v:11}" for v in fields).ljust(66) + "2625" + section + "\n"
+
+    for mass, xs in ((54, 5), (57, 11)):
+        za = 26000 + mass
+        (folder / f"Fe-{mass}.endf").write_text(
+            row(" 1451", za, mass, 0, 0, 0, 0) + row(" 3  1", za, mass, 0, 0, 0, 0)
+            + row(" 3  1", 0, 0, 0, 0, 1, 2) + row(" 3  1", 2, 2)
+            + row(" 3  1", .001, xs, 1e6, xs))
+    retained = .05845 + .02119
+    for mode, divisor in (("natural", 1.), ("renormalized", retained)):
+        group = nr.IsotopeGroup.subset(26, [54, 57], mode=mode)
+        group.load_endf("jeff3.3")
+        prediction = nr.analysis.predict(E, groups=[(group, .1)], temperature_k=0., resolution="none")
+        expected = np.exp(-.1 * (.05845 * 5 + .02119 * 11) / divisor)
+        np.testing.assert_allclose(prediction.predicted, expected, rtol=1e-12)
+        meta = prediction.provenance.groups[0].subset
+        assert meta.retained_fraction == pytest.approx(retained)
+        assert meta.mode == mode and meta.omitted == [[26, 56], [26, 58]]
+    for mode, scale in (("natural", .05845), ("renormalized", 1.)):
+        group = nr.IsotopeGroup.subset(26, [54], mode=mode)
+        group.load_endf("jeff3.3")
+        expected = np.exp(-.1 * scale * 5)
+        prediction = nr.analysis.predict(E, groups=[(group, .1)], temperature_k=0., resolution="none")
+        np.testing.assert_allclose(prediction.predicted, expected, rtol=1e-12)
+        meta = prediction.provenance.groups[0].subset
+        assert meta.mode == mode and meta.retained_fraction == pytest.approx(.05845)
+        assert meta.omitted == [[26, 56], [26, 57], [26, 58]]
+        edges = [100., 101., 102., 103.]
+        options = dict(groups=[group], initial_densities=[.1], fix_densities=True, family="none",
+                       temperature_k=0., flight_path_m=10., t0_us=0., normalization=[1., 0., 0.])
+        transmission = nr.predict_binned_transmission(edges, **options)
+        counts = nr.predict_counts(edges, [100.] * 3, c=1., **options)
+        np.testing.assert_allclose(transmission, expected)
+        np.testing.assert_allclose(counts[1], 100. * expected)
+        for array in (transmission, counts):
+            assert array.provenance["settings"]["spectrum"]["groups"][0]["subset"] == group.subset_info
+        data = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=E)
+        settings = nr.analysis.defaults.fit(data, [(group, .09)])
+        settings.instrument = "None"
+        settings.spectrum.normalization = [nr.analysis.Param.fixed(v) for v in (1., 0., 0.)]
+        settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
+        pixel = nr.analysis.Selection.pixel(0, 0)
+        fit = nr.analysis.fit(data, pixel, [group], settings)
+        assert fit.estimates[0].value == pytest.approx(.1)
+        assert fit.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
+        fitted = nr.analysis.map(data, [[True]], [group], settings)
+        assert fitted.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
+        assert fitted.pixel(0, 0).estimates[0].value == pytest.approx(.1)
+        settings.spectrum.groups[0].subset.retained_fraction = .9
+        with pytest.raises(nr.AnalysisError):
+            nr.analysis.fit(data, pixel, [group], settings)
 
 
 def test_cross_sections(iron):
@@ -114,7 +183,8 @@ def _moderator_counts(slope, intercept, beta, fraction, *, edges=None, rate=1e5,
     if edges is None:
         edges = 16 * 10.22 + 1.5 * np.arange(-4, 6)
     flight = np.arange(.0025, edges[-1], .005)
-    energy = ENERGY_TIME * (16 / flight)**2
+    flight = flight[flight > 16e6 / 299_792_458]
+    energy = energy_at(flight, 16.)
     alpha = slope * np.sqrt(energy.clip(max=1000)) + intercept
 
     def cdf(edge):
@@ -136,7 +206,7 @@ def test_structured_beam_floor(iron):
     edges = np.linspace(96., 108., 25)
     t = edges[:-1, None] + np.diff(edges)[:, None]*(np.arange(512) + .5)/512
     density, floor, c = .00015, .08, 1.3
-    bare = np.exp(-density * slbw(ENERGY_TIME * (10/t)**2)).mean(axis=1)
+    bare = np.exp(-density * slbw(energy_at(t, 10.))).mean(axis=1)
     beam = np.full(24, 1e6)
     beam[[2, 7, 11, 12, 17, 21]] = [50000, 100000, 80000, 50000, 70000, 150000]
     rng = np.random.default_rng(561)
@@ -158,7 +228,7 @@ def test_structured_beam_floor(iron):
                                      **(options | dict(t0_us=(.01, -.2, .2))))
     assert abs(cal.t0_us) < 3 * np.sqrt(cal.covariance[0][0])
     assert stats["degrees_of_freedom"] == 22
-    root = np.sqrt(ENERGY_TIME) * 10 / t
+    root = np.sqrt(energy_at(t, 10.))
     additive = floor + .02 / root + .003 * root + .04 * np.exp(-.8 / root)
     _, predicted = nr.predict_counts(edges, beam, [(iron, density)], background=[floor, .02, .003, .04, .8],
                                      normalization=[.93, 0., 0.], sample_background_shape=np.ones(24),
@@ -176,7 +246,7 @@ def test_weak_density_maps(iron):
     for bins, beam in [(1, 28000), (3, 9500)]:
         edges = np.linspace(102.25 - bins * .05, 102.25 + bins * .05, bins + 1)
         time = edges[:-1, None] + (np.arange(1024) + .5) * .1 / 1024
-        xs = slbw(ENERGY_TIME * (10. / time)**2)
+        xs = slbw(energy_at(time, 10.))
         signal = np.exp(-truth * xs)
         trans = signal.mean(axis=1)
         opened = rng.poisson(beam, (bins, 100, 100))
@@ -269,9 +339,21 @@ def test_counts_moderator_probe_at_rate_boundary(iron):
 
     sample = np.array([147598, 145677, 140390, 118917, 74210, 104209, 132814, 141102, 144101])
     beam = np.full(9, 150000)
+    low = .00099
+    boundary = -.48 * np.sqrt(low)
+    b = boundary + 1e-6
+
+    def ratio(intercept):
+        _, s, o = _moderator_counts(.48, intercept, .1, .13, rate=1e12)
+        return s / o
+
+    y = ratio(b)
+    dy = (ratio(b + 1e-6) - ratio(b - 1e-6)) / 2e-6
+    score = np.sum((sample - beam * y) * dy / (y * (1 + y)))
+    assert score < 0
     for upper in (.2, b):
         with pytest.raises(nr.CountsDidNotConverge) as stopped:
-            fit(b, upper, iterations=1)
+            fit(b, upper, low=low, iterations=1)
         assert stopped.value.iterations == 1 and not stopped.value.no_progress
         i = stopped.value.parameter_names.index("slowing-down rate intercept")
         assert boundary < stopped.value.parameters[i] < b

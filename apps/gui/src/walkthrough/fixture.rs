@@ -19,9 +19,13 @@ pub(super) fn edge(i: usize) -> f64 {
     221. + i as f64 * 0.25
 }
 
+pub(crate) fn reference_energy(path: f64, time: f64) -> f64 {
+    let beta = path * 1e6 / 299_792_458. / time;
+    939_565_420.520_388_7 * (-0.5 * (-beta * beta).ln_1p()).exp_m1()
+}
+
 fn cross_section(time: f64, mass: f64, resonance: f64) -> f64 {
-    let energy =
-        0.5 * 1.67492749804e-27 * (PATH_M * 1e6 / (time - T0_US)).powi(2) / 1.602176634e-19;
+    let energy = reference_energy(PATH_M, time - T0_US);
     let speed = energy.sqrt();
     let thermal = (8.617333262e-5 * TEMPERATURE_K / mass).sqrt();
     let mut sum = 0.;

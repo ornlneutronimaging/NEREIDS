@@ -13,6 +13,8 @@ This page covers (1) the three resolution models NEREIDS provides and (2) the
 **calibrate → pin → fit** procedure that determines the resolution from a known
 standard.
 
+For a flight path L and a flight time τ after subtracting the time origin, β = L/(cτ) and γ = 1/√(1−β²). Neutron kinetic energy is (γ−1)mc². At a fixed detector time, steep resonance slopes can amplify a small change in the energy coordinate.
+
 ## The three resolution models
 
 All three are passed to [`forward_model`](./python-api.md) and the fitters the
@@ -97,11 +99,13 @@ The prompt rate must stay positive on the synthesis grid. For nonnegative starts
 
 A symmetric fold changes the response quadratically near zero width. Counts reports a free width started at zero as undetermined. Transmission probes inside the bound and can recover a positive width from zero. Positive starts are fitted in squared width and returned in microseconds. Counts maps take a fixed moderator calibration shared by all pixels. Calibrate a representative spectrum first when the shape is unknown.
 
-For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from negative flight times. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. The fraction measures truncation of the incident-time domain and uses the moderator shape at the upper reference energy below the origin.
+For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from flight times at or below the light transit time L/c. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. Every flight time after subtraction of the time origin must exceed L/c, including bin edges. The flat-flux diagnostic extends the highest-energy moderator or tabulated kernel below L/c. Gaussian path spread uses the absolute flight time there. No neutron energy is assigned to that interval.
+
+Early windows that passed a cutoff at time zero can fail this limit. At 25 m with Gaussian timing of 0.3 µs and a path spread of 0.2 m, the 1.00–1.16 µs bin loses 2.13 × 10⁻⁶ of the response below L/c, compared with 3.11 × 10⁻⁷ below zero. This exceeds the default limit of 10⁻⁶. Axis times in (t₀, t₀ + L/c] are also rejected.
 
 Counts calibration profiles an independent beam count in each included bin. Geometry and pulse parameters act through the response-averaged sample transmission. The response average uses measured open rates by default and includes the same five additive transmission background terms as the transmission fit. Use count templates for detector backgrounds independent of the beam. The default normalization reference energy depends on the included detector bins.
 
-At the start of each solve, nodes are ranked by their mass across each run of included bins. The smallest are omitted while the total lost flat-flux response in every bin fits half the limit. The layout stays fixed for all trials and derivative probes, including parallel probes. Only true pre-origin survival can reject a step for exceeding the limit.
+At the start of each solve, nodes are ranked by their mass across each run of included bins. The smallest are omitted while the total lost flat-flux response in every bin fits half the limit. The layout stays fixed for all trials and derivative probes, including parallel probes. Before the first edge, translated nodes and weights stretch linearly from L/c to that edge. Only survival from below L/c can reject a step for exceeding the limit.
 
 The reported fraction includes pre-origin mass, masked nodes and mass beyond the held grid at the final point. If it exceeds the limit, the fit rebuilds the layout there and repeats up to three times. A convergence error carries the last fraction and repeat count. An invalid beam flux at a retained node reports the receiving bin and incident flight time.
 

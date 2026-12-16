@@ -201,6 +201,8 @@ pub struct ProjectSnapshot {
 
 #[derive(serde::Deserialize)]
 pub struct ProjectMember {
+    #[serde(default)]
+    pub subset: Option<nereids_core::types::SubsetInfo>,
     pub z: Option<u32>,
     pub a: u32,
     pub symbol: String,
@@ -243,6 +245,20 @@ impl ProjectSnapshot {
                         || m.ratio < 0.
                 }) {
                     return Err(hdf5_err("isotope group", "invalid group member"));
+                }
+                if members.iter().skip(1).any(|m| m.subset.is_some()) {
+                    return Err(hdf5_err(
+                        "isotope group",
+                        "only the first member may carry subset information",
+                    ));
+                }
+                if let Some(info) = members.first().and_then(|m| m.subset.as_ref()) {
+                    let weights: Vec<_> = members
+                        .iter()
+                        .map(|m| (m.z.unwrap_or(*z), m.a, m.ratio))
+                        .collect();
+                    info.validate_members(&weights)
+                        .map_err(|e| hdf5_err("isotope group subset", e))?;
                 }
                 Ok(members)
             })

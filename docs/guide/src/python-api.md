@@ -140,6 +140,30 @@ input energy grid. Pass either `isotopes=[(ResonanceData, density), ...]` or
 enabled by the `flight_path_m`, `delta_t_us`, and `delta_l_m` parameters.
 Tabulated resolution can be supplied with `resolution=load_resolution(...)`.
 
+### Isotope subsets
+
+`IsotopeGroup.subset(26, [54, 57, 58], mode="natural")` keeps the natural
+shares of these three isotopes. At a bulk density of 0.01 atoms/barn they
+contribute 0.0008246 atoms/barn in total. Fe-56 contributes nothing.
+With `mode="renormalized"` the same three isotopes account for all
+0.01 atoms/barn. Omitting the mode raises an error.
+
+In both cases `members` sums to one. `subset_info` gives the mode, omitted
+(Z, A) pairs and retained fraction. Fits return the bulk density and its
+uncertainty. The GUI Markdown export gives bulk densities and labels subset
+rows with the mode and retained fraction when fit settings are available.
+GUI map exports keep single-component names such as Hf (nat). Unsafe names
+such as Fe-54/57 and names with identical lowercase forms use numbered keys.
+TIFF exports include a key-to-label map in `tiff-labels.json`. If the file
+system treats two remaining names as identical, the GUI reports the duplicate
+and stops the export. Each HDF5 density and uncertainty dataset has a `label`
+attribute with the original name. HDF5 labels cannot contain a NUL character.
+Fit, map and calibration reports retain the selection in
+`provenance.settings.spectrum.groups[i].subset`. Both binned prediction arrays
+use `provenance["settings"]["spectrum"]["groups"][i]["subset"]`. Direct `analysis.predict`
+reports use `provenance.groups[i].subset`. For `forward_model`, read the selection
+from the input group.
+
 ### Predictions on measured time bins
 
 Both predictors require a response. Supply Gaussian widths, a resolution object,
@@ -268,7 +292,7 @@ Transmission fits report `"statistical"` or `"step_size"`.
 ### Pre-origin limits
 
 For each measured bin, `pre_origin_limit` bounds the fraction of the response
-to a flat beam that comes from negative flight times. It defaults to `1e-6`
+to a flat beam that comes from flight times at or below the light transit time L/c. It defaults to `1e-6`
 and must lie strictly between zero and one. When this bound prevents a fit
 or calibration from reaching its optimum, the counts solver raises
 `CountsPreOriginLimitError` and the transmission solver raises

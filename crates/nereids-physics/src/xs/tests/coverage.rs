@@ -77,7 +77,13 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
         let parsed = parse_endf(&file.replace(" 9.693100-1", zero)).unwrap();
         let mut decoded = parse_endf(file).unwrap();
         decoded.ranges[1].scattering_radius = -0.;
-        for data in [&parsed, &decoded] {
+        for mut data in [parsed, decoded] {
+            let plan = CrossSectionPlan::new(&data).unwrap();
+            let xs = plan.evaluate_one(4242.640687).unwrap();
+            assert!((xs.capture / 16.61564 - 1.).abs() < 0.003);
+            data.ranges[1].naps = 1;
+            data.ranges[1].urr.as_mut().unwrap().l_groups[0].l = 1;
+            let data = &data;
             let error = CrossSectionPlan::new(data).err().unwrap();
             assert_eq!(
                 error.to_string(),
@@ -86,6 +92,7 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
         }
     }
     let mut data = parse_endf(file).unwrap();
+    data.ranges[1].urr.as_mut().unwrap().l_groups[0].l = 1;
     data.ranges[1].scattering_radius = 0.;
     data.ranges[1].naps = 1;
     let mut check = |points: Vec<(f64, f64)>, energy| {
@@ -97,10 +104,13 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
         let plan = CrossSectionPlan::new(&data)?;
         plan.evaluate_one(energy)
     };
+    let control = check(vec![(600., 9.), (30000., 9.)], 4242.640687)
+        .unwrap()
+        .total;
     for (low, high, missing) in [(1000., 30000., 600.), (600., 20000., 30000.)] {
         let points = vec![(low, 9.), (high, 9.)];
         let xs = check(points.clone(), 4242.640687).unwrap();
-        assert!((xs.total - 10.313842945838909).abs() < 1e-12);
+        assert!((xs.total - control).abs() < 1e-12);
         let error = check(points, missing).unwrap_err().to_string();
         assert_eq!(
             error,
@@ -109,6 +119,9 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
             )
         );
     }
+    let step = check(vec![(1000., 0.), (1000., 9.), (30000., 9.)], 4242.640687).unwrap();
+    assert!((step.total - control).abs() < 1e-12);
+    assert!(check(vec![(4242., 9.)], 4242.).is_ok());
     let outside = check(vec![(1., 0.), (2., 0.)], 1500.).unwrap_err();
     assert!(outside.to_string().contains("AP(E) does not cover 1500 eV"));
     let interior = check(vec![(1000., 9.), (5000., -0.), (20000., 9.)], 4242.64).unwrap_err();
@@ -120,18 +133,20 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
         vec![(600., 0.), (600., 9.), (30000., 9.)],
         vec![(1e-5, 0.), (1., 9.), (30000., 9.)],
     ] {
-        assert!((check(points, 4242.64).unwrap().total - 10.313843).abs() < 1e-6);
+        assert!((check(points, 4242.640687).unwrap().total - control).abs() < 1e-6);
     }
     for e in [600., 5000., 30000.] {
         let mut points = vec![(600., 9.), (5000., 9.), (30000., 9.)];
         points.iter_mut().find(|p| p.0 == e).unwrap().1 = -0.;
-        let error = check(points, 4242.64).unwrap_err().to_string();
+        let error = check(points, 4242.640687).unwrap_err().to_string();
         assert!(
             error.contains(&format!("radius AP(E) at {e} eV gives zero neutron width")),
             "{error}"
         );
     }
     let mut data = parse_endf(file).unwrap();
+    data.ranges[1].naps = 1;
+    data.ranges[1].urr.as_mut().unwrap().l_groups[0].l = 1;
     for radius in [f64::from_bits(1), 1e-321] {
         data.ranges[1].scattering_radius = radius;
         let error = CrossSectionPlan::new(&data).err().unwrap().to_string();
@@ -150,8 +165,37 @@ pub(super) fn radii(file: &str, mut data: ResonanceData) {
         }
         assert!(CrossSectionPlan::new(&control).is_ok(), "{case}");
     }
-    let file = include_str!("../../../../../tests/data/synthetic/lrf2_urr_int3_roundtrip.endf");
-    let mut control = parse_endf(file).unwrap();
-    control.ranges.last_mut().unwrap().scattering_radius = 0.;
-    assert!(CrossSectionPlan::new(&control).is_ok(), "LRF=2");
+    let lrf2 = include_str!("../../../../../tests/data/synthetic/lrf2_urr_int3_roundtrip.endf");
+    for (source, energy, expected) in [(file, 4242.640687, 0.614507), (lrf2, 10000., 0.0740994)] {
+        let mut sample = parse_endf(source).unwrap();
+        sample.smooth.clear();
+        let r = sample.ranges.last_mut().unwrap();
+        r.urr.as_mut().unwrap().l_groups[0].l = 1;
+        let ap = r.scattering_radius;
+        let mut capture = |naps, value, phase: Option<f64>| {
+            let r = sample.ranges.last_mut().unwrap();
+            r.naps = naps;
+            r.scattering_radius = value;
+            r.urr.as_mut().unwrap().ap = value;
+            r.ap_table = phase.map(|a| Tab1 {
+                boundaries: vec![2],
+                interp_codes: vec![2],
+                points: vec![(600., a), (100000., a)],
+            });
+            CrossSectionPlan::new(&sample)?
+                .evaluate_one(energy)
+                .map(|xs| xs.capture)
+        };
+        for (naps, a, phase) in [(2, ap, ap), (2, ap, 0.), (1, 0., ap)] {
+            let xs = capture(naps, a, Some(phase)).unwrap();
+            assert!((xs / expected - 1.).abs() < 0.003);
+        }
+        let calculated = capture(0, 0., None).unwrap();
+        assert!(calculated > 0. && calculated != expected);
+        assert!((capture(0, ap, None).unwrap() / calculated - 1.).abs() < 0.003);
+        for result in [capture(1, 0., None), capture(2, -0., Some(ap))] {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("unresolved channel radius AP at"), "{error}");
+        }
+    }
 }

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import nereids
+from scripts.reference_flight import energy_at
 
 
 def _isotope():
@@ -376,7 +377,7 @@ def test_grouped_fixed_density_has_held_covariance():
         assert fit.uniform_fallback_bins == 4 and fit.degrees_of_freedom == dof
 
     edges = np.arange(99., 108.)
-    energy = lambda t: .5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * t**2)
+    energy = lambda t: energy_at(t, 10.)
     group = nereids.IsotopeGroup.from_data("Fe", [(_isotope(), 1.)])
     settings = dict(c=1., family="none", groups=[group], initial_densities=[0.], fix_densities=True,
                     temperature_k=0., t0_us=0., flight_path_m=10.)

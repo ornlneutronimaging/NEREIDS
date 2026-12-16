@@ -119,6 +119,7 @@ fn compare(
                 vec![(isotopes[&(9, 19)].as_ref(), 1.)],
             ];
             let layout = Layout {
+                density_scales: vec![],
                 densities: config
                     .spectrum
                     .groups
@@ -219,6 +220,7 @@ fn compare(
                 .map(|g| {
                     let (z, a, _) = g.members[0];
                     counts::CountsGroup {
+                        density_scale: 1.,
                         members: vec![(isotopes[&(z, a)].clone(), 1.)],
                         density: counts::Parameter {
                             initial: g.density.start(),
@@ -384,6 +386,7 @@ fn seeded_walkthrough_fits() {
                     .into_iter()
                     .zip(densities)
                     .map(|((z, a, name), v)| FitGroup {
+                        subset: None,
                         name: name.into(),
                         members: vec![(z, a, 1.)],
                         density: nereids_analysis::defaults::density(v),

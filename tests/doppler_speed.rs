@@ -73,6 +73,7 @@ fn seeded_multilevel_detector_timing() {
     let groups = [vec![(&data, 1.)]];
     let density = 0.00018;
     let layout = Layout {
+        density_scales: vec![],
         densities: vec![Fixed(density)],
         temperature_k: Fixed(296.),
         normalization: Normalization {
@@ -290,6 +291,7 @@ fn moderator_window_calibration() {
             .integrate(&vec![1e6 / 0.16; q.grid.nodes().len()])
             .unwrap();
         let layout = Layout {
+            density_scales: vec![],
             densities: vec![Fixed(density)],
             temperature_k: Fixed(296.),
             normalization: Normalization {
@@ -357,6 +359,7 @@ fn moderator_window_calibration() {
         };
         let cfg = counts::CountsConfig {
             groups: vec![counts::CountsGroup {
+                density_scale: 1.,
                 members: vec![(material.clone(), 1.)],
                 density: counts::Parameter::fixed(density),
             }],

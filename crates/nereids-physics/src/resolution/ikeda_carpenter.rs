@@ -295,6 +295,7 @@ impl IkedaCarpenter {
             .map(|i| (ln_lo + (i as f64 / denom) * (ln_hi - ln_lo)).exp())
             .collect();
 
+        super::validate_reference_times(&ref_energies, flight_path_m)?;
         if ref_energies.iter().any(|&e| {
             let a = params.alpha.eval(e);
             !a.is_finite() || a <= 0.0

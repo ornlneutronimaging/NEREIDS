@@ -7,6 +7,8 @@ from scipy.integrate import quad_vec
 from scipy.optimize import minimize_scalar
 from scipy.special import ndtr
 
+from reference_flight import energy_at
+
 EDGES = np.arange(97.0, 108.0)
 DENSITY = 0.00015
 WIDTH = 0.6
@@ -14,8 +16,7 @@ DECAY = 0.7
 SIGMA = WIDTH / np.sqrt(2)
 
 
-def cross_section(time):
-    energy = 0.5 * 1.67492749804e-27 * (1e7 / time) ** 2 / 1.602176634e-19
+def cross_section(energy):
     k2 = 2 * 939565420.52 * (55 / 56) ** 2 * energy / (197326980.4**2)
     neutron = 0.15 * np.sqrt(energy / 50)
     total = neutron + 0.8
@@ -37,7 +38,7 @@ def generate():
     def integrate(density, slope):
         def integrand(t):
             probability = np.diff(cdf(EDGES - t + mode))
-            return probability * np.exp(slope * (t - 102) - density * cross_section(t))
+            return probability * np.exp(slope * (t - 102) - density * cross_section(energy_at(t, 10.)))
         return quad_vec(integrand, 55, 124, epsabs=1e-12, epsrel=2e-12)[0]
 
     open_beam = integrate(0, 0.32)
@@ -64,10 +65,9 @@ def thermal_counts(edges):
     nodes, weights = roots_legendre(6)
     x, w = roots_hermite(160)
     t = (edges[1:] + edges[:-1])[:, None] / 2 + np.diff(edges)[:, None] * nodes / 2
-    v = np.sqrt(0.5 * 1.67492749804e-27 / 1.602176634e-19) * 1e7 / t
+    v = np.sqrt(energy_at(t, 10.))
     shifted = v[:, :, None] + np.sqrt(8.617333262e-5 * 400 / 55) * x
-    time = np.sqrt(0.5 * 1.67492749804e-27 / 1.602176634e-19) * 1e7 / shifted
-    sigma = (cross_section(time) * (shifted / v[:, :, None])**2) @ w / np.sqrt(np.pi)
+    sigma = (cross_section(shifted**2) * (shifted / v[:, :, None])**2) @ w / np.sqrt(np.pi)
     rate = 2e6
     return np.column_stack((rate * np.diff(edges), rate * np.diff(edges) *
                             (np.exp(-DENSITY * sigma) @ weights) / 2))

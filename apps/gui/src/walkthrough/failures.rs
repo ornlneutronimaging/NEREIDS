@@ -700,7 +700,7 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
         assert!(s.normalized.is_some());
         let energies = s.energies.as_ref().unwrap();
         assert_eq!(energies.len(), 16);
-        let e = |t: f64| 0.5 * 1.67492749804e-27 * (12.5e6 / t).powi(2) / 1.602176634e-19;
+        let e = |t: f64| super::fixture::reference_energy(12.5, t);
         assert!((energies[0] / e(405.) - 1.).abs() < 1e-8);
         step(gui, GuidedStep::Analyze);
         choose_panel(gui, "Transmission");

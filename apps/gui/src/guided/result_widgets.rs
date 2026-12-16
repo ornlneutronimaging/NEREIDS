@@ -444,21 +444,6 @@ fn write_export(
     if labels.len() != maps.density_count() {
         return Err(FileError::ExportData(q::MISSING_LABEL.into()));
     }
-    let mut seen = std::collections::HashSet::new();
-    for label in labels {
-        if std::path::Path::new(label)
-            .file_name()
-            .and_then(|s| s.to_str())
-            != Some(label)
-            || label.contains(['/', '\\'])
-            || !seen.insert(label.to_lowercase())
-        {
-            return Err(FileError::ExportData(format!(
-                "Invalid or duplicate fit-result label: {label}"
-            )));
-        }
-    }
-
     let planes = |errors| {
         (0..maps.density_count())
             .map(|i| maps.density_plane(i, errors).cloned())
@@ -479,15 +464,32 @@ fn write_export(
             &density,
             &planes(true)?,
         )?,
-        ExportFormat::Markdown => export_markdown(
-            stage,
-            labels,
-            &density,
-            &maps.converged_map,
-            maps.n_converged,
-            maps.n_total,
-            &state.provenance_log,
-        )?,
+        ExportFormat::Markdown => {
+            let mut names = labels.clone();
+            if let Some(report) = &maps.report {
+                for (name, group) in names
+                    .iter_mut()
+                    .zip(&report.provenance.settings.spectrum.groups)
+                {
+                    if let Some(info) = &group.subset {
+                        let mode = match info.mode {
+                            nereids_core::types::SubsetMode::Natural => "natural",
+                            nereids_core::types::SubsetMode::Renormalized => "renormalized",
+                        };
+                        name.push_str(&format!(" ({mode}, F={})", info.retained_fraction));
+                    }
+                }
+            }
+            export_markdown(
+                stage,
+                &names,
+                &density,
+                &maps.converged_map,
+                maps.n_converged,
+                maps.n_total,
+                &state.provenance_log,
+            )?
+        }
     }
     if let Some(report) = &maps.report {
         let data = serde_json::to_vec_pretty(&report.provenance)
@@ -584,7 +586,11 @@ fn export_tiff(
     labels: &[String],
     temperature_map: Option<&ndarray::Array2<f64>>,
 ) -> Result<(), FileError> {
-    for (map, label) in density_maps.iter().zip(labels) {
+    let keys = nereids_io::export::density_tiff_keys(labels);
+    let names: std::collections::BTreeMap<_, _> = keys.iter().zip(labels).collect();
+    let data = serde_json::to_vec_pretty(&names).map_err(|e| IoError::WriteError(e.to_string()))?;
+    std::fs::write(dir.join("tiff-labels.json"), data).map_err(FileError::Destination)?;
+    for (map, label) in density_maps.iter().zip(&keys) {
         if dir.join(format!("{label}_density.tiff")).exists() {
             return Err(FileError::ExportData(format!(
                 "Duplicate {} filename for {label}",

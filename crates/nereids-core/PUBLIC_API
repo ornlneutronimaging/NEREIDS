@@ -56,6 +56,26 @@ assert!((1.0086..1.0087).contains(&NEUTRON_MASS_AMU));
 ```rust
 use nereids_core::units::EnergyScale;
 let corrected = EnergyScale::calibrate_grid(&[4., 9.], 0., 1.5, 20.).unwrap();
-assert!((corrected[0] - 9.).abs() < 1e-12);
-assert!((corrected[1] - 20.25).abs() < 1e-12);
+assert!((corrected[0] - 9.000000071841725).abs() < 1e-12);
+assert!((corrected[1] - 20.25000036369874).abs() < 1e-12);
+```
+
+## retained_fraction
+
+```rust
+use nereids_core::types::{IsotopeGroup, SubsetMode};
+let fe = IsotopeGroup::subset(26, &[54], SubsetMode::Natural).unwrap();
+let info = fe.subset_info().unwrap();
+assert!((info.retained_fraction - 0.05845).abs() < 1e-14);
+assert_eq!(info.density_scale(), info.retained_fraction);
+```
+
+## omitted
+
+```rust
+use nereids_core::types::{IsotopeGroup, SubsetMode};
+let fe = IsotopeGroup::subset(26, &[54, 57, 58], SubsetMode::Renormalized).unwrap();
+let info = fe.subset_info().unwrap();
+assert_eq!(info.omitted, [(26, 56)]);
+assert_eq!(info.density_scale(), 1.0);
 ```

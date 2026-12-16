@@ -334,6 +334,7 @@ fn imperfect_foil_solver_recovery() {
             pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: &groups,
             layout: Layout {
+                density_scales: vec![],
                 densities: vec![fixed(DENSITY)],
                 temperature_k: fixed(296.),
                 normalization: Normalization {

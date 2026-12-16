@@ -108,18 +108,19 @@ pub(crate) fn receive(groups: &mut [IsotopeGroupEntry], fetch: &EndfFetchResult)
     }
 }
 
-pub(super) fn materials(
+pub(crate) fn materials(
     groups: &[IsotopeGroupEntry],
 ) -> impl Iterator<Item = (&str, &nereids_endf::resonance::ResonanceData, f64)> {
     groups
         .iter()
         .filter(|g| g.enabled && g.overall_status() == EndfStatus::Loaded)
         .flat_map(|g| {
+            let density = g.initial_density * g.subset.as_ref().map_or(1., |s| s.density_scale());
             g.members.iter().filter_map(move |m| {
                 Some((
                     m.symbol.as_str(),
                     m.resonance_data.as_deref()?,
-                    nereids_analysis::member_density(g.initial_density, m.ratio),
+                    nereids_analysis::member_density(density, m.ratio),
                 ))
             })
         })
