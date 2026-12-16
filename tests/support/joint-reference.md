@@ -532,3 +532,19 @@ For unit curvature, starting score 10⁻⁸ and displacement 10⁻⁸, the
 endpoint score is zero and both gain calculations give 5 × 10⁻¹⁷.
 With twice the curvature, the endpoint score is −10⁻⁸ and the gain
 vanishes.
+
+### Per-pixel reduction
+
+An orthogonal transformation of the augmented pixel matrix preserves
+the squared residual for every displacement, including displacements
+restricted to a face. The triangle retains at most one row per column,
+including the residual. The original observation count sets the rank
+tolerance. Absolute score sums and column norms bound cancellation in
+the rotated multipliers. Linear terms and the individual Poisson means
+remain available for domain checks and likelihood differences.
+
+For 32 copies of the rows (1, i mod 2, i) with i from 0 through 3,
+the upper triangle of the exact cross product has rows (128, 64, 192),
+(64, 128) and (448). With the intercept capped at 0.5 and both starts at
+zero, the fitted slope is 1.5 with variance 1/64. The residual sum
+of squares falls from 448 to 144.
