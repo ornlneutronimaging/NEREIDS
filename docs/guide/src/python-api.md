@@ -695,3 +695,24 @@ reference and any affected sections of this curated page should be reviewed
 in the same PR.
 
 This page does not execute notebooks or compile-test Python snippets.
+
+
+### Thickness variation across a fitted map
+
+Map provenance includes `thickness.density_sd` for the population spread of
+fitted areal densities in atoms/barn. The spread includes counting noise.
+Neighbouring pixels can be correlated. A map alone cannot establish
+independent blocks. A region without such evidence stays marked
+“not checked for uneven thickness”.
+
+`thickness.shifts` estimates how much a pooled fit would shift if all the
+observed density variation were real. It uses the second-order transmission
+change at the pooled fit and projects it through the free parameters.
+A shift above 0.5 statistical standard deviations in magnitude sets
+`flagged`. This is a sensitivity check. It cannot distinguish density
+variation from noise or variations in temperature or pulse.
+
+The projection uses contributing pixels per bin and open-beam weights for
+counts. The diagnostic fits a pooled spectrum if none was requested.
+A failed pooled fit, rank loss, bounds, different pixel masks or a count
+background template can prevent the projection. Inspect `thickness.status`.
