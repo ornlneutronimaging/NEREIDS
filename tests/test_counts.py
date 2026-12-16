@@ -125,6 +125,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     kwargs["temperature_k"] = 293.6
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
     assert fit.normalization[0] == pytest.approx(0.4)
+    assert any("two included" in (row["robust_reason"] or "") for row in fit.error_summary["estimates"])
     assert fit.termination == "stationary"
 
     sample = np.array([500_000_000, 1_500_000_016])
@@ -134,6 +135,10 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     stopped_fit = nereids.fit_counts(sample, beam, *args, **geometry)
     assert (stopped_fit.termination, stopped_fit.iterations, stopped_fit.normalization[0]) == ("roundoff", 0, 1.)
     mapped = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, **geometry)
+    paired = stopped_fit.error_summary
+    assert paired["sensitivity"]["provisional"]
+    assert any("Provisional" in note for note in paired["cautions"])
+    assert any(row["score_imbalance"] is not None for row in paired["estimates"])
     assert mapped.fits[0, 0].termination == "roundoff"
     assert (mapped.n_converged, mapped.n_failed, mapped.n_total) == (0, 0, 1)
     assert mapped.errors[0, 0] is None and not mapped.converged_map[0, 0]
@@ -472,6 +477,23 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
                                                bin_edges_us=project["edges"], **options)
             np.testing.assert_equal(wrapped.predicted, result.predicted)
         assert wrapped._report.provenance.endf_library == result.provenance.endf_library
+        summary = result.error_summary
+        assert summary == wrapped.error_summary
+        first = summary["estimates"][0]
+        assert first["nominal_se"] == result.estimates[0].standard_error
+        if path == "counts":
+            assert first["nominal_method"] == "Poisson-model SE"
+            assert first["robust_se"] == result.counts.sensitivity.targets[0].robust_se
+            assert summary["sensitivity"]["bins"] == len(project["edges"]) - 1
+            assert "interval coverage" in summary["cautions"][0]
+            old = result.counts.sensitivity
+            del result.counts.sensitivity
+            legacy = result.error_summary["estimates"][0]
+            assert legacy["robust_se"] is None and legacy["robust_reason"] == "No stored count scores."
+            result.counts.sensitivity = old
+        else:
+            assert first["nominal_method"] == "Supplied-error SE"
+            assert first["robust_reason"].endswith("No count scores.")
         assert wrapped.statistic == result.statistic
         assert wrapped.densities == [result.estimates[0].value]
         assert wrapped.uncertainties == [result.estimates[0].standard_error]

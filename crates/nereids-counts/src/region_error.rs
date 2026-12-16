@@ -82,19 +82,38 @@ pub(crate) fn region(
         }
         value
     };
+    let conditional = fit
+        .active_bounds
+        .iter()
+        .any(|a| matches!(a, Some(ActiveBound::Lower | ActiveBound::Upper)));
+    let provisional = fit.termination == Some(CountsTermination::Roundoff);
+    let mut cautions = vec![
+        "Robust SE measures sensitivity to dependence between counts over two time lags. Model misfit can affect it. Neither error establishes interval coverage.".into(),
+        "Effective bins measure information concentration. Sparse controls averaged 4.5–6.4 or 14.4–26.3. No safe minimum is established.".into()
+    ];
+    if support.bins <= 64 {
+        cautions.push("Short spectrum. Coverage failed in tests at 16 and 64 bins.".into());
+    }
+    if conditional {
+        cautions.push("Conditional on the fitted limits. Coverage is unreliable.".into());
+    }
+    if provisional {
+        cautions.push("Provisional result at numerical resolution. Check score imbalance.".into());
+    }
     CountSensitivity {
         version: 1,
+        software: env!("CARGO_PKG_VERSION").into(),
+        method: "Projected Poisson scores of the fitted paired spectrum on the final grid. Two-lag Bartlett covariance with finite-sample adjustment.".into(),
+        excluded: (0..n).filter(|&i| !data.included(i)).collect(),
+        cautions,
         bins: support.bins,
         observations: support.observations,
         interior: q,
         factor: support.factor(q),
         pairs: support.pairs,
         weights: [1., 2. / 3., 1. / 3.],
-        conditional: fit
-            .active_bounds
-            .iter()
-            .any(|a| matches!(a, Some(ActiveBound::Lower | ActiveBound::Upper))),
-        provisional: fit.termination == Some(CountsTermination::Roundoff),
+        conditional,
+        provisional,
         short_spectrum: support.bins <= 64,
         targets: (0..fit.parameters.len()).map(target).collect(),
     }

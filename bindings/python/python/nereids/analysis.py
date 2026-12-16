@@ -293,6 +293,32 @@ class _Result(_Record):
 
 
 class FitReport(_Result):
+    @property
+    def error_summary(self):
+        """Return paired standard errors, their status and the fitted-face assumptions."""
+        source = getattr(self.counts, "sensitivity", None)
+        counts = self.statistic_kind == "Deviance"
+        nominal = "Poisson-model SE" if counts else (
+            "Residual-scaled SE" if self.errors_scaled_by_residual_variance else "Supplied-error SE")
+        rows = []
+        for i, e in enumerate(self.estimates):
+            target = source.targets[i] if source and i < len(source.targets) else None
+            reason = {"Lower": "At lower limit.", "Upper": "At upper limit.",
+                      "Fixed": "Fixed parameter."}.get(e.bound, "No identifiable variance.")
+            missing = "No stored count scores." if counts else "Count sensitivity unavailable. No count scores."
+            rows.append(dict(name=e.name, bound=e.bound, nominal_method=nominal,
+                             nominal_se=e.standard_error,
+                             nominal_reason=reason if e.standard_error is None else None,
+                             robust_se=target.robust_se if target else None,
+                             robust_reason=target.reason if target else missing,
+                             effective_bins=target.effective_bins if target else None,
+                             score_imbalance=target.imbalance if target else None))
+        cautions = list(getattr(source, "cautions", []))
+        if self.region_warning:
+            cautions.append(self.region_warning)
+        return dict(estimates=rows, cautions=cautions, active=self.bound_parameters,
+                    sensitivity=source.as_dict() if source else None)
+
     def __init__(self, **fields):
         saved = fields.pop("fitted_calibration", None)
         self.fitted_calibration = Calibration.from_dict(saved) if saved else None

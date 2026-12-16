@@ -12,6 +12,11 @@ _limit = _policy["transmission"]["max_iterations"]
 
 class TransmissionFit:
     """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
+    @property
+    def error_summary(self):
+        """Return both standard errors, availability and fit cautions for each estimate."""
+        return self._report.error_summary
+
     __slots__ = (
         "bound_parameters", "errors_conditional",
         "max_pre_origin_fraction", "_report", "detected_count", "exposure_source", "errors_scaled_by_residual_variance", "undetermined", "dropped_infinite_sigma", "bin_averaged",

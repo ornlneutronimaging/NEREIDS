@@ -10,6 +10,11 @@ from .analysis import defaults, _policy
 
 class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
+    @property
+    def error_summary(self):
+        """Return both standard errors, availability and fit cautions for each estimate."""
+        return self._report.error_summary
+
     __slots__ = (
         "bound_parameters", "errors_conditional",
         "max_pre_origin_fraction", "fitted_calibration", "_report", "detected_count", "exposure_source", "refinement_level", "max_grid_shift", "flux_weighting",

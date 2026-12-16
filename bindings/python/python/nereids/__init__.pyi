@@ -69,6 +69,10 @@ class Calibration:
 
 class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
+    @property
+    def error_summary(self) -> dict:
+        """Return both standard errors, availability and fit cautions for each estimate."""
+        ...
     bound_parameters: list[str]
     errors_conditional: bool
     fitted_calibration: Calibration | None
@@ -475,6 +479,10 @@ class TraceDetectabilityReport:
 
 class TransmissionFit:
     """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
+    @property
+    def error_summary(self) -> dict:
+        """Return both standard errors, availability and fit cautions for each estimate."""
+        ...
     bound_parameters: list[str]
     errors_conditional: bool
     detected_count: int

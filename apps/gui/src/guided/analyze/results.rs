@@ -269,13 +269,22 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         .striped(true)
         .spacing([20., 6.])
         .show(ui, |ui| {
-            for header in ["Quantity", "Value ± error", "Unit", "Setting", "At bound"] {
+            let label = match report {
+                Some(r) if r.statistic.half_deviance().is_some() => {
+                    "Value · Poisson-model SE · Robust SE"
+                }
+                Some(r) if r.errors_scaled_by_residual_variance => "Value · Residual-scaled SE",
+                Some(_) => "Value · Supplied-error SE",
+                None => "Value ± error",
+            };
+            for header in ["Quantity", label, "Unit", "Setting", "At bound"] {
                 ui.strong(header);
             }
             ui.end_row();
             if let Some(report) = report {
                 let groups = &report.provenance.settings.spectrum.groups;
-                for e in &report.estimates {
+                let sensitivity = report.counts.as_ref().and_then(|c| c.sensitivity.as_ref());
+                for (i, e) in report.estimates.iter().enumerate() {
                     let group = groups
                         .iter()
                         .find(|g| EstimateRole::Density(g).name() == e.name);
@@ -299,11 +308,42 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     };
                     let quantity = q::for_unit(unit);
                     let fixed = e.bound == Bound::Fixed;
-                    let value = if fixed {
-                        quantity.value(e.value)
-                    } else {
-                        quantity.estimate(e.value, e.standard_error)
+                    let mut value = quantity.value(e.value);
+                    let unavailable = match e.bound {
+                        Bound::Lower | Bound::Upper => "At limit",
+                        Bound::Fixed => "Fixed",
+                        Bound::Free => "No identifiable variance",
                     };
+                    value += " · ";
+                    value += &e
+                        .standard_error
+                        .map(|x| quantity.value(x))
+                        .unwrap_or_else(|| unavailable.into());
+                    if report.statistic.half_deviance().is_some() {
+                        value += " · ";
+                        if let Some(target) = sensitivity.and_then(|s| s.targets.get(i)) {
+                            value +=
+                                &target
+                                    .robust_se
+                                    .map(|x| quantity.value(x))
+                                    .unwrap_or_else(|| {
+                                        target
+                                            .reason
+                                            .clone()
+                                            .unwrap_or_else(|| "Unavailable".into())
+                                    });
+                            if let Some(b) = target.effective_bins {
+                                value += &format!(" ({b:.1} effective bins)");
+                            }
+                            if sensitivity.is_some_and(|s| s.provisional)
+                                && let Some(h) = target.imbalance
+                            {
+                                value += &format!(" · score imbalance {h:.3e}");
+                            }
+                        } else {
+                            value += "No stored count scores";
+                        }
+                    }
                     ui.label(name);
                     ui.monospace(value);
                     ui.label(unit);
@@ -363,6 +403,19 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 }
             }
         });
+    if let Some(r) = report {
+        if let Some(s) = r.counts.as_ref().and_then(|c| c.sensitivity.as_ref()) {
+            ui.label(format!(
+                "{} included bins · {} and {} pairs at lags one and two",
+                s.bins, s.pairs[0], s.pairs[1]
+            ));
+            for note in &s.cautions {
+                ui.label(note);
+            }
+        } else if r.statistic.half_deviance().is_none() {
+            ui.label("Count sensitivity unavailable. No count scores.");
+        }
+    }
     if let Some(r) = report
         && r.errors_conditional()
     {
