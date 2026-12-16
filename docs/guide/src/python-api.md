@@ -259,6 +259,19 @@ For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_pa
 
 Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. Set `settings.reference.temperature_k` and supply one known density per component in `settings.reference.densities`. Explicit `(isotope, density)` pairs populate the corresponding entries. Calibration holds these values fixed independently of the sample settings. The resulting calibration dictionary uses the project record keys.
 
+A calibration dictionary keeps the fitted response and its `reference_support`.
+The window lists measured intervals, gaps and the response envelopes in eV.
+Masks split intervals. For point samples, a step more than three times both
+adjacent steps also splits the interval. Each retained bin contributes to the
+nearest resolved line in its interval, with ties going to the lower energy.
+The mean, RMS and largest absolute residual use the stated weighting.
+Small residuals on reference lines cannot verify the assumed pulse elsewhere.
+
+Check `result.provenance.calibration_coverage` for the sample window.
+`extrapolated` flags a measured interval or response envelope outside the
+corresponding reference intervals. Maps compare their common domain.
+`Unknown` means support is unavailable, including for older calibrations.
+
 Every fit, map and calibration requires an instrument response. Supply a calibration for a sample fit or map, specify a pulse, or choose `family="none"` for no broadening. In `nereids.analysis`, set `settings.instrument = "None"` for this choice. The report records it in `provenance.settings.instrument`. Selecting `family="gaussian"` requires at least one positive width among `delta_t_us` (µs), `delta_l_m` (m) and `delta_e_us` (µs), or the equivalent three entries in `shape`.
 
 During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. To fit Gaussian timing, supply a positive starting width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. A held time width may be zero when another Gaussian width is positive. For `family="tabulated"`, supply a table. The default `shape=(1, 0)` starts from the measured table. Scale varies from 0.1 to 10 and exponent from −1 to 1.
