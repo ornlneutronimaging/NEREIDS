@@ -276,6 +276,26 @@ weights for the two profiled count means. It assumes independent reference
 and sample data. Inspect `status` for unavailable or unreliable estimates.
 For maps, replay a pixel with its observed data to compute its contribution.
 
+At calibration, optionally supply `reference_density_uncertainties` in atoms/barn
+(one standard uncertainty or `None` per component) and
+`reference_temperature_uncertainty_k` in K. In the analysis API these are
+`settings.reference.density_uncertainties` and
+`settings.reference.temperature_uncertainty_k`. The calibration saves both
+signs of the response change in `reference_support.terms`.
+
+Each fit's `provenance.calibration_transfer.reference_terms` lists shifts per
+1% increase in each reference density and per 1 K increase in the reference
+free-gas effective temperature. Recalibration uses the larger of that step and
+the supplied uncertainty, then rescales both signs to the stated step.
+Each contribution is separate. A missing uncertainty leaves the shift visible.
+Check the status before using it. A bound, deficient rank or a mismatch between
+opposite shifts above 10% of the largest magnitude can invalidate a linear estimate.
+Each source adds up to two calibrations and two sample refits. A projected
+shift reaching a sample bound skips that sign of the refit. The signed
+sample refits must also agree with the projection within that tolerance and
+retain the same bins. Inspect `refit_minus` and `refit_plus` for the two checks.
+These checks cannot detect an incorrect pulse model.
+
 Every fit, map and calibration requires an instrument response. Supply a calibration for a sample fit or map, specify a pulse, or choose `family="none"` for no broadening. In `nereids.analysis`, set `settings.instrument = "None"` for this choice. The report records it in `provenance.settings.instrument`. Selecting `family="gaussian"` requires at least one positive width among `delta_t_us` (µs), `delta_l_m` (m) and `delta_e_us` (µs), or the equivalent three entries in `shape`.
 
 During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. To fit Gaussian timing, supply a positive starting width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. A held time width may be zero when another Gaussian width is positive. For `family="tabulated"`, supply a table. The default `shape=(1, 0)` starts from the measured table. Scale varies from 0.1 to 10 and exponent from −1 to 1.
