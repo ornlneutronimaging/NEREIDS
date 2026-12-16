@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Compare cached library cross sections for the isotopes and retained
+  energies of a fit with `nereids.analysis.compare_libraries(fit)`.
+
 - Fit and prediction reports list the source of each isotope evaluation and
   identify its input text by SHA-256 when available. Reports state whether
   the spread between libraries was assessed.
