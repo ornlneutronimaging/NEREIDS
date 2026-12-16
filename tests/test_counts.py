@@ -663,14 +663,21 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
         assert embedded.embedded and embedded.source == "Unknown" and embedded.library is None
         if gui is not None:
             np.testing.assert_equal(result.as_dict(), analysis.FitReport(**gui[i]).as_dict())
-        if path == "counts":
-            mapped = analysis.map(dataset, analysis.Selection.region([]), project["isotopes"], settings)
-            check = mapped.pixel(0, 0)
-            assert check.pixel_checks.temperature == "Held"
-            assert check.pixel_checks.conditional_covariance == pytest.approx([1 / 800 + 1 / 1600])
-            if gui is not None:
-                expected = json.loads(Path(reports).with_suffix(".map.json").read_text())
-                assert mapped.error_summary.as_dict() == expected
+        mapped = analysis.map(dataset, analysis.Selection.region([]), project["isotopes"], settings)
+        check = mapped.pixel(0, 0)
+        assert check.pixel_checks.temperature == "Held"
+        variance = 1 / 800 + 1 / 1600
+        assert check.pixel_checks.conditional_covariance == pytest.approx([variance])
+        probe, = check.pixel_checks.shape
+        assert probe.target == 0
+        for side, delta in [(probe.lower, -2 * np.sqrt(variance)), (probe.upper, 2 * np.sqrt(variance))]:
+            change = np.expm1(-delta)
+            rise = (change**2 / variance if path == "transmission"
+                    else 2 * (2400 * np.log1p(change / 3) + 800 * delta))
+            assert side.Rise == pytest.approx(rise, abs=2e-5)
+        if path == "counts" and gui is not None:
+            expected = json.loads(Path(reports).with_suffix(".map.json").read_text())
+            assert mapped.error_summary.as_dict() == expected
         spec = settings.spectrum
         density = spec.groups[0].density
         options = dict(family="none", isotopes=[(project["isotopes"][0], density.start)], t0_us=project["time"],

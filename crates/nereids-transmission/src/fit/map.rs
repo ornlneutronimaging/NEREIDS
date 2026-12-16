@@ -426,6 +426,8 @@ pub fn visit_transmission_pixels_scaled<'a, V: AsRef<[f64]> + Send, M: AsRef<[bo
             };
             let result = result.map(|mut fit| {
                 fit.screen(&config.layout, unweighted, data.bin_edges_us.is_none());
+                let model = levels.lock().unwrap()[fit.refinement_level].clone();
+                fit.shape = Some(model.shapes(&data, &fit, unweighted));
                 fit
             });
             Ok((values, result))
