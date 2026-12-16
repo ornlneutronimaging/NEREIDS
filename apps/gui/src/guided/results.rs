@@ -186,7 +186,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
             let source = &report.provenance;
             let Some(energies) = nereids_analysis::energy_scale(source.geometry, false)
                 .ok()
-                .and_then(|scale| source.axis.energies(scale).ok())
+                .and_then(|scale| nereids_analysis::display_energies(&source.axis, scale).ok())
             else {
                 ui.label(q::AXIS_UNAVAILABLE);
                 return;
