@@ -186,6 +186,10 @@ pub enum FitPath {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReferenceValues {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub density_uncertainties: Vec<Option<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_uncertainty_k: Option<f64>,
     /// Free-gas effective temperature in kelvin.
     pub temperature_k: Option<f64>,
     pub densities: Vec<Option<f64>>,

@@ -112,6 +112,7 @@ def detector_selection(shape, roi, max_pixels):
 
 def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, initial_densities=None,
             density_bounds=None, density_free=None, fix_densities=False, temperature_k=None,
+            reference_density_uncertainties=None, reference_temperature_uncertainty_k=None,
             fit_temperature=False, temperature_bounds=None, normalization=None, reference_energy_ev=None,
             background=None, t0_us=None, flight_path_m=None, resolution=None, family=None, shape=None,
             grid=None, pre_origin_limit=None, width_reference_ev=defaults.reference_ev, delta_t_us=None, delta_l_m=None,
@@ -175,7 +176,11 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
         densities = [item[1] if isinstance(item, tuple) else None for item in items]
         if initial_densities is not None:
             densities = list(initial_densities)
-        settings.reference = a._Record(temperature_k=temperature_k, densities=densities)
+        settings.reference = a._Record(temperature_k=temperature_k, densities=densities,
+            density_uncertainties=[] if reference_density_uncertainties is None else list(reference_density_uncertainties),
+            temperature_uncertainty_k=reference_temperature_uncertainty_k)
+    elif reference_density_uncertainties is not None or reference_temperature_uncertainty_k is not None:
+        raise _input("Supply reference uncertainties when calibrating the reference.")
     for i, group in enumerate(spec.groups):
         vary = density_free[i] if density_free is not None else group.density.vary and not fix_densities
         group.density = _edit(group.density, None if initial_densities is None else initial_densities[i],
