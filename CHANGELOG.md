@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Fits refine the integration grid when a predicted bin changes by more than
+  0.1 of its noise and 0.00001 in transmission. Refinement includes narrow
+  tabulated features and uses the fitted noise for unweighted spectra.
+
 - Transmission fits check each parameter separately before reporting a
   small step. A precisely determined time offset can no longer hide an
   unfinished background fit.

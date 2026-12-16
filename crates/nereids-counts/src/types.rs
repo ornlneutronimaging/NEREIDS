@@ -125,7 +125,7 @@ pub struct CountsFit {
     pub residuals: Vec<f64>,
     pub transmission: Vec<f64>,
     pub refinement_level: usize,
-    /// Maximum shift in standard errors, or None in the absence of an interior parameter.
+    /// Largest normalized parameter or spectrum change, or None without an interior parameter.
     pub max_grid_shift: Option<f64>,
     pub expected_open: Vec<f64>,
     pub expected_sample: Vec<f64>,
