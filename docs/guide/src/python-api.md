@@ -650,7 +650,7 @@ calibration statistics and binned predictions carry the same list in
 `provenance`. For rates derived from the open beam, the first and last
 included bin centres supply the rates out to their respective outer edges.
 
-`flux_weighting` reports `open`, `pooled_open`, `explicit` or `uniform`. A bin with zero integrated weight uses a uniform response average and stays in the likelihood. See `uniform_fallback_bins` or `uniform_fallback_bins_map`. Each included bin contributes one signed square root of deviance to `residuals`. Degrees of freedom count included bins with positive combined counts (all included bins with a count template on either arm) minus all free parameters after profiling. At a few counts per bin, deviance per degree of freedom need not be near one.
+`flux_weighting` reports `open`, `pooled_open`, `explicit` or `uniform`. A bin with zero integrated weight uses a uniform response average and stays in the likelihood. See `uniform_fallback_bins` or `uniform_fallback_bins_map`. Each included bin contributes one signed square root of deviance to `residuals`. Degrees of freedom count included bins with positive combined counts or a positive detector template with a potentially positive scale minus all free parameters after profiling. At a few counts per bin, deviance per degree of freedom need not be near one.
 
 Grid refinement checks both parameter shifts in standard errors and the largest
 change of a predicted bin in units of noise. Unweighted fits estimate this
