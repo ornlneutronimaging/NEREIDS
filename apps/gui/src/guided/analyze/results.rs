@@ -466,22 +466,6 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     if let Some(message) = report.and_then(|r| r.stop_message.as_deref()) {
         ui.label(message);
     }
-    if let Some(r) = report
-        && r.provenance.calibration.is_some()
-        && !state.inspecting_map()
-    {
-        let transfer = &r.provenance.calibration_transfer;
-        for term in &transfer.reference_terms {
-            if let Some(shift) = term.shift {
-                ui.label(format!(
-                    "{}   {}   {shift:+.4e}   {}",
-                    term.source, term.name, term.status
-                ));
-            } else {
-                ui.label(format!("{}   {}", term.source, term.status));
-            }
-        }
-    }
     if let Some(r) = report {
         if pixel || nereids_analysis::missing_residual_scale(r) {
             for note in nereids_analysis::pixel_error_notes(r) {
@@ -563,7 +547,13 @@ pub(super) fn calibration_summary(
     use nereids_physics::calibration::CalibrationRole;
     result_notes(
         ui,
-        nereids_analysis::presentation::calibration(cal.reference_support.as_ref()),
+        nereids_analysis::presentation::calibration(
+            cal.reference_support.as_ref(),
+            &cal.covariance_roles
+                .iter()
+                .map(|r| format!("{r:?}"))
+                .collect::<Vec<_>>(),
+        ),
     );
     let errors = nereids_analysis::calibration::standard_errors(cal);
     for (role, label, value, unit) in [
@@ -603,4 +593,87 @@ pub(crate) fn result_notes(ui: &mut egui::Ui, notes: nereids_analysis::presentat
             }
         });
     }
+}
+
+fn uncertainty(
+    ui: &mut egui::Ui,
+    label: &str,
+    quantity: q::Quantity,
+    value: &mut Option<f64>,
+    speed: f64,
+) {
+    design::field(ui, label, quantity.unit, "", |ui| {
+        let response = design::optional_number(ui, value, speed, quantity, 0.0..=f64::MAX);
+        if value.is_some()
+            && ui
+                .small_button("Clear")
+                .on_hover_text(format!("Clear {label}"))
+                .clicked()
+        {
+            *value = None;
+        }
+        response
+    });
+}
+
+pub(super) fn reference_fields(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    groups: Vec<nereids_analysis::FitGroup>,
+) {
+    if !state.reference_matches(&groups) {
+        state.reference.density_uncertainties.clear();
+        state.reference.densities = vec![None; groups.len()];
+        state.reference_groups = groups;
+    }
+    design::field(
+        ui,
+        "Reference free-gas effective temperature",
+        q::TEMPERATURE.unit,
+        "A thermometer measures the reference material's physical temperature. Enter the effective temperature that reproduces its Doppler width. Lattice motion can make these differ in a solid.",
+        |ui| {
+            design::optional_number(
+                ui,
+                &mut state.reference.temperature_k,
+                0.1,
+                q::TEMPERATURE,
+                0.0..=f64::MAX,
+            )
+        },
+    );
+    ui.weak("Optional standard uncertainties. Leave blank if unknown.");
+    uncertainty(
+        ui,
+        "Temperature error",
+        q::TEMPERATURE,
+        &mut state.reference.temperature_uncertainty_k,
+        0.1,
+    );
+    let errors = &mut state.reference.density_uncertainties;
+    errors.resize(state.reference_groups.len(), None);
+    for ((group, value), error) in state
+        .reference_groups
+        .iter()
+        .zip(&mut state.reference.densities)
+        .zip(errors)
+    {
+        design::field(
+            ui,
+            &group.name,
+            q::DENSITY.unit,
+            "Reference density",
+            |ui| design::optional_number(ui, value, 0.00001, q::DENSITY, 0.0..=f64::MAX),
+        );
+        uncertainty(
+            ui,
+            &format!("{} error", group.name),
+            q::DENSITY,
+            error,
+            0.000001,
+        );
+    }
+    ui.checkbox(
+        &mut state.reference.sensitivities,
+        "Compute shifts per 1% density and 1 K (extra fits)",
+    );
 }

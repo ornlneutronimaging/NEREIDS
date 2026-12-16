@@ -245,6 +245,21 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let calibration = &reports.calibration.as_ref().unwrap().calibration;
     assert_eq!(saved.calibration.as_ref(), Some(calibration));
     let support = calibration.reference_support.as_ref().unwrap();
+    let notes = presentation::calibration(Some(support), &calibration.roles);
+    assert!(
+        notes
+            .details
+            .iter()
+            .any(|s| s.contains("1% of reference density of Hf-177"))
+    );
+    assert!(
+        notes
+            .details
+            .iter()
+            .any(|s| s.contains("1 K of reference temperature"))
+    );
+    let notes = presentation::map(reports.map.as_ref().unwrap());
+    assert!(notes.details.iter().any(|s| s.contains("0 atoms/barn")));
     assert_eq!(support.terms.len(), 2);
     assert_eq!(support.terms[0].uncertainty, Some(0.00001));
     assert_eq!(transfer.reference_terms.len(), 2);

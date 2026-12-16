@@ -414,41 +414,9 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         &state.transmission_settings
     };
     let groups = crate::panel_settings::groups(state, &panel.spectrum);
-    if !state.reference_matches(&groups) {
-        state.reference.densities = vec![None; groups.len()];
-        state.reference_groups = groups;
-    }
-    let reference = &mut state.reference;
-    design::field(
-        ui,
-        "Reference free-gas effective temperature",
-        q::TEMPERATURE.unit,
-        "A thermometer measures the reference material's physical temperature. Enter the effective temperature that reproduces its Doppler width. Lattice motion can make these differ in a solid.",
-        |ui| {
-            design::optional_number(
-                ui,
-                &mut reference.temperature_k,
-                0.1,
-                q::TEMPERATURE,
-                0.0..=f64::MAX,
-            )
-        },
-    );
-    for (group, value) in state.reference_groups.iter().zip(&mut reference.densities) {
-        design::field(
-            ui,
-            &group.name,
-            q::DENSITY.unit,
-            "Reference density",
-            |ui| design::optional_number(ui, value, 0.00001, q::DENSITY, 0.0..=f64::MAX),
-        );
-    }
-    ui.checkbox(
-        &mut reference.sensitivities,
-        "Compute shifts per 1% density and 1 K (extra fits)",
-    );
-    let complete =
-        reference.temperature_k.is_some() && reference.densities.iter().all(Option::is_some);
+    results::reference_fields(ui, state, groups);
+    let complete = state.reference.temperature_k.is_some()
+        && state.reference.densities.iter().all(Option::is_some);
     if !complete {
         ui.label("Enter the reference free-gas effective temperature and each reference density.");
     }
