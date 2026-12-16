@@ -1,5 +1,7 @@
 //! Native and built-in file pickers for desktop sessions.
 
+#[cfg(target_os = "linux")]
+pub(crate) mod desktop;
 use std::path::PathBuf;
 
 use crate::state::{AppState, InputMode, SaveDataMode};
@@ -200,7 +202,8 @@ impl FileDialogs {
             }
             self.pending = None;
             self.linux.active_in_app = None;
-            match self.linux.tier.unwrap_or(LinuxTier::Native) {
+            self.decide_tier_once();
+            match self.linux.tier.unwrap_or(LinuxTier::InApp) {
                 LinuxTier::Native => self.open_native_worker(mode, intent, opts),
                 LinuxTier::InApp => self.open_in_app(mode, intent, opts),
             }
@@ -273,6 +276,14 @@ impl FileDialogs {
     /// Choose an initial backend without waiting for the session bus.
     fn decide_tier_once(&mut self) {
         if self.linux.tier.is_some() {
+            return;
+        }
+        if !desktop::available() {
+            self.linux.tier = Some(LinuxTier::InApp);
+            if !cfg!(test) {
+                self.warning =
+                    Some("Desktop service unavailable. Using the built-in file browser.".into());
+            }
             return;
         }
         match probe_native_prerequisites() {
@@ -350,7 +361,7 @@ impl FileDialogs {
         let worker_opts = opts.clone();
         let ctx = self.linux.ctx.clone();
         std::thread::spawn(move || {
-            let picked = run_rfd_blocking(mode, &worker_opts);
+            let picked = desktop::pick(mode, worker_opts);
             let _ = tx.send(picked);
             if let Some(ctx) = ctx {
                 ctx.request_repaint();
@@ -570,25 +581,7 @@ fn which_on_path(bin: &str) -> bool {
 fn spawn_portal_canary(ctx: Option<egui::Context>) -> std::sync::mpsc::Receiver<CanaryVerdict> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let verdict = match std::process::Command::new("busctl")
-            .args([
-                "--user",
-                "--timeout=2",
-                "get-property",
-                "org.freedesktop.portal.Desktop",
-                "/org/freedesktop/portal/desktop",
-                "org.freedesktop.portal.FileChooser",
-                "version",
-            ])
-            .output()
-        {
-            Ok(out) if out.status.success() => CanaryVerdict::Working,
-            Ok(out) => CanaryVerdict::Broken(format!(
-                "portal FileChooser backend not responding ({})",
-                String::from_utf8_lossy(&out.stderr).trim()
-            )),
-            Err(_) => CanaryVerdict::Inconclusive,
-        };
+        let verdict = desktop::probe();
         let _ = tx.send(verdict);
         if let Some(ctx) = ctx {
             ctx.request_repaint();
