@@ -285,6 +285,7 @@ impl<'a> Inputs<'a> {
             calibration_transfer: Default::default(),
             residual_screen: Default::default(),
             thickness: Default::default(),
+            first_collision: None,
             temperature_model: crate::TEMPERATURE_MODEL.into(),
             scattering_limit: None,
             library_spread_assessed: false,

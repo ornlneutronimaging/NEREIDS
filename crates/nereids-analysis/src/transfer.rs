@@ -273,6 +273,8 @@ fn propagate(input: &Inputs<'_>, fit: &FitReport) -> Check<Vec<CalibrationError>
 }
 
 pub(super) fn attach(input: &Inputs<'_>, fit: &mut FitReport) {
+    let inventory = crate::inventory::inventory(input, fit);
+    Arc::make_mut(&mut fit.provenance).first_collision = Some(inventory);
     let screen = crate::residual::screen(input, fit);
     Arc::make_mut(&mut fit.provenance).residual_screen = screen;
     let coverage = crate::support::coverage(input, |i| {

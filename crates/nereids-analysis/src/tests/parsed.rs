@@ -119,6 +119,17 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let mut saved = load_project(&path).unwrap();
     assert_eq!(saved.load_notice, None);
     let reports = &saved.reports;
+    let inventory = reports
+        .fit
+        .as_ref()
+        .unwrap()
+        .provenance
+        .first_collision
+        .as_ref()
+        .unwrap();
+    assert_eq!(inventory.bins.len(), 32, "{}", inventory.scope);
+    assert_eq!(inventory.energy_ev.len(), 32);
+    assert!(inventory.max_incident_fraction.as_ref().unwrap().value > 0.);
     let spread = &reports.map.as_ref().unwrap().provenance.thickness;
     assert_eq!(spread.pixels, 1);
     assert_eq!(spread.density_sd.len(), 1);
