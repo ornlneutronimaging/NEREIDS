@@ -734,3 +734,19 @@ A failed pooled fit, rank loss, bounds, different pixel masks or a count
 background template can prevent the projection. Inspect `thickness.status`.
 Only pixel fits contribute to the map's round-off warnings and score bounds.
 The auxiliary pooled fit used for this projection contributes neither.
+
+
+### Elastic first collisions
+
+`fit.provenance.first_collision` lists retained detector bin centres and
+the maxima of three fractions for a homogeneous sample. With total and
+elastic optical depths τ and τₑ, the elastic share of removals is τₑ/τ
+and the incident fraction is (1 − exp(−τ)) τₑ/τ. The third quantity
+divides that incident fraction by exp(−τ). A transparent bin has no
+defined share. Inspect `scope` for unavailable or inconsistent inputs.
+
+These are incident-energy inventories before instrument averaging.
+The calculation excludes angular acceptance, rescattering, inelastic
+feed, detector efficiency and migration between bins. Neither solid
+angle alone nor this inventory bounds the signal scattered into a
+detector bin. Replay a pixel with its observations for its inventory.
