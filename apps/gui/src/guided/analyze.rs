@@ -20,8 +20,7 @@ use ticks::{draw_aligned_tick_row, draw_dragged_resonance_ruler};
 
 use std::sync::Arc;
 
-pub(crate) use run::{Selection, run};
-pub(crate) use run::{calibrate_pixel, map_pixel};
+pub(crate) use run::{Selection, calibrate_pixel, map_pixel, run};
 
 struct TickRow<'a> {
     z: u32,
@@ -457,6 +456,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         state.reference.densities = vec![None; groups.len()];
         state.reference_groups = groups;
     }
+    let reference = &mut state.reference;
     design::field(
         ui,
         "Reference free-gas effective temperature",
@@ -465,18 +465,14 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         |ui| {
             design::optional_number(
                 ui,
-                &mut state.reference.temperature_k,
+                &mut reference.temperature_k,
                 0.1,
                 q::TEMPERATURE,
                 0.0..=f64::MAX,
             )
         },
     );
-    for (group, value) in state
-        .reference_groups
-        .iter()
-        .zip(&mut state.reference.densities)
-    {
+    for (group, value) in state.reference_groups.iter().zip(&mut reference.densities) {
         design::field(
             ui,
             &group.name,
@@ -486,11 +482,11 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         );
     }
     ui.checkbox(
-        &mut state.reference.sensitivities,
+        &mut reference.sensitivities,
         "Compute shifts per 1% density and 1 K (extra fits)",
     );
-    let complete = state.reference.temperature_k.is_some()
-        && state.reference.densities.iter().all(Option::is_some);
+    let complete =
+        reference.temperature_k.is_some() && reference.densities.iter().all(Option::is_some);
     if !complete {
         ui.label("Enter the reference free-gas effective temperature and each reference density.");
     }
