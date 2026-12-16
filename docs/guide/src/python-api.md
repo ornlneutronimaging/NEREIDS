@@ -581,6 +581,43 @@ and maps leave the estimate missing. Individual empty bins are allowed.
 
 When pixel uncertainties come from the observed sample and open counts, downward transmission fluctuations receive more weight. The resulting upward density bias can be of order √(bins / open counts per bin) standard errors per pixel. Use `map_counts` on the raw counts to avoid this bias in low-count maps and in averages over many pixels.
 
+For pre-normalized transmission, Python emits a warning for a spectrum
+or once per map when the supplied errors resemble counting errors and
+the estimated upward bias reaches half a standard error. Read
+`fit.low_count_warning` or `mapped.error_summary["low_count_warning"]`.
+The map reports the number of affected pixels and their median implied
+count. A replayed pixel has its own warning. The GUI and MCP use the
+same text. The separate region warning concerns averaging transmissions.
+
+The estimate uses included bins with supplied errors, the measured
+transmission T and its fitted value Y. The fitted baseline B retains
+the normalization, background and fixed matrix with free densities
+set to zero. At equal exposures, independent Poisson counts give
+s² ≈ T(1+T)/N, where N is the expected open count per bin. Unknown
+exposures and data processing can change this relationship. The implied
+count describes precision under that assumption.
+The fit cannot tell how the errors were obtained. If raw counts are
+unavailable, use errors from a smooth or independent estimate.
+
+For at least three included bins with T > 0 and 0 < Y < B, approximate
+the density response by d = Y log(B/Y). A factor a = min(1, 10d) reduces the influence of
+nearly transparent and saturated bins. With weights a d² / [T(1+T)],
+the log errors must fit the counting curve with a fitted offset better
+than a constant. The weighted mean implied count is
+Σ a(d/s)² divided by the sum of the weights. The estimated bias in
+standard errors is Σ a d(1+2T)/[T(1+T)] divided by √Σ a(d/s)².
+
+The half-error threshold comes from synthetic 64-bin lines with a
+single free density. More informative bins can trigger a warning at
+higher counts. An independent error floor or a subtracted background
+can flatten the counting curve enough to hide a bias larger than half
+an error. Flat spectra, fewer than three contributing bins and a
+baseline that cannot be evaluated are also outside this check.
+Independent errors can follow the same counting curve and trigger the
+conditional warning. Line shapes, nuisance terms and correlations can
+change the bias. Silence gives no guarantee. No fit weights, values or
+errors are changed by this check.
+
 Mean density pull (sample SD) across 256 pixels, with 240 bins, seed 1947 and both densities free. Each pair of fits uses the same ratios. Pull is fitted minus true density, divided by the reported standard error.
 
 | Open counts per pixel per bin | Fe-56, observed variance | Fe-56, expected variance | F-19, observed variance | F-19, expected variance |
