@@ -129,7 +129,7 @@
 "nereids-transmission::lm::tests::scipy_bounded_regressions" = { kind = "other-implementation", fixture = "crates/nereids-transmission/tests/data/scipy_reference.txt", generator = "crates/nereids-transmission/tests/data/scipy_reference.py", version = "SciPy 1.18.1" }
 "nereids-transmission::lm::tests::rounded_linear_solution" = { kind = "closed-form", source = "For y=7p=29 the solution is 29/7 rounded to binary64; its unit-weight variance is 1/49." }
 
-"nereids-transmission::lm::tests::nearly_parallel_columns" = { kind = "closed-form", source = "For x=(-1,0,1), y=(1,-2,1)+0.01x and f=a+b(1+1e-6x), orthogonality gives b=10000, a=-b and RSS=6. Independent unit slopes clip to ±1 while a second slope fits 0.5. A cubic rise at the bound exceeds the linear gain." }
+"nereids-transmission::lm::tests::nearly_parallel_columns" = { kind = "closed-form", source = "For x=(-1,0,1), y=(1,-2,1)+0.01x and f=a+b(1+1e-6x), orthogonality gives b=10000, a=-b and RSS=6. Independent unit slopes clip to ±1 while a second slope fits 0.5. A cubic rise at the bound exceeds the linear gain but decreases on a sufficiently short step. A jump of two at zero gives no decrease on (0,1]." }
 "nereids-transmission::lm::tests::logarithm_domain" = { kind = "closed-form", source = "The real solution of log(p)=-10 is p=exp(-10)." }
 ["nereids-io::endf::tests::fe56_distribution_names"]
 generator = "crates/endf-mat/scripts/neutron_tables.py"
@@ -1966,7 +1966,7 @@ source = "First seeded Gaussian draw of the density-temperature coverage fixture
 
 ["nereids-transmission::lm::tests::relative_step_uphill_bound"]
 kind = "closed-form"
-source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 yield uphill chi-square changes below and above the scaled-step bound. A unit slope with a rounded prediction has distance equal to the absolute residual. Directional slopes a and b give a secant estimate a/sqrt(a-b) in standard errors. A cubic term with zero first and second derivative can hide better values away from the local step. A distance of 0.008 gives initial slope 6.4e-5 and quadratic gain 3.2e-5 even when the end slope rounds slightly negative. The squared width trades against the offset and leaves a residual of 0.001. A discontinuity with slope 10 loses 8.4e-5 at the full step and over 4e-6 at the secant minimum. The bounded quadratic with H=(100,9.9,9.9,1) and score (0.01,0.0011) has second displacement 1e-10 and first displacement (0.01-9.9e-10)/100. With score (100,11) and a second upper limit of zero, (1,0) minimizes chi-square at 1.21/0.0199. For 200 positive definite boxes of dimensions one to five, enumerate all faces and solve each free system by elimination. Polynomial losses distinguish an improvement from an uphill step and an iteration limit."
+source = "A unit column with zero gradient predicts a loss equal to the squared displacement. Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 both increase chi-square beyond rounding. A constant prediction with unit reported slope and a 1e-9 residual at 1e-9 uncertainty predicts unit chi-square gain. The independent equations 3e5(t−5000)=0 and 10 exp(−F/2.5)=10 exp(−0.4) have solution (5000,1). A unit slope with a rounded prediction has distance equal to the absolute residual. Directional slopes a and b give a secant estimate a/sqrt(a-b) in standard errors. A cubic term with zero first and second derivative can hide better values away from the local step. A distance of 0.008 gives initial slope 6.4e-5 and quadratic gain 3.2e-5 even when the end slope rounds slightly negative. The squared width trades against the offset and leaves a residual of 0.001. A discontinuity with slope 10 loses 8.4e-5 at the full step and over 4e-6 at the secant minimum. The bounded quadratic with H=(100,9.9,9.9,1) and score (0.01,0.0011) has second displacement 1e-10 and first displacement (0.01-9.9e-10)/100. With score (100,11) and a second upper limit of zero, (1,0) minimizes chi-square at 1.21/0.0199. For 200 positive definite boxes of dimensions one to five, enumerate all faces and solve each free system by elimination. Polynomial losses distinguish an improvement from an uphill step and an iteration limit."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_steps"]
 kind = "other-implementation"
@@ -2030,7 +2030,7 @@ tier = "slow"
 kind = "other-implementation"
 fixture = "crates/nereids-transmission/tests/data/grid_points.csv"
 generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
-version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947. The nonlinear fit at 1e-12 noise must refuse unresolved estimates. With both densities and temperature held at truth, the linear amplitude fit isolates the grid limit."
 
 ["nereids-counts::model_tests::grid::joint_grid_recovery"]
 tier = "slow"
