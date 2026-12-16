@@ -119,7 +119,7 @@ fn ranges(intervals: &[[f64; 2]]) -> String {
         .join(", ")
 }
 
-pub fn calibration(reference: Option<&ReferenceSupport>) -> ResultNotes {
+pub fn calibration(reference: Option<&ReferenceSupport>, roles: &[String]) -> ResultNotes {
     let mut notes = ResultNotes::default();
     notes.summary.push(match reference {
         Some(s) => format!(
@@ -128,6 +128,11 @@ pub fn calibration(reference: Option<&ReferenceSupport>) -> ResultNotes {
         ),
         None => "Reference range unknown. Check the original calibration.".into(),
     });
+    if let Some(s) = reference {
+        for term in &s.terms {
+            reference_probe(&mut notes, term, roles);
+        }
+    }
     notes
 }
 
@@ -151,6 +156,11 @@ fn coverage(p: &Provenance) -> ResultNotes {
                 ranges(&s.window.intervals_ev)
             );
             if *extrapolated {
+                if ranges(&sample.intervals_ev) == ranges(&s.window.intervals_ev)
+                    && ranges(&sample.response_ev) == ranges(&s.window.response_ev)
+                {
+                    line += " The difference is smaller than the displayed precision.";
+                }
                 if sample.response_ev != sample.intervals_ev
                     || s.window.response_ev != s.window.intervals_ev
                 {
@@ -189,6 +199,7 @@ pub fn map(map: &MapReport) -> ResultNotes {
             .copied()
             .find(|v| v.is_finite() && *v > 0.),
     );
+    spread(&mut notes, &map.provenance.thickness);
     if map.provenance.calibration.is_some() {
         notes.details.push("Calibration error not included in pixel errors. Replay a pixel with its data to check the effect.".into());
     }
@@ -233,7 +244,161 @@ pub fn fit(fit: &FitReport) -> ResultNotes {
         );
     }
     refits(&mut notes, fit);
+    if p.calibration.is_some() {
+        reference_errors(&mut notes, fit);
+    }
+    if !matches!(fit.selection, Selection::Pixel(..)) {
+        spread(&mut notes, &p.thickness);
+    }
     notes
+}
+
+fn source(term: &str) -> String {
+    if term == "reference temperature per K" {
+        "Per +1 K of reference temperature".into()
+    } else if let Some(label) = term.strip_suffix(" per 1%") {
+        format!("Per +1% of {label}")
+    } else {
+        "Reference".into()
+    }
+}
+
+fn signed(x: f64, digits: usize) -> String {
+    let prefix = if x > 0. { "+" } else { "" };
+    format!("{prefix}{}", number(digits, x))
+}
+
+fn omitted(notes: &mut ResultNotes, status: &str) -> bool {
+    if status != "not computed" {
+        return false;
+    }
+    let line = "Request reference sensitivities to see shifts per 1% of reference density and 1 K of reference temperature.".to_string();
+    if !notes.details.contains(&line) {
+        notes.details.push(line);
+    }
+    true
+}
+
+fn reference_probe(notes: &mut ResultNotes, t: &ReferenceSensitivity, roles: &[String]) {
+    if omitted(notes, &t.status) {
+        return;
+    }
+    let heading = source(&t.source);
+    if !t.status.is_empty() {
+        notes
+            .details
+            .push(format!("{heading} · shift {}.", t.status));
+        return;
+    }
+    let error = match t.uncertainty {
+        None => "Standard uncertainty not supplied.".into(),
+        Some(v) => {
+            let unit = if t.source.ends_with("per K") {
+                "K"
+            } else {
+                "atoms/barn"
+            };
+            format!("Standard uncertainty {} {unit}.", number(4, v))
+        }
+    };
+    notes.details.push(format!("{heading} · {error}"));
+    for ((role, a), b) in roles.iter().zip(&t.minus).zip(&t.plus) {
+        let (label, unit) = match role.as_str() {
+            "TimeZero" => ("time origin", " µs"),
+            "FlightPath" => ("flight path", " m"),
+            "TimingWidth" => ("timing width", " µs"),
+            "PathWidth" => ("path width", " m"),
+            "DecayTime" => ("decay time", " µs"),
+            "WidthScale" => ("width scale", ""),
+            "WidthExponent" => ("width exponent", ""),
+            "AlphaSqrt" => ("slowing-down rate slope", " /µs/√eV"),
+            "AlphaConstant" => ("slowing-down rate intercept", " /µs"),
+            "Beta" => ("storage decay rate", " /µs"),
+            "StorageFraction" => ("storage fraction", ""),
+            "BurstSigma" => ("burst width", " µs"),
+            "ChannelFwhm" => ("channel width", " µs"),
+            _ => continue,
+        };
+        notes.details.push(format!(
+            "Estimated {label} shift {}{unit}.",
+            signed((b - a) * 0.5, 7)
+        ));
+    }
+}
+
+fn reference_errors(notes: &mut ResultNotes, fit: &FitReport) {
+    let transfer = &fit.provenance.calibration_transfer;
+    for t in &transfer.reference_terms {
+        if omitted(notes, &t.status) || (t.status == transfer.status && transfer.errors.is_empty())
+        {
+            continue;
+        }
+        let heading = source(&t.source);
+        let Some(shift) = t.shift else {
+            let line = format!("{heading} · shift {}.", t.status);
+            if !notes.details.contains(&line) {
+                notes.details.push(line);
+            }
+            continue;
+        };
+        let (digits, unit) = quantity(&t.name);
+        let error = match t.standard_error {
+            None => format!("Error {}.", t.status),
+            Some(v) => {
+                let value = fit
+                    .estimates
+                    .iter()
+                    .find(|e| e.name == t.name)
+                    .map_or(shift, |e| e.value);
+                format!(
+                    "Error from this source {} {unit}.",
+                    estimate(digits, value, Some(v), true)
+                )
+            }
+        };
+        notes.details.push(format!(
+            "{heading} · estimated shift in {} {} {unit}. {error}",
+            t.name,
+            signed(shift, digits)
+        ));
+    }
+}
+
+fn spread(notes: &mut ResultNotes, t: &Thickness) {
+    for d in &t.density_sd {
+        notes.details.push(format!(
+            "Observed spread in {} · {} atoms/barn (standard deviation, {} fitted {}). Excess after subtracting measurement variance · {} atoms/barn.",
+            d.name,
+            number(4, d.sd),
+            t.pixels,
+            if t.pixels == 1 { "pixel" } else { "pixels" },number(4,d.excess_sd)
+        ));
+    }
+    for b in &t.shifts {
+        let (digits, unit) = quantity(&b.name);
+        let mut line = format!(
+            "Possible pooled shift in {} · {} {unit} ({} statistical errors).",
+            b.name,
+            signed(b.shift, digits),
+            number(3, b.shift.abs() / b.statistical_sd)
+        );
+        if b.flagged {
+            line += " Compare smaller regions.";
+            notes.summary.push(line);
+        } else {
+            notes.details.push(line);
+        }
+    }
+    let reason = t.status.split(". Flag above").next().unwrap_or_default();
+    if !reason.is_empty() {
+        let reason = reason.replace(
+            "mixture refitted with excess spread",
+            "One refit of the pooled spectrum uses the excess spread",
+        );
+        notes
+            .details
+            .push(format!("{}.", reason.trim_end_matches('.')));
+    }
 }
 
 fn acquisition(notes: &mut ResultNotes, p: &Provenance, actual: Option<f64>) {
@@ -262,10 +427,7 @@ fn refits(notes: &mut ResultNotes, fit: &FitReport) {
         }
         paired = true;
         let (digits, unit) = quantity(&e.name);
-        let signed_value = |v: f64| {
-            let sign = if v > 0. { "+" } else { "" };
-            format!("{sign}{}", number(digits, v))
-        };
+        let signed_value = |v| signed(v, digits);
         let shifts = e
             .shifts
             .iter()

@@ -128,7 +128,11 @@ def _calibration_transfer():
     assert blocked.reference_terms[0].shift == pytest.approx(term.shift)
     assert "unreliable" in boundary.status
     given = calibrate(density, reference_density_uncertainties=[.005*density])
-    measured, _ = fit(calibration=given).provenance.calibration_transfer.reference_terms
+    with_errors = fit(calibration=given)
+    measured, _ = with_errors.provenance.calibration_transfer.reference_terms
+    line = next(s for s in with_errors.result_notes["details"] if "1% of reference density" in s)
+    assert "shift in density" in line and "Error from this source" in line
+    assert any("not supplied" in s for s in fit(calibration=c).result_notes["details"])
     assert measured.standard_error == pytest.approx(.5*abs(term.shift), rel=1e-6)
     sensitivity["uncertainty"] = sensitivity["step"]
     sensitivity["minus"], sensitivity["plus"] = [[-.02], [.02]]
@@ -684,6 +688,15 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
         t0_us=project["time"], flight_path_m=project["path"], endf_library=project["endf_library"])
     reports = os.getenv("NEREIDS_GUI_REPORTS")
     gui = json.loads(Path(reports).read_text()) if reports else None
+    if gui is not None:
+        settings = analysis.FitSettings.from_dict(project["transmission"])
+        settings.instrument = "None"
+        settings.spectrum.calibrate_time_zero = True
+        settings.reference = dict(temperature_k=0., densities=[0.4],
+                                  density_uncertainties=[0.004], temperature_uncertainty_k=1.25)
+        reference = analysis.calibrate(supplied, pixel, project["isotopes"], settings)
+        expected = json.loads(Path(reports).with_suffix(".cal.json").read_text())
+        assert [reference.calibration.as_dict(), reference.result_notes.as_dict()] == expected
     for i, path in enumerate(("transmission", "counts")):
         settings = analysis.FitSettings.from_dict(project[path])
         settings.instrument = "None"

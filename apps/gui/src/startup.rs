@@ -50,9 +50,21 @@ fn fits_embedded_project_in_both_panels() {
     assert!(missing.to_string().contains("reference density"));
     state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
     state.reference.densities = vec![Some(0.4)];
+    state.reference.density_uncertainties = vec![Some(0.004)];
+    state.reference.temperature_uncertainty_k = Some(1.25);
     let worker = crate::jobs::snapshot(state)();
     let (_, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
     assert_eq!(report.weight_warning, transmission.weight_warning);
+    if let Some(path) = std::env::var_os("NEREIDS_GUI_REPORTS") {
+        let cal = &report.calibration;
+        let notes =
+            nereids_analysis::presentation::calibration(cal.reference_support.as_ref(), &cal.roles);
+        std::fs::write(
+            std::path::Path::new(&path).with_extension("cal.json"),
+            serde_json::to_vec(&(cal, notes)).unwrap(),
+        )
+        .unwrap();
+    }
     state.transmission_settings.spectrum.calibrate_time_zero = false;
     state.transmission_settings.spectrum.calibrate_flight_path = false;
     let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
