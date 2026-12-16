@@ -136,9 +136,10 @@ fn interpolate(points: &[(f64, f64)], time: f64) -> f64 {
 }
 
 impl super::TransmissionModel<'_> {
-    pub(super) fn end(&self) -> Result<Option<EvaluationEnd>, ModelError> {
+    pub(super) fn end(&self, t: f64) -> Result<Option<EvaluationEnd>, ModelError> {
         Ok(EvaluationEnd::common(
             self.plans.iter().flatten().map(|(p, _)| p.as_ref()),
+            t,
         )?)
     }
 
@@ -181,8 +182,11 @@ impl super::TransmissionModel<'_> {
             while i < flight.len() - 1 && included(i) {
                 i += 1;
             }
-            let w =
-                resolution.sample_window(&flight[start..=i], self.pre_origin_limit, self.end()?)?;
+            let w = resolution.sample_window(
+                &flight[start..=i],
+                self.pre_origin_limit,
+                self.end(v.temperature)?,
+            )?;
             largest = largest.max(w.max_pre_origin_fraction);
             let detector = if w.bounds.1 == flight[i] {
                 edges[i]

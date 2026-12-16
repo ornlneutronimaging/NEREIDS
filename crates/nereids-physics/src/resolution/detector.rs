@@ -573,6 +573,20 @@ impl DetectorQuadrature {
         Ok(())
     }
 
+    /// Can the upper Doppler tail move the first integration boundary?
+    pub fn temperature_sensitive(
+        &self,
+        plan: &crate::xs::CrossSectionPlan<'_>,
+        temperature: f64,
+    ) -> bool {
+        let top = plan.gaps.last().unwrap().0;
+        let u = crate::doppler::doppler_width(1., plan.material.awr, temperature)
+            .unwrap_or(f64::INFINITY)
+            / 2.;
+        let first = self.grid.cell_boundaries()[0];
+        top <= self.scale.energy_ev(first).sqrt() * (1. + 32. * f64::EPSILON) + 12. * u
+    }
+
     /// Returns the first receiving bin of a retained incident node.
     pub fn first_receiving_bin(&self, node: usize) -> Option<usize> {
         if let Some(layout) = &self.omitted {
@@ -710,7 +724,7 @@ impl DetectorQuadrature {
         let old = self.scale.light_time_us();
         let old_floor = self
             .end
-            .map_or(old, |e| self.scale.tof_us(e.end_ev).max(old));
+            .map_or(old, |e| self.scale.tof_us(e.usable_ev).max(old));
         if edges.len() < 2
             || edges.iter().any(|&e| !e.is_finite() || e <= light)
             || edges.windows(2).any(|w| w[0] >= w[1])
@@ -730,7 +744,7 @@ impl DetectorQuadrature {
                 .kernel(light, f64::MAX)
                 .probability(edges[0] - floor, f64::INFINITY);
             if bound > self.pre_origin_limit
-                || matches!(resolution,Resolution::IkedaCarpenter(ic) if end.is_some_and(|e|e.end_ev < *ic.ref_energies().last().unwrap()))
+                || matches!(resolution,Resolution::IkedaCarpenter(ic) if end.is_some_and(|e|e.usable_ev < *ic.ref_energies().last().unwrap()))
             {
                 bound = resolution
                     .window(
