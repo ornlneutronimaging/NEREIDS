@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod dependence;
 mod fit;
 mod flight_time;
 mod model;
