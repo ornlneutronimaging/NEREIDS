@@ -13,7 +13,47 @@ def _isotope():
     return nereids.create_resonance_data(26, 56, 55, 1e-5, [(50.0, 0.5, 0.15, 0.8)], formalism="slbw")
 
 
+def _calibration_transfer():
+    material = _isotope()
+    t = np.linspace(99., 104., 41)
+    density = .00015
+
+    def cross_section(origin, path):
+        e = energy_at(t - origin, path)
+        k2 = 2 * 939565420.52 * (55 / 56)**2 * e / 197326980.4**2
+        n = .15 * np.sqrt(e / 50.)
+        return np.pi * n * (n + .8) / (100 * k2 * ((e - 50.)**2 + ((n + .8) / 2)**2))
+
+    xs = cross_section(0., 10.)
+    y = np.exp(-density*xs)
+    cal = dict(t0_us=0., flight_path_m=10., gaussian=[0.]*3, values=[0., 10.],
+               active_bounds=[None, None], covariance_roles=["TimeZero", "FlightPath"],
+               covariance=[[.0004, -.00001], [-.00001, .000001]])
+    def fit(**kwargs):
+        return nereids.fit_transmission(t, y, np.full_like(y, .001), [(material, density)],
+                                       temperature_k=0., normalization=[1., 0., 0.], **kwargs)
+
+    r = fit(calibration=cal)
+    plain = fit(family="none", t0_us=0., flight_path_m=10.)
+    assert r.uncertainties == plain.uncertainties and r.densities == plain.densities
+    assert "not included" in plain.provenance.calibration_transfer.status
+    term, = r.provenance.calibration_transfer.errors
+    slopes = [np.imag(cross_section(1j*1e-20, 10.)), np.imag(cross_section(0., 10.+1j*1e-20))]
+    expected = -density * (np.array(slopes) @ (y*y*xs)) / np.sum((y*xs)**2) / 1e-20
+    np.testing.assert_allclose(term.sensitivity, expected, rtol=2e-5)
+    assert term.standard_error == pytest.approx(np.sqrt(expected @ cal["covariance"] @ expected), rel=2e-5)
+    beam = np.full(t.size, 1_000_000)
+    counts = nereids.fit_counts(np.rint(beam * y).astype(int), beam, np.linspace(98.9375, 104.0625, 42),
+        [(material, density)], c=1., temperature_k=0., calibration=cal, normalization=[1., 0., 0.])
+    paired, = counts.provenance.calibration_transfer.errors
+    assert paired.standard_error > 0.
+    for change in [dict(active_bounds=["Lower", None]), dict(covariance=[[1., 1.], [1., 1.]])]:
+        refused = fit(calibration=cal | change).provenance.calibration_transfer
+        assert not refused.errors and "unreliable" in refused.status
+
+
 def test_measured_edges_and_reference_only_geometry(tmp_path):
+    _calibration_transfer()
     counts = np.array([10, 20, 30, 40])
     for edges in (None, [101, 102, 103, 104]):
         with pytest.raises(nereids.CountsFitError, match="edges"):
