@@ -437,6 +437,9 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             ui.label(span.to_string());
         }
     }
+    if let Some(warning) = report.and_then(|r| r.low_count_warning.as_deref()) {
+        ui.label(warning);
+    }
     if let Some(warning) = report.and_then(|r| r.region_warning.as_deref()) {
         ui.label(warning);
     }

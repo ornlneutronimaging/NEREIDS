@@ -45,6 +45,9 @@ fn valid_fit(f: &FitReport) -> bool {
         f.provenance.axis.kind == crate::spectrum::SpectrumValueKind::BinEdges,
     ));
     expected_bins == Some(bins)
+        && (f.low_count_warning.is_none()
+            || (f.provenance.settings.path == crate::settings::FitPath::Transmission
+                && !f.errors_scaled_by_residual_variance))
         && f.pixel_checks.as_ref().is_none_or(|c| checks::fit(f, c))
         && f.residuals.values.len() == bins
         && match (&f.counts, f.provenance.settings.path) {
@@ -127,6 +130,8 @@ struct TextFields {
     default_bound_parameters: Vec<String>,
     #[serde(default)]
     region_warning: Option<String>,
+    #[serde(default)]
+    low_count_warning: Option<String>,
     #[serde(default)]
     fitted_calibration: Option<SavedCalibration>,
     #[serde(default)]
@@ -252,6 +257,20 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
                 c.conditional_covariance.clear();
             }
         }
+        if let Some(f) = &mut f {
+            if (f.provenance.settings.path != crate::settings::FitPath::Transmission
+                || f.errors_scaled_by_residual_variance)
+                && f.low_count_warning.take().is_some()
+            {
+                dropped += 1;
+            }
+            if let Some(c) = &mut f.pixel_checks
+                && !checks::weight(&f.provenance, f.errors_scaled_by_residual_variance, c)
+            {
+                c.weight_counts = None;
+                dropped += 1;
+            }
+        }
         if let Some(f) = &mut f
             && f.pixel_checks.as_ref().is_some_and(|c| !checks::fit(f, c))
         {
@@ -281,7 +300,13 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
                 }
             }
             let size = records.len();
-            records.retain(|&i, c| checks::map(m, i, c));
+            records.retain(|&i, c| {
+                if !checks::weight(&m.provenance, m.unweighted, c) {
+                    c.weight_counts = None;
+                    dropped += 1;
+                }
+                checks::map(m, i, c)
+            });
             dropped += size - records.len();
             m.pixel_checks = records;
         }

@@ -289,6 +289,19 @@ impl AnalysisError {
         Self::Input(format!("Load resonance data for Z={z}, A={a}.").into())
     }
 
+    pub(crate) fn both_starts(mut self, second: String) -> Self {
+        let text = format!("First start — {} Second start — {second}", self.detail());
+        match &mut self {
+            Self::Convergence { message, .. } => *message = text,
+            Self::Input(d) | Self::Geometry(d) | Self::Model { message: d, .. } => {
+                d.message = text;
+                d.detail = None;
+            }
+            _ => {}
+        }
+        self
+    }
+
     pub fn summary(&self) -> String {
         match self {
             Self::Io(io) => io

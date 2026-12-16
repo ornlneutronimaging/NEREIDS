@@ -8,7 +8,6 @@ use nereids_physics::{calibration::CalibrationStatistics, resolution::Resolution
 use nereids_transmission::fit::*;
 use nereids_transmission::{Instrument, Layout, Normalization, Parameter};
 mod errors;
-use errors::fit_error;
 fn bound(value: ActiveBound) -> Bound {
     match value {
         ActiveBound::Free => Bound::Free,
@@ -114,6 +113,9 @@ pub fn predict(
 
 pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
     use TransmissionError::*;
+    if let BothStarts(first, second) = error {
+        return analysis_error(*first).both_starts(second);
+    }
     if let PreOriginLimit(e) = error {
         return crate::error::pre_origin(e, FitPath::Transmission);
     }
@@ -124,10 +126,10 @@ pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
         error,
         InvalidInput | InvalidReference | Model(ModelError::InvalidConfiguration(_))
     ) {
-        return AnalysisError::Input(fit_error(error).into());
+        return AnalysisError::Input(errors::fit_error(error).into());
     }
     if matches!(error, Model(ModelError::InvalidTimes)) {
-        return AnalysisError::Geometry(fit_error(error).into());
+        return AnalysisError::Geometry(errors::fit_error(error).into());
     }
     let mut context = ModelContext::default();
     match &error {
@@ -177,7 +179,7 @@ pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
         InsufficientPoints { .. } | Model(ModelError::OutsideBounds(_))
     ) {
         return AnalysisError::Input(
-            crate::Diagnostic::from(fit_error(error)).with_context(context),
+            crate::Diagnostic::from(errors::fit_error(error)).with_context(context),
         );
     }
     let message = match error {
@@ -186,9 +188,9 @@ pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
         }
         GridNotConverged { .. } => crate::Diagnostic::explained(
             "Narrow the fit window or refine the pulse grid.",
-            fit_error(error),
+            errors::fit_error(error),
         ),
-        _ => fit_error(error).into(),
+        _ => errors::fit_error(error).into(),
     };
     AnalysisError::Model {
         message,
@@ -277,22 +279,12 @@ fn observations<'a>(input: &'a Inputs<'_>, data: &'a SpectrumData) -> Transmissi
     }
 }
 
-fn standardized(raw: &Residuals, sigma: &[f64], variance: Option<f64>) -> Option<Residuals> {
-    let scale = variance.filter(|v| v.is_finite() && *v > 0.)?.sqrt();
-    Some(crate::report::residuals(raw.values.iter().zip(sigma).map(
-        |(r, s)| {
-            (s.is_finite() && *s > 0.)
-                .then(|| r.map(|v| v / (s * scale)))
-                .flatten()
-        },
-    )))
-}
-
 fn report(
     input: &Inputs<'_>,
     selection: Selection,
     observed: &[f64],
     sigma: &[f64],
+    excluded: &[bool],
     mut f: TransmissionFit,
 ) -> FitReport {
     let scaled = input.unweighted();
@@ -342,7 +334,8 @@ fn report(
         &estimates,
     );
     let retry = f.temperature_retry;
-    FitReport {
+    let mut result = FitReport {
+        low_count_warning: None,
         pixel_checks: PixelChecks::from_fit(f.shape, f.bound_effects, retry, &covariance),
         region_warning: f.region_warning.map(String::from),
         fitted_calibration: None,
@@ -378,7 +371,16 @@ fn report(
         reference_energy_ev: f.reference_energy_ev,
         errors_scaled_by_residual_variance: scaled,
         counts: None,
+    };
+    let count = weights::check(input, &result, observed, sigma, excluded);
+    if let Some(checks) = &mut result.pixel_checks {
+        checks.weight_counts = count;
+    } else {
+        result.low_count_warning = count
+            .map(weights::warning)
+            .or_else(|| weights::skipped(&result.provenance));
     }
+    result
 }
 
 pub(super) fn replay(
@@ -503,6 +505,7 @@ pub(super) fn fit(
                 data.selection.clone(),
                 &data.values,
                 &data.uncertainty,
+                &input.excluded,
                 f,
             )
         })
@@ -681,6 +684,7 @@ pub(super) fn map(
                         Selection::Pixel(p.0, p.1),
                         data.transmission,
                         data.sigma,
+                        data.excluded.unwrap_or(&input.excluded),
                         f,
                     )
                 })
@@ -700,6 +704,7 @@ pub(super) fn map(
             Selection::Map(included),
             &data.values,
             &data.sigma,
+            &data.excluded,
             fit,
         )
     });

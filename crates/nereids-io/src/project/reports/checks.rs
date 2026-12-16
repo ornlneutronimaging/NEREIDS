@@ -83,8 +83,17 @@ fn valid(c: &PixelChecks, terms: &[Estimate]) -> bool {
     }
 }
 
+pub(super) fn weighted(p: &Provenance, unweighted: bool) -> bool {
+    p.settings.path == crate::settings::FitPath::Transmission && !unweighted && p.exposure.is_none()
+}
+
+pub(super) fn weight(p: &Provenance, unweighted: bool, c: &PixelChecks) -> bool {
+    c.weight_counts
+        .is_none_or(|x| x.is_finite() && x > 0. && weighted(p, unweighted))
+}
+
 pub(super) fn fit(f: &FitReport, c: &PixelChecks) -> bool {
-    if !valid(c, &f.estimates) {
+    if !weight(&f.provenance, f.errors_scaled_by_residual_variance, c) || !valid(c, &f.estimates) {
         return false;
     }
     if f.covariance.is_empty() && f.covariance_names.is_empty() {
@@ -115,7 +124,8 @@ pub(super) fn map(m: &MapReport, i: usize, c: &PixelChecks) -> bool {
     let Some(Ok(terms)) = m.pixel(p.0, p.1) else {
         return false;
     };
-    valid(c, &terms)
+    weight(&m.provenance, m.unweighted, c)
+        && valid(c, &terms)
         && c.interior
             .iter()
             .all(|&j| m.estimates[&m.names[j]].determined[p] == 1)

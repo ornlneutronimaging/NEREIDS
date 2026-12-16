@@ -708,6 +708,12 @@ pub fn visit_counts_pixels<
                 let mut fit = if t.free() {
                     let second =
                         TemperatureRetry::start(t.initial, (t.lower, t.upper)).map(|k| (k, run(k)));
+                    let first = match (first, &second) {
+                        (Err(e), Some((_, Err(other)))) => {
+                            Err(CountsError::BothStarts(Box::new(e), other.to_string()))
+                        }
+                        (first, _) => first,
+                    };
                     let (mut fit, retry) = TemperatureRetry::choose(
                         first,
                         second,

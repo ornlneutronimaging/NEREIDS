@@ -14,6 +14,8 @@ pub struct LastIterate {
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransmissionError {
+    #[error("First start — {0} Second start — {1}")]
+    BothStarts(Box<Self>, String),
     #[error(transparent)]
     WorkerStopped(#[from] nereids_core::solver::PixelWorkerStopped),
     #[error("The fit is pressing against the pre-origin limit. {0}")]

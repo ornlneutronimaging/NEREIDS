@@ -710,13 +710,16 @@ fn damaged_checks(path: &std::path::Path) {
         term: "absent".into(),
         reason: ReleaseFailure::Sensitive,
     });
+    let mut wrong = map.pixel_checks[&0].clone();
+    assert_eq!(map.provenance.settings.path, FitPath::Counts);
+    wrong.weight_counts = Some(7.);
     let mut misplaced = map.pixel_checks[&0].clone();
     misplaced.shape = Some(vec![ShapeCheck {
         target: 2,
         lower: ShapeSide::MissingError,
         upper: ShapeSide::MissingError,
     }]);
-    for check in [misplaced, bad, unknown] {
+    for check in [wrong, misplaced, bad, unknown] {
         Arc::make_mut(data.reports.map.as_mut().unwrap())
             .pixel_checks
             .insert(0, check);

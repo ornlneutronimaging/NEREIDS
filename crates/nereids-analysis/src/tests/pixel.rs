@@ -1,7 +1,64 @@
 use super::*;
 
+pub(super) fn counting_weights() {
+    let implied =
+        |t: &[f64], s: &[f64], skip: &[bool]| weights::implied(t, s, skip, t, &vec![1.; t.len()]);
+    for (n, trigger) in [(64, false), (2000, true)] {
+        let line: Vec<_> = (0..n)
+            .map(|i| (-0.1 - 0.9 * i as f64 / (n - 1) as f64).exp())
+            .collect();
+        let sigma: Vec<_> = line
+            .iter()
+            .map(|&y| (y * (1. + y) / 3000.).sqrt())
+            .collect();
+        assert_eq!(implied(&line, &sigma, &vec![false; n]).is_some(), trigger);
+    }
+    let mut continuum = [0.6_f64; 64];
+    continuum[..4].copy_from_slice(&[0.2, 0.3, 0.4, 0.5]);
+    let sigma = continuum.map(|t| (t * (1. + t) / 500.).sqrt());
+    assert!(implied(&continuum, &sigma, &[false; 64]).is_some());
+    assert_eq!(
+        weights::implied(&continuum, &sigma, &[false; 64], &continuum, &[0.6; 64]),
+        None
+    );
+    assert!(weights::warning(1.).contains("1 effective open count per bin"));
+
+    let shallow = [0.93_f64, 0.95, 0.98, 0.99];
+    let sigma = shallow.map(|v| (v * (1. + v) / 30.).sqrt());
+    assert_eq!(implied(&shallow, &sigma, &[false; 4]), None);
+    let mut t = [1.0_f64; 64];
+    t[..4].copy_from_slice(&[0.2, 0.4, 0.6, 0.8]);
+    let mut errors = t.map(|v| (v * (1. + v) / 10000.).sqrt());
+    for s in &mut errors[..4] {
+        *s *= (10000.0_f64 / 20.).sqrt();
+    }
+    let mut skip = [false; 64];
+    assert!((implied(&t, &errors, &skip).unwrap() - 20.).abs() < 1e-12);
+    assert_eq!(implied(&t, &[0.1; 64], &skip), None);
+    for (n, warn) in [(84., true), (85., false)] {
+        let sigma = t.map(|v| (v * (1. + v) / n).sqrt());
+        assert_eq!(implied(&t, &sigma, &skip).is_some(), warn);
+    }
+    skip[..4].fill(true);
+    assert_eq!(implied(&t, &errors, &skip), None);
+    errors[..4].fill(f64::INFINITY);
+    assert_eq!(implied(&t, &errors, &[false; 64]), None);
+}
+
 pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
     let pixel = predict_pixel(data, isotopes, map, 0, 0).unwrap();
+    if map.provenance.settings.path == FitPath::Transmission {
+        assert!(
+            pixel
+                .low_count_warning
+                .as_ref()
+                .unwrap()
+                .contains("not checked")
+        );
+        assert!(map_error_summary(map).lines[0].contains("not checked"));
+    } else {
+        assert!(pixel.low_count_warning.is_none());
+    }
     let checks = pixel.pixel_checks.unwrap();
     assert_eq!(checks.temperature, RetryStatus::Held);
     assert!(checks.bound_effects.is_empty());
@@ -76,7 +133,7 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
     map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = previous;
     let report = predict_pixel(data, isotopes, map, 0, 0).unwrap();
     assert_eq!(report.pixel_checks.as_ref(), Some(&saved));
-    assert_eq!(saved_pixel_notes(map, (0, 0)), pixel_error_notes(&report));
+    assert!(saved_pixel_notes(map, (0, 0)).starts_with(&pixel_error_notes(&report)));
     let notes = pixel_error_notes(&report);
     assert!(
         notes
@@ -94,6 +151,14 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
         panic!()
     };
     retry.second = retry.first.clone();
+    retry.replaced = true;
+    let label = map_error_summary(map).lines.join(" ");
+    assert!(label.contains("was selected") && label.contains("fitted pixel"));
+    let RetryStatus::Attempted(retry) = &mut map.pixel_checks.get_mut(&0).unwrap().temperature
+    else {
+        panic!()
+    };
+    retry.replaced = false;
     retry.compared_losses = Some([12., 6.]);
     retry.variance = None;
     assert!(

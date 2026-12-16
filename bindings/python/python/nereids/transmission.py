@@ -27,7 +27,7 @@ class TransmissionFit:
         "densities", "flight_path_m", "iterations", "normalization",
         "predicted", "reference_energy_ev", "roles", "t0_us",
         "temperature_k", "temperature_uncertainty", "termination", "stop_message", "uncertainties",
-        "values", "region_warning",
+        "values", "region_warning", "low_count_warning",
     )
 
 
