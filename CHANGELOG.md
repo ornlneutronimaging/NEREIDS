@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Fit, calibration and map reports distinguish user limits from policy
+  limits and identify estimates held by a default bound.
+
 - For counts fits at deviance round-off, an interior step within about
   1.5e-8 of a conditional standard error can satisfy the step test near zero.
 
