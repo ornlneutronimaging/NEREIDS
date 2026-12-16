@@ -1487,7 +1487,7 @@ source = "Central differences of resonant bin means and Poisson half deviance on
 
 ["nereids-counts::model_tests::pooled_rates_and_model_domains"]
 kind = "closed-form"
-source = "Independent midpoint integration of exp(-0.1 E n) gives sample counts for densities 0.03 and 0.55. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."
+source = "Independent midpoint integration of exp(-0.1 E n) gives sample counts for densities 0.03 and 0.55. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state. Two pixels with equal open exposure give a constant open rate of 100000 per µs even when one pixel masks the central bin and the sample exposures differ by a factor of two."
 
 ["nereids-counts::poisson::tests::cutoff_rate_converges"]
 kind = "closed-form"

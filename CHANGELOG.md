@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Rust counts maps use the mean open rate per contributing pixel when
+  masks differ between pixels. This assumes equal open exposures. GUI
+  and Python analysis results were unaffected by this masking error.
+
 - Fits refine the integration grid when a predicted bin changes by more than
   0.1 of its noise and 0.00001 in transmission. Refinement includes narrow
   tabulated features and uses the fitted noise for unweighted spectra.
