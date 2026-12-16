@@ -67,6 +67,7 @@ pub enum Termination {
 #[derive(Debug)]
 pub(crate) struct LmFit {
     pub(crate) remaining_se: Option<f64>,
+    pub(crate) releases: Vec<(usize, Option<Vec<Vec<f64>>>)>,
     pub(crate) undetermined: Vec<usize>,
     pub(crate) termination: Termination,
     pub(crate) state: LmState,
@@ -616,6 +617,7 @@ pub(crate) fn solve_controlled(
                     let covariance = linear.covariance(&free)?;
                     return Ok(LmFit {
                         remaining_se: None,
+                        releases: linear.releases(&free, &active_bounds),
                         undetermined: (0..start.len())
                             .filter(|&j| {
                                 linear.scales[j] == 0. && active_bounds[j] == ActiveBound::Free
@@ -773,5 +775,6 @@ pub(crate) fn solve_controlled(
 
 #[cfg(test)]
 mod nist;
+mod release;
 #[cfg(test)]
 mod tests;

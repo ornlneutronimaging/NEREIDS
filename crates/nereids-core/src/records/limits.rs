@@ -26,12 +26,14 @@ impl BoundEffect {
         let evaluate = |i: usize, variance: f64| {
             let c = released?;
             let j = c.len().checked_sub(1)?;
-            let u = c[j][j].sqrt() * scale?;
+            let sigma = c[j][j].sqrt();
+            let u = sigma * scale?;
             let ratio = c[i][i].sqrt() / variance.sqrt();
-            if !(u.is_finite() && u > 0. && ratio.is_finite() && ratio > 0.) {
+            if !(sigma > 0. && u.is_finite() && u >= 0. && ratio.is_finite() && ratio > 0.) {
                 return None;
             }
-            let shift = (ratio * ratio - 1.).max(0.).sqrt() * (width / u).min(1.);
+            let fraction = if u == 0. { 1. } else { (width / u).min(1.) };
+            let shift = (ratio * ratio - 1.).max(0.).sqrt() * fraction;
             Some(shift >= (1. / 0.9_f64.powi(2) - 1.).sqrt())
         };
         targets
