@@ -23,6 +23,7 @@ pub mod comparison;
 mod counts;
 mod reference;
 mod report;
+pub mod residual;
 mod run;
 mod support;
 mod transfer;

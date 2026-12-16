@@ -283,6 +283,7 @@ impl<'a> Inputs<'a> {
         let provenance = Arc::new(Provenance {
             calibration_coverage: Default::default(),
             calibration_transfer: Default::default(),
+            residual_screen: Default::default(),
             temperature_model: crate::TEMPERATURE_MODEL.into(),
             scattering_limit: None,
             library_spread_assessed: false,
