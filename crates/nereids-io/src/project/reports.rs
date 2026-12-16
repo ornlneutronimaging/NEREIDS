@@ -229,6 +229,21 @@ fn recover<T>(
     }
 }
 
+pub(super) fn source_notice(notice: &mut Option<String>, name: &str) {
+    if name == "Unknown" {
+        return;
+    }
+    let detail = notice.get_or_insert_with(String::new);
+    let message =
+        format!("Unrecognized evaluation source {name:?}. Saving will replace it with Unknown.");
+    if !detail.contains(&message) {
+        if !detail.is_empty() {
+            detail.push(' ');
+        }
+        detail.push_str(&message);
+    }
+}
+
 pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectReports {
     let fit = read_with(
         file,
@@ -352,6 +367,24 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
             .as_ref()
             .and_then(|c| c.provenance.as_ref()),
     ];
+    for (kind, provenance) in ["fit", "map", "calibration"].into_iter().zip(sources) {
+        let Some(provenance) = provenance else {
+            continue;
+        };
+        for (i, member) in provenance.evaluations.iter().enumerate() {
+            if member.evaluation.source != crate::records::EvaluationSource::Unknown {
+                continue;
+            }
+            let path =
+                format!("results/{kind}_report/provenance/evaluations/{i}/evaluation/source");
+            if file.link_exists(&path)
+                && let Ok(group) = file.group(&path)
+                && let Ok(name) = read_str_attr(&group, "value")
+            {
+                source_notice(notice, &name);
+            }
+        }
+    }
     if sources
         .into_iter()
         .flatten()
