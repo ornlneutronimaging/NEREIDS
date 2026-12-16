@@ -1,4 +1,5 @@
 import hashlib
+import logging
 
 import numpy as np
 import pytest
@@ -6,7 +7,7 @@ import pytest
 import nereids as nr
 
 
-def check_subset(folder, energies, data_dir):
+def check_subset(folder, energies, data_dir, caplog):
     def row(section, *fields):
         return "".join(f"{v:11}" for v in fields).ljust(66) + "2625" + section + "\n"
 
@@ -82,9 +83,12 @@ def check_subset(folder, energies, data_dir):
         high = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=[5., 6., 7.])
         assert nr.analysis.fit(high, pixel, [group], settings).provenance.scattering_limit is None
         import warnings
+        previous = len(caplog.records)
         with warnings.catch_warnings():
             warnings.simplefilter("error", UserWarning)
-            assert nr.analysis.fit(low, pixel, [group], settings).provenance.scattering_limit.minimum_ev == 1.
+            limit = nr.analysis.fit(low, pixel, [group], settings).provenance.scattering_limit
+        assert limit.minimum_ev == 1.
+        assert caplog.record_tuples[previous:].count(("nereids", logging.WARNING, limit.warning)) == 1
         from _evaluations import check_support, check_windows, check_spread
         check_support(group, settings, expected, options)
         other = folder.parent / "JENDL-5"
