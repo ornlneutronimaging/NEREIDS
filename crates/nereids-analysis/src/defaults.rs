@@ -143,7 +143,7 @@ pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
 
 type Bounds = (Option<f64>, Option<f64>);
 const GAUSSIAN_TIME: Bounds = (Some(0.), Some(20.));
-pub const GAUSSIAN_INPUT: &str = "Supply starting Gaussian widths using delta_t_us (µs), delta_l_m (m) or delta_e_us (µs). At least one must be positive.";
+pub const GAUSSIAN_INPUT: &str = "Supply starting Gaussian widths using delta_t_us (µs), delta_l_m (m) or delta_e_us (µs). Vary a width or supply at least one positive width.";
 pub const MODERATOR_INPUT: &str = "Supply moderator shape as alpha_sqrt (µs⁻¹ eV⁻½), alpha_constant (µs⁻¹), beta (µs⁻¹), storage_fraction (dimensionless), burst_sigma_us (µs) and channel_fwhm_us (µs), in that order.";
 const TABLE_BOUNDS: [Bounds; 2] = [(Some(0.1), Some(10.)), (Some(-1.), Some(1.))];
 const MODERATOR_BOUNDS: [Bounds; 6] = [

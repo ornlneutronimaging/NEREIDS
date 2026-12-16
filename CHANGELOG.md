@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Free Gaussian timing and path widths, moderator burst widths and channel
+  widths can start at zero in both fitting paths. A fitted width at a bound
+  is reported with that bound and without a standard error.
+
 - Replaying transmission fits with free burst or channel widths accepts
   physical widths throughout the fitted interval.
 

@@ -1389,7 +1389,7 @@ source = "A normalized triangular kernel of mean delay 1 us maps T(t)=0.6+0.01(t
 
 ["nereids-transmission::model::tests::time_origin_stencil_at_bounds"]
 kind = "closed-form"
-source = "For a transparent sample and B=sqrt(E), the derivative with respect to t0 is −(dE/dt)/(2 sqrt(E)) at either endpoint of the allowed interval."
+source = "For a transparent sample and B=sqrt(E), the derivative with respect to t0 is −(dE/dt)/(2 sqrt(E)) at either endpoint of the allowed interval. A Gaussian fold of exp(−aE) has factor exp(a² ΔE² / 4), with zero first width derivative and finite derivative in squared width."
 
 ["nereids-transmission::model::tests::moderator_rates_and_physical_path"]
 kind = "closed-form"
@@ -1481,7 +1481,7 @@ source = "Poisson deviance is nonnegative at every valid fitted pixel. Server su
 ["nereids-counts::model_tests::thermal_jacobian_and_resonance_window"]
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
-generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us."
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us. For bins at an absorption minimum the narrowest pulse favors complete absorption and the broadest favors unit transmission."
 version = "CPython 3.12.12, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization. In twelve 0.16 µs bins the moderator columns and Poisson score use central differences with a 1e-5 step on two grid levels."
 source = "Central differences of resonant bin means and Poisson half deviance on two grid levels check storage fraction, storage rate and burst width on 1.92 and 20 microsecond windows. Summed bin probabilities check the fixed omission set across a threshold on one and eleven bins."
 

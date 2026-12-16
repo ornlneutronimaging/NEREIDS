@@ -189,7 +189,7 @@ class FitSettings(_Record):
     """Editable fit settings with the project record field names.
 
     Calibration fits scalar geometry and widths unless triples hold companion scalars.
-    Gaussian timing fits require a positive start. Tables start as measured.
+    Free Gaussian timing may start at zero. Tables start as measured.
     Resolution objects stay constant. At least one geometry or pulse parameter must vary.
     """
 
