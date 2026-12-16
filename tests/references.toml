@@ -2156,7 +2156,7 @@ source = "GUI design section 3.2: input, geometry, model, convergence and file e
 ["nereids-analysis::tests::embedded_project_matches_library_calls"]
 kind = "other-implementation"
 fixture = "apps/gui/tests/data/single-pixel.h5"
-generator = "apps/gui/tests/data/generate_project.py, 50 and 100 counts per detector bin with a constant 1 barn cross section; direct fitting library calls under the same configuration. The masked regional constant uses inverse-variance weights for summed (sample, open) pairs (12,10), (8,8), (0,9) at exposure ratio 2. Hf-177 transmission, map and reference calibration retain their temperature models and File 1 identifiers across project saves. The Hf-177 input digest is recorded in tests/data/endf/parameters/Hf-177.json."
+generator = "apps/gui/tests/data/generate_project.py, 50 and 100 counts per detector bin with a constant 1 barn cross section; direct fitting library calls under the same configuration. The masked regional constant uses inverse-variance weights for summed (sample, open) pairs (12,10), (8,8), (0,9) at exposure ratio 2. Hf-177 transmission, map and reference calibration retain their temperature models and File 1 identifiers across project saves. The Hf-177 input digest is recorded in tests/data/endf/parameters/Hf-177.json. For a 10 m flight path and zero delay the first three bins starting at −1, 0 and 10⁷/299792458 µs are omitted. The retained ratio of one half gives density ln(2). At 25 m a 0.005 µs delay moves the light front past the first edge at 0.086 µs."
 version = "h5py 3.16.0 and NumPy 2.5.5"
 
 ["nereids-gui::walkthrough_equivalence::seeded_walkthrough_fits"]
