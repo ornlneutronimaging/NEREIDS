@@ -268,3 +268,38 @@ fn evaluated(p: &nereids_core::records::JointPixel, term: &str) -> bool {
     p.error_checks.contains_key(term)
 }
 ```
+
+## MeanCache
+
+```rust
+use nereids_core::records::MeanCache;
+let means = MeanCache { required_bytes: 160, limit_bytes: 159, cached: false };
+assert!(!means.cached);
+```
+
+## required_bytes
+
+```rust
+use nereids_core::records::MeanCache;
+let value = |m: &MeanCache| m.required_bytes;
+```
+
+## limit_bytes
+
+```rust
+use nereids_core::records::MeanCache;
+let value = |m: &MeanCache| m.limit_bytes;
+```
+
+## cached
+
+```rust
+use nereids_core::records::MeanCache;
+let value = |m: &MeanCache| m.cached;
+```
+
+## mean_cache
+
+```rust
+let decision = |input: &nereids_core::records::JointInputs| input.mean_cache.as_ref().map(|m|m.cached);
+```

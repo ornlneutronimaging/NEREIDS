@@ -560,3 +560,18 @@ At a conditional center equal to the accepted trial the local
 displacement is zero. At a center equal to the starting point the
 initial score is available. Other centers require a model evaluation
 at the proposed shared values and the starting local values.
+
+### Likelihood change and mean storage
+
+A current and a trial state each need two binary64 means per included
+pixel-bin pair. Five selected positions across unequal masks require
+160 bytes. A 160-byte limit permits caching and 159 bytes forces
+recomputation. The default limit is 8 GiB. The requirement is independent
+of the available memory, worker count and number of double-empty bins.
+
+Only the mean arrays count against this limit. Observed counts come
+from the input. Over the limit each worker profiles the current means
+again while evaluating a trial and returns a scalar likelihood change.
+Both modes reduce changes in pixel order. The two serialized reports
+must agree byte for byte outside the cache record. The record stores
+the required bytes, limit and decision. Older records may lack it.
