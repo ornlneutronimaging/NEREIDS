@@ -71,6 +71,7 @@ class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
     extensions: list[dict[str, str | float]]
     bound_parameters: list[str]
+    default_bound_parameters: list[str]
     errors_conditional: bool
     provenance: Any
     fitted_calibration: Calibration | None
@@ -122,7 +123,6 @@ class CountsFit:
     def temperature_uncertainty(self) -> float | None: ...
     @property
     def uncertainties(self) -> list[float | None]: ...
-
 class AnalysisError(ValueError): ...
 CountsFitError = AnalysisError
 class CountsPreOriginLimitError(AnalysisError): ...
@@ -144,10 +144,10 @@ class CountsDidNotConverge(FitDidNotConverge):
     omission_repeats: int | None
     omission_limit_reached: bool
 class TransmissionDidNotConverge(FitDidNotConverge): ...
-
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
     provenance: Any
+    default_bound_parameters: list[str]
     extensions: list[dict[str, str | float]]
     def __init__(
         self, density_maps: np.ndarray, uncertainty_maps: np.ndarray, half_deviance_map: np.ndarray,
@@ -182,7 +182,6 @@ class CountsMap:
     def n_failed(self) -> int: ...
     @property
     def n_total(self) -> int: ...
-
 class EdgeMismatchError(ValueError): ...
 
 class EnergyLaw:
@@ -466,11 +465,11 @@ class TraceDetectabilityReport:
     def peak_snr(self) -> float:
         """Estimated peak SNR at the given concentration and I₀."""
         ...
-
 class TransmissionFit:
     """Transmission estimates with covariance for a spectrum and None for a replayed map pixel."""
     extensions: list[dict[str, str | float]]
     bound_parameters: list[str]
+    default_bound_parameters: list[str]
     errors_conditional: bool
     provenance: Any
     detected_count: int
@@ -531,6 +530,7 @@ class TransmissionFit:
 class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
     provenance: Any
+    default_bound_parameters: list[str]
     extensions: list[dict[str, str | float]]
     @property
     def errors_scaled_by_residual_variance(self) -> bool: ...

@@ -335,6 +335,16 @@ For `density_map` or `spatial_map`, it writes:
 - `nereids_density_map.npz`
 - `nereids_mcp_result.json`
 
+The summary and archive list regional terms fixed across the map separately.
+`held_bound_parameters` names those at a limit and `held_default_bound_parameters`
+names those at a default limit. Neither list changes the pixel flags.
+
+The summary names estimates held by a default limit in `default_bound_parameters`.
+The map archive includes a Boolean `default_bound_<parameter>` plane for each
+such name, with spaces replaced by underscores. Its `errors_conditional` plane
+marks pixels whose other errors assume an active user or policy bound is fixed.
+`pixels_with_conditional_errors` counts those pixels.
+
 Use `statistic_map` for the raw per-pixel chi-square (transmission) or Poisson deviance (counts).
 Divide by `degrees_of_freedom_map` where it is positive to obtain the reduced statistic.
 
