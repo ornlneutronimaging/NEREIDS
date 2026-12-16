@@ -934,7 +934,7 @@ source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7 in the zero-temperature limit gi
 
 ["nereids-physics::doppler::tests::narrow_free_gas_moments"]
 kind = "closed-form"
-source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: for constant sigma near E and small kT/AE the slope tends to k sigma/(2AE)."
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: for constant sigma near E and small kT/AE the slope tends to k sigma/(2AE). At 0.10001 eV the narrow stencil cannot resolve this slope at 0 K. At positive temperature the same moment checks quadrature."
 
 ["nereids-physics::doppler::tests::unsupported_interval_inside_kernel"]
 kind = "closed-form"
@@ -942,7 +942,7 @@ source = "The positive free-gas integration weight at 6.674 eV overlaps the unsu
 
 ["nereids-physics::doppler::tests::cold_resonance_capture_slope"]
 kind = "closed-form"
-source = "Single s-wave capture with Γn proportional to sqrt(E). The Gaussian heat equation gives k/(4Av²) times the second velocity derivative of v²σ. scripts/doppler_reference.py, mpmath 1.4.1."
+source = "Single s-wave capture with Γn proportional to sqrt(E). The Gaussian heat equation gives k/(4Av²) times the second velocity derivative of v²σ. The 9999 eV slope is checked inside a 20 keV range and refused near the 10 keV limit. scripts/doppler_reference.py, mpmath 1.4.1."
 
 ["nereids-physics::doppler::tests::cold_multichannel_capture_slope"]
 kind = "closed-form"
