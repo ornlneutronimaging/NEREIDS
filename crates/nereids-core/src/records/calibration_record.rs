@@ -6,6 +6,8 @@ type Pulse = (Law, f64, Law, Option<f64>, Option<f64>);
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct CalibrationRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reference_support: Option<super::ReferenceSupport>,
     t0_us: f64,
     flight_path_m: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47,6 +49,7 @@ fn parse_law((name, p): Law) -> Result<SavedLaw, String> {
 impl From<SavedCalibration> for CalibrationRecord {
     fn from(c: SavedCalibration) -> Self {
         let mut record = Self {
+            reference_support: c.reference_support,
             t0_us: c.time_zero_us,
             flight_path_m: c.flight_path_m,
             resolution_path_m: (c.resolution_path_m != c.flight_path_m)
@@ -115,6 +118,7 @@ impl TryFrom<CalibrationRecord> for SavedCalibration {
             _ => return Err("Supply a single complete resolution family.".into()),
         };
         Ok(Self {
+            reference_support: c.reference_support,
             time_zero_us: c.t0_us,
             flight_path_m: c.flight_path_m,
             resolution_path_m: c.resolution_path_m.unwrap_or(c.flight_path_m),

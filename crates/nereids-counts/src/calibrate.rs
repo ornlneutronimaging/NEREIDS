@@ -7,7 +7,6 @@ use nereids_core::units::EnergyScale;
 use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
 use nereids_physics::resolution::{GaussianParams, Moderator, Resolution, TabulatedResolution};
 use std::sync::Arc;
-
 #[derive(Clone, Debug)]
 pub enum CalibrationKernel {
     /// Timing width in microseconds, path width in metres, and exponential decay in microseconds.
@@ -680,6 +679,11 @@ fn fit_reference(
         .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
     let stats = CalibrationStatistics {
+        residuals: if keep_spectra.is_none() {
+            fitted.reference_residuals(&fit.parameters[model.geometry.len()..])?
+        } else {
+            vec![]
+        },
         bound_parameters: crate::types::bound_parameters(&parameter_names, &fit.active_bounds)
             .map(str::to_owned)
             .collect(),

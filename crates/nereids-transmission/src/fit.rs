@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex};
 pub use crate::lm::{ActiveBound, Termination};
 pub use crate::model::ModelError;
 pub use nereids_physics::calibration::{Calibration, CalibrationBound, CalibrationRole};
-
 mod error;
 mod support;
 pub use error::{LastIterate, TransmissionError};
@@ -777,6 +776,7 @@ pub fn calibrate_transmission_with_control(
     Ok((
         result,
         CalibrationStatistics {
+            residuals: support::residuals(data, &fit.predicted),
             bound_parameters: fit.bound_parameters().map(str::to_owned).collect(),
             uniform_fallback_bins: 0,
             max_pre_origin_fraction: fit.max_pre_origin_fraction,

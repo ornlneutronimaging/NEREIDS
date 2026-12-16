@@ -761,3 +761,22 @@ impl PoissonModel for CountsModel<'_> {
         self.jacobian(p).map_err(PoissonError::Model)
     }
 }
+
+impl CountsModel<'_> {
+    pub(crate) fn reference_residuals(&self, p: &[f64]) -> Result<Vec<Option<f64>>, CountsError> {
+        let data = self.data;
+        Ok(self
+            .spectra(p)?
+            .residuals
+            .into_iter()
+            .enumerate()
+            .map(|(i, r)| {
+                (data.included(i)
+                    && (data.open[i] > 0
+                        || data.sample[i] > 0
+                        || data.background.iter().any(Option::is_some)))
+                .then_some(r)
+            })
+            .collect())
+    }
+}
