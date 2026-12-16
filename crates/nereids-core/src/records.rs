@@ -82,6 +82,8 @@ fn temperature_model() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
     #[serde(default)]
+    pub residual_screen: ResidualScreen,
+    #[serde(default)]
     pub calibration_transfer: CalibrationTransfer,
     #[serde(default)]
     pub calibration_coverage: CalibrationCoverage,
@@ -507,4 +509,23 @@ pub struct ReferenceEffect {
     pub refit_plus: Option<f64>,
     pub standard_error: Option<f64>,
     pub status: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ResidualScreen {
+    pub status: String,
+    pub units: String,
+    pub trials: usize,
+    pub deficit: Option<Deficit>,
+    pub linear_gaussian_union_bound: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Deficit {
+    pub first_bin: usize,
+    pub bins: usize,
+    pub interval_ev: [f64; 2],
+    pub response_ev: Option<[f64; 2]>,
+    pub mean: f64,
+    pub score: f64,
 }
