@@ -54,6 +54,7 @@ pub enum CalibrationBound {
 
 #[derive(Clone, Debug)]
 pub struct Calibration {
+    pub reference_support: Option<nereids_core::records::ReferenceSupport>,
     pub energy_scale: EnergyScale,
     pub resolution: Resolution,
     /// Geometry and resolution parameters varied on the reference.
@@ -67,6 +68,7 @@ pub struct Calibration {
 impl Calibration {
     pub fn new(energy_scale: EnergyScale, resolution: Resolution) -> Self {
         Self {
+            reference_support: None,
             energy_scale,
             resolution,
             covariance_roles: vec![],
@@ -87,6 +89,7 @@ pub enum FitStatistic {
 pub struct CalibrationStatistics {
     /// Local distance in standard errors when the search exhausted its steps.
     pub remaining_se: Option<f64>,
+    pub residuals: Vec<Option<f64>>,
     pub bound_parameters: Vec<String>,
     pub uniform_fallback_bins: usize,
     /// Largest flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.

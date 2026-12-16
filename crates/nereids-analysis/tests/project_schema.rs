@@ -28,6 +28,17 @@ fn settings_calibration_and_edges() {
     source.counts.uniform_flux = true;
     source.measured_edges_us = Some(vec![1., 3., 7.]);
     source.calibration = Some(SavedCalibration {
+        reference_support: Some(nereids_analysis::ReferenceSupport {
+            window: nereids_analysis::EnergySupport {
+                intervals_ev: vec![[1., 2.], [4., 5.]],
+                gaps_ev: vec![[2., 4.]],
+                minimum_response_share: None,
+                response_ev: vec![[0.8, 2.2], [3.8, 5.2]],
+            },
+            lines: vec![],
+            weighting: "transmission / sigma".into(),
+            width_reference_ev: None,
+        }),
         time_zero_us: 2.,
         flight_path_m: 25.,
         resolution_path_m: 25.,

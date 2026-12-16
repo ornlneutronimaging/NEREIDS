@@ -183,6 +183,7 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
             }
             let c: LegacyCalibration = read(file, "calibration")?;
             SavedCalibration {
+                reference_support: None,
                 time_zero_us: c.time_zero_us,
                 flight_path_m: c.flight_path_m,
                 resolution_path_m: c.resolution_path_m,

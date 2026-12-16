@@ -386,6 +386,8 @@ def test_calibration_exchange():
             func(times, values, sigma, material, temperature_k=0., **geometry, progress=interrupt)
     c, stats = nereids.calibrate_transmission(times, values, sigma, isotope, family="none", temperature_k=0.,
                                       t0_us=(.02, -.3, .3), flight_path_m=(10.001, 9.9, 10.1))
+    from support.window import check_window, check_coverage
+    check_window(c, stats, times, values, sigma, isotope)
     assert stats["provenance"]["settings"]["instrument"] == "None"
     assert stats["chi_square"] >= 0 and stats["degrees_of_freedom"] == len(times)-3
     fixed, quality = nereids.calibrate_transmission(
@@ -435,6 +437,7 @@ def test_calibration_exchange():
                 normalization=[(1., .01, 3.), (0.,)*3, (0.,)*3])
     fit = nereids.fit_counts([80], [100], [100., 101.], [], c=1., **args)
     assert fit.normalization[0] == pytest.approx(.8)
+    check_coverage(fit, c, args)
     edges, beam, sample, flux = _counts_reference()
     c, stats = nereids.calibrate_counts(sample, beam, edges, isotope, temperature_k=0.,
                                 t0_us=(.04, -.3, .3), flight_path_m=10., shape=(.6, 0., .7),
@@ -449,6 +452,8 @@ def test_calibration_exchange():
     direct = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings)
     assert direct.calibration.as_dict() == c.as_dict()
     assert direct.statistic == stats["deviance"]
+    line, = c.as_dict()["reference_support"]["lines"]
+    assert line["rms"] ** 2 * line["bins"] == pytest.approx(stats["deviance"], abs=1e-9)
     prior = nereids.Calibration.from_dict(c.as_dict() | {"t0_us": .1, "flight_path_m": 10.1})
     settings.instrument = {"Gaussian": [a.Param.free(.3, .2, .8), a.Param.fixed(0.), a.Param.fixed(.3)]}
     repeated = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings, calibration=prior)

@@ -56,6 +56,7 @@ pub fn save_resolution(resolution: &Resolution) -> SavedResolution {
 pub fn save(cal: &Calibration) -> SavedCalibration {
     let resolution = save_resolution(&cal.resolution);
     SavedCalibration {
+        reference_support: cal.reference_support.clone(),
         time_zero_us: cal.energy_scale.t0_us,
         flight_path_m: cal.energy_scale.flight_path_m,
         resolution_path_m: cal.resolution.flight_path_m(),
@@ -176,6 +177,7 @@ pub fn load(cal: SavedCalibration) -> Result<Calibration, AnalysisError> {
         ));
     }
     Ok(Calibration {
+        reference_support: cal.reference_support.clone(),
         energy_scale: EnergyScale {
             flight_path_m: cal.flight_path_m,
             t0_us: cal.time_zero_us,
