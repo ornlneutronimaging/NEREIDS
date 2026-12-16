@@ -222,6 +222,36 @@ assert_eq!(response.max_pre_origin_fraction, 0.);
 # Ok::<(), nereids_physics::resolution::ResolutionError>(())
 ```
 
+## detector_window
+
+```rust
+use nereids_physics::resolution::{GaussianParams, Resolution};
+let source = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 0.)?);
+let window = source.detector_window(&[100., 101.], 1e-8)?;
+assert_eq!(window.max_pre_origin_fraction, 0.);
+# Ok::<(), nereids_physics::resolution::ResolutionError>(())
+```
+
+## stencil_quadrature
+
+```rust
+use nereids_physics::resolution::{GaussianParams, Resolution};
+let source = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 0.)?);
+let response = source.stencil_quadrature(&[100., 101.], &[], &[], 0, 4, 1e-8, &[])?;
+assert_eq!(response.max_pre_origin_fraction, 0.);
+# Ok::<(), nereids_physics::resolution::ResolutionError>(())
+```
+
+## stencil_response
+
+```rust
+use nereids_physics::resolution::{GaussianParams, Resolution};
+let source = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 0.)?);
+let response = source.stencil_response(&[100., 101.], &[], &[], 0, 4, 1e-8)?;
+assert_eq!(response.max_pre_origin_fraction, 0.);
+# Ok::<(), nereids_physics::resolution::ResolutionError>(())
+```
+
 ## detector_quadrature
 
 ```rust
