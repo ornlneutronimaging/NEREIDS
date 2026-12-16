@@ -789,3 +789,17 @@ variances this is an asymptotic approximation as the degrees of freedom
 per pixel grow. Few degrees of freedom can inflate the false-alarm rate.
 The rate need not hold with active bounds or correlated pixels. A shared
 open beam can hide real steps. Spatial blur can raise the false-alarm rate.
+
+`thickness.shifts` uses pixel deviations scaled by the ratio of excess
+to observed spread separately for each density. This scaling can smooth
+rare outliers such as pinholes. Fixed and bound pixels still enter this
+mixture. Check `limited` before interpreting the shift. Zero excess needs no mixture fit. Each pixel contributes its predicted spectrum at the
+pooled nuisance parameters. The fit of their average is compared with
+the contributing mean density. Counts use open-beam weights per bin
+and total exposure weights for the mean. Synthetic count means are rounded
+to 1/65536 count at common exposure scaling.
+
+A significant excess in any density and a shift larger than half the
+pooled statistical error set `flagged`. A missing pooled fit, incompatible
+masks, rank loss, pooled or mixture bounds or count background templates can prevent the
+estimate. Check `status`. Only pixel fits contribute to solver warning counts.
