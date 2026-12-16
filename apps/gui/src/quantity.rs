@@ -187,13 +187,29 @@ impl Quantity {
         }
     }
     pub(crate) fn estimate(self, value: f64, error: Option<f64>) -> String {
+        self.rounded_estimate(value, error, false)
+    }
+    pub(crate) fn uncertainty(self, value: f64, error: f64) -> String {
+        self.rounded_estimate(value, Some(error), true)
+    }
+    fn rounded_estimate(self, value: f64, error: Option<f64>, error_only: bool) -> String {
         let Some(error) = error.filter(|x| x.is_finite() && *x > 0. && value.is_finite()) else {
             let error = error
                 .filter(|x| x.is_finite() && *x > 0.)
                 .map_or_else(|| "—".into(), |x| self.value(x));
+            if error_only {
+                return error;
+            }
             return format!("{} ± {error}", self.value(value));
         };
         let rounded = format!("{error:.1e}");
+        let scientific = || {
+            if error_only {
+                rounded.clone()
+            } else {
+                format!("{value:e} ± {rounded}")
+            }
+        };
         let (mantissa, power) = rounded.split_once('e').unwrap();
         let error_digits = mantissa.replace('.', "");
         let place = power.parse::<i32>().unwrap() - 1;
@@ -202,7 +218,7 @@ impl Quantity {
             let integer = format!("{:0width$.0}", value.abs().trunc(), width = places + 1);
             let (kept, tail) = integer.split_at(integer.len() - places);
             if kept.len() > 17 {
-                return format!("{value:e} ± {rounded}");
+                return scientific();
             }
             let n = kept.parse::<u64>().unwrap();
             let up = match tail.as_bytes()[0] {
@@ -215,7 +231,7 @@ impl Quantity {
         };
         let digits = digits.trim_start_matches('0');
         if digits.len() > 17 {
-            return format!("{value:e} ± {rounded}");
+            return scientific();
         }
         let magnitude = place + digits.len().max(2) as i32 - 1;
         let exponent = if place > 0 || !(-2..self.digits as i32).contains(&magnitude) {
@@ -236,7 +252,11 @@ impl Quantity {
         } else {
             ""
         };
-        let pair = format!("{sign}{} ± {}", decimal(digits), decimal(&error_digits));
+        let pair = if error_only {
+            decimal(&error_digits)
+        } else {
+            format!("{sign}{} ± {}", decimal(digits), decimal(&error_digits))
+        };
         if exponent == 0 {
             pair
         } else {

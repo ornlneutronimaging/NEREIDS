@@ -384,6 +384,17 @@ pub(super) fn saved_scores(fixture: &std::path::Path, fit: &FitReport, dir: &std
     s.targets[0].robust_se = Some(-1.);
     data.reports.fit = Some(Arc::new(bad));
     assert!(save_project(&dir.join("invalid.h5"), &data).is_err());
+    {
+        let h = hdf5::File::open_rw(&file).unwrap();
+        let group = h.group("results/fit_report/counts/sensitivity").unwrap();
+        for field in ["excluded", "software", "method", "cautions"] {
+            group.unlink(field).unwrap();
+        }
+    }
+    let old = load_project(&file).unwrap().reports.fit.unwrap();
+    let scores = old.counts.as_ref().unwrap().sensitivity.as_ref().unwrap();
+    assert!(scores.excluded.is_none());
+    assert!(scores.cautions.iter().any(|s| s.contains("Short spectrum")));
     hdf5::File::open_rw(&file)
         .unwrap()
         .group("results/fit_report/counts/sensitivity/version")

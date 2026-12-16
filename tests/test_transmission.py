@@ -332,7 +332,10 @@ def test_density_map_and_cancellation():
     ratios = a.Dataset.transmission(flat, errors, times_us=times, t0_us=0., flight_path_m=10.)
     settings.region_nuisance = None
     assert a.spectrum(ratios, roi).region_warning == warning
-    assert a.fit(ratios, roi, isotope, settings).region_warning == warning
+    averaged = a.fit(ratios, roi, isotope, settings)
+    assert averaged.region_warning == warning
+    cautions = averaged.error_summary["cautions"]
+    assert cautions.count(warning) == cautions.count(averaged.weight_warning) == 1
     errors = errors.copy()
     for invalid_error in (0., -1., np.nan, -np.inf, np.inf):
         errors[0, 0, 1] = invalid_error

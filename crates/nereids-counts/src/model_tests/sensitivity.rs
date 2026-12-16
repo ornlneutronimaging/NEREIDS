@@ -29,6 +29,14 @@ pub(super) fn check_region_error() {
     let record = fitted.sensitivity.unwrap();
     assert!(record.short_spectrum && !record.conditional);
     assert_eq!((record.bins, record.interior, record.pairs), (4, 1, [3, 2]));
+    assert!(
+        record
+            .cautions
+            .iter()
+            .any(|s| { s.contains("Short spectrum (4 bins)") && s.contains("79.67% to 93.47%") })
+    );
+    assert!(!record.software.is_empty() && record.method.contains("Bartlett"));
+    assert_eq!(record.excluded.as_deref(), Some([].as_slice()));
     assert_eq!(record.lag_two_us, Some([2., 2.]));
     let mut gapped = data(70);
     gapped.open.fill(0);
@@ -45,6 +53,14 @@ pub(super) fn check_region_error() {
     );
     gapped.excluded = Some(gapped.open.iter().map(|&v| v == 0).collect());
     assert_eq!(empty, estimate(&gapped));
+    assert!(record.cautions.iter().any(|s| s.contains("low counts")));
+    let mut sparse = data(70);
+    sparse.open[..4].fill(10000);
+    sparse.sample[..4].fill(8000);
+    let concentrated = estimate(&sparse);
+    assert_eq!(concentrated.bins, 70);
+    assert!(concentrated.short_spectrum);
+    assert!(!estimate(&data(70)).short_spectrum);
     let mut uneven = d.clone();
     uneven.bin_edges_us = vec![100., 101., 102., 104., 108.].into();
     assert_eq!(estimate(&uneven).lag_two_us, Some([2.5, 4.5]));
@@ -69,6 +85,7 @@ pub(super) fn check_region_error() {
     );
     cfg.groups[0].density.upper = 0.2;
     let active = fit_counts(&d, &cal, &cfg).unwrap().sensitivity.unwrap();
+    assert!(active.cautions.iter().any(|s| s.contains("Conditional")));
     assert!(active.conditional && active.targets[0].robust_se.is_none());
     assert!(active.targets[0].reason.as_ref().unwrap().contains("limit"));
 }
