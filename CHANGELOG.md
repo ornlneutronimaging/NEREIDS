@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Time-of-flight fits omit bins starting at or before the arrival of light,
+  including the bin spanning that time. The report records the number
+  omitted in `provenance.light_time_note`.
+
 - Python and MCP offer `sample_temperature` to convert a free-gas effective
   temperature for a Debye solid and report weak-binding ratios per resonance.
 - Compare cached library cross sections for the isotopes and retained
