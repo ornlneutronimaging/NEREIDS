@@ -403,6 +403,20 @@ Expand **Checks and error details** to see the estimated shifts for a
 temperature. A shift describes sensitivity. An error contribution also
 requires an uncertainty and a reliable response to the reference change.
 
+For a fitted map pixel, open **Residuals** to see its checks. Turn on **Expert** to inspect cached lines for that pixel.
+For a single fit, expand **Checks and error details**. The largest deficit
+identifies one window worth inspecting. **Inspect cached lines** searches
+local evaluations on demand. Lines centred outside the window can overlap
+through their width or the instrument response. A coincidence alone cannot
+identify an absorber.
+
+In an MCP single-spectrum manifest, set `fit.inspect_cached_lines` to
+`true` to include `cached_lines` when a deficit exists. This can take
+time on a large cache. Python's `analysis.residual_coincidences` returns
+the same lines and display text. The peak first-elastic percentage uses
+all incident neutrons at the reported bin centre. No detector correction
+is applied.
+
 The map summary reports the standard deviation across fitted pixels.
 The projected shift estimates how much that spread could bias a pooled fit.
 Compare smaller regions if the shift exceeds half a statistical standard
