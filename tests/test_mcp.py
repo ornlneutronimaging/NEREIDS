@@ -158,6 +158,15 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert fit["provenance"]["settings"]["instrument"] == "None"
     assert fit["normalization"][0] == pytest.approx(.8)
     assert fit["errors_scaled_by_residual_variance"]
+    with np.load(tmp_path / "nereids_spectrum_fit.npz") as archive:
+        assert "scattering_warning" not in archive
+    np.savez(tmp_path / "low.npz", energies_ev=[4., 3., 2.], transmission=[.8] * 3)
+    config["data"]["path"] = "low.npz"
+    with pytest.warns(UserWarning, match="below 5 eV"):
+        low = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
+    with np.load(tmp_path / "nereids_spectrum_fit.npz") as archive:
+        assert archive["scattering_warning"].item() == low["scattering_limit"]["warning"]
+    config["data"]["path"] = "roi.npz"
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2
     assert mapped["n_converged"] == 1 and mapped["errors_scaled_by_residual_variance"]

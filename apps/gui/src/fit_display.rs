@@ -103,7 +103,12 @@ impl SpectrumDisplay {
             energy_scale_flight_path_m: value(E::FlightPath).filter(|_| physical),
             baseline: Some(baseline),
             baseline_e_ref_ev: Some(f.reference_energy_ev),
-            warnings: vec![],
+            warnings: f
+                .provenance
+                .scattering_limit
+                .iter()
+                .map(|v| v.warning.clone())
+                .collect(),
             report: Some(f),
         }
     }
@@ -185,6 +190,12 @@ impl MapDisplay {
             warnings: (roundoff > 0)
                 .then(|| format!("{roundoff} pixels stopped at deviance round-off"))
                 .into_iter()
+                .chain(
+                    map.provenance
+                        .scattering_limit
+                        .iter()
+                        .map(|v| v.warning.clone()),
+                )
                 .collect(),
             grid: Array2::from_shape_fn(shape, |p| {
                 (map.status[p] == nereids_analysis::FITTED).then(|| GridDiagnostics {

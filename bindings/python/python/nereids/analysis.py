@@ -343,7 +343,7 @@ class CalibrationReport(_Record):
 
 class _Prediction(np.ndarray):
     def __array_finalize__(self, source):
-        self.provenance = getattr(source, "provenance", None)
+        self.provenance = getattr(source, "provenance", None) if self.size == getattr(source, "size", None) else None
 
 
 class PredictionReport(_Record):

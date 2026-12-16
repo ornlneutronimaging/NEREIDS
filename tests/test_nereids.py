@@ -173,12 +173,53 @@ def _check_subset(folder):
             assert report.provenance.temperature_model == "free-gas effective temperature"
         assert prediction.provenance.temperature_k == 0.
         assert fitted.pixel(0, 0).estimates[0].value == pytest.approx(.1)
+        low = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=[1., 1.1, 2.])
+        with pytest.warns(UserWarning, match="At or below 1 eV"):
+            cold = nr.analysis.fit(low, pixel, [group], settings)
+        with pytest.warns(UserWarning, match="At or below 1 eV"):
+            image = nr.analysis.map(low, [[True]], [group], settings)
+        for record in (cold, image, image.pixel(0, 0)):
+            assert record.provenance.scattering_limit.minimum_ev == 1.
+        high = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=[5., 6., 7.])
+        assert nr.analysis.fit(high, pixel, [group], settings).provenance.scattering_limit is None
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            assert nr.analysis.fit(low, pixel, [group], settings).provenance.scattering_limit.minimum_ev == 1.
+        values = np.full((5, 1, 3), expected)
+        errors = np.full_like(values, .01)
+        errors[:2, 0, 1] = np.inf
+        errors[0, 0, 2] = np.inf
+        mixed = nr.analysis.Dataset.transmission(values, errors, energies_ev=[3., 4., 6., 7., 8.])
+        with pytest.warns(UserWarning, match="below 5 eV.*Minimum energy: 3"):
+            image = nr.analysis.map(mixed, [[True, True, True]], [group], settings)
+        assert image.provenance.scattering_limit.minimum_ev == pytest.approx(3.)
+        for source in (None, mixed):
+            assert image.pixel(0, 0, source).provenance.scattering_limit.minimum_ev == pytest.approx(3.)
+            assert image.pixel(0, 1, source).provenance.scattering_limit is None
+            assert image.pixel(0, 2, source).provenance.scattering_limit.minimum_ev == pytest.approx(4.)
+        for origin in (512., 4096.):
+            shifted = dict(options, t0_us=origin)
+            for energy in (1., 5.):
+                end = origin + nr.energy_to_tof(energy, 10.)
+                bins = [end - 1., end]
+                for result in (nr.predict_binned_transmission(bins, **shifted),
+                               nr.predict_counts(bins, [100.], c=1., **shifted)):
+                    limit = result.provenance.get("scattering_limit")
+                    if energy == 1.:
+                        assert limit["minimum_ev"] == 1.
+                    else:
+                        assert limit is None
         settings.spectrum.groups[0].subset.retained_fraction = .9
         with pytest.raises(nr.AnalysisError):
             nr.analysis.fit(data, pixel, [group], settings)
 
 
 def test_cross_sections(iron):
+    with pytest.warns(UserWarning, match="At or below 1 eV"):
+        xs = nr.cross_sections(np.array([.9, 6., 7.]), iron)
+    assert xs["total"].provenance["scattering_limit"]["minimum_ev"] == .9
+    assert xs["total"][1:].provenance is None
     np.testing.assert_allclose(nr.cross_sections(E, iron)["total"], slbw(E), rtol=1e-6)
 
 
@@ -425,6 +466,15 @@ def test_forward_model(iron):
         nr.forward_model(E, [(iron, .00015)], delta_e_us=.2)
     direct = nr.analysis.predict(E, [(iron, .00015)], temperature_k=0., resolution="none")
     assert direct.provenance.instrument == "None"
+    def predict(low, **response):
+        return nr.analysis.predict(np.array([low, 5.2, 5.3]), [(iron, .00015)],
+                                   temperature_k=0., **response).provenance.scattering_limit
+    assert predict(5., resolution="none") is None
+    with pytest.warns(UserWarning, match="At or below 1 eV"):
+        assert predict(1., resolution="none").minimum_ev == 1.
+    with pytest.warns(UserWarning, match="Bound-atom and coherent"):
+        support = predict(5.01, flight_path_m=10., delta_t_us=1., delta_l_m=0.)
+    assert 1. < support.minimum_ev < 5. and "§7.1" in support.warning
     np.testing.assert_array_equal(direct.predicted, nr.forward_model(E, [(iron, .00015)], temperature_k=0., resolution="none"))
     np.testing.assert_allclose(nr.forward_model(E, [(iron, .00015)], temperature_k=0., resolution="none"),
                                np.exp(-.00015 * slbw(E)), rtol=1e-6)

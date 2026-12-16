@@ -197,9 +197,16 @@ impl Resolution {
             return Err(ResolutionError::UnsortedEnergies);
         }
         let scale = EnergyScale::nominal(self.flight_path_m());
-        let (lo, hi) = self.flight_bounds(scale.tof_us(high_ev), scale.tof_us(low_ev))?;
+        if matches!(self, Self::Gaussian(g) if g.delta_t_us() == 0. && g.delta_l_m() == 0. && g.delta_e_us() == 0.)
+        {
+            return Ok((low_ev, high_ev));
+        }
+        let latest = scale.tof_us(low_ev);
+        let (lo, hi) = self.flight_bounds(scale.tof_us(high_ev), latest)?;
         Ok((
-            if hi.is_infinite() {
+            if hi == latest {
+                low_ev
+            } else if hi.is_infinite() {
                 0.0
             } else {
                 scale.energy_ev(hi).min(low_ev)

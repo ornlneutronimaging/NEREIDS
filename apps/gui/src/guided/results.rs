@@ -458,7 +458,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
         );
     }
     for warning in &map.warnings {
-        ui.label(warning);
+        crate::guided::warning_label(ui, warning);
     }
 }
 

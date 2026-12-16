@@ -174,11 +174,13 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
                 else None,
             }
         )
+    provenance = result._report.provenance.as_dict()
     summary: dict[str, Any] = {
         "density_fits": entries,
         "bound_parameters": result.bound_parameters,
         "errors_conditional": result.errors_conditional,
-        "provenance": result._report.provenance.as_dict(),
+        "provenance": provenance,
+        "scattering_limit": provenance["scattering_limit"],
         "termination": result.termination,
         "converged": result.termination != "roundoff",
         "iterations": int(result.iterations),
@@ -308,8 +310,10 @@ def _process_single_spectrum(base, manifest, output_dir):
     energies = args[0].energies_ev
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
+    limit = result._report.provenance.scattering_limit
     np.savez_compressed(
         result_npz,
+        **({"scattering_warning": limit.warning} if limit is not None else {}),
         energies_ev=energies,
         transmission=observed.values,
         uncertainty=observed.uncertainty,
@@ -351,6 +355,8 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         "isotope_names": np.asarray(names),
         "temperature_model": result._report.provenance.temperature_model,
     }
+    if result._report.provenance.scattering_limit is not None:
+        arrays_to_save["scattering_warning"] = result._report.provenance.scattering_limit.warning
     if input_kind == "transmission":
         arrays_to_save["bin_averaged"] = edges is not None
         if arrays_to_save["bin_averaged"]:
@@ -412,9 +418,11 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
     counts["masked"] -= result._report.status.size - status.size
     np.savez_compressed(result_npz, **arrays_to_save)
 
+    provenance = result._report.provenance.as_dict()
     summary: dict[str, Any] = {
         "mode": "density_map",
-        "provenance": result._report.provenance.as_dict(),
+        "provenance": provenance,
+        "scattering_limit": provenance["scattering_limit"],
         "detected_count": result.detected_count,
         "exposure_source": result.exposure_source,
         "complete": result.complete,

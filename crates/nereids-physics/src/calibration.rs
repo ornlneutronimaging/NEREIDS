@@ -89,6 +89,7 @@ pub struct CalibrationStatistics {
     pub uniform_fallback_bins: usize,
     /// Largest flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.
     pub max_pre_origin_fraction: f64,
+    pub minimum_energy_ev: f64,
     pub threads_used: usize,
     pub statistic: FitStatistic,
     pub degrees_of_freedom: usize,

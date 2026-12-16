@@ -145,6 +145,11 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     expected = nereids.predict_counts(edges, [100.], [], family="none", t0_us=0., flight_path_m=10.,
                                       c=2, temperature_k=293.6, normalization=(.4,0.,0.))
     assert expected.provenance["settings"]["instrument"] == "None"
+    with pytest.warns(UserWarning, match="Bound-atom and coherent"):
+        low = nereids.predict_counts([320., 324.], [100.], [], **geometry)
+    assert 4.9 < low.provenance["scattering_limit"]["minimum_ev"] < 5.
+    edge = nereids.predict_counts([320., nereids.energy_to_tof(5., 10.)], [100.], [], **geometry)
+    assert edge.provenance.get("scattering_limit") is None
     np.testing.assert_allclose(expected, [[100.], [80.]])
     with pytest.raises(nereids.AnalysisError):
         nereids.calibrate_counts([80], [100], edges, [], **kwargs)

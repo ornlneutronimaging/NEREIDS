@@ -235,6 +235,13 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             return;
         }
     }
+    if let Some(limit) = state
+        .fm_provenance
+        .as_ref()
+        .and_then(|p| p.scattering_limit.as_ref())
+    {
+        crate::guided::warning_label(ui, &limit.warning);
+    }
     let Some(plot_energies) = state.fm_energies.as_ref() else {
         return;
     };

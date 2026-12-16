@@ -46,11 +46,22 @@ impl InstrumentResponse {
         }
     }
 
-    fn at_temperature(&self, temperature_k: f64) -> PredictionProvenance {
-        PredictionProvenance {
+    fn at_temperature(
+        &self,
+        temperature_k: f64,
+        energies: &[f64],
+    ) -> Result<PredictionProvenance, AnalysisError> {
+        let low = energies.iter().copied().fold(f64::INFINITY, f64::min);
+        let high = energies.iter().copied().fold(0., f64::max);
+        let minimum = match self.resolution() {
+            Some(r) => r.energy_bounds(low, high)?.0,
+            None => low,
+        };
+        Ok(PredictionProvenance {
             temperature_k: Some(temperature_k),
+            scattering_limit: ScatteringLimit::at(minimum),
             ..self.provenance()
-        }
+        })
     }
 
     pub fn provenance(&self) -> PredictionProvenance {
@@ -60,6 +71,7 @@ impl InstrumentResponse {
         };
         PredictionProvenance {
             temperature_model: TEMPERATURE_MODEL.into(),
+            scattering_limit: None,
             temperature_k: None,
             instrument,
             flight_path_m: self.resolution().map(Resolution::flight_path_m),

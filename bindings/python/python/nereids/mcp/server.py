@@ -216,6 +216,7 @@ def compute_cross_sections(
     xs = nereids.cross_sections(energies, data)
     return {
         "energies": energies.tolist(),
+        "scattering_limit": xs["total"].provenance["scattering_limit"],
         "total": xs["total"].tolist(),
         "elastic": xs["elastic"].tolist(),
         "capture": xs["capture"].tolist(),

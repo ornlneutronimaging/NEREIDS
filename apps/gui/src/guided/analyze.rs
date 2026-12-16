@@ -544,6 +544,13 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         {
             results::conditional_errors(ui, &report.bound_parameters.join(", "));
         }
+        if let Some(limit) = state
+            .calibration_report
+            .as_ref()
+            .and_then(|r| r.provenance.as_ref()?.scattering_limit.as_ref())
+        {
+            crate::guided::warning_label(ui, &limit.warning);
+        }
         results::calibration_summary(ui, c);
         if state
             .calibration_report
