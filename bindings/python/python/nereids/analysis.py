@@ -479,6 +479,16 @@ def detectability(matrix, traces, energies, *, temperature_k=defaults.temperatur
         matrix, traces, energies, temperature_k, i0, snr_threshold, resolution)]
 
 
+def residual_coincidences(fit, *, control_maxima=()):
+    """List cached lines overlapping the largest residual deficit.
+
+    Supply independent null scan maxima for the same sampling, masks, noise
+    and fitted model to get a conservative upper-tail rank.
+    """
+    report = getattr(fit, "_report", fit)
+    return _native._coincidences(_json(report.provenance), list(control_maxima))
+
+
 def compare_libraries(fit):
     """Compare total and capture cross sections from locally cached evaluations.
 
