@@ -730,3 +730,18 @@ The first pixel omits bin five and the second omits bin four. With
 three interior terms the variance multiplier is (5/4)(7/5). Dense
 multiplication with lag weights (1,2/3,1/3) checks both pixels, the
 shared estimate, the arithmetic mean and their difference.
+
+### Projected arm scores
+
+At constant two-barn attenuation and exposure ratio two, both spectra have
+sample to open ratio 0.8. Conditioning on pair totals gives information
+proportional to those totals and density influence (0.8 open − sample)/640.
+For sample counts (70,80,90,80) against 100 open per bin the influences are
+(1,0,−1,0)/64. The second pixel doubles them. The first has effective bin
+count 720²/(170²+180²+190²+180²). The finite-sample multiplier is
+(4/3)(7/6). Thus the first robust error is √(7/6)/48. The mean scales it
+by 1.5 and the difference by one. Independent Poisson errors of the two
+pixels are equal, so their mean scales that error by 1/√2. Leaving only
+the first two positions removes every lag-two pair. Truncating density at
+0.2 puts both estimates at the upper limit. An active zero mean precludes
+the robust error for local and shared targets.
