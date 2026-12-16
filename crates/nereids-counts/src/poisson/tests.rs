@@ -33,6 +33,7 @@ impl PoissonModel for Rate {
 
 #[test]
 fn rate_and_included_bins() {
+    curvature::empty_bin_shift();
     let counts = [Some(4), Some(0), Some(8), None, Some(0)];
     let model = Rate(vec![1.0, 2.0, 3.0, f64::NAN, 0.0]);
     let fit = fit_poisson(&model, &counts, &[0.25], &[(0.25, 30.0)]).unwrap();

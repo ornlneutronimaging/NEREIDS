@@ -189,6 +189,9 @@ pub(crate) fn grid_shift(
         if obs.is_none() || coarse[i] == finer[i] {
             continue;
         }
+        if coarse[i] < 0. || finer[i] < 0. {
+            return Err(CountsError::NumericalRange);
+        }
         // Twice the square-root difference stays finite at zero expected counts.
         let noise = 0.5 * (coarse[i].sqrt() + finer[i].sqrt());
         let beam = coarse[i % bins.max(1)];
@@ -206,6 +209,10 @@ pub(crate) fn grid_shift(
     let mut score = vec![0.; p.len()];
     for (i, row) in jac.iter().enumerate() {
         if observed[i].is_none() || finer[i] == coarse[i] {
+            continue;
+        }
+        // At zero mean the spectrum test covers the change without dividing by the empty bin.
+        if coarse[i] == 0. && observed[i] == Some(0) && finer[i] > 0. {
             continue;
         }
         if coarse[i] <= 0. {
