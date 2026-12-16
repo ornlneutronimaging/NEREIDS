@@ -758,3 +758,22 @@ reference and any affected sections of this curated page should be reviewed
 in the same PR.
 
 This page does not execute notebooks or compile-test Python snippets.
+
+### Thickness variation across a fitted map
+
+`thickness.density_sd` reports the weighted mean and population standard
+deviation of pixel densities. Weights w sum to one and follow the retained
+open counts or the number of contributing transmission bins. The excess
+variance subtracts the sum of w(1−w) times each pixel error variance.
+`excess_sd` uses the nonnegative part and `variance_se` estimates the sampling
+error of the variance difference.
+
+For two to ten pixels with positive known variances, the inverse-variance
+sum of squared deviations from the precision-weighted mean has an exact
+chi-square null distribution with N−1 degrees of freedom. Larger maps use
+the Laurent–Massart bound on the exposure-weighted variance. The union
+bound over components limits false alarms to 1% per uniform map for
+independent Gaussian errors. Fitted errors approximate the unknown variances.
+Bound pixels contribute zero estimated noise variance and set `limited`.
+The rate need not hold with active bounds or correlated pixels. A shared
+open beam can hide real steps. Spatial blur can raise the false-alarm rate.
