@@ -107,6 +107,7 @@ fn density_variance_and_weighted_normalization() {
 
 #[test]
 fn mapped_spectra_and_cancellation() {
+    observations::conditional_density();
     observations::infinite_sigma_per_pixel();
     observations::region_mean_normalization();
     let m = flat(1.);

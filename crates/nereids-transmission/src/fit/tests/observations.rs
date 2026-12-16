@@ -554,3 +554,40 @@ pub(super) fn worker_failure() {
         }
     }
 }
+
+pub(super) fn conditional_density() {
+    let m = flat(1.);
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
+    cfg.layout.normalization.coefficients[1] = Free {
+        start: 0.,
+        lower: 0.,
+        upper: 10.,
+    };
+    cfg.layout.densities[0] = Parameter::density(2_f64.ln());
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 1,
+        times_us: &[400., 410., 420., 430.],
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &[0.4, 20., 0.5, 0.6],
+        sigma: &[0.02, f64::INFINITY, 0.02, 0.02],
+        excluded: None,
+    };
+    let map = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    let f = map.pixels[0].as_ref().unwrap();
+    assert!((f.parameters[0].value - 2_f64.ln()).abs() < 1e-9);
+    assert!((f.conditional_covariance()[0][0] - 0.02_f64.powi(2) / 0.75).abs() < 1e-10);
+    assert_eq!(f.parameters[0].standard_error, None);
+    let e = &f.bound_effects.as_ref().unwrap()[0];
+    assert_eq!(e.target, 0);
+    assert_eq!(e.term, f.parameters[3].name);
+}
