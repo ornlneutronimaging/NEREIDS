@@ -37,12 +37,25 @@ pub struct ProjectReports {
     pub calibration: Option<CalibrationReport>,
 }
 
+fn valid_checks(c: &crate::records::PixelChecks, n: usize) -> bool {
+    c.interior.windows(2).all(|w| w[0] < w[1])
+        && c.interior.iter().all(|&i| i < n)
+        && c.conditional_covariance.len() == c.interior.len().pow(2)
+        && c.conditional_covariance.iter().all(|v| v.is_finite())
+        && c.bound_effects
+            .iter()
+            .all(|e| e.target < n && !e.term.is_empty())
+}
+
 fn valid_fit(f: &FitReport) -> bool {
     let bins = f.predicted.len();
     let expected_bins = f.provenance.axis.values.len().checked_sub(usize::from(
         f.provenance.axis.kind == crate::spectrum::SpectrumValueKind::BinEdges,
     ));
     expected_bins == Some(bins)
+        && f.pixel_checks
+            .as_ref()
+            .is_none_or(|c| valid_checks(c, f.estimates.len()))
         && f.residuals.values.len() == bins
         && match (&f.counts, f.provenance.settings.path) {
             (Some(c), crate::settings::FitPath::Counts) => [
@@ -73,7 +86,11 @@ fn validate_fit(fit: Option<&FitReport>) -> Result<(), IoError> {
 fn validate_map(map: Option<&MapReport>) -> Result<(), IoError> {
     if let Some(m) = map {
         let shape = m.status.dim();
-        if m.estimates.len() != m.names.len()
+        if m.pixel_checks.iter().any(|(&i, c)| {
+            i >= m.status.len()
+                || m.status[(i / shape.1, i % shape.1)] != crate::records::pixel_status::FITTED
+                || !valid_checks(c, m.names.len())
+        }) || m.estimates.len() != m.names.len()
             || m.names.iter().any(|name| !m.estimates.contains_key(name))
             || [
                 m.statistic.dim(),
