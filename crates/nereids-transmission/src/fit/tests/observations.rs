@@ -556,6 +556,7 @@ pub(super) fn worker_failure() {
 }
 
 pub(super) fn conditional_density() {
+    retry_temperature();
     let m = flat(1.);
     let groups = [vec![(&m, 1.)]];
     let mut cfg = TransmissionConfig::new(&groups, layout());
@@ -642,5 +643,120 @@ pub(super) fn conditional_density() {
         trial.screen(&l, unweighted);
         assert_eq!(trial.parameters[0].standard_error, unweighted.then_some(1.));
         assert_eq!(trial.bound_effects.as_ref().unwrap().is_empty(), unweighted);
+    }
+}
+
+fn retry_temperature() {
+    let m = resonance();
+    let groups = [vec![(&m, 1.)]];
+    let l = thermometry();
+    let cfg = TransmissionConfig::new(&groups, l);
+    let times: Vec<_> = (0..9)
+        .map(|i| EnergyScale::nominal(25.).tof_us(9.8 + 0.05 * f64::from(i)))
+        .collect();
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 1,
+        times_us: &times,
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &[0.9, 0.8, 0.6, 0.5, 0.4, 0.5, 0.6, 0.8, 0.9],
+        sigma: &[0.01; 9],
+        excluded: None,
+    };
+    let mut scaled = None;
+    visit_transmission_pixels_scaled(
+        PixelAxis {
+            times: &times,
+            edges: None,
+            flux: None,
+            count: 1,
+            global: &[false; 9],
+        },
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+        None,
+        &FitControl::new(500),
+        true,
+        |_| Ok((cube.transmission, &[1.; 9][..], None::<&[bool]>)),
+        |_, _, result| scaled = Some(result.unwrap()),
+    )
+    .unwrap();
+    let scaled = scaled.unwrap();
+    let trial = scaled.temperature_retry.as_ref().unwrap();
+    let first = trial.first.as_ref().unwrap().loss;
+    assert!(first > 0.);
+    assert_eq!(trial.variance, Some(first / 7.));
+    assert_eq!(
+        trial.replaced,
+        first - trial.second.as_ref().unwrap().loss > 1e-5 * first / 7.
+    );
+    for hold in [false, true] {
+        let region = RegionNuisance {
+            pixels: &[true],
+            normalization: false,
+            background: false,
+            temperature: hold,
+        };
+        let calls = std::cell::RefCell::new(vec![]);
+        let map = map_transmission_with_region(
+            &cube,
+            &cfg,
+            &Progress {
+                cancel: &|i, n| {
+                    calls.borrow_mut().push((i, n));
+                    false
+                },
+            },
+            hold.then_some(&region),
+        )
+        .unwrap();
+        let f = map.pixels[0].as_ref().unwrap();
+        if hold {
+            assert!(f.temperature_retry.is_none());
+            assert_eq!(*calls.borrow(), [(0, 1), (1, 1)]);
+        } else {
+            assert_eq!(*calls.borrow(), [(0, 1), (0, 1), (1, 1)]);
+            let retry = f.temperature_retry.as_ref().unwrap();
+            let loss: f64 = f
+                .predicted
+                .iter()
+                .zip(cube.transmission)
+                .map(|(p, y)| ((p - y) / 0.01).powi(2))
+                .sum();
+            let chosen = if retry.replaced {
+                retry.second.as_ref().unwrap()
+            } else {
+                retry.first.as_ref().unwrap()
+            };
+            assert!((loss - chosen.loss).abs() < 1e-9);
+            let grid = Prepared::new(&times, &cfg).unwrap();
+            assert_eq!(
+                grid.start_at(Free {
+                    start: retry.effective_k,
+                    lower: 100.,
+                    upper: 600.
+                }),
+                [0.00009, retry.effective_k]
+            );
+            assert_eq!(retry.variance, Some(1.));
+            assert!(matches!(retry.effective_k, 100. | 600.));
+            let events = std::cell::Cell::new(0);
+            let stopped = map_transmission(
+                &cube,
+                &cfg,
+                &Progress {
+                    cancel: &|i, _| {
+                        assert_eq!(i, 0);
+                        events.set(events.get() + 1);
+                        events.get() == 2
+                    },
+                },
+            )
+            .unwrap();
+            assert!(!stopped.complete && stopped.pixels.is_empty());
+        }
     }
 }
