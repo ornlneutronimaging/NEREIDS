@@ -74,7 +74,9 @@ limit in the region fit and were fixed in every pixel.
 Map results expose `error_summary`. Its `counts` group lists the number
 of pixels in each error class by parameter, with extra counts for each
 term that caused withholding. Several terms can affect the same pixel.
-`lines` contains the text used in the GUI and the Markdown report.
+`lines` contains the same sentences in Python, the GUI, MCP and the
+Markdown report. When several limits affect one error, the sentence
+names them together. Each contributor counts once in the mean.
 
 A mean includes finite values from converged pixels even when no usable
 error is available. The summary counts those contributors separately.
@@ -109,8 +111,8 @@ unavailable probe gives a warning with the side. A larger rise suggests
 a narrower range and a smaller rise a wider one. A negative rise means
 the probe found a better fit nearby. The optimizer did not reach the
 best solution. A blocked or unavailable probe says nothing about shape.
-The check does not locate endpoints or change the estimate or error. A missing error is recorded separately. A result without a
-warning has no coverage guarantee. The thresholds come from synthetic
+The check does not locate endpoints or change the estimate or error.
+A missing error is recorded separately. A result without a warning has no coverage guarantee. The thresholds come from synthetic
 independent counts.
 
 Transmission uses the same bins and weights as the fit. With relative
