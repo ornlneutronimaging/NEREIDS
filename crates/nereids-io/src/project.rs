@@ -109,6 +109,7 @@ pub struct ProjectSnapshot {
     pub temperature_k: Option<f64>,
     pub fit_temperature: bool,
     pub temperature_bounds: settings::TemperatureBounds,
+    pub unconfirmed: settings::UnconfirmedInputs,
     /// Vary detector time zero and flight path.
     pub fit_energy_scale: Option<bool>,
     /// Fit energy interval in eV, with no restriction when absent.
@@ -304,6 +305,7 @@ impl Default for ProjectSnapshot {
             temperature_k: None,
             fit_temperature: false,
             temperature_bounds: [None; 2],
+            unconfirmed: Default::default(),
             fit_energy_scale: None,
             fit_energy_range: None,
             resolution_enabled: false,
