@@ -485,6 +485,10 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             |ui| design::optional_number(ui, value, 0.00001, q::DENSITY, 0.0..=f64::MAX),
         );
     }
+    ui.checkbox(
+        &mut state.reference.sensitivities,
+        "Compute shifts per 1% density and 1 K (extra fits)",
+    );
     let complete = state.reference.temperature_k.is_some()
         && state.reference.densities.iter().all(Option::is_some);
     if !complete {

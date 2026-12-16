@@ -393,6 +393,16 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 ));
             }
         }
+        for term in &transfer.reference_terms {
+            if let Some(shift) = term.shift {
+                ui.label(format!(
+                    "{}   {}   {shift:+.4e}   {}",
+                    term.source, term.name, term.status
+                ));
+            } else {
+                ui.label(format!("{}   {}", term.source, term.status));
+            }
+        }
         if !transfer.errors.is_empty() {
             ui.label("Adding statistical and calibration variances assumes independent data. A shared open beam violates this assumption.");
         }
