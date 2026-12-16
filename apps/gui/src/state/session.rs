@@ -18,9 +18,19 @@ fn read_temperature<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64
     Ok(value.as_f64())
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ArchivedChecks {
+    pub(crate) names: Vec<String>,
+    pub(crate) shape: (usize, usize),
+    pub(crate) path: nereids_analysis::FitPath,
+    pub(crate) pixels: std::collections::BTreeMap<usize, nereids_analysis::PixelChecks>,
+}
+
 /// Preferences and pipeline selections retained across sessions.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SessionCache {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) checks: Option<Arc<ArchivedChecks>>,
     pub(crate) fitting_type: Option<FittingType>,
     pub(crate) data_type: Option<DataType>,
     pub(crate) input_mode: InputMode,
@@ -198,6 +208,21 @@ impl SessionCache {
             return None;
         }
         Some(Self {
+            checks: match &state.spatial_result {
+                Some(view) => view
+                    .report
+                    .as_ref()
+                    .filter(|m| !m.pixel_checks.is_empty())
+                    .map(|m| {
+                        Arc::new(ArchivedChecks {
+                            names: m.names.clone(),
+                            shape: m.status.dim(),
+                            path: m.provenance.settings.path,
+                            pixels: m.pixel_checks.clone(),
+                        })
+                    }),
+                None => state.archived_checks.clone(),
+            },
             fitting_type: state.fitting_type,
             data_type: state.data_type,
             input_mode: state.input_mode,
@@ -319,6 +344,7 @@ impl SessionCache {
     /// Apply cached settings to app state (restores pipeline + config).
     pub(crate) fn apply_to(&self, state: &mut AppState) {
         use nereids_io::project::sources::Source;
+        state.archived_checks.clone_from(&self.checks);
         state.sources = self.sources.clone();
         let changed = self.restore_measurement(state);
         (state.reference, state.reference_groups) = self.reference.clone().unwrap_or_default();

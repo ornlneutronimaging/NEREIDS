@@ -114,6 +114,7 @@ fn fits_embedded_project_in_both_panels() {
     state.results_tab = 2;
     state.guided_step = crate::state::GuidedStep::Configure;
     crate::jobs::wait(state);
+    parsed_pixel_checks(state, temp.path());
     assert_eq!(state.results_tab, 2);
     assert!(
         state
@@ -452,4 +453,161 @@ fn weighted_replay(fixture: &std::path::Path) {
     assert!(crate::edits::saved(state).map.is_none());
     state.geometry.flight_path_m = Some(48.);
     assert_eq!(crate::edits::stale(state), Some(crate::quantity::PATH.name));
+}
+
+fn parsed_pixel_checks(state: &crate::state::AppState, dir: &std::path::Path) {
+    use crate::state::{SessionCache, resume_session};
+    use nereids_analysis::{Isotopes, Param, defaults, load_project, map, predict_pixel};
+    use nereids_io::project::{read_project_review, save_project};
+    use std::sync::Arc;
+    let iron =
+        nereids_endf::parser::parse_endf(include_str!("../../../tests/data/rml/Fe-56-lrf3.endf"))
+            .unwrap();
+    let isotopes = Isotopes::from([((26, 56), Arc::new(iron.clone()))]);
+    let (data, _) = state.map_inputs.as_deref().unwrap();
+    let mut project = crate::project::snapshot_from_state(state);
+    project.endf_cache = vec![("Fe-56".into(), iron)];
+    let mut settings = state
+        .spatial_result
+        .as_ref()
+        .unwrap()
+        .report
+        .as_ref()
+        .unwrap()
+        .provenance
+        .settings
+        .clone();
+    settings.spectrum.temperature = Some(Param::Fixed(0.));
+    settings.spectrum.reference_ev = Some(10.);
+    settings.spectrum.normalization[1] = Param::Free {
+        start: 0.,
+        lower: Some(0.),
+        upper: Some(0.2),
+        bound_source: Default::default(),
+    };
+    let mask = ndarray::Array2::from_elem((1, 1), true);
+    let report = Arc::new(map(data, &mask, &isotopes, &settings, None, &|_, _, _| false).unwrap());
+    let pixel = predict_pixel(data, &isotopes, &report, 0, 0).unwrap();
+    let expected = &report.pixel_checks;
+    assert_eq!(pixel.pixel_checks.as_ref(), Some(&expected[&0]));
+    assert!(!expected[&0].conditional_covariance.is_empty());
+    assert!(
+        !expected[&0].bound_effects.is_empty(),
+        "{:?}",
+        pixel.estimates
+    );
+    project.counts = settings;
+    project.reports.map = Some(report.clone());
+    project.reports.fit = Some(Arc::new(pixel));
+    project.sample_data = state.sample_data.as_deref().cloned();
+    project.open_beam_data = state.open_beam_data.as_deref().cloned();
+    for mode in ["linked", "embedded"] {
+        project.data_mode = mode.into();
+        let path = dir.join(format!("iron-{mode}.h5"));
+        save_project(&path, &project).unwrap();
+        let saved = load_project(&path).unwrap();
+        let review = read_project_review(&path, |p| defaults::fit(vec![], p)).unwrap();
+        for r in [saved.reports, review.reports] {
+            let reopened = r.map.unwrap();
+            assert_eq!(&reopened.pixel_checks, expected);
+            assert_eq!(r.fit.unwrap().pixel_checks.as_ref(), Some(&expected[&0]));
+            assert_eq!(
+                predict_pixel(data, &isotopes, &reopened, 0, 0)
+                    .unwrap()
+                    .pixel_checks
+                    .as_ref(),
+                Some(&expected[&0])
+            );
+        }
+        let key = "results/map_report/pixel_checks";
+        let mut invalid = expected.clone();
+        invalid.get_mut(&0).unwrap().bound_effects[0].target = report.names.len();
+        {
+            let file = hdf5::File::open_rw(&path).unwrap();
+            file.unlink(key).unwrap();
+            file.new_dataset_builder()
+                .with_data(&serde_json::to_vec(&invalid).unwrap())
+                .create(key)
+                .unwrap();
+        }
+        let recovered = load_project(&path).unwrap();
+        let plane = recovered.reports.map.unwrap();
+        assert_eq!(plane.status, report.status);
+        assert!(plane.checks(0, 0).is_none());
+        assert_eq!(plane.pixel_checks.len() + 1, expected.len());
+        assert_eq!(
+            recovered.reports.fit.unwrap().pixel_checks.as_ref(),
+            Some(&expected[&0])
+        );
+        assert!(recovered.load_notice.unwrap().contains("diagnostic"));
+        {
+            let file = hdf5::File::open_rw(&path).unwrap();
+            file.unlink(key).unwrap();
+            file.new_dataset_builder()
+                .with_data(b"{".as_slice())
+                .create(key)
+                .unwrap();
+        }
+        let partial = read_project_review(&path, |p| defaults::fit(vec![], p)).unwrap();
+        assert!(partial.notice.unwrap().contains("diagnostic"));
+        assert_eq!(partial.reports.map.unwrap().status, report.status);
+        hdf5::File::open_rw(&path).unwrap().unlink(key).unwrap();
+        let old = load_project(&path).unwrap().reports.map.unwrap();
+        assert!(
+            predict_pixel(data, &isotopes, &old, 0, 0)
+                .unwrap()
+                .pixel_checks
+                .is_none()
+        );
+    }
+    let mut hot = data.clone();
+    let center = nereids_core::units::EnergyScale::nominal(project.flight_path_m).tof_us(27791.)
+        + project.delay_us;
+    hot.axis.values = (0..=16)
+        .map(|i| center + 0.02 * (f64::from(i) - 8.))
+        .collect();
+    project.measured_edges_us = Some(hot.axis.values.clone());
+    project.counts.spectrum.temperature = Some(Param::Free {
+        start: 300.,
+        lower: Some(100.),
+        upper: Some(600.),
+        bound_source: Default::default(),
+    });
+    project.counts.spectrum.normalization[1] = Param::Fixed(0.);
+    project.counts.spectrum.groups[0].density = defaults::density(0.002);
+    let retried = map(&hot, &mask, &isotopes, &project.counts, None, &|_, _, _| {
+        false
+    })
+    .unwrap();
+    let fit = predict_pixel(&hot, &isotopes, &retried, 0, 0).unwrap();
+    let attempts = fit.pixel_checks.clone().unwrap();
+    assert!(matches!(
+        attempts.temperature,
+        nereids_analysis::RetryStatus::Attempted(_)
+    ));
+    project.reports.fit = Some(Arc::new(fit));
+    project.reports.map = Some(Arc::new(retried));
+    let path = dir.join("iron-retry.h5");
+    save_project(&path, &project).unwrap();
+    let reopened = load_project(&path).unwrap().reports;
+    assert_eq!(reopened.fit.unwrap().pixel_checks.as_ref(), Some(&attempts));
+    assert_eq!(reopened.map.unwrap().checks(0, 0), Some(&attempts));
+    let mut session = crate::state::AppState::default();
+    session.fitting_type = state.fitting_type;
+    session.data_type = state.data_type;
+    session.spatial_result = Some(Arc::new(
+        crate::fit_display::MapDisplay::from_report(report.clone()).0,
+    ));
+    let cache = SessionCache::from_state(&session).unwrap();
+    let restored = resume_session(&cache);
+    assert_eq!(&restored.archived_checks.as_ref().unwrap().pixels, expected);
+    assert!(restored.spatial_result.is_none());
+    let mut old = serde_json::to_value(cache).unwrap();
+    old.as_object_mut().unwrap().remove("checks");
+    assert!(
+        serde_json::from_value::<SessionCache>(old)
+            .unwrap()
+            .checks
+            .is_none()
+    );
 }
