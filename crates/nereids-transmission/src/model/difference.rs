@@ -96,6 +96,7 @@ impl TransmissionModel<'_> {
             // Changing the detector clock leaves table knot energies unchanged.
             // An identity stencil has no nodes across a finite pulse.
             let rebuild = (c.variance && x == 0. && !moderator)
+                || self.edges.is_some() && !matches!(c.role, Role::Resolution(_))
                 || self.edges.is_none()
                     && !self.source_breaks.is_empty()
                     && matches!(c.role, Role::TimeZero | Role::FlightPath);

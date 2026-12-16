@@ -134,6 +134,30 @@ fn interpolate(points: &[(f64, f64)], time: f64) -> f64 {
 }
 
 impl super::TransmissionModel<'_> {
+    pub(super) fn trial_geometry(
+        &self,
+        v: &super::Values<'_>,
+        base: Option<&super::Geometry>,
+    ) -> Result<super::Geometry, ModelError> {
+        if self.edges.is_none() || base.is_some() {
+            return self.geometry(v, base, &[]);
+        }
+        if let Some(anchor) = self.fixed_geometry.as_ref() {
+            return self.geometry(v, Some(anchor), &[]);
+        }
+        let mut initial = super::Values::new(&self.start, self.plans.len());
+        if initial.temperature == v.temperature && initial.scale == v.scale {
+            return self.geometry(v, None, &[]);
+        }
+        initial.widths = v.widths;
+        match self.geometry(&initial, None, &[]) {
+            Ok(anchor) => self.geometry(v, Some(&anchor), &[]),
+            // A wider pulse can require the longer flight time of the trial itself.
+            Err(error) if error.infeasible_pulse() => self.geometry(v, None, &[]),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) fn end(&self, t: f64) -> Result<Option<EvaluationEnd>, ModelError> {
         Ok(EvaluationEnd::common(
             self.plans.iter().flatten().map(|(p, _)| p.as_ref()),
