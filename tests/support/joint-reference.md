@@ -350,3 +350,14 @@ uncertainty in equilibrated coordinates carries no evidence of coupling.
 The rotated four-row columns span two directions. Projecting the second
 direction must leave zero. For the large-map control each pixel supplies
 an independent residual of five, hence variance 1/(4096 × 25).
+
+## Nonzero displacements on fixed faces
+
+Each active displacement is subtracted from the working residual
+through its Jacobian column. Add it back to the solution before
+evaluating the predicted gain on the original rows.
+In the two-pixel control the equations are x + a − 2b = 5,
+2a + b = 2 and b = 4 in each pixel. Fixing a = 1 gives b = 2
+and x = 8. The residual sum of squares falls from 90 to 16.
+The shared variance of b is 1/4. The contrast x − 2b uses just
+the first observation of that pixel, with variance one.
