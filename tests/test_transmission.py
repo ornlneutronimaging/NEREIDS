@@ -36,7 +36,7 @@ def _flux():
 
 
 def test_exact_two_group_densities():
-    energies = np.linspace(43., 57., 81)
+    energies = np.sort(np.append(np.linspace(43., 57., 81), 50. + 1e-8))
     times = np.array([nereids.energy_to_tof(e, 10.) for e in energies])
     groups = []
     for mass, resonance in [(56, 50.), (57, 54.)]:
