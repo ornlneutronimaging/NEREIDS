@@ -281,6 +281,26 @@ A truthy return from `progress(done, total, statistic)` requests cancellation. I
 
 Regenerate the defaults page from an installed build with `python -c 'from nereids.analysis import defaults; print(defaults.markdown(), end="")' > docs/guide/src/defaults.md`.
 
+### Compare cached evaluations
+
+Call `nereids.analysis.compare_libraries(fit)` on a single fit or a replayed
+map pixel from `report.pixel(row, column, dataset=data)`. It reads only the
+local cache. Each member lists missing libraries,
+parse warnings, errors and the library files whose SHA-256 matches the fit.
+An empty comparison list means fewer than two usable evaluations.
+If no readable cached file matches the fitted digest, the warning names
+the fitted library when known. A missing digest means identity is unknown.
+
+For each library pair the report gives the largest absolute differences in
+total and capture cross sections, in barns. It shows both values, the energy,
+and the signed difference (second minus first). Equal absolute differences
+select the highest sampled energy. Cold samples use all available
+line centres and offsets of ±0.5 and ±1 width within each retained interval.
+The Doppler comparison uses the fitted free-gas effective temperature and
+retained detector centres. Bins use their time midpoints. The comparison
+does not average over bins, fold the instrument response or refit the data.
+It leaves the original report and its uncertainty estimates unchanged.
+
 ## Single-Spectrum Fitting
 
 ### Transmission Data
