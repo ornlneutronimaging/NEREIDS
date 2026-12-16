@@ -71,7 +71,9 @@ list covers all fitted pixels. Inspect a replayed pixel for its own list.
 Map results expose `error_summary`. Its `counts` group lists the number
 of pixels in each error class by parameter, with extra counts for each
 term that caused withholding. Several terms can affect the same pixel.
-`lines` contains the text used in the GUI and the Markdown report.
+`lines` contains the same sentences in Python, the GUI, MCP and the
+Markdown report. When several limits affect one error, the sentence
+names them together. Each contributor counts once in the mean.
 
 A mean includes finite values from converged pixels even when no usable
 error is available. The summary counts those contributors separately.
@@ -83,7 +85,9 @@ For counts and transmission maps, `pixel_checks.shape` records the likelihood ri
 above and below each free density and temperature, after one bounded
 adjustment of the other parameters. A rise outside [4/1.2², 4×1.2²] or an
 unavailable probe gives a warning with the side. The warning describes
-shape and does not mean the error is wrong. It changes neither estimate
+shape and does not mean the error is wrong. A larger rise suggests a
+narrower range on that side and a smaller rise suggests a wider one.
+The check does not locate the endpoints. It changes neither estimate
 nor error. A missing error is recorded separately. A result without a
 warning has no coverage guarantee. The thresholds come from synthetic
 independent counts.
