@@ -21,14 +21,16 @@ pub use nereids_io::settings::{FitGroup, FitParameter as Param};
 pub use nereids_io::settings::{FitPath, FitSettings};
 pub mod comparison;
 mod counts;
+mod reference;
 mod report;
 mod run;
 mod support;
 mod transfer;
 mod transmission;
+pub use reference::calibrate;
 pub use report::*;
 pub use run::{
-    FlightPathReason, Isotopes, Progress, calibrate, fit, flight_path_reason, has_broadening, map,
+    FlightPathReason, Isotopes, Progress, fit, flight_path_reason, has_broadening, map,
     map_with_region, predict_bins, predict_pixel, predict_pixel_with_exclusions,
     requires_flight_path,
 };

@@ -400,6 +400,7 @@ fn propagate(
         errors,
         covariance,
         directions: dirs,
+        reference_terms: vec![],
     })
 }
 
@@ -411,13 +412,16 @@ pub(super) fn attach(input: &Inputs<'_>, fit: &mut FitReport, control: Option<&F
     let Some(control) = control else {
         return;
     };
-    let transfer = propagate(input, fit, control).unwrap_or_else(|reason| CalibrationTransfer {
-        status: if reason == CANCELLED {
-            reason.into()
-        } else {
-            format!("not included: {reason}")
-        },
-        ..Default::default()
-    });
+    let mut transfer =
+        propagate(input, fit, control).unwrap_or_else(|reason| CalibrationTransfer {
+            status: if reason == CANCELLED {
+                reason.into()
+            } else {
+                format!("not included: {reason}")
+            },
+            ..Default::default()
+        });
+    transfer.reference_terms =
+        crate::reference::effects(input, fit, transfer.status == CANCELLED, control);
     Arc::make_mut(&mut fit.provenance).calibration_transfer = transfer;
 }
