@@ -4,6 +4,8 @@ use nereids_physics::resolution::ResolutionError;
 mod fallback;
 mod linear;
 mod release;
+mod shape;
+pub(crate) use shape::check_shape;
 mod trust;
 
 use linear::Cholesky;
@@ -403,9 +405,12 @@ impl Scoring {
     }
 
     fn reduction(&self, counts: &[Option<u64>], means: &[f64]) -> (f64, f64) {
+        Self::gain(counts, &self.means, means)
+    }
+    fn gain(counts: &[Option<u64>], base: &[f64], means: &[f64]) -> (f64, f64) {
         let mut total = 0.;
         let mut magnitude = 0.;
-        for ((&y, &a), &b) in counts.iter().zip(&self.means).zip(means) {
+        for ((&y, &a), &b) in counts.iter().zip(base).zip(means) {
             let Some(y) = y else {
                 continue;
             };

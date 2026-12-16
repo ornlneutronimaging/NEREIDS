@@ -6,6 +6,25 @@ fn close(x: f64, y: f64) -> bool {
 }
 
 fn valid(c: &PixelChecks, terms: &[Estimate]) -> bool {
+    if let Some(shape) = &c.shape {
+        use crate::records::ShapeSide;
+        for (i, s) in shape.iter().enumerate() {
+            let Some(e) = terms.get(s.target) else {
+                return false;
+            };
+            let missing = e.standard_error.is_none_or(|v| v <= 0.);
+            if e.bound == Bound::Fixed
+                || !(e.name == "temperature" || e.name.starts_with("density of "))
+                || shape[..i].iter().any(|other| other.target == s.target)
+                || [&s.lower, &s.upper].iter().any(|side| {
+                    matches!(side, ShapeSide::MissingError) != missing
+                        || matches!(side,ShapeSide::Rise(x) if !x.is_finite())
+                })
+            {
+                return false;
+            }
+        }
+    }
     let n = c.interior.len();
     let v = &c.conditional_covariance;
     let free = |i: usize| terms.get(i).is_some_and(|e| e.bound == Bound::Free);
