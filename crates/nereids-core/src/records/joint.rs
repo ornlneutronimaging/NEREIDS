@@ -21,6 +21,14 @@ pub enum JointStop {
     Roundoff,
 }
 
+/// Local curvature cannot exclude a separate higher peak.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum JointMaximum {
+    Local,
+    #[default]
+    Unverified,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum JointValue {
     Estimate(f64),
@@ -44,6 +52,8 @@ pub struct JointPixel {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JointReport {
+    #[serde(default)]
+    pub maximum: JointMaximum,
     pub names: Vec<String>,
     pub data_do_not_determine: Vec<String>,
     pub no_counts: Vec<usize>,
@@ -271,6 +281,9 @@ impl JointReport {
                 .active_zero_means
                 .iter()
                 .any(|&i| i >= self.pixel_count || self.excluded.contains_key(&i))
+            || (self.maximum == JointMaximum::Local
+                && (self.termination != JointStop::Stationary
+                    || !self.active_zero_means.is_empty()))
             || self.score_norm < 0.
             || self
                 .accepted_steps

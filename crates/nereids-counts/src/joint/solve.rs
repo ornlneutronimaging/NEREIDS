@@ -8,6 +8,7 @@ use nereids_core::records::JointAcceptance;
 
 #[derive(Debug)]
 pub(super) enum Reason {
+    NotMaximum,
     Limit,
     NoProgress,
     NoProgressAtResolution,
@@ -38,6 +39,7 @@ impl From<CountsError> for Stop {
 }
 
 pub(super) struct Solution {
+    pub(super) verified: bool,
     pub(super) x: Matrix,
     pub(super) step: Step,
     pub(super) termination: CountsTermination,
@@ -173,7 +175,21 @@ impl Layout {
                 if !deviance.is_finite() {
                     return Err(fail(Reason::Model(CountsError::NumericalRange), None));
                 }
+                let verified = if done {
+                    self.maximum(&full, &t, &step, &evaluate)
+                        .map_err(|pixel| Stop {
+                            reason: Reason::NotMaximum,
+                            x: vec![],
+                            deviance: Some(deviance),
+                            pixel,
+                            iterations,
+                            excluded: vec![],
+                        })?
+                } else {
+                    false
+                };
                 return Ok(Solution {
+                    verified,
                     unresolved,
                     accepted_steps,
                     x: full,
@@ -316,6 +332,7 @@ impl Layout {
 
 pub(crate) fn check_solve() {
     use Role::*;
+    super::curvature::check();
     let p = Parameter {
         initial: 0.,
         lower: f64::NEG_INFINITY,
@@ -467,6 +484,7 @@ pub(crate) fn check_solve() {
     let fit = solve(1.).unwrap();
     assert_eq!(fit.iterations, 1);
     assert_eq!(fit.termination, CountsTermination::Stationary);
+    assert!(fit.verified);
     assert_eq!(fit.x[0], [2e-6]);
     let shorter = solve(2.).unwrap();
     assert_eq!(shorter.x[0], [1e-6]);
@@ -480,6 +498,7 @@ pub(crate) fn check_solve() {
             })
         })
         .unwrap();
+    assert!(!stuck.verified);
     assert_eq!(stuck.termination, CountsTermination::Roundoff);
     let layout = Layout::new(&[p, p], 1, &[Pixel, Pixel]).unwrap();
     let valley = layout.solve(vec![vec![100.; 2]], &ctl, |_, x| {

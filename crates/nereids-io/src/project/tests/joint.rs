@@ -31,6 +31,7 @@ pub(super) fn round_trip() {
     m.max_shift.fill(0.);
     m.max_pre_origin_fraction = None;
     let joint = JointReport {
+        maximum: crate::records::JointMaximum::Unverified,
         names: vec![key, "slope".into()],
         roles: vec![JointRole::Pixel, JointRole::Shared],
         fixed: vec![],

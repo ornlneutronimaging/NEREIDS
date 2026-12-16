@@ -3,7 +3,7 @@ use crate::CountPrediction;
 use crate::{ActiveBound, CountsTermination};
 use nereids_core::records::JointArchive;
 use nereids_core::records::{
-    Bound, GridDiagnostics, JointPixel, JointReport, JointStop, JointValue,
+    Bound, GridDiagnostics, JointMaximum, JointPixel, JointReport, JointStop, JointValue,
 };
 
 fn bounds(active: &[Option<ActiveBound>]) -> Vec<Bound> {
@@ -98,6 +98,11 @@ pub(in crate::joint) fn fit(
         });
     }
     Ok(JointReport {
+        maximum: if s.verified {
+            JointMaximum::Local
+        } else {
+            JointMaximum::Unverified
+        },
         names,
         data_do_not_determine: shared_unresolved,
         no_counts: pixels
@@ -245,6 +250,7 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     let m = fit(&pixels, &cfg, &cal, &roles, &FitControl::new(100)).unwrap();
     let bytes = serde_json::to_vec(&JointArchive::V1(m)).unwrap();
     let JointArchive::V1(m) = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(m.maximum, JointMaximum::Unverified);
     assert_eq!(m.accepted_steps.as_ref().unwrap().len(), m.iterations);
     let mut invalid = m.clone();
     invalid.accepted_steps = Some(vec![]);
