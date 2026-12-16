@@ -393,7 +393,7 @@ pub(super) fn replay(
     missing: Option<&[bool]>,
 ) -> Result<(), AnalysisError> {
     let measured = observed
-        .then(|| spectrum(input.dataset, &report.selection))
+        .then(|| dataset::masked_spectrum(input.dataset, &report.selection, &input.excluded))
         .transpose()?;
     let groups = groups(input)?;
     let mut layout = layout(input, &map.domain_excluded)?;
@@ -584,9 +584,16 @@ pub(super) fn map(
                     "Supply paired sample and open-beam cubes with the same dimensions.".into(),
                 ));
             }
-            for frame in sample.outer_iter().chain(open_beam.outer_iter()) {
+            for (i, frame) in sample
+                .outer_iter()
+                .enumerate()
+                .chain(open_beam.outer_iter().enumerate())
+            {
                 valid.retain(|&p| {
-                    if let Err(error) = nereids_io::reduce::check_signal(frame[p]) {
+                    if !input.excluded[i]
+                        && !omitted(i, p)
+                        && let Err(error) = nereids_io::reduce::check_signal(frame[p])
+                    {
                         crate::report::store_pixel(out, p, Err(error.into()));
                         return false;
                     }
@@ -654,14 +661,14 @@ pub(super) fn map(
         &control,
         |i| {
             let (y, x) = valid[i];
-            let data = spectrum(input.dataset, &Selection::Pixel(y, x))
-                .map_err(|_| TransmissionError::InvalidInput)?;
             let mut flags = input.excluded.clone();
             if let Some(cube) = excluded {
                 for (j, flag) in flags.iter_mut().enumerate() {
                     *flag |= cube[[j, y, x]];
                 }
             }
+            let data = dataset::masked_spectrum(input.dataset, &Selection::Pixel(y, x), &flags)
+                .map_err(|_| TransmissionError::InvalidInput)?;
             Ok((data.values, data.uncertainty, Some(flags)))
         },
         |i, data, f| {
@@ -783,18 +790,5 @@ pub fn detectability<K>(
     (results, errors)
 }
 
-pub(super) fn predict_bins(input: &Inputs, level: usize) -> Result<(Vec<f64>, f64), AnalysisError> {
-    let config = TransmissionConfig {
-        pre_origin_limit: input.settings.pre_origin_limit,
-        groups: &groups(input)?,
-        layout: layout(input, &[])?,
-    };
-    predict_with_support(
-        &input.times,
-        input.edges.as_deref(),
-        input.dataset.incident_flux.as_deref(),
-        &config,
-        level,
-    )
-    .map_err(|e| fit_failure(input, e))
-}
+mod prediction;
+pub(super) use prediction::predict_bins;
