@@ -287,6 +287,16 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             ));
         }
     });
+    if let Some(r) = report {
+        if state.inspecting_map() {
+            for line in nereids_analysis::presentation::fit(r).summary {
+                ui.label(line);
+            }
+            ui.weak("See Residuals for pixel checks and error details.");
+        } else {
+            result_notes(ui, nereids_analysis::presentation::fit(r));
+        }
+    }
     ui.add_space(6.);
     egui::Grid::new("fit_parameters")
         .num_columns(5)
@@ -440,13 +450,6 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 ui.label(note);
             }
         }
-        for err in &r.provenance.calibration_transfer.errors {
-            ui.label(format!(
-                "Calibration SE for {} · {}",
-                err.name,
-                q::NUMBER.value(err.standard_error)
-            ));
-        }
     }
     if let Some(r) = report
         && r.bound_parameters().next().is_some()
@@ -539,6 +542,10 @@ pub(super) fn calibration_summary(
     cal: &nereids_physics::calibration::Calibration,
 ) {
     use nereids_physics::calibration::CalibrationRole;
+    result_notes(
+        ui,
+        nereids_analysis::presentation::calibration(cal.reference_support.as_ref()),
+    );
     let errors = nereids_analysis::calibration::standard_errors(cal);
     for (role, label, value, unit) in [
         (
@@ -563,5 +570,18 @@ pub(super) fn calibration_summary(
             },
         };
         ui.label(format!("{label}: {detail} {unit}"));
+    }
+}
+
+pub(crate) fn result_notes(ui: &mut egui::Ui, notes: nereids_analysis::presentation::ResultNotes) {
+    for line in notes.summary {
+        ui.label(line);
+    }
+    if !notes.details.is_empty() {
+        ui.collapsing("Checks and error details", |ui| {
+            for line in notes.details {
+                ui.label(line);
+            }
+        });
     }
 }

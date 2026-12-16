@@ -24,6 +24,7 @@ pub use nereids_io::settings::{FitPath, FitSettings};
 pub mod comparison;
 mod counts;
 mod inventory;
+pub mod presentation;
 mod reference;
 mod report;
 pub mod residual;
