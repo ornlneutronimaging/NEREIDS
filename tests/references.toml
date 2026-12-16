@@ -2211,3 +2211,8 @@ tier = "slow"
 kind = "closed-form"
 tier = "slow"
 source = "Beer-Lambert attenuation at 0.00035 atoms/barn on a single Breit-Wigner line. Independent Poisson variables sum to a Poisson variable with their summed rate."
+
+["nereids-counts::model_tests::region_control::paired_regions"]
+tier = "slow"
+kind = "other-implementation"
+source = "Profiling a beam for a ratio r gives the conditional binomial score (S−rO)/(1+r) for log r and information (S+O)r/(1+r)^2. A variable line shape and 16 nonempty bins give independent log amplitude and density columns. The independent dense inverse and padded-sum checks are specified in tests/support/dependence.md."
