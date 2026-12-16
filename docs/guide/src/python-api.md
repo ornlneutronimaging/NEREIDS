@@ -79,6 +79,15 @@ error is available. The summary counts those contributors separately.
 effects and temperature retry details. `error_notes` explains the reasons.
 An absent record means the checks were not evaluated.
 
+For counts maps, `pixel_checks.shape` records the likelihood rise two errors
+above and below each free density and temperature, after one bounded
+adjustment of the other parameters. A rise outside [4/1.2², 4×1.2²] or an
+unavailable probe gives a warning with the side. The warning describes
+shape and does not mean the error is wrong. It changes neither estimate
+nor error. A missing error is recorded separately. A result without a
+warning has no coverage guarantee. The thresholds come from synthetic
+independent counts.
+
 For both fitting paths, `bound_parameters` lists the names of free parameters that ended at a lower or upper bound. They have no standard error. When `errors_conditional` is true, the other errors assume those parameters are held at the reported values. These fields also appear on replayed pixels, analysis reports and in calibration statistics.
 
 `degrees_of_freedom` subtracts every declared free parameter from the included bin count, including parameters at bounds or with zero sensitivity. The minimum is zero. Counts use one observation per informative sample and open-beam pair. Without detector background templates, pairs with both counts zero contribute no information.
