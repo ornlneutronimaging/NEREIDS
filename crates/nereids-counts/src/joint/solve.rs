@@ -164,18 +164,14 @@ impl Layout {
                 progress: &|_, d, s| (control.progress)(iter, d, s),
                 ..*control
             };
-            let t = match ordered(&phase, 0, fit.x.len(), |i| {
-                evaluate(i, &fit.x[i]).map(Terms::summary)
-            }) {
-                Ok(t) => t,
-                Err((
-                    _,
-                    Reason::Model(CountsError::InvalidBin { .. } | CountsError::NumericalRange),
-                )) => return Ok(()),
-                Err(e) => return Err(failed(e)),
-            };
+            let t = ordered(&phase, 0, fit.x.len(), |i| match evaluate(i, &fit.x[i]) {
+                Ok(t) => Ok(Some(t.summary())),
+                Err(CountsError::InvalidBin { .. } | CountsError::NumericalRange) => Ok(None),
+                Err(e) => Err(e),
+            })
+            .map_err(failed)?;
             fit.verified = self
-                .maximum(&fit.x, &t, &fit.step, &phase, evaluate)
+                .maximum(&fit.x, |i| t[i].as_ref(), &fit.step, &phase, evaluate)
                 .map_err(failed)?;
         }
         Ok(())

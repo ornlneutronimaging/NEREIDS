@@ -31,33 +31,54 @@ impl Entry {
     }
 }
 
-fn reduce(h: &mut Block, n: usize) -> Result<bool, ()> {
-    let mut clear = true;
+fn entry(h: &Block, i: usize, j: usize) -> Entry {
+    h[i.max(j)][i.min(j)]
+}
+
+fn project(h: &mut Block, inward: &[f64], n: usize) -> Result<Vec<usize>, ()> {
+    let mut keep = vec![];
     for k in 0..n {
         let p = h[k][k];
         if p.value < -p.error {
             return Err(());
         }
-        if !p.value.is_finite() || !p.error.is_finite() || p.value <= p.error {
-            clear = false;
-            for j in k + 1..n {
-                let c = h[j][k];
-                let q = h[j][j];
-                if c.value.abs() - c.error > (p.value + p.error).sqrt() * (q.value + q.error).sqrt()
-                {
-                    return Err(());
-                }
-            }
+        if inward[k] != 0. || !p.value.is_finite() || !p.error.is_finite() || p.value <= p.error {
+            keep.push(k);
             continue;
         }
-        for i in k + 1..h.len() {
-            for j in k + 1..=i {
-                let adjustment = Entry::quotient(h[i][k], h[j][k], p);
+        // Retain uncertain pivots through elimination of the other free terms.
+        let ids: Vec<_> = keep.iter().copied().chain(k + 1..h.len()).collect();
+        for (r, &i) in ids.iter().enumerate() {
+            for &j in &ids[..=r] {
+                let adjustment = Entry::quotient(entry(h, i, k), entry(h, j, k), p);
                 h[i][j].add(adjustment);
             }
         }
     }
-    Ok(clear)
+    keep.extend(n..h.len());
+    Ok(keep)
+}
+
+fn pairs(h: &Block, keep: &[usize], inward: &[f64]) -> Result<(), ()> {
+    let upper = |i: usize| (h[i][i].value + h[i][i].error).sqrt();
+    for (r, &i) in keep.iter().enumerate() {
+        if h[i][i].value < -h[i][i].error {
+            return Err(());
+        }
+        for &j in &keep[..r] {
+            let c = entry(h, i, j);
+            let sign = inward[i] * inward[j];
+            let cross = if sign == 0. {
+                -c.value.abs()
+            } else {
+                sign * c.value
+            };
+            if cross + c.error < -upper(i) * upper(j) {
+                return Err(());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn score(t: &Terms, j: usize) -> Entry {
@@ -142,6 +163,10 @@ fn column(
     Some(b)
 }
 
+fn side_sign(side: ActiveBound) -> f64 {
+    if side == ActiveBound::Lower { 1. } else { -1. }
+}
+
 fn strict(a: ActiveBound, g: Entry) -> bool {
     match a {
         ActiveBound::Lower => g.value < -g.error,
@@ -151,34 +176,44 @@ fn strict(a: ActiveBound, g: Entry) -> bool {
 }
 
 impl Layout {
-    pub(super) fn maximum(
+    pub(super) fn maximum<'a>(
         &self,
         x: &Matrix,
-        t: &[Terms],
+        current: impl Fn(usize) -> Option<&'a Terms> + Sync,
         s: &Step,
         control: &crate::FitControl<'_>,
         evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync,
     ) -> Result<bool, (Option<usize>, Reason)> {
-        let mut clear = s.domain.is_empty();
+        let complete = (0..x.len()).all(|i| current(i).is_some());
+        let mut clear = complete && s.domain.is_empty();
         let mut weak = vec![];
         let mut common = vec![];
         for (k, &j) in self.shared.iter().enumerate() {
-            if s.domain.iter().any(|&(i, a)| t[i].linear[a][j] != 0.) {
+            if !complete
+                || s.domain
+                    .iter()
+                    .any(|&(i, a)| current(i).unwrap().linear[a][j] != 0.)
+            {
                 continue;
             }
             if let Some(side) = s.active[k] {
                 let mut g = Entry::default();
-                for p in t {
-                    g.add(score(p, j));
+                for i in 0..x.len() {
+                    g.add(score(current(i).unwrap(), j));
                 }
                 if strict(side, g) {
                     continue;
                 }
-                weak.push((None, j));
+                weak.push(side_sign(side));
+            } else {
+                weak.push(0.);
             }
             common.push(j);
         }
         let parts = ordered(control, 0, s.local.len(), |i| {
+            let Some(t) = current(i) else {
+                return Ok((vec![], false, vec![]));
+            };
             let l = &s.local[i];
             let mut weak = vec![];
             let mut clear = true;
@@ -187,28 +222,30 @@ impl Layout {
             for (k, &j) in self.local.iter().enumerate() {
                 if s.domain
                     .iter()
-                    .any(|&(r, a)| r == i && t[i].linear[a][j] != 0.)
+                    .any(|&(r, a)| r == i && t.linear[a][j] != 0.)
                 {
                     continue;
                 }
                 if let Some(side) = l.active[k] {
-                    if strict(side, score(&t[i], j)) {
+                    if strict(side, score(t, j)) {
                         continue;
                     }
-                    weak.push((Some(i), j));
-                } else if l.missing[k] {
+                    weak.push(side_sign(side));
+                } else {
+                    weak.push(0.);
+                }
+                if l.active[k].is_none() && l.missing[k] {
                     // Zero first derivative does not imply zero second derivative.
                     clear = false;
                 }
                 terms.push(j);
             }
-            let n = terms.len();
             terms.extend(&common);
             let mut h = vec![vec![Entry::default(); terms.len()]; terms.len()];
             for (k, &j) in terms.iter().enumerate() {
-                let scale = t[i].rows.iter().fold(0_f64, |v, r| v.hypot(r[j]));
+                let scale = t.rows.iter().fold(0_f64, |v, r| v.hypot(r[j]));
                 let unit = if scale > 0. { 1. / scale } else { 1. };
-                let Some(d) = column(&x[i], j, self.parameters[j], unit, &t[i], &eval) else {
+                let Some(d) = column(&x[i], j, self.parameters[j], unit, t, &eval) else {
                     for v in &mut h[k] {
                         v.error = f64::INFINITY;
                     }
@@ -229,68 +266,62 @@ impl Layout {
                     };
                 }
             }
-            Ok((terms, n, h, clear, weak))
+            Ok((h, clear, weak))
         })?;
-        let mut blocks = vec![];
-        for (i, (terms, n, h, resolved, limits)) in parts.into_iter().enumerate() {
-            clear &= resolved;
-            weak.extend(limits);
-            for k in 0..n {
-                let inward = |a: usize| {
-                    let j = terms[a];
-                    weak.contains(&(Some(i), j))
-                        .then_some(if x[i][j] == self.parameters[j].lower {
-                            1.
-                        } else {
-                            -1.
-                        })
-                };
-                let Some(u) = inward(k) else { continue };
-                for j in 0..k {
-                    let Some(v) = inward(j) else { continue };
-                    let upper = |p: Entry| (p.value + p.error).sqrt();
-                    let c = h[k][j];
-                    if u * v * c.value + c.error < -upper(h[k][k]) * upper(h[j][j]) {
-                        return Err((Some(i), Reason::NotMaximum));
-                    }
-                }
-            }
-            blocks.push((terms, n, h));
-        }
-        let test = |only: Option<(Option<usize>, usize)>| {
-            let keep = |id| only.is_none() || only == Some(id) || !weak.contains(&id);
-            let m = common.iter().filter(|&&j| keep((None, j))).count();
+        let m = common.len();
+        let test = |restrict: bool| {
             let mut reduced = vec![vec![Entry::default(); m]; m];
+            let mut pending = vec![];
             let mut positive = true;
-            for (i, (terms, n, h)) in blocks.iter().enumerate() {
-                let ids: Vec<_> = terms
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(k, &j)| keep(((k < *n).then_some(i), j)).then_some(k))
-                    .collect();
-                let mut h: Block = ids
-                    .iter()
-                    .map(|&k| ids.iter().map(|&j| h[k][j]).collect())
-                    .collect();
-                let n = ids.len() - m;
-                positive &= reduce(&mut h, n).map_err(|_| Some(i))?;
+            for (i, (h, resolved, local)) in parts.iter().enumerate() {
+                positive &= resolved;
+                let n = local.len();
+                let mut h = h.clone();
+                let mut signs = local.clone();
+                if !restrict {
+                    signs.fill(0.);
+                }
+                let ids = project(&mut h, &signs, n).map_err(|_| Some(i))?;
+                let saved = &ids[..ids.len() - m];
+                if !saved.is_empty() {
+                    pairs(&h, saved, &signs).map_err(|_| Some(i))?;
+                    positive = false;
+                    pending.push((h.clone(), saved.to_vec(), signs));
+                }
                 for (row, b) in reduced.iter_mut().zip(&h[n..]) {
                     for (c, v) in row.iter_mut().zip(&b[n..]) {
                         c.add(*v);
                     }
                 }
             }
-            positive &= reduce(&mut reduced, m).map_err(|_| None)?;
-            Ok(positive)
-        };
-        match test(None) {
-            Ok(v) => clear &= v,
-            Err(pixel) if weak.len() <= 1 => return Err((pixel, Reason::NotMaximum)),
-            Err(_) => {
-                // With one weak limit either a direction or its negative points inward.
-                for id in weak.iter().copied() {
-                    test(Some(id)).map_err(|i| (i, Reason::NotMaximum))?;
+            let mut signs = weak.clone();
+            if !restrict {
+                signs.fill(0.);
+            }
+            let mut global = reduced.clone();
+            let ids = project(&mut global, &signs, m).map_err(|_| None)?;
+            pairs(&global, &ids, &signs).map_err(|_| None)?;
+            if m != 0 {
+                for (h, saved, local) in pending {
+                    let n = local.len();
+                    let mut block = reduced.clone();
+                    let mut sides = signs.clone();
+                    for (k, &i) in saved.iter().enumerate() {
+                        let mut row = h[n..].iter().map(|r| r[i]).collect::<Vec<_>>();
+                        row.extend(saved[..=k].iter().map(|&j| entry(&h, i, j)));
+                        block.push(row);
+                        sides.push(local[i]);
+                    }
+                    let ids = project(&mut block, &sides, m).map_err(|_| None)?;
+                    pairs(&block, &ids, &sides).map_err(|_| None)?;
                 }
+            }
+            Ok(positive && ids.is_empty())
+        };
+        match test(false) {
+            Ok(true) => (),
+            _ => {
+                test(true).map_err(|pixel| (pixel, Reason::NotMaximum))?;
                 clear = false;
             }
         }
@@ -354,29 +385,89 @@ pub(super) fn check() {
     let step = local.step(&two, &both).unwrap();
     assert_eq!(
         local
-            .maximum(&two, &both, &step, &control, eval)
+            .maximum(&two, |i| Some(&both[i]), &step, &control, eval)
             .map_err(rejected),
         Err(Some(1))
     );
-    let corner = Layout::new(&[Parameter { lower: 0., ..p }; 2], 0, &[Role::Pixel; 2]).unwrap();
-    for c in [-2., 2.] {
+    assert_eq!(
+        local
+            .maximum(
+                &two,
+                |i| (i == 1).then_some(&both[i]),
+                &step,
+                &control,
+                eval
+            )
+            .map_err(rejected),
+        Err(Some(1))
+    );
+    let bound = Parameter { lower: 0., ..p };
+    let check = |roles: &[Role], parameters: &[Parameter], h: Matrix| {
+        let layout = Layout::new(parameters, 0, roles).unwrap();
         let eval = |_: usize, x: &[f64]| {
-            let mut t = Terms::zero(2);
-            t.score = vec![-x[0] - c * x[1], -c * x[0] - x[1]];
-            t.rows = vec![vec![1., 0., 0.], vec![0., 1., 0.]];
+            let mut t = Terms::zero(x.len());
+            t.score = h.iter().map(|row| -super::step::dot(row, x)).collect();
+            for i in 0..x.len() {
+                let mut row = vec![0.; x.len() + 1];
+                row[i] = 1.;
+                t.rows.push(row);
+            }
             Ok(t)
         };
-        let x = vec![vec![0.; 2]];
+        let x = vec![vec![0.; roles.len()]];
         let t = [eval(0, &x[0]).unwrap()];
-        let step = corner.step(&x, &t).unwrap();
-        assert_eq!(
-            corner
-                .maximum(&x, &t, &step, &control, eval)
-                .map_err(rejected),
-            if c < 0. { Err(Some(0)) } else { Ok(false) }
-        );
+        let step = layout.step(&x, &t).unwrap();
+        layout
+            .maximum(&x, |i| Some(&t[i]), &step, &control, eval)
+            .map_err(rejected)
+    };
+    let mixed = [Role::Pixel, Role::Shared];
+    assert_eq!(
+        check(&mixed, &[p, p], vec![vec![0., 2.], vec![2., 1.]]),
+        Err(None)
+    );
+    for roles in [[Role::Pixel; 2], mixed, [Role::Shared; 2]] {
+        for c in [-2., 2.] {
+            let saddle = Err((roles[1] == Role::Pixel).then_some(0));
+            assert_eq!(
+                check(&roles, &[bound; 2], vec![vec![1., c], vec![c, 1.]]),
+                if c < 0. { saddle } else { Ok(false) }
+            );
+            assert_eq!(
+                check(
+                    &roles,
+                    &[bound, Parameter { upper: 0., ..p }],
+                    vec![vec![1., c], vec![c, 1.]]
+                ),
+                if c > 0. { saddle } else { Ok(false) }
+            );
+        }
     }
+    assert_eq!(
+        check(
+            &[Role::Pixel, Role::Shared, Role::Shared],
+            &[p, bound, bound],
+            vec![vec![1., 1., 1.], vec![1., 1.5, 0.], vec![1., 0., 1.5]]
+        ),
+        Err(None)
+    );
     let x = vec![vec![0.; 2]; 2];
+    let layout = Layout::new(&[bound; 2], 0, &mixed).unwrap();
+    let eval = |i: usize, x: &[f64]| {
+        let mut t = Terms::zero(2);
+        let c = if i == 0 { -2. } else { 0. };
+        let q = if i == 0 { 1. } else { 9. };
+        t.score = vec![-x[0] - c * x[1], -c * x[0] - q * x[1]];
+        t.rows = vec![vec![1., 0., 0.], vec![0., 1., 0.]];
+        Ok(t)
+    };
+    let t = [eval(0, &x[0]).unwrap(), eval(1, &x[1]).unwrap()];
+    let step = layout.step(&x, &t).unwrap();
+    assert!(
+        layout
+            .maximum(&x, |i| Some(&t[i]), &step, &control, eval)
+            .unwrap()
+    );
     for cross in [0., 1., 2.] {
         let layout = Layout::new(&[p, p], 0, &[Role::Pixel, Role::Shared]).unwrap();
         let eval = |_: usize, x: &[f64]| {
@@ -394,7 +485,7 @@ pub(super) fn check() {
         .unwrap();
         let step = wall.step(&x, &t).unwrap();
         assert_eq!(
-            wall.maximum(&x, &t, &step, &control, eval)
+            wall.maximum(&x, |i| Some(&t[i]), &step, &control, eval)
                 .map_err(rejected),
             if cross > 1. {
                 Err(None)
@@ -404,7 +495,9 @@ pub(super) fn check() {
         );
         let s = layout.step(&x, &t).unwrap();
         assert_eq!(
-            layout.maximum(&x, &t, &s, &control, eval).map_err(rejected),
+            layout
+                .maximum(&x, |i| Some(&t[i]), &s, &control, eval)
+                .map_err(rejected),
             if cross > 1. {
                 Err(None)
             } else {
@@ -428,7 +521,9 @@ pub(super) fn check() {
             assert_eq!(s.lambda, 0.);
             let source = (role == Role::Pixel).then_some(0);
             assert_eq!(
-                layout.maximum(&x, &t, &s, &control, eval).map_err(rejected),
+                layout
+                    .maximum(&x, |i| Some(&t[i]), &s, &control, eval)
+                    .map_err(rejected),
                 Err(source)
             );
             let stop = layout
