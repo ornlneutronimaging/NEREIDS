@@ -113,7 +113,7 @@ The usable upper energy is the lowest limit among the sample nuclides. For each 
 
 A detector bin extending above that limit is invalid. Interior gaps still undergo the Doppler check. For a pulse constant above its last reference energy the omitted fraction is the bin average of the pulse survival at the delay from the limiting flight time.
 
-The reported fraction includes pre-origin mass, masked nodes and mass beyond the held grid at the final point. If it exceeds the limit, the fit rebuilds the layout there and repeats up to three times. A convergence error carries the last fraction and repeat count. An invalid beam flux at a retained node reports the receiving bin and incident flight time.
+The reported fraction includes pre-origin mass, masked nodes and mass beyond the held grid at the final point. If the fitted share exceeds the limit, counts fits can reselect nodes at the fitted temperature and pulse up to three times per refinement level. They refuse a result still over budget. The final share uses the fitted temperature, including on a convergence failure. A convergence error carries the last fraction and repeat count. An invalid beam flux at a retained node reports the receiving bin and incident flight time.
 
 
 ## Choosing a calibrant (important)

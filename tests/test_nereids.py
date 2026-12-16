@@ -389,8 +389,9 @@ def test_imperfect_counts_calibration():
 
 
 @pytest.mark.skipif(os.getenv("NEREIDS_FOIL_WIDTH") != "1", reason="slow: joint Gaussian calibration from a broad pulse")
-def test_broad_pulse_counts_calibration():
-    _check_imperfect_counts(0., 16., .7, 1.8)
+def test_broad_pulse_calibration():
+    from support.foil import check_transmission_restart
+    check_transmission_restart(*_check_imperfect_counts(0., 16., .7, 1.8))
 
 
 def _check_imperfect_counts(origin, length, timing, lifetime):
@@ -425,6 +426,7 @@ def _check_imperfect_counts(origin, length, timing, lifetime):
     assert abs(score) * np.sqrt(cal.as_dict()["covariance"][1][1]) < .001
     deviance = 2*np.sum(sample*np.log(sample/(total*p)) + beam*np.log(beam/(total*(1-p))))
     assert stats["deviance"] == pytest.approx(deviance, abs=1e-5)
+    return edges, sample, beam, isotopes
 
 
 def test_counts_moderator_probe_at_rate_boundary(iron):
