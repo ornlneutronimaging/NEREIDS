@@ -209,9 +209,18 @@ fn gaussian_widths_and_quadrature() {
     ] {
         let res = Resolution::Gaussian(g);
         let grid = working_grid(&energies, &res, &[], 0).unwrap();
-        let y = res
-            .broaden(&grid, &grid.extend_spectrum(&impulse).unwrap())
+        let nearest = res
+            .broaden_sampled(&energies, &impulse, SpectrumEnds::Nearest)
             .unwrap();
+        let supported = res
+            .broaden_sampled(&energies, &impulse, SpectrumEnds::Supported)
+            .unwrap();
+        assert_eq!(nearest.extensions.len(), 2);
+        assert_eq!(supported.unsupported_points, nearest.unsupported_points);
+        assert!(supported.values[0].is_nan() && supported.values[500].is_nan());
+        assert!(supported.extensions.is_empty());
+        let y = nearest.values;
+        assert_eq!(supported.values[250], y[250]);
         let variance = y
             .iter()
             .zip(&energies)
