@@ -10,6 +10,7 @@ repository.workspace = true
 hdf5 = ["nereids-io/hdf5"]
 
 [dependencies]
+libm.workspace = true
 thiserror.workspace = true
 nereids-core.workspace = true
 nereids-endf.workspace = true
