@@ -192,6 +192,7 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
     visit_transmission_pixels_scaled(axis, config, progress, region, control, false, read, sink)
 }
 
+/// Fit pixels using residual variance for the bound test when weights are relative.
 pub fn visit_transmission_pixels_scaled<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send>(
     axis: PixelAxis<'_>,
     config: &TransmissionConfig<'_>,
