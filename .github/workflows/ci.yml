@@ -68,20 +68,30 @@ jobs:
           end.compact
           workflow.fetch("env", {}).each { |key, value| commands << "export #{key}=#{value}" }
           setup = ['set -euo pipefail', 'echo "Python 3.11 or later is required." >&2',
-                   'exit 1', 'fi', 'cd "$(dirname "$0")/.."']
+                   'exit 1', 'fi', 'cd "$(dirname "$0")/.."', 'stage=$(mktemp -d)',
+                   %q{trap 'rm -rf -- "$stage"' EXIT}, 'if [[ $# == 0 ]]; then',
+                   'wheel=("$stage"/wheels/nereids-*.whl)', 'elif [[ $# == 2 && $1 == --wheel ]]; then',
+                   'wheel=("$2")', 'else', 'echo "Usage: scripts/check.sh [--wheel PATH]" >&2',
+                   'python3 -m zipfile -e "${wheel[@]}" "$stage/site"',
+                   'export PYTHONPATH="$stage/site${PYTHONPATH:+:$PYTHONPATH}"']
+          wheel_steps = {
+            'python3 -m maturin build -j 2 -i python3 --out "$stage/wheels"' =>
+              'python3 -m maturin build -j 4 -i python3 --out "$RUNNER_TEMP/wheels"',
+            'python3 scripts/check_python_stub.py --wheel "${wheel[@]}"' =>
+              'python3 scripts/check_python_stub.py --wheel "$RUNNER_TEMP"/wheels/nereids-*.whl'
+          }
           File.foreach("scripts/check.sh").with_index(1) do |line, number|
             command = line.strip
             next if command.empty? || command.start_with?("#") || setup.include?(command)
             command = command.sub(/\Aif ! (python3 -c .+) 2>\/dev\/null; then\z/, '\1')
             variants = [command, command.sub(/\Apython3 /, "python ")]
             variants << command.sub(/ -j 2\z/, " -j 4") if command.start_with?("cargo ")
-            if command == "python3 scripts/check_python_stub.py"
-              variants << command + ' --wheel "$RUNNER_TEMP"/wheels/nereids-*.whl'
-            end
+            variants = [wheel_steps.delete(command)] if wheel_steps.key?(command)
             index = commands.index { |run| variants.include?(run) }
             abort "scripts/check.sh:#{number}: missing from CI: #{command}" unless index
             commands.delete_at(index)
           end
+          abort "Missing local wheel steps: #{wheel_steps.keys.join(', ')}" unless wheel_steps.empty?
       - run: python3 scripts/check_sources.py
       - run: python3 scripts/check_comments.py
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
