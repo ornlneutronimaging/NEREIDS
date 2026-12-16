@@ -294,7 +294,13 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             }
             ui.weak("See Residuals for pixel checks and error details.");
         } else {
-            result_notes(ui, nereids_analysis::presentation::fit(r));
+            let mut notes = nereids_analysis::presentation::fit(r);
+            if !r.errors_scaled_by_residual_variance
+                && let Some(warning) = &r.weight_warning
+            {
+                notes.details.push(warning.clone());
+            }
+            notes_panel(ui, notes, Some(&r.provenance));
         }
     }
     ui.add_space(6.);
@@ -479,7 +485,10 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     if let Some(warning) = report.and_then(|r| r.low_count_warning.as_deref()) {
         ui.label(warning);
     }
-    if let Some(warning) = report.and_then(|r| r.weight_warning.as_deref()) {
+    if let Some(warning) = report
+        .filter(|r| state.inspecting_map() || r.errors_scaled_by_residual_variance)
+        .and_then(|r| r.weight_warning.as_deref())
+    {
         ui.label(warning);
     }
     if let Some(warning) = report.and_then(|r| r.region_warning.as_deref()) {
@@ -583,6 +592,14 @@ pub(super) fn calibration_summary(
 }
 
 pub(crate) fn result_notes(ui: &mut egui::Ui, notes: nereids_analysis::presentation::ResultNotes) {
+    notes_panel(ui, notes, None);
+}
+
+fn notes_panel(
+    ui: &mut egui::Ui,
+    notes: nereids_analysis::presentation::ResultNotes,
+    provenance: Option<&Arc<nereids_analysis::Provenance>>,
+) {
     for line in notes.summary {
         ui.label(line);
     }
@@ -590,6 +607,9 @@ pub(crate) fn result_notes(ui: &mut egui::Ui, notes: nereids_analysis::presentat
         ui.collapsing("Checks and error details", |ui| {
             for line in notes.details {
                 ui.label(line);
+            }
+            if let Some(p) = provenance.filter(|p| p.residual_screen.deficit.is_some()) {
+                cached_lines(ui, p);
             }
         });
     }
@@ -676,4 +696,47 @@ pub(super) fn reference_fields(
         &mut state.reference.sensitivities,
         "Compute shifts per 1% density and 1 K (extra fits)",
     );
+}
+
+pub(crate) fn cached_lines(ui: &mut egui::Ui, p: &Arc<nereids_analysis::Provenance>) {
+    use std::sync::{OnceLock, Weak};
+    type Lookup = (
+        Weak<nereids_analysis::Provenance>,
+        Arc<OnceLock<Vec<String>>>,
+    );
+    let key = egui::Id::new("residual line lookup");
+    let current = Arc::downgrade(p);
+    let last = ui.data(|d| d.get_temp::<Lookup>(key));
+    if let Some((source, output)) = last {
+        if let Some(lines) = output.get() {
+            if source.ptr_eq(&current) {
+                for line in lines {
+                    ui.label(line);
+                }
+            }
+        } else {
+            ui.spinner();
+            ui.label("Checking cached lines…");
+            return;
+        }
+    }
+    if ui.button("Inspect cached lines").clicked() {
+        let output = Arc::new(OnceLock::new());
+        let lookup: Lookup = (current, output.clone());
+        let ctx = ui.ctx().clone();
+        let input = p.clone();
+        let task = std::thread::Builder::new().spawn(move || {
+            let lines = nereids_analysis::residual::coincidences(&input, &[])
+                .map(|v| v.result_notes)
+                .unwrap_or_else(|e| vec![e.to_string()]);
+            let _ = output.set(lines);
+            ctx.request_repaint();
+        });
+        if task.is_err() {
+            let _ = lookup
+                .1
+                .set(vec!["Unable to start the cache lookup. Try again.".into()]);
+        }
+        ui.data_mut(|d| d.insert_temp(key, lookup));
+    }
 }

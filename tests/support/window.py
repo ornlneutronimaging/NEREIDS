@@ -41,12 +41,19 @@ def check_residuals(expected, pixel, group, settings):
     np.testing.assert_allclose(screen.deficit.interval_ev, [47., 50.])
     assert screen.independent_gaussian_union_bound == pytest.approx(6*np.exp(-2.),rel=1e-5)
     matches = nereids.analysis.residual_coincidences(result, control_maxima=[0., 1., 3.])
+    assert "47–50 eV" in " ".join(result.result_notes.details)
+    assert any("independent Gaussian" in s and "cannot identify" in s for s in result.result_notes.details)
+    assert any("50 eV (inside, isotope included in fit)." in s for s in matches["result_notes"])
+    assert not any("used in fit" in s or "matching evaluation in JENDL-5" in s for s in matches["result_notes"])
     assert matches["control_upper_rank"] == .5
     assert any(x["library"] == "JENDL-5" and x["energy_ev"] == 50.
-               and x["in_fit"] and x["width_ev"] == pytest.approx(.95) for x in matches["lines"])
+               and x["in_fit"] and not x["same_evaluation"] and x["width_ev"] == pytest.approx(.95) for x in matches["lines"])
     assert nereids.analysis.residual_coincidences(result)["control_upper_rank"] is None
     gap = nereids.analysis.Dataset.transmission(values, [.01] * 8, energies_ev=[10., 11., 12., 13., 43., 44., 45., 46.])
     assert nereids.analysis.fit(gap, pixel, [group], settings).provenance.residual_screen.trials == 2
     strong = nereids.analysis.Dataset.transmission(values, [.001] * 8, energies_ev=np.arange(47., 55.))
     bound = nereids.analysis.fit(strong, pixel, [group], settings).provenance.residual_screen
     assert bound.independent_gaussian_union_bound == pytest.approx(6*np.exp(-0.5*bound.deficit.score**2), rel=1e-5, abs=0.)
+    extreme = nereids.analysis.Dataset.transmission(values, [.0001] * 8, energies_ev=np.arange(47., 55.))
+    notes = nereids.analysis.fit(extreme, pixel, [group], settings).result_notes
+    assert any("below numerical precision" in s for s in notes.details)

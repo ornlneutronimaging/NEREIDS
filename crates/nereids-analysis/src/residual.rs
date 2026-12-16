@@ -130,6 +130,7 @@ pub(super) fn screen(input: &Inputs<'_>, fit: &FitReport) -> ResidualScreen {
 
 #[derive(Serialize)]
 pub struct Coincidences {
+    pub result_notes: Vec<String>,
     scope: &'static str,
     evaluations: usize,
     diagnostics: Vec<String>,
@@ -145,6 +146,7 @@ struct Line {
     width_ev: f64,
     separation_ev: f64,
     in_fit: bool,
+    same_evaluation: bool,
 }
 
 /// Lists cached lines overlapping the largest residual deficit.
@@ -162,6 +164,7 @@ pub fn coincidences(p: &Provenance, controls: &[f64]) -> Result<Coincidences, An
         ));
     }
     let mut result = Coincidences {
+        result_notes: vec![],
         scope: "Local cache only. Line coincidences are not identifications. Control rank requires exchangeable null spectra.",
         evaluations: 0,
         diagnostics: vec![],
@@ -208,10 +211,10 @@ pub fn coincidences(p: &Provenance, controls: &[f64]) -> Result<Coincidences, An
                 let features = CrossSectionPlan::new(&data)
                     .and_then(|plan| plan.features())
                     .map_err(|e| e.to_string())?;
-                Ok((data.isotope, features))
+                Ok((data.isotope, features, data.evaluation.sha256))
             };
             match read() {
-                Ok((isotope, features)) => {
+                Ok((isotope, features, digest)) => {
                     result.evaluations += 1;
                     for (e, w) in features {
                         if e > 0. && w >= 0. && e + w * 0.5 >= lo && e - w * 0.5 <= hi {
@@ -228,6 +231,13 @@ pub fn coincidences(p: &Provenance, controls: &[f64]) -> Result<Coincidences, An
                                     .max(e - d.interval_ev[1])
                                     .max(0.),
                                 in_fit: p.evaluations.iter().any(|m| m.isotope == isotope),
+                                same_evaluation: digest.as_deref().is_some_and(|id| {
+                                    !id.is_empty()
+                                        && p.evaluations.iter().any(|m| {
+                                            m.isotope == isotope
+                                                && m.evaluation.sha256.as_deref() == Some(id)
+                                        })
+                                }),
                             });
                         }
                     }
@@ -244,5 +254,43 @@ pub fn coincidences(p: &Provenance, controls: &[f64]) -> Result<Coincidences, An
             .then(a.isotope.cmp(&b.isotope))
     });
     result.diagnostics.sort();
+    let notes = &mut result.result_notes;
+    let count = result.evaluations;
+    notes.push(format!(
+        "Cached evaluations checked · {count}. Compare line centres inside the measured window."
+    ));
+    for line in &result.lines {
+        // Energy conversion can move a window edge by one representable step.
+        let position = if line.separation_ev <= f64::EPSILON * line.energy_ev {
+            "inside"
+        } else {
+            "outside, with overlapping width or response"
+        };
+        let included = if line.same_evaluation {
+            format!(
+                ", isotope included in fit, matching evaluation in {}",
+                line.library
+            )
+        } else if line.in_fit {
+            ", isotope included in fit".into()
+        } else {
+            String::new()
+        };
+        let energy = crate::presentation::number(6, line.energy_ev);
+        notes.push(format!(
+            "{} · {energy} eV ({position}{included}).",
+            line.isotope
+        ));
+    }
+    if result.lines.is_empty() {
+        notes.push("No overlapping lines in the evaluations checked.".into());
+    }
+    if d.response_ev.is_none() {
+        notes.push("Instrument response unavailable. Only the measured window was checked.".into());
+    }
+    let issues = result.diagnostics.len() - usize::from(d.response_ev.is_none());
+    if issues > 0 {
+        notes.push(format!("Cache or data warnings ({issues}). Check the local evaluations before drawing conclusions."));
+    }
     Ok(result)
 }
