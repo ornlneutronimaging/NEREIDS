@@ -8,7 +8,8 @@ fn obsolete_rml_cache_drops_only_its_isotope() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mixed-cache.nrd.h5");
     let iron = parse_endf(include_str!("../../../../tests/data/rml/Fe-56-lrf7.endf")).unwrap();
-    let expected = serde_json::to_value(&iron).unwrap();
+    let mut expected = serde_json::to_value(&iron).unwrap();
+    expected["evaluation"]["embedded"] = true.into();
     let project = ProjectSnapshot {
         schema_version: PROJECT_SCHEMA_VERSION.into(),
         flight_path_m: 15.3,

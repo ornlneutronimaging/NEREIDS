@@ -9,6 +9,38 @@ use serde::{Deserialize, Serialize};
 pub use settings::*;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum EvaluationSource {
+    #[default]
+    Unknown,
+    Synthetic,
+    Text,
+    Local,
+    Library,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Evaluation {
+    pub source: EvaluationSource,
+    pub embedded: bool,
+    pub library: Option<String>,
+    pub sha256: Option<String>,
+    pub mat: Option<u32>,
+    pub nlib: Option<u32>,
+    pub nmod: Option<u32>,
+    pub lis: Option<u32>,
+    pub liso: Option<u32>,
+    pub nfor: Option<u32>,
+    pub nver: Option<u32>,
+    pub lrel: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MemberEvaluation {
+    pub isotope: crate::types::Isotope,
+    pub evaluation: Evaluation,
+}
+
 pub const TEMPERATURE_MODEL: &str = "free-gas effective temperature";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -53,6 +85,10 @@ pub struct Provenance {
     pub temperature_model: String,
     #[serde(default)]
     pub scattering_limit: Option<ScatteringLimit>,
+    #[serde(default)]
+    pub evaluations: Vec<MemberEvaluation>,
+    #[serde(default)]
+    pub library_spread_assessed: bool,
     #[serde(default)]
     pub flux_weighting: String,
     #[serde(default)]
@@ -352,6 +388,10 @@ pub struct PredictionProvenance {
     pub temperature_model: String,
     #[serde(default)]
     pub scattering_limit: Option<ScatteringLimit>,
+    #[serde(default)]
+    pub evaluations: Vec<MemberEvaluation>,
+    #[serde(default)]
+    pub library_spread_assessed: bool,
     pub instrument: TransmissionInstrument,
     pub flight_path_m: Option<f64>,
 }

@@ -40,19 +40,20 @@ pub fn parse_endf_with_warnings(
         if !matches!((mf, mt), (1, 451) | (2, 151) | (3, 1..=999)) {
             continue;
         }
-        let mat = id(66, 70)?;
+        let mat = u32::try_from(id(66, 70)?).map_err(|_| invalid("negative MAT"))?;
         if material.replace(mat).is_some_and(|first| first != mat) {
             return Err(invalid("multiple materials"));
         }
         let section = sections.entry((mf, mt)).or_default();
-        if mf != 1 || section.is_empty() {
+        if mf != 1 || section.len() < 3 {
             section.push(line);
         }
     }
-    let info = sections
-        .remove(&(1, 451))
-        .map(|rows| parse_cont(&rows, &mut 0))
+    let header = sections.remove(&(1, 451)).unwrap_or_default();
+    let info = (!header.is_empty())
+        .then(|| parse_cont(&header, &mut 0))
         .transpose()?;
+    let evaluation = identity(text, material, &header)?;
     if info.as_ref().is_some_and(|head| head.l1 == 2) {
         return Err(invalid("LRP=2 reconstructed evaluations are unsupported"));
     }
@@ -128,11 +129,49 @@ pub fn parse_endf_with_warnings(
         }
     }
     Ok(ResonanceData {
+        evaluation,
         isotope,
         za,
         awr: head.c2,
         ranges,
         smooth,
+    })
+}
+
+// ENDF-102 §1.1, MF=1 MT=451.
+fn identity(
+    text: &str,
+    mat: Option<u32>,
+    rows: &[&str],
+) -> Result<nereids_core::records::Evaluation, EndfParseError> {
+    use nereids_core::records::{Evaluation, EvaluationSource};
+    use ring::digest::{SHA256, digest};
+    use std::fmt::Write;
+    let mut sha = String::with_capacity(64);
+    for byte in digest(&SHA256, text.as_bytes()).as_ref() {
+        write!(sha, "{byte:02x}").unwrap();
+    }
+    let field = |row: usize, column, name| {
+        rows.get(row)
+            .map(|line| {
+                let value = records::parse_endf_int(line, column)?;
+                u32::try_from(value).map_err(|_| invalid(&format!("negative {name}")))
+            })
+            .transpose()
+    };
+    Ok(Evaluation {
+        source: EvaluationSource::Text,
+        embedded: false,
+        library: None,
+        sha256: Some(sha),
+        mat,
+        nlib: field(0, 4, "NLIB")?,
+        nmod: field(0, 5, "NMOD")?,
+        lis: field(1, 2, "LIS")?,
+        liso: field(1, 3, "LISO")?,
+        nfor: field(1, 5, "NFOR")?,
+        nver: field(2, 5, "NVER")?,
+        lrel: field(2, 2, "LREL")?,
     })
 }
 

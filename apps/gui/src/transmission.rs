@@ -54,6 +54,7 @@ mod tests {
     #[test]
     fn fit_options_from_settings() {
         let data = ResonanceData {
+            evaluation: Default::default(),
             isotope: Isotope::new(26, 56).unwrap(),
             za: 26056,
             awr: 55.,

@@ -26,6 +26,7 @@ pub fn seeded_material() -> ResonanceData {
         centre += 2. + 4. * random();
     }
     ResonanceData {
+        evaluation: Default::default(),
         isotope: Isotope::new(73, 181).unwrap(),
         za: 73181,
         awr,

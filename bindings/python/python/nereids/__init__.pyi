@@ -337,37 +337,32 @@ class ResonanceData:
     @property
     def endf_library(self) -> str | None: ...
     @property
+    def evaluation(self) -> dict[str, Any]:
+        """Source, library, ENDF identifiers and SHA-256 of the input text when available."""
+    @property
     def a(self) -> int:
         """Mass number."""
-        ...
     @property
     def awr(self) -> float:
         """Atomic weight ratio."""
-        ...
     @property
     def l_values(self) -> list[int]:
         """Orbital angular momentum values (L) present in the data."""
-        ...
     @property
     def n_resonances(self) -> int:
         """Number of resonances (across all ranges and all formalisms)."""
-        ...
     @property
     def scattering_radius(self) -> float:
         """Effective scattering radius (fm)."""
-        ...
     @property
     def target_spin(self) -> float:
         """Target spin (I) of the first resonance range."""
-        ...
     @property
     def total_resonance_count(self) -> int:
         """Total resonance count across all ranges and formalisms."""
-        ...
     @property
     def z(self) -> int:
         """Atomic number."""
-        ...
 
 class RunHealth:
     """DASlogs-based run-health summary."""

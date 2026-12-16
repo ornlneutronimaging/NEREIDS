@@ -122,7 +122,7 @@ pub fn predict(
     .map_err(analysis_error)?;
     Ok(PredictionReport {
         predicted,
-        provenance: response.at_temperature(temp, energies)?,
+        provenance: response.at_temperature(temp, energies, materials, None)?,
     })
 }
 
@@ -752,13 +752,14 @@ pub fn detectability<K>(
             errors.push((name, AnalysisError::Input(message.into())));
             continue;
         }
+        let provenance = || response.at_temperature(temperature_k, energies, matrix, Some(&trace));
         let result = trace_detectability(&TraceConfig {
             window: &window,
             trace: &trace,
             trace_ppm,
         })
         .map_err(analysis_error)
-        .and_then(|m| Ok((m, response.at_temperature(temperature_k, energies)?)));
+        .and_then(|m| Ok((m, provenance()?)));
         match result {
             Ok((m, provenance)) => results.push((
                 name,

@@ -1,4 +1,5 @@
 import os
+import hashlib
 import sys
 from pathlib import Path
 
@@ -106,6 +107,29 @@ def test_load_endf(monkeypatch, tmp_path):
         (folder / "Fe-56.endf").write_bytes((DATA / "endf/parameters/Fe-56.endf").read_bytes())
         iron = nr.load_endf(26, 56, library="jeff3.3")
         assert iron.endf_library == "JEFF-3.3"
+        local = nr.load_endf_file(str(folder / "Fe-56.endf"))
+        digest = hashlib.sha256((folder / "Fe-56.endf").read_bytes()).hexdigest()
+        for item in (local, iron):
+            assert item.evaluation["sha256"] == digest
+            assert item.evaluation["mat"] == 2631 and item.evaluation["nmod"] == 1
+            assert item.evaluation["nlib"] == 0 and item.evaluation["nver"] is None
+        assert local.evaluation["source"] == "Local" and local.evaluation["library"] is None
+        assert iron.evaluation["library"] == "JEFF-3.3"
+        raw = (DATA / "endf/Hf-177.endf").read_bytes().replace(b"\r\n", b"\n")
+        crlf = raw.replace(b"\n", b"\r\n")
+        path = tmp_path / "hafnium.endf"
+        path.write_bytes(crlf)
+        hafnium = nr.load_endf_file(str(path))
+        assert hafnium.evaluation["sha256"] == hashlib.sha256(crlf).hexdigest()
+        assert hafnium.evaluation["mat"] == 7234
+        xs = nr.cross_sections(E, hafnium)["total"]
+        other = nr.cross_sections(E, iron)["total"]
+        assert xs.copy().provenance == xs.provenance
+        assert type(xs + other) is np.ndarray
+        assert type(np.stack([xs, other])) is np.ndarray
+        copy = xs.copy()
+        copy[:] += other
+        assert copy.provenance is None and xs.provenance is not None
         group = nr.IsotopeGroup.custom("Fe", [(26, 56, 1.)])
         group.load_endf(library="JEFF-3.3")
         data = nr.analysis.Dataset.transmission([.8] * 3, [.01] * 3, energies_ev=E, endf_library="endf8.0")
@@ -116,6 +140,8 @@ def test_load_endf(monkeypatch, tmp_path):
             settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
             fit = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [item], settings)
             assert fit.provenance.endf_library == "JEFF-3.3"
+            assert not fit.provenance.library_spread_assessed
+            assert fit.provenance.evaluations[0].evaluation.as_dict() == iron.evaluation
         assert data.endf_library == "ENDF/B-VIII.0"
         _check_subset(folder)
 
@@ -138,6 +164,17 @@ def _check_subset(folder):
         expected = np.exp(-.1 * (.05845 * 5 + .02119 * 11) / divisor)
         np.testing.assert_allclose(prediction.predicted, expected, rtol=1e-12)
         meta = prediction.provenance.groups[0].subset
+        assert [m.isotope.a for m in prediction.provenance.evaluations] == [54, 57]
+        assert len({m.evaluation.sha256 for m in prediction.provenance.evaluations}) == 2
+        data = nr.analysis.Dataset.transmission([expected] * 3, [.01] * 3, energies_ev=E)
+        settings = nr.analysis.defaults.fit(data, [(group, .09)])
+        settings.instrument = "None"
+        settings.spectrum.normalization = [nr.analysis.Param.fixed(v) for v in (1., 0., 0.)]
+        settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
+        fitted = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [group], settings)
+        for m, mass in zip(fitted.provenance.evaluations, [54, 57], strict=True):
+            assert m.isotope.a == mass
+            assert m.evaluation.sha256 == hashlib.sha256((folder / f"Fe-{mass}.endf").read_bytes()).hexdigest()
         assert meta.retained_fraction == pytest.approx(retained)
         assert meta.mode == mode and meta.omitted == [[26, 56], [26, 58]]
     for mode, scale in (("natural", .05845), ("renormalized", 1.)):
@@ -170,6 +207,8 @@ def _check_subset(folder):
         fitted = nr.analysis.map(data, [[True]], [group], settings)
         assert fitted.provenance.settings.spectrum.groups[0].subset.as_dict() == group.subset_info
         for report in (fit, fitted, fitted.pixel(0, 0), prediction):
+            assert [m.isotope.a for m in report.provenance.evaluations] == [54]
+            assert not report.provenance.library_spread_assessed
             assert report.provenance.temperature_model == "free-gas effective temperature"
         assert prediction.provenance.temperature_k == 0.
         assert fitted.pixel(0, 0).estimates[0].value == pytest.approx(.1)
@@ -459,6 +498,8 @@ def test_forward_model(iron):
         nr.forward_model(E, [(iron, .00015)], delta_e_us=.2)
     direct = nr.analysis.predict(E, [(iron, .00015)], temperature_k=0., resolution="none")
     assert direct.provenance.instrument == "None"
+    assert direct.provenance.evaluations[0].evaluation.source == "Synthetic"
+    assert direct.provenance.evaluations[0].evaluation.sha256 is None
     def predict(low, **response):
         return nr.analysis.predict(np.array([low, 5.2, 5.3]), [(iron, .00015)],
                                    temperature_k=0., **response).provenance.scattering_limit
