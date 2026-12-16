@@ -640,3 +640,32 @@ leaves the optimum unverified. Older records have the same default.
 The archive rejects a verified negative, nonfinite or excessive gain
 and verification attached to a round-off stop. Neither check rules out
 a better separate maximum.
+
+### Information and numerical independence
+
+For a column uncertainty δⱼ and triangular factor R, every perturbation
+with column norms at most δⱼ obeys
+
+    ‖E R⁻¹‖₂ ≤ Σ δⱼ ‖rowⱼ(R⁻¹)‖₂ = Σ δⱼ √Cⱼⱼ.
+
+A sum below one certifies independence within that budget. The budget
+is a first-order estimate. Each local column uses eight machine epsilons
+per original row times its norm. A projected column includes that cost
+times the scaled local triangular condition, summed in quadrature over
+pixels. Sequential rotations act on the projected norm. Allow eight
+epsilons per rotation, at most the shared dimension times the incoming
+row count, plus the square of the dimension for the last factorization.
+For accumulated allowance u the relative cost is u/(1 − u).
+
+For columns (10¹⁶, 0) and (10¹⁶, r) the errors are approximately 1/r.
+Both fit inside a box of width two at r = 20, but removing the second
+entry costs less than the column budget. At r = 100000 the certificate
+passes. Two identical columns constrain only their sum.
+
+Compare marginal errors before fixing limits with the box width. For
+an unbounded density use a change of ten in effective optical depth,
+a factor exp(−10) in the transmitted signal. Use the largest absolute
+log derivative of this signal across included bins. With constant
+cross section two the derivative has magnitude two. At unit weight
+a column of length one quarter has error four and reaches the threshold
+at sensitivity 2.5. A vanishing signal derivative gives no density scale.
