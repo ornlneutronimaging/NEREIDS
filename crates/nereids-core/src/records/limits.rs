@@ -129,6 +129,9 @@ pub enum RetryStatus {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PixelChecks {
+    /// Deviance above the conditional mean by more than three standard deviations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high_deviance: Option<bool>,
     #[serde(default)]
     pub shape: Option<Vec<ShapeCheck>>,
     /// Effective open counts per bin for a transmission weighting warning.
@@ -164,6 +167,7 @@ impl PixelChecks {
         Some(Self {
             shape,
             weight_counts: None,
+            high_deviance: None,
             bound_effects,
             temperature: retry.map_or(RetryStatus::Held, RetryStatus::Attempted),
             interior,

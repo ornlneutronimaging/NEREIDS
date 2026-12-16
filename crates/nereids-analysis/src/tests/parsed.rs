@@ -145,6 +145,36 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
         assert_eq!(fit.weight_warning, map.weight_warning);
         assert_eq!(fit.low_count_warning, weights::replay(&map, (0, 0)));
     }
+    {
+        let mut counts = dataset.clone();
+        counts.measurement = Measurement::Counts {
+            sample: Arc::new(Array3::from_shape_fn((32, 1, 1), |(i, _, _)| {
+                if i < 16 { 10. } else { 90. }
+            })),
+            open_beam: Arc::new(Array3::from_elem((32, 1, 1), 100.)),
+            exposure: Exposure::Override(1.),
+        };
+        let mut cfg = defaults::fit(settings.spectrum.groups.clone(), FitPath::Counts);
+        cfg.spectrum.temperature = Some(Param::Fixed(0.));
+        cfg.spectrum.normalization = defaults::normalization(false, false);
+        cfg.instrument = Some(TransmissionInstrument::NoBroadening);
+        let plane = map(
+            &counts,
+            &Array2::from_elem((1, 1), true),
+            &isotopes,
+            &cfg,
+            None,
+            &progress,
+        )
+        .unwrap();
+        assert_eq!(plane.checks(0, 0).unwrap().high_deviance, Some(true));
+        let mut snapshot = ProjectSnapshot::default();
+        snapshot.reports.map = Some(Arc::new(plane));
+        let stored = dir.path().join("deviance.h5");
+        save_project(&stored, &snapshot).unwrap();
+        let map = load_project(&stored).unwrap().reports.map.unwrap();
+        assert!(presentation::map(&map).cautions[0].starts_with("High deviance in 1 pixel."));
+    }
     let cal = calibrate(&dataset, &pixel, &isotopes, &settings, None, &progress).unwrap();
     let response = calibration::load(cal.calibration.clone()).unwrap();
     project.calibration = Some(cal.calibration.clone());

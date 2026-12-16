@@ -125,6 +125,11 @@ def check_subset(folder, energies, data_dir, caplog):
         assert screen.linear_gaussian_union_bound == 1.
         matches = nr.analysis.residual_coincidences(result, control_maxima=[0., 1., 3.])
         assert "47–50 eV" in " ".join(result.result_notes.details)
+        loud = nr.analysis.Dataset.transmission(values, [.001] * 8, energies_ev=np.arange(47., 55.))
+        notes = nr.analysis.fit(loud, pixel, [group], settings).result_notes
+        assert notes.cautions[0].startswith("High χ²")
+        assert "47–50 eV" in notes.cautions[1]
+        assert not any("Data below model" in s for s in notes.details)
         assert any("cannot identify" in s for s in result.result_notes.details)
         assert any("50 eV (inside" in s for s in matches["result_notes"])
         assert matches["control_upper_rank"] == .5
