@@ -367,11 +367,25 @@ nearest resolved line in its interval, with ties going to the lower energy.
 The mean, RMS and largest absolute residual use the stated weighting.
 Small residuals on reference lines cannot verify the assumed pulse elsewhere.
 
-Analysis reports expose `result_notes.summary` and `result_notes.details`.
-The fit and map convenience functions return these lists in a `result_notes`
-dictionary. Calibration statistics and MCP results use the same dictionary.
-The GUI shows the summary above **Checks and error details**. The Markdown
-map report includes both lists.
+Read `result_notes.cautions` first, then `result_notes.details`. The fit and
+map convenience functions, calibration statistics and MCP results return
+these two lists in a `result_notes` dictionary. The Markdown map report
+includes both. The GUI shows the cautions above **Optimizer converged**.
+That label describes the optimizer, not the agreement with the data.
+
+A fit more than three standard deviations above its reference leads with
+a caution and the window of largest deficit, when available. Otherwise the
+window stays under **Checks and error details**. Weighted transmission uses
+the χ² reference for the remaining degrees of freedom. Paired counts use
+the conditional binomial deviance reference without a fitting adjustment.
+Unweighted fits, stops at round-off and fits without a reference are
+excluded. The map counts flagged pixels. For count maps the saved pixel
+check `high_deviance` is absent when unavailable, including in older files.
+
+The GUI keeps the calibration contribution visible. Contributions below
+1 % of the statistical error are described by this limit. The numerical
+errors remain in `provenance.calibration_transfer.errors` and
+`provenance.calibration_transfer.reference_terms` in Python and MCP.
 
 Compare the sample intervals with the measured reference intervals and
 the energy range sampled by the instrument response. A gap between reference
