@@ -51,6 +51,7 @@ pub enum CrossSectionError {
         range_index: usize,
     },
     InvalidData(&'static str),
+    InvalidFlags(String),
     InvalidRadius(String),
     WidthUnderflow(String),
     Derivative(String),
@@ -106,7 +107,8 @@ impl std::fmt::Display for CrossSectionError {
                 f,
                 "resonance range {range_index} cannot be evaluated at {energy_ev} eV"
             ),
-            Self::InvalidRadius(reason)
+            Self::InvalidFlags(reason)
+            | Self::InvalidRadius(reason)
             | Self::WidthUnderflow(reason)
             | Self::Derivative(reason) => f.write_str(reason),
             Self::InvalidData(reason) => f.write_str(reason),
@@ -332,6 +334,28 @@ impl<'a> CrossSectionPlan<'a> {
                 || range.energy_high < range.energy_low
             {
                 return Err(CrossSectionError::InvalidData("invalid resonance interval"));
+            }
+            let invalid = |reason: String| {
+                CrossSectionError::InvalidFlags(format!(
+                    "{}-{} File 2 range [{}, {}] eV: {reason}",
+                    data.isotope.element_symbol().unwrap_or("?"),
+                    data.isotope.a(),
+                    range.energy_low,
+                    range.energy_high
+                ))
+            };
+            let nro = u8::from(range.ap_table.is_some());
+            let naps = range.naps;
+            if !matches!((nro, naps), (0, 0 | 1) | (1, 0..=2)) {
+                return Err(invalid(format!("unsupported NRO={nro}, NAPS={naps}")));
+            }
+            if range.formalism == ResonanceFormalism::RMatrixLimited && nro == 1 {
+                return Err(invalid("LRF=7 requires NRO=0".into()));
+            }
+            if let Some(urr) = &range.urr
+                && !matches!(urr.lrf, 1 | 2)
+            {
+                return Err(invalid(format!("unsupported unresolved LRF={}", urr.lrf)));
             }
             range
                 .validate_radii()
