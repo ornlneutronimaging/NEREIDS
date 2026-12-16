@@ -116,6 +116,12 @@ pub(in crate::joint) fn fit(
         fixed: values(&s.x[0], Role::Fixed),
         degrees_of_freedom: remaining - shared.len() as i64,
         shared,
+        active_zero_means: s
+            .step
+            .domain
+            .iter()
+            .map(|&(i, _)| r.roster.included[i])
+            .collect(),
         shared_bounds: bounds(&s.step.active),
         shared_covariance: s.step.common,
         pixels: rows,

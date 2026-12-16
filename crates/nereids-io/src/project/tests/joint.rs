@@ -35,6 +35,7 @@ pub(super) fn round_trip() {
         roles: vec![JointRole::Pixel, JointRole::Shared],
         fixed: vec![],
         shared: vec![0.],
+        active_zero_means: Default::default(),
         shared_bounds: vec![Bound::Free],
         shared_covariance: vec![vec![0.25]],
         pixels: vec![JointPixel {
@@ -85,8 +86,14 @@ pub(super) fn round_trip() {
     partial.excluded = [(1, "masked"), (2, "no counts"), (3, "masked")]
         .map(|(i, why)| (i, why.to_owned()))
         .into();
+    partial.active_zero_means.insert(0);
     let bytes = serde_json::to_vec(&JointArchive::V1(partial.clone())).unwrap();
     let JointArchive::V1(again) = serde_json::from_slice(&bytes).unwrap();
+    assert!(again.conditional());
+    assert_eq!(again.active_zero_means, partial.active_zero_means);
+    partial.active_zero_means.insert(1);
+    assert!(partial.validate().is_err());
+    partial.active_zero_means.remove(&1);
     assert_eq!(again.accepted_steps, partial.accepted_steps);
     assert_eq!(again.excluded, partial.excluded);
     assert_eq!(again.shared_pixel_count, 1);

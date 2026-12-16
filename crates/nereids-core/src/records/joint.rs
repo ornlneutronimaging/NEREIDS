@@ -50,6 +50,8 @@ pub struct JointReport {
     pub roles: Vec<JointRole>,
     pub fixed: Vec<f64>,
     pub shared: Vec<f64>,
+    #[serde(default)]
+    pub active_zero_means: std::collections::BTreeSet<usize>,
     pub shared_bounds: Vec<Bound>,
     pub shared_covariance: Vec<Vec<f64>>,
     pub pixels: Vec<JointPixel>,
@@ -81,10 +83,12 @@ pub struct JointReport {
 
 impl JointReport {
     pub fn conditional(&self) -> bool {
-        self.shared_bounds
-            .iter()
-            .chain(self.pixels.iter().flat_map(|p| &p.bound))
-            .any(|b| matches!(b, Bound::Lower | Bound::Upper))
+        !self.active_zero_means.is_empty()
+            || self
+                .shared_bounds
+                .iter()
+                .chain(self.pixels.iter().flat_map(|p| &p.bound))
+                .any(|b| matches!(b, Bound::Lower | Bound::Upper))
     }
     pub fn parameters(&self, index: usize) -> Option<Vec<f64>> {
         let p = self.pixels.binary_search_by_key(&index, |p| p.index).ok()?;
@@ -263,6 +267,10 @@ impl JointReport {
             || self.no_counts.windows(2).any(|v| v[0] >= v[1])
             || self.no_counts.iter().any(|&k| k >= self.pixel_count)
             || self.excluded.len().checked_add(self.pixels.len()) != Some(self.pixel_count)
+            || self
+                .active_zero_means
+                .iter()
+                .any(|&i| i >= self.pixel_count || self.excluded.contains_key(&i))
             || self.score_norm < 0.
             || self
                 .accepted_steps

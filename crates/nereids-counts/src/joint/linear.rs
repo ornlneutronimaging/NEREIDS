@@ -19,9 +19,15 @@ impl Layout {
                 .flat_map(|p| &p.linear)
                 .map(|a| a[j])
                 .sum::<f64>();
-            if g > 0. && p.lower == start {
+            let axial = || {
+                slice
+                    .iter()
+                    .flat_map(|p| &p.linear)
+                    .any(|a| a[j] * g > 0. && a.iter().filter(|&&v| v != 0.).count() == 1)
+            };
+            if g > 0. && (p.lower == start || axial()) {
                 Some(ActiveBound::Lower)
-            } else if g < 0. && p.upper == start {
+            } else if g < 0. && (p.upper == start || axial()) {
                 Some(ActiveBound::Upper)
             } else {
                 None
@@ -90,7 +96,10 @@ impl Layout {
 
 pub(super) fn validate(s: &Step, t: &[Terms]) -> Result<(), (Option<usize>, CountsError)> {
     for (i, (p, d)) in t.iter().zip(&s.delta).enumerate() {
-        if p.linear.iter().any(|a| dot(a, d) < 0.) {
+        if p.linear.iter().any(|a| {
+            let (end, noise) = super::domain::product(a, d);
+            end < -noise
+        }) {
             return Err((
                 Some(i),
                 CountsError::Unidentifiable("step outside the zero-mean domain"),

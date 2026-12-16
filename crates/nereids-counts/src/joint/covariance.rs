@@ -14,17 +14,21 @@ pub(super) struct Variance {
 
 impl Step {
     fn estimate(&self, value: f64) -> Option<Variance> {
-        (value.is_finite() && value >= 0.).then(|| Variance {
-            value,
-            conditional: self.conditional(),
+        (value.is_finite() && value >= 0. && (self.domain.is_empty() || value > 0.)).then(|| {
+            Variance {
+                value,
+                conditional: self.conditional(),
+            }
         })
     }
 
     pub(super) fn conditional(&self) -> bool {
-        self.active
-            .iter()
-            .chain(self.local.iter().flat_map(|l| &l.active))
-            .any(Option::is_some)
+        !self.domain.is_empty()
+            || self
+                .active
+                .iter()
+                .chain(self.local.iter().flat_map(|l| &l.active))
+                .any(Option::is_some)
     }
 
     pub(super) fn local_variance(&self, pixel: usize, term: usize) -> Option<Variance> {

@@ -153,10 +153,14 @@ impl Layout {
                         shared: step.active.clone(),
                         local: step.local.iter().map(|v| v.active.clone()).collect(),
                     };
-                    step = self
-                        .restricted(&at, &faces)
-                        .map_err(|(i, e)| fail(Reason::Model(e), i))?;
-                    step.lambda = check.lambda;
+                    if !check.domain.is_empty() {
+                        step = check;
+                    } else {
+                        step = self
+                            .restricted(&at, &faces)
+                            .map_err(|(i, e)| fail(Reason::Model(e), i))?;
+                        step.lambda = check.lambda;
+                    }
                     t = at;
                     finish = true;
                 }

@@ -48,6 +48,8 @@ impl Column {
         t: &[Terms],
         d: &Matrix,
         side: ActiveBound,
+        edges: &[super::domain::Edge],
+        prices: &[f64],
     ) -> Result<bool, (Option<usize>, CountsError)> {
         let mut sum = 0.;
         let mut bound = 0.;
@@ -73,6 +75,14 @@ impl Column {
                 sum -= a[self.index];
                 bound += a[self.index].abs();
                 count += 1;
+            }
+            for (&(pixel, j), &price) in edges.iter().zip(prices) {
+                if i == pixel {
+                    let v = price * t[i].linear[j][self.index];
+                    sum += v;
+                    bound += v.abs();
+                    count += 1;
+                }
             }
             if !bound.is_finite() || !sum.is_finite() {
                 return Err((Some(i), CountsError::NumericalRange));
@@ -139,13 +149,15 @@ impl Layout {
         let mut faces = self.linear_faces(x, t);
         let mut current = vec![vec![0.; self.parameters.len()]; t.len()];
         let mut offset = current.clone();
+        let mut edges = vec![];
         for iteration in 0..limit {
             let s = if iteration == 0 {
                 self.restricted(t, &faces)?
             } else {
                 self.restricted_at(t, &faces, &offset)?
             };
-            let s = self.linear_step(s, t)?;
+            let mut s = self.linear_step(s, t)?;
+            let prices = self.domain_step(&mut s, t, &edges)?;
             let mut alpha = 1.;
             let mut hits = vec![];
             for c in self.columns(x.len()) {
@@ -181,9 +193,14 @@ impl Layout {
                     hits.push((c, side, d));
                 }
             }
-            if !hits.is_empty() {
+            let blocked = super::domain::blocker(&s, t, &current, &mut alpha);
+            if !hits.is_empty() || blocked.is_some() {
                 for (a, b) in current.iter_mut().flatten().zip(s.delta.iter().flatten()) {
                     *a += alpha * (*b - *a);
+                }
+                if let Some(edge) = blocked {
+                    edges.push(edge);
+                    continue;
                 }
                 for (c, side, d) in hits {
                     *c.flag(&mut faces) = Some(side);
@@ -192,10 +209,15 @@ impl Layout {
                 }
                 continue;
             }
+            if let Some(k) = prices.iter().position(|&mu| mu < 0.) {
+                edges.remove(k);
+                current = s.delta;
+                continue;
+            }
             let mut release = None;
             for c in self.columns(x.len()) {
                 if let Some(side) = *c.flag(&mut faces)
-                    && c.inward(t, &s.delta, side)?
+                    && c.inward(t, &s.delta, side, &edges, &prices)?
                 {
                     release = Some(c);
                     break;
@@ -203,6 +225,34 @@ impl Layout {
             }
             let Some(c) = release else {
                 super::linear::validate(&s, t)?;
+                if t.iter().any(|p| !p.linear.is_empty()) {
+                    for c in self.columns(t.len()) {
+                        let i = c.pixel.unwrap_or(0);
+                        let j = c.index;
+                        let p = self.parameters[j];
+                        if c.flag(&mut faces).is_some()
+                            && s.delta[i][j] == 0.
+                            && x[i][j] != p.lower
+                            && x[i][j] != p.upper
+                        {
+                            let ids = c.pixel.map_or(0..t.len(), |k| k..k + 1);
+                            if let Some(edge) = ids.into_iter().find_map(|k| {
+                                t[k].linear
+                                    .iter()
+                                    .position(|a| {
+                                        a[j] != 0. && a.iter().filter(|&&v| v != 0.).count() == 1
+                                    })
+                                    .map(|r| (k, r))
+                            }) {
+                                s.domain.push(edge);
+                                match c.pixel {
+                                    Some(k) => s.local[k].active[c.term] = None,
+                                    None => s.active[c.term] = None,
+                                }
+                            }
+                        }
+                    }
+                }
                 return Ok(s);
             };
             *c.flag(&mut faces) = None;
@@ -237,6 +287,7 @@ impl Layout {
 }
 
 pub(crate) fn check_faces() {
+    super::domain::check();
     check_blocking();
     enumerate_boxes();
     use Role::*;

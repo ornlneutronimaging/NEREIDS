@@ -14,6 +14,7 @@ pub(super) struct Step {
     pub(super) active: Vec<Option<ActiveBound>>,
     pub(super) delta: Matrix,
     pub(super) lambda: f64,
+    pub(super) domain: Vec<super::domain::Edge>,
 }
 
 #[derive(Clone)]
@@ -111,6 +112,7 @@ impl Layout {
             active: faces.shared.clone(),
             delta,
             lambda: a.lambda,
+            domain: vec![],
         })
     }
 }
