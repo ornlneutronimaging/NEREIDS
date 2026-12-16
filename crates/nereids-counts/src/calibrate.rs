@@ -328,7 +328,7 @@ impl PoissonModel for CalibrationModel<'_> {
         self.data.background.iter().any(Option::is_some)
     }
     fn bins(&self, _: &[Option<u64>]) -> usize {
-        self.data.informative_bins()
+        self.data.informative_bins(self.config)
     }
     fn singular_information(&self, columns: &[usize]) -> PoissonError {
         crate::fit::singular_parameters(self.parameter_names, columns)
@@ -557,7 +557,7 @@ fn fit_reference(
     let observed = data.observed();
     crate::fit::check_observations(
         bounds.iter().map(|(lo, hi)| lo < hi),
-        data.informative_bins(),
+        data.informative_bins(config),
         || parameter_names.clone(),
     )?;
     model.parameter_names = &parameter_names;

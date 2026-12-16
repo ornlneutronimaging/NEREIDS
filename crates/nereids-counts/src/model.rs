@@ -772,13 +772,7 @@ impl CountsModel<'_> {
             .residuals
             .into_iter()
             .enumerate()
-            .map(|(i, r)| {
-                (data.included(i)
-                    && (data.open[i] > 0
-                        || data.sample[i] > 0
-                        || data.background.iter().any(Option::is_some)))
-                .then_some(r)
-            })
+            .map(|(i, r)| data.informative(i, self.config).then_some(r))
             .collect())
     }
 }
