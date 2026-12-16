@@ -30,3 +30,6 @@ pub use nereids_physics::resolution::{GaussianParams, Resolution};
 
 #[cfg(test)]
 mod joint;
+
+#[cfg(test)]
+mod dependence;

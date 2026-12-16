@@ -653,4 +653,5 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     };
     assert_eq!(spread(0.5, 0.5), 2_f64.sqrt());
     assert_eq!(spread(1., -1.), 40_f64.sqrt());
+    crate::joint::influence::check(dense);
 }
