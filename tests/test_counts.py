@@ -62,6 +62,11 @@ def _calibration_transfer():
     assert len(counts.provenance.first_collision.bins) == len(t)
     paired, = counts.provenance.calibration_transfer.errors
     assert paired.standard_error > 0.
+    for result, error in [(r, term), (counts, paired)]:
+        summary = result.error_summary
+        assert summary["estimates"][0]["calibration_se"] == error.standard_error
+        assert summary["calibration_status"] == result.provenance.calibration_transfer.status
+    assert counts.error_summary["estimates"][0]["robust_method"] == "Robust SE (sensitivity)"
     for change in [dict(active_bounds=["Lower", None]), dict(covariance=[[1., 1.], [1., 1.]])]:
         refused = fit(calibration=cal | change).provenance.calibration_transfer
         assert not refused.errors and "unreliable" in refused.status
@@ -267,6 +272,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     kwargs["temperature_k"] = 293.6
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
     assert fit.normalization[0] == pytest.approx(0.4)
+    assert any("two included" in (row["robust_reason"] or "") for row in fit.error_summary["estimates"])
     for box, hits in [(None, ["normalization coefficient 1"]), ((.5, 1.5), [])]:
         args = dict(kwargs, b0_bounds=box)
         result = nereids.fit_counts([80], [100], edges, [], **args)
@@ -284,6 +290,10 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     stopped_fit = nereids.fit_counts(sample, beam, *args, **geometry)
     assert (stopped_fit.termination, stopped_fit.iterations, stopped_fit.normalization[0]) == ("roundoff", 0, 1.)
     mapped = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, **geometry)
+    paired = stopped_fit.error_summary
+    assert paired["sensitivity"]["provisional"]
+    assert any("Provisional" in note for note in paired["cautions"])
+    assert any(row["score_imbalance"] is not None for row in paired["estimates"])
     assert mapped.fits[0, 0].termination == "roundoff"
     assert (mapped.n_converged, mapped.n_failed, mapped.n_total) == (0, 0, 1)
     assert mapped.errors[0, 0] is None and not mapped.converged_map[0, 0]
@@ -632,6 +642,8 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
         mapped = analysis.map(data, analysis.Selection.region([]), project["isotopes"], settings)
         check = mapped.pixel(0, 0)
         assert check.pixel_checks.temperature == "Held"
+        row = check.error_summary["estimates"][0]
+        assert row["robust_se"] is None and "map pixels" in row["robust_reason"]
         variance = 1 / 800 + 1 / 1600
         assert check.pixel_checks.conditional_covariance == pytest.approx([variance])
         probe, = check.pixel_checks.shape
@@ -661,6 +673,32 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
                                                bin_edges_us=project["edges"], **options)
             np.testing.assert_equal(wrapped.predicted, result.predicted)
         assert wrapped._report.provenance.endf_library == result.provenance.endf_library
+        summary = result.error_summary
+        assert summary == wrapped.error_summary
+        first = summary["estimates"][0]
+        assert first["nominal_se"] == result.estimates[0].standard_error
+        if path == "counts":
+            assert first["nominal_method"] == "Poisson-model SE"
+            assert first["robust_se"] == result.counts.sensitivity.targets[0].robust_se
+            assert summary["sensitivity"]["bins"] == len(project["edges"]) - 1
+            assert any("confidence interval" in note for note in summary["cautions"])
+            assert not any("High deviance" in note for note in summary["cautions"])
+            bins = len(project["edges"]) - 1
+            beam = np.full(bins, 100)
+            split = np.where(np.arange(bins) < bins // 2, 10, 90)
+            poor = nereids.fit_counts(split, beam, project["edges"], c=1., **options)
+            caution = poor.error_summary["cautions"][0]
+            ratio = poor.statistic / poor.degrees_of_freedom
+            assert f"Deviance per degree of freedom is {ratio:.2f}" in caution
+            assert "depend on each other" in caution and "residuals" in caution
+            old = result.counts.sensitivity
+            del result.counts.sensitivity
+            legacy = result.error_summary["estimates"][0]
+            assert legacy["robust_se"] is None and legacy["robust_reason"] == "No stored count scores."
+            result.counts.sensitivity = old
+        else:
+            assert first["nominal_method"] == "Supplied-error SE"
+            assert first["robust_reason"].endswith("No count scores.")
         assert wrapped.statistic == result.statistic
         assert wrapped.densities == [result.estimates[0].value]
         assert wrapped.uncertainties == [result.estimates[0].standard_error]
