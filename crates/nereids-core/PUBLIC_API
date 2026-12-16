@@ -257,3 +257,14 @@ fn check(v: &nereids_core::records::JointInputs) -> bool { !v.pixels.is_empty() 
 ```rust
 fn check(v: &nereids_core::records::JointReport) -> bool { v.inputs.is_some() }
 ```
+## JointErrorCheck
+```rust
+use nereids_core::records::JointErrorCheck;
+let warning = JointErrorCheck::Profile { lower: None, upper: Some("density limit".into()) };
+```
+## error_checks
+```rust
+fn evaluated(p: &nereids_core::records::JointPixel, term: &str) -> bool {
+    p.error_checks.contains_key(term)
+}
+```

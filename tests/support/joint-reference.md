@@ -483,3 +483,23 @@ integer or floating-point bytes for detector data and JSON for evaluations.
 Replay requires matching inputs. It takes the temperature and pooled flux
 from the report. A record without input identity remains readable but
 cannot verify a replay.
+
+### Temperature and pixel uncertainty
+
+A joint map accepts a common temperature or a fixed temperature.
+Separate pixel temperatures are restricted to synthetic solver controls.
+A pixel with flat response weighting records the fallback count for its
+own mask, even when a different mask has fewer such bins.
+
+Absence of a pixel error assessment means unevaluated. A withheld error
+names the active terms that caused the decision. An unavailable error
+records the reason. Neither state removes the estimate or conditional
+covariance. A profile warning identifies the affected side and reason.
+These assessments describe likelihood shape and sensitivity to limits.
+They do not establish interval coverage.
+
+For a zero sample count, 100 open counts and open background 10,
+the fitted beam at ratio 2.2 is 100/3.2 − 10. With open background
+100 the beam is zero. For an empty open arm, 80 sample counts, sample
+background 7 and ratio 2, the beam is 80/3 − 7/2. A divergent ratio
+lets the fitted sample mean reach 80 with zero beam.
