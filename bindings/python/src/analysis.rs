@@ -721,7 +721,21 @@ fn _compare_libraries<'py>(
     record(py, &report)
 }
 
+#[pyfunction]
+fn _coincidences<'py>(
+    py: Python<'py>,
+    provenance: &str,
+    controls: Vec<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let p = parse(provenance)?;
+    let report: analysis::residual::Coincidences = py
+        .detach(move || analysis::residual::coincidences(&p, &controls))
+        .map_err(error)?;
+    record(py, &report)
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(_coincidences, m)?)?;
     m.add_function(wrap_pyfunction!(_compare_libraries, m)?)?;
     m.add("AnalysisError", m.py().get_type::<AnalysisError>())?;
     m.add_class::<_Dataset>()?;

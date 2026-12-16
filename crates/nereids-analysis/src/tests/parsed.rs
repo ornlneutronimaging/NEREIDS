@@ -136,6 +136,9 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let mut saved = load_project(&path).unwrap();
     assert_eq!(saved.load_notice, None);
     let reports = &saved.reports;
+    let screen = &reports.fit.as_ref().unwrap().provenance.residual_screen;
+    assert_eq!(screen.trials, 29 + 25 + 17 + 1);
+    assert_eq!(screen.units, "reported standard deviations");
     let transfer = &reports
         .fit
         .as_ref()

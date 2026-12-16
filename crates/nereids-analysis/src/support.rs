@@ -64,7 +64,7 @@ pub(super) fn point_bounds(c: &Calibration, energies: &[f64]) -> Option<(Interva
     Some(([grid.energies[0], grid.energies[right]], Some(mass(right)?)))
 }
 
-fn support(
+pub(super) fn support(
     input: &Inputs<'_>,
     c: &Calibration,
     keep: impl Fn(usize) -> bool,
