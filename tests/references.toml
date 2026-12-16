@@ -1007,7 +1007,7 @@ source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher varianc
 
 ["nereids-counts::poisson::tests::held_transmission"]
 kind = "closed-form"
-source = "At T = 1/2 both arm means equal phi. The reduced MLE is (O+S)/2 and its variance is phi/2."
+source = "At T = 1/2 both arm means equal phi. The reduced MLE is (O+S)/2 and its variance is phi/2. The independent unit-weight designs give variance 1 conditional and 2 after either single release, with released variance 1 for the bounded term. A duplicate column is singular."
 
 ["nereids-counts::reference::fitted_probabilities"]
 tier = "slow"
@@ -1415,7 +1415,7 @@ source = "Constant attenuation exp(-0.2) with exposure ratio two and per-arm add
 
 ["nereids-counts::model_tests::map_and_invalid_acquisitions"]
 kind = "closed-form"
-source = "A zero total provides no binomial information. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. Two completed fits report (2, 2). With three regions, cancellation before the last region retains two regional outcomes, including the masked region error."
+source = "A zero total provides no binomial information. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. At constant cross section 2 and zero slope the density variance is (1/160 + 1/200)/4. A decreasing log energy with increasing observed ratio pins the slope at zero. Two completed fits report (2, 2). With three regions, cancellation before the last region retains two regional outcomes, including the masked region error."
 
 ["nereids-physics::resolution::tests::prepared_rows_match_plain_at_window_edges"]
 kind = "consistency"
