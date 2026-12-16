@@ -72,7 +72,6 @@ class CountsFit:
     @property
     def error_summary(self) -> dict:
         """Return both standard errors, availability and fit cautions for each estimate."""
-        ...
     bound_parameters: list[str]
     errors_conditional: bool
     fitted_calibration: Calibration | None
@@ -482,7 +481,6 @@ class TransmissionFit:
     @property
     def error_summary(self) -> dict:
         """Return both standard errors, availability and fit cautions for each estimate."""
-        ...
     bound_parameters: list[str]
     errors_conditional: bool
     detected_count: int
@@ -654,15 +652,12 @@ def element_symbol(z: int) -> str | None:
     ...
 def energy_to_tof(energy_ev: float, flight_path_m: float) -> float:
     """Convert energy (eV) to time-of-flight (μs)."""
-    ...
 def predict_counts(bin_edges_us, expected_open, isotopes=None, *, refinement_level=0,
                    background=None, open_beam_background_shape=None, open_beam_background_scale=1.,
                    sample_background_shape=None, sample_background_scale=1., **kwargs) -> np.ndarray:
     """Predict the open and sample count spectra at the supplied beam and geometry."""
-    ...
 def predict_binned_transmission(bin_edges_us, isotopes=None, *, refinement_level=0, **kwargs) -> np.ndarray:
     """Predict the mean transmission in each detector bin at the supplied geometry."""
-    ...
 def fit_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, background: list[float | tuple[float, float, float]] | None=None,
@@ -671,7 +666,6 @@ def fit_counts(
     sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
 ) -> CountsFit:
     """Fit paired one-dimensional count spectra in increasing detector-time order."""
-    ...
 def fit_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
@@ -684,10 +678,8 @@ def forward_model(
     delta_e_us: float | None = None, groups: list[tuple[IsotopeGroup, float]] | None = None,
 ) -> NDArray[np.float64]:
     """Compute transmission for a sample of isotopes or isotope groups."""
-    ...
 def intervals_intersect(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> list[tuple[float, float]]:
     """Intersect two lists of half-open time intervals."""
-    ...
 def intervals_where(
     times: NDArray[np.float64] | list[float], values: NDArray[np.float64] | list[float], duration_s: float,
     min_value: float | None = None, max_value: float | None = None,

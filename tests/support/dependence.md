@@ -51,3 +51,16 @@ An eight-row, nine-column field contains one complete aligned eight-by-eight
 block and one extra column to estimate intensity against. Removing an
 interior time position deletes two of 127 consecutive pairs. The extra
 column cannot contribute a second block. A larger block has no support.
+
+## Reading regional errors
+
+The summary follows the estimate order. A single included bin gives
+no two-lag pairs. A round-off termination carries the signed score
+imbalance, even when no two-lag error is available. The paired count
+record identifies its projected score, method, version and excluded
+positions. The parent report supplies the region, measured axis,
+calibration, flux, fit settings, bounds, observations and grid.
+
+Transmission has no count scores. A saved fit without a sensitivity
+record retains its original nominal errors. Neither case supplies a
+robust error. The two columns use the same units as the estimate.

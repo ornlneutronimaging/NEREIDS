@@ -260,6 +260,23 @@ result = nereids.fit_counts(
 
 Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Each bin has an independent incident count profiled from both arms. The response average includes the normalized transmission and the additive floor. `CountsFit.background` holds the five floor coefficients and `fitted_background` holds the open and sample count-template multipliers.
 
+For a spectrum or region, read `fit.error_summary` on either fitting interface.
+Each entry in `estimates` pairs the Poisson-model SE with a robust SE or
+the reason it is unavailable. The latter measures sensitivity to dependence
+between counts over two time lags. It can be smaller than the Poisson error.
+Neither error establishes interval coverage. Check the fit quality and
+active terms before interpreting either. Transmission fits show their
+supplied or residual-scaled errors and have no count scores.
+
+The sensitivity record contains the included bin count, excluded positions,
+available pairs, number of interior terms, variance multiplier and weights.
+Effective bins measure the concentration of information for a particular
+estimate. Sparse controls averaged 4.5–6.4 or 14.4–26.3 effective bins.
+Coverage failed in tests at lengths 16 and 64. No safe minimum is known.
+When a limit binds, the remaining errors are conditional on that limit.
+On a provisional fit, inspect the signed score imbalance in target units.
+A missing score record on replay leaves the robust error unavailable.
+
 Check `CountsFit.termination` or the counts calibration statistics key `termination`.
 A stationary score gives `"stationary"`. A stop at deviance round-off before score convergence gives `"roundoff"` and retains the estimates.
 For a map, `fits[row, column]` retains that result, `converged_map` is false and `errors` has no entry for it.

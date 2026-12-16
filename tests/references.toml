@@ -1,5 +1,5 @@
 "tests/test_nereids.py::test_readers_release_gil" = { kind = "closed-form", source = "A runnable Python thread can execute during native file reads." }
-"tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native arrays preserve integer detector values in acquisition order." }
+"tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native arrays preserve integer detector values in acquisition order. Supplied transmission has no count scores. The embedded count report has one time position per edge interval and a missing sensitivity record gives no robust error." }
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
 
@@ -1464,7 +1464,7 @@ source = "A histogram with K bins has K+1 measured edges. Geometry is fixed in t
 
 ["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
 kind = "closed-form"
-source = "With two billion open counts and sixteen excess sample counts, the relative normalization step is 8e-9 and the scaled score is about 2.53e-4. For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region has no transmission information. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains one pixel. Completion reports (3, 3) and callback exceptions propagate to the caller."
+source = "With two billion open counts and sixteen excess sample counts, the relative normalization step is 8e-9 and the scaled score is about 2.53e-4. This is a provisional result. One time position cannot contain a lag-two pair. For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region has no transmission information. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains one pixel. Completion reports (3, 3) and callback exceptions propagate to the caller."
 
 ["tests/test_counts.py::test_joint_density_temperature_coverage"]
 tier = "slow"
