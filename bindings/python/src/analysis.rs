@@ -748,12 +748,15 @@ fn _coincidences<'py>(
     record(py, &report)
 }
 
+mod scores;
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_coincidences, m)?)?;
     m.add_function(wrap_pyfunction!(_compare_libraries, m)?)?;
     m.add("AnalysisError", m.py().get_type::<AnalysisError>())?;
     m.add_class::<_Dataset>()?;
     m.add_function(wrap_pyfunction!(_project_inputs, m)?)?;
+    m.add_function(wrap_pyfunction!(scores::_checked_scores, m)?)?;
     m.add_function(wrap_pyfunction!(_defaults, m)?)?;
     m.add_function(wrap_pyfunction!(_calibration_defaults, m)?)?;
     m.add_function(wrap_pyfunction!(_resolution, m)?)?;

@@ -225,7 +225,7 @@ fn embedded_project_matches_library_calls() {
         .join("../../apps/gui/tests/data/single-pixel.h5");
     let dir = tempfile::tempdir().unwrap();
     let copy = dir.path().join("single-pixel.h5");
-    std::fs::copy(fixture, &copy).unwrap();
+    std::fs::copy(&fixture, &copy).unwrap();
     let mut project = load_project(&copy).unwrap();
     project.transmission.instrument = Some(TransmissionInstrument::NoBroadening);
     project.counts.instrument = Some(TransmissionInstrument::NoBroadening);
@@ -688,6 +688,7 @@ fn embedded_project_matches_library_calls() {
     let pixel = Selection::Pixel(0, 4);
     assert!(fit(&corrupt, &pixel, &isotopes, c, None, &|_, _, _| false).is_err());
     assert!(fit(&corrupt, &pixel, &isotopes, t, None, &|_, _, _| false).is_err());
+    pooled::saved_scores(&fixture, &cf, dir.path());
     project.reports.fit = Some(Arc::new(tf));
     let path = dir.path().join("fit.h5");
     for settings in [t, c] {

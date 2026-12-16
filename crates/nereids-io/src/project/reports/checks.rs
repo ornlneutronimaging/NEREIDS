@@ -130,3 +130,13 @@ pub(super) fn map(m: &MapReport, i: usize, c: &PixelChecks) -> bool {
             .iter()
             .all(|&j| m.estimates[&m.names[j]].determined[p] == 1)
 }
+
+pub(super) fn diagnostics(f: &FitReport) -> [bool; 2] {
+    [
+        f.pixel_checks.as_ref().is_none_or(|c| fit(f, c)),
+        f.counts
+            .as_ref()
+            .and_then(|c| c.sensitivity.as_ref())
+            .is_none_or(|s| s.consistent(&f.estimates, &f.covariance_names, f.predicted.len())),
+    ]
+}

@@ -1,3 +1,4 @@
+mod sensitivity;
 use super::*;
 mod empty;
 use crate::model::CountsModel;
@@ -117,6 +118,7 @@ fn density_gain_and_log_transmission_variance() {
 #[test]
 fn sample_normalization_and_group_density() {
     crate::dependence::check();
+    sensitivity::check_region_error();
     let d = data(1);
     let c = calibration();
     let mut cfg = config();

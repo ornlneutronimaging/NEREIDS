@@ -362,3 +362,45 @@ fn projection_warnings(isotopes: &Isotopes, mut settings: FitSettings) {
     assert_eq!(n, 26);
     assert!((pooled / (bound * 13_f64.sqrt()) - 1.).abs() < 5e-4);
 }
+
+pub(super) fn saved_scores(fixture: &std::path::Path, fit: &FitReport, dir: &std::path::Path) {
+    use nereids_io::project::{read_project_review, save_project};
+    let mut data = load_project(fixture).unwrap();
+    let file = dir.join("score.h5");
+    data.reports.fit = Some(Arc::new(fit.clone()));
+    save_project(&file, &data).unwrap();
+    let mut bad = fit.clone();
+    let s = Arc::make_mut(bad.counts.as_mut().unwrap())
+        .sensitivity
+        .as_mut()
+        .unwrap();
+    assert!(s.consistent(&fit.estimates, &fit.covariance_names, fit.predicted.len()));
+    let mut broken = s.clone();
+    broken.pairs[1] = s.bins;
+    assert!(!broken.consistent(&fit.estimates, &fit.covariance_names, fit.predicted.len()));
+    broken = s.clone();
+    broken.targets.pop();
+    assert!(!broken.consistent(&fit.estimates, &fit.covariance_names, fit.predicted.len()));
+    s.targets[0].robust_se = Some(-1.);
+    data.reports.fit = Some(Arc::new(bad));
+    assert!(save_project(&dir.join("invalid.h5"), &data).is_err());
+    hdf5::File::open_rw(&file)
+        .unwrap()
+        .group("results/fit_report/counts/sensitivity/version")
+        .unwrap()
+        .attr("value")
+        .unwrap()
+        .write_scalar(&999u64)
+        .unwrap();
+    let full = load_project(&file).unwrap();
+    let review = read_project_review(&file, |p| defaults::fit(vec![], p)).unwrap();
+    for (notice, reports) in [
+        (full.load_notice, full.reports),
+        (review.notice, review.reports),
+    ] {
+        let saved = reports.fit.unwrap();
+        assert!(notice.unwrap().contains("diagnostic"));
+        assert_eq!(saved.predicted, fit.predicted);
+        assert!(saved.counts.as_ref().unwrap().sensitivity.is_none());
+    }
+}

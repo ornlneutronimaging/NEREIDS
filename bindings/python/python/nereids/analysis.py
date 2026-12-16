@@ -314,6 +314,16 @@ class FitReport(_Result):
     def __init__(self, **fields):
         fields.setdefault("pixel_checks", None)
         fields.setdefault("error_notes", [])
+        arms = fields.get("counts")
+        if arms and arms.get("sensitivity") is not None:
+            try:
+                checked = _native._checked_scores(_json(arms["sensitivity"]), _json(fields["estimates"]),
+                                                   fields.get("covariance_names", []), len(fields["predicted"]))
+            except (ValueError, TypeError, OverflowError, AnalysisError):
+                checked = None
+            if checked is None:
+                warnings.warn("Inconsistent count sensitivity omitted from the saved fit.", stacklevel=2)
+            fields["counts"] = dict(arms, sensitivity=checked)
         saved = fields.pop("fitted_calibration", None)
         self.fitted_calibration = Calibration.from_dict(saved) if saved else None
         self.statistic_kind, value = next(iter(fields.pop("statistic").items()))
