@@ -37,10 +37,17 @@ pub(super) fn update(mu: f64, a: &Terms, b: &Terms, d: &[f64]) -> f64 {
         .map(|row| dot(&row[..d.len()], d).powi(2))
         .sum::<f64>();
     let predicted = dot(&a.score, d) - 0.5 * curvature;
-    let actual = a.improvement(b);
+    let release = || if mu <= 4. * f64::EPSILON { 0. } else { mu / 4. };
     if predicted <= super::resolution(std::slice::from_ref(a)) {
+        if mu > 0. && predicted > 0. {
+            let gain = 0.5 * (dot(&a.score, d) + dot(&b.score, d));
+            if gain.is_finite() && gain > 0.75 * predicted {
+                return release();
+            }
+        }
         return mu;
     }
+    let actual = a.improvement(b);
     if actual < 0.25 * predicted {
         if mu > 0. {
             return 2. * mu;
@@ -54,7 +61,7 @@ pub(super) fn update(mu: f64, a: &Terms, b: &Terms, d: &[f64]) -> f64 {
             .sum::<f64>();
         (2. * (predicted - actual) / scale).clamp(f64::EPSILON.sqrt(), 1.)
     } else if actual > 0.75 * predicted {
-        if mu <= 4. * f64::EPSILON { 0. } else { mu / 4. }
+        release()
     } else {
         mu
     }
@@ -102,6 +109,17 @@ pub(super) fn check(l: &Layout) {
     assert_eq!(update(1., &a, &terms(0.75), &[0.05, 0.95]), 1.);
     assert_eq!(update(1., &a, &terms(0.60), &[0.05, 0.95]), 0.25);
     assert_eq!(update(1., &a, &terms(1.1), &[-0.1, 0.]), 1.);
+    let near = |score| Terms {
+        score: vec![score],
+        rows: vec![vec![1., score]],
+        observations: vec![(2., 1.)],
+        ..Terms::zero(1)
+    };
+    let small = near(1e-8);
+    assert_eq!(update(4., &small, &near(0.), &[1e-8]), 1.);
+    assert_eq!(update(4., &small, &near(-1e-8), &[1e-8]), 4.);
+    assert_eq!(update(4., &small, &near(1e-8), &[0.]), 4.);
+    assert_eq!(update(0., &small, &near(-1e-8), &[1e-8]), 0.);
     let joint = Layout::new(&[l.parameters[0]; 2], 1, &[Role::Pixel, Role::Shared]).unwrap();
     let fit = joint
         .solve(vec![vec![0., 0.]; 2], &FitControl::new(4), |i, x| {
