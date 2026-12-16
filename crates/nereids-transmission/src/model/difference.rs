@@ -93,7 +93,11 @@ impl TransmissionModel<'_> {
         let probe = |value| {
             let mut trial = p.to_vec();
             trial[j] = value;
-            self.evaluate(&trial, false, Some(geometry))
+            // Changing the detector clock leaves table knot energies unchanged.
+            let rebuild = self.edges.is_none()
+                && !self.source_breaks.is_empty()
+                && matches!(c.role, Role::TimeZero | Role::FlightPath);
+            self.evaluate(&trial, false, (!rebuild).then_some(geometry))
         };
         let mut samples = Vec::new();
         let mut domain = None;

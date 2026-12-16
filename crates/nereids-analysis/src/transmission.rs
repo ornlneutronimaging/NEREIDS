@@ -305,13 +305,7 @@ fn report(
     sigma: &[f64],
     f: TransmissionFit,
 ) -> FitReport {
-    let scaled = matches!(
-        input.dataset.measurement,
-        Measurement::Transmission {
-            uncertainty: Uncertainty::Unweighted,
-            ..
-        }
-    );
+    let scaled = input.unweighted();
     let statistic = Statistic::ChiSquare(f.chi_square);
     let variance = if scaled {
         statistic.reduced(f.degrees_of_freedom)
@@ -644,7 +638,8 @@ pub(super) fn map(
     let pooled = dataset::pooled_region(input, &valid, active.as_deref(), excluded)?;
     let invalid = coords.len() - valid.len();
     let domain = out.domain_excluded.clone();
-    let control = crate::run::parallel_control(input.settings, &|_, _, _| false);
+    let mut control = crate::run::parallel_control(input.settings, &|_, _, _| false);
+    control.relative_weights = input.unweighted();
     let (regional, held) = visit_transmission_pixels_with_spectrum(
         PixelAxis {
             count: valid.len(),
