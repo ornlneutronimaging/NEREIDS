@@ -72,3 +72,42 @@ calibration, flux, fit settings, bounds, observations and grid.
 Transmission has no count scores. A saved fit without a sensitivity
 record retains its original nominal errors. Neither case supplies a
 robust error. The two columns use the same units as the estimate.
+
+## Regional simulation
+
+Build the counts library test executable in release mode. Give its path
+to `python tests/_region_dependence.py`. Select one job with `--cell`
+and an index from 0 through 74. Each job uses 1,500 independent trials.
+A short run with `--trials 1` exercises the wiring only.
+
+The five spectra have 16, 64, 64, 1024 and 3072 equally spaced positions.
+The first two use an unbounded density and log amplitude with a total
+expected open count of 3, 30 or 300 per bin. The others sum 64 pixels
+at those intensities per pixel. Their synthetic optical depth is
+0.08 + d w / (x² + w²), with half-span and depth (7,8), (6,2) and
+(12,5). The width w is the exponential of a fitted log width. This
+is a controlled analytic response, independent of measured calibration.
+The truth has density and amplitude one, a flat baseline, unit width,
+zero additive floor and exposure ratio six. The bounded fits estimate a
+quadratic log baseline, density, log width and floor. The two separate
+fit targets are density and log width.
+
+The spatial law allocates 0.15 of the intensity to each overlapping
+two-by-two patch. An eight-by-eight field includes four corner, 28
+edge and 49 interior patch origins, with multiplicities 1, 2 and 4.
+The temporal law transfers 0.0385 times the lesser intensity to each
+directed diagonal link. The summed links have 98 double contributions
+and 56 singles per adjacent pair, plus four unmatched corner contributions
+at each endpoint. Compound events use independent Poisson means 0.4
+and 0.3 times the event rate with multiplicities one and two.
+
+For the fitted log ratio, multiply the conditional score by the design
+and the inverse of its weighted cross product on the fitted face.
+Convolve each resulting row with three ones, including the two end
+windows. Multiply its squared norm by B/(3(B−q)). On well-conditioned
+cases compare errors to relative tolerance 10⁻¹⁰ with an absolute
+rounding allowance from the norms of the loading and score. Compare
+paired coverage within three trial standard errors plus 0.002.
+The output retains all denominators, failure reasons, unavailable
+targets, conditional and provisional counts. The 0.9545 ± 0.02 band
+is reported separately from arithmetic agreement.
