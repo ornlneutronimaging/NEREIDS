@@ -65,6 +65,14 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
         )
         .create("domain_excluded")
         .map_err(error)?;
+    if !m.pixel_checks.is_empty() {
+        let data = serde_json::to_vec(&m.pixel_checks).map_err(error)?;
+        g.new_dataset_builder()
+            .with_data(&data)
+            .deflate(4)
+            .create("pixel_checks")
+            .map_err(error)?;
+    }
     if !m.parameter_names.is_empty() {
         let data = serde_json::to_vec(&m.parameter_names).map_err(error)?;
         g.new_dataset_builder()
@@ -121,7 +129,7 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
     store(&g, "reference_ev", &m.reference_ev)
 }
 
-pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
+pub(super) fn read(file: &hdf5::File, dropped: &mut usize) -> Result<Option<MapReport>, IoError> {
     if !file.link_exists("results/map_report") {
         return Ok(None);
     }
@@ -153,7 +161,18 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
     }
     let status_counts = crate::records::counts_by_status(&status).map_err(error)?;
     Ok(Some(MapReport {
-        pixel_checks: BTreeMap::new(),
+        pixel_checks: if g.link_exists("pixel_checks") {
+            g.dataset("pixel_checks")
+                .and_then(|d| d.read_raw::<u8>())
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_else(|| {
+                    *dropped += 1;
+                    BTreeMap::new()
+                })
+        } else {
+            BTreeMap::new()
+        },
         default_bound_parameters: if g.link_exists("default_bound_parameters") {
             super::fields::read(&g, "default_bound_parameters")?
         } else {

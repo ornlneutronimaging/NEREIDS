@@ -1,0 +1,103 @@
+use super::*;
+use crate::records::{Bound, PixelChecks, RetryStatus};
+
+fn close(x: f64, y: f64) -> bool {
+    x.is_finite() && y.is_finite() && (x - y).abs() <= 16. * f64::EPSILON * x.abs().max(y.abs())
+}
+
+fn valid(c: &PixelChecks, terms: &[Estimate]) -> bool {
+    let n = c.interior.len();
+    let v = &c.conditional_covariance;
+    let free = |i: usize| terms.get(i).is_some_and(|e| e.bound == Bound::Free);
+    if v.len() != n.saturating_mul(n)
+        || !c.interior.windows(2).all(|w| w[0] < w[1])
+        || !c.interior.iter().copied().all(free)
+        || terms
+            .iter()
+            .enumerate()
+            .any(|(i, e)| e.standard_error.is_some() && !c.interior.contains(&i))
+    {
+        return false;
+    }
+    for (i, &k) in c.interior.iter().enumerate() {
+        let d = v[i * n + i];
+        if !d.is_finite() || d < 0. || terms[k].standard_error.is_some_and(|s| !close(s, d.sqrt()))
+        {
+            return false;
+        }
+        for j in 0..i {
+            let x = v[i * n + j];
+            let scale = d.sqrt() * v[j * n + j].sqrt();
+            if !close(x, v[j * n + i]) || x.abs() > scale * (1. + 16. * f64::EPSILON) {
+                return false;
+            }
+        }
+    }
+    if !c.bound_effects.iter().all(|b| {
+        free(b.target)
+            && terms[b.target].standard_error.is_none()
+            && terms
+                .iter()
+                .any(|e| e.name == b.term && matches!(e.bound, Bound::Lower | Bound::Upper))
+    }) {
+        return false;
+    }
+    let varied = terms
+        .iter()
+        .any(|e| e.name == "temperature" && e.bound != Bound::Fixed);
+    match &c.temperature {
+        RetryStatus::Held => !varied,
+        RetryStatus::TooNarrow => varied,
+        RetryStatus::Attempted(t) => {
+            varied
+                && !t.skipped
+                && t.effective_k.is_finite()
+                && t.effective_k >= 0.
+                && t.requested_k.is_finite()
+                && t.requested_k >= 0.
+                && t.variance.is_none_or(|v| v.is_finite() && v >= 0.)
+                && (if t.replaced { &t.second } else { &t.first }).is_ok()
+                && t.compared_losses.is_none_or(|v| {
+                    t.first.is_ok() && t.second.is_ok() && v.iter().all(|x| x.is_finite())
+                })
+        }
+    }
+}
+
+pub(super) fn fit(f: &FitReport, c: &PixelChecks) -> bool {
+    if !valid(c, &f.estimates) {
+        return false;
+    }
+    if f.covariance.is_empty() && f.covariance_names.is_empty() {
+        return true;
+    }
+    let n = f.estimates.len();
+    f.covariance.len() == n
+        && f.covariance_names
+            .iter()
+            .eq(f.estimates.iter().map(|e| &e.name))
+        && f.covariance
+            .iter()
+            .enumerate()
+            .all(|(i, r)| r.len() == n && r[i].is_some() == c.interior.contains(&i))
+        && c.interior.iter().enumerate().all(|(i, &a)| {
+            c.interior.iter().enumerate().all(|(j, &b)| {
+                f.covariance[a][b]
+                    .is_some_and(|x| close(x, c.conditional_covariance[i * c.interior.len() + j]))
+            })
+        })
+}
+
+pub(super) fn map(m: &MapReport, i: usize, c: &PixelChecks) -> bool {
+    if i >= m.status.len() {
+        return false;
+    }
+    let p = (i / m.status.ncols(), i % m.status.ncols());
+    let Some(Ok(terms)) = m.pixel(p.0, p.1) else {
+        return false;
+    };
+    valid(c, &terms)
+        && c.interior
+            .iter()
+            .all(|&j| m.estimates[&m.names[j]].determined[p] == 1)
+}
