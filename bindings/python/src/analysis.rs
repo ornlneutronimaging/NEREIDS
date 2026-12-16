@@ -686,7 +686,33 @@ fn _project_inputs<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDi
     Ok(out)
 }
 
+#[pyfunction]
+fn _compare_libraries<'py>(
+    py: Python<'py>,
+    provenance: &str,
+    retained: Vec<bool>,
+    temperature_k: f64,
+    time_zero_us: Option<f64>,
+    flight_path_m: Option<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let p = parse(provenance)?;
+    let report: analysis::comparison::LibraryComparison = py
+        .detach(move || {
+            analysis::comparison::compare_libraries(
+                &p,
+                &retained,
+                temperature_k,
+                time_zero_us,
+                flight_path_m,
+            )
+        })
+        .map_err(error)?;
+    warn_scattering(py, report.scattering_limit.as_ref())?;
+    record(py, &report)
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(_compare_libraries, m)?)?;
     m.add("AnalysisError", m.py().get_type::<AnalysisError>())?;
     m.add_class::<_Dataset>()?;
     m.add_function(wrap_pyfunction!(_project_inputs, m)?)?;

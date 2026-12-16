@@ -19,6 +19,7 @@ pub use dataset::{
 
 pub use nereids_io::settings::{FitGroup, FitParameter as Param};
 pub use nereids_io::settings::{FitPath, FitSettings};
+pub mod comparison;
 mod counts;
 mod report;
 mod run;

@@ -39,6 +39,15 @@ pub enum EndfLibrary {
 }
 
 impl EndfLibrary {
+    pub const ALL: [Self; 6] = [
+        Self::EndfB8_1,
+        Self::EndfB8_0,
+        Self::Jeff3_3,
+        Self::Jendl5,
+        Self::Tendl2023,
+        Self::Cendl3_2,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::EndfB8_0 => "ENDF/B-VIII.0",
@@ -373,8 +382,7 @@ fn masses(table: &[(u32, u32, u32)], z: u32) -> Vec<u32> {
 }
 
 pub fn unavailable(isotope: &Isotope, library: EndfLibrary) -> EndfRetrievalError {
-    use EndfLibrary::*;
-    let others = [EndfB8_1, EndfB8_0, Jeff3_3, Jendl5, Tendl2023, Cendl3_2]
+    let others = EndfLibrary::ALL
         .into_iter()
         .filter(|&lib| lib != library && mat_number(isotope, lib).is_some())
         .map(EndfLibrary::name)
