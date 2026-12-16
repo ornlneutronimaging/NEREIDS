@@ -765,3 +765,27 @@ reference and any affected sections of this curated page should be reviewed
 in the same PR.
 
 This page does not execute notebooks or compile-test Python snippets.
+
+### Thickness variation across a fitted map
+
+`thickness.density_sd` reports the weighted mean and population standard
+deviation of pixel densities. Weights w sum to one and follow the retained
+open counts or the number of contributing transmission bins. The excess
+variance subtracts the sum of w(1−w) times each pixel error variance.
+`excess_sd` uses the nonnegative part and `variance_se` estimates the sampling
+error of the variance difference.
+
+The uniformity test uses all free pixels with positive error variances.
+It compares the inverse-variance sum of squared deviations from their
+precision-weighted mean with a chi-square distribution on N−1 degrees
+of freedom, where N counts those pixels. Fewer than two cannot reject
+uniformity. The test also requires positive excess variance.
+Fixed and bound pixels contribute to the descriptive spread with zero
+estimated noise, set `limited` and stay out of the chi-square test.
+
+For independent Gaussian errors with known variances the union bound
+over components limits false alarms to 1% per uniform map. With estimated
+variances this is an asymptotic approximation as the degrees of freedom
+per pixel grow. Few degrees of freedom can inflate the false-alarm rate.
+The rate need not hold with active bounds or correlated pixels. A shared
+open beam can hide real steps. Spatial blur can raise the false-alarm rate.
