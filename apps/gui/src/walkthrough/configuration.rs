@@ -500,3 +500,18 @@ pub(super) fn map_outcomes(gui: &mut Gui, original: &nereids_analysis::MapReport
             .contains("0 on a bound · 0 with a parameter not estimable")
     );
 }
+
+pub(super) fn fit_input(gui: &Gui, is_transmission: bool) {
+    use crate::state::FitInput;
+    let expected = if is_transmission {
+        FitInput::NormalizedTransmission
+    } else {
+        FitInput::RawCounts
+    };
+    assert_eq!(gui.state().state.fit_input, expected);
+    assert_eq!(
+        gui.query(By::new().role(Role::Button).label("Count dependence"))
+            .is_some(),
+        !is_transmission
+    );
+}

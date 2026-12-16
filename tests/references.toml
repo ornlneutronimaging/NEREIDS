@@ -2166,7 +2166,7 @@ tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::surface::default_layout_for_all_inputs"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3 AccessKit bounds at 1024 by 700 for paired TIFF, transmission TIFF, NeXus histograms and events from apps/gui/tests/data/missing-flight-path.h5. Saved fits, exported estimates and reloaded inputs agree."
+source = "egui_kittest 0.34.3 AccessKit bounds at 1024 by 700 for paired TIFF, transmission TIFF, NeXus histograms and events from apps/gui/tests/data/missing-flight-path.h5. Saved fits, exported estimates and reloaded inputs agree. Count dependence requires the paired arms and shares the existing control rows."
 tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::surface::input_round_trips"]

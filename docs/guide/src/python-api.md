@@ -606,7 +606,7 @@ This page does not execute notebooks or compile-test Python snippets.
 ### Count dependence
 
 Select a registered flat field or locally homogeneous patch. In Analyze,
-draw the patch, expand **Count dependence**, and enter any bin windows
+draw the patch, open **Count dependence**, and enter any bin windows
 as start and exclusive end pairs. Save each result as a separate JSON
 file. For line-free repeats, enter each preselected window separately.
 
