@@ -387,7 +387,7 @@ fn report(
 
 pub(super) fn replay(
     input: &Inputs<'_>,
-    map: &MapReport,
+    domain_excluded: &[bool],
     report: &mut FitReport,
     observed: bool,
     missing: Option<&[bool]>,
@@ -396,7 +396,7 @@ pub(super) fn replay(
         .then(|| spectrum(input.dataset, &report.selection))
         .transpose()?;
     let groups = groups(input)?;
-    let mut layout = layout(input, &map.domain_excluded)?;
+    let mut layout = layout(input, domain_excluded)?;
     layout.normalization.reference_ev = report.reference_energy_ev;
     if let Some(r) = &input.settings.region_nuisance {
         let value = |role| -> Result<Parameter, AnalysisError> {
@@ -460,8 +460,7 @@ pub(super) fn replay(
             excluded: Some(&input.excluded),
         }
     };
-    let domain = map
-        .domain_excluded
+    let domain = domain_excluded
         .iter()
         .enumerate()
         .map(|(i, &global)| {
@@ -482,7 +481,7 @@ pub(super) fn replay(
             .enumerate()
             .map(|(i, (v, p))| (!input.excluded[i] && !data.missing[i]).then_some(v - p)),
     );
-    let variance = if map.unweighted {
+    let variance = if report.errors_scaled_by_residual_variance {
         report.statistic.reduced(report.degrees_of_freedom)
     } else {
         Some(1.)
