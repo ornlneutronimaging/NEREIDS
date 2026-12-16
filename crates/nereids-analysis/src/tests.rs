@@ -29,6 +29,7 @@ fn transmission() -> Dataset {
 
 #[test]
 fn detector_clock_and_selection() {
+    crate::correlations::check(transmission());
     pixel::counting_weights();
     let scale = nereids_core::units::EnergyScale {
         t0_us: 3.,
