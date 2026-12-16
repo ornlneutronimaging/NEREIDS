@@ -314,6 +314,23 @@ pub(crate) fn check_report(mut d: CountsData, mut cfg: CountsConfig, cal: Calibr
     flux.normalization[1] = Parameter::fixed(0.);
     let pair = [Some(d.clone()), Some(other.clone())];
     let a = fit(&pair, &flux, &cal, &simple, &FitControl::new(100)).unwrap();
+    let run = |threads| {
+        fit(
+            &pair,
+            &flux,
+            &cal,
+            &simple,
+            &FitControl {
+                threads: Some(threads),
+                ..FitControl::new(100)
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        serde_json::to_vec(&run(1)).unwrap(),
+        serde_json::to_vec(&run(2)).unwrap()
+    );
     assert_eq!(a.grid.uniform_fallback_bins, 2);
     assert_eq!(
         a.inputs

@@ -216,7 +216,7 @@ fn refine_to(
             );
             let budget = FitControl {
                 max_iterations: control.max_iterations - total,
-                threads: Some(1),
+                threads: control.threads,
                 progress: &|i, d, s| (control.progress)(total + i, d, s),
             };
             let damping = previous
@@ -282,10 +282,12 @@ fn refine_to(
                     }
                     .map(Terms::compact)
                 };
-                layout.verify(&mut fit, at_endpoint).map_err(|mut stop| {
-                    stop.pixel = stop.pixel.map(|i| roster.included[i]);
-                    stop
-                })?;
+                layout
+                    .verify(&mut fit, control, at_endpoint)
+                    .map_err(|mut stop| {
+                        stop.pixel = stop.pixel.map(|i| roster.included[i]);
+                        stop
+                    })?;
                 return Ok(GridFit {
                     roster: Roster {
                         included: roster.included.clone(),

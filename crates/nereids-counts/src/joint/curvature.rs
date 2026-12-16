@@ -1,4 +1,5 @@
 use super::score::Terms;
+use super::solve::{Reason, ordered};
 use super::step::Step;
 use super::*;
 use crate::ActiveBound;
@@ -155,8 +156,9 @@ impl Layout {
         x: &Matrix,
         t: &[Terms],
         s: &Step,
-        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError>,
-    ) -> Result<bool, Option<usize>> {
+        control: &crate::FitControl<'_>,
+        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync,
+    ) -> Result<bool, (Option<usize>, Reason)> {
         let mut clear = s.domain.is_empty();
         let mut weak = vec![];
         let mut common = vec![];
@@ -176,8 +178,10 @@ impl Layout {
             }
             common.push(j);
         }
-        let mut blocks = vec![];
-        for (i, l) in s.local.iter().enumerate() {
+        let parts = ordered(control, s.local.len(), |i| {
+            let l = &s.local[i];
+            let mut weak = vec![];
+            let mut clear = true;
             let eval = |p: &[f64]| evaluate(i, p);
             let mut terms = vec![];
             for (k, &j) in self.local.iter().enumerate() {
@@ -225,6 +229,13 @@ impl Layout {
                     };
                 }
             }
+            Ok((terms, n, h, clear, weak))
+        })
+        .map_err(|(i, e)| (Some(i), Reason::Model(e)))?;
+        let mut blocks = vec![];
+        for (i, (terms, n, h, resolved, limits)) in parts.into_iter().enumerate() {
+            clear &= resolved;
+            weak.extend(limits);
             for k in 0..n {
                 let inward = |a: usize| {
                     let j = terms[a];
@@ -241,7 +252,7 @@ impl Layout {
                     let upper = |p: Entry| (p.value + p.error).sqrt();
                     let c = h[k][j];
                     if u * v * c.value + c.error < -upper(h[k][k]) * upper(h[j][j]) {
-                        return Err(Some(i));
+                        return Err((Some(i), Reason::NotMaximum));
                     }
                 }
             }
@@ -275,11 +286,11 @@ impl Layout {
         };
         match test(None) {
             Ok(v) => clear &= v,
-            Err(pixel) if weak.len() <= 1 => return Err(pixel),
+            Err(pixel) if weak.len() <= 1 => return Err((pixel, Reason::NotMaximum)),
             Err(_) => {
                 // With one weak limit either a direction or its negative points inward.
                 for id in weak.iter().copied() {
-                    test(Some(id))?;
+                    test(Some(id)).map_err(|i| (i, Reason::NotMaximum))?;
                 }
                 clear = false;
             }
@@ -289,6 +300,11 @@ impl Layout {
 }
 
 pub(super) fn check() {
+    let control = crate::FitControl::new(1);
+    let rejected = |(pixel, reason)| {
+        assert!(matches!(reason, Reason::NotMaximum));
+        pixel
+    };
     let p = Parameter {
         initial: 0.,
         lower: -1.,
@@ -337,7 +353,12 @@ pub(super) fn check() {
     };
     let both = [eval(0, &two[0]).unwrap(), eval(1, &two[1]).unwrap()];
     let step = local.step(&two, &both).unwrap();
-    assert_eq!(local.maximum(&two, &both, &step, eval), Err(Some(1)));
+    assert_eq!(
+        local
+            .maximum(&two, &both, &step, &control, eval)
+            .map_err(rejected),
+        Err(Some(1))
+    );
     let corner = Layout::new(&[Parameter { lower: 0., ..p }; 2], 0, &[Role::Pixel; 2]).unwrap();
     for c in [-2., 2.] {
         let eval = |_: usize, x: &[f64]| {
@@ -350,7 +371,9 @@ pub(super) fn check() {
         let t = [eval(0, &x[0]).unwrap()];
         let step = corner.step(&x, &t).unwrap();
         assert_eq!(
-            corner.maximum(&x, &t, &step, eval),
+            corner
+                .maximum(&x, &t, &step, &control, eval)
+                .map_err(rejected),
             if c < 0. { Err(Some(0)) } else { Ok(false) }
         );
     }
@@ -372,7 +395,8 @@ pub(super) fn check() {
         .unwrap();
         let step = wall.step(&x, &t).unwrap();
         assert_eq!(
-            wall.maximum(&x, &t, &step, eval),
+            wall.maximum(&x, &t, &step, &control, eval)
+                .map_err(rejected),
             if cross > 1. {
                 Err(None)
             } else {
@@ -381,7 +405,7 @@ pub(super) fn check() {
         );
         let s = layout.step(&x, &t).unwrap();
         assert_eq!(
-            layout.maximum(&x, &t, &s, eval),
+            layout.maximum(&x, &t, &s, &control, eval).map_err(rejected),
             if cross > 1. {
                 Err(None)
             } else {
@@ -404,7 +428,10 @@ pub(super) fn check() {
             let s = layout.step(&x, &t).unwrap();
             assert_eq!(s.lambda, 0.);
             let source = (role == Role::Pixel).then_some(0);
-            assert_eq!(layout.maximum(&x, &t, &s, eval), Err(source));
+            assert_eq!(
+                layout.maximum(&x, &t, &s, &control, eval).map_err(rejected),
+                Err(source)
+            );
             let stop = layout
                 .solve(x, &crate::FitControl::new(2), eval)
                 .err()

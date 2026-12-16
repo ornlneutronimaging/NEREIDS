@@ -80,43 +80,59 @@ fn resolution(t: &[Terms]) -> f64 {
     4. * norm
 }
 
+pub(super) fn ordered<T: Send>(
+    control: &FitControl<'_>,
+    count: usize,
+    eval: impl Fn(usize) -> Result<T, CountsError> + Sync,
+) -> Result<Vec<T>, (usize, CountsError)> {
+    let mut values = Vec::with_capacity(count);
+    control.visit_pixels(
+        count,
+        |_| false,
+        |i, _: &mut (), _| eval(i),
+        |i, value| values.push(value.map_err(|e| (i, e))),
+    );
+    values.into_iter().collect()
+}
+
 impl Layout {
     pub(super) fn solve(
         &self,
         x: Matrix,
         control: &FitControl<'_>,
-        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError>,
+        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync,
     ) -> Result<Solution, Stop> {
         let n = x.len();
         let mut solution = self.solve_with(x, control, &evaluate, vec![0.; n])?;
-        self.verify(&mut solution, evaluate)?;
+        self.verify(&mut solution, control, evaluate)?;
         Ok(solution)
     }
 
     pub(super) fn verify(
         &self,
         fit: &mut Solution,
-        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError>,
+        control: &FitControl<'_>,
+        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync,
     ) -> Result<(), Stop> {
         if fit.termination == CountsTermination::Stationary {
-            let t = fit
-                .x
-                .iter()
-                .enumerate()
-                .map(|(i, x)| evaluate(i, x))
-                .collect::<Result<Vec<_>, _>>();
-            if let Ok(t) = t {
-                fit.verified = self
-                    .maximum(&fit.x, &t, &fit.step, evaluate)
-                    .map_err(|pixel| Stop {
-                        reason: Reason::NotMaximum,
-                        x: vec![],
-                        deviance: Some(fit.deviance),
-                        pixel,
-                        iterations: fit.iterations,
-                        excluded: vec![],
-                    })?;
-            }
+            let failed = |(pixel, reason)| Stop {
+                reason,
+                x: vec![],
+                deviance: Some(fit.deviance),
+                pixel,
+                iterations: fit.iterations,
+                excluded: vec![],
+            };
+            let t = match ordered(control, fit.x.len(), |i| evaluate(i, &fit.x[i])) {
+                Ok(t) => t,
+                Err((i, e @ CountsError::WorkerStopped(_))) => {
+                    return Err(failed((Some(i), Reason::Model(e))));
+                }
+                Err(_) => return Ok(()),
+            };
+            fit.verified = self
+                .maximum(&fit.x, &t, &fit.step, control, evaluate)
+                .map_err(failed)?;
         }
         Ok(())
     }
@@ -124,7 +140,7 @@ impl Layout {
         &self,
         mut x: Matrix,
         control: &FitControl<'_>,
-        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError>,
+        evaluate: impl Fn(usize, &[f64]) -> Result<Terms, CountsError> + Sync,
         mut damping: Vec<f64>,
     ) -> Result<Solution, Stop> {
         if x.is_empty()
@@ -140,12 +156,7 @@ impl Layout {
         {
             return Err(CountsError::InvalidInput("Inconsistent map starts.").into());
         }
-        let profile = |v: &Matrix| {
-            v.iter()
-                .enumerate()
-                .map(|(i, r)| evaluate(i, r).map_err(|e| (i, e)))
-                .collect::<Result<Vec<_>, _>>()
-        };
+        let profile = |v: &Matrix| ordered(control, v.len(), |i| evaluate(i, &v[i]));
         let mut t = profile(&x).map_err(|(i, e)| Stop {
             x: x.clone(),
             pixel: Some(i),
@@ -317,25 +328,28 @@ impl Layout {
                         JointAcceptance::Likelihood
                     });
                     if !self.local.is_empty() {
-                        for (i, mu) in damping.iter_mut().enumerate() {
+                        damping = ordered(control, damping.len(), |i| {
+                            let mu = damping[i];
                             let mut center = x[i].clone();
                             for &j in &self.shared {
                                 center[j] = v[i][j];
                             }
                             let d: Vec<_> = v[i].iter().zip(&center).map(|(a, b)| a - b).collect();
-                            if center == x[i] {
-                                *mu = damping::update(*mu, &t[i], &next[i], &d);
-                            } else {
-                                match evaluate(i, &center) {
-                                    Ok(mid) => *mu = damping::update(*mu, &mid, &next[i], &d),
-                                    Err(
-                                        CountsError::InvalidBin { .. }
-                                        | CountsError::NumericalRange,
-                                    ) => (),
-                                    Err(e) => return Err(fail(Reason::Model(e), Some(i))),
-                                }
+                            if center == v[i] {
+                                return Ok(mu);
                             }
-                        }
+                            if center == x[i] {
+                                return Ok(damping::update(mu, &t[i], &next[i], &d));
+                            }
+                            match evaluate(i, &center) {
+                                Ok(mid) => Ok(damping::update(mu, &mid, &next[i], &d)),
+                                Err(
+                                    CountsError::InvalidBin { .. } | CountsError::NumericalRange,
+                                ) => Ok(mu),
+                                Err(e) => Err(e),
+                            }
+                        })
+                        .map_err(|(i, e)| fail(Reason::Model(e), Some(i)))?;
                     }
                     accepted = Some((v, next));
                     break;
@@ -350,6 +364,28 @@ impl Layout {
 pub(crate) fn check_solve() {
     use Role::*;
     super::curvature::check();
+    let two = FitControl {
+        threads: Some(2),
+        ..FitControl::new(10)
+    };
+    let threads = ordered(&two, 11, |i| Ok((i, std::thread::current().id()))).unwrap();
+    assert!(threads.iter().enumerate().all(|(i, p)| p.0 == i));
+    assert_eq!(
+        threads
+            .iter()
+            .map(|p| p.1)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        two.pixel_workers(11)
+    );
+    let failed = ordered(&two, 11, |i| {
+        if i == 3 || i == 5 {
+            Err(CountsError::NoCounts)
+        } else {
+            Ok(i)
+        }
+    });
+    assert!(matches!(failed, Err((3, CountsError::NoCounts))));
     let p = Parameter {
         initial: 0.,
         lower: f64::NEG_INFINITY,
@@ -415,10 +451,10 @@ pub(crate) fn check_solve() {
             })
         })
     };
-    let calls = std::cell::Cell::new(0);
+    let calls = std::sync::atomic::AtomicUsize::new(0);
     let stagnant = l
         .solve(vec![vec![0.]], &ctl, |_, _| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok(Terms {
                 rows: vec![vec![1., 2e-6]],
                 score: vec![2e-6],
@@ -430,7 +466,7 @@ pub(crate) fn check_solve() {
         })
         .err()
         .unwrap();
-    assert_eq!(calls.get(), 2);
+    assert_eq!(calls.into_inner(), 2);
     assert_eq!(stagnant.x[0], [0.]);
     assert!(matches!(stagnant.reason, Reason::NoProgressAtResolution));
     let slow = solve(0.35).unwrap();
@@ -447,16 +483,16 @@ pub(crate) fn check_solve() {
     let initial = pair(0.);
     let d = 0.00014999955;
     assert!(initial.improvement(&pair(d)) < 0.);
-    let first = std::cell::Cell::new(0.);
+    let first = std::sync::OnceLock::new();
     let answer = l
         .solve(vec![vec![0.]], &FitControl::new(1), |_, x| {
-            if first.get() == 0. {
-                first.set(x[0]);
+            if x[0] != 0. {
+                first.get_or_init(|| x[0]);
             }
             Ok(pair(x[0]))
         })
         .unwrap();
-    assert!((first.get() - d).abs() < 1e-12);
+    assert!((first.get().unwrap() - d).abs() < 1e-12);
     assert!((answer.x[0][0] - 0.0001484995545006851).abs() < 2_f64.powi(-28));
     assert_eq!(answer.accepted_steps, [JointAcceptance::Score]);
     let adverse = l.solve(vec![vec![0.]], &ctl, |_, x| {
