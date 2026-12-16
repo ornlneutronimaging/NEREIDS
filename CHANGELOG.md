@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Transmission fits check each parameter separately before reporting a
+  small step. A precisely determined time offset can no longer hide an
+  unfinished background fit.
+
 - Time-of-flight fits omit bins starting at or before the arrival of light,
   including the bin spanning that time. The report records the number
   omitted in `provenance.light_time_note`.
