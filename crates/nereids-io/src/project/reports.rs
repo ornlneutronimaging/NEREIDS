@@ -235,7 +235,7 @@ pub(super) fn source_notice(notice: &mut Option<String>, name: &str) {
     }
     let detail = notice.get_or_insert_with(String::new);
     let message =
-        format!("Unrecognized evaluation source {name:?}. Saving will replace it with Unknown.");
+        format!("Unrecognized evaluation source {name:?}. A new copy will record it as Unknown.");
     if !detail.contains(&message) {
         if !detail.is_empty() {
             detail.push(' ');

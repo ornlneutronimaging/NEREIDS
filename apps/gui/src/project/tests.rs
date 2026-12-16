@@ -1,5 +1,6 @@
 mod presets;
 mod pulse;
+mod replacement;
 use super::*;
 use ndarray::{Array2, Array3};
 use nereids_analysis::load_project;
@@ -108,6 +109,7 @@ fn test_save_restore_refit_active_mask_without_raw_stacks() {
 
 #[test]
 fn test_save_restore_refit_active_mask_with_raw_stacks() {
+    replacement::save_edits();
     let mut sample = Array3::from_elem((1, 3, 3), 100.0);
     sample[[0, 1, 1]] = 65535.0;
     let detected = nereids_io::reduce::detect_bad_pixels(

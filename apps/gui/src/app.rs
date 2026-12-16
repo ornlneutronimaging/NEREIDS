@@ -60,6 +60,14 @@ fn read_session(storage: &dyn eframe::Storage, state: &mut AppState) -> Result<(
         }
         let cache: SessionCache =
             serde_json::from_value(doc["payload"].clone()).map_err(|_| damaged())?;
+        let mut unknown = Vec::new();
+        nereids_io::project::unknown_keys("", &doc, &session_document(&cache), &mut unknown);
+        if !unknown.is_empty() {
+            return Err(format!(
+                "Session keys {} are unsupported. Use the NEREIDS version that saved them. This session will not be overwritten.",
+                unknown.join(", ")
+            ));
+        }
         state.cached_session = Some(cache);
     } else if storage.get_string(LEGACY).is_some_and(|s| !s.is_empty()) {
         let mut cache: SessionCache = eframe::get_value(storage, LEGACY).ok_or_else(damaged)?;
@@ -351,10 +359,13 @@ pub(crate) fn session_versions(cache: &SessionCache) {
     }
     let mut invalid = valid.clone();
     invalid["payload"]["temperature_k"] = "bad".into();
+    let mut extra = valid.clone();
+    extra["payload"]["unknown_key"] = true.into();
     for (raw, word) in [
         (invalid.to_string(), "damaged"),
+        (extra.to_string(), "unknown_key"),
         (r#"{"schema_version":"3.0"}"#.into(), "3.0"),
-        ("invalid".to_owned(), "damaged"),
+        ("invalid".into(), "damaged"),
     ] {
         store.0.insert(SESSION.into(), raw.clone());
         let app = open(&store);

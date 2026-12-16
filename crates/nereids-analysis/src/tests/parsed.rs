@@ -466,6 +466,7 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
             .evaluation
             .sha256
     );
+    let path = path.with_extension("copy.h5");
     saved.temperature_model = "project model".into();
     Arc::make_mut(&mut Arc::make_mut(saved.reports.fit.as_mut().unwrap()).provenance)
         .temperature_model = "fit model".into();
