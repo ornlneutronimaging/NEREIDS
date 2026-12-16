@@ -383,6 +383,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         );
     }
     if let Some(r) = report {
+        if r.pixel_checks.is_some() || state.map_cursor.is_some() {
+            for note in nereids_analysis::pixel_error_notes(r) {
+                ui.label(note);
+            }
+        }
         for span in &r.provenance.extensions {
             ui.label(span.to_string());
         }

@@ -11,7 +11,7 @@ from .analysis import defaults, _policy
 class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order, with covariance None on replay."""
     __slots__ = (
-        "bound_parameters", "default_bound_parameters", "errors_conditional", "extensions",
+        "pixel_checks", "error_notes", "bound_parameters", "default_bound_parameters", "errors_conditional", "extensions",
         "max_pre_origin_fraction", "fitted_calibration", "_report", "detected_count", "exposure_source", "refinement_level", "max_grid_shift", "flux_weighting",
         "active_bounds", "uniform_fallback_bins", "residuals", "covariance", "roles",
         "statistic", "degrees_of_freedom", "densities", "expected_open",
@@ -35,6 +35,7 @@ class CountsMap(_Map):
     max_grid_shift_map: np.ndarray
     converged_map: np.ndarray
     exposure_source: str | None = field(init=False, default=None)
+    error_summary: dict | None = field(init=False, default=None)
     default_bound_parameters: list[str] = field(init=False, default_factory=list)
     extensions: list[dict[str, str | float]] = field(init=False, default_factory=list)
     detected_count: int = field(init=False, default=0)

@@ -330,6 +330,8 @@ def legacy_fit(report, keep=True):
     result.default_bound_parameters = report.default_bound_parameters
     result.bound_parameters = report.bound_parameters
     result.errors_conditional = report.errors_conditional
+    result.pixel_checks = report.pixel_checks.as_dict() if report.pixel_checks else None
+    result.error_notes = report.error_notes
     return result
 
 
@@ -358,6 +360,7 @@ class _Map:
     def _from_report(cls, report, keep):
         obj = cls.__new__(cls)
         obj._report, obj._keep = report, keep
+        obj.error_summary = report.error_summary.as_dict()
         obj.extensions = [x.as_dict() for x in report.provenance.extensions]
         obj.complete = report.complete
         obj.default_bound_parameters = report.default_bound_parameters

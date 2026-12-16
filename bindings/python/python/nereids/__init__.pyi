@@ -44,7 +44,6 @@ class BankSpectrum:
     def tof_edges_us(self) -> NDArray[np.float64]:
         """TOF bin edges in microseconds (length = n_bins + 1)."""
         ...
-
 class Calibration:
     """Reference geometry, instrument resolution and their fitted covariance."""
     @property
@@ -72,6 +71,8 @@ class CountsFit:
     bound_parameters: list[str]
     default_bound_parameters: list[str]
     errors_conditional: bool
+    pixel_checks: dict | None
+    error_notes: list[str]
     fitted_calibration: Calibration | None
     detected_count: int
     exposure_source: str | None
@@ -143,6 +144,7 @@ class CountsDidNotConverge(FitDidNotConverge):
 class TransmissionDidNotConverge(FitDidNotConverge): ...
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
+    error_summary: dict | None
     default_bound_parameters: list[str]
     extensions: list[dict[str, str | float]]
     def __init__(
@@ -265,7 +267,6 @@ class IsotopeGroup:
     def subset(z: int, mass_numbers: list[int]) -> IsotopeGroup:
         """Create a group from a subset of natural isotopes, re-normalized."""
         ...
-
 class NexusData:
     """Result of loading NeXus histogram or event data."""
     @property
@@ -304,7 +305,6 @@ class NexusData:
     def tof_edges_us(self) -> NDArray[np.float64] | None:
         """Measured TOF bin edges in microseconds when present."""
         ...
-
 class NexusMetadata:
     """Result of probing a NeXus file for available data."""
     @property
@@ -331,7 +331,6 @@ class NexusMetadata:
     def tof_offset_ns(self) -> float | None:
         """TOF offset in nanoseconds, if present."""
         ...
-
 class ResonanceData:
     """Evaluated resonance parameters for one isotope."""
     @property
@@ -368,7 +367,6 @@ class ResonanceData:
     def z(self) -> int:
         """Atomic number."""
         ...
-
 class RunHealth:
     """DASlogs-based run-health summary."""
     @property
@@ -395,7 +393,6 @@ class RunHealth:
     def pause_fraction(self) -> float | None:
         """Time-weighted fraction of the run spent paused, if the pause PV is present."""
         ...
-
 class RunLog:
     """Transition log for a slow-control PV at `/entry/DASlogs/<pv>`."""
     @property
@@ -476,6 +473,8 @@ class TransmissionFit:
     bound_parameters: list[str]
     default_bound_parameters: list[str]
     errors_conditional: bool
+    pixel_checks: dict | None
+    error_notes: list[str]
     detected_count: int
     exposure_source: str | None
     errors_scaled_by_residual_variance: bool
@@ -532,6 +531,7 @@ class TransmissionFit:
     def values(self) -> list[float]: ...
 class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
+    error_summary: dict | None
     default_bound_parameters: list[str]
     extensions: list[dict[str, str | float]]
     @property
