@@ -175,6 +175,12 @@ isotope and section. They never reorder energy points.
 Forward models and detectability calculations require an instrument response.
 Pass `resolution="none"` to omit instrument broadening explicitly. A Gaussian needs all three of `flight_path_m`, `delta_t_us` and `delta_l_m` even when `delta_e_us` is supplied. Prediction arrays and detectability reports record the response in `.provenance`.
 
+Below 5 eV, the scattering warning rounds the minimum energy for display.
+The value in `scattering_limit.minimum_ev` retains full precision. If a
+warning filter raises this warning as an error, the `nereids` logger
+records it and the calculation returns its result. MCP spectrum and map
+archives include `scattering_warning` when the limit applies.
+
 Pickling, copying and full reshapes preserve prediction and cross section
 records. A shorter slice has no record for its reduced energy range.
 An index array or mask also drops the record, even when the result
