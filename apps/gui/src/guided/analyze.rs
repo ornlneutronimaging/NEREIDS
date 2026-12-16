@@ -1,4 +1,5 @@
 use crate::quantity as q;
+mod dependence;
 mod image;
 pub(crate) mod results;
 pub(crate) mod run;
@@ -157,6 +158,7 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
         fit_controls(ui, state);
         if display_as_counts(state) {
             ui.label(q::FIT_PAIRED);
+            ui.collapsing("Count dependence", |ui| dependence::panel(ui, state));
         } else {
             ui.label(q::FIT_DIRECT);
         }
@@ -625,6 +627,7 @@ mod fit_input_tests {
     #[test]
     fn saved_input_choice_selects_pair_or_normalized_data() {
         use crate::state::{DataType, FittingType, SessionCache};
+        dependence::check();
 
         let mut state = AppState {
             fitting_type: Some(FittingType::Spatial),
