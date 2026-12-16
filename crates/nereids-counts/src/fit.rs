@@ -1,6 +1,7 @@
 use crate::model::{CountsModel, Prepared};
 use crate::poisson::{PoissonError, PoissonFit, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsFit};
+use nereids_core::records::{StartResult, TemperatureRetry};
 use nereids_core::solver::FitControl;
 use std::sync::Arc;
 
@@ -165,7 +166,7 @@ pub fn fit_counts_with_control(
         &mut Vec::new(),
         &data.observed(),
         true,
-        false,
+        None,
         control,
     )
 }
@@ -239,7 +240,7 @@ fn solve<'a>(
     levels: &mut Vec<Arc<Prepared<'a>>>,
     observed: &[Option<u64>],
     keep_spectra: bool,
-    pixel: bool,
+    pixel: Option<f64>,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
     let positive = |counts: &[u64]| {
@@ -288,6 +289,9 @@ fn solve<'a>(
     let first = CountsModel::for_region(data, config, levels[0].clone())?;
     crate::profile::check(data, &first.parameters, config)?;
     let mut start = first.fit_start();
+    if let Some(t) = pixel {
+        start[config.groups.len()] = t;
+    }
     let bounds: Vec<_> = first
         .parameters
         .iter()
@@ -337,7 +341,9 @@ fn solve<'a>(
         level += 1;
         start = fit.parameters;
     };
-    let effects = pixel.then(|| fit.effects(&bounds, &counts_parameter_names(config, data)));
+    let effects = pixel
+        .is_some()
+        .then(|| fit.effects(&bounds, &counts_parameter_names(config, data)));
     let mut result = summarize(
         &model,
         data,
@@ -386,6 +392,7 @@ pub(crate) fn summarize(
         Default::default()
     };
     Ok(CountsFit {
+        temperature_retry: None,
         bound_effects: None,
         termination: fit.termination.expect("successful Poisson fit"),
         fitted_calibration: None,
@@ -510,7 +517,8 @@ pub fn map_counts(
     )?;
     let complete = fits.len() == cube.regions.len();
     if complete {
-        progress(total, total);
+        let units = total * (1 + usize::from(config.temperature.free()));
+        progress(units, units);
     }
     Ok(CountsMap { complete, fits })
 }
@@ -547,10 +555,12 @@ pub fn visit_counts_pixels<
         edges: Arc<[f64]>,
         levels: Vec<Arc<Prepared<'a>>>,
     }
-    control.visit_pixels(
+    let t = config.temperature;
+    control.visit_starts(
         count,
-        |i| progress(i, count),
-        |i, cache: &mut Cache<'a>, local| {
+        t.free(),
+        |i| progress(i, count * (1 + usize::from(t.free()))),
+        |i, cache: &mut Cache<'a>, local, checkpoint| {
             let pixel = read(i)?;
             let region = pixel.borrow();
             if region.excluded != cache.mask || region.bin_edges_us != cache.edges {
@@ -566,16 +576,37 @@ pub fn visit_counts_pixels<
                 {
                     return Err(CountsError::NoCounts);
                 }
-                solve(
-                    region,
-                    calibration,
-                    config,
-                    &mut cache.levels,
-                    &region.observed(),
-                    config.keep_map_spectra,
-                    true,
-                    local,
-                )
+                let observed = region.observed();
+                let mut run = |temperature| {
+                    solve(
+                        region,
+                        calibration,
+                        config,
+                        &mut cache.levels,
+                        &observed,
+                        config.keep_map_spectra,
+                        Some(temperature),
+                        local,
+                    )
+                };
+                let mut fit = run(t.initial)?;
+                if t.free() && !checkpoint() {
+                    let temperature = fit.temperature_k;
+                    let retry = TemperatureRetry::run(
+                        &mut fit,
+                        temperature,
+                        (t.lower, t.upper),
+                        Some(1.),
+                        |f| StartResult {
+                            level: f.refinement_level,
+                            loss: 2. * f.half_deviance,
+                            status: format!("{:?}", f.termination),
+                        },
+                        run,
+                    );
+                    fit.temperature_retry = Some(retry);
+                }
+                Ok(fit)
             });
             Ok((pixel, result))
         },

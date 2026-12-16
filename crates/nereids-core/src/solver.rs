@@ -42,6 +42,24 @@ impl FitControl<'_> {
         count: usize,
         cancel: impl Fn(usize) -> bool,
         fit: impl Fn(usize, &mut S, &FitControl) -> Result<T, E> + Sync,
+        store: impl FnMut(usize, Result<T, E>),
+    ) {
+        self.visit_starts(
+            count,
+            false,
+            cancel,
+            |i, s, control, _| fit(i, s, control),
+            store,
+        );
+    }
+
+    /// Visit pixels with an optional cancellation point between two starts.
+    pub fn visit_starts<S: Default, T: Send, E: Send + From<PixelWorkerStopped>>(
+        &self,
+        count: usize,
+        retry: bool,
+        cancel: impl Fn(usize) -> bool,
+        fit: impl Fn(usize, &mut S, &FitControl, &dyn Fn() -> bool) -> Result<T, E> + Sync,
         mut store: impl FnMut(usize, Result<T, E>),
     ) {
         use std::sync::{
@@ -52,6 +70,7 @@ impl FitControl<'_> {
             return;
         }
         let workers = self.pixel_workers(count);
+        let units = 1 + usize::from(retry);
         let stop = AtomicBool::new(false);
         let max_iterations = self.max_iterations;
         let cancelled = |_, _, _| stop.load(Ordering::Relaxed);
@@ -64,13 +83,23 @@ impl FitControl<'_> {
             let control = local();
             let mut state = Some(S::default());
             for i in 0..count {
-                if i > 0 && cancel(i) {
+                if i > 0 && cancel(i * units) {
                     break;
                 }
+                let checkpoint = || {
+                    let cancelled = retry && cancel(i * units + 1);
+                    stop.store(cancelled, Ordering::Relaxed);
+                    cancelled
+                };
                 let result = state.as_mut().and_then(|s| {
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fit(i, s, &control)))
-                        .ok()
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        fit(i, s, &control, &checkpoint)
+                    }))
+                    .ok()
                 });
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
                 store(
                     i,
                     result.unwrap_or_else(|| {
@@ -94,8 +123,13 @@ impl FitControl<'_> {
                     let local = local();
                     for start in (worker * chunk..count).step_by(chunk * workers) {
                         for i in start..count.min(start + chunk) {
+                            let checkpoint = || {
+                                retry && (tx.send(None).is_err() || stop.load(Ordering::Relaxed))
+                            };
                             if stop.load(Ordering::Relaxed)
-                                || tx.send(fit(i, &mut state, &local)).is_err()
+                                || tx
+                                    .send(Some(fit(i, &mut state, &local, &checkpoint)))
+                                    .is_err()
                             {
                                 return;
                             }
@@ -107,14 +141,23 @@ impl FitControl<'_> {
                 }
             }
             for i in 0..count {
-                if i > 0 && cancel(i) {
+                if i > 0 && cancel(i * units) {
                     break;
                 }
                 let rx = &receivers[i / chunk % workers];
+                let mut result = rx.recv();
+                if matches!(result, Ok(None)) {
+                    if cancel(i * units + 1) {
+                        break;
+                    }
+                    result = rx.recv();
+                }
                 store(
                     i,
-                    rx.recv()
-                        .unwrap_or_else(|_| Err(PixelWorkerStopped { pixel: i }.into())),
+                    result
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| Err(PixelWorkerStopped { pixel: i }.into())),
                 );
             }
             stop.store(true, Ordering::Relaxed);

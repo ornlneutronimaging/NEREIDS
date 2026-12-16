@@ -52,3 +52,58 @@ impl BoundEffect {
             .collect()
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartResult {
+    pub level: usize,
+    pub loss: f64,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TemperatureRetry {
+    pub requested_k: f64,
+    pub effective_k: f64,
+    pub first: StartResult,
+    pub second: Result<StartResult, String>,
+    pub variance: Option<f64>,
+    pub replaced: bool,
+}
+
+impl TemperatureRetry {
+    pub fn run<T, E: std::fmt::Display>(
+        winner: &mut T,
+        temperature: f64,
+        bounds: (f64, f64),
+        variance: Option<f64>,
+        describe: impl Fn(&T) -> StartResult,
+        solve: impl FnOnce(f64) -> Result<T, E>,
+    ) -> Self {
+        let requested_k: f64 = if temperature <= 150. { 900. } else { 1. };
+        let effective_k = requested_k.clamp(bounds.0, bounds.1);
+        let first = describe(winner);
+        let mut replaced = false;
+        let second = solve(effective_k)
+            .map(|other| {
+                let candidate = describe(&other);
+                if first.level == candidate.level
+                    && variance.is_some_and(|v| {
+                        v.is_finite() && v > 0. && (first.loss - candidate.loss) / v > 1e-5
+                    })
+                {
+                    *winner = other;
+                    replaced = true;
+                }
+                candidate
+            })
+            .map_err(|e| e.to_string());
+        Self {
+            requested_k,
+            effective_k,
+            first,
+            second,
+            variance,
+            replaced,
+        }
+    }
+}
