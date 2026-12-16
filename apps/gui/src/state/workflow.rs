@@ -240,6 +240,7 @@ pub(crate) enum ResolutionMode {
     Tabulated {
         path: PathBuf,
         data: Option<Arc<nereids_physics::resolution::TabulatedResolution>>,
+        source: Option<Arc<nereids_io::project::sources::Source>>,
         error: Option<String>,
     },
 }
@@ -290,11 +291,13 @@ impl PartialEq for ResolutionMode {
                     path: p1,
                     data: d1,
                     error: e1,
+                    ..
                 },
                 Self::Tabulated {
                     path: p2,
                     data: d2,
                     error: e2,
+                    ..
                 },
             ) => match (d1, d2) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -327,6 +330,15 @@ pub(crate) struct DetectTraceEntry {
 }
 
 impl AppState {
+    pub(crate) fn linked_sources(&self) -> nereids_io::project::sources::Sources {
+        let mut links = self.sources.clone();
+        links.pulse = match &self.resolution_mode {
+            ResolutionMode::Tabulated { source, .. } => source.clone(),
+            _ => None,
+        };
+        links
+    }
+
     pub(crate) fn measurement(&self) -> Option<(InputMode, PathBuf)> {
         let path = match self.input_mode {
             InputMode::TiffPair | InputMode::TransmissionTiff => self.sample_path.as_ref(),
