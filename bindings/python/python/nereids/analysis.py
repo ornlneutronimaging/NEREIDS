@@ -5,6 +5,7 @@ Fitted temperatures and their uncertainties refer to the free-gas effective temp
 
 import inspect
 import json
+import operator
 import warnings
 from copy import deepcopy
 
@@ -426,10 +427,23 @@ def _values(value):
     return value
 
 
+def _comparison(compare):
+    def apply(self, other):
+        return compare(self._iter, other._iter if isinstance(other, _Flat) else other)
+    return apply
+
+
 class _Flat:
+    __eq__ = _comparison(operator.eq)
+    __ne__ = _comparison(operator.ne)
+    __lt__ = _comparison(operator.lt)
+    __le__ = _comparison(operator.le)
+    __gt__ = _comparison(operator.gt)
+    __ge__ = _comparison(operator.ge)
+
     def __init__(self, array):
         self.base = array
-        self._iter = np.ndarray.flat.__get__(array)
+        self._iter = np.asarray(array).flat
 
     def __getattr__(self, key):
         return getattr(self._iter, key)
@@ -480,6 +494,15 @@ class _Prediction(np.ndarray):
 
     def repeat(self, *args, **kwargs):
         return np.asarray(self).repeat(*args, **kwargs)
+
+    def __getitem__(self, key):
+        result = super().__getitem__(key)
+        if isinstance(result, _Prediction) and not np.shares_memory(np.asarray(result), np.asarray(self)):
+            return np.asarray(result)
+        return result
+
+    def compress(self, condition, axis=None, out=None):
+        return np.compress(condition, self, axis=axis, out=out)
 
     def byteswap(self, inplace=False):
         if not inplace:
