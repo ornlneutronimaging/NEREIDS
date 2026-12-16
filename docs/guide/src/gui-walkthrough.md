@@ -296,6 +296,18 @@ including settings the new build cannot read. Changes in one build
 do not update the other copy. If a newer schema is reported, open the file with the version
 that wrote it or a later one.
 
+Saving applies your edits, including deleted
+masks, changed isotopes and the choice to link or embed data. When upgrading,
+review the retired settings in the save dialog. The file may lose legacy
+analysis mode, spatial binning, solver choices, background switches, count
+ratio, polishing overrides, beam shape and its knot settings. Choose a new name to retain the old copy.
+
+If the destination has unknown keys from a different writer, saving stops
+before replacement. Save under a new name to keep both projects. This also
+protects an unreadable text map, unknown fields in cached evaluations
+and masks with unsupported format versions. An unrecognized or damaged
+session remains in storage. Check the notice on the opening screen.
+
 Existing readers cannot gain these warnings. Builds limited to 2.1
 reject 2.2 projects with a generic error. NEREIDS 0.3.0 reports a missing
 group. An older build may silently omit fields from another build's 2.1
