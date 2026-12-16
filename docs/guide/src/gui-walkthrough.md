@@ -292,6 +292,12 @@ files before reloading. An older project has no comparison at first.
 The next save records the sources observed on opening, where available.
 Those digests cannot establish which files the original analysis used.
 
+Linked and embedded projects keep each fitted pixel’s conditional covariance,
+terms that made an error unavailable and any extra temperature start.
+A report opened without the measurements retains these checks. If a record
+is absent, the check was not evaluated. Resuming settings keeps an archive
+of the checks separate from the current measurement and its results.
+
 A project with a map stored as text opens with a warning. The reader skips
 the text map and keeps readable fit and calibration reports. Run the map
 again and save it under a new name to keep the original file.
