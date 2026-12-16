@@ -397,7 +397,27 @@ fn narrow_free_gas_moments() {
             1. + t * expected
         );
     }
+    let near = 0.10001;
+    assert_eq!(plan.evaluate_one(near).unwrap().total, 1.);
+    let err = broaden(&plan, &[near], 0.).err().unwrap();
+    assert!(matches!(err, CrossSectionError::Derivative(ref message)
+        if message.contains("for 0.10001 eV at 0 K") && message.contains("round-off")));
+    let t = 1e-8;
+    let hot = broaden(&plan, &[near], t).unwrap();
+    assert!((hot.sigma[0].total - (1. + t * expected / near)).abs() < 1e-12);
+    assert!((hot.dsigma_dt[0].total - expected / near).abs() < 1e-7);
     let resonance = u238_single_resonance();
+    let ge = nereids_endf::parser::parse_endf(include_str!(
+        "../../../../tests/data/endf/Ge-76-urr.endf"
+    ))
+    .unwrap();
+    let mesh = CrossSectionPlan::new(&ge).unwrap();
+    let speeds = integration_knots(&mesh);
+    assert!(
+        mesh.integration_breaks()
+            .iter()
+            .all(|e| speeds.contains(&e.sqrt()))
+    );
     let resonant_plan = CrossSectionPlan::new(&resonance).unwrap();
     let e = 6.67;
     let threshold = handover * e;
@@ -507,7 +527,17 @@ fn unsupported_interval_inside_kernel() {
 
 #[test]
 fn cold_resonance_capture_slope() {
-    let data = u238_single_resonance();
+    let mut data = u238_single_resonance();
+    let bounded = std::sync::Arc::new(CrossSectionPlan::new(&data).unwrap());
+    let cold = bounded.evaluate_one(9999.).unwrap();
+    assert!(matches!(
+        broaden(&bounded, &[9999.], 0.),
+        Err(CrossSectionError::Derivative(_))
+    ));
+    let source = SourceSpectrum::new(bounded, 0., 0, [0., 0.]).unwrap();
+    let [value, _] = source.at(9999.).unwrap();
+    assert!((value / cold.total - 1.).abs() < 1e-8);
+    data.ranges[0].energy_high = 2e4;
     let plan = CrossSectionPlan::new(&data).unwrap();
     for (energy, capture, slope) in [
         (0.0253, 1.241074587752997, 2.0602652777929535e-7),
