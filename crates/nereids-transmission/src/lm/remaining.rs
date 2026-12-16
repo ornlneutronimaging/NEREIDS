@@ -107,3 +107,72 @@ impl Linearization {
         (score, h)
     }
 }
+
+impl Trial {
+    pub(super) fn termination(
+        &self,
+        statistical: Option<f64>,
+        step_size: bool,
+        roundoff: f64,
+        residuals: &[f64],
+    ) -> Option<Termination> {
+        let loss = if step_size {
+            64. * (roundoff + f64::EPSILON * self.cost)
+        } else {
+            self.loss_limit(statistical, roundoff, residuals)
+        };
+        if !(-loss..=roundoff).contains(&self.reduction) {
+            return None;
+        }
+        match (statistical, step_size) {
+            (Some(t), true) if t < roundoff => Some(Termination::StepSize),
+            (Some(_), _) => Some(Termination::Statistical),
+            (_, true) => Some(Termination::StepSize),
+            _ => None,
+        }
+    }
+
+    fn loss_limit(&self, statistical: Option<f64>, roundoff: f64, residuals: &[f64]) -> f64 {
+        // Only changed rows can lose precision in a difference of squared residuals.
+        let changed: f64 = self
+            .residuals
+            .iter()
+            .zip(residuals)
+            .filter(|(a, b)| a != b)
+            .map(|(a, _)| a * a)
+            .sum();
+        roundoff + statistical.unwrap_or(0.).min(1e-4) + 64. * f64::EPSILON * changed
+    }
+
+    pub(super) fn short_descent(
+        &self,
+        p: &[f64],
+        linear: &Linearization,
+        roundoff: f64,
+        evaluate: impl Fn(Vec<f64>) -> Option<Trial>,
+    ) -> Option<Termination> {
+        if self.reduction >= 0. || self.predicted <= 0. || roundoff == 0. {
+            return None;
+        }
+        let mut slope = p
+            .iter()
+            .zip(&self.parameters)
+            .enumerate()
+            .map(|(j, (a, b))| 2. * (b - a) * linear.scales[j] * linear.gradient[j])
+            .sum::<f64>();
+        // Stop at the first decrease so shortening cannot hide a useful step.
+        let mut short = self.parameters.clone();
+        for _ in 0..20 {
+            for (x, &a) in short.iter_mut().zip(p) {
+                *x = x.midpoint(a);
+            }
+            slope *= 0.5;
+            let gain = evaluate(short.clone())?.reduction;
+            if gain > 0. {
+                return (gain <= roundoff && gain >= 0.1 * slope && slope > 0.)
+                    .then_some(Termination::Statistical);
+            }
+        }
+        None
+    }
+}

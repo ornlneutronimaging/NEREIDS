@@ -131,3 +131,36 @@ fn bracketed_width() {
     let fit = least_squares(&jump, &[Some(0.)], &[1.], &[0.], &[OPEN]);
     assert!(matches!(fit, Err(LmError::NoProgress(..))), "{fit:?}");
 }
+
+pub(super) fn component_steps() {
+    let linear = Linearization {
+        columns: vec![vec![1.]],
+        scales: vec![1.],
+        gradient: vec![0.],
+    };
+    let check =
+        |delta: f64| linear.convergence_bounds(&[0], &[0.], &[delta], -delta * delta, &[0.], 0.);
+    assert_eq!(check(f64::EPSILON), (None, true));
+    assert_eq!(check(1.), (None, false));
+    let model = Curve {
+        x: vec![0., 1.],
+        equation: |x: f64, p: &[f64]| {
+            if x == 0. {
+                ((p[0] - 5000.) * 3e5, vec![3e5, 0.])
+            } else {
+                let y = 10. * (-p[1] / 2.5).exp();
+                (y, vec![0., -y / 2.5])
+            }
+        },
+    };
+    let y = [Some(0.), Some(10. * (-0.4_f64).exp())];
+    let fit = least_squares(&model, &y, &[1.; 2], &[5000., 4.], &[OPEN; 2]).unwrap();
+    close(fit.state.parameters[1], 1.);
+    assert!(fit.state.chi_square < 1e-12);
+    let flat = Curve {
+        x: vec![0.],
+        equation: |_, _: &[f64]| (1., vec![1.]),
+    };
+    let fit = least_squares(&flat, &[Some(1. + 1e-9)], &[1e-9], &[1.], &[OPEN]);
+    assert!(matches!(fit, Err(LmError::NoProgress(..))));
+}
