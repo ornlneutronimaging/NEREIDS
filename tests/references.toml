@@ -2222,3 +2222,8 @@ source = "Beer-Lambert attenuation at 0.00035 atoms/barn on a single Breit-Wigne
 tier = "slow"
 kind = "closed-form"
 source = "In 4096 full-rank systems with y = A x and feasible x, all active multipliers vanish. A constant residual of 1 sets the minimum chi-square to 1. Includes corners and columns separated by an orthogonal component of 1e-4."
+
+["nereids-counts::model_tests::region_control::paired_regions"]
+tier = "slow"
+kind = "other-implementation"
+source = "Profiling a beam for a ratio r gives the conditional binomial score (S−rO)/(1+r) for log r and information (S+O)r/(1+r)^2. A variable line shape and 16 nonempty bins give independent log amplitude and density columns. The independent dense inverse and padded-sum checks are specified in tests/support/dependence.md."
