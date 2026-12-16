@@ -331,7 +331,6 @@ fn gaussian_calibration() {
     let Resolution::Gaussian(g) = c.resolution else {
         panic!()
     };
-    eprintln!("calibration {:?}, width {}", c.energy_scale, g.delta_t_us());
     assert!((c.energy_scale.t0_us - scale.t0_us).abs() < 0.1);
     assert!((c.energy_scale.flight_path_m - scale.flight_path_m).abs() < 0.005);
     assert!((g.delta_t_us() - width).abs() < 0.15);
@@ -371,6 +370,7 @@ fn gaussian_calibration() {
         ("timing width", ActiveBound::Lower, None)
     );
     assert!(!fit.undetermined.contains(&timing.role));
+    observations::zero_point_width();
 }
 
 #[test]

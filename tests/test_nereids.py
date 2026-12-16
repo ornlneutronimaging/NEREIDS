@@ -385,15 +385,24 @@ def test_weak_density_maps(iron):
 
 
 def test_imperfect_counts_calibration():
+    _check_imperfect_counts(.9893, 15.9153, .005, .868)
+
+
+@pytest.mark.skipif(os.getenv("NEREIDS_FOIL_WIDTH") != "1", reason="slow: joint Gaussian calibration from a broad pulse")
+def test_broad_pulse_counts_calibration():
+    _check_imperfect_counts(0., 16., .7, 1.8)
+
+
+def _check_imperfect_counts(origin, length, timing, lifetime):
     levels = [(47., .5, .12, .40), (53., .5, .10, .35)]
     material = nr.create_resonance_data(26, 56, 55., 1e-5, levels, formalism="slbw")
     edges, sample, beam = _moderator_counts(
         .48, .27, .1, .13, edges=np.linspace(150., 178., 13), rate=5e8*12/28, levels=levels)
     isotopes = [(material, .00015)]
     cal, stats = nr.calibrate_counts(
-        sample, beam, edges, isotopes, c=1., temperature_k=0., t0_us=(.9893, -4., 4.),
-        flight_path_m=(15.9153, 15., 17.), family="gaussian",
-        shape=[(.005, 0., 4.), 0., (.868, 0., 10.)], normalization=[(1., .8, 1.2), 0., 0.])
+        sample, beam, edges, isotopes, c=1., temperature_k=0., t0_us=(origin, -4., 4.),
+        flight_path_m=(length, 15., 17.), family="gaussian",
+        shape=[(timing, 0., 4.), 0., (lifetime, 0., 10.)], normalization=[(1., .8, 1.2), 0., 0.])
     t0, path, width, decay = cal.as_dict()["values"]
     assert width == 0. and stats["degrees_of_freedom"] == 7
 

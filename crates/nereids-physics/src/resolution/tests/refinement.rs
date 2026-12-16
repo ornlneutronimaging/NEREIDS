@@ -286,3 +286,54 @@ fn moderator_and_tabulated_cutoffs() {
         );
     }
 }
+
+pub(super) fn zero_width_folds() {
+    let edges: Vec<_> = (0..=12).map(|i| 200. + 0.16 * f64::from(i)).collect();
+    let h = f64::EPSILON.cbrt();
+    for table in [None, Some(600), Some(9600)] {
+        for burst in [true, false] {
+            let probs = |q: f64| {
+                let mut p = IkedaCarpenterParams::constant(0.48, 0.27, 0.);
+                if burst {
+                    p.burst_sigma_us = Some(q.sqrt())
+                } else {
+                    p.channel_fwhm_us = Some(q.sqrt())
+                }
+                let mut grid = SynthesisGrid::new(1., 150.);
+                grid.n_energies = 2;
+                grid.n_tau = table.unwrap_or(grid.n_tau);
+                let ic = IkedaCarpenter::new(p, 25., &grid).unwrap();
+                let r = if table.is_some() {
+                    Resolution::Tabulated(Arc::new(ic.tabulated().unwrap()))
+                } else {
+                    Resolution::IkedaCarpenter(Arc::new(ic))
+                };
+                r.detector_bin_probabilities(&[200.], &edges)
+                    .unwrap()
+                    .pop()
+                    .unwrap()
+            };
+            let (base, tiny, half, full) = (probs(0.), probs(1e-12), probs(h / 2.), probs(h));
+            let derivative = |x: f64| {
+                let a = 0.48_f64;
+                let t = x - 200.;
+                0.5 * a.powi(3) * t * (2. - a * t) * (-a * t).exp()
+            };
+            let mut error = 0.;
+            let mut norm = 0.;
+            for (i, b) in edges.windows(2).enumerate() {
+                let expected = (derivative(b[1]) - derivative(b[0])) / if burst { 2. } else { 12. };
+                let got = (4. * (half[i] - base[i]) - (full[i] - base[i])) / h;
+                error += (expected - got).powi(2);
+                norm += expected * expected;
+                assert!((tiny[i] - base[i]).abs() < 1e-12);
+            }
+            // The first cell straddles the onset of the pulse, where the second derivative jumps.
+            let tolerance = table.map_or(h.sqrt(), |n| {
+                let cell = 18. / (n - 1) as f64 / 0.48;
+                0.5 * cell / 0.16
+            });
+            assert!(error < tolerance * tolerance * norm);
+        }
+    }
+}

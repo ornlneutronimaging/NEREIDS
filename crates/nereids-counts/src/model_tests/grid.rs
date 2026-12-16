@@ -449,3 +449,52 @@ pub(super) fn masked_beam() {
         close(fit.unwrap().densities[0], uniform.densities[0], 1e-12);
     }
 }
+
+pub(super) fn width_bounds() {
+    let mut d = data(3);
+    d.bin_edges_us = vec![255.85, 255.95, 256.05, 256.15].into();
+    d.exposure_ratio = 1.;
+    d.open.fill(10000);
+    let mut cfg = config();
+    cfg.groups = vec![material(
+        26,
+        56,
+        55.,
+        EnergyScale::nominal(25.).energy_ev(256.),
+        0.00015,
+    )];
+    cfg.groups[0].density = Parameter::fixed(0.00015);
+    for index in [4, 5] {
+        let free = Parameter {
+            initial: 0.,
+            lower: 0.,
+            upper: 0.5,
+        };
+        let zero = Parameter::fixed(0.);
+        let mut shape = [0.48, 0.27, 0.8, 0.13, 0., 0.].map(Parameter::fixed);
+        shape[index] = free;
+        let kernel = CalibrationKernel::Moderator(Moderator::new(moderator_grid(), shape));
+        let reference = Reference {
+            composition: cfg.groups.clone(),
+            temperature_k: 0.,
+            t0_us: zero,
+            flight_path_m: Parameter::fixed(25.),
+            kernel,
+        };
+        for (sample, bound) in [
+            (0, CalibrationBound::Lower),
+            (10000, CalibrationBound::Upper),
+        ] {
+            d.sample.fill(sample);
+            let (fit, stats) = calibrate_counts(&d, &reference, &cfg).unwrap();
+            assert_eq!(
+                fit.active_bounds,
+                [Some(bound)],
+                "{index} {sample} {:?}",
+                fit.values
+            );
+            assert_eq!(stats.bound_parameters.len(), 1);
+            assert_eq!(fit.covariance[0][0], None);
+        }
+    }
+}

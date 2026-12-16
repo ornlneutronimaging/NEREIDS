@@ -9,8 +9,6 @@ const DEFAULT_N_TAU: usize = 600;
 
 const MIN_N_TAU: usize = 8;
 
-const TRI_MIN_SAMPLES_PER_SIDE: f64 = 3.0;
-
 const GAUSS_REACH_SIGMAS: f64 = 8.0;
 
 const FAST_REACH_E_FOLDS: f64 = 48.0;
@@ -508,19 +506,15 @@ fn synth_kernel(
     let tau_max = Pulse { alpha, beta, r }.tail_quantile(f64::EPSILON / 64.);
     let capped_step = tau_max / (MAX_TAU_SAMPLES - 1) as f64;
     let core_step = 18. / alpha / (n_tau - 1) as f64;
-    let burst = params.burst_sigma_us.unwrap_or(0.);
-    let channel = params.channel_fwhm_us.unwrap_or(0.);
-    let sigma = burst;
-    let fwhm = channel;
-    let mut dtau = core_step;
-    if sigma > 0. {
-        dtau = dtau.min(sigma);
-    }
-    if fwhm > 0. {
-        dtau = dtau.min(fwhm / TRI_MIN_SAMPLES_PER_SIDE);
-    }
-    let dtau = dtau.max(capped_step);
-    let margin = GAUSS_REACH_SIGMAS * sigma + fwhm;
+    // The unbroadened pulse must have the same sampling error on both sides of a width probe.
+    let dtau = core_step.max(capped_step);
+    let sigma = params.burst_sigma_us.unwrap_or(0.);
+    let fwhm = params.channel_fwhm_us.unwrap_or(0.);
+    let margin = if sigma > 0. {
+        GAUSS_REACH_SIGMAS * sigma.max(dtau)
+    } else {
+        0.
+    } + if fwhm > 0. { fwhm.hypot(dtau) } else { 0. };
     if capped_step > 18. / alpha / (MIN_N_TAU - 1) as f64 && r > 0. {
         if sigma == 0. && fwhm == 0. && tau_max.is_finite() {
             let core = FAST_REACH_E_FOLDS / alpha;
@@ -556,10 +550,10 @@ fn synth_kernel(
     let taus: Vec<f64> = (j_lo..=j_hi).map(|j| j as f64 * dtau).collect();
     let mut weights: Vec<f64> = taus.iter().map(|&t| ic_pulse(alpha, beta, r, t)).collect();
 
-    if sigma > dtau / 8. {
+    if sigma > 0. {
         weights = convolve_same(&weights, &gaussian_kernel(dtau, sigma));
     }
-    if fwhm > dtau {
+    if fwhm > 0. {
         weights = convolve_same(&weights, &triangle_kernel(dtau, fwhm));
     }
 
@@ -567,7 +561,10 @@ fn synth_kernel(
 }
 
 fn gaussian_kernel(dtau: f64, sigma: f64) -> Vec<f64> {
-    let half = ((GAUSS_REACH_SIGMAS * sigma / dtau).ceil() as isize).max(1);
+    // Below one cell, mix the identity and a resolved Gaussian in proportion to variance.
+    let mix = (sigma / dtau).min(1.).powi(2);
+    let sigma = sigma.max(dtau);
+    let half = (GAUSS_REACH_SIGMAS * sigma / dtau).ceil() as isize;
     let mut k: Vec<f64> = (-half..=half)
         .map(|j| {
             let t = j as f64 * dtau / sigma;
@@ -575,17 +572,25 @@ fn gaussian_kernel(dtau: f64, sigma: f64) -> Vec<f64> {
         })
         .collect();
     normalize_sum(&mut k);
+    for x in &mut k {
+        *x *= mix;
+    }
+    k[half as usize] += 1. - mix;
     k
 }
 
 fn triangle_kernel(dtau: f64, fwhm: f64) -> Vec<f64> {
-    let a = fwhm;
-    let half = ((a / dtau).ceil() as isize).max(1);
-    let mut k: Vec<f64> = (-half..=half)
-        .map(|j| (1.0 - (j as f64 * dtau).abs() / a).max(0.0))
-        .collect();
-    normalize_sum(&mut k);
-    k
+    // A discrete triangle with half-width n cells has variance (n² − 1)/6 in cells².
+    let q = (fwhm / dtau).powi(2);
+    let n = (1. + q).sqrt().floor();
+    let mix = ((q - (n * n - 1.)) / (2. * n + 1.)).clamp(0., 1.);
+    let half = n as isize;
+    (-half..=half)
+        .map(|j| {
+            let t = j.abs() as f64;
+            (1. - mix) * (n - t) / n.powi(2) + mix * (n + 1. - t) / (n + 1.).powi(2)
+        })
+        .collect()
 }
 
 fn normalize_sum(k: &mut [f64]) {

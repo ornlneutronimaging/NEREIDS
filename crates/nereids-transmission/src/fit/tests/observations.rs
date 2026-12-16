@@ -619,3 +619,61 @@ pub(super) fn replay_widths() {
     }
     assert!(replay_with_support(&data, &cfg, 0, &[false; 3], &[-0.1, 0.1]).is_err());
 }
+
+pub(super) fn zero_point_width() {
+    let scale = EnergyScale::nominal(25.);
+    let width = 0.4;
+    let line = |e: f64, blur: f64| {
+        let combined = f64::hypot(0.06, blur);
+        1. - 0.6 * 0.06 / combined * (-((e - 10.) / combined).powi(2)).exp()
+    };
+    let m = material(
+        (0..=2000)
+            .map(|i| {
+                let e = 9. + f64::from(i) * 0.001;
+                (e, -line(e, 0.).ln())
+            })
+            .collect(),
+    );
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
+    cfg.layout.densities[0] = Fixed(1.);
+    cfg.layout.instrument = Instrument::Gaussian([
+        Free {
+            start: 0.,
+            lower: 0.,
+            upper: 3.,
+        },
+        Fixed(0.),
+        Fixed(0.),
+    ]);
+    let (t, y): (Vec<_>, Vec<_>) = (0..400)
+        .map(|i| {
+            let e = 9.6 + 0.002 * f64::from(i);
+            (scale.tof_us(e), line(e, scale.energy_slope(e) * width))
+        })
+        .unzip();
+    let fit =
+        fit_transmission_with_control(&spectrum(&t, &y, &[0.001; 400]), &cfg, &FitControl::new(20))
+            .unwrap();
+    let timing = fit
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::Resolution(0))
+        .unwrap();
+    let information = t
+        .iter()
+        .zip(y)
+        .map(|(&time, value)| {
+            let e = scale.energy_ev(time);
+            let slope = scale.energy_slope(e);
+            let variance = 0.06_f64.powi(2) + (slope * width).powi(2);
+            let gradient =
+                (1. - value) * (1. - 2. * (e - 10.).powi(2) / variance) * slope.powi(2) * width
+                    / variance;
+            (gradient / 0.001).powi(2)
+        })
+        .sum::<f64>();
+    assert!((timing.value - width).abs() < 1. / information.sqrt());
+    assert!((timing.standard_error.unwrap() * information.sqrt() - 1.).abs() < 0.01);
+}
