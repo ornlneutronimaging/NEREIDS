@@ -20,6 +20,10 @@ mod transmission;
 mod widgets;
 
 fn main() -> eframe::Result {
+    #[cfg(target_os = "linux")]
+    if let Err(e) = file_dialog::desktop::initialize() {
+        eprintln!("Desktop launch unavailable. {e}");
+    }
     logging::init();
 
     let options = eframe::NativeOptions {

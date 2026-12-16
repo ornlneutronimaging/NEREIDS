@@ -125,10 +125,20 @@ fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) -> Op
                 });
                 ui.checkbox(&mut state.display.contrast, "Increase contrast");
                 ui.checkbox(&mut state.display.reduced_motion, "Reduce motion");
-                ui.hyperlink_to(
-                    "Documentation",
-                    "https://ornlneutronimaging.github.io/NEREIDS/",
-                );
+                #[cfg(not(target_os = "linux"))]
+                ui.hyperlink_to("Documentation", DOCS);
+                #[cfg(not(target_os = "linux"))]
+                let desktop = true;
+                #[cfg(target_os = "linux")]
+                let desktop = crate::file_dialog::desktop::available();
+                #[cfg(target_os = "linux")]
+                if desktop {
+                    if ui.link("Documentation").clicked() {
+                        crate::file_dialog::desktop::open_documentation();
+                    }
+                } else if ui.button("Copy documentation link").clicked() {
+                    ctx.copy_text(DOCS.into());
+                }
                 if ui.button("About NEREIDS").clicked() {
                     state.about = true;
                     ui.close();
@@ -137,10 +147,15 @@ fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) -> Op
                     state.show_history_window = true;
                     ui.close();
                 }
-                if ui.button("Open log folder").clicked() {
-                    let file = crate::logging::log_file_path();
-                    let dir = crate::logging::log_dir();
-                    std::thread::spawn(move || reveal_log_in_file_manager(&file, &dir));
+                if desktop && ui.button("Open log folder").clicked() {
+                    #[cfg(target_os = "linux")]
+                    crate::file_dialog::desktop::reveal_log();
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        let file = crate::logging::log_file_path();
+                        let dir = crate::logging::log_dir();
+                        std::thread::spawn(move || reveal_log_in_file_manager(&file, &dir));
+                    }
                     ui.close();
                 }
                 if ui.button("Copy log path").clicked() {
@@ -160,8 +175,10 @@ fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) -> Op
     menu.inner.map(|_| menu.response.id)
 }
 
+pub(crate) const DOCS: &str = "https://ornlneutronimaging.github.io/NEREIDS/";
+
 /// Reveal the log file or its parent directory on a worker thread.
-fn reveal_log_in_file_manager(file: &std::path::Path, dir: &std::path::Path) {
+pub(crate) fn reveal_log_in_file_manager(file: &std::path::Path, dir: &std::path::Path) {
     if file.exists() {
         match opener::reveal(file) {
             Ok(()) => return,

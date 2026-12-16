@@ -4,6 +4,12 @@ use crate::state::ResolutionMode;
 #[test]
 fn native_dialog_lifecycle() {
     let mut dialogs = FileDialogs::default();
+    #[cfg(target_os = "linux")]
+    {
+        dialogs.update(&egui::Context::default());
+        assert!(dialogs.linux.canary_rx.is_none());
+        assert!(dialogs.linux.tier == Some(LinuxTier::InApp));
+    }
     dialogs.inject(DialogIntent::ExportDirectory, PathBuf::from("/tmp/x"));
     assert!(dialogs.take_any().is_some());
     assert!(dialogs.take_any().is_none());
