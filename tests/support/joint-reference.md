@@ -609,3 +609,19 @@ one to two lower limits changes their diagonal matrix 1.5 I into one
 with diagonal 0.5 and cross term −1. The inward direction (1, 1) has
 curvature −1. Missing current scores prevent a shared certificate but
 leave tests of other pixels at fixed shared values valid.
+
+### Independent predicted gain
+
+For the unit row (1, 1) with target 4 and a linear mean x − y ≥ 0,
+the unique minimizer in the positive quadrant is (2, 2). Both the
+squared residual and the mean vanish. Twice the gain is 16. For
+identity rows with targets 0.0001 and zero the gain norm is 0.0001.
+Opposite mean constraints x ≥ 0 and −x ≥ 0 cannot both have positive
+slack, so the interior check must decline verification.
+
+The predictor and corrector use the augmented rectangular system from
+[Nocedal and Wright, Numerical Optimization, second edition, algorithm
+16.4](https://pages.mtu.edu/~struther/Courses/OLD/Other/LessOld/5630_11/NocedalAndWright/Chpt16.pdf#page=37).
+For each normalized inequality with slack s and price y, eliminating
+their changes adds the constraint row scaled by √(y/s). The gain uses
+the original score and the quadratic rows without these additions.

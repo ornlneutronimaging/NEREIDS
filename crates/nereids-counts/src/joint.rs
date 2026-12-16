@@ -137,10 +137,10 @@ mod projection;
 pub(super) use projection::check_projection;
 
 mod curvature;
-mod verify;
 mod domain;
 mod linear;
 mod step;
+mod verify;
 
 mod covariance;
 pub(super) use covariance::check_covariance;
