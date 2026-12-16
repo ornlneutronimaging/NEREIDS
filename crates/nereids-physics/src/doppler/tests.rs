@@ -474,6 +474,18 @@ fn narrow_free_gas_moments() {
         assert!((b.dsigma_dt[0].total / expected - 1.0).abs() < 1e-8);
         assert_eq!(b.sigma[0].total, 1.0 + t * expected);
     }
+    // Larson, ORNL/TM-9179/R8, Eq. III B1.7. For σ(E) = E − a, the integrand contains w⁴ − aw².
+    let a = (15_f64 / 16.).powi(2);
+    data.smooth.get_mut(&2).unwrap().points = vec![(a, 0.), (4., 4. - a)];
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let t = 0.75 * handover;
+    let u2 = BOLTZMANN_EV_PER_K * t / data.awr;
+    let expected = 1. - a + (3. - a / 2. + 0.75 * u2) * u2;
+    let value = broaden(&plan, &[1.], t).unwrap().sigma[0].total;
+    assert!(
+        (value - expected).abs() <= 2. * (expected.next_up() - expected),
+        "{value} vs {expected}"
+    );
 }
 
 #[test]
