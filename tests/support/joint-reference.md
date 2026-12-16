@@ -709,3 +709,24 @@ stops the fit. In a reduction of 65,536 copies of 2,000 rows, a missed
 inward gain norm of 0.0001 falls below the reporting limit and remains
 in the record. Large residual cancellation can leave the independent
 optimum check undecided even on one pixel.
+
+### Joint dependence sensitivity
+
+For one weighted arm row let a and b be the local and shared derivatives
+and z the residual. The shared influence per unit residual is
+v = P(b + Rᵀa). A local weight w contributes wᵀCa in its own pixel,
+and the shared response r = Σ Rᵀw contributes rᵀv in every pixel.
+At each time position sum the influences times z before squaring.
+For information sum squared derivatives instead. A first pixel pass
+collects Σ vz and a triangle of the v rows for each bin. A second
+replaces the shared-only squares for weighted pixels by joint squares.
+The two preceding time positions suffice for the Bartlett window.
+
+For two pixels with four unit local derivatives each, shared derivatives
+(1,0,1,0) and (0,1,0,0), the information has diagonal (4,4,3) and
+upper entries (0,2,1). Its inverse is the symmetric matrix with
+diagonal (11,8,16) and upper entries (2,−8,−4), divided by 28.
+The first pixel omits bin five and the second omits bin four. With
+three interior terms the variance multiplier is (5/4)(7/5). Dense
+multiplication with lag weights (1,2/3,1/3) checks both pixels, the
+shared estimate, the arithmetic mean and their difference.
