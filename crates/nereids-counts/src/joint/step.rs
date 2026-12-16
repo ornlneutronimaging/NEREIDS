@@ -35,11 +35,25 @@ impl Layout {
         terms: &[Terms],
         faces: &Faces,
     ) -> Result<Step, (Option<usize>, CountsError)> {
+        self.restricted_at(terms, faces, &[])
+    }
+
+    pub(super) fn restricted_at(
+        &self,
+        terms: &[Terms],
+        faces: &Faces,
+        offset: &[Vec<f64>],
+    ) -> Result<Step, (Option<usize>, CountsError)> {
         let m = self.shared.len();
         let mut a = Projection::new(m);
         for (i, (pixel, active)) in terms.iter().zip(&faces.local).enumerate() {
-            a.extend(self, pixel, active.clone())
-                .map_err(|e| (Some(i), e))?;
+            a.shifted(
+                self,
+                pixel,
+                active.clone(),
+                offset.get(i).map(Vec::as_slice),
+            )
+            .map_err(|e| (Some(i), e))?;
         }
         let live: Vec<_> = (0..m).filter(|&j| faces.shared[j].is_none()).collect();
         let f = a.shared(self, &live).map_err(|e| (None, e))?;
@@ -71,6 +85,22 @@ impl Layout {
             {
                 return Err((Some(i), CountsError::NumericalRange));
             }
+        }
+        if !offset.is_empty() {
+            let mut gain = 0.;
+            for (i, (row, t)) in delta.iter_mut().zip(terms).enumerate() {
+                for (v, d) in row.iter_mut().zip(&offset[i]) {
+                    *v += d;
+                }
+                for r in &t.rows {
+                    let v = dot(&r[..row.len()], row);
+                    gain += v * (2. * r[row.len()] - v);
+                }
+                if !gain.is_finite() || row.iter().any(|x| !x.is_finite()) {
+                    return Err((Some(i), CountsError::NumericalRange));
+                }
+            }
+            a.lambda = gain.max(0.).sqrt();
         }
         if !a.lambda.is_finite() || common.iter().flatten().any(|v| !v.is_finite()) {
             return Err((None, CountsError::NumericalRange));

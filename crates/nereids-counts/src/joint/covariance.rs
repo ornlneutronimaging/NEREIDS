@@ -100,6 +100,7 @@ pub(crate) fn check_covariance() {
         lower: 0.,
         upper: 10.,
     };
+    check_offset(p);
     let layout = Layout::new(&[p; 3], 2, &[Pixel, Pixel, Shared]).unwrap();
     let pixel = || Terms {
         rows: vec![
@@ -187,4 +188,39 @@ pub(crate) fn check_covariance() {
         })
     );
     assert_eq!(fixed.variance(&vec![vec![0.; 2]; 2], &[1.]).unwrap(), None);
+}
+
+fn check_offset(p: Parameter) {
+    use super::score::Terms;
+    use crate::ActiveBound;
+    let l = Layout::new(&[p; 3], 1, &[Role::Pixel, Role::Shared, Role::Shared]).unwrap();
+    let pixel = || Terms {
+        rows: vec![
+            vec![1., 1., -2., 5.],
+            vec![0., 2., 1., 2.],
+            vec![0., 0., 1., 4.],
+        ],
+        ..Terms::zero(3)
+    };
+    let mut faces = l.interior(2);
+    faces.shared[0] = Some(ActiveBound::Upper);
+    let s = l
+        .restricted_at(
+            &[pixel(), pixel()],
+            &faces,
+            &[vec![0., 1., 0.], vec![0., 1., 0.]],
+        )
+        .unwrap();
+    assert!(s.shared_variance(0).is_none());
+    let v = s.shared_variance(1).unwrap();
+    assert!(v.conditional && (v.value - 0.25).abs() < 1e-14);
+    for d in s.delta.iter() {
+        assert!((d[0] - 8.).abs() < 1e-13 && d[1] == 1. && (d[2] - 2.).abs() < 1e-13);
+    }
+    assert!((s.lambda.powi(2) - 74.).abs() < 1e-12);
+    let v = s
+        .variance(&vec![vec![1.], vec![0.]], &[0., -2.])
+        .unwrap()
+        .unwrap();
+    assert!((v.value - 1.).abs() < 1e-13);
 }

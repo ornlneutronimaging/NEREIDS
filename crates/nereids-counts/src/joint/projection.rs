@@ -36,6 +36,16 @@ impl Projection {
         t: &Terms,
         active: Vec<Option<ActiveBound>>,
     ) -> Result<(), CountsError> {
+        self.shifted(layout, t, active, None)
+    }
+
+    pub(super) fn shifted(
+        &mut self,
+        layout: &Layout,
+        t: &Terms,
+        active: Vec<Option<ActiveBound>>,
+        offset: Option<&[f64]>,
+    ) -> Result<(), CountsError> {
         let n = layout.local.len();
         let m = layout.shared.len();
         let free: Vec<_> = (0..n).filter(|&k| active[k].is_none()).collect();
@@ -47,7 +57,8 @@ impl Projection {
                 free.iter()
                     .map(|&k| row[layout.local[k]])
                     .chain(layout.shared.iter().map(|&j| row[j]))
-                    .chain(row.last().copied())
+                    .chain([row[row.len() - 1]
+                        - offset.map_or(0., |d| super::step::dot(&row[..d.len()], d))])
                     .collect()
             })
             .collect();
