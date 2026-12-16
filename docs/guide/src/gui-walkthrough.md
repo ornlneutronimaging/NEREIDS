@@ -250,7 +250,8 @@ Projects and sessions use schema 2.2. Opening a 1.0, 2.0 or 2.1 project
 leaves the original intact. Save under a new name to keep an older copy.
 Saving the session moves it to separate storage that older builds cannot
 resume. If a newer schema is reported, open the file with the version
-that wrote it or a later one.
+that wrote it or a later one. If saving would drop keys, keep the
+original and save separately.
 
 Existing readers cannot gain these warnings. Builds limited to 2.1
 reject 2.2 projects with a generic error. NEREIDS 0.3.0 reports a missing
