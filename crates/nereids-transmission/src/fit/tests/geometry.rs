@@ -15,6 +15,7 @@ fn reference_geometry_termination() {
     level.energy = 50.;
     level.gn = 0.15;
     level.gg = 0.8;
+    edge_temperature(iron.clone());
 
     let times: [f64; 41] = std::array::from_fn(|i| 97. + 0.25 * i as f64);
     let exact = times.map(|t| {
@@ -136,4 +137,54 @@ pub(super) fn refinement_budget() {
 pub(super) fn reference_energy(path: f64, time: f64) -> f64 {
     let beta = path * 1e6 / 299_792_458. / time;
     939_565_420.520_388_7 * (-0.5 * (-beta * beta).ln_1p()).exp_m1()
+}
+
+fn edge_temperature(mut iron: ResonanceData) {
+    use nereids_physics::{
+        doppler::EvaluationEnd,
+        resolution::{GaussianParams, Moderator, ikeda_carpenter::SynthesisGrid},
+        xs::CrossSectionPlan,
+    };
+    iron.ranges[0].energy_high = 52.;
+    let plan = CrossSectionPlan::new(&iron).unwrap();
+    let end = EvaluationEnd::common([&plan].into_iter(), 300.).unwrap();
+    let first = Resolution::Gaussian(GaussianParams::new(10., 1., 0., 0.).unwrap())
+        .sample_window(&[102., 106.], 0.5, end)
+        .unwrap()
+        .bounds
+        .0;
+    let edges: [f64; 5] = std::array::from_fn(|i| first + 0.5 * i as f64);
+    let times: [f64; 4] = std::array::from_fn(|i| edges[i].midpoint(edges[i + 1]));
+    let shape = [0., 50., 1., 0.002, 0., 0.];
+    let grid = SynthesisGrid {
+        e_min_ev: 5.,
+        e_max_ev: 300.,
+        n_energies: 3,
+        n_tau: 32,
+    };
+    let moderator = Moderator::new(grid, shape).resolution(&shape, 10.).unwrap();
+    let gaussian = Resolution::Gaussian(GaussianParams::new(10., 0.08, 0., 0.).unwrap());
+    let groups = [vec![(&iron, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
+    cfg.layout.path_m = Fixed(10.);
+    cfg.layout.densities[0] = Fixed(0.00015);
+    cfg.pre_origin_limit = 0.15;
+    for resolution in [gaussian, moderator] {
+        cfg.layout.instrument = Instrument::Fixed(resolution);
+        cfg.layout.temperature_k = Fixed(290.);
+        let y = predict_transmission_at_level(&times, Some(&edges), None, &cfg, 1).unwrap();
+        let mut data = spectrum(&times, &y, &[0.001; 4]);
+        data.bin_edges_us = Some(&edges);
+        cfg.layout.temperature_k = Free {
+            start: 300.,
+            lower: 100.,
+            upper: 600.,
+        };
+        let fit = fit_transmission(&data, &cfg).unwrap();
+        let temperature = &fit.parameters[1];
+        assert!((temperature.value - 290.).abs() < 0.1 * temperature.standard_error.unwrap());
+        assert!(
+            fit.max_pre_origin_fraction > 0. && fit.max_pre_origin_fraction <= cfg.pre_origin_limit
+        );
+    }
 }

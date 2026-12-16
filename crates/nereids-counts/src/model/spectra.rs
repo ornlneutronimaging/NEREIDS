@@ -68,13 +68,13 @@ impl CountsModel<'_> {
             && p.get(i).is_some_and(|&t| {
                 self.prepared.quadratures.iter().any(|q| {
                     self.prepared.plans.iter().flatten().any(|(plan, _)| {
-                        q.temperature_sensitive(plan, t.max(self.config.temperature.initial))
+                        q.temperature_sensitive(plan, t.max(self.prepared.grid_temperature))
                     })
                 })
             })
     }
 
-    fn at_temperature<T>(
+    pub(super) fn at_temperature<T>(
         &self,
         t: f64,
         apply: impl FnOnce(&CountsModel<'_>) -> Result<T, CountsError>,
@@ -89,7 +89,7 @@ impl CountsModel<'_> {
             *level,
             Some(&self.prepared.plans),
             None,
-            matches!(cal.resolution, Resolution::IkedaCarpenter(_)).then_some(&self.prepared),
+            Some(&self.prepared),
         )?;
         apply(&CountsModel::for_region(
             self.data,
@@ -99,15 +99,37 @@ impl CountsModel<'_> {
     }
 
     pub(crate) fn fitted_omission(&self, p: &[f64]) -> Result<f64, CountsError> {
-        if !self.moving(p) {
+        let Some((cal, _)) = self.prepared.thermal.as_ref() else {
             return Ok(self.max_pre_origin_fraction());
-        }
-        let (cal, _) = self.prepared.thermal.as_ref().unwrap();
-        self.at_temperature(p[self.prepared.plans.len()], |m| {
-            m.final_omission(&cal.resolution)
-        })
+        };
+        self.omission_at(p, &cal.resolution)
     }
 
+    pub(crate) fn omission_at(&self, p: &[f64], pulse: &Resolution) -> Result<f64, CountsError> {
+        if !self.moving(p) {
+            return self.final_omission(pulse);
+        }
+        self.at_temperature(p[self.prepared.plans.len()], |m| m.final_omission(pulse))
+    }
+
+    pub(crate) fn predict_shape(
+        &self,
+        p: &[f64],
+        pulse: &Resolution,
+    ) -> Result<Vec<f64>, CountsError> {
+        if self.moving(p) {
+            return self.at_temperature(p[self.prepared.plans.len()], |m| m.on_pulse(p, pulse));
+        }
+        self.on_pulse(p, pulse)
+    }
+
+    fn on_pulse(&self, p: &[f64], pulse: &Resolution) -> Result<Vec<f64>, CountsError> {
+        let probes = self
+            .runs()
+            .map(|(q, edges)| q.translated_response(pulse, edges, 0.))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(self.evaluate_on(p, false, &probes)?.0)
+    }
     pub(super) fn thermal(
         &self,
         p: &[f64],
@@ -122,15 +144,53 @@ impl CountsModel<'_> {
         };
         let (y, mut jac) = evaluate(t, derivatives)?;
         if derivatives {
-            let h = f64::EPSILON.cbrt() * t.max(1.);
-            let a = (t - h).max(self.config.temperature.lower);
-            let b = (t + h).min(self.config.temperature.upper);
-            let (lo, _) = evaluate(a, false)?;
-            let (hi, _) = evaluate(b, false)?;
-            for ((row, x), y) in jac.iter_mut().zip(lo).zip(hi) {
-                row[i] = (y - x) / (b - a);
+            let mut h = f64::EPSILON.cbrt() * t.max(1.);
+            let mut retries = f64::MANTISSA_DIGITS;
+            let (lo, hi, width) = loop {
+                let a = (t - h).max(self.config.temperature.lower);
+                let b = (t + h).min(self.config.temperature.upper);
+                match (evaluate(a, false), evaluate(b, false)) {
+                    (Ok((lo, _)), Ok((hi, _))) => break (lo, hi, b - a),
+                    (Err(e), _) if !e.infeasible_pulse() => return Err(e),
+                    (_, Err(e)) if !e.infeasible_pulse() => return Err(e),
+                    (Ok((lo, _)), _) if a < t => break (lo, y.clone(), t - a),
+                    (_, Ok((hi, _))) if b > t => break (y.clone(), hi, b - t),
+                    (Err(e), _) | (_, Err(e)) => {
+                        h *= 0.5;
+                        if retries == 0 || t - h == t || t + h == t {
+                            return Err(e);
+                        }
+                        retries -= 1;
+                    }
+                }
+            };
+            for ((row, x), z) in jac.iter_mut().zip(lo).zip(hi) {
+                row[i] = (z - x) / width;
             }
         }
         Ok((y, jac))
+    }
+}
+
+impl<'a> Prepared<'a> {
+    pub(crate) fn with_stencil(
+        data: &CountsData,
+        calibration: &Calibration,
+        config: &'a CountsConfig,
+        level: usize,
+        shared: Option<&[GroupPlan<'a>]>,
+        sources: Option<&Sources>,
+        layout: Option<&Self>,
+    ) -> Result<Self, CountsError> {
+        Self::at_grid_temperature(
+            data,
+            calibration,
+            config,
+            level,
+            shared,
+            sources,
+            layout,
+            config.temperature.initial,
+        )
     }
 }

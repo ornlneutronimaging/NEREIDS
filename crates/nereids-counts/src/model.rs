@@ -14,6 +14,7 @@ type Spectra = (Vec<Vec<f64>>, Vec<Vec<f64>>);
 thread_local! { pub(crate) static SPECTRUM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 pub(crate) struct Prepared<'a> {
+    pub(crate) grid_temperature: f64,
     thermal: Option<(Calibration, usize)>,
     edges: Vec<f64>,
     nominal: EnergyScale,
@@ -90,7 +91,7 @@ impl<'a> Prepared<'a> {
         Self::with_stencil(data, calibration, config, level, shared, sources, None)
     }
 
-    pub(crate) fn with_stencil(
+    pub(crate) fn at_grid_temperature(
         data: &CountsData,
         calibration: &Calibration,
         config: &'a CountsConfig,
@@ -98,6 +99,7 @@ impl<'a> Prepared<'a> {
         shared: Option<&[GroupPlan<'a>]>,
         sources: Option<&Sources>,
         layout: Option<&Self>,
+        grid_temperature: f64,
     ) -> Result<Self, CountsError> {
         data.validate()?;
         let scale = calibration.energy_scale;
@@ -234,7 +236,7 @@ impl<'a> Prepared<'a> {
         let mut minimum_energy_ev = f64::INFINITY;
         let ceiling = doppler::EvaluationEnd::common(
             plans.iter().flatten().map(|(p, _)| p.as_ref()),
-            config.temperature.initial,
+            grid_temperature,
         )?;
         for (start, end) in runs {
             let quadrature = if let Some(base) = layout {
@@ -320,6 +322,7 @@ impl<'a> Prepared<'a> {
             )?)
         };
         Ok(Self {
+            grid_temperature,
             thermal: config
                 .temperature
                 .free()
@@ -456,17 +459,6 @@ impl<'a> CountsModel<'a> {
         self.runs().try_fold(0_f64, |worst, (q, edges)| {
             Ok(worst.max(q.final_omission(pulse, edges)?))
         })
-    }
-    pub(crate) fn predict_shape(
-        &self,
-        p: &[f64],
-        pulse: &Resolution,
-    ) -> Result<Vec<f64>, CountsError> {
-        let probes = self
-            .runs()
-            .map(|(q, edges)| q.translated_response(pulse, edges, 0.))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(self.evaluate_on(p, false, &probes)?.0)
     }
     pub(crate) fn evaluate(
         &self,

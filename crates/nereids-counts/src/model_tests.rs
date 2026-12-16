@@ -437,6 +437,7 @@ fn scipy_sloped_beam_and_reference_calibration() {
 
 #[test]
 fn thermal_jacobian_and_resonance_window() {
+    grid::edge_temperature();
     grid::width_bounds();
     grid::moderator_columns(255.64, 0.16, 12);
     let mut d = data(8);

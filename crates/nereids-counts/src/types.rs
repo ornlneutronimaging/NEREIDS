@@ -251,7 +251,7 @@ pub enum CountsError {
     #[error("Fit {} after {} iterations at deviance {:.6}. Inspect the last parameters and active bounds before restarting.{}", if .0.cancelled { "cancelled" } else { "reached the iteration limit" }, .0.iterations, .0.deviance, .0.diagnostic())]
     IterationLimit(CountsStop),
     #[error(
-        "After three grid reselections the omitted flat-flux fraction {fraction:.16e} exceeds pre_origin_limit {limit:.16e}."
+        "The fitted omitted flat-flux fraction {fraction:.16e} exceeds pre_origin_limit {limit:.16e}. Shorten the high-energy window or increase pre_origin_limit. For flat flux, unit bin mass and transmission in [0, 1], the absolute transmission error is at most {fraction:.6e}."
     )]
     OmissionLimit {
         state: CountsStop,
@@ -272,6 +272,17 @@ impl From<nereids_physics::xs::CrossSectionError> for CountsError {
     }
 }
 impl CountsError {
+    pub(crate) fn infeasible_pulse(&self) -> bool {
+        use nereids_physics::resolution::ResolutionError;
+        self.invalid_shape()
+            || matches!(
+                self,
+                Self::Resolution(
+                    ResolutionError::PreOrigin { .. } | ResolutionError::ResponseSize { .. }
+                )
+            )
+    }
+
     pub(crate) fn invalid_shape(&self) -> bool {
         use nereids_physics::resolution::ResolutionError;
         matches!(

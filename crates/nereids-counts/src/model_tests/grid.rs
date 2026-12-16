@@ -498,3 +498,51 @@ pub(super) fn width_bounds() {
         }
     }
 }
+
+pub(super) fn edge_temperature() {
+    use nereids_physics::{doppler::EvaluationEnd, xs::CrossSectionPlan};
+    let mut g = resonance();
+    let m = Arc::make_mut(&mut g.members[0].0);
+    m.ranges[0].energy_high = 52.;
+    let plan = CrossSectionPlan::new(m).unwrap();
+    let floor = |t| {
+        let end = EvaluationEnd::common([&plan].into_iter(), t).unwrap();
+        Resolution::Gaussian(GaussianParams::new(10., 1., 0., 0.).unwrap())
+            .sample_window(&[102., 106.], 0.5, end)
+            .unwrap()
+            .bounds
+            .0
+    };
+    let first = floor(300.);
+    let h = f64::EPSILON.cbrt() * 300.;
+    assert!(floor(300. - h) < first && first < floor(300. + h));
+    let mut d = data(4);
+    d.exposure_ratio = 1.;
+    d.bin_edges_us = (0..=4).map(|i| first + 0.5 * f64::from(i)).collect();
+    d.open.fill(1_000_000);
+    let mut cfg = config();
+    g.density = Parameter::fixed(0.00015);
+    cfg.groups = vec![g];
+    cfg.pre_origin_limit = 0.15;
+    let shape = [0., 50., 1., 0.002, 0., 0.];
+    let moderator = Moderator::new(moderator_grid(), shape)
+        .resolution(&shape, 10.)
+        .unwrap();
+    let gaussian = Resolution::Gaussian(GaussianParams::new(10., 0.08, 0., 0.).unwrap());
+    for resolution in [gaussian, moderator] {
+        let c = Calibration::new(EnergyScale::nominal(10.), resolution);
+        cfg.temperature = Parameter::fixed(290.);
+        let y = predict_counts_at_level(&d, &c, &cfg, &[1e6; 4], 1).unwrap();
+        d.sample = y[4..].iter().map(|s| s.round() as u64).collect();
+        cfg.temperature = Parameter {
+            initial: 300.,
+            lower: 100.,
+            upper: 600.,
+        };
+        let fit = fit_counts(&d, &c, &cfg).unwrap();
+        assert!((fit.temperature_k - 290.).abs() < 0.1 * fit.temperature_error.unwrap());
+        assert!(
+            fit.max_pre_origin_fraction > 0. && fit.max_pre_origin_fraction <= cfg.pre_origin_limit
+        );
+    }
+}
