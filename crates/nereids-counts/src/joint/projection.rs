@@ -14,7 +14,7 @@ pub(super) struct Local {
 pub(super) struct Projection {
     pub(super) triangle: Matrix,
     pub(super) scales: Vec<f64>,
-    pub(super) rows: usize,
+    noise: Vec<f64>,
     pub(super) lambda: f64,
     pub(super) local: Vec<Local>,
 }
@@ -24,7 +24,7 @@ impl Projection {
         Self {
             triangle: vec![vec![0.; m + 1]; m],
             scales: vec![0.; m],
-            rows: 0,
+            noise: vec![0.; m],
             lambda: 0.,
             local: vec![],
         }
@@ -51,15 +51,18 @@ impl Projection {
                     .collect()
             })
             .collect();
-        self.rows += matrix.len();
         let scales = norms(&matrix, d);
-        for row in &matrix {
-            for (s, v) in self.scales.iter_mut().zip(&row[d..]) {
-                *s = s.hypot(*v);
-            }
-        }
+        let shared = norms(&matrix, d + m);
         let rows = matrix.len();
         let f = Factor::new(matrix, scales, rows)?;
+        let error = f.projection_error();
+        if !error.is_finite() {
+            return Err(CountsError::NumericalRange);
+        }
+        for (k, &v) in shared[d..].iter().enumerate() {
+            self.scales[k] = self.scales[k].hypot(v);
+            self.noise[k] = self.noise[k].hypot(v * error);
+        }
         let mut block = Local {
             cov: vec![vec![0.; n]; n],
             loading: vec![vec![0.; m]; n],
@@ -83,8 +86,8 @@ impl Projection {
         }
         for k in f.rank..d {
             block.missing[free[f.order[k]]] = true;
-            for (j, v) in f.solution(k).into_iter().enumerate() {
-                if v != 0. {
+            for (j, v) in f.dependency(k).into_iter().enumerate() {
+                if v.abs() > error {
                     block.missing[free[j]] = true;
                 }
             }
@@ -111,9 +114,11 @@ impl Projection {
                     .collect()
             })
             .collect();
-        let f = Factor::new(rows, scales, self.rows)?;
-        if f.rank < live.len() {
-            let ids: Vec<_> = f.order[f.rank..]
+        let f = Factor::new(rows, scales, self.triangle.len())?;
+        let error: Vec<_> = live.iter().map(|&k| self.noise[k]).collect();
+        let rank = f.supported_rank(&error);
+        if rank < live.len() {
+            let ids: Vec<_> = f.order[rank..]
                 .iter()
                 .map(|&k| layout.shared[live[k]])
                 .collect();
@@ -126,6 +131,7 @@ impl Projection {
 }
 
 pub(crate) fn check_projection(mut data: CountsData, mut cfg: CountsConfig, cal: Calibration) {
+    super::rank_tests::check();
     use crate::model::CountsModel;
     use Role::*;
     cfg.uniform_flux = true;

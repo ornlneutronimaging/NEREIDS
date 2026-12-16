@@ -77,7 +77,7 @@ impl Factor {
         })
     }
 
-    fn back(&self, rhs: impl Fn(usize) -> f64) -> Vec<f64> {
+    fn scaled_back(&self, rhs: impl Fn(usize) -> f64) -> Vec<f64> {
         let mut x = vec![0.; self.order.len()];
         for i in (0..self.rank).rev() {
             let r = &self.rows[i];
@@ -86,10 +86,41 @@ impl Factor {
                 .sum::<f64>();
             x[self.order[i]] = (rhs(i) - projection) / r[i];
         }
+        x
+    }
+
+    fn back(&self, rhs: impl Fn(usize) -> f64) -> Vec<f64> {
+        let mut x = self.scaled_back(rhs);
         for &j in &self.order[..self.rank] {
             x[j] /= self.scales[j];
         }
         x
+    }
+
+    pub(super) fn projection_error(&self) -> f64 {
+        let mut inv = vec![0.; self.order.len()];
+        let mut norm = 0_f64;
+        for j in 0..self.rank {
+            norm = norm.max(self.rows[j][j..self.rank].iter().map(|v| v.abs()).sum());
+            for (sum, v) in inv.iter_mut().zip(self.scaled_back(|i| f64::from(i == j))) {
+                *sum += v.abs();
+            }
+        }
+        let condition = norm * inv.into_iter().fold(0., f64::max);
+        self.rows.len() as f64 * f64::EPSILON * condition.max(1.)
+    }
+
+    pub(super) fn dependency(&self, k: usize) -> Vec<f64> {
+        self.scaled_back(|i| self.rows[i][k])
+    }
+
+    pub(super) fn supported_rank(&self, error: &[f64]) -> usize {
+        for (i, &k) in self.order[..self.rank].iter().enumerate() {
+            if self.rows[i][i].abs() <= error[k] / self.scales[k] {
+                return i;
+            }
+        }
+        self.rank
     }
 
     pub(super) fn solution(&self, col: usize) -> Vec<f64> {
