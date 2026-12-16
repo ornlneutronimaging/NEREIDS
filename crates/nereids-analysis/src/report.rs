@@ -32,6 +32,56 @@ pub fn stopped_early(termination: &str) -> bool {
     matches!(termination, ROUNDOFF | SEARCH_STOP)
 }
 
+fn policy_limit(s: &FitSettings, name: &str) -> bool {
+    use EstimateRole as E;
+    use nereids_physics::{calibration::CalibrationRole::*, resolution::Moderator};
+    let policy = |p| {
+        matches!(
+            p,
+            Param::Free {
+                bound_source: BoundSource::Policy,
+                ..
+            }
+        )
+    };
+    let spec = &s.spectrum;
+    for (role, p) in [
+        (E::Temperature, spec.temperature),
+        (E::TimeOrigin, s.time_zero_us),
+        (E::FlightPath, s.flight_path_m),
+    ] {
+        if name == role.name() {
+            return p.is_some_and(policy);
+        }
+    }
+    for (i, &p) in spec.normalization.iter().enumerate() {
+        if name == E::Normalization(i).name() {
+            return policy(p);
+        }
+    }
+    let (shape, roles): (&[Param], &[_]) = match &s.instrument {
+        Some(TransmissionInstrument::Gaussian(p)) => (p, &[TimingWidth, PathWidth, DecayTime]),
+        Some(TransmissionInstrument::Tabulated { width, .. }) => {
+            (width, &[WidthScale, WidthExponent])
+        }
+        Some(TransmissionInstrument::Moderator { shape, .. }) => {
+            (shape, &Moderator::<Param>::ROLES)
+        }
+        _ => return false,
+    };
+    shape.iter().zip(roles).enumerate().any(|(i, (&p, role))| {
+        policy(p) && (name == E::Resolution(i).name() || name == role.to_string())
+    })
+}
+
+pub(crate) fn policy_hits(s: &FitSettings, estimates: &[Estimate]) -> Vec<String> {
+    estimates
+        .iter()
+        .filter(|e| matches!(e.bound, Bound::Lower | Bound::Upper) && policy_limit(s, &e.name))
+        .map(|e| e.name.clone())
+        .collect()
+}
+
 pub fn fit_caution(report: &FitReport) -> Option<&'static str> {
     if report.termination == SEARCH_STOP {
         Some(SEARCH_STOP)
@@ -88,10 +138,13 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         status[p] = UNVISITED;
     }
     MapReport {
+        default_bound_parameters: vec![],
         region_warning: None,
         complete: false,
         threads_used: Some(0),
         provenance: input.provenance.clone(),
+        held_bound_parameters: vec![],
+        held_default_bound_parameters: vec![],
         names: vec![],
         parameter_names: vec![],
         estimates: BTreeMap::new(),
@@ -184,6 +237,11 @@ pub(crate) fn store_pixel(
                 std::sync::Arc::make_mut(&mut out.provenance).scattering_limit =
                     Some(limit.clone());
             }
+            for name in f.default_bound_parameters {
+                if let Err(i) = out.default_bound_parameters.binary_search(&name) {
+                    out.default_bound_parameters.insert(i, name);
+                }
+            }
             if out.names.is_empty() {
                 out.parameter_names = f.parameter_names;
                 out.names = f.estimates.iter().map(|e| e.name.clone()).collect();
@@ -258,6 +316,12 @@ pub(crate) fn calibration_report(
     CalibrationReport {
         region_warning,
         errors_conditional: !s.bound_parameters.is_empty(),
+        default_bound_parameters: s
+            .bound_parameters
+            .iter()
+            .filter(|name| policy_limit(&provenance.settings, name))
+            .cloned()
+            .collect(),
         bound_parameters: s.bound_parameters,
         flux_weighting: provenance.flux_weighting.clone(),
         provenance: Some(with_support(&provenance, s.minimum_energy_ev)),

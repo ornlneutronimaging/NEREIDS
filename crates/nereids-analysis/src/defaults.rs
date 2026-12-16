@@ -22,6 +22,7 @@ const fn policy() -> Policy {
         temperature: 293.6,
         density: 1e-3,
         amplitude: Param::Free {
+            bound_source: crate::BoundSource::Policy,
             start: 1.,
             lower: Some(0.5),
             upper: Some(1.5),
@@ -65,6 +66,7 @@ pub(crate) const EXPLICIT_UNWEIGHTED: bool = policy().explicit_unweighted;
 
 pub(crate) fn free(start: f64, lower: Option<f64>, upper: Option<f64>) -> Param {
     Param::Free {
+        bound_source: crate::BoundSource::Policy,
         start,
         lower,
         upper,
@@ -227,6 +229,7 @@ pub fn reference(
             start,
             lower: Some(lo),
             upper: Some(hi),
+            ..
         } if lo == start && hi == start => Param::Fixed(start),
         _ => p,
     };
@@ -275,7 +278,17 @@ pub fn edit_parameter(old: Param, start: f64, vary: bool, default: Param) -> Par
         return Param::Fixed(start);
     }
     match old {
-        Param::Free { lower, upper, .. } => free(start, lower, upper),
+        Param::Free {
+            lower,
+            upper,
+            bound_source,
+            ..
+        } => Param::Free {
+            start,
+            lower,
+            upper,
+            bound_source,
+        },
         _ => default,
     }
 }
@@ -287,7 +300,23 @@ pub fn sync_geometry(panel: &mut FitSettings, fit: bool, t: f64, l: f64) {
         if !t.is_finite() || !l.is_finite() || l <= 0. {
             None
         } else if fit && (both || free(old)) {
-            Some(range)
+            match (old, range) {
+                (
+                    Some(Param::Free {
+                        start,
+                        lower,
+                        upper,
+                        ..
+                    }),
+                    Param::Free {
+                        start: t,
+                        lower: a,
+                        upper: b,
+                        ..
+                    },
+                ) if (start, lower, upper) == (t, a, b) => old,
+                _ => Some(range),
+            }
         } else if matches!(old, Some(Param::Fixed(_))) {
             Some(Param::Fixed(range.start()))
         } else {
@@ -408,6 +437,11 @@ pub fn markdown() -> String {
                 bound(density_high)
             ),
             "lower 0",
+        ),
+        (
+            "Bound source",
+            "Free parameters record policy or user limits. Reports name terms held by a default bound. Other standard errors are conditional on the active bounds.".into(),
+            "Source unknown",
         ),
         (
             "Normalization",

@@ -196,6 +196,8 @@ pub struct Residuals {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FitReport {
     #[serde(default)]
+    pub default_bound_parameters: Vec<String>,
+    #[serde(default)]
     pub region_warning: Option<String>,
     #[serde(default)]
     pub fitted_calibration: Option<SavedCalibration>,
@@ -245,6 +247,8 @@ pub use map::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationReport {
+    #[serde(default)]
+    pub default_bound_parameters: Vec<String>,
     #[serde(default)]
     pub region_warning: Option<String>,
     #[serde(default)]

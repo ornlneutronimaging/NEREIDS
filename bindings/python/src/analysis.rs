@@ -547,12 +547,12 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     d.set_item("threads_used", map.threads_used)?;
     d.set_item("unweighted", map.unweighted)?;
     d.set_item("names", &map.names)?;
+    d.set_item("default_bound_parameters", &map.default_bound_parameters)?;
+    let held_defaults = &map.held_default_bound_parameters;
+    d.set_item("held_default_bound_parameters", held_defaults)?;
+    d.set_item("held_bound_parameters", &map.held_bound_parameters)?;
     d.set_item("status_counts", &map.status_counts)?;
     d.set_item("domain_excluded", &map.domain_excluded)?;
-    d.set_item(
-        "uniform_fallback_bins",
-        map.uniform_fallback_bins.to_pyarray(py),
-    )?;
     d.set_item(
         "max_pre_origin_fraction",
         map.max_pre_origin_fraction
@@ -571,6 +571,7 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
         )*};
     }
     planes!(
+        uniform_fallback_bins,
         status,
         statistic,
         degrees_of_freedom,

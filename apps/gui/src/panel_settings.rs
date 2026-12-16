@@ -69,6 +69,7 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
     settings.temperature = state.temperature_k.map(|t| {
         let free = match state.temperature_bounds[panel(state)] {
             Some((lower, upper)) => Free {
+                bound_source: nereids_analysis::BoundSource::Unknown,
                 start: t,
                 lower,
                 upper,

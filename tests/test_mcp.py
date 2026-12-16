@@ -155,6 +155,8 @@ def _check_manifest(tmp_path, case, monkeypatch):
             assert validation[key] == dry["validation"][key] == result[key]
         assert dry["validation"]["output_dir"] == run["output_dir"] == str(tmp_path / "output")
         assert result["inputs_used"]["detect_pixels"] == (case == "counts_map")
+        assert result["default_bound_parameters"] == []
+        assert result["provenance"]["settings"]["spectrum"]["normalization"][0]["Free"]["bound_source"] == "User"
         assert result["inputs_used"]["keep_map_spectra"] == (case == "counts_map")
         assert result["inputs_used"] == validation["inputs_used"] == dry["validation"]["inputs_used"]
         assert result["inputs_used"]["initial_densities"][0] == dict(component="Fe-56", atoms_per_barn=0., fixed=True)
@@ -167,6 +169,8 @@ def _check_manifest(tmp_path, case, monkeypatch):
             assert "temperature" in server.validate_resonance_dataset(str(path))["errors"][0]
         if mode == "density_map":
             with np.load(result["output_npz"]) as archive:
+                assert result["pixels_with_conditional_errors"] == 0
+                assert not archive["errors_conditional"].any()
                 assert result["complete"]
                 if is_transmission:
                     assert "chi_squared_map" not in archive
@@ -199,6 +203,26 @@ def _check_manifest(tmp_path, case, monkeypatch):
                     np.testing.assert_array_equal(archive["dropped_infinite_sigma_map"], [[0, 0]])
                     assert np.isfinite(archive["refinement_level_map"][0, 0])
                     assert json.loads(archive["undetermined_map"][0, 0]) == []
+            if case == "transmission_map":
+                del fit["normalization"]
+                arrays["transmission"][:, 0, 0] = .25
+                np.savez(tmp_path / "measurement.npz", **arrays)
+                fit["region_mask"] = [[True, False]]
+                path.write_text("---\n" + json.dumps({"tool": "nereids", "analysis": config}) + "\n---\n")
+                regional = server.process_resonance_dataset(str(path))["results"]
+                assert regional["held_default_bound_parameters"] == ["normalization coefficient 1"]
+                assert regional["pixels_with_conditional_errors"] == 0 and not regional["default_bound_parameters"]
+                with np.load(regional["output_npz"]) as archive:
+                    assert archive["held_default_bound_parameters"].tolist() == ["normalization coefficient 1"]
+                    assert "default_bound_normalization_coefficient_1" not in archive
+                del fit["region_mask"]
+                path.write_text("---\n" + json.dumps({"tool": "nereids", "analysis": config}) + "\n---\n")
+                limited = server.process_resonance_dataset(str(path))["results"]
+                assert limited["default_bound_parameters"] == ["normalization coefficient 1"]
+                assert limited["pixels_with_conditional_errors"] == 1
+                with np.load(limited["output_npz"]) as archive:
+                    for key in ("errors_conditional", "default_bound_normalization_coefficient_1"):
+                        np.testing.assert_array_equal(archive[key], [[True, False]])
         else:
             with np.load(result["output_npz"]) as archive:
                 np.testing.assert_allclose(archive["fitted_densities"], [0.])
@@ -243,7 +267,7 @@ def _check_cube_mean(tmp_path, monkeypatch):
             return run["error"]
         assert dry["provenance"] == run["results"]["provenance"]
         bounds = dry["provenance"]["settings"]["spectrum"]["groups"][0]["density"]["Free"]
-        assert bounds == dict(start=.001, lower=0., upper=.02)
+        assert bounds == dict(start=.001, lower=0., upper=.02, bound_source="User")
         info = run["results"]["inputs_used"]
         assert info == dry["inputs_used"]
         assert not info["initial_densities"][0]["fixed"]
