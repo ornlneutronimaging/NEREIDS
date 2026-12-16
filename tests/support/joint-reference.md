@@ -402,3 +402,17 @@ template 0, 10 fits exactly at scale two and ratio 0.8. At exposure
 two and cross section two the density is −ln(0.4)/2.
 The separate empty-arm controls include bins in which the detector
 background alone accounts for the entire observed arm.
+
+### Zero means
+
+A zero observation contributes the mean to the negative log likelihood.
+At zero mean the step retains that linear cost and carries no quadratic row
+from this arm. A positive observation still requires a positive mean.
+The free displacement receives the covariance action on the negative cost
+gradient, including both local and shared coordinates. The gain and active
+multipliers include the same cost.
+
+For a floor B the two contributing bins have odds 2(1+B) and 2B. Their
+combined score is 425/(1+B) − 525/(1.5+B) − 30/(0.5+B), zero at B = 1/4.
+The remaining odds 1.5 give a density of ln(2)/2. An opaque pixel alone
+with 200 open counts has score −400 at zero floor and zero bounded gain.
