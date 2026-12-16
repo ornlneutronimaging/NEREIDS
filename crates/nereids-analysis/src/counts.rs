@@ -429,10 +429,23 @@ pub(super) fn fit(
     selection: &Selection,
     control: &FitControl,
 ) -> Result<FitReport, AnalysisError> {
+    fit_using(input, selection, control, fit_counts_with_control)
+}
+
+pub(super) fn fit_using(
+    input: &Inputs<'_>,
+    selection: &Selection,
+    control: &FitControl,
+    solve: fn(
+        &CountsData,
+        &Calibration,
+        &CountsConfig,
+        &FitControl,
+    ) -> Result<CountsFit, CountsError>,
+) -> Result<FitReport, AnalysisError> {
     let data = region(input, selection)?;
     let config = config(input)?;
-    let f = fit_counts_with_control(&data, &input.counts_calibration()?, &config, control)
-        .map_err(error)?;
+    let f = solve(&data, &input.counts_calibration()?, &config, control).map_err(error)?;
     Ok(report(selection.clone(), input, &data, f))
 }
 

@@ -84,6 +84,8 @@ fn temperature_model() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
     #[serde(default)]
+    pub thickness: Thickness,
+    #[serde(default)]
     pub residual_screen: ResidualScreen,
     #[serde(default)]
     pub calibration_transfer: CalibrationTransfer,
@@ -530,4 +532,34 @@ pub struct Deficit {
     pub response_ev: Option<[f64; 2]>,
     pub mean: f64,
     pub score: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Thickness {
+    pub status: String,
+    pub pixels: usize,
+    pub density_sd: Vec<DensitySpread>,
+    pub shifts: Vec<DensityBias>,
+}
+impl Default for Thickness {
+    fn default() -> Self {
+        Self {
+            status: "Region not checked for uneven thickness: no fitted map.".into(),
+            pixels: 0,
+            density_sd: vec![],
+            shifts: vec![],
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DensityBias {
+    pub name: String,
+    pub shift: f64,
+    pub statistical_sd: f64,
+    pub flagged: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DensitySpread {
+    pub name: String,
+    pub sd: f64,
 }

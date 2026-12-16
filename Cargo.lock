@@ -2705,6 +2705,7 @@ name = "nereids-analysis"
 version = "0.4.0"
 dependencies = [
  "hdf5-metno",
+ "log",
  "ndarray",
  "nereids-core",
  "nereids-counts",

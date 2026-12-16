@@ -119,6 +119,10 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let mut saved = load_project(&path).unwrap();
     assert_eq!(saved.load_notice, None);
     let reports = &saved.reports;
+    let spread = &reports.map.as_ref().unwrap().provenance.thickness;
+    assert_eq!(spread.pixels, 1);
+    assert_eq!(spread.density_sd.len(), 1);
+    assert_eq!(spread.density_sd[0].sd, 0.);
     let screen = &reports.fit.as_ref().unwrap().provenance.residual_screen;
     assert_eq!(screen.trials, 29 + 25 + 17 + 1);
     assert_eq!(screen.units, "reported standard deviations");

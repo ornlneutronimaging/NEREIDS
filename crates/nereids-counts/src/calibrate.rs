@@ -1,3 +1,4 @@
+use crate::fit::Output;
 use crate::model::{CountsModel, GroupPlan, Prepared, Sources};
 use crate::poisson::{PoissonError, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsGroup, Parameter};
@@ -472,7 +473,7 @@ pub(crate) fn fit_moderator(
     scale: EnergyScale,
     config: &CountsConfig,
     moderator: &Moderator<Parameter>,
-    keep_spectra: bool,
+    output: Output,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
     let reference = Reference {
@@ -482,7 +483,7 @@ pub(crate) fn fit_moderator(
         flight_path_m: Parameter::fixed(scale.flight_path_m),
         kernel: CalibrationKernel::Moderator(moderator.clone()),
     };
-    let (_, _, result) = fit_reference(data, &reference, config, Some(keep_spectra), control)?;
+    let (_, _, result) = fit_reference(data, &reference, config, Some(output), control)?;
     Ok(result.unwrap())
 }
 
@@ -490,7 +491,7 @@ fn fit_reference(
     data: &CountsData,
     reference: &Reference,
     config: &CountsConfig,
-    keep_spectra: Option<bool>,
+    output: Option<Output>,
     control: &FitControl,
 ) -> Result<(Calibration, CalibrationStatistics, Option<CountsFit>), CountsError> {
     let mut geometry = reference.geometry();
@@ -553,7 +554,15 @@ fn fit_reference(
     let mut offset = 0;
     let mut repeats = 0;
     let (mut fit, max_grid_shift, fraction) = loop {
-        let result = fit_poisson(&model, &observed, &start, &bounds, control, offset);
+        let result = fit_poisson(
+            &model,
+            &observed,
+            &start,
+            &bounds,
+            control,
+            offset,
+            !matches!(output, Some(Output::Projection)),
+        );
         let last = match &result {
             Ok(fit) | Err(PoissonError::IterationLimit(fit) | PoissonError::NoProgress(fit)) => {
                 Some(fit)
@@ -679,7 +688,7 @@ fn fit_reference(
         .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
     let stats = CalibrationStatistics {
-        residuals: if keep_spectra.is_none() {
+        residuals: if output.is_none() {
             fitted.reference_residuals(&fit.parameters[model.geometry.len()..])?
         } else {
             vec![]
@@ -702,7 +711,7 @@ fn fit_reference(
         max_pre_origin_fraction: fraction,
         minimum_energy_ev: fitted.minimum_energy_ev(),
     };
-    let counts = if let Some(keep) = keep_spectra {
+    let counts = if let Some(keep) = output.map(Output::spectra) {
         let mut fit = fit;
         let n = model.geometry.len();
         let order: Vec<_> = (n..fit.parameters.len())
@@ -736,65 +745,6 @@ fn fit_reference(
 }
 
 #[cfg(test)]
-pub(crate) fn moderator_columns(
-    data: &CountsData,
-    config: &CountsConfig,
-    reference: &Reference,
-    level: usize,
-    columns: bool,
-) -> (Vec<Vec<f64>>, [[Vec<f64>; 2]; 3]) {
-    let plans = group_plans(config).unwrap();
-    let sources = Prepared::sources_at(&plans, reference.temperature_k, level).unwrap();
-    let mut geometry = reference.geometry();
-    geometry[6].upper = geometry[6].upper.powi(2);
-    let mut point: Vec<_> = geometry.iter().map(|x| x.initial).collect();
-    point[6] = point[6].powi(2);
-    let model = CalibrationModel {
-        level,
-        workers: 3,
-        data,
-        config,
-        reference,
-        geometry,
-        plans,
-        sources,
-        cache: Default::default(),
-        layout: Default::default(),
-        parameter_names: &[],
-    };
-    let base = model.prepare(&point).unwrap();
-    point.extend(base.fit_start());
-    assert!(Arc::ptr_eq(
-        model.layout.get().unwrap(),
-        model.clone().layout.get().unwrap()
-    ));
-    let jac = if columns {
-        model.derivatives(&point).unwrap()
-    } else {
-        vec![]
-    };
-    let pairs = [3, 2, 4].map(|j| {
-        [-1e-5, 1e-5].map(|h| {
-            let mut probe = point.clone();
-            if j == 4 {
-                probe[6] = (point[6].sqrt() + h).powi(2);
-            } else {
-                probe[j + 2] += h;
-            }
-            let cal = reference.calibration(&probe).unwrap();
-            let prepared = Prepared::with_stencil(
-                data,
-                &cal,
-                config,
-                level,
-                Some(&model.plans),
-                Some(&model.sources),
-                Some(&base.prepared),
-            )
-            .unwrap();
-            let rebuilt = CountsModel::for_region(data, config, Arc::new(prepared)).unwrap();
-            rebuilt.expected(&probe[8..]).unwrap()
-        })
-    });
-    (jac, pairs)
-}
+mod columns;
+#[cfg(test)]
+pub(crate) use columns::moderator_columns;

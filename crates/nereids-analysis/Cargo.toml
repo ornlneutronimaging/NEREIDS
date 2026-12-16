@@ -21,6 +21,7 @@ ndarray = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["rc"] }
 
 [dev-dependencies]
+log.workspace = true
 hdf5.workspace = true
 nereids-io = { workspace = true, features = ["hdf5"]  }
 tempfile.workspace = true

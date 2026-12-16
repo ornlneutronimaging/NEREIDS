@@ -492,6 +492,7 @@ pub(crate) fn fit_poisson(
     bounds: &[(f64, f64)],
     control: &FitControl,
     offset: usize,
+    report_roundoff: bool,
 ) -> Result<PoissonFit, PoissonError> {
     if start.len() != bounds.len() {
         return Err(PoissonError::InvalidDimensions);
@@ -614,7 +615,7 @@ pub(crate) fn fit_poisson(
                 }
                 Step::Stationary => {
                     let score_bound = (2. * GAIN_ROUNDOFF * scoring.fitted_deviance).sqrt();
-                    if !stationary && score_bound > SCORE_TOLERANCE {
+                    if report_roundoff && !stationary && score_bound > SCORE_TOLERANCE {
                         log::warn!(
                             "Poisson fit stopped at deviance round-off. The local quadratic model gives a projected score bound of {score_bound:.3e} (score tolerance {SCORE_TOLERANCE:.1e})."
                         );

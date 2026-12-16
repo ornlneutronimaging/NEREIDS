@@ -299,7 +299,7 @@ fn embedded_project_matches_library_calls() {
     let isotopes = Isotopes::from([((26, 56), rd.clone())]);
     let t = &project.transmission;
     let c = &project.counts;
-    pooled::check(&isotopes, t.clone());
+    pooled::check(&isotopes, t.clone(), c.clone());
     adapters::configurations(&d, &isotopes, t, c);
     adapters::descending_spectra(&d, &isotopes, t, &times);
     let selection = Selection::Pixel(0, 0);
