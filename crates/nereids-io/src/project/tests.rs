@@ -6,125 +6,8 @@ pub(super) fn load_project(path: &std::path::Path) -> Result<ProjectSnapshot, Io
     read_project(path, FitSettings::empty)
 }
 
-fn minimal_snapshot() -> ProjectSnapshot {
-    ProjectSnapshot {
-        reports: Default::default(),
-        unweighted: false,
-        transmission: FitSettings::empty(FitPath::Transmission),
-        counts: FitSettings {
-            max_iterations: 20,
-            spectrum: settings::SpectrumSettings {
-                temperature: Some(settings::FitParameter::Fixed(300.)),
-                ..Default::default()
-            },
-            ..FitSettings::empty(FitPath::Counts)
-        },
-        calibration: None,
-        measured_edges_us: None,
-        temperature_model: nereids_core::records::TEMPERATURE_MODEL.into(),
-        load_notice: None,
-        schema_version: PROJECT_SCHEMA_VERSION.to_string(),
-        created_utc: "2026-03-07T12:00:00Z".into(),
-        software_version: "0.1.0".into(),
-        fitting_type: "spatial".into(),
-        data_type: "transmission".into(),
-        flight_path_m: 15.3,
-        delay_us: 0.0,
-        proton_charge_sample: 1.0,
-        proton_charge_ob: 1.0,
-        exposure_entered: None,
-        isotope_z: vec![],
-        isotope_a: vec![],
-        isotope_symbol: vec![],
-        isotope_density: vec![],
-        isotope_enabled: vec![],
-        isotope_group_z: vec![],
-        isotope_group_names: vec![],
-        isotope_group_members_json: vec![],
-        isotope_group_density: vec![],
-        isotope_group_enabled: vec![],
-        input_mode: String::new(),
-        offset_subtracted: None,
-        supplied_units: Default::default(),
-        event_window_entered: false,
-        event_n_bins: 0,
-        event_tof_min_us: 0.0,
-        event_tof_max_us: 0.0,
-        event_height: 0,
-        event_width: 0,
-        fit_input: "raw_counts".into(),
-        max_iter: 20,
-        temperature_k: Some(300.0),
-        fit_temperature: false,
-        temperature_bounds: [None; 2],
-        unconfirmed: Default::default(),
-        fit_energy_scale: None,
-        fit_energy_range: None,
-        resolution_enabled: false,
-        resolution_kind: "gaussian".into(),
-        delta_t_us: Some(1.5),
-        delta_l_m: Some(0.003),
-        tabulated_path: None,
-        rois: vec![],
-        endf_library: "ENDF/B-VIII.0".into(),
-        data_mode: "linked".into(),
-        sample_path: Some("/data/sample".into()),
-        open_beam_path: Some("/data/ob".into()),
-        spectrum_path: Some("/data/spectrum.txt".into()),
-        hdf5_path: None,
-        hdf5_ob_path: None,
-        spectrum_unit: "tof_us".into(),
-        spectrum_kind: "bin_edges".into(),
-        rebin_factor: 1,
-        rebin_applied: false,
-        sample_data: None,
-        open_beam_data: None,
-        spectrum_values: None,
-        normalized: None,
-        normalized_uncertainty: None,
-        energies: None,
-        dead_pixels: None,
-        detected_dead_pixels: None,
-        density_maps: None,
-        uncertainty_maps: None,
-        saved_metric: Default::default(),
-        saved_map_metric: Default::default(),
-        chi_squared_map: None,
-        converged_map: None,
-        temperature_map: None,
-        temperature_uncertainty_map: None,
-        n_converged: None,
-        n_total: None,
-        n_failed: None,
-        result_isotope_labels: None,
-        anorm_map: None,
-        background_maps: None,
-        baseline_global: None,
-        baseline_e_ref_ev: None,
-        baseline_maps: None,
-        single_fit_densities: None,
-        single_fit_uncertainties: None,
-        single_fit_chi_squared: None,
-        single_fit_temperature: None,
-        single_fit_temperature_unc: None,
-        single_fit_converged: None,
-        single_fit_iterations: None,
-        single_fit_pixel: None,
-        single_fit_labels: None,
-        single_fit_anorm: None,
-        single_fit_background: None,
-        single_fit_baseline: None,
-        single_fit_baseline_e_ref_ev: None,
-        uncertainty_is_estimated: Some(false),
-
-        baseline_enabled: None,
-        counts_charge_ratio_override: None,
-        endf_cache: vec![],
-        endf_cache_notices: vec![],
-        sources: Default::default(),
-        provenance: vec![],
-    }
-}
+mod fixture;
+use fixture::minimal_snapshot;
 
 #[test]
 fn test_save_minimal() {
@@ -557,6 +440,14 @@ fn test_detected_dead_pixels_future_format_version_ignored() {
 
     let loaded = load_project(&path).unwrap();
     assert!(loaded.detected_dead_pixels.is_none());
+    let original = std::fs::read(&path).unwrap();
+    assert!(
+        save_project(&path, &loaded)
+            .unwrap_err()
+            .summary()
+            .contains("format_version")
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), original);
 }
 
 #[test]
@@ -580,6 +471,29 @@ fn test_roundtrip_endf_cache() {
     assert_eq!(loaded.endf_cache[0].0, "W-182");
     assert_eq!(loaded.endf_cache[0].1.za, 74182);
     assert!((loaded.endf_cache[0].1.awr - 180.948).abs() < 1e-6);
+
+    let damaged = dir.path().join("nested.nrd.h5");
+    std::fs::copy(&path, &damaged).unwrap();
+    {
+        let f = hdf5::File::open_rw(&damaged).unwrap();
+        let ds = f.dataset("endf_cache/W-182/resonance_data").unwrap();
+        let text: VarLenUnicode = ds.read_scalar().unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(text.as_str()).unwrap();
+        value["evaluation"]["other_id"] = 77.into();
+        ds.write_scalar(&value.to_string().parse::<VarLenUnicode>().unwrap())
+            .unwrap();
+    }
+    let original = std::fs::read(&damaged).unwrap();
+    let copy = load_project(&damaged).unwrap();
+    assert!(
+        save_project(&damaged, &copy)
+            .unwrap_err()
+            .summary()
+            .contains("other_id")
+    );
+    assert_eq!(std::fs::read(&damaged).unwrap(), original);
+    save_project(&dir.path().join("copy.h5"), &copy).unwrap();
+    save_project(&path, &minimal_snapshot()).unwrap();
 
     let file = include_str!("../../../../tests/data/endf/Ta-181.endf");
     let mut ta = nereids_endf::parser::parse_endf(file).unwrap();
@@ -763,6 +677,17 @@ fn test_load_future_version() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("future.nrd.h5");
     save_project(&path, &minimal_snapshot()).unwrap();
+    {
+        let file = hdf5::File::open_rw(&path).unwrap();
+        fields::write(&file, "config/fit/0/spectrum/subset", &true).unwrap();
+        write_str_attr(&file, "extra", "x").unwrap();
+    }
+    let bytes = std::fs::read(&path).unwrap();
+    let error = save_project(&path, &minimal_snapshot()).unwrap_err();
+    assert!(error.summary().contains("subset") && error.summary().contains("extra"));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    replacement_checks(dir.path());
+    fixture::nested_text(dir.path());
     for v in ["2.10", "99.0", "broken"] {
         let file = hdf5::File::open_rw(&path).unwrap();
         let version = file.group("meta").unwrap().attr("version").unwrap();
@@ -795,4 +720,69 @@ fn test_roundtrip_empty_isotopes() {
 }
 
 mod data;
+
+fn replacement_checks(dir: &Path) {
+    let path = dir.join("original.nrd.h5");
+    let replacement = dir.join("next.nrd.h5");
+    save_project(&replacement, &minimal_snapshot()).unwrap();
+    for group in [
+        "/",
+        "meta",
+        "data",
+        "data/links",
+        "data/embedded",
+        "config",
+        "intermediate",
+        "endf_cache",
+        "results",
+        "provenance",
+        "calibration",
+    ] {
+        std::fs::copy(&replacement, &path).unwrap();
+        {
+            let f = hdf5::File::open_rw(&path).unwrap();
+            let g = if f.link_exists(group) {
+                f.group(group).unwrap()
+            } else {
+                f.create_group(group).unwrap()
+            };
+            g.create_group("unknown").unwrap();
+        }
+        let original = std::fs::read(&path).unwrap();
+        let refusal = save_project(&path, &minimal_snapshot()).unwrap_err();
+        assert!(
+            refusal.summary().contains("newer or different"),
+            "{group} {refusal}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    std::fs::copy(&replacement, &path).unwrap();
+    {
+        let f = hdf5::File::open_rw(&path).unwrap();
+        let g = f.create_group("data/embedded").unwrap();
+        let ds = g
+            .new_dataset::<f64>()
+            .shape((400, 1024, 1024))
+            .chunk((1, 64, 64))
+            .create("sample")
+            .unwrap();
+        assert_eq!(ds.storage_size(), 0);
+    }
+    let start = std::time::Instant::now();
+    check_replacement(&path, &replacement).unwrap();
+    eprintln!("Embedded layout check {:?}", start.elapsed());
+    {
+        let f = hdf5::File::open_rw(&path).unwrap();
+        let ds = f.dataset("data/embedded/sample").unwrap();
+        write_u32_attr_ds(&ds, "future", 1).unwrap();
+    }
+    let original = std::fs::read(&path).unwrap();
+    assert!(
+        save_project(&path, &minimal_snapshot())
+            .unwrap_err()
+            .summary()
+            .contains("sample@future")
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
 mod relink;

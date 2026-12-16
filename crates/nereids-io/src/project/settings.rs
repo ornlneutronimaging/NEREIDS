@@ -203,17 +203,6 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
     }
     if file.link_exists("calibration") {
         let cal: SavedCalibration = if snap.schema_version == "2.0" {
-            #[derive(serde::Deserialize)]
-            struct LegacyCalibration {
-                time_zero_us: f64,
-                flight_path_m: f64,
-                resolution_path_m: f64,
-                resolution: SavedResolution,
-                roles: Vec<String>,
-                values: Vec<f64>,
-                bounds: Vec<Option<String>>,
-                covariance: Vec<Vec<Option<f64>>>,
-            }
             let c: LegacyCalibration = read(file, "calibration")?;
             SavedCalibration {
                 reference_support: None,
@@ -342,8 +331,8 @@ fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
-struct TransmissionSettings {
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, Serialize)]
+pub(super) struct TransmissionSettings {
     instrument: Option<TransmissionInstrument>,
     spectrum: SpectrumSettings,
     background: [FitParameter; 5],
@@ -351,8 +340,11 @@ struct TransmissionSettings {
     flight_path_m: Option<FitParameter>,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
-struct CountsSettings {
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, Serialize)]
+pub(super) struct CountsSettings {
+    beam_shape: Option<ArchivedBeam>,
+    shared_beam_shape: Option<bool>,
+    interior_knots: Option<usize>,
     spectrum: SpectrumSettings,
     background_scales: [FitParameter; 2],
     background: [Option<Vec<f64>>; 2],
@@ -380,4 +372,26 @@ impl SavedMetric {
             _ => Self::Unknown,
         }
     }
+}
+
+#[derive(serde::Deserialize, Serialize)]
+pub(super) struct LegacyCalibration {
+    time_zero_us: f64,
+    flight_path_m: f64,
+    resolution_path_m: f64,
+    resolution: SavedResolution,
+    roles: Vec<String>,
+    values: Vec<f64>,
+    bounds: Vec<Option<String>>,
+    covariance: Vec<Vec<Option<f64>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, Serialize)]
+#[serde(untagged)]
+enum ArchivedBeam {
+    Values(Vec<f64>),
+    Spline {
+        knots_us: Vec<f64>,
+        coefficients: Vec<f64>,
+    },
 }

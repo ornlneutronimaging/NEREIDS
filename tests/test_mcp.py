@@ -477,12 +477,14 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert saved["validation_warnings"] == saved["warnings"] == averaged["warnings"]
     assert saved["schema_version"] == "2.2" and saved["writer_version"]
     summary = Path(averaged["summary_json"])
-    prior = json.dumps(saved | {"schema_version": "3.0"})
-    summary.write_text(prior)
-    refusal = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
-    assert not refusal["success"] and "3.0" in refusal["error"]
-    assert "2.2" in refusal["error"] and "Open it" in refusal["error"]
-    assert summary.read_text() == prior
+    for extra, message in [({"schema_version": "3.0"}, "3.0"), ({"unknown_key": 0}, "unknown_key")]:
+        prior = json.dumps(saved | extra)
+        summary.write_text(prior)
+        refusal = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
+        assert not refusal["success"] and message in refusal["error"]
+        if "schema_version" in extra:
+            assert "2.2" in refusal["error"] and "Open it" in refusal["error"]
+        assert summary.read_text() == prior
     summary.write_text(json.dumps(saved))
     from nereids.mcp.manifest import _get_fit_config
     for version in ("3.0", "damaged", "2.2", None):

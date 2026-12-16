@@ -4,6 +4,7 @@ mod inputs;
 mod parsed;
 mod pixel;
 mod pooled;
+mod replacement;
 use inputs::with_path;
 use ndarray::{Array2, arr3};
 use nereids_io::spectrum::{SpectrumUnit::*, SpectrumValueKind::*};
@@ -215,6 +216,10 @@ fn actionable_messages() {
 
 #[test]
 fn embedded_project_matches_library_calls() {
+    embedded_project(|_| {});
+}
+
+fn embedded_project(inspect: impl FnOnce(&std::path::Path)) {
     use nereids_counts::{CountsConfig, CountsData, CountsGroup, Parameter as C, fit_counts};
     use nereids_io::project::save_project;
     use nereids_physics::{
@@ -741,6 +746,7 @@ fn embedded_project_matches_library_calls() {
         std::fs::copy(&path, output).unwrap();
     }
     let saved = load_project(&path).unwrap();
+    inspect(&path);
     adapters::saved_reports(&path, &saved);
     assert!(saved.reports.fit.as_ref().unwrap().weight_warning.is_some());
     assert_eq!(

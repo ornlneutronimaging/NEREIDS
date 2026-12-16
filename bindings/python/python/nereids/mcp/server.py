@@ -599,6 +599,10 @@ def process_resonance_dataset(
         if summary_path.is_file():
             previous = json.loads(summary_path.read_text())
             _check_version(previous)
+            unknown = previous.keys() - {"schema_version", "writer_version", "success", "message",
+                                         "manifest_path", "output_dir", "results", "warnings", "validation_warnings"}
+            if unknown:
+                raise ValueError(f"Unsupported summary keys {sorted(unknown)}. Choose another output directory.")
         result = _execute(manifest, out, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
         summary = _json_safe({
             "schema_version": _native._schema_version,

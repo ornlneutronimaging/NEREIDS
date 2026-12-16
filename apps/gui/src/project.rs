@@ -98,7 +98,7 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
             let layer = ui.layer_id();
             ctx.memory_mut(|m| m.set_modal_layer(layer));
             if state.project_upgrade {
-                ui.label("Saving upgrades this project to schema 2.2. Older NEREIDS versions cannot open it. Choose a new name to keep the original.");
+                ui.label("Saving upgrades this project to schema 2.2. Older NEREIDS versions cannot open it. Retired settings are lost on upgrade. These can include analysis mode, spatial binning, solver choice, background switches, count ratio, polishing overrides, beam shape and its knot settings. Choose a new name to keep the original.");
             }
             ui.label("Choose how to store raw data:");
             ui.add_space(8.0);
@@ -300,7 +300,7 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(FileError::Destination(e)),
             }
-            nereids_io::project::check_replacement(&path)?;
+            nereids_io::project::check_replacement(&path, &file)?;
             state.progress.publish().map_err(IoError::WriteError)?;
             std::fs::rename(file, &path).map_err(FileError::Destination)
         };
