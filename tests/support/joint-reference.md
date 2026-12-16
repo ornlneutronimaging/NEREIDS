@@ -361,3 +361,21 @@ In the two-pixel control the equations are x + a − 2b = 5,
 and x = 8. The residual sum of squares falls from 90 to 16.
 The shared variance of b is 1/4. The contrast x − 2b uses just
 the first observation of that pixel, with variance one.
+
+## Box-constrained scoring
+
+Stark and Parker, Computational Statistics 10 (1995), 129–141,
+describe the bounded-variable least-squares active-set method.
+The map uses the pixel and shared QR factors on each free set.
+Move from the feasible displacement to the first blocking face.
+Release a face on an inward multiplier exceeding the absolute
+round-off scale of its dot products. An iteration limit of ten
+times the number of variables plus one fails explicitly.
+Backtracking scales the whole displacement. Damping uses its own
+constrained solve and does not determine the stopping decrement.
+
+An independent test enumerates every lower, upper and interior
+assignment on 64 correlated three-variable examples. Each free
+system uses a dense information inverse only in the reference.
+On the nearly opposite pair in the three-bound example, equal
+inward displacements of 900000 gain 0.81 in log likelihood.
