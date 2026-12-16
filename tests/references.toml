@@ -1357,7 +1357,7 @@ source = "Rounded joint frequencies of independent Poisson means 3 and 1.5 give 
 
 ["nereids-transmission::model::tests::beer_lambert_group_and_baseline"]
 kind = "closed-form"
-source = "Beer-Lambert T=N exp(-n(0.25*2+0.75*6))+B, dT/dn=-5N exp(-5n); N=c0+c1 ln(E/8)+c2 ln(E/8)^2 and B=A+B1/sqrt(E)+C sqrt(E)+D exp(-F/sqrt(E))."
+source = "Beer-Lambert T=N exp(-n(0.25*2+0.75*6))+B, dT/dn=-5N exp(-5n); N=c0+c1 ln(E/8)+c2 ln(E/8)^2 and B=A+B1/sqrt(E)+C sqrt(E)+D exp(-F/sqrt(E)). Direct Gaussian midpoint quadrature over eight widths on each side integrates a linear optical depth, logarithmic normalization, inverse-root background and their derivatives."
 
 ["nereids-transmission::model::tests::gaussian_line_quadrature"]
 kind = "closed-form"
