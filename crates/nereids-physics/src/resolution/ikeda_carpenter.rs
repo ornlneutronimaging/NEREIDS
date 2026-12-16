@@ -1,7 +1,8 @@
 use super::folded_pulse::FoldedPulse;
 use super::{Kernel, ResolutionError, TabulatedResolution};
 
-const LAMBDA_ANGSTROM_FACTOR: f64 = 0.285_993;
+// h / √(2 mₙ e) in Å √eV, CODATA 2018.
+const LAMBDA_ANGSTROM_FACTOR: f64 = 0.286_014_353_413_041_5;
 
 const DEFAULT_N_ENERGIES: usize = 64;
 

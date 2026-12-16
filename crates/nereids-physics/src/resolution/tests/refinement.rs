@@ -337,3 +337,32 @@ pub(super) fn zero_width_folds() {
         }
     }
 }
+
+pub(super) fn short_cells() {
+    for width in [0., 1.] {
+        let kernel = GaussianParams::new(25., width, 0., 2.)
+            .unwrap()
+            .kernel(400.);
+        for dx in [1e-5, 1e-8, 1e-12] {
+            let mut seen = false;
+            kernel.energy_intervals(1., 1., &[1., 1. + dx], true, |_, mass, upper, curve| {
+                seen = true;
+                // At the mode the slope vanishes except for the one-sided exponential.
+                let offset = if width == 0. { dx / 24. } else { 0. };
+                assert!((upper / mass - 0.5 + offset).abs() < dx * dx + 1e-14);
+                assert!((curve / mass - 1. / 12.).abs() < dx * dx + 1e-14);
+            });
+            assert!(seen);
+        }
+    }
+    let kernel = GaussianParams::new(25., 0., 0., 2.).unwrap().kernel(400.);
+    let h = 2_f64.powi(-30);
+    let mut seen = false;
+    kernel.energy_intervals(1., 1., &[1. - h, 1. + h], true, |_, mass, upper, curve| {
+        seen = true;
+        assert!((mass / (-(-h / 2.).exp_m1()) - 1.).abs() < 1e-14);
+        assert!((upper / mass - 0.75).abs() < h);
+        assert!((curve / mass - 1. / 12.).abs() < h);
+    });
+    assert!(seen);
+}
