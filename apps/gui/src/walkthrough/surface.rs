@@ -364,17 +364,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
     );
     access::walk(gui);
     press(gui, "Continue to Analyze");
-    let expected = if is_transmission {
-        FitInput::NormalizedTransmission
-    } else {
-        FitInput::RawCounts
-    };
-    assert_eq!(gui.state().state.fit_input, expected);
-    assert_eq!(
-        gui.query(By::new().role(Role::Button).label("Count dependence"))
-            .is_some(),
-        !is_transmission
-    );
+    configuration::fit_input(gui, is_transmission);
     check_defaults(gui);
     if set_temperature {
         experiment::set_temperature(gui, 305.);

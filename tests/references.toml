@@ -1,5 +1,5 @@
 "tests/test_nereids.py::test_readers_release_gil" = { kind = "closed-form", source = "A runnable Python thread can execute during native file reads." }
-"tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native arrays preserve integer detector values in acquisition order. Supplied transmission has no count scores. The embedded count report has one time position per edge interval and a missing sensitivity record gives no robust error. Log attenuation has variance 1/800 + 1/1600. The GUI, Markdown and Python summaries include one mean contributor. For density displacement d and log attenuation variance V, transmission raises chi-square by (exp(-d)-1)^2/V and counts raise deviance by 2(2400 ln((2+exp(-d))/3)+800d)." }
+"tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native arrays preserve integer detector values in acquisition order. Supplied transmission has no count scores. The six-pixel row in tests/support/dependence.md gives 2/11 and 1260 directed lag-one pairs in two windows. The embedded count report has one time position per edge interval and a missing sensitivity record gives no robust error. Log attenuation has variance 1/800 + 1/1600. The GUI, Markdown and Python summaries include one mean contributor. For density displacement d and log attenuation variance V, transmission raises chi-square by (exp(-d)-1)^2/V and counts raise deviance by 2(2400 ln((2+exp(-d))/3)+800d)." }
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
 
@@ -99,7 +99,7 @@
 "tests/test_nereids.py::test_intervals_intersect" = { kind = "closed-form", source = "Intersection of [0,2) union [4,5) with [1,4) equals [1,2)." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[accepted]" = { kind = "closed-form", source = "S/O = 0.8 for zero density and free normalization. At unit fitted transmission, expected open and sample counts both equal (S + O)/2 even at a round-off stop. Energy centres follow E = (gamma-1) mc² for the measured time bins. Independent errors give sigma(mean) = sqrt(sum(sigma_i^2))/N over valid pixels. For positive energies detector flight time decreases with energy. Converting time of flight to energy requires a known positive flight path. Reference transmission calibration requires known areal density for each component. Three transmission residuals of -2, 0, and 2 standard deviations give chi-square 8 with 2 degrees of freedom. One of two normalization estimates is at the limit and lacks an error." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_data]" = { kind = "closed-form", source = "Poisson observations require ordered time bins and nonnegative integral counts with positive exposure. Each energy centre must lie in its bin and Gaussian errors must be positive." }
-"tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_manifest]" = { kind = "closed-form", source = "With paired arrays and exposure ratio two, the fitted amplitude equals 42/(2 × 20) even when an archive also contains a unit transmission. The manifest schema requires recognized modes and fit options, a readable input file and a directory for output. The IAEA JENDL-5 neutron listing includes Be-10 and JEFF-3.3 omits it. ENDF/B-VIII.1 K-40 has EL=EH=0 in MF=2 MT=151." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_manifest]" = { kind = "closed-form", source = "With paired arrays and exposure ratio two, the fitted amplitude equals 42/(2 × 20) even when an archive also contains a unit transmission. The six-pixel row in tests/support/dependence.md has edge correlation 2/11 and 10 × 127 directed lag-one pairs. The manifest schema requires recognized modes and fit options, a readable input file and a directory for output. The IAEA JENDL-5 neutron listing includes Be-10 and JEFF-3.3 omits it. ENDF/B-VIII.1 K-40 has EL=EH=0 in MF=2 MT=151." }
 "tests/test_transmission.py::test_reference_geometry_transmission[time]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L/(c sqrt(1-1/gamma²)), L=10 m and t0=0 us." }
 "tests/test_transmission.py::test_reference_geometry_counts[time]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
 "tests/test_transmission.py::test_reference_geometry_transmission[path]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L/(c sqrt(1-1/gamma²)), L=10 m and t0=0 us." }
@@ -1614,7 +1614,7 @@ source = "For sigma(E)=E and density 0.1, T(t)=exp[-0.1 E(t)] with E=(gamma-1)mc
 
 ["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::saved_input_choice_selects_pair_or_normalized_data"]
 kind = "closed-form"
-source = "A paired source selects counts for either stored solver. A supplied transmission selects transmission. With presets of 296 and 293.6 K, confirming one panel leaves the other held in either order."
+source = "The alternating row in tests/support/dependence.md gives 640 same-bin pairs and 1260 adjacent pairs in two windows. A paired source selects counts for either stored solver. A supplied transmission selects transmission. With presets of 296 and 293.6 K, confirming one panel leaves the other held in either order."
 
 ["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::counts_fit_uses_sample_to_open_beam_charge"]
 kind = "closed-form"
@@ -2172,7 +2172,7 @@ tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::surface::default_layout_for_all_inputs"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3 AccessKit bounds at 1024 by 700 for paired TIFF, transmission TIFF, NeXus histograms and events from apps/gui/tests/data/missing-flight-path.h5. Saved fits, exported estimates and reloaded inputs agree."
+source = "egui_kittest 0.34.3 AccessKit bounds at 1024 by 700 for paired TIFF, transmission TIFF, NeXus histograms and events from apps/gui/tests/data/missing-flight-path.h5. Saved fits, exported estimates and reloaded inputs agree. Count dependence requires the paired arms and shares the existing control rows."
 tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::surface::input_round_trips"]

@@ -1032,3 +1032,43 @@ The calculation excludes angular acceptance, rescattering, inelastic
 feed, detector efficiency and migration between bins. Neither solid
 angle alone nor this inventory bounds the signal scattered into a
 detector bin. Replay a pixel with its observations for its inventory.
+
+### Count dependence
+
+If the deviance is high, look first at the fit residuals. Structure at
+the resonance lines suggests that the model misses part of the spectrum.
+Dependence between counts can also raise the deviance of a summed
+spectrum. Test for it on a registered flat field or a locally homogeneous
+patch. In Analyze,
+draw the patch, open **Count dependence**, and enter any bin windows
+as start and exclusive end pairs. Save each result as a separate JSON
+file. For line-free repeats, enter each preselected window separately.
+
+`analysis.count_correlations(dataset, selection, windows, mask)` accepts
+raw paired counts independently of fitting. Use an empty window list
+for the entire acquisition. True mask entries exclude time positions.
+Window pairs can be tuples or lists read from JSON. Supply strictly
+increasing time edges and nonempty rectangles inside the detector.
+Gaps retain their original positions. A correlation needs measurable
+residual variation in both series. Its error also needs that variation
+in every leave-one-group-out estimate. The difference reports the
+smaller of the two pair counts.
+For example, select the first eight rows and columns with
+`analysis.Selection.region([(0, 8, 0, 8)])`. The MCP tool
+`count_correlations` takes the two count cubes, time edges, rectangles,
+windows and optional time and pixel masks. The MCP fit summary includes
+both regional errors and their availability.
+
+Inspect sample and open separately. Compare edge pairs with pairs four
+pixels apart, their difference and its grouped standard error. The
+diagnostic includes same-pixel and complete subregion controls. The
+saved record identifies selected pixels, axis, exclusions, windows,
+gain folds, pair definitions and jackknife method. A single summed
+spectrum cannot establish spatial correlation. Fitted score products
+are available in its sensitivity record.
+
+A coherent excess relative to controls and uncertainty gives evidence
+against independent counts. No resolved excess does not establish
+independence. Registration, gradients, drift, finite-field centering
+and model discrepancy can change the estimates. These checks do not
+identify a detector mechanism or choose the robust error window.
