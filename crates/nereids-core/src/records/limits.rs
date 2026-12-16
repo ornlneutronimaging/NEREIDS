@@ -8,6 +8,7 @@ pub enum ReleaseFailure {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BoundEffect {
+    /// Index in the fitted parameter list.
     pub target: usize,
     pub term: String,
     pub reason: ReleaseFailure,
