@@ -518,3 +518,17 @@ four counts and zero for two. At two lower limits with zero scores,
 unit diagonal and mixed derivative −2, the inward direction (1, 1)
 has curvature −2. With mixed derivative +2 the negative eigenvector
 has opposite signs and is infeasible.
+
+### Conditional damping near the maximum
+
+At the proposed shared values, a pixel's predicted gain may fall below
+the resolution of the likelihood difference. For a positive prediction,
+the mean of the two endpoint scores dotted with the local displacement
+can still justify reducing existing damping by a factor of four. This
+requires more than three quarters of the predicted gain. Step acceptance
+and termination still use the whole map.
+
+For unit curvature, starting score 10⁻⁸ and displacement 10⁻⁸, the
+endpoint score is zero and both gain calculations give 5 × 10⁻¹⁷.
+With twice the curvature, the endpoint score is −10⁻⁸ and the gain
+vanishes.
