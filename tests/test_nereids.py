@@ -172,6 +172,9 @@ def test_cross_sections(iron):
         xs = nr.cross_sections(np.array([.9, 6., 7.]), iron)
     assert xs["total"].provenance["scattering_limit"]["minimum_ev"] == .9
     assert xs["total"][1:].provenance is None
+    selected = xs["total"][[2, 2, 2]]
+    assert selected.provenance is None
+    np.testing.assert_array_equal(selected, np.full(3, xs["total"][2]))
     np.testing.assert_allclose(nr.cross_sections(E, iron)["total"], slbw(E), rtol=1e-6)
 
 
