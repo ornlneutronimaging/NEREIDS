@@ -60,6 +60,17 @@ For the two-resonance, 296 K example below, point-mode bias on noise-free bin-in
 
 A counts map returns a usable fit for a pixel that stops at round-off, but counts that pixel in neither `n_converged` nor `n_failed`.
 
+In `provenance.settings`, each free parameter records its lower and upper limits and
+`bound_source`. A policy box is `Policy`. Supplying a box or editing its limits
+makes it `User`, even if the numbers match. Older records without a source read
+as `Unknown`. Rust callers constructing `FitParameter::Free` specify a `BoundSource`.
+
+`default_bound_parameters` names terms held by a policy limit. For maps this
+list covers all fitted pixels. Inspect a replayed pixel for its own list.
+For a transmission map, `held_bound_parameters` names terms that reached a
+limit in the region fit and were fixed in every pixel.
+`held_default_bound_parameters` gives the subset at a policy limit.
+
 For both fitting paths, `bound_parameters` lists the names of free parameters that ended at a lower or upper bound. They have no standard error. When `errors_conditional` is true, the other errors assume those parameters are held at the reported values. These fields also appear on replayed pixels, analysis reports and in calibration statistics.
 
 `degrees_of_freedom` subtracts every declared free parameter from the included bin count, including parameters at bounds or with zero sensitivity. The minimum is zero. Counts use one observation per informative sample and open-beam pair. Without detector background templates, pairs with both counts zero contribute no information.

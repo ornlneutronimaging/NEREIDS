@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Fit, calibration and map reports distinguish user limits from policy
+  limits and identify estimates held by a default bound.
+
 - For sampled spectra, choose whether to mark unsupported points with NaN
   or extend the nearest endpoint. Broadening reports the affected count.
 
