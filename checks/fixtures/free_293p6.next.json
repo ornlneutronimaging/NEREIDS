@@ -1,0 +1,190 @@
+{
+  "calibration": null,
+  "calibration_record": null,
+  "counts": {
+    "background": [
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      }
+    ],
+    "background_scales": [
+      {
+        "Fixed": 1.0
+      },
+      {
+        "Fixed": 1.0
+      }
+    ],
+    "background_shapes": [
+      null,
+      null
+    ],
+    "flight_path_m": null,
+    "instrument": null,
+    "max_iterations": 200,
+    "nodes_per_bin": 4,
+    "path": "Counts",
+    "pre_origin_limit": 1e-6,
+    "region_nuisance": null,
+    "spectrum": {
+      "calibrate_flight_path": false,
+      "calibrate_time_zero": false,
+      "energy_range_ev": null,
+      "excluded": [],
+      "groups": [
+        {
+          "density": {
+            "Free": {
+              "lower": 0.0,
+              "start": 0.4,
+              "upper": 2.0
+            }
+          },
+          "members": [
+            [
+              26,
+              56,
+              1.0
+            ]
+          ],
+          "name": "Fe-56"
+        }
+      ],
+      "normalization": [
+        {
+          "Fixed": 1.0
+        },
+        {
+          "Fixed": 0.0
+        },
+        {
+          "Fixed": 0.0
+        }
+      ],
+      "reference_ev": null,
+      "temperature": {
+        "Free": {
+          "lower": 1.0,
+          "start": 293.6,
+          "upper": null
+        }
+      }
+    },
+    "threads": null,
+    "time_zero_us": null,
+    "uniform_flux": false
+  },
+  "fit": null,
+  "fit_input": "raw_counts",
+  "fit_temperature": true,
+  "inputs": {
+    "map": null,
+    "selected_pixel": [
+      0,
+      0
+    ],
+    "single": null,
+    "uncertainty_revision": 0
+  },
+  "load_notice": null,
+  "map": null,
+  "map_rois": null,
+  "temperature_k": 293.6,
+  "transmission": {
+    "background": [
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      },
+      {
+        "Fixed": 0.0
+      }
+    ],
+    "background_scales": [
+      {
+        "Fixed": 1.0
+      },
+      {
+        "Fixed": 1.0
+      }
+    ],
+    "background_shapes": [
+      null,
+      null
+    ],
+    "flight_path_m": null,
+    "instrument": null,
+    "max_iterations": 500,
+    "nodes_per_bin": 4,
+    "path": "Transmission",
+    "pre_origin_limit": 1e-6,
+    "region_nuisance": null,
+    "spectrum": {
+      "calibrate_flight_path": false,
+      "calibrate_time_zero": false,
+      "energy_range_ev": null,
+      "excluded": [],
+      "groups": [
+        {
+          "density": {
+            "Free": {
+              "lower": 0.0,
+              "start": 0.4,
+              "upper": 2.0
+            }
+          },
+          "members": [
+            [
+              26,
+              56,
+              1.0
+            ]
+          ],
+          "name": "Fe-56"
+        }
+      ],
+      "normalization": [
+        {
+          "Fixed": 1.0
+        },
+        {
+          "Fixed": 0.0
+        },
+        {
+          "Fixed": 0.0
+        }
+      ],
+      "reference_ev": 4.0,
+      "temperature": {
+        "Free": {
+          "lower": 1.0,
+          "start": 293.6,
+          "upper": null
+        }
+      }
+    },
+    "threads": null,
+    "time_zero_us": null,
+    "uniform_flux": false
+  }
+}

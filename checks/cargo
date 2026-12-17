@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+import os, sys
+args=sys.argv[1:]
+for i in range(1,len(args)):
+    if args[i-1] in ("-j","--jobs","--build-jobs") and args[i]=="2":
+        args[i]="1"
+os.execv(os.environ["REAL_CARGO"], ["cargo",*args])
