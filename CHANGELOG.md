@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Each MCP fit creates a new `nereids_fit_N` folder. Use the returned paths
+  instead of the former fixed paths. Earlier results stay in place.
+
 - The TIFF and spatial mapping examples fit paired counts in detector order.
 
 - MCP verifies measurement type before fitting and retains both count arms and exposure in spectrum exports.
@@ -53,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - MCP dry runs report the effective detector selection, crop, exposure,
   geometry, axis and fit settings. Completed summaries include warnings
-  under both warning keys. A summary write error identifies the fit archive.
+  under both warning keys. A summary write error names the folder containing the fit archive.
 
 - MCP rejects data fields that do not apply to the selected source, including
   uncertainty settings for paired counts. Validation identifies text spectra

@@ -176,9 +176,9 @@ The resolved output directory is `validation.output_dir` for a dry run
 and `output_dir` for a completed run.
 
 For completed runs, `validation_warnings` is an alias for `warnings` in both
-the response and saved summary. If the summary cannot be written after
-the fit archive is saved, the tool reports `success: false`, the error,
-`dataset_path`, `output_npz` and the warnings from the run.
+the response and saved summary. If writing the summary fails, the tool
+returns `success: false`, `dataset_path`, the warnings and an error naming
+the working folder that holds the archive.
 
 ## Dataset Manifests
 
@@ -356,8 +356,14 @@ Example NeXus density-map manifest:
 
 ## Result Files
 
-`process_resonance_dataset(...)` writes outputs under the configured output
-directory, or under `<dataset>/output` by default.
+Each successful `process_resonance_dataset(...)` call creates a new
+`nereids_fit_N` folder in the configured output directory, which defaults to
+`<dataset>/output`. This changes the former fixed paths. Nothing is overwritten.
+Delete old fit folders yourself when you no longer need them.
+
+Clients should use the absolute paths returned in `fit_dir`, `summary_json`
+and `results.output_npz`. In the saved JSON, `results.output_npz` is a filename
+relative to that JSON, so you can move the folder as a unit.
 
 For `single_spectrum`, it writes:
 
@@ -394,3 +400,10 @@ For validation and dry runs, set `details=true` to include long numeric arrays.
 By default, `omitted_arrays` lists the paths and lengths of numeric arrays with
 more than 128 entries in `inputs_used` and `provenance`. Their values appear as
 `null` in the compact reply. Execution keeps the complete arrays.
+
+The workflow writes both files in a hidden working folder before publishing
+them together. If a write fails, the error names any remaining folder.
+A failed summary write leaves the archive there. An interrupted archive
+write can leave a partial file. If publication fails, check the working
+folder and the newest `nereids_fit_N` folder for the completed fit.
+Leave hidden `.nereids-*` folders alone while a fit is running.
