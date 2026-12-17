@@ -239,6 +239,8 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
 
 
 def _source_kind(meta, path, spatial, arrays):
+    if path is not None and path.suffix.lower() in (".tif", ".tiff") and not meta.get("kind"):
+        raise ValueError("For a transmission TIFF, set data.kind to transmission_tiff.")
     text = not spatial and path is not None and path.suffix.lower() != ".npz"
     default = "transmission_npz"
     if "sample_path" in meta or "open_beam_path" in meta:
@@ -364,7 +366,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
         table = np.loadtxt(path, delimiter=meta.get("delimiter"))
         if table.ndim != 2 or table.shape[1] < 2:
             raise ValueError("Spectrum text input must have at least two columns.")
-        arrays = text_columns(table, meta)
+        arrays = text_columns(table, meta, used)
     fit_config = _get_fit_config(config, base)
     options = _resolution_kwargs(base, config) | fit_config
     options.setdefault("endf_library", config.get("endf_library", config.get("library")))
@@ -447,21 +449,15 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
         else:
             key = meta.get("transmission_key", "transmission")
             _require_npz_keys(arrays, [key], context="transmission")
-            if kind == "transmission_text":
-                used.update(energy_column=int(meta.get("energy_column", 0)),
-                            transmission_column=int(meta.get("transmission_column", 1)))
-            else:
+            if kind != "transmission_text":
                 used["transmission_key"] = key
             values = arrays[key]
             key = meta.get("uncertainty_key", "uncertainty")
             if key == meta.get("transmission_key", "transmission"):
                 raise ValueError("Supply distinct transmission and uncertainty keys.")
             other = arrays.get(key)
-            if other is not None:
-                if kind == "transmission_text":
-                    used["uncertainty_column"] = int(meta.get("uncertainty_column", 2))
-                else:
-                    used["uncertainty_key"] = key
+            if other is not None and kind != "transmission_text":
+                used["uncertainty_key"] = key
         _warn_count_arrays(meta, arrays, values)
         if other is None and "uncertainty" in meta:
             if isinstance(meta["uncertainty"], bool):

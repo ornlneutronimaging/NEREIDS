@@ -72,11 +72,14 @@ def check_roles(tmp_path, iron):
     assert result["inputs_used"]["data_kind"] == "transmission_text"
     assert result["normalization"][0] == pytest.approx((4 * .6 + .75 + 4 * 1.) / 9)
     meta["kind"] = "transmission_text"
-    for key, value in [("transmission_column", -1), ("energy_column", .5), ("uncertainty_column", 4),
-                       ("transmission_column", True), ("transmission_column", 2)]:
-        meta[key] = value
-        with pytest.raises(ValueError, match="column"):
-            workflow._inputs(tmp_path, manifest, False)
+    for index, key in enumerate(("energy_column", "transmission_column", "uncertainty_column")):
+        for value in (True, 1.9, -1, 3, "1.9", (index + 1) % 3):
+            meta[key] = value
+            with pytest.raises(ValueError, match="column"):
+                workflow._inputs(tmp_path, manifest, False)
+        meta[key] = str(index)
+        parsed = workflow._inputs(tmp_path, manifest, False)
+        assert parsed[-1][key] == index
         del meta[key]
     np.savez(tmp_path / "pair.npz", sample_counts=[40] * 4, open_beam_counts=[100] * 4,
              tof_edges_us=np.arange(100., 105.), pc_ratio=1.)

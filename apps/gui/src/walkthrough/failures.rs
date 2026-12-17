@@ -84,7 +84,8 @@ fn check(gui: &mut Gui, visit: &mut Visit<'_>, op: Operation, expected: &str) {
         "A report and/or errors for [user]."
     );
     let copy = report.copy_report();
-    for forbidden in ["/", "\\", &user, "hidden", "folder\\more"] {
+    assert!(!copy.split_whitespace().any(|part| part == user));
+    for forbidden in ["/", "\\", "hidden", "folder\\more"] {
         assert!(!copy.contains(forbidden), "{copy}");
     }
     assert!(copy.contains("file.tif") && copy.contains("beam.tif"));

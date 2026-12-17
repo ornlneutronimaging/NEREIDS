@@ -328,7 +328,7 @@ impl AppState {
             return (ratio.is_none() && self.input_mode != InputMode::TransmissionTiff).then_some(if self.unconfirmed.unit_charges {
                 "The saved inputs held charges of 1 and 1, a preset that records no exposure. Enter both charges or a ratio in Normalize. Use ratio 1 for equal exposures."
             } else {
-                "The file recorded no exposure. Enter both proton charges or a ratio in Normalize. Use ratio 1 for equal exposures."
+                "No exposure was recorded. Enter both proton charges or a ratio in Normalize. Use ratio 1 for equal exposures."
             });
         }
         self.proton_charge_sample = (sample != 0.).then_some(sample);

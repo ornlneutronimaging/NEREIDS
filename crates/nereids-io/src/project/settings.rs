@@ -79,6 +79,10 @@ pub(super) fn write_analysis(file: &hdf5::File, snap: &ProjectSnapshot) -> Resul
     Ok(())
 }
 
+pub(super) fn confirmations(file: &hdf5::File) -> Result<UnconfirmedInputs, IoError> {
+    read(file, "config/unconfirmed_inputs")
+}
+
 pub(super) fn restore_temperature(
     file: &hdf5::File,
     snap: &mut ProjectSnapshot,
@@ -92,7 +96,7 @@ pub(super) fn restore_temperature(
     let active = usize::from(snap.fit_input == "raw_counts");
     let mut notices = Vec::new();
     if file.link_exists("config/unconfirmed_inputs") {
-        match read(file, "config/unconfirmed_inputs") {
+        match confirmations(file) {
             Ok(record) => snap.unconfirmed = record,
             Err(_) => notices.push("Cannot read config/unconfirmed_inputs. Confirm missing temperatures, exposure and reference values before use.".into()),
         }

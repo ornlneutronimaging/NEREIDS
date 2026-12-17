@@ -129,7 +129,7 @@ fn ranges(intervals: &[[f64; 2]]) -> String {
         .join(", ")
 }
 
-pub mod separation;
+mod separation;
 
 pub fn instrument_result(c: &nereids_physics::calibration::Calibration) -> ResultNotes {
     let roles = c
@@ -157,7 +157,7 @@ pub fn calibration_result(c: &SavedCalibration) -> ResultNotes {
     notes
 }
 
-pub fn calibration(reference: Option<&ReferenceSupport>, roles: &[String]) -> ResultNotes {
+fn calibration(reference: Option<&ReferenceSupport>, roles: &[String]) -> ResultNotes {
     let mut notes = ResultNotes::default();
     match reference {
         Some(s) => notes.show(format!(
@@ -440,21 +440,8 @@ fn reference_probe(notes: &mut ResultNotes, t: &ReferenceSensitivity, roles: &[S
     };
     notes.details.push(format!("{heading} · {error}"));
     for ((role, a), b) in roles.iter().zip(&t.minus).zip(&t.plus) {
-        let (label, unit) = match role.as_str() {
-            "TimeZero" => ("time origin", " µs"),
-            "FlightPath" => ("flight path", " m"),
-            "TimingWidth" => ("timing width", " µs"),
-            "PathWidth" => ("path width", " m"),
-            "DecayTime" => ("decay time", " µs"),
-            "WidthScale" => ("width scale", ""),
-            "WidthExponent" => ("width exponent", ""),
-            "AlphaSqrt" => ("slowing-down rate slope", " /µs/√eV"),
-            "AlphaConstant" => ("slowing-down rate intercept", " /µs"),
-            "Beta" => ("storage decay rate", " /µs"),
-            "StorageFraction" => ("storage fraction", ""),
-            "BurstSigma" => ("burst width", " µs"),
-            "ChannelFwhm" => ("channel width", " µs"),
-            _ => continue,
+        let Some((label, unit)) = calibration_quantity(role) else {
+            continue;
         };
         notes.details.push(format!(
             "Estimated {label} shift {}{unit}.",
@@ -713,4 +700,23 @@ fn omission(status: &str) -> &str {
         }
         _ => status,
     }
+}
+
+pub fn calibration_quantity(role: &str) -> Option<(&'static str, &'static str)> {
+    Some(match role {
+        "TimeZero" => ("time origin", " µs"),
+        "FlightPath" => ("flight path", " m"),
+        "TimingWidth" => ("timing width", " µs"),
+        "PathWidth" => ("path width", " m"),
+        "DecayTime" => ("decay time", " µs"),
+        "WidthScale" => ("width scale", ""),
+        "WidthExponent" => ("width exponent", ""),
+        "AlphaSqrt" => ("slowing-down rate slope", " /µs/√eV"),
+        "AlphaConstant" => ("slowing-down rate intercept", " /µs"),
+        "Beta" => ("storage decay rate", " /µs"),
+        "StorageFraction" => ("storage fraction", ""),
+        "BurstSigma" => ("burst width", " µs"),
+        "ChannelFwhm" => ("channel width", " µs"),
+        _ => return None,
+    })
 }
