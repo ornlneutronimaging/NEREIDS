@@ -34,6 +34,8 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
     if "transmission" in cases:
         _check_cube_mean(tmp_path, monkeypatch)
         _check_tiff_frame_order(tmp_path, monkeypatch)
+        from _mcp_inputs import check_nexus_masks
+        check_nexus_masks(tmp_path, IRON)
         _check_nexus_flight_path(tmp_path, monkeypatch)
         _check_reference_density()
         iron = server._components({}, [IRON], tmp_path)[0]["isotopes"][0][0]

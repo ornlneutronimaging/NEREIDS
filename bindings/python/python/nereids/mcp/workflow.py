@@ -212,10 +212,12 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
 def _inputs(base, manifest, spatial, max_pixels=None):
     config = _workflow_config(manifest)
     meta = _get_data_config(config)
+    if any("mask_path" in section for section in (manifest["frontmatter"], config, meta)):
+        raise ValueError("mask_path is unsupported. Supply data.dead_pixels or store the mask in the NPZ file.")
     path = _resolve_path(base, meta.get("path"))
     kind = _normalise_kind(meta.get("kind"), "transmission_npz" if spatial else "counts_npz")
-    arrays = _npz_arrays(path) if path and path.suffix == ".npz" else {}
-    if not spatial and path and path.suffix != ".npz":
+    arrays = _npz_arrays(path) if path and path.suffix.lower() == ".npz" else {}
+    if not spatial and path and path.suffix.lower() != ".npz":
         table = np.loadtxt(path, delimiter=meta.get("delimiter"))
         if table.ndim != 2 or table.shape[1] < 2:
             raise ValueError("Spectrum text input must have at least two columns.")
@@ -295,8 +297,18 @@ def _inputs(base, manifest, spatial, max_pixels=None):
     options.setdefault("dead_pixels", meta.get("dead_pixels", meta.get("pixel_mask",
                        arrays.get(mask_key, arrays.get("pixel_mask")))))
     options.setdefault("detected_pixels", meta.get("detected_dead_pixels", arrays.get("detected_dead_pixels")))
+    if kind.startswith("nexus"):
+        from .inputs import declared_mask
+        options["dead_pixels"] = declared_mask(sample, beam, options["dead_pixels"])
     selection, crop = detector_selection(values.shape, meta.get("roi") or config.get("roi"), max_pixels)
     components, names = _components(config, _get_isotope_entries(config, manifest["frontmatter"]), base)
+    if spatial:
+        labels = {}
+        for name in names:
+            key = _safe_npz_key(name)
+            if key in labels:
+                raise ValueError(f"Map labels {labels[key]!r} and {name!r} share the NPZ key {key!r}. Rename one.")
+            labels[key] = name
     args = prepare("map" if spatial else "fit", input_kind, values, other,
                    edges if input_kind == "counts" else None, selection=selection, **(components | options))
     return args, names, path, input_kind, edges, fit_config, keep, crop
@@ -323,6 +335,7 @@ def _process_single_spectrum(base, manifest, output_dir):
         isotope_names=np.asarray(names),
     )
     summary = _fit_result_summary(result, names)
+    summary["masked_pixels_on_detector"] = int(np.count_nonzero(args[0].pixel_mask))
     summary.update(
         {
             "mode": "single_spectrum",
