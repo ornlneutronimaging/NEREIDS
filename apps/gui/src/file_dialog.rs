@@ -667,11 +667,12 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
         .to_string_lossy()
         .into_owned();
     let run = move |s: &mut AppState| {
-        if matches!(intent, OpenData | TiffOpenBeam | Hdf5OpenBeam { .. }) {
-            s.angles.prompt = None;
-        }
         crate::jobs::start(s, op, move |state| {
             use crate::guided::load;
+            if matches!(intent, OpenData | TiffOpenBeam | Hdf5OpenBeam { .. }) {
+                state.angles.prompt = None;
+                state.units.reset_prompt();
+            }
             match intent {
                 OpenData => load::recognize(state, path),
                 Uncertainties => load::uncertainties(state, path),

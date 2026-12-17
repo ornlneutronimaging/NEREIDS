@@ -238,6 +238,8 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
 
 
 def _source_kind(meta, path, spatial, arrays):
+    if path is not None and path.suffix.lower() in (".tif", ".tiff") and not meta.get("kind"):
+        raise ValueError("For a transmission TIFF, set data.kind to transmission_tiff.")
     text = not spatial and path is not None and path.suffix.lower() != ".npz"
     default = "transmission_npz"
     if "sample_path" in meta or "open_beam_path" in meta:
@@ -360,7 +362,10 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
         arrays = dict(energies_ev=table[:, int(meta.get("energy_column", 0))],
                       transmission=table[:, int(meta.get("transmission_column", 1))])
         if table.shape[1] > 2 or "uncertainty_column" in meta:
-            column = int(meta.get("uncertainty_column", 2))
+            try:
+                column = int(meta.get("uncertainty_column", 2))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Supply a column number for uncertainty_column.") from exc
             if not 0 <= column < table.shape[1]:
                 raise ValueError("uncertainty_column must index a column of the text table.")
             arrays["uncertainty"] = table[:, column]

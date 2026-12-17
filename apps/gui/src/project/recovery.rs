@@ -1,7 +1,22 @@
-use crate::quantity::NUMBER;
+use crate::quantity as q;
 use crate::state::AppState;
 use nereids_io::project::ProjectReview;
 use std::path::Path;
+
+fn quantity(name: &str) -> q::Quantity {
+    use nereids_analysis::EstimateRole as E;
+    if name.starts_with("density of ") {
+        q::DENSITY
+    } else if name == E::Temperature.name() {
+        q::TEMPERATURE
+    } else if name == E::TimeOrigin.name() || name == "TimeZero" {
+        q::ORIGIN
+    } else if name == E::FlightPath.name() || name == "FlightPath" {
+        q::PATH
+    } else {
+        q::NUMBER
+    }
+}
 
 pub(crate) struct Recovery {
     reason: String,
@@ -63,15 +78,13 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                         }
                         for e in &fit.estimates {
                             ui.label(format!(
-                                "{}  {}",
+                                "{}  {} {}",
                                 e.name,
-                                NUMBER.estimate(e.value, e.standard_error)
+                                quantity(&e.name).estimate(e.value, e.standard_error),
+                                quantity(&e.name).unit
                             ));
                         }
-                        ui.label(format!(
-                            "{:?} · {} degrees of freedom",
-                            fit.statistic, fit.degrees_of_freedom
-                        ));
+                        ui.label(q::quality(fit));
                     });
                 }
                 if let Some(map) = &reports.map {
@@ -104,13 +117,14 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                                 }
                                 for (name, e) in &map.estimates {
                                     ui.label(format!(
-                                        "{name}  {}",
-                                        NUMBER.estimate(
+                                        "{name}  {} {}",
+                                        quantity(name).estimate(
                                             e.value[point],
                                             e.standard_error[point]
                                                 .is_finite()
                                                 .then_some(e.standard_error[point])
-                                        )
+                                        ),
+                                        quantity(name).unit
                                     ));
                                 }
                             } else {
@@ -136,9 +150,15 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                             .enumerate()
                         {
                             ui.label(format!(
-                                "{role}  {}",
-                                NUMBER
-                                    .estimate(*value, c.standard_errors.get(i).copied().flatten())
+                                "{}  {} {}",
+                                if matches!(role.as_str(), "TimeZero" | "FlightPath") {
+                                    quantity(role).name
+                                } else {
+                                    role
+                                },
+                                quantity(role)
+                                    .estimate(*value, c.standard_errors.get(i).copied().flatten()),
+                                quantity(role).unit
                             ));
                         }
                     });

@@ -150,3 +150,26 @@ pub(in crate::walkthrough) fn event_units() {
     crate::guided::bin::histogram_events(state);
     assert!(state.sample_data.is_none());
 }
+
+pub(super) fn interrupt_beam(gui: &mut Gui) {
+    let temp = tempfile::tempdir().unwrap();
+    let tiff = temp.path().join("sample.tif");
+    std::fs::write(&tiff, []).unwrap();
+    pick(gui, "Choose sample", &tiff);
+    press(gui, "Replace");
+    gui.get_by_label("Sample counts");
+    press(gui, "Cancel");
+    gui.get_by_label("Open beam has 2 rotation angles. Indices start at 0.");
+}
+pub(super) fn invalid_start(gui: &mut Gui) {
+    for (start, origin) in [(2., 0.), (1., -4.)] {
+        gui.state_mut().state.event_tof_min_us = Some(start);
+        gui.state_mut().state.geometry.time_zero_us = Some(origin);
+        gui.run_steps(3);
+        assert!(
+            gui.get_by_label("Bin events")
+                .accesskit_node()
+                .is_disabled()
+        );
+    }
+}

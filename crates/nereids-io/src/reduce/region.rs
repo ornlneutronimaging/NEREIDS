@@ -32,6 +32,10 @@ pub fn resolve_exposure(
     ))
 }
 
+/// Mark a pixel when either mask marks it.
+///
+/// # Errors
+/// Returns an error when two supplied masks have different dimensions.
 pub fn combine_masks(
     declared: Option<&Array2<bool>>,
     detected: Option<&Array2<bool>>,
