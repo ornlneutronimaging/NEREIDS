@@ -239,8 +239,8 @@ fn accessible_workflow_steps() {
 }
 
 pub(crate) mod configuration;
-mod input_axis;
 pub(crate) mod fixture;
+mod input_axis;
 mod pulse;
 use configuration::{add_iron, configure, finish_selection};
 use feedback::{pick, pick_path};
