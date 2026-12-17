@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 try:
@@ -19,6 +18,7 @@ from .manifest import (
     _json_safe,
     _read_manifest,
 )
+from .output import publish
 from .workflow import (
     _components,
     _execute,
@@ -443,9 +443,11 @@ def process_resonance_dataset(
     max_pixels: int | None = None,
     dry_run: bool = False,
 ) -> dict:
-    """Run a manifest-driven NEREIDS resonance analysis workflow.
+    """Run a manifest-driven NEREIDS resonance analysis in a new nereids_fit_N folder.
 
     Supply transmission uncertainties or explicitly select data.unweighted=true for residual-scaled errors.
+    Existing files stay untouched. Paths include a fit folder below output_dir.
+    Use the returned paths. Delete unwanted fit folders manually.
 
     Parameters
     ----------
@@ -456,7 +458,7 @@ def process_resonance_dataset(
 
     Returns
     -------
-    Small JSON-safe summary plus paths to `.npz` result artifacts."""
+    JSON-safe summary with absolute paths in fit_dir, summary_json and results.output_npz."""
     try:
         manifest = _read_manifest(dataset_path)
         if dry_run:
@@ -464,19 +466,7 @@ def process_resonance_dataset(
             return {"success": validation["valid"], "dry_run": True, "validation": validation}
 
         out = _output_directory(manifest, output_dir)
-        result = _execute(manifest, out, max_pixels)
-
-        summary_path = out / "nereids_mcp_result.json"
-        summary = _json_safe({
-            "success": True,
-            "message": "NEREIDS resonance workflow completed",
-            "manifest_path": manifest["manifest_path"],
-            "validation_warnings": [],
-            "results": result,
-        })
-        summary_path.write_text(json.dumps(summary, indent=2, allow_nan=False))
-        summary["summary_json"] = str(summary_path)
-        return summary
+        return publish(manifest, out, lambda work: _execute(manifest, work, max_pixels))
     except Exception as exc:
         return {
             "success": False,
