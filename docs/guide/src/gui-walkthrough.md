@@ -155,6 +155,9 @@ The spectrum follows your selection. **Counts** fits the sample and open beam
 together. **Transmission** fits their normalized ratio and also works when
 the original counts are unavailable.
 
+A resumed session keeps each panel’s temperature and fit window separately.
+Confirming one temperature clears the reminder for that panel alone.
+
 If a saved input has no entry marker and holds a preset of 296 K or
 293.6 K, the notice identifies the panel and the saved value. Enter that
 value to confirm it or supply another temperature. A free start stays free
