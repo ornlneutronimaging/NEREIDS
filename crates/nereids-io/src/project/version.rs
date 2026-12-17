@@ -33,6 +33,9 @@ pub fn check_replacement(path: &Path, replacement: &Path) -> Result<(), IoError>
     let old = hdf5::File::open(path).map_err(error)?;
     let version = read_meta(&old)?.schema_version;
     check_records(&old, &version)?;
+    if old.link_exists("config/unconfirmed_inputs") && settings::confirmations(&old).is_err() {
+        return Err(IoError::Schema("Cannot read config/unconfirmed_inputs. Save under a new name to preserve the original confirmation record.".into()));
+    }
     let new = hdf5::File::open(replacement).map_err(error)?;
     let mut missing = Vec::new();
     removed(&old, Some(&new), &mut missing, &version).map_err(error)?;

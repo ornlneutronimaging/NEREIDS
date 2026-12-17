@@ -9,7 +9,7 @@ def declared_mask(sample, beam, inline):
     return np.logical_or.reduce(masks) if masks else None
 
 
-def text_columns(table, meta):
+def text_columns(table, meta, used):
     roles = ["energy", "transmission"]
     if table.shape[1] > 2 or "uncertainty_column" in meta:
         roles.append("uncertainty")
@@ -17,11 +17,14 @@ def text_columns(table, meta):
     for default, role in enumerate(roles):
         key = f"{role}_column"
         index = meta.get(key, default)
+        if isinstance(index, str) and index.isascii() and index.isdecimal():
+            index = int(index)
         if type(index) is not int or not 0 <= index < table.shape[1]:
             raise ValueError(f"{key} must be an integer from 0 through {table.shape[1] - 1}.")
         if index in columns.values():
             raise ValueError("Choose different columns for energy, transmission and uncertainty.")
         columns[role] = index
+    used.update({f"{role}_column": i for role, i in columns.items()})
     return {("energies_ev" if key == "energy" else key): table[:, i] for key, i in columns.items()}
 
 

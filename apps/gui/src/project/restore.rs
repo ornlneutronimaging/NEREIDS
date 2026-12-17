@@ -456,7 +456,7 @@ pub(super) fn state_from_snapshot(
         {
             mask_notices.push(format!(
                 "restored detected pixel mask {} does not match the \
-                 restored transmission geometry {}; detected mask \
+                 restored detector geometry {}; detected mask \
                  dropped",
                 q::dimensions(m.shape()),
                 q::dimensions(&[dims.0, dims.1])

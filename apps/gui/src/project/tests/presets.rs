@@ -111,17 +111,32 @@ pub(super) fn confirm_presets(source: &std::path::Path, dir: &std::path::Path) {
         let detail = &shared.notices.latest.detail;
         assert!(detail.contains("Transmission held 296 K") && detail.contains("Counts held 296 K"));
     }
+    let valid = std::fs::read(&path).unwrap();
     hdf5::File::open_rw(&path)
         .unwrap()
         .unlink("config/unconfirmed_inputs/unit_charges")
         .unwrap();
-    let damaged = open(&path);
+    let mut damaged = open(&path);
     let detail = &damaged.notices.latest.detail;
     assert!(detail.contains("config/unconfirmed_inputs"), "{detail}");
     assert!(detail.contains("Confirm missing"));
     assert_eq!(damaged.counts_max_iterations, 125);
     assert!(damaged.temperature_k.is_none());
     assert!(damaged.unconfirmed.temperatures.iter().all(Option::is_none));
+    let bytes = std::fs::read(&path).unwrap();
+    let reopened = save(&mut damaged);
+    assert!(
+        std::fs::read(&path).unwrap() == bytes,
+        "Damaged confirmation record lost on save"
+    );
+    assert!(
+        reopened
+            .notices
+            .latest
+            .detail
+            .contains("config/unconfirmed_inputs")
+    );
+    std::fs::write(&path, valid).unwrap();
     let mut state = open(source);
     let resume = |s: &AppState| {
         crate::state::resume_session(&crate::state::SessionCache::from_state(s).unwrap())

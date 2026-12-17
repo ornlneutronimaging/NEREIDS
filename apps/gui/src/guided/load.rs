@@ -704,12 +704,14 @@ pub(crate) fn on_hdf5_ob_picked(
             state.open_beam_tof_axis = Some(Arc::new(ob.tof_edges_us));
             state.hdf5_ob_path = Some(path);
             let angle_note = angles::description(state.angles.beam, ob.n_rotation_angles);
-            if !angle_note.is_empty() {
-                state.log_provenance(
-                    ProvenanceEventKind::DataLoaded,
-                    format!("Open beam{angle_note}"),
-                );
-            }
+            state.log_provenance(
+                ProvenanceEventKind::DataLoaded,
+                if angle_note.is_empty() {
+                    "Open beam loaded".into()
+                } else {
+                    format!("Open beam{angle_note}")
+                },
+            );
             state.notices.info(format!("Open beam loaded{angle_note}"));
             validate_open_beam(state);
         }

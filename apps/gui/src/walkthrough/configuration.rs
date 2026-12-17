@@ -359,6 +359,7 @@ pub(super) fn angle_selection() {
     pick(&mut gui, "Choose open beam", &path);
     assert!(gui.state().state.open_beam_data.is_none());
     gui.get_by_label("Open beam has 2 rotation angles. Indices start at 0.");
+    units::interrupt_beam(&mut gui);
     press(&mut gui, "Sum all angles");
     assert_eq!(
         gui.state().state.open_beam_data.as_ref().unwrap()[[0, 0, 0]],
@@ -389,6 +390,7 @@ pub(crate) fn replace_beam(dir: &std::path::Path) {
     std::fs::copy(data.join("bad_time.h5"), &beam).unwrap();
     dispatch(&mut gui, Role::Button, "Reload files");
     dispatch(&mut gui, Role::Button, "Replace");
+    gui.get_by_label("Keep current data");
     pick_path(&mut gui, "Choose another beam", &other);
     dispatch(&mut gui, Role::Button, "Replace");
     number(&mut gui, "Angle index", 1.);
@@ -730,20 +732,7 @@ pub(super) fn event_origins(gui: &mut Gui, root: &std::path::Path) {
             gui.run_steps(3);
             gui.get_by_label_contains("file offset subtracted");
             gui.get_by_label_contains("nominal time origin 0 µs");
-            gui.state_mut().state.event_tof_min_us = Some(2.);
-            gui.run_steps(3);
-            assert!(
-                gui.get_by_label("Bin events")
-                    .accesskit_node()
-                    .is_disabled()
-            );
-            number(gui, "Time origin", -1.);
-            assert!(
-                !gui.get_by_label("Bin events")
-                    .accesskit_node()
-                    .is_disabled()
-            );
-            assert_eq!(gui.state().state.event_tof_min_us, Some(2.));
+            units::invalid_start(gui);
             gui.state_mut().state.event_tof_min_us = Some(400.);
         }
         let state = &mut gui.state_mut().state;

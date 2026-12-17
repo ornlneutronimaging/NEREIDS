@@ -333,7 +333,7 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let calibration = &reports.calibration.as_ref().unwrap().calibration;
     assert_eq!(saved.calibration.as_ref(), Some(calibration));
     let support = calibration.reference_support.as_ref().unwrap();
-    let notes = presentation::calibration(Some(support), &calibration.roles);
+    let notes = presentation::calibration_result(calibration);
     let mut pair = calibration.clone();
     pair.roles = vec!["TimeZero".into(), "TimingWidth".into()];
     pair.values = vec![0., 0.25];

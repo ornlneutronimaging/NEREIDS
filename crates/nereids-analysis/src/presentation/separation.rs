@@ -69,7 +69,7 @@ pub(super) fn cautions(
     notes
 }
 
-pub fn calibration(c: &SavedCalibration) -> Vec<String> {
+pub(super) fn calibration(c: &SavedCalibration) -> Vec<String> {
     let terms = c
         .roles
         .iter()
@@ -80,7 +80,7 @@ pub fn calibration(c: &SavedCalibration) -> Vec<String> {
     cautions(terms, |i, j| *c.covariance.get(i)?.get(j)?)
 }
 
-pub fn fit(f: &FitReport) -> Vec<String> {
+pub(super) fn fit(f: &FitReport) -> Vec<String> {
     let terms = f
         .estimates
         .iter()

@@ -291,6 +291,13 @@ fn test_restore_drops_wrong_geometry_detected_component_with_notice() {
 
 #[test]
 fn test_declared_mask_must_match_data() {
+    for (role, unit) in [
+        ("TimingWidth", "µs"),
+        ("DecayTime", "µs"),
+        ("PathWidth", "m"),
+    ] {
+        assert_eq!(super::recovery::quantity(role).unit, unit);
+    }
     let mut snap = snapshot_from_state(&AppState::default());
     snap.normalized = Some(Array3::from_elem((1, 3, 3), 0.5));
     snap.dead_pixels = Some(Array2::from_elem((4, 4), true));

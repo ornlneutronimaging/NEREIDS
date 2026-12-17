@@ -329,10 +329,18 @@ fn commit(
         });
     }
     if !failed && matches!(op, Beam) && w.units.pending_beam.is_some() {
-        return apply!(w, units);
+        return Box::new(move |s| {
+            s.angles.prompt = None;
+            s.units = w.units;
+        });
     }
     if !failed && w.tiff.question(op) {
-        return apply!(w, tiff);
+        return Box::new(move |s| {
+            if op == Tiff && w.tiff.pending.is_some() && s.angles.prompt.is_some() {
+                w.tiff.interrupted = s.angles.prompt.take();
+            }
+            s.tiff = w.tiff;
+        });
     }
     let publish = !failed || partial;
     let update: Apply = if !publish {

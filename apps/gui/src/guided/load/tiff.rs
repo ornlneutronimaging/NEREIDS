@@ -48,7 +48,8 @@ use nereids_io::spectrum::SpectrumFormat;
 
 #[derive(Clone, Default)]
 pub(crate) struct Inputs {
-    pub(super) pending: Option<PathBuf>,
+    pub(crate) pending: Option<PathBuf>,
+    pub(crate) interrupted: Option<super::angles::Prompt>,
     pub(crate) axis: Option<(PathBuf, nereids_io::spectrum::SpectrumUnit)>,
     pub(crate) format: Option<SpectrumFormat>,
     reload: bool,
@@ -109,6 +110,7 @@ pub(super) fn choose_kind(ui: &mut egui::Ui, state: &mut AppState) -> bool {
     }
     if ui.button("Cancel").clicked() {
         state.tiff.pending = None;
+        state.angles.prompt = state.tiff.interrupted.take();
     }
     true
 }
@@ -568,7 +570,32 @@ pub(super) fn auto(s: &mut AppState, op: crate::notice::Operation, run: fn(&mut 
 }
 
 pub(super) fn load_status_ui(ui: &mut egui::Ui, state: &mut AppState) {
-    if (state.load_error || state.paused.is_some()) && ui.button("Retry").clicked() {
+    if !state.load_error && state.paused.is_none() {
+        return;
+    }
+    let retained = state.load_error
+        && match state.paused {
+            Some(Operation::Beam) => state.open_beam_data.is_some(),
+            Some(Operation::Axis) => state.spectrum_values().is_some(),
+            Some(Operation::Tiff | Operation::Nexus) => state.sample_data.is_some(),
+            _ => false,
+        };
+    if ui
+        .button(if retained {
+            "Keep current data"
+        } else {
+            "Retry"
+        })
+        .clicked()
+    {
+        if retained {
+            let op = state.paused;
+            state
+                .notices
+                .active
+                .retain(|n| n.operation != op || n.severity != crate::notice::Severity::Error);
+            state.notices.info("Kept the loaded data.".into());
+        }
         state.load_error = false;
         state.paused = None;
     }
