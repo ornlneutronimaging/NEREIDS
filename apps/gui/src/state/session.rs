@@ -1,3 +1,4 @@
+mod panels;
 use super::*;
 use crate::quantity as q;
 
@@ -113,6 +114,8 @@ pub(crate) struct SessionCache {
         skip_serializing_if = "Option::is_none"
     )]
     panel_groups: Option<PanelGroups>,
+    #[serde(default)]
+    panels: Option<panels::Panels>,
 }
 
 type PanelGroups = [Vec<nereids_analysis::FitGroup>; 2];
@@ -262,6 +265,7 @@ impl SessionCache {
             legacy_charge_ratio: None,
             fit_energy_scale: state.fit_energy_scale,
             fit_energy_range: state.fit_energy_range,
+            panels: Some(panels::Panels::read(state)),
             panel_groups: state.panels_initialized.then(|| {
                 let counts = if state.fit_input == FitInput::RawCounts {
                     crate::panel_settings::counts(state).spectrum.groups
@@ -462,6 +466,14 @@ impl SessionCache {
                 .clone_from(transmission);
             state.counts_settings.spectrum.groups.clone_from(counts);
         }
+        if self.temperature_entered.is_some()
+            && let Some(panels) = &self.panels
+        {
+            panels.apply(state);
+            if state.unconfirmed.temperatures[active].is_some() {
+                state.temperature_k = None;
+            }
+        }
         if state.unconfirmed.temperatures[1 - active].is_some() {
             crate::panel_settings::initialize(state);
             let panels = [&mut state.transmission_settings, &mut state.counts_settings];
@@ -495,6 +507,13 @@ impl AppState {
 
     pub(crate) fn unconfirmed_inputs(&self) -> nereids_io::project::settings::UnconfirmedInputs {
         let mut held = self.unconfirmed;
+        if self.panels_initialized {
+            let other = usize::from(self.fit_input != FitInput::RawCounts);
+            let panels = [&self.transmission_settings, &self.counts_settings];
+            if panels[other].spectrum.temperature.is_some() {
+                held.temperatures[other] = None;
+            }
+        }
         if self.temperature_k.is_some() {
             held.temperatures[usize::from(self.fit_input == FitInput::RawCounts)] = None;
         }
@@ -612,6 +631,7 @@ pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
     ] {
         let mut cache = SessionCache::from_state(state).unwrap();
         cache.temperature_k = None;
+        cache.panels = None;
         cache.temperature_entered = Some(false);
         cache.fit_input = first;
         let held = [Some(296.), Some(293.6)];
@@ -641,6 +661,47 @@ pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
                 .detail
                 .contains(&format!("{} K", held[1 - i].unwrap()))
         );
+    }
+    let presets = [Some(296.), Some(293.6)];
+    for (first, second, held) in [
+        (RawCounts, NormalizedTransmission, [None; 2]),
+        (RawCounts, NormalizedTransmission, presets),
+        (NormalizedTransmission, RawCounts, presets),
+    ] {
+        let mut pair = AppState {
+            fitting_type: state.fitting_type,
+            data_type: state.data_type,
+            fit_input: first,
+            ..Default::default()
+        };
+        pair.input_mode = if second == RawCounts {
+            InputMode::TiffPair
+        } else {
+            InputMode::TransmissionTiff
+        };
+        pair.unconfirmed.temperatures = held;
+        pair.temperature_k = Some(412.5);
+        pair.fit_temperature = true;
+        pair.fit_energy_range = Some((2., 4.));
+        pair.normalization_reference_ev = Some(3.);
+        pair.baseline_enabled = true;
+        pair.set_fit_input(second);
+        pair.temperature_k = Some(500.);
+        pair.fit_temperature = false;
+        pair.fit_energy_range = Some((6., 8.));
+        pair.normalization_reference_ev = Some(7.);
+        pair.baseline_enabled = false;
+        let mut saved = resume_session(&SessionCache::from_state(&pair).unwrap());
+        assert_eq!(saved.temperature_k, Some(500.));
+        saved.set_fit_input(first);
+        assert_eq!(saved.temperature_k, Some(412.5));
+        assert_eq!(saved.unconfirmed.temperatures, [None, None]);
+        assert!(saved.fit_temperature && saved.baseline_enabled);
+        assert_eq!(saved.fit_energy_range, Some((2., 4.)));
+        assert_eq!(saved.normalization_reference_ev, Some(3.));
+        saved.set_fit_input(second);
+        assert_eq!(saved.temperature_k, Some(500.));
+        assert!(!saved.fit_temperature && !saved.baseline_enabled);
     }
     let mut legacy = SessionCache::from_state(state).unwrap();
     legacy.temperature_k = Some(296.);
