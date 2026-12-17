@@ -180,6 +180,20 @@ def test_density_map_and_cancellation():
             assert value == 0. if bounded else value < 0.
             assert fitted._report.estimates[0].value == result.density_maps[0, 0, 0] == value
             assert result.fits[0, 0]._report.estimates[0].value == value
+        from nereids.analysis import _policy
+        image._report.termination[0, 0] = _policy["roundoff_code"]
+        assert (image.n_converged, image.n_failed, image.n_total) == (0, 0, 1)
+        assert image.density_maps[0, 0, 0] == transmission.densities[0]
+        for result in [image, mapped]:
+            fits, errors = result.fits, result.errors
+            fits[0, 0].termination = "roundoff"
+            result.fits, result.errors = fits, errors
+            del result._report
+            if result is mapped:
+                result.converged_map[:] = False
+            assert result.n_total == 1 and result.n_converged == 0
+        assert image.density_maps[0, 0, 0] == transmission.densities[0]
+        assert image.undetermined_map[0, 0] == transmission.undetermined
 
     cube = np.tile(values[:, None, None], (1, 2, 2))
     from nereids import analysis as a

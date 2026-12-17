@@ -181,6 +181,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         "errors_conditional": result.errors_conditional,
         "provenance": provenance,
         "scattering_limit": provenance["scattering_limit"],
+        **({"stop_message": result.stop_message} if getattr(result, "stop_message", None) else {}),
         "termination": result.termination,
         "converged": result.termination != "roundoff",
         "iterations": int(result.iterations),

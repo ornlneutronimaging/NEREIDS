@@ -8,6 +8,18 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
     let copy = path.with_file_name("reports.h5");
     std::fs::copy(path, &copy).unwrap();
     super::parsed::parsed_evaluation_reports_round_trip();
+    let mut example = load_project(path).unwrap();
+    let message = crate::report::stop_message(0.002);
+    assert!(message.contains("2.0000e-3 standard errors"));
+    let fit = Arc::make_mut(example.reports.fit.as_mut().unwrap());
+    fit.stop_message = Some(message.clone());
+    let map = Arc::make_mut(example.reports.map.as_mut().unwrap());
+    map.termination[[0, 0]] = ROUNDOFF_CODE;
+    map.stop_messages.insert(0, message.clone());
+    nereids_io::project::save_project(&copy, &example).unwrap();
+    let reports = load_project(&copy).unwrap().reports;
+    assert_eq!(reports.map.unwrap().stop_messages[&0], message);
+    assert_eq!(reports.fit.unwrap().stop_message.as_ref(), Some(&message));
     let read_fit = |record: &str| {
         let file = hdf5::File::open_rw(&copy).unwrap();
         file.unlink("results/fit_report").unwrap();

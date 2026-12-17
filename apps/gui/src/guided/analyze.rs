@@ -552,12 +552,14 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             crate::guided::warning_label(ui, &limit.warning);
         }
         results::calibration_summary(ui, c);
-        if state
-            .calibration_report
-            .as_ref()
-            .is_some_and(|r| r.termination == "roundoff")
+        if let Some(r) = &state.calibration_report
+            && r.termination == "roundoff"
         {
-            ui.label(nereids_analysis::ROUNDOFF);
+            ui.label(
+                r.stop_message
+                    .as_deref()
+                    .unwrap_or(nereids_analysis::ROUNDOFF),
+            );
         }
         if let Some(threads) = state
             .calibration_report

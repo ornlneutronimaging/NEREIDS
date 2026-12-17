@@ -336,6 +336,8 @@ impl PoissonModel for IsolatedPoint {
 
 #[test]
 fn no_admissible_descent() {
+    curvature::constant_loss();
+    curvature::stalled();
     let fallback = IsolatedPoint {
         crossing: 0.,
         accept_half: true,

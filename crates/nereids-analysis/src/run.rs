@@ -723,6 +723,7 @@ pub fn predict_pixel_with_exclusions(
             *flag |= extra;
         }
     }
+    let stop_message = map.stop_messages.get(&(row * map.status.ncols() + column));
     let mut report = FitReport {
         region_warning: map.region_warning.clone(),
         fitted_calibration: None,
@@ -740,7 +741,9 @@ pub fn predict_pixel_with_exclusions(
         estimates,
         statistic: map.pixel_statistic(p),
         degrees_of_freedom: map.degrees_of_freedom[p],
+        stop_message: stop_message.cloned(),
         termination: match map.termination[p] {
+            ROUNDOFF_CODE if stop_message.is_some() => SEARCH_STOP,
             1 => STATISTICAL,
             2 => STEP_SIZE,
             ROUNDOFF_CODE => ROUNDOFF,

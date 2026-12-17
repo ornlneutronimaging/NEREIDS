@@ -85,6 +85,8 @@ pub enum FitStatistic {
 
 #[derive(Clone, Debug)]
 pub struct CalibrationStatistics {
+    /// Local distance in standard errors when the search exhausted its steps.
+    pub remaining_se: Option<f64>,
     pub bound_parameters: Vec<String>,
     pub uniform_fallback_bins: usize,
     /// Largest flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.

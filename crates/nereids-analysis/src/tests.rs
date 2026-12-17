@@ -473,7 +473,6 @@ fn embedded_project_matches_library_calls() {
     {
         assert_eq!(a.map(|v| v * variance), *b);
     }
-
     let cd = CountsData {
         sample,
         open,
@@ -591,6 +590,7 @@ fn embedded_project_matches_library_calls() {
         statistic: Statistic::ChiSquare(12.),
         degrees_of_freedom: 15,
         termination: "Statistical convergence".into(),
+        stop_message: None,
         iterations: 8,
         grid: tf.grid,
         reference_energy_ev: tf.reference_energy_ev,

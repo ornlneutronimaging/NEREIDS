@@ -31,8 +31,16 @@ impl Quality {
     }
 }
 
+pub(crate) fn stop_message(distance: f64) -> String {
+    format!(
+        "{SEARCH_STOP}. The search could not improve the fit further. The estimated distance to the optimum is {distance:.4e} standard errors."
+    )
+}
+
 pub fn fit_caution(report: &FitReport) -> Option<&'static str> {
-    if report.termination == ROUNDOFF {
+    if report.termination == SEARCH_STOP {
+        Some(SEARCH_STOP)
+    } else if report.termination == ROUNDOFF {
         Some(ROUNDOFF)
     } else if !report.undetermined.is_empty() {
         Some("Fit has undetermined parameters")
@@ -71,6 +79,7 @@ pub struct RegionalFit {
 
 pub use nereids_core::records::pixel_status::{FITTED, UNVISITED};
 pub const ROUNDOFF: &str = "Deviance reached round-off before convergence";
+pub const SEARCH_STOP: &str = "Search stopped before convergence";
 pub const ROUNDOFF_CODE: u8 = 4;
 pub const STATIONARY: &str = "Stationary Poisson score";
 pub const STATISTICAL: &str = "Statistical convergence";
@@ -97,6 +106,7 @@ pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)
         iterations: Array2::zeros(shape),
         refinement_level: Array2::zeros(shape),
         termination: Array2::zeros(shape),
+        stop_messages: BTreeMap::new(),
         max_shift: Array2::from_elem(shape, f64::NAN),
         max_pre_origin_fraction: None,
         reference_ev: Array2::from_elem(shape, f64::NAN),
@@ -212,9 +222,13 @@ pub(crate) fn store_pixel(
             out.termination[p] = match f.termination.as_str() {
                 STATISTICAL => 1,
                 STEP_SIZE => 2,
-                ROUNDOFF => ROUNDOFF_CODE,
+                ROUNDOFF | SEARCH_STOP => ROUNDOFF_CODE,
                 _ => 3,
             };
+            if let Some(message) = f.stop_message {
+                out.stop_messages
+                    .insert(p.0 * out.status.ncols() + p.1, message);
+            }
             out.uniform_fallback_bins[p] = f.grid.uniform_fallback_bins;
             out.dropped_bins[p] = f.dropped_bins;
             if let Some(omitted) = f.grid.max_pre_origin_fraction {
@@ -263,6 +277,7 @@ pub(crate) fn calibration_report(
         },
         degrees_of_freedom: s.degrees_of_freedom,
         termination: s.termination.into(),
+        stop_message: s.remaining_se.map(stop_message),
         iterations: s.iterations,
         grid: GridDiagnostics {
             uniform_fallback_bins: s.uniform_fallback_bins,

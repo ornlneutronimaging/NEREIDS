@@ -23,7 +23,7 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
     for case in cases:
         directory = tmp_path / case
         directory.mkdir()
-        _check_manifest(directory, case)
+        _check_manifest(directory, case, monkeypatch)
 
     if "bad_mode" in cases:
         sections = Path(__file__).parent / "data/endf/sections"
@@ -48,7 +48,7 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         assert not np.allclose(direct["transmission"], broad["transmission"])
 
 
-def _check_manifest(tmp_path, case):
+def _check_manifest(tmp_path, case, monkeypatch):
     is_transmission = case in {"transmission", "transmission_map", "invalid_sigma", "mismatched_axis"}
     mode = "density_map" if case.endswith("_map") else "single_spectrum"
     shape = (3, 1, 2) if mode == "density_map" else (3,)
@@ -123,6 +123,26 @@ def _check_manifest(tmp_path, case):
                     assert archive["expected_open"].shape == archive["expected_sample"].shape == shape
                     assert np.all(archive["expected_open"] > 0.)
             assert (result["n_converged"], result["n_failed"]) == (2, 0)
+            if is_transmission:
+                from nereids.analysis import _policy
+                from nereids.mcp import workflow
+                fit_map = workflow.fit_map
+
+                def retained(*args):
+                    report = fit_map(*args)
+                    report.termination[0, 0] = _policy["roundoff_code"]
+                    return report
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(workflow, "fit_map", retained)
+                    saved = server.process_resonance_dataset(str(path))["results"]
+                assert (saved["n_total"], saved["n_converged"], saved["n_failed"]) == (2, 1, 0)
+                with np.load(saved["output_npz"]) as archive:
+                    np.testing.assert_array_equal(archive["converged_map"], [[False, True]])
+                    np.testing.assert_array_equal(archive["degrees_of_freedom_map"], [[2, 2]])
+                    np.testing.assert_array_equal(archive["dropped_infinite_sigma_map"], [[0, 0]])
+                    assert np.isfinite(archive["refinement_level_map"][0, 0])
+                    assert json.loads(archive["undetermined_map"][0, 0]) == []
         else:
             with np.load(result["output_npz"]) as archive:
                 np.testing.assert_allclose(archive["fitted_densities"], [0.])

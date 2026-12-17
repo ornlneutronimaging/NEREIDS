@@ -113,6 +113,8 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    /// Local distance in standard errors when the search exhausted its steps.
+    pub remaining_se: Option<f64>,
     pub termination: CountsTermination,
     pub fitted_calibration: Option<crate::Calibration>,
     /// Largest flat-flux bin fraction omitted below L/c, outside the grid and at discarded moderator nodes.

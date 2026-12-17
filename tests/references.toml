@@ -129,7 +129,7 @@
 "nereids-transmission::lm::tests::scipy_bounded_regressions" = { kind = "other-implementation", fixture = "crates/nereids-transmission/tests/data/scipy_reference.txt", generator = "crates/nereids-transmission/tests/data/scipy_reference.py", version = "SciPy 1.18.1" }
 "nereids-transmission::lm::tests::rounded_linear_solution" = { kind = "closed-form", source = "For y=7p=29 the solution is 29/7 rounded to binary64; its unit-weight variance is 1/49." }
 
-"nereids-transmission::lm::tests::nearly_parallel_columns" = { kind = "closed-form", source = "For x=(-1,0,1), y=(1,-2,1)+0.01x and f=a+b(1+1e-6x), orthogonality gives b=10000, a=-b and RSS=6." }
+"nereids-transmission::lm::tests::nearly_parallel_columns" = { kind = "closed-form", source = "For x=(-1,0,1), y=(1,-2,1)+0.01x and f=a+b(1+1e-6x), orthogonality gives b=10000, a=-b and RSS=6. Independent unit slopes clip to ±1 while a second slope fits 0.5. A cubic rise at the bound exceeds the linear gain." }
 "nereids-transmission::lm::tests::logarithm_domain" = { kind = "closed-form", source = "The real solution of log(p)=-10 is p=exp(-10)." }
 ["nereids-io::endf::tests::fe56_distribution_names"]
 generator = "crates/endf-mat/scripts/neutron_tables.py"
@@ -1034,7 +1034,7 @@ source = "For y=4 and mean x² the optimum is x=2. The Fisher step from x=1 reac
 
 ["nereids-counts::poisson::tests::no_admissible_descent"]
 kind = "closed-form"
-source = "For y=3 the deviance at mu=10 exceeds that at mu=2, and mu=2.5 reduces it. A step of 100 / (10001 × 32768) crosses a barrier at 1 + 1e-7 from 1. For equal means m and observations 1000064 and 999936 the standardized score is (2000000 - 2m)/sqrt(2m). A one-ulp perturbation of each mean away from its observation raises deviance at stationarity."
+source = "For y=3 the deviance at mu=10 exceeds that at mu=2, and mu=2.5 reduces it. A step of 100 / (10001 × 32768) crosses a barrier at 1 + 1e-7 from 1. For equal means m and observations 1000064 and 999936 the standardized score is (2000000 - 2m)/sqrt(2m). A one-ulp perturbation of each mean away from its observation raises deviance at stationarity. Opposite empty-bin slopes cancel exactly before rounding. Independent rates reach ±1 and 1. For the steep exponential and correlated linear rates the solutions are 10 and (1,0). Translating the upper bound to 1 gives (1,1). Equal counts of 1e15 give a Fisher distance of 0.00019 after rounding the means. The cubic offset rises by 0.5 at 1. At width one two empty means round down and the squared width trades against the offset. The independent rate has excess 10 over 1e8, or 0.001 standard errors. A Gaussian empty bin adds curvature -1e-5 at its peak. A jump of 4e-5 exceeds the predicted gain of 2e-8 plus rounding. The product p0 p1 has zero sensitivity to p0 until p1 moves, while the fourth term reaches its upper bound."
 
 ["nereids-counts::poisson::tests::exponential"]
 kind = "other-implementation"
@@ -1966,7 +1966,7 @@ source = "First seeded Gaussian draw of the density-temperature coverage fixture
 
 ["nereids-transmission::lm::tests::relative_step_uphill_bound"]
 kind = "closed-form"
-source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 yield uphill chi-square changes below and above the scaled-step bound."
+source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 yield uphill chi-square changes below and above the scaled-step bound. A unit slope with a rounded prediction has distance equal to the absolute residual. Directional slopes a and b give a secant estimate a/sqrt(a-b) in standard errors. A cubic term with zero first and second derivative can hide better values away from the local step. A distance of 0.008 gives initial slope 6.4e-5 and quadratic gain 3.2e-5 even when the end slope rounds slightly negative. The squared width trades against the offset and leaves a residual of 0.001. A discontinuity with slope 10 loses 8.4e-5 at the full step and over 4e-6 at the secant minimum. The bounded quadratic with H=(100,9.9,9.9,1) and score (0.01,0.0011) has second displacement 1e-10 and first displacement (0.01-9.9e-10)/100. With score (100,11) and a second upper limit of zero, (1,0) minimizes chi-square at 1.21/0.0199. For 200 positive definite boxes of dimensions one to five, enumerate all faces and solve each free system by elimination. Polynomial losses distinguish an improvement from an uphill step and an iteration limit."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_steps"]
 kind = "other-implementation"
@@ -2211,3 +2211,8 @@ tier = "slow"
 kind = "closed-form"
 tier = "slow"
 source = "Beer-Lambert attenuation at 0.00035 atoms/barn on a single Breit-Wigner line. Independent Poisson variables sum to a Poisson variable with their summed rate."
+
+["nereids-transmission::lm::tests::bounds::weak_multipliers"]
+tier = "slow"
+kind = "closed-form"
+source = "In 4096 full-rank systems with y = A x and feasible x, all active multipliers vanish. A constant residual of 1 sets the minimum chi-square to 1. Includes corners and columns separated by an orthogonal component of 1e-4."

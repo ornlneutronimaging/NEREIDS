@@ -84,6 +84,14 @@ fn observations(material: &ResonanceData, bins: usize, matched: bool) -> counts:
     }
 }
 
+fn standard_errors(cal: &nereids_physics::calibration::Calibration) -> Vec<Option<f64>> {
+    cal.covariance
+        .iter()
+        .enumerate()
+        .map(|(i, row)| row[i].map(f64::sqrt))
+        .collect()
+}
+
 fn calibration_checks(
     role: &str,
     values: &[f64],
@@ -312,8 +320,9 @@ fn imperfect_foil_solver_recovery() {
                     serde_json::json!({"point":counts_point(&stop),"statistic":value,"level":stats.refinement_level}),
                 );
                 eprintln!(
-                    "calibration {stats:?} values={:?} bounds={:?} time={:?}",
+                    "calibration {stats:?} values={:?} se={:?} bounds={:?} time={:?}",
                     cal.values,
+                    standard_errors(&cal),
                     cal.active_bounds,
                     start.elapsed()
                 )
@@ -384,7 +393,11 @@ fn imperfect_foil_solver_recovery() {
             &calibration_control,
         ) {
             Ok((c, s)) => {
-                eprintln!("transmission {s:?} values={:?}", c.values);
+                eprintln!(
+                    "transmission {s:?} values={:?} se={:?}",
+                    c.values,
+                    standard_errors(&c)
+                );
                 let nereids_physics::calibration::FitStatistic::ChiSquare(value) = s.statistic
                 else {
                     unreachable!()

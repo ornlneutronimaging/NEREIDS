@@ -242,6 +242,7 @@ def run(mode, path, values, other, axis, isotopes, *, progress=None, keep_map_sp
         return report.calibration, {"provenance": report.provenance.as_dict(), key: report.statistic,
             "degrees_of_freedom": report.degrees_of_freedom,
             "bound_parameters": report.bound_parameters, "errors_conditional": report.errors_conditional,
+            **({"stop_message": report.stop_message} if getattr(report, "stop_message", None) else {}),
             "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
             "flux_weighting": report.flux_weighting, "uniform_fallback_bins": report.grid.uniform_fallback_bins,
             "max_pre_origin_fraction": report.grid.max_pre_origin_fraction,
@@ -316,6 +317,7 @@ def legacy_fit(report, keep=True):
         result.flight_path_m = named["FlightPath"].value
         result.undetermined = [name for e, name in zip(estimates, result.roles) if e.name in report.undetermined]
         result.dropped_infinite_sigma = report.dropped_bins
+    result.stop_message = getattr(report, "stop_message", None)
     result.termination = _policy["termination"][report.termination]
     result.active_bounds = [e.bound.lower() for e in estimates]
     result.bound_parameters = report.bound_parameters
@@ -342,7 +344,7 @@ class _Map:
                 f"status_counts={self._report.status_counts.as_dict()})")
 
     def _masked(self, plane):
-        return np.where(self.converged_map, plane, np.nan)
+        return np.where(self._report.fitted, plane, np.nan)
 
     @classmethod
     def _from_report(cls, report, keep):

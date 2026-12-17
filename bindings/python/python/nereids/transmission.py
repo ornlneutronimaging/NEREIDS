@@ -26,7 +26,7 @@ class TransmissionFit:
         "statistic", "chi_square", "covariance", "degrees_of_freedom",
         "densities", "flight_path_m", "iterations", "normalization",
         "predicted", "reference_energy_ev", "roles", "t0_us",
-        "temperature_k", "temperature_uncertainty", "termination", "uncertainties",
+        "temperature_k", "temperature_uncertainty", "termination", "stop_message", "uncertainties",
         "values", "region_warning",
     )
 
@@ -83,7 +83,7 @@ class TransmissionMap(_Map):
                     "flight_path_m": "FlightPath"}.get(name, name.title())
             return self._stack(role, size, field) if size is not None else self._plane(role, field)
         result = np.full(self.fits.shape if size is None else (size, *self.fits.shape), np.nan)
-        for p in zip(*np.nonzero(self.converged_map)):
+        for p in zip(*np.nonzero(self._fitted)):
             result[(..., *p)] = getattr(self.fits[p], name)
         return result
 
@@ -105,12 +105,12 @@ class TransmissionMap(_Map):
 
     @property
     def undetermined_map(self):
-        roles = np.full(self.converged_map.shape, None, dtype=object)
+        roles = np.full(self._fitted.shape, None, dtype=object)
         if hasattr(self, "_report"):
-            for p in zip(*np.nonzero(self.converged_map)):
+            for p in zip(*np.nonzero(self._fitted)):
                 roles[p] = [k for k, plane in self._planes.items() if not plane.determined[p]]
             return roles
-        for p in zip(*np.nonzero(self.converged_map)):
+        for p in zip(*np.nonzero(self._fitted)):
             roles[p] = self.fits[p].undetermined
         return roles
 
@@ -147,10 +147,17 @@ class TransmissionMap(_Map):
         return self._field("background", 5)
 
     @property
-    def converged_map(self):
+    def _fitted(self):
         if hasattr(self, "_report"):
             return self._report.fitted
         return self.fits != None  # noqa: E711
+
+    @property
+    def converged_map(self):
+        if hasattr(self, "_report"):
+            return self._report.fitted & (self._report.termination != _policy["roundoff_code"])
+        return np.array([f is not None and getattr(f, "termination", None) != "roundoff" for f in self.fits.flat],
+                        dtype=bool).reshape(self.fits.shape)
 
     @property
     def n_converged(self):
@@ -164,7 +171,7 @@ class TransmissionMap(_Map):
 
     @property
     def n_total(self):
-        return self.n_converged + self.n_failed
+        return int(self._fitted.sum()) + self.n_failed
 
 
 def fit_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=_limit, progress=None, **kwargs):

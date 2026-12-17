@@ -372,6 +372,7 @@ pub(crate) fn summarize(
         Default::default()
     };
     Ok(CountsFit {
+        remaining_se: fit.remaining_se,
         termination: fit.termination.expect("successful Poisson fit"),
         fitted_calibration: None,
         max_pre_origin_fraction: model.max_pre_origin_fraction(),

@@ -34,6 +34,7 @@ pub enum ActiveBound {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct PoissonFit {
+    pub remaining_se: Option<f64>,
     pub(crate) termination: Option<crate::CountsTermination>,
     pub(crate) response_error: Option<Box<nereids_physics::resolution::ResolutionError>>,
     pub(crate) last_invalid: Option<Box<crate::CountsError>>,
@@ -451,34 +452,47 @@ impl Scoring {
         indices: &[usize],
         damping: f64,
     ) -> Result<Vec<f64>, PoissonError> {
-        let trial = nereids_core::solver::bounded_quadratic_step(
-            local,
-            limits,
-            indices,
-            |p, remaining| {
-                if remaining.len() == local.len() {
-                    return Cholesky::factor(curvature, damping)
-                        .map_err(|_| PoissonError::SingularInformation)?
-                        .solve(&self.score);
-                }
-                let mut rhs = Vec::new();
-                let mut matrix = Vec::new();
-                for &j in remaining {
-                    let row = &curvature[j];
-                    let h_step: f64 = row
-                        .iter()
-                        .zip(p.iter().zip(local))
-                        .map(|(h, (x, x0))| h * (x - x0))
-                        .sum();
-                    rhs.push(self.score[j] - h_step - damping * row[j] * (p[j] - local[j]));
-                    matrix.push(remaining.iter().map(|&k| row[k]).collect());
-                }
-                Cholesky::factor(&matrix, damping)
-                    .map_err(|_| PoissonError::SingularInformation)?
-                    .solve(&rhs)
-            },
-        )?;
-        Ok(trial.iter().zip(local).map(|(x, x0)| x - x0).collect())
+        use nereids_core::solver::{bounded_quadratic_step, project_step};
+        let score: Vec<_> = indices.iter().map(|&i| self.score[i]).collect();
+        let restricted;
+        let matrix = if indices.len() == local.len() {
+            curvature
+        } else {
+            restricted = indices
+                .iter()
+                .map(|&i| indices.iter().map(|&j| curvature[i][j]).collect())
+                .collect::<Vec<Vec<_>>>();
+            &restricted
+        };
+        let mut step = Cholesky::factor(matrix, damping)
+            .map_err(|_| PoissonError::SingularInformation)?
+            .solve(&score)?;
+        if indices
+            .iter()
+            .zip(&step)
+            .any(|(&i, &d)| d < limits[i].0 - local[i] || d > limits[i].1 - local[i])
+        {
+            let bounds: Vec<_> = indices
+                .iter()
+                .map(|&i| (limits[i].0 - local[i], limits[i].1 - local[i]))
+                .collect();
+            let mut h = matrix.to_vec();
+            for (i, row) in h.iter_mut().enumerate() {
+                row[i] += if row[i] == 0. {
+                    damping
+                } else {
+                    damping * row[i]
+                };
+            }
+            step = bounded_quadratic_step(&score, &h, &bounds)
+                .ok_or(PoissonError::SingularInformation)?
+                .0;
+        }
+        let mut result = vec![0.; local.len()];
+        for (&j, d) in indices.iter().zip(step) {
+            result[j] = project_step(local[j], d, limits[j]) - local[j];
+        }
+        Ok(result)
     }
 }
 
@@ -533,6 +547,7 @@ pub(crate) fn fit_poisson(
         previous.clone_from(&parameters);
         if cancelled {
             return Err(PoissonError::IterationLimit(PoissonFit {
+                remaining_se: None,
                 termination: None,
                 response_error: None,
                 last_invalid: None,
@@ -638,6 +653,7 @@ pub(crate) fn fit_poisson(
         let degrees_of_freedom =
             included.saturating_sub(bounds.iter().filter(|(l, h)| l < h).count());
         let mut fit = PoissonFit {
+            remaining_se: None,
             termination,
             response_error,
             last_invalid,
@@ -655,8 +671,18 @@ pub(crate) fn fit_poisson(
             scoring.fill_covariance(model, &mut fit)?;
             return Ok(fit);
         }
-        if factor.is_ok() {
-            let _ = scoring.fill_covariance(model, &mut fit);
+        if factor.is_ok()
+            && scoring.fill_covariance(model, &mut fit).is_ok()
+            && no_progress
+            && !truncated
+            && !scoring.irregular
+            && fit.response_error.is_none()
+            && fit.last_invalid.is_none()
+            && let Some(distance) = remaining(model, counts, bounds, &fit, &scoring.means)
+        {
+            fit.remaining_se = Some(distance);
+            fit.termination = Some(crate::CountsTermination::Roundoff);
+            return Ok(fit);
         }
         return if no_progress {
             Err(PoissonError::NoProgress(fit))
@@ -665,6 +691,87 @@ pub(crate) fn fit_poisson(
         };
     }
     unreachable!()
+}
+
+fn remaining(
+    model: &impl PoissonModel,
+    counts: &[Option<u64>],
+    bounds: &Bounds,
+    fit: &PoissonFit,
+    means: &[f64],
+) -> Option<f64> {
+    let p = &fit.parameters;
+    // An outward score can turn inward when a correlated component moves.
+    let active: Vec<_> = fit
+        .active_bounds
+        .iter()
+        .map(|&b| b.filter(|v| *v == ActiveBound::Both))
+        .collect();
+    let full = |x: &[f64], mu| {
+        let jac = model.jacobian(x).ok()?;
+        let s = Scoring::evaluate(counts, mu, &jac, &active, model.bins(counts)).ok()?;
+        (!s.irregular && s.insensitive.is_empty()).then_some(s)
+    };
+    let s = full(p, means.to_vec())?;
+    let limits: Vec<_> = s
+        .free
+        .iter()
+        .map(|&j| (bounds[j].0 - p[j], bounds[j].1 - p[j]))
+        .collect();
+    let (step, distance) = nereids_core::solver::remaining_step(&s.score, &s.information, &limits)?;
+    let mut trial = p.clone();
+    for (&j, d) in s.free.iter().zip(step) {
+        trial[j] = (p[j] + d).clamp(bounds[j].0, bounds[j].1);
+        if !trial[j].is_finite() {
+            return None;
+        }
+    }
+    let evaluate = |x: &[f64]| {
+        let mu = model.expected(x).ok()?;
+        let value = half_deviance(counts, &mu).ok()?;
+        let gain = s.reduction(counts, &mu).0;
+        let endpoint = full(x, mu)?;
+        // An error of ε μ in a mean perturbs half deviance by about ε |y − μ|.
+        let roundoff = counts
+            .iter()
+            .zip(means)
+            .zip(&endpoint.means)
+            .filter_map(|((&y, &a), &b)| {
+                let y = y? as f64;
+                (a != b).then_some(f64::EPSILON * ((y - a).abs() + (y - b).abs()))
+            })
+            .sum();
+        Some((2. * value, gain, roundoff, endpoint))
+    };
+    let (value, gain, roundoff, endpoint) = evaluate(&trial)?;
+    let slope = |state: &Scoring| {
+        state
+            .free
+            .iter()
+            .zip(&state.score)
+            .map(|(&j, score)| (trial[j] - p[j]) * score)
+            .sum()
+    };
+    nereids_core::solver::retained_distance(
+        2. * fit.half_deviance,
+        value,
+        gain,
+        roundoff,
+        distance,
+        (slope(&s), slope(&endpoint)),
+        |t| {
+            let short: Vec<_> = p
+                .iter()
+                .zip(&trial)
+                .map(|(&x, &y)| (y - x).mul_add(t, x))
+                .collect();
+            if short == *p {
+                return None;
+            }
+            let (cost, gain, error, _) = evaluate(&short)?;
+            Some((cost, gain, error))
+        },
+    )
 }
 
 #[cfg(test)]

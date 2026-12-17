@@ -27,6 +27,8 @@ pub struct MapReport {
     pub iterations: Array2<usize>,
     pub refinement_level: Array2<u8>,
     pub termination: Array2<u8>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stop_messages: BTreeMap<usize, String>,
     pub max_shift: Array2<f64>,
     #[serde(default)]
     pub max_pre_origin_fraction: Option<Array2<f64>>,

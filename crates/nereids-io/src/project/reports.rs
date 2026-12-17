@@ -150,6 +150,8 @@ struct TextFields {
     statistic: Statistic,
     degrees_of_freedom: usize,
     termination: String,
+    #[serde(default)]
+    stop_message: Option<String>,
     iterations: usize,
     grid: GridDiagnostics,
     undetermined: Vec<String>,
