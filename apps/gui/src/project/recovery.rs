@@ -45,6 +45,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                 if let Some(fit) = &reports.fit {
                     ui.collapsing("Fit report", |ui| {
                         ui.label(&fit.termination);
+                        for line in nereids_analysis::presentation::separation::fit(fit) {
+                            ui.label(line);
+                        }
                         if let Some(s) = fit.counts.as_ref().and_then(|c| c.sensitivity.as_ref()) {
                             for line in &s.cautions {
                                 ui.label(line);
@@ -141,6 +144,11 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                 if let Some(c) = &reports.calibration {
                     ui.collapsing("Calibration report", |ui| {
                         ui.label(&c.termination);
+                        for line in
+                            nereids_analysis::presentation::separation::calibration(&c.calibration)
+                        {
+                            ui.label(line);
+                        }
                         if let Some(warning) = &c.weight_warning {
                             ui.label(warning);
                         }
