@@ -123,8 +123,8 @@ fn offset_us(state: &AppState) -> Option<f64> {
 
 fn positive_start(state: &AppState) -> bool {
     state.event_tof_min_us.is_none_or(|start| {
-        start - offset_us(state).unwrap_or_default()
-            > state.geometry.time_zero_us.unwrap_or_default()
+        let corrected = start - offset_us(state).unwrap_or_default();
+        start >= 0. && corrected > state.geometry.time_zero_us.unwrap_or_default()
     })
 }
 

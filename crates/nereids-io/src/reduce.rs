@@ -2,6 +2,10 @@ use ndarray::{Array2, Array3, Axis, Zip, s};
 
 use crate::error::{IoError, format_shape};
 
+/// Check that a declared mask has one entry per detector pixel.
+///
+/// # Errors
+/// Returns the mask and detector dimensions on a shape mismatch.
 pub fn check_declared_mask(mask: Option<&Array2<bool>>, data: &Array3<f64>) -> Result<(), IoError> {
     let (_, h, w) = data.dim();
     if let Some(m) = mask

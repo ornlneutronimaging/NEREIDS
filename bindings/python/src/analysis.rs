@@ -300,18 +300,20 @@ impl _Dataset {
             }
         }
         let declared = declared.map(|m| m.as_array().to_owned());
-        if declared.as_ref().is_some_and(|m| m.dim() != (h, w)) {
-            return Err(input("Check the detector mask dimensions."));
+        let saved = saved.map(|m| m.as_array().to_owned());
+        for mask in [&declared, &saved].into_iter().flatten() {
+            let (rows, cols) = mask.dim();
+            if (rows, cols) != (h, w) {
+                return Err(input(&format!(
+                    "Detector mask is {rows} × {cols}. Expected {h} × {w}."
+                )));
+            }
         }
         let detected = if detect {
             Some(analysis::detected_mask(&values, open.as_ref(), detect).map_err(error)?)
         } else {
             None
         };
-        let saved = saved.map(|m| m.as_array().to_owned());
-        if saved.as_ref().is_some_and(|m| m.dim() != (h, w)) {
-            return Err(input("Check the detected mask dimensions."));
-        }
         let detected = analysis::effective_pixel_mask(saved.as_ref(), detected.as_ref())
             .map_err(|e| error(e.into()))?;
         let pixel_mask = analysis::effective_pixel_mask(declared.as_ref(), detected.as_ref())

@@ -61,6 +61,9 @@ def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
         grid = dict(energy_min=45., energy_max=55., n_points=65)
         direct = server.compute_transmission("Fe-56", .00015, **grid, resolution={"kind": "none"})
         assert direct["provenance"]["instrument"] == "None"
+        sample = [dict(isotope="Fe-56", thickness=.002)]
+        assert server.compute_transmission("Fe-56", .002, temperature_k=317., **grid, resolution="none")["temperature_k"] == 317.
+        assert server.forward_model(sample, temperature_k=319., **grid, resolution="none")["temperature_k"] == 319.
         assert direct["energy_grid"] == dict(start_ev=45., stop_ev=55., n_points=65, spacing="linear")
         xs = server.compute_cross_sections("Fe-56")
         assert xs["energy_grid"] == dict(start_ev=1., stop_ev=100., n_points=2000, spacing="linear")
@@ -386,6 +389,8 @@ def _check_cube_mean(tmp_path, monkeypatch):
     data = config["data"]
     data.pop("mask_key")
     data.pop("uncertainty_key")
+    data["dead_pixels"] = [[False]]
+    assert "1 × 1" in check()
     data["dead_pixels"] = None
     np.savez(tmp_path / "scalar.npz", **cube, pixel_mask=mask)
     assert check()["pixels_averaged"] == [4] * 3
@@ -404,12 +409,20 @@ def _check_cube_mean(tmp_path, monkeypatch):
     config["data"].update(edges_key="my_edges", pc_ratio=1.)
     args = workflow._inputs(tmp_path, spec, False)
     np.testing.assert_array_equal(args[4], [98., 99., 100., 101.])
+    config["data"]["bin_edges_us"] = [98., 99., 100., 101.]
+    assert "edges_key" in check()
     np.savetxt(tmp_path / "table.txt", [[e, .8, .02] for e in (52., 51., 50.)])
     config["data"] = dict(kind="transmission", path="table.txt", uncertainty_key="uncertainty")
     assert "uncertainty_column" in check()
     del config["data"]["uncertainty_key"]
     info = check()
     assert info["uncertainty_column"] == 2 and "uncertainty_key" not in info
+    for column in (None, 4):
+        config["data"]["uncertainty_column"] = column
+        assert "uncertainty_column" in check()
+    config["data"] = dict(path="raw.tif", energy_grid=[52., 51., 50.])
+    (tmp_path / "raw.tif").touch()
+    assert "transmission_tiff" in check()
     np.testing.assert_allclose(observed.values[:2], [3., 5.])
     np.testing.assert_allclose(observed.uncertainty[:2], [2.5, 7.])
     np.testing.assert_array_equal(observed.missing, [False, False, True])
@@ -779,14 +792,5 @@ def _check_dry_choices(tmp_path):
         assert settings["spectrum"]["normalization"][0]["Free"]["lower"] == .01
         assert (settings["max_iterations"], settings["nodes_per_bin"], settings["threads"]) == (50, 8, 1)
         assert result["normalization"][0] == pytest.approx(mean)
-    np.savez(tmp_path / "crop.npz", sample_counts=np.full((4000, 1, 4), 50),
-             open_beam_counts=np.full((4000, 1, 4), 100), tof_edges_us=np.arange(100., 4101.))
-    brief = server.validate_resonance_dataset(str(manifest))
-    assert brief["valid"] and len(json.dumps(brief)) < 16000
-    full = server.process_resonance_dataset(str(manifest), dry_run=True, details=True)["validation"]
-    assert full["valid"] and 4000 in brief["omitted_arrays"].values()
-    for path, length in brief["omitted_arrays"].items():
-        value = full
-        for key in path.split("."):
-            value = value[key]
-        assert len(value) == length
+    from _mcp_checks import check_validation
+    check_validation(tmp_path, manifest, IRON)

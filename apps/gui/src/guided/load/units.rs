@@ -62,12 +62,13 @@ pub(super) fn ask(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                 || input(state, beam)
                     .is_some_and(|p| state.units.answer(p, beam, params.is_some()).is_some());
             state.units.reset_prompt();
-            if changing {
-                return;
-            }
-            state.load_error = true;
-            if beam {
+            if beam && state.open_beam_data.is_none() {
                 state.hdf5_ob_path = None;
+                state.sources.beam = None;
+                state.angles.beam = Default::default();
+                state.units.clear_beam();
+            } else if !changing {
+                state.load_error = true;
             }
         }
     });

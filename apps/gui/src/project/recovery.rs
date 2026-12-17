@@ -1,7 +1,28 @@
-use crate::quantity::NUMBER;
+use crate::quantity as q;
 use crate::state::AppState;
 use nereids_io::project::ProjectReview;
 use std::path::Path;
+
+pub(super) fn quantity(name: &str) -> q::Quantity {
+    use nereids_analysis::EstimateRole as E;
+    if let Some((label, unit)) = nereids_analysis::presentation::calibration_quantity(name) {
+        let mut result = q::ORIGIN;
+        result.name = label;
+        result.unit = unit.trim();
+        return result;
+    }
+    if name.starts_with("density of ") {
+        q::DENSITY
+    } else if name == E::Temperature.name() {
+        q::TEMPERATURE
+    } else if name == E::TimeOrigin.name() || name == "TimeZero" {
+        q::ORIGIN
+    } else if name == E::FlightPath.name() || name == "FlightPath" {
+        q::PATH
+    } else {
+        q::NUMBER
+    }
+}
 
 pub(crate) struct Recovery {
     reason: String,
@@ -45,7 +66,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                 if let Some(fit) = &reports.fit {
                     ui.collapsing("Fit report", |ui| {
                         ui.label(&fit.termination);
-                        for line in nereids_analysis::presentation::separation::fit(fit) {
+                        for line in nereids_analysis::presentation::fit(fit).cautions {
                             ui.label(line);
                         }
                         if let Some(s) = fit.counts.as_ref().and_then(|c| c.sensitivity.as_ref()) {
@@ -57,7 +78,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                                     ui.label(format!(
                                         "{} robust SE {}",
                                         e.name,
-                                        NUMBER.value(error)
+                                        quantity(&e.name).with_unit(error)
                                     ));
                                 }
                             }
@@ -81,19 +102,20 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                         }
                         for e in &fit.estimates {
                             ui.label(format!(
-                                "{}  {}",
+                                "{}  {} {}",
                                 e.name,
-                                NUMBER.estimate(e.value, e.standard_error)
+                                quantity(&e.name).estimate(e.value, e.standard_error),
+                                quantity(&e.name).unit
                             ));
                         }
-                        ui.label(format!(
-                            "{:?} · {} degrees of freedom",
-                            fit.statistic, fit.degrees_of_freedom
-                        ));
+                        ui.label(q::quality(fit));
                     });
                 }
                 if let Some(map) = &reports.map {
                     ui.collapsing("Map report", |ui| {
+                        for line in nereids_analysis::presentation::map(map).cautions {
+                            ui.label(line);
+                        }
                         for note in nereids_analysis::map_error_summary(map).lines {
                             ui.label(note);
                         }
@@ -123,17 +145,21 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                                 for (name, e) in &map.estimates {
                                     let value = e.value[point];
                                     let measured = match e.bound[point] {
-                                        1 => format!("{} (lower limit)", NUMBER.value(value)),
-                                        2 => format!("{} (upper limit)", NUMBER.value(value)),
-                                        3 => format!("{} (fixed)", NUMBER.value(value)),
-                                        _ => NUMBER.estimate(
+                                        1 => {
+                                            format!("{} (lower limit)", quantity(name).value(value))
+                                        }
+                                        2 => {
+                                            format!("{} (upper limit)", quantity(name).value(value))
+                                        }
+                                        3 => format!("{} (fixed)", quantity(name).value(value)),
+                                        _ => quantity(name).estimate(
                                             value,
                                             e.standard_error[point]
                                                 .is_finite()
                                                 .then_some(e.standard_error[point]),
                                         ),
                                     };
-                                    ui.label(format!("{name}  {measured}"));
+                                    ui.label(format!("{name}  {measured} {}", quantity(name).unit));
                                 }
                             } else {
                                 ui.label("No fitted values at this pixel.");
@@ -145,7 +171,8 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                     ui.collapsing("Calibration report", |ui| {
                         ui.label(&c.termination);
                         for line in
-                            nereids_analysis::presentation::separation::calibration(&c.calibration)
+                            nereids_analysis::presentation::calibration_result(&c.calibration)
+                                .cautions
                         {
                             ui.label(line);
                         }
@@ -163,9 +190,17 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                             .enumerate()
                         {
                             ui.label(format!(
-                                "{role}  {}",
-                                NUMBER
-                                    .estimate(*value, c.standard_errors.get(i).copied().flatten())
+                                "{}  {} {}",
+                                if nereids_analysis::presentation::calibration_quantity(role)
+                                    .is_some()
+                                {
+                                    quantity(role).name
+                                } else {
+                                    role
+                                },
+                                quantity(role)
+                                    .estimate(*value, c.standard_errors.get(i).copied().flatten()),
+                                quantity(role).unit
                             ));
                         }
                     });
