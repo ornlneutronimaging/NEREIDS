@@ -550,16 +550,7 @@ pub(super) fn calibration_summary(
     cal: &nereids_physics::calibration::Calibration,
 ) {
     use nereids_physics::calibration::CalibrationRole;
-    result_notes(
-        ui,
-        nereids_analysis::presentation::calibration(
-            cal.reference_support.as_ref(),
-            &cal.covariance_roles
-                .iter()
-                .map(|r| format!("{r:?}"))
-                .collect::<Vec<_>>(),
-        ),
-    );
+    result_notes(ui, nereids_analysis::presentation::instrument_result(cal));
     let errors = nereids_analysis::calibration::standard_errors(cal);
     for (role, label, value, unit) in [
         (

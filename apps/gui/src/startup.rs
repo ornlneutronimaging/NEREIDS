@@ -57,8 +57,7 @@ fn fits_embedded_project_in_both_panels() {
     assert_eq!(report.weight_warning, transmission.weight_warning);
     if let Some(path) = std::env::var_os("NEREIDS_GUI_REPORTS") {
         let cal = &report.calibration;
-        let notes =
-            nereids_analysis::presentation::calibration(cal.reference_support.as_ref(), &cal.roles);
+        let notes = nereids_analysis::presentation::calibration_result(cal);
         std::fs::write(
             std::path::Path::new(&path).with_extension("cal.json"),
             serde_json::to_vec(&(cal, notes)).unwrap(),

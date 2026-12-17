@@ -334,6 +334,36 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     assert_eq!(saved.calibration.as_ref(), Some(calibration));
     let support = calibration.reference_support.as_ref().unwrap();
     let notes = presentation::calibration(Some(support), &calibration.roles);
+    let mut pair = calibration.clone();
+    pair.roles = vec!["TimeZero".into(), "TimingWidth".into()];
+    pair.values = vec![0., 0.25];
+    pair.bounds = vec![None, None];
+    let mut example = sample.clone();
+    example.estimates.truncate(2);
+    for e in &mut example.estimates {
+        e.bound = Bound::Free;
+    }
+    for (rho, warn) in [
+        (0.999986, false),
+        (-0.999986, false),
+        (1. - f64::EPSILON, true),
+        (-1. + f64::EPSILON, true),
+    ] {
+        pair.covariance = vec![vec![Some(1.), Some(rho)], vec![Some(rho), Some(1.)]];
+        example.covariance = pair.covariance.clone();
+        let a = presentation::fit(&example).cautions.join(" ");
+        let b = presentation::calibration_result(&pair).cautions.join(" ");
+        assert_eq!(a.contains("separate errors"), warn);
+        assert_eq!(b.contains("time origin and timing width"), warn);
+        if warn {
+            assert!(example.estimates.iter().all(|e| a.contains(&e.name)));
+        }
+    }
+    pair.bounds[0] = Some("Lower".into());
+    pair.values[1] = 1e-7;
+    pair.covariance[1][1] = Some(581_f64.powi(2));
+    let warning = presentation::calibration_result(&pair).cautions.join(" ");
+    assert!(warning.contains("fixing it at zero") && !warning.contains("separate errors"));
     assert!(
         notes
             .details

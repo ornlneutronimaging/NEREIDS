@@ -129,6 +129,34 @@ fn ranges(intervals: &[[f64; 2]]) -> String {
         .join(", ")
 }
 
+pub mod separation;
+
+pub fn instrument_result(c: &nereids_physics::calibration::Calibration) -> ResultNotes {
+    let roles = c
+        .covariance_roles
+        .iter()
+        .map(|r| format!("{r:?}"))
+        .collect::<Vec<_>>();
+    let terms = c
+        .covariance_roles
+        .iter()
+        .zip(&c.values)
+        .zip(&c.active_bounds)
+        .map(|((r, &v), b)| (r.to_string(), v, b.is_none()))
+        .collect();
+    let mut notes = calibration(c.reference_support.as_ref(), &roles);
+    notes.cautions.extend(separation::cautions(terms, |i, j| {
+        *c.covariance.get(i)?.get(j)?
+    }));
+    notes
+}
+
+pub fn calibration_result(c: &SavedCalibration) -> ResultNotes {
+    let mut notes = calibration(c.reference_support.as_ref(), &c.roles);
+    notes.cautions.extend(separation::calibration(c));
+    notes
+}
+
 pub fn calibration(reference: Option<&ReferenceSupport>, roles: &[String]) -> ResultNotes {
     let mut notes = ResultNotes::default();
     match reference {
@@ -318,6 +346,7 @@ fn contribution(fit: &FitReport, name: &str, error: f64) -> String {
 pub fn fit(fit: &FitReport) -> ResultNotes {
     let p = &fit.provenance;
     let mut notes = coverage(p);
+    notes.cautions.extend(separation::fit(fit));
     acquisition(&mut notes, p, [fit.reference_energy_ev]);
     let transfer = &p.calibration_transfer;
     if transfer.errors.is_empty() {
