@@ -16,13 +16,17 @@ IRON = {"isotope": "Fe-56", "initial_density": 0., "synthetic_resonance": {
     "awr": 55., "scattering_radius": 1e-5, "formalism": "slbw", "resonances": [[50., .5, .15, .8]]}}
 
 
-@pytest.mark.parametrize("cases", [
-    pytest.param(("counts", "transmission", "counts_map", "transmission_map"), id="accepted"),
+@pytest.mark.parametrize("cases, mode, failure", [
+    pytest.param(("counts", "transmission", "counts_map", "transmission_map"),
+                 "single_spectrum", "fit", id="accepted"),
     pytest.param(("missing_edges", "bad_edges", "mismatched_axis", "invalid_sigma",
-                  "negative_counts", "no_counts"), id="rejected_data"),
-    pytest.param(("unknown_option", "missing_file", "bad_mode", "output_file"), id="rejected_manifest"),
+                  "negative_counts", "no_counts"), "density_map", "archive", id="rejected_data"),
+    pytest.param(("unknown_option", "missing_file", "bad_mode", "output_file"),
+                 "single_spectrum", "summary", id="rejected_manifest"),
 ])
-def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
+def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, monkeypatch):
+    from _mcp_publication import check_publication
+    check_publication(tmp_path / "results", mode, failure, monkeypatch, IRON)
     for case in cases:
         directory = tmp_path / case
         directory.mkdir()
@@ -450,7 +454,7 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert fit["provenance"]["settings"]["instrument"] == "None"
     assert fit["normalization"][0] == pytest.approx(.8)
     assert fit["errors_scaled_by_residual_variance"]
-    with np.load(tmp_path / "nereids_spectrum_fit.npz") as archive:
+    with np.load(fit["output_npz"]) as archive:
         assert "scattering_warning" not in archive
     np.savez(tmp_path / "early.npz", tof_edges_us=[0., 98., 99., 100., 101.], transmission=[.8] * 4)
     config["data"].update(path="early.npz", delay_us=0.)
@@ -462,12 +466,12 @@ def _check_cube_mean(tmp_path, monkeypatch):
     config["data"]["path"] = "low.npz"
     with pytest.warns(UserWarning, match="below 5 eV"):
         low = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
-    with np.load(tmp_path / "nereids_spectrum_fit.npz") as archive:
+    with np.load(low["output_npz"]) as archive:
         assert archive["scattering_warning"].item() == low["scattering_limit"]["warning"]
     np.savez(tmp_path / "low.npz", energies_ev=[4., 3., 2.], transmission=np.full((3, 1, 1), .8))
     with pytest.warns(UserWarning, match="below 5 eV"):
         low_map = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
-    with np.load(tmp_path / "nereids_density_map.npz") as archive:
+    with np.load(low_map["output_npz"]) as archive:
         assert archive["scattering_warning"].item() == low_map["scattering_limit"]["warning"]
     config["data"]["path"] = "roi.npz"
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
@@ -490,13 +494,11 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert saved["validation_warnings"] == saved["warnings"] == averaged["warnings"]
     assert saved["schema_version"] == "2.2" and saved["writer_version"]
     summary = Path(averaged["summary_json"])
-    for extra, message in [({"schema_version": "3.0"}, "3.0"), ({"unknown_key": 0}, "unknown_key")]:
+    for extra in ({"schema_version": "3.0"}, {"unknown_key": 0}, {"results": {"other": 1}}):
         prior = json.dumps(saved | extra)
         summary.write_text(prior)
-        refusal = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
-        assert not refusal["success"] and message in refusal["error"]
-        if "schema_version" in extra:
-            assert "2.2" in refusal["error"] and "Open it" in refusal["error"]
+        later = server.process_resonance_dataset(str(manifest_path), str(tmp_path))
+        assert later["success"] and Path(later["summary_json"]) != summary
         assert summary.read_text() == prior
     summary.write_text(json.dumps(saved))
     from nereids.mcp.manifest import _get_fit_config
@@ -516,11 +518,10 @@ def _check_cube_mean(tmp_path, monkeypatch):
     assert all(part in refusal["error"] for part in ("3.0", "2.2", "Open it"))
     blocked = tmp_path / "blocked"
     (blocked / "nereids_mcp_result.json").mkdir(parents=True)
-    failed = server.process_resonance_dataset(dataset_path=str(manifest_path), output_dir=str(blocked))
-    assert not failed["success"] and "nereids_mcp_result.json" in failed["error"]
-    assert failed["dataset_path"] == str(manifest_path)
-    assert failed["warnings"] == averaged["warnings"]
-    assert Path(failed["output_npz"]).is_file()
+    separate = server.process_resonance_dataset(dataset_path=str(manifest_path), output_dir=str(blocked))
+    assert separate["success"] and separate["warnings"] == averaged["warnings"]
+    assert Path(separate["summary_json"]).parent == blocked / "nereids_fit_1"
+    assert (blocked / "nereids_mcp_result.json").is_dir()
     samples = np.broadcast_to([[[80, 0, 50]]], (3, 1, 3))
     np.savez(tmp_path / "counts.npz", sample_counts=samples, open_beam_counts=np.full_like(samples, 100),
              tof_edges_us=[98., 99., 100., 101.], dead_pixels=[[False, False, True]])

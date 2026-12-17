@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import warnings
+from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 from threading import Lock
@@ -17,13 +17,12 @@ except ModuleNotFoundError as exc:
     ) from exc
 
 import nereids
-from nereids import nereids as _native
 from nereids.analysis import defaults, energy_grid
 from .manifest import (
-    _check_version,
     _json_safe,
     _read_manifest,
 )
+from .output import publish
 from .workflow import (
     _components,
     _counts_options,
@@ -40,46 +39,41 @@ _registry: dict[str, nereids.ResonanceData] = {}
 _capture_lock = Lock()
 
 
+@contextmanager
+def _capture(messages):
+    # Python warning filters and native fit workers share process state.
+    with _capture_lock, warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        nereids.nereids._warning_log(True)
+        try:
+            yield
+        finally:
+            native, bound = nereids.nereids._warning_log(False)
+            messages.extend([str(w.message) for w in caught] + native)
+            if bound:
+                for i, text in enumerate(messages):
+                    if "stopped at deviance round-off" in text:
+                        messages[i] = f"{text} {bound}"
+                        break
+                else:
+                    messages.append(bound)
+
+
 def _tool(function):
     @wraps(function)
     def call(*args, **kwargs):
-        # Python warning filters and native fit workers share process state.
-        with _capture_lock, warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            nereids.nereids._warning_log(True)
-            try:
-                try:
-                    response = function(*args, **kwargs)
-                finally:
-                    native, bound = nereids.nereids._warning_log(False)
-                    messages = [str(w.message) for w in caught] + native
-                    if bound:
-                        for i, text in enumerate(messages):
-                            if "stopped at deviance round-off" in text:
-                                messages[i] = f"{text} {bound}"
-                                break
-                        else:
-                            messages.append(bound)
-            except Exception as exc:
-                if messages:
-                    exc.warnings = messages
-                    exc.args = (f"{exc}\nWarnings: {'; '.join(messages)}", *exc.args[1:])
-                raise
+        messages = []
+        try:
+            with _capture(messages):
+                response = function(*args, **kwargs)
+        except Exception as exc:
+            if messages:
+                exc.warnings = messages
+                exc.args = (f"{exc}\nWarnings: {'; '.join(messages)}", *exc.args[1:])
+            raise
         if response.get("fit_statistics", {}).get("termination") == "roundoff":
             messages.append("Calibration stopped at deviance round-off before convergence.")
         response.setdefault("warnings", []).extend(messages)
-        if "validation" in response:
-            response["validation"]["warnings"] = response["warnings"]
-        if "summary_json" in response:
-            response["validation_warnings"] = response["warnings"]
-            path = Path(response.pop("summary_json"))
-            try:
-                path.write_text(json.dumps(response, indent=2, allow_nan=False))
-            except (OSError, ValueError, TypeError) as exc:
-                dataset = args[0] if args else kwargs["dataset_path"]
-                return {"success": False, "error": str(exc), "dataset_path": str(Path(dataset).expanduser()),
-                        "warnings": response["warnings"], "output_npz": response["results"]["output_npz"]}
-            response["summary_json"] = str(path)
         return response
 
     return mcp.tool()(call)
@@ -562,7 +556,7 @@ def validate_resonance_dataset(dataset_path: str, details: bool = False) -> dict
         }
 
 
-@_tool
+@mcp.tool()
 def process_resonance_dataset(
     dataset_path: str,
     output_dir: str | None = None,
@@ -571,9 +565,11 @@ def process_resonance_dataset(
     crop_to_max_pixels: bool = False,
     details: bool = False,
 ) -> dict:
-    """Run a manifest-driven NEREIDS resonance analysis workflow.
+    """Run a manifest-driven NEREIDS resonance analysis in a new nereids_fit_N folder.
 
     Supply transmission uncertainties or explicitly select data.unweighted=true for residual-scaled errors.
+    Existing files stay untouched. Paths include a fit folder below output_dir.
+    Use the returned paths. Delete unwanted fit folders manually.
 
     Parameters
     ----------
@@ -586,38 +582,28 @@ def process_resonance_dataset(
 
     Returns
     -------
-    Summary with results.inputs_used or validation.inputs_used for a dry run,
-    plus paths to `.npz` artifacts on execution."""
+    Summary with results.inputs_used or validation.inputs_used for a dry run.
+    Successful fits return absolute paths in fit_dir, summary_json and results.output_npz."""
+    messages = []
     try:
-        manifest = _read_manifest(dataset_path)
-        if dry_run:
-            validation = _validate_workflow(manifest, max_pixels, output_dir, crop_to_max_pixels=crop_to_max_pixels)
-            return {"success": validation["valid"], "dry_run": True, "validation": _validation(validation, details)}
+        with _capture(messages):
+            manifest = _read_manifest(dataset_path)
+            if dry_run:
+                validation = _validate_workflow(manifest, max_pixels, output_dir, crop_to_max_pixels=crop_to_max_pixels)
+                report = _validation(validation, details)
+                report["warnings"] = messages
+                return {"success": validation["valid"], "dry_run": True, "validation": report, "warnings": messages}
+            out = _output_directory(manifest, output_dir)
 
-        out = _output_directory(manifest, output_dir)
-        summary_path = out / "nereids_mcp_result.json"
-        if summary_path.is_file():
-            previous = json.loads(summary_path.read_text())
-            _check_version(previous)
-            unknown = previous.keys() - {"schema_version", "writer_version", "success", "message",
-                                         "manifest_path", "output_dir", "results", "warnings", "validation_warnings"}
-            if unknown:
-                raise ValueError(f"Unsupported summary keys {sorted(unknown)}. Choose another output directory.")
-        result = _execute(manifest, out, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
-        summary = _json_safe({
-            "schema_version": _native._schema_version,
-            "writer_version": _native._writer_version,
-            "success": True,
-            "message": "NEREIDS resonance workflow completed",
-            "manifest_path": manifest["manifest_path"],
-            "output_dir": str(out),
-            "results": result,
-        })
-        summary["summary_json"] = str(summary_path)
-        return summary
+        def fit(work):
+            with _capture(messages):
+                return _execute(manifest, work, max_pixels, crop_to_max_pixels=crop_to_max_pixels)
+
+        return publish(manifest, out, fit, messages)
     except Exception as exc:
         return {
             "success": False,
             "error": str(exc),
             "dataset_path": str(Path(dataset_path).expanduser()),
+            "warnings": messages,
         }
