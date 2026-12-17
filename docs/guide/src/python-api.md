@@ -339,6 +339,8 @@ record = report.as_dict()
 
 `Dataset.energies_ev` uses the geometry supplied with the data. It has no knowledge of a reference calibration passed to a fit. After a fit, the spectrum and residual plots use the calibrated scale and omit bins at or before light arrival.
 
+Fit and calibration `result_notes.cautions` name pairs of free terms whose errors cannot be interpreted separately. The warning appears when one minus the squared correlation is at most the square root of machine precision. A timing or path width this small relative to its own error also gets a warning. Reported errors stay unchanged.
+
 For hand-built parameters or a local file, pass `endf_library="ENDF/B-VIII.1"` to `Dataset`, `Dataset.counts` or `Dataset.transmission` when you know the source. A loaded evaluation keeps its own library. Reports list distinct known libraries in sorted order, separated by commas, and use `None` when the source is unknown.
 
 Paired counts require the counts likelihood for fits, maps and calibration.
