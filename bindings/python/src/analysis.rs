@@ -486,10 +486,7 @@ impl _Dataset {
                         .and_then(|p| p.scattering_limit.as_ref()),
                 )?;
                 let fields = record(py, &result)?;
-                let mut notes = analysis::presentation::calibration(
-                    result.calibration.reference_support.as_ref(),
-                    &result.calibration.roles,
-                );
+                let mut notes = analysis::presentation::calibration_result(&result.calibration);
                 if let Some(note) = result
                     .provenance
                     .as_ref()
