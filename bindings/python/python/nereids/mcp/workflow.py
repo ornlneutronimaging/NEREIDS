@@ -346,6 +346,9 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
     data = args[0]
     result = legacy_map(fit_map(*args), keep, data)
     energies, _ = _fit_observations(args, spatial=True)
+    excluded = result._report.domain_excluded
+    if excluded.size and excluded.shape == energies.shape:
+        energies[excluded] = np.nan
     if output_dir is None:
         return {}
     output_dir.mkdir(parents=True, exist_ok=True)

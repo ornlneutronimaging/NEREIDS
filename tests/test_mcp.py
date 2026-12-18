@@ -342,6 +342,12 @@ def _check_manifest(tmp_path, case, monkeypatch):
                     assert np.all(archive["expected_open"] > 0.)
             assert (result["n_converged"], result["n_failed"]) == (2, 0)
             if is_transmission:
+                np.savez(tmp_path / "points.npz", energies_ev=energies,
+                         transmission=arrays["transmission"], uncertainty=arrays["uncertainty"])
+                points = dict(config, data=dict(config["data"], path="points.npz"))
+                _check_map_exclusions(tmp_path, points, energies)
+                centres = energy_at((edges_us[:-1] + edges_us[1:]) / 2, flight_path_m)
+                _check_map_exclusions(tmp_path, config, centres)
                 from nereids.analysis import _policy
                 from nereids.mcp import workflow
                 fit_map = workflow.fit_map
@@ -366,6 +372,24 @@ def _check_manifest(tmp_path, case, monkeypatch):
                 np.testing.assert_allclose(archive["fitted_densities"], [0.])
     else:
         assert validation["errors"] == dry["validation"]["errors"] == [run["error"]]
+
+
+def _check_map_exclusions(root, config, energies):
+    path = root / "analysis.json"
+    axes, ranges = [], []
+    for excluded in ([True, False, False],
+                     [[[True, True]], [[False, False]], [[False, False]]],
+                     [[[True, False]], [[False, False]], [[False, False]]]):
+        path.write_text(json.dumps(dict(config, fit=dict(config["fit"], excluded=excluded))))
+        run = server.process_resonance_dataset(str(path))
+        assert run["success"], run
+        summary = json.loads(Path(run["summary_json"]).read_text())["results"]
+        ranges.append(summary["energy_range_ev"])
+        with np.load(run["results"]["output_npz"]) as archive:
+            axes.append(archive["energies_ev"])
+    high, mid, low = energies
+    np.testing.assert_allclose(axes, [[np.nan, mid, low], [np.nan, mid, low], [high, mid, low]])
+    np.testing.assert_allclose(ranges, [[low, mid], [low, mid], [low, high]])
 
 
 def _check_cube_mean(tmp_path, monkeypatch):
