@@ -290,3 +290,137 @@ pub(super) fn limits(isotopes: &Isotopes, trans: FitSettings, counts: FitSetting
         assert!((e.value[(0, 0)] - value).abs() < 1e-8);
     }
 }
+
+pub(super) fn start_diagnostics() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/gui/tests/data/single-pixel.h5");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("invalid.h5");
+    let mut project = load_project(&fixture).unwrap();
+    let iso = Isotopes::from([((26, 56), Arc::new(project.endf_cache[0].1.clone()))]);
+    let d = Dataset {
+        axis: Axis {
+            values: project.measured_edges_us.clone().unwrap(),
+            unit: TofMicroseconds,
+            kind: BinEdges,
+        },
+        geometry: Geometry {
+            time_zero_us: Some(project.delay_us),
+            flight_path_m: Some(project.flight_path_m),
+        },
+        measurement: Measurement::Counts {
+            sample: Arc::new(project.sample_data.take().unwrap()),
+            open_beam: Arc::new(project.open_beam_data.take().unwrap()),
+            exposure: Exposure::Override(1.),
+        },
+        ..transmission()
+    };
+    project.counts.instrument = Some(TransmissionInstrument::NoBroadening);
+    project.reports.map = Some(Arc::new(
+        map(
+            &d,
+            &ndarray::arr2(&[[true]]),
+            &iso,
+            &project.counts,
+            None,
+            &|_, _, _| false,
+        )
+        .unwrap(),
+    ));
+    retry_records(project, &path);
+}
+
+fn retry_records(mut data: nereids_io::project::ProjectSnapshot, path: &std::path::Path) {
+    use nereids_io::project::{read_project_review, save_project};
+    data.reports.fit = None;
+    data.reports.calibration = None;
+    let copy = path.with_file_name("start.h5");
+    let m = Arc::make_mut(data.reports.map.as_mut().unwrap());
+    Arc::make_mut(&mut m.provenance)
+        .settings
+        .spectrum
+        .temperature = Some(Param::Free {
+        start: 400.,
+        lower: Some(100.),
+        upper: Some(600.),
+        bound_source: BoundSource::User,
+    });
+    let plane = m.estimates.get_mut("temperature").unwrap();
+    plane.bound[[0, 0]] = 0;
+    plane.value[[0, 0]] = 400.;
+    let first = StartResult {
+        level: 0,
+        status: "Stationary".into(),
+        loss: 1.,
+    };
+    let second = StartResult {
+        loss: 1. - 3e-14,
+        ..first.clone()
+    };
+    let retry = TemperatureRetry {
+        skipped: false,
+        requested_k: 100.,
+        effective_k: 100.,
+        variance: Some(1.),
+        compared_losses: Some([first.loss, second.loss]),
+        first: Ok(first),
+        second: Ok(second),
+        replaced: false,
+    };
+    m.pixel_checks.get_mut(&0).unwrap().temperature = RetryStatus::Attempted(retry.clone());
+    let expected = m.statistic.clone();
+    let covariance = m.pixel_checks[&0].conditional_covariance.clone();
+    let mut old = serde_json::to_value(&m.pixel_checks[&0]).unwrap();
+    old.as_object_mut().unwrap().remove("temperature");
+    let check: PixelChecks = serde_json::from_value(old).unwrap();
+    assert_eq!(check.temperature, RetryStatus::Unavailable);
+    let mut rejected = vec![];
+    for bad in [
+        TemperatureRetry {
+            effective_k: 900.,
+            ..retry.clone()
+        },
+        TemperatureRetry {
+            replaced: true,
+            ..retry.clone()
+        },
+    ] {
+        let set = |data: &mut nereids_io::project::ProjectSnapshot, r| {
+            Arc::make_mut(data.reports.map.as_mut().unwrap())
+                .pixel_checks
+                .get_mut(&0)
+                .unwrap()
+                .temperature = RetryStatus::Attempted(r)
+        };
+        set(&mut data, bad.clone());
+        rejected.push(save_project(&copy, &data).is_err());
+        set(&mut data, retry.clone());
+        save_project(&copy, &data).unwrap();
+        let mut checks = data.reports.map.as_ref().unwrap().pixel_checks.clone();
+        checks.get_mut(&0).unwrap().temperature = RetryStatus::Attempted(bad);
+        {
+            let file = hdf5::File::open_rw(&copy).unwrap();
+            let key = "results/map_report/pixel_checks";
+            file.unlink(key).unwrap();
+            file.new_dataset_builder()
+                .with_data(&serde_json::to_vec(&checks).unwrap())
+                .create(key)
+                .unwrap();
+        }
+        let ordinary = load_project(&copy).unwrap();
+        let review = read_project_review(&copy, |p| defaults::fit(vec![], p)).unwrap();
+        for (notice, reports) in [
+            (ordinary.load_notice, ordinary.reports),
+            (review.notice, review.reports),
+        ] {
+            let map = reports.map.unwrap();
+            assert_eq!(map.statistic, expected);
+            assert_eq!(map.pixel_checks[&0].conditional_covariance, covariance);
+            rejected.push(
+                notice.is_some_and(|s| s.contains("diagnostic"))
+                    && !matches!(map.pixel_checks[&0].temperature, RetryStatus::Attempted(_)),
+            );
+        }
+    }
+    assert_eq!(rejected, [true; 6]);
+}

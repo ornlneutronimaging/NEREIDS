@@ -96,6 +96,25 @@ impl TemperatureRetry {
         })
     }
 
+    /// Return the selected start when the comparison was recorded.
+    pub fn selected_second(&self) -> Option<bool> {
+        match (&self.first, &self.second) {
+            (Ok(a), Ok(b)) => {
+                let [x, y] = self.compared_losses?;
+                let converged = a.status == "Roundoff"
+                    && matches!(b.status.as_str(), "Stationary" | "Statistical" | "StepSize");
+                Some(match self.variance {
+                    Some(v) if v.is_finite() && v > 0. => {
+                        let gain = (x - y) / v;
+                        gain > 1e-5 || (gain.abs() <= 1e-5 && converged)
+                    }
+                    _ => x.is_finite() && x == y && converged,
+                })
+            }
+            _ => Some(self.first.is_err() && self.second.is_ok()),
+        }
+    }
+
     /// Compare on the finer grid and prefer convergence at equal loss.
     pub fn choose<T, E: std::fmt::Display>(
         first: Result<T, E>,
@@ -140,27 +159,17 @@ impl TemperatureRetry {
                 };
                 loss(&first).zip(loss(&second)).map(|(x, y)| [x, y])
             };
-            if let Some([x, y]) = record.compared_losses {
-                let converged = a.status == "Roundoff"
-                    && matches!(b.status.as_str(), "Stationary" | "Statistical" | "StepSize");
-                record.replaced = match variance {
-                    Some(v) if v.is_finite() && v > 0. => {
-                        let gain = (x - y) / v;
-                        gain > 1e-5 || (gain.abs() <= 1e-5 && converged)
-                    }
-                    _ => x.is_finite() && x == y && converged,
-                };
-            }
-        } else {
-            record.replaced = first.is_err() && second.is_ok();
         }
+        record.replaced = record.selected_second().unwrap_or(false);
         let winner = if record.replaced { second? } else { first? };
         Ok((winner, record))
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum RetryStatus {
+    #[default]
+    Unavailable,
     Held,
     TooNarrow,
     Attempted(TemperatureRetry),
@@ -177,6 +186,7 @@ pub struct PixelChecks {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight_counts: Option<f64>,
     pub bound_effects: Vec<BoundEffect>,
+    #[serde(default)]
     pub temperature: RetryStatus,
     /// Interior parameter indices in covariance order.
     pub interior: Vec<usize>,

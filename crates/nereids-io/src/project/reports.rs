@@ -334,6 +334,14 @@ pub(super) fn load(file: &hdf5::File, notice: &mut Option<String>) -> ProjectRep
                     c.weight_counts = None;
                     dropped += 1;
                 }
+                let width = m.status.ncols();
+                if i < m.status.len()
+                    && let Some(Ok(terms)) = m.pixel(i / width, i % width)
+                    && !checks::retry(&m.provenance, c, &terms)
+                {
+                    c.temperature = crate::records::RetryStatus::Unavailable;
+                    dropped += 1;
+                }
                 checks::map(m, i, c)
             });
             dropped += size - records.len();

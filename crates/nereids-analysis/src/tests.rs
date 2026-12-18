@@ -106,6 +106,7 @@ fn detector_clock_and_selection() {
     );
     adapters::exposure();
     pooled::saved_support();
+    parsed::parsed_evaluation_reports_round_trip();
 }
 
 #[test]
@@ -165,6 +166,7 @@ fn defaults_and_quality() {
 
 #[test]
 fn actionable_messages() {
+    pixel::start_diagnostics();
     adapters::error_details();
     let mut cases = vec![
         AnalysisError::Input("Supply an uncertainty for every observation.".into()),
