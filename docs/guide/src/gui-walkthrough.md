@@ -74,6 +74,10 @@ If both histogram units are wrong, choose **Clear open beam**. This forgets
 the beam unit. Change the sample unit first, then choose the beam again
 and enter its unit. Follow the same order after reopening a linked project.
 
+**Reload files** reads the flight path and time offset again. If a histogram
+has changed, choose its angle again. A change to either measurement clears
+its charge and the exposure ratio. Check **Exposure and masks** before fitting.
+
 After loading, compare the time units and the number of events kept for
 each file. Different units are allowed. If the window keeps no sample or open-beam
 events, check both time units, the binning window and the detector dimensions
@@ -94,7 +98,8 @@ data and ask again when you reload linked files.
 
 For a NeXus event file, enter **Bins**, **Start** and **End** before
 choosing the open beam. The times are in microseconds. Check the detector
-size and use **Expert** to change the width or height. Enter the **Flight
+size. Without a histogram shape in the file the starting size is 512 × 512.
+Use **Expert** to change the width or height. Enter the **Flight
 path** in metres to check the energy range before choosing **Bin events**.
 The preview subtracts any recorded time offset and labels a nominal zero
 time origin before binning if the origin is unknown. After binning a

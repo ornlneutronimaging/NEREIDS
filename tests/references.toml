@@ -1338,7 +1338,7 @@ source = "T = (1+81)/(10+90) = 0.82; sigma = 0.82 sqrt(1/82 + 1/100) = 0.1221638
 
 ["nereids-gui::bin/nereids-gui::guided::load::tests::open_beam_grid_in_either_load_order"]
 kind = "closed-form"
-source = "The two first-bin counts are 1 and 9, with sum 10. Replacing the sum by angle 1 gives T=10/9 for a summed sample at equal exposure. After ns-to-us conversion the fixture axis is [1,3,9]. The next binary64 value above 3 first differs at index 1 in either load order. Unlabelled 1000, 2000, 3000 ns give 1, 2, 3 µs."
+source = "The two first-bin counts are 1 and 9, with sum 10. Replacing the sum by angle 1 gives T=10/9 for a summed sample at equal exposure. After ns-to-us conversion the fixture axis is [1,3,9]. The next binary64 value above 3 first differs at index 1 in either load order. Unlabelled 1000, 2000, 3000 ns give 1, 2, 3 µs. A 2 µs offset gives 699, 719, 739 µs at 30 m. Five events lie in [2,8) µs and four of them lie outside a single pixel."
 
 ["nereids-counts::flight_time::tests::composite_polynomial_moments"]
 kind = "closed-form"
