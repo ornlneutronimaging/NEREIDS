@@ -2237,3 +2237,18 @@ source = "Inject a foreign key or element into each JSON record of a complete pr
 tier = "slow"
 kind = "closed-form"
 source = "Sixteen bins of 50 sample and 100 beam counts give 0.5 transmission at equal exposure. Cancelling either answer preserves both records. Accepting both gives totals 816 and 1616."
+
+["nereids-gui::bin/nereids-gui::walkthrough::input_action::open_uses_destination_panel"]
+tier = "slow"
+kind = "closed-form"
+source = "The two fits use separate fixed temperatures of 412.5 and 500 K and distinct energy ranges and iteration limits. Each result records the settings of its own panel."
+
+["nereids-gui::bin/nereids-gui::walkthrough::input_action::open_after_resume"]
+tier = "slow"
+kind = "closed-form"
+source = "Opening counts after resuming either panel selects 412.5 K and leaves the transmission value at 500 K."
+
+["nereids-gui::bin/nereids-gui::walkthrough::input_action::open_held_temperature"]
+tier = "slow"
+kind = "closed-form"
+source = "A held 296 K is unconfirmed until counts temperature is entered, independently of a fixed 500 K in transmission."
