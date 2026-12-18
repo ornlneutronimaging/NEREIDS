@@ -447,6 +447,8 @@ pub fn estimate_embedded_size(
 }
 
 /// Write a project snapshot to an HDF5 file at `path`.
+///
+/// An existing file at `path` is replaced.
 pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<(), IoError> {
     let embedded = (snap.data_mode == "embedded").then(|| EmbeddedData {
         sample: snap.sample_data.as_ref(),
@@ -461,6 +463,7 @@ pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<(), IoError> 
 /// When `embedded` is `Some`, raw data arrays are written to `/data/embedded/`
 /// and the mode attribute is set to `"embedded"`. File paths in `/data/links/`
 /// are always written for provenance.
+/// An existing file at `path` is replaced.
 pub fn save_project_with_data(
     path: &Path,
     snap: &ProjectSnapshot,
