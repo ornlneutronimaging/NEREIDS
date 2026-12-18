@@ -55,6 +55,8 @@ If a file has moved, the report explains why the load stopped. Use
 ![Load report for a missing TIFF file](images/counts-failure-missing-tiff-light-1440.png)
 
 For an already normalized stack, select **Pre-normalized transmission**.
+When replacing that stack or its spectrum, choose time or energy for the new
+axis before accepting **Axis values**. Frame starts always use seconds.
 Supply uncertainties for each observation or explicitly choose an unweighted
 fit. Unweighted fits scale the reported errors by the residual variance.
 

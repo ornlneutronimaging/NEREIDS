@@ -1338,7 +1338,7 @@ source = "T = (1+81)/(10+90) = 0.82; sigma = 0.82 sqrt(1/82 + 1/100) = 0.1221638
 
 ["nereids-gui::bin/nereids-gui::guided::load::tests::open_beam_grid_in_either_load_order"]
 kind = "closed-form"
-source = "The two first-bin counts are 1 and 9, with sum 10. Replacing the sum by angle 1 gives T=10/9 for a summed sample at equal exposure. After ns-to-us conversion the fixture axis is [1,3,9]. The next binary64 value above 3 first differs at index 1 in either load order. Unlabelled 1000, 2000, 3000 ns give 1, 2, 3 µs. A 2 µs offset gives 699, 719, 739 µs at 30 m. Five events lie in [2,8) µs and four of them lie outside a single pixel."
+source = "The two first-bin counts are 1 and 9, with sum 10. Replacing the sum by angle 1 gives T=10/9 for a summed sample at equal exposure. After ns-to-us conversion the fixture axis is [1,3,9]. The next binary64 value above 3 first differs at index 1 in either load order. Unlabelled 1000, 2000, 3000 ns give 1, 2, 3 µs. The selected open plane has 141 counts and summing both gives 222. A 1 µs offset gives 700, 720, 740 µs at either path. A 2 µs offset gives 699, 719, 739 µs at 30 m. Five events lie in [2,8) µs and four of them lie outside a single pixel."
 
 ["nereids-counts::flight_time::tests::composite_polynomial_moments"]
 kind = "closed-form"
@@ -1980,7 +1980,7 @@ source = "egui_kittest 0.34.3, AccessKit navigation and file pickers on Home and
 
 ["nereids-gui::bin/nereids-gui::walkthrough::measured_tiff_axis_and_normalization"]
 kind = "closed-form"
-source = "Four 4-by-4 TIFF frames start at S=50 and O=100, increasing by one count per frame. T=(S/O)(Q_open/Q_sample) and var(T)=T²(1/S+1/O). Each frame energy uses the midpoint between its time edges, E=(gamma-1)mc². An energy-axis transmission of 0.5 at unit cross section gives density ln(2) without a flight path."
+source = "Four 4-by-4 TIFF frames start at S=50 and O=100, increasing by one count per frame. T=(S/O)(Q_open/Q_sample) and var(T)=T²(1/S+1/O). Each frame energy uses the midpoint between its time edges, E=(gamma-1)mc². An energy-axis transmission of 0.5 at unit cross section gives density ln(2) without a flight path. Times 710 to 740 µs at 25 m give energies below 10 eV."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::configured_single_and_natural_group"]
 kind = "closed-form"
