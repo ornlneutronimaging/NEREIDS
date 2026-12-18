@@ -71,6 +71,7 @@ fn events(path: &Path) {
 }
 
 pub(super) fn compare(root: &Path) {
+    beam_mask(root);
     orders(root);
     let p = root.join("offset.h5");
     events(&p);
@@ -251,6 +252,12 @@ fn orders(root: &Path) {
             write(25);
             let mut s = AppState::default();
             load(&mut s);
+            if mode == TransmissionTiff && order == "reload" {
+                s.unweighted = true;
+                start(&mut s, Operation::Tiff, tiff::reload);
+                wait(&mut s);
+                assert!(s.unweighted);
+            }
             let original = crate::jobs::snapshot(&s)();
             std::fs::write(&path, &bytes).unwrap();
             match order {
@@ -299,6 +306,131 @@ fn orders(root: &Path) {
                 }
             }
             same(&s, &fresh);
+            assert_eq!(s.unweighted, fresh.unweighted, "{mode:?} {order}");
         }
     }
+}
+
+fn beam_mask(root: &Path) {
+    use crate::state::{EndfStatus, IsotopeEntry, RoiSelection, SaveDataMode};
+    use nereids_analysis::{FitGroup, Param, TransmissionInstrument};
+    let sample = root.join("two.h5");
+    let beam = root.join("masked.h5");
+    let plain = root.join("plain.h5");
+    for (path, pixels) in [
+        (&sample, [40., 90.]),
+        (&beam, [100., 100.]),
+        (&plain, [100., 100.]),
+    ] {
+        let entry = hdf5::File::create(path)
+            .unwrap()
+            .create_group("entry")
+            .unwrap();
+        let h = entry.create_group("histogram").unwrap();
+        h.new_dataset::<f64>()
+            .shape([1, 1, 2, 4])
+            .create("counts")
+            .unwrap()
+            .write_raw(&pixels.map(|v| [v; 4]).concat())
+            .unwrap();
+        labelled(&h, "time_of_flight", &[100., 101., 102., 103., 104.]);
+        if path == &beam {
+            entry
+                .create_group("pixel_masks")
+                .unwrap()
+                .new_dataset::<u8>()
+                .shape([1, 2])
+                .create("dead")
+                .unwrap()
+                .write_raw(&[0u8, 1])
+                .unwrap();
+        }
+    }
+    let mut s = AppState::default();
+    pick(&mut s, &sample, false);
+    pick(&mut s, &beam, true);
+    s.geometry.flight_path_m = Some(10.);
+    s.geometry.time_zero_us = Some(0.);
+    s.set_counts_charge_ratio_override(Some(1.));
+    s.detect_pixels = false;
+    crate::guided::normalize::normalize_data(&mut s);
+    s.isotope_entries = vec![IsotopeEntry {
+        z: 26,
+        a: 56,
+        symbol: "Fe-56".into(),
+        enabled: true,
+        initial_density: 0.,
+        endf_status: EndfStatus::Loaded,
+        resonance_data: Some(Arc::new(crate::walkthrough::fixture::material(26, 56))),
+    }];
+    s.temperature_k = Some(0.);
+    s.counts_settings.spectrum.normalization[0] = Param::Free {
+        bound_source: nereids_analysis::BoundSource::User,
+        start: 1.,
+        lower: Some(0.001),
+        upper: Some(4.),
+    };
+    s.counts_settings.spectrum.groups = vec![FitGroup {
+        name: "Fe-56".into(),
+        members: vec![(26, 56, 1.)],
+        density: Param::Fixed(0.),
+        subset: None,
+    }];
+    s.transmission_settings.instrument = Some(TransmissionInstrument::NoBroadening);
+    s.counts_settings.instrument = Some(TransmissionInstrument::NoBroadening);
+    s.rois = vec![RoiSelection {
+        y_start: 0,
+        y_end: 1,
+        x_start: 0,
+        x_end: 2,
+    }];
+    crate::guided::analyze::run(&mut s, crate::guided::analyze::Selection::Region);
+    wait(&mut s);
+    let check = |s: &AppState| {
+        let f = s
+            .pixel_fit_result
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}", s.notices.latest.summary))
+            .report
+            .as_ref()
+            .unwrap();
+        let c = f.counts.as_ref().unwrap();
+        assert_eq!(
+            (&c.sample, &c.open),
+            (&vec![40; 4], &vec![100; 4]),
+            "{:?}",
+            f.estimates
+        );
+        assert!(f.estimates.iter().any(|p| (p.value - 0.4).abs() < 1e-6));
+        assert_eq!(s.dead_pixels, Some(ndarray::arr2(&[[false, true]])));
+    };
+    check(&s);
+    let project = root.join("two.nrd.h5");
+    crate::project::on_save_project_picked(&mut s, project.clone(), SaveDataMode::Embedded);
+    wait(&mut s);
+    let mut restored = AppState::default();
+    crate::project::load_project_from_path(&mut restored, &project);
+    wait(&mut restored);
+    check(&restored);
+    assert!(!restored.detect_pixels);
+    pick(&mut restored, &root.join("missing.h5"), true);
+    check(&restored);
+    let replacement = plain.clone();
+    start(&mut restored, Operation::Beam, move |w| {
+        on_hdf5_ob_picked(w, replacement, None)
+    });
+    assert!(crate::jobs::cancel(&mut restored));
+    while !restored.retiring.is_empty() {
+        crate::jobs::poll(&mut restored);
+        std::thread::yield_now();
+    }
+    check(&restored);
+    pick(&mut restored, &plain, true);
+    assert!(restored.dead_pixels.is_none() && !restored.has_results());
+    clear_beam(&mut s);
+    assert!(s.dead_pixels.is_none());
+    pick(&mut s, &beam, false);
+    pick(&mut s, &plain, true);
+    clear_beam(&mut s);
+    assert_eq!(s.dead_pixels, Some(ndarray::arr2(&[[false, true]])));
 }

@@ -368,6 +368,8 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         energies: state.energies.clone(),
 
         dead_pixels: state.file_dead_pixels.clone(),
+        beam_dead_pixels: state.beam_dead_pixels.clone(),
+        detect_pixels: Some(state.detect_pixels),
 
         detected_dead_pixels: state.detected_dead_pixels.clone(),
         density_maps,

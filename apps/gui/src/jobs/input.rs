@@ -48,6 +48,7 @@ impl PendingInput {
             applied_event_params,
             applied_window_entered,
             file_dead_pixels,
+            beam_dead_pixels,
             dead_pixels,
             detected_dead_pixels,
             detected_total,

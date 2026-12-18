@@ -144,27 +144,40 @@ pub(super) fn read_intermediate(
         snap.energies = Some(data);
     }
 
-    if inter.link_exists("dead_pixels") {
-        let dp_ds = inter
-            .dataset("dead_pixels")
-            .map_err(|e| hdf5_err("dead_pixels", e))?;
-        let shape = dp_ds.shape();
-        if shape.len() == 2 {
-            let data: Vec<u8> = dp_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/intermediate/dead_pixels", e))?;
-            let bools: Vec<bool> = data.iter().map(|&v| v != 0).collect();
-            snap.dead_pixels = Some(
-                Array2::from_shape_vec((shape[0], shape[1]), bools)
-                    .map_err(|e| hdf5_err("/intermediate/dead_pixels reshape", e))?,
-            );
-        } else {
-            return Err(hdf5_err(
-                "project dataset",
-                format!("unexpected shape {}", format_shape(&shape)),
+    snap.detect_pixels = optional_attr(&inter, "detect_pixels", read_bool_attr)?;
+    let mask = |name: &str| -> Result<Option<Array2<bool>>, IoError> {
+        if !inter.link_exists(name) {
+            return Ok(None);
+        }
+        let ds = inter.dataset(name).map_err(|e| hdf5_err(name, e))?;
+        let shape = ds.shape();
+        let [h, w] = shape.as_slice() else {
+            return Err(IoError::PixelMask(format!(
+                "Expected a 2-D pixel mask at /intermediate/{name}, got {}.",
+                format_shape(&shape)
+            )));
+        };
+        let data = ds.read_raw::<u8>().map_err(|e| hdf5_err(name, e))?;
+        Array2::from_shape_vec((*h, *w), data.into_iter().map(|b| b != 0).collect())
+            .map(Some)
+            .map_err(|e| hdf5_err(name, e))
+    };
+    let declared = mask("dead_pixels")?;
+    snap.beam_dead_pixels = mask("beam_dead_pixels")?;
+    snap.dead_pixels = if snap.beam_dead_pixels.is_some() || inter.link_exists("sample_dead_pixels")
+    {
+        let sample = mask("sample_dead_pixels")?;
+        if crate::reduce::combine_masks(sample.as_ref(), snap.beam_dead_pixels.as_ref())?
+            != declared
+        {
+            return Err(IoError::PixelMask(
+                "The combined pixel mask disagrees with the sample and beam masks.".into(),
             ));
         }
-    }
+        sample
+    } else {
+        declared
+    };
 
     if inter.link_exists("detected_dead_pixels") {
         let det_ds = inter

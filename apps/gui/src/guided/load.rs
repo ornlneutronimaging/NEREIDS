@@ -710,6 +710,7 @@ pub(crate) fn on_hdf5_ob_picked(
             }
             units::invalidate_beam(state);
             state.load_error = false;
+            state.beam_dead_pixels = ob.dead_pixels;
             state.open_beam_data = Some(Arc::new(ob.counts));
             state.open_beam_tof_axis = Some(Arc::new(ob.tof_edges_us));
             state.hdf5_ob_path = Some(path);
@@ -775,7 +776,8 @@ fn validate_open_beam(state: &mut AppState) {
             )))
         }
     });
-    if let Err(error) = result {
+    if let Err(error) = result.and_then(|()| state.set_detected_dead_pixels(None)) {
+        units::invalidate_beam(state);
         state.open_beam_data = None;
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;

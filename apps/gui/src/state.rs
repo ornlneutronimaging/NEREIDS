@@ -65,6 +65,7 @@ pub(crate) struct AppState {
     pub(crate) dead_pixels: Option<Array2<bool>>,
     /// Dead-pixel mask declared by the input file.
     pub(crate) file_dead_pixels: Option<Array2<bool>>,
+    pub(crate) beam_dead_pixels: Option<Array2<bool>>,
     pub(crate) detect_pixels: bool,
     pub(crate) detected_total: Option<usize>,
     /// Dead and hot pixels from the latest detection.
@@ -476,13 +477,15 @@ impl AppState {
         &mut self,
         detected: Option<Array2<bool>>,
     ) -> Result<(), nereids_io::error::IoError> {
-        if let Some(data) = self.sample_data.as_deref() {
-            nereids_io::reduce::check_declared_mask(self.file_dead_pixels.as_ref(), data)?;
-        }
-        self.dead_pixels = nereids_analysis::effective_pixel_mask(
+        let declared = nereids_analysis::effective_pixel_mask(
             self.file_dead_pixels.as_ref(),
-            detected.as_ref(),
+            self.beam_dead_pixels.as_ref(),
         )?;
+        if let Some(data) = self.sample_data.as_deref() {
+            nereids_io::reduce::check_declared_mask(declared.as_ref(), data)?;
+        }
+        self.dead_pixels =
+            nereids_analysis::effective_pixel_mask(declared.as_ref(), detected.as_ref())?;
         self.preview_spectrum = None;
         self.detected_total = detected.as_ref().map(|m| m.iter().filter(|&&v| v).count());
         self.detected_dead_pixels = detected;
@@ -508,6 +511,7 @@ impl AppState {
         self.normalized = None;
         self.dead_pixels = None;
         self.file_dead_pixels = None;
+        self.beam_dead_pixels = None;
         self.detected_dead_pixels = None;
         self.detected_total = None;
         self.axis.values.clear();
@@ -586,6 +590,7 @@ impl Default for AppState {
             preview_spectrum: None,
             dead_pixels: None,
             file_dead_pixels: None,
+            beam_dead_pixels: None,
             detect_pixels: nereids_analysis::defaults::DETECT_PIXELS,
             detected_dead_pixels: None,
             detected_total: None,

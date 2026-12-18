@@ -392,6 +392,9 @@ fn test_load_nexus_events_units_us_no_rescale() {
     };
     let data =
         load_nexus_events_with_unit(&path, &params, None).expect("load events with units=us");
+    for origin in [params.tof_min_us, f64::NAN] {
+        assert!(load_nexus_events_at_origin(&path, &params, None, origin).is_err());
+    }
 
     assert_eq!(data.counts[[0, 0, 1]], 2.0);
     assert_eq!(data.counts[[1, 0, 1]], 1.0);

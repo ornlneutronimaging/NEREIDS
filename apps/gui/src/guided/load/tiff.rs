@@ -420,6 +420,7 @@ pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathB
     state.normalized = None;
     state.dead_pixels = None;
     state.file_dead_pixels = None;
+    state.beam_dead_pixels = None;
     state.detected_dead_pixels = None;
     state.detected_total = None;
     state.energies = None;
@@ -439,6 +440,7 @@ pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::Pa
     state.normalized = None;
     state.dead_pixels = None;
     state.file_dead_pixels = None;
+    state.beam_dead_pixels = None;
     state.detected_dead_pixels = None;
     state.detected_total = None;
     state.energies = None;
@@ -530,16 +532,6 @@ pub(super) fn continue_reload(state: &mut AppState) {
         || state.hdf5_ob_path.is_some()
         || state.open_beam_path.is_some();
     if next.load_error || needs_beam && next.open_beam_data.is_none() {
-        if state.input_mode == InputMode::Hdf5Histogram
-            && state.hdf5_ob_path.is_some()
-            && next.units.answers[0].is_some()
-            && state.units.answers[1].is_some()
-            && next.notices.latest.operation == Some(Operation::Beam)
-        {
-            let mut note = next.notices.latest.clone();
-            note.detail.push_str(" To correct both units, select Clear open beam, change the sample unit, then choose the open beam and enter its unit.");
-            next.notices.route(note);
-        }
         state.notices = next.notices;
         return;
     }
@@ -587,6 +579,7 @@ pub(super) fn continue_reload(state: &mut AppState) {
     state.invalidate_results();
     state.uncertainties = None;
     state.uncertainty_is_estimated = false;
+    state.unweighted &= super::Previous::read(state).same_transmission(&next);
     if state.input_mode == InputMode::TransmissionTiff && !state.unweighted {
         next.notices.warn(
             "Supply uncertainties for the reloaded data or choose an unweighted fit.",

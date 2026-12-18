@@ -164,7 +164,11 @@ pub struct ProjectSnapshot {
     /// Absolute per-bin uncertainty with the same shape as normalized transmission.
     pub normalized_uncertainty: Option<Array3<f64>>,
     pub energies: Option<Vec<f64>>,
-    /// Declared spatial mask with true for unusable pixels.
+    /// Open-beam pixels marked unusable in the source.
+    pub beam_dead_pixels: Option<Array2<bool>>,
+    /// Automatic pixel detection for the next normalization.
+    pub detect_pixels: Option<bool>,
+    /// Sample pixels marked unusable in the source.
     pub dead_pixels: Option<Array2<bool>>,
     /// Detected unusable pixels, combined with the declared mask upon restore.
     pub detected_dead_pixels: Option<Array2<bool>>,
@@ -370,6 +374,8 @@ impl Default for ProjectSnapshot {
             normalized_uncertainty: None,
             energies: None,
             dead_pixels: None,
+            beam_dead_pixels: None,
+            detect_pixels: None,
             detected_dead_pixels: None,
             density_maps: None,
             uncertainty_maps: None,
@@ -685,12 +691,14 @@ pub fn read_project(
 
     let mut snap = read_header(&file, migration_settings, true)?;
     read_intermediate(&file, &mut snap)?;
+    let declared =
+        crate::reduce::combine_masks(snap.dead_pixels.as_ref(), snap.beam_dead_pixels.as_ref())?;
     for data in snap.sample_data.iter().chain(&snap.normalized) {
-        crate::reduce::check_declared_mask(snap.dead_pixels.as_ref(), data)?;
+        crate::reduce::check_declared_mask(declared.as_ref(), data)?;
     }
     if snap.sample_data.is_none()
         && snap.normalized.is_none()
-        && let (Some(a), Some(b)) = (&snap.dead_pixels, &snap.detected_dead_pixels)
+        && let (Some(a), Some(b)) = (&declared, &snap.detected_dead_pixels)
         && a.dim() != b.dim()
     {
         crate::reduce::combine_masks(Some(a), Some(b))?;

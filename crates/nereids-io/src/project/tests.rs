@@ -402,6 +402,7 @@ fn test_roundtrip_detected_dead_pixels_independent_of_declared() {
 
     assert_eq!(loaded.dead_pixels.unwrap(), declared);
     assert_eq!(loaded.detected_dead_pixels.unwrap(), detected);
+    fixture::flat_mask(&path);
 }
 
 #[test]

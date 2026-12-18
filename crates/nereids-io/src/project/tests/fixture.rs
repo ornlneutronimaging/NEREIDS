@@ -78,6 +78,8 @@ pub(super) fn minimal_snapshot() -> ProjectSnapshot {
         normalized_uncertainty: None,
         energies: None,
         dead_pixels: None,
+        beam_dead_pixels: None,
+        detect_pixels: None,
         detected_dead_pixels: None,
         density_maps: None,
         uncertainty_maps: None,
@@ -178,4 +180,23 @@ pub(super) fn nested_text(dir: &Path) {
     ] {
         assert!(err.contains(name), "{err}");
     }
+}
+
+pub(super) fn flat_mask(path: &std::path::Path) {
+    let group = hdf5::File::open_rw(path)
+        .unwrap()
+        .group("intermediate")
+        .unwrap();
+    group.unlink("dead_pixels").unwrap();
+    group
+        .new_dataset_builder()
+        .with_data(&[0u8; 12])
+        .create("dead_pixels")
+        .unwrap();
+    drop(group);
+    let message = load_project(path).err().unwrap().to_string();
+    assert!(
+        message.contains("dead_pixels") && message.contains("2-D"),
+        "{message}"
+    );
 }

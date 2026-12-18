@@ -24,12 +24,14 @@ pub(crate) struct Previous {
     sample: Arm,
     beam: Arm,
     mode: InputMode,
+    spectrum: Option<Arc<Source>>,
 }
 
 impl Previous {
     pub(crate) fn read(s: &AppState) -> Self {
         Self {
             mode: s.input_mode,
+            spectrum: s.sources.spectrum.clone(),
             sample: Arm {
                 path: s.hdf5_path.as_ref().or(s.sample_path.as_ref()).cloned(),
                 source: s.sources.sample.clone(),
@@ -47,10 +49,23 @@ impl Previous {
         }
     }
 
+    pub(super) fn same_transmission(&self, s: &AppState) -> bool {
+        self.mode == s.input_mode
+            && self.sample.same(&Self::read(s).sample)
+            && match (&self.spectrum, &s.sources.spectrum) {
+                (Some(a), Some(b)) => a.same_files(b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     pub(crate) fn check_exposure(&self, s: &mut AppState) {
         let next = Self::read(s);
         let sample = self.mode != next.mode || !self.sample.same(&next.sample);
         let beam = self.mode != next.mode || !self.beam.same(&next.beam);
+        if s.input_mode == InputMode::TransmissionTiff && !self.same_transmission(s) {
+            s.unweighted = false;
+        }
         if sample {
             s.proton_charge_sample = None;
         }
