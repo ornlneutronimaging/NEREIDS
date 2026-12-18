@@ -54,6 +54,10 @@ If a file has moved, the report explains why the load stopped. Use
 
 ![Load report for a missing TIFF file](images/counts-failure-missing-tiff-light-1440.png)
 
+Opening a file selects the fit panel for that measurement. Counts and
+Transmission keep their own temperatures, bounds and other fit settings.
+A temperature awaiting confirmation stays blank until you enter it.
+
 For an already normalized stack, select **Pre-normalized transmission**.
 When replacing that stack or its spectrum, choose time or energy for the new
 axis before accepting **Axis values**. Frame starts always use seconds.
