@@ -128,7 +128,14 @@ exist. A text table uses `uncertainty_column` (zero-based, default 2).
 
 Choose one of `data.mask_key`, `data.dead_pixels`, `data.pixel_mask` or
 `fit.dead_pixels`. An explicit null inline mask disables the archive mask.
-Omit all four to use the archive mask automatically.
+Omit all four to use the archive mask automatically. Use Boolean values
+for pixel masks and excluded bins. In JSON, write `false` and `true`
+without quotes. Array indices in validation errors start at zero.
+
+A charge in `data` overrides the archive for that arm alone. Check
+`proton_charge_sample_source` and `proton_charge_ob_source` in
+`inputs_used` for the source of each charge. An explicit exposure ratio
+takes precedence over the charges.
 
 A supplied uncertainty
 array takes precedence over a scalar. When the scalar is used,
