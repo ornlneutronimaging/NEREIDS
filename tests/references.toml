@@ -65,7 +65,7 @@
 "tests/test_nereids.py::test_energy_to_tof" = { kind = "closed-form", source = "t = (L/c)(1+x)/sqrt(x(2+x)), x=E/(mc²), CODATA neutron mass and SI elementary charge." }
 "tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "(gamma-1) mc² at detector midpoints, ascending in eV." }
 "tests/test_nereids.py::test_create_resonance_data" = { kind = "closed-form", source = "One supplied Fe-56 s-wave level has L=0, isotope (26,56), and AWR=55." }
-"tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain. IAEA neutron listings for ENDF/B-VIII.1, JEFF-3.3 and JENDL-5 distinguish Fe-60. IUPAC 2016 Fe-54 fraction 0.05845 and T = exp(−0.1 × 5 × s) for a constant 5 b total, with s = 0.05845 or 1. Adding Fe-57 gives 0.05845 × 5 + 0.02119 × 11 barns in natural mode and that value divided by 0.07964 when renormalized. ENDF-102 §1.1, Fe-56 MAT 2631 and NMOD 1, with the SHA-256 of the input bytes computed independently by hashlib. Two synthetic constant totals of 5 and 9 b give a 4 b difference, with zero capture. A 50 eV line with widths 0.15 and 0.8 eV has half-width 0.475 eV." }
+"tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain. IAEA neutron listings for ENDF/B-VIII.1, JEFF-3.3 and JENDL-5 distinguish Fe-60. IUPAC 2016 Fe-54 fraction 0.05845 and T = exp(−0.1 × 5 × s) for a constant 5 b total, with s = 0.05845 or 1. Adding Fe-57 gives 0.05845 × 5 + 0.02119 × 11 barns in natural mode and that value divided by 0.07964 when renormalized. ENDF-102 §1.1, Fe-56 MAT 2631 and NMOD 1, with the SHA-256 of the input bytes computed independently by hashlib. Two synthetic constant totals of 5 and 9 b give a 4 b difference, with zero capture. A 50 eV line with widths 0.15 and 0.8 eV has half-width 0.475 eV. The pole-free 10, 1, 10 b table differs from 10 b by 9 b at 2 eV and supplies no cold lines." }
 "tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12. ENDF-102 §0.5.2.1 and §3.1 require ordered points in each reaction table. The synthetic Hf-178 fragment has one resonance and a decrease from 1.8 to 1.7 MeV. ENDF/B-VIII.1 K-40 and S-36 zero bounds and N-14 MT1 ZA=7014.001." }
 "tests/test_nereids.py::test_cross_sections" = { kind = "published", source = "ENDF-102 MF2, LRF=1 s-wave Breit-Wigner total cross section with negligible potential scattering." }
 "tests/test_nereids.py::test_broad_pulse_counts_calibration" = { tier = "slow", kind = "other-implementation", source = "Two SLBW levels at 47 and 53 eV with independent Erlang-3 integration on a 5 ns mesh. Fit time origin, path, timing, decay and amplitude from 0.7 us timing and 1.8 us decay. Check the active lower width bound, the conditional binomial score and deviance." }
@@ -75,10 +75,10 @@
 "tests/test_nereids.py::test_doppler_broaden" = { kind = "published", source = "At zero temperature the Doppler kernel is the identity. ENDF-102 MF2 single-level Breit-Wigner. Vogel et al., M3NT-18LA020201016 §2.1 Eqs. 18–21, termwise integral at 64 decimal digits and per-line weak-binding ratios." }
 "tests/test_nereids.py::test_forward_model" = { kind = "closed-form", source = "Beer-Lambert exp(-n sigma) with the independently evaluated ENDF-102 SLBW cross section." }
 "tests/test_nereids.py::test_beer_lambert" = { kind = "closed-form", source = "Beer-Lambert, transmission = exp(-n sigma)." }
-"tests/test_nereids.py::test_resolution_broaden" = { kind = "closed-form", source = "Zero temporal and path widths give the identity convolution." }
+"tests/test_nereids.py::test_resolution_broaden" = { kind = "closed-form", source = "Zero temporal and path widths give the identity convolution. The energy grid is strictly increasing, finite and positive." }
 "tests/test_nereids.py::test_load_resolution" = { kind = "closed-form", source = "Two triangular kernels in the supplied text table have reference energies 50 and 100 eV." }
 "tests/test_nereids.py::test_apply_resolution" = { kind = "closed-form", source = "A normalized convolution preserves a constant 0.75." }
-"tests/test_nereids.py::test_trace_detectability" = { kind = "closed-form", source = "Beer-Lambert difference exp(-tau) (1-exp(-0.01 tau)), with ENDF-102 SLBW tau." }
+"tests/test_nereids.py::test_trace_detectability" = { kind = "closed-form", source = "Beer-Lambert difference exp(-tau) (1-exp(-0.01 tau)), with ENDF-102 SLBW tau. An energy grid needs at least two points between finite, positive, increasing limits." }
 "tests/test_nereids.py::test_trace_detectability_survey" = { kind = "closed-form", source = "SNR = contrast / sqrt(T/I0), T=exp(-tau), with ENDF-102 SLBW tau." }
 "tests/test_nereids.py::test_load_tiff_stack" = { kind = "closed-form", source = "tests/data/io/generate.py writes integers 1 through 12 in (frame,row,column) order to pages.tif." }
 "tests/test_nereids.py::test_load_tiff_folder" = { kind = "closed-form", source = "tests/data/io/generate.py writes integers 1 through 12 with frame numbers 2 and 10." }
@@ -1482,7 +1482,7 @@ source = "Poisson deviance is nonnegative at every valid fitted pixel. Server su
 ["nereids-counts::model_tests::thermal_jacobian_and_resonance_window"]
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
-generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us. For bins at an absorption minimum the narrowest pulse favors complete absorption and the broadest favors unit transmission."
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us. For bins at an absorption minimum the narrowest pulse favors complete absorption and the broadest favors unit transmission. A free physical width needs distinct squared endpoints on the nonnegative half-line. The intervals [−1, 0] and [0, 1e−200] both reduce to zero extent in binary64."
 version = "CPython 3.12.12, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization. In twelve 0.16 µs bins the moderator columns and Poisson score use central differences with a 1e-5 step on two grid levels."
 source = "Central differences of resonant bin means and Poisson half deviance on two grid levels check storage fraction, storage rate and burst width on 1.92 and 20 microsecond windows. Summed bin probabilities check the fixed omission set across a threshold on one and eleven bins."
 
@@ -1520,7 +1520,7 @@ source = "ORNL/TM-9179/R8, Tables VI A.1 and VI B.2, isotopic abundances and IFL
 
 ["nereids-transmission::fit::tests::prompt_moderator_reference"]
 kind = "other-implementation"
-source = "tests/data/zero_storage.csv generated by the adjacent zero_storage.py with SciPy 1.18.1 quad, integrating the zero-storage prompt gamma density alpha^3 t^2 exp(-alpha*t)/2 and two intrinsic Gaussian transmission dips. A constant optical depth of 0.2 remains unchanged by a normalized response for either free width."
+source = "tests/data/zero_storage.csv generated by the adjacent zero_storage.py with SciPy 1.18.1 quad, integrating the zero-storage prompt gamma density alpha^3 t^2 exp(-alpha*t)/2 and two intrinsic Gaussian transmission dips. A constant optical depth of 0.2 remains unchanged by a normalized response for either free width. Physical replay widths must be finite and within their nonnegative intervals."
 
 ["tests/test_transmission.py::test_weighted_normalization_and_fit_window"]
 kind = "closed-form"
@@ -1572,7 +1572,7 @@ source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated w
 
 ["tests/test_counts.py::test_moderator_roles"]
 kind = "closed-form"
-source = "Only the time origin varies for a held Ikeda-Carpenter pulse with storage rate 0.25 per microsecond. The fitted pulse also frees the square-root energy coefficient."
+source = "Only the time origin varies for a held Ikeda-Carpenter pulse with storage rate 0.25 per microsecond. The fitted pulse also frees the square-root energy coefficient. A fixed zero has no covariance role. A free zero start with a positive, representable squared upper limit or no upper limit retains its role. A nonfinite start is invalid."
 
 ["tests/test_nereids.py::test_weak_density_maps"]
 tier = "slow"
@@ -2081,7 +2081,7 @@ version = "SciPy 1.18.1, thermal and detector response integration at 296 K. Bot
 kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
 generator = "crates/nereids-physics/tests/data/voigt_reference.py"
-version = "SciPy 1.18.1 Voigt profile of a Lorentzian with 0.08 eV half-width and a Gaussian detector response."
+version = "SciPy 1.18.1 Voigt profile of a Lorentzian with 0.08 eV half-width and a Gaussian detector response. A pole-free dip at 2 eV on 1 eV spacing provides one integration feature. Energies must be positive and both energies and detector edges strictly increasing and finite."
 
 ["nereids-physics::resolution::tests::refinement::resonant_bin_quadrature"]
 kind = "other-implementation"
@@ -2152,7 +2152,7 @@ source = "GUI design section 4, docs/guide/src/defaults.md. Reduced chi-square a
 
 ["nereids-analysis::tests::actionable_messages"]
 kind = "consistency"
-source = "GUI design section 3.2: input, geometry, model, convergence and file errors give a next action in at most two sentences. A normalized grid change can come from a predicted bin alone, including when every parameter is at a bound."
+source = "GUI design section 3.2: input, geometry, model, convergence and file errors give a next action in at most two sentences. A normalized grid change can come from a predicted bin alone, including when every parameter is at a bound. Both moderator widths must be finite and nonnegative."
 
 ["nereids-analysis::tests::embedded_project_matches_library_calls"]
 kind = "other-implementation"

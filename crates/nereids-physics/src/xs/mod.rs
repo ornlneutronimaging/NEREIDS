@@ -409,7 +409,10 @@ impl<'a> CrossSectionPlan<'a> {
         breaks
     }
 
-    /// Return resolved poles and tabulated extrema with their widths in eV.
+    /// Return integration features as energy and scale in eV.
+    ///
+    /// Resolved poles, including those outside the window, use natural widths.
+    /// Tabulated extrema use the smaller adjacent knot spacing.
     pub fn features(&self) -> Result<Vec<(f64, f64)>, CrossSectionError> {
         let mut lines = Vec::new();
         for table in self.material.smooth.values() {

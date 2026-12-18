@@ -286,8 +286,10 @@ Regenerate the defaults page from an installed build with `python -c 'from nerei
 ### Compare a map pixel with a separate fit
 
 The default transmission normalization energy uses the ends of the selected
-energy window after common exclusions. Missing points in individual spectra
-split the response grid and leave this reference unchanged.
+energy window after shared fit exclusions. Missing points split the response
+grid without moving this reference, even when a point is missing from every
+valid selected pixel. A bin missing everywhere is excluded from the map’s
+prediction domain. Transmission predictions are NaN at excluded points.
 
 Counts maps use the pooled open beam for incident flux. A separate pixel fit
 uses that pixel's open beam by default, so different beam shapes can change
@@ -307,8 +309,10 @@ the fitted library when known. A missing digest means identity is unknown.
 For each library pair the report gives the largest absolute differences in
 total and capture cross sections, in barns. It shows both values, the energy,
 and the signed difference (second minus first). Equal absolute differences
-select the highest sampled energy. Cold samples use all available
-line centres and offsets of ±0.5 and ±1 width within each retained interval.
+select the highest sampled energy. Cold samples use resolved poles in retained
+intervals and offsets of ±0.5 and ±1 natural width that fall in retained
+intervals. Tabulated extrema guide integration only. Without resolved poles,
+the cold peak and wing comparisons are absent.
 The Doppler comparison uses the fitted free-gas effective temperature and
 retained detector centres. Bins use their time midpoints. The comparison
 does not average over bins, fold the instrument response or refit the data.
@@ -422,16 +426,22 @@ result = nereids.map_counts(
 
 `flux_weighting` reports `open`, `pooled_open`, `explicit` or `uniform`. A bin with zero integrated weight uses a uniform response average and stays in the likelihood. See `uniform_fallback_bins` or `uniform_fallback_bins_map`. Each included bin contributes one signed square root of deviance to `residuals`. Degrees of freedom count included bins with positive combined counts (all included bins with a count template on either arm) minus all free parameters after profiling. At a few counts per bin, deviance per degree of freedom need not be near one.
 
-Grid refinement checks both parameter shifts in standard errors and the largest
-change of a predicted bin in units of noise. Unweighted fits estimate this
-noise from residuals. Counts use twice the change in square root of expected
-counts. A bin passes at 0.1 noise standard deviations or an absolute change
-of 0.00001 in transmission (the equivalent fraction of the open beam for
-counts). The absolute threshold prevents roundoff and interpolation error
-from driving refinement of nearly noiseless spectra.
+Grid refinement compares predictions on adjacent grids. The normalized
+prediction change uses the largest retained bin difference in noise units,
+with an absolute tolerance floor. A bin passes at 0.1 noise standard
+deviations or an absolute transmission change of 0.00001. For Poisson
+counts, use twice the absolute difference of the square roots of the
+expected counts. Scale the absolute tolerance by the predicted open beam
+and, for the sample, by the exposure ratio.
 
-`max_grid_shift` reports the larger normalized change across parameters and
-predicted bins. The limit is 0.1. Without an interior parameter the spectrum
+`max_grid_shift` reports the larger of the normalized prediction change and
+the estimated parameter shift in standard errors. The parameter term is a
+local linear estimate for identified interior parameters. Unweighted
+transmission fits use the square root of reduced χ² as the noise scale
+when residual degrees of freedom are positive. Otherwise the scale is one.
+A zero residual scale leaves only the absolute bin test.
+
+The limit is 0.1. Without an identified interior parameter the spectrum
 check still runs, but a successful fit reports `None`. If every varied
 parameter reaches a bound, the fit runs on at least one finer grid.
 
