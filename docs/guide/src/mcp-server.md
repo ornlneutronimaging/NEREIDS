@@ -236,8 +236,14 @@ Example NeXus density-map manifest:
 
 ## Result Files
 
-`process_resonance_dataset(...)` writes outputs under the configured output
-directory, or under `<dataset>/output` by default.
+Each successful `process_resonance_dataset(...)` call creates a new
+`nereids_fit_N` folder in the configured output directory, which defaults to
+`<dataset>/output`. This changes the former fixed paths. Nothing is overwritten.
+Delete old fit folders yourself when you no longer need them.
+
+Clients should use the absolute paths returned in `fit_dir`, `summary_json`
+and `results.output_npz`. In the saved JSON, `results.output_npz` is a filename
+relative to that JSON, so you can move the folder as a unit.
 
 For `single_spectrum`, it writes:
 
@@ -254,3 +260,10 @@ Divide by `degrees_of_freedom_map` where it is positive to obtain the reduced st
 
 The JSON summary is strict JSON: non-finite fit values are represented as
 `null`, not `NaN` or `Infinity`.
+
+The workflow writes both files in a hidden working folder before publishing
+them together. If a write fails, the error names any remaining folder.
+A failed summary write leaves the archive there. An interrupted archive
+write can leave a partial file. If publication fails, check the working
+folder and the newest `nereids_fit_N` folder for the completed fit.
+Leave hidden `.nereids-*` folders alone while a fit is running.

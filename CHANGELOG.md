@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Each MCP fit creates a new `nereids_fit_N` folder. Use the returned paths
+  instead of the former fixed paths. Earlier results stay in place.
+
 - Python and MCP offer `sample_temperature` to convert a free-gas effective
   temperature for a Debye solid and report weak-binding ratios per resonance.
 - Compare cached library cross sections for the isotopes and retained
