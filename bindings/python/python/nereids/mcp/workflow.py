@@ -357,7 +357,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
     path = _resolve_path(base, meta.get("path"))
     arrays = _npz_arrays(path) if path and path.suffix.lower() == ".npz" else {}
     kind = _source_kind(meta, path, spatial, arrays)
-    from .inputs import count_roles, text_columns
+    from .inputs import count_roles, masks_from_inputs, text_columns
     used["data_kind"] = kind
     for field in meta:
         if field.endswith("_key") and field != "edges_key":
@@ -433,11 +433,15 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
             used.update(sample_key=keys[0], open_beam_key=keys[1])
             values, other = [arrays[k] for k in keys]
         count_roles(meta, arrays, options)
-        charges = [meta.get(k, arrays.get(k)) for k in ("proton_charge_sample", "proton_charge_ob")]
+        keys = ("proton_charge_sample", "proton_charge_ob")
+        charges = [meta.get(k, arrays.get(k)) for k in keys]
         if any(v is not None for v in charges) and None in charges:
             raise ValueError("Supply both sample and open-beam proton charges.")
         if all(v is not None for v in charges):
             options.setdefault("proton_charges", tuple(float(v) for v in charges))
+        if options.get("proton_charges") is not None:
+            for key in keys:
+                used[f"{key}_source"] = "fit" if "proton_charges" in fit_config else "data" if key in meta else "archive"
     else:
         input_kind = "transmission"
         tiff = kind == "transmission_tiff"
@@ -481,17 +485,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, *, crop_to_max_pixels=Fals
     else:
         options.setdefault("flight_path_m", length)
         options.setdefault("t0_us", meta.get("delay_us"))
-    mask_key = meta.get("mask_key", "dead_pixels" if "dead_pixels" in arrays else "pixel_mask")
-    masks = [section[key] for section, key in (
-        (meta, "dead_pixels"), (meta, "pixel_mask"), (fit_config, "dead_pixels")
-    ) if key in section]
-    if len(masks) + ("mask_key" in meta) > 1:
-        raise ValueError("Choose one of data.mask_key, data.dead_pixels, data.pixel_mask or fit.dead_pixels.")
-    if not masks and mask_key in arrays:
-        used["mask_key"] = mask_key
-        masks.append(arrays[mask_key])
-    options["dead_pixels"] = masks[0] if masks else None
-    options.setdefault("detected_pixels", meta.get("detected_dead_pixels", arrays.get("detected_dead_pixels")))
+    masks_from_inputs(meta, arrays, options, used)
     if kind.startswith("nexus"):
         from .inputs import declared_mask
         options["dead_pixels"] = declared_mask(sample, beam, options["dead_pixels"])

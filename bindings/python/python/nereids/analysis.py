@@ -87,9 +87,20 @@ class Param(_Record):
         return {"Free": dict(start=self.start, lower=self.lower, upper=self.upper, bound_source=self.bound_source)}
 
 
-def _mask(mask):
-    m = np.asarray(mask, dtype=bool)
-    if m.ndim != 2:
+def _boolean_mask(value, field):
+    if value is None or isinstance(value, np.ndarray) and value.dtype.kind == "b":
+        return value
+    items = np.asarray(value, dtype=object)
+    for index, item in np.ndenumerate(items):
+        if not isinstance(item, (bool, np.bool_)):
+            location = "".join(f"[{i}]" for i in index)
+            raise _input(f"{field}{location} must be a Boolean.")
+    return items.astype(bool)
+
+
+def _mask(mask, field="mask"):
+    m = _boolean_mask(mask, field)
+    if m is None or m.ndim != 2:
         raise _input("Supply a two-dimensional detector mask.")
     return dict(v=1, dim=m.shape, data=m.ravel())
 
@@ -170,8 +181,8 @@ class Dataset(_Record):
         flux = None if incident_flux is None else [tuple(pair) for pair in incident_flux]
         self._data = _native._Dataset(
             _json(axis), _json(geometry), cube, open_cube, errors, unweighted,
-            None if pixel_mask is None else np.asarray(pixel_mask, dtype=bool),
-            None if detected_pixels is None else np.asarray(detected_pixels, dtype=bool),
+            _boolean_mask(pixel_mask, "pixel_mask"),
+            _boolean_mask(detected_pixels, "detected_pixels"),
             proton_charges, exposure_ratio, flux, times_us, energies_ev, detect_pixels,
             _float_chunks, endf_library)
         super().__init__(axis=axis, geometry=geometry, values=cube, open_beam=open_cube,
@@ -481,6 +492,10 @@ def _run(mode, dataset, selection, isotopes, settings, calibration, progress, pr
     if settings is None:
         create = defaults.calibration if mode == "calibrate" else defaults.fit
         settings = create(dataset, isotopes)
+    spectrum = settings.get("spectrum") if isinstance(settings, dict) else getattr(settings, "spectrum", None)
+    mask = spectrum.get("excluded") if isinstance(spectrum, dict) else getattr(spectrum, "excluded", None)
+    _boolean_mask(mask, "spectrum.excluded")
+    exclusions = _boolean_mask(getattr(settings, "_pixel_exclusions", None), "_pixel_exclusions")
     for item in isotopes:
         group = item[0] if isinstance(item, tuple) else item
         if isinstance(group, _native.IsotopeGroup) and group.subset_info is not None:
@@ -488,7 +503,7 @@ def _run(mode, dataset, selection, isotopes, settings, calibration, progress, pr
                        for g in _plain(settings)["spectrum"]["groups"]):
                 raise _input(f"Use the subset mode and isotopes of {group.name} in the fit settings.")
     return dataset._data.run(mode, _json(selection), list(_isotopes(isotopes)), _json(settings), calibration, progress,
-                             getattr(settings, "_pixel_exclusions", None), prediction)
+                             exclusions, prediction)
 
 
 def fit(dataset, selection, isotopes, settings=None, calibration=None, progress=None):

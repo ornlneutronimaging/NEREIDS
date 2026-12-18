@@ -43,6 +43,9 @@ def check_nexus_masks(tmp_path, iron):
                 if sample:
                     f["entry"].attrs["tof_offset_ns"] = 2000.
                 f["entry/pixel_masks/dead"] = np.array([[0, dead]], dtype="uint8")
+        if right and not left:
+            meta["dead_pixels"] = [[False, "false"]]
+            reject_mask(tmp_path, config, "data.dead_pixels", "[0][1]")
         meta["dead_pixels"] = None
         result = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
         assert result["normalization"][0] == pytest.approx(.4)
@@ -84,6 +87,15 @@ def check_roles(tmp_path, iron):
     np.savez(tmp_path / "pair.npz", sample_counts=[40] * 4, open_beam_counts=[100] * 4,
              tof_edges_us=np.arange(100., 105.), pc_ratio=1.)
     meta.update(kind="counts", path="pair.npz", delay_us=0., flight_path_m=10., pc_ratio=1.)
+    np.savez(tmp_path / "charges.npz", sample_counts=[40] * 4, open_beam_counts=[100] * 4,
+             tof_edges_us=np.arange(100., 105.), proton_charge_sample=1., proton_charge_ob=3.)
+    meta.update(path="charges.npz", proton_charge_sample=6.)
+    del meta["pc_ratio"]
+    args, *_, used = workflow._inputs(tmp_path, manifest, False)
+    assert args[0].proton_charges == (6., 3.)
+    assert used["proton_charge_sample_source"] == "data" and used["proton_charge_ob_source"] == "archive"
+    del meta["proton_charge_sample"]
+    meta.update(path="pair.npz", pc_ratio=1.)
     meta["open_beam_key"] = "sample_counts"
     with pytest.raises(ValueError, match="distinct"):
         workflow._inputs(tmp_path, manifest, False)
@@ -108,6 +120,7 @@ def check_exclusions(tmp_path, iron):
     config = dict(mode="density_map", fit=fit, isotopes=[iron], resolution="none",
                   data=dict(kind="transmission", path="excluded.npz"))
     path = tmp_path / "analysis.json"
+    check_boolean_inputs(tmp_path, config, cube)
     fit["keep_map_spectra"] = "false"
     path.write_text(json.dumps(config))
     assert "Boolean" in server.process_resonance_dataset(str(path))["error"]
@@ -183,3 +196,47 @@ def check_count_window(root, iron):
         data["path"] = limited["output_npz"]
         wider = workflow._process_single_spectrum(root, manifest, root / "wider")
         assert wider["normalization"][0] == pytest.approx(76 / 60)
+
+def reject_mask(root, config, key, index):
+    import json
+    from nereids.mcp import server
+    path = root / "analysis.json"
+    path.write_text(json.dumps({"mode": "single_spectrum", **config}))
+    validation = server.validate_resonance_dataset(str(path))
+    dry = server.process_resonance_dataset(str(path), dry_run=True)
+    run = server.process_resonance_dataset(str(path))
+    assert not validation["valid"] and not dry["success"] and not run["success"]
+    assert validation["errors"] == dry["validation"]["errors"] == [run["error"]]
+    assert key in run["error"] and index in run["error"], run["error"]
+
+
+def check_boolean_inputs(root, config, cube):
+    from nereids import analysis as a
+    from nereids._adapters import prepare
+    for mode in ("density_map", "single_spectrum"):
+        config["mode"] = mode
+        config["data"]["dead_pixels"] = [[False, "false"]]
+        reject_mask(root, config, "data.dead_pixels", "[0][1]")
+        del config["data"]["dead_pixels"]
+        spatial = mode == "density_map"
+        config["fit"]["excluded"] = [[["false", False]]] * 4 if spatial else ["false"] + [False] * 3
+        reject_mask(root, config, "fit.excluded", "[0][0][0]" if spatial else "[0]")
+        del config["fit"]["excluded"]
+    config["mode"] = "density_map"
+    manifest = {"frontmatter": {"analysis": config}}
+    args = workflow._inputs(root, manifest, True)[0]
+    data, _, isotopes, settings = args[:4]
+    settings.spectrum.excluded = ["false", False, False, False]
+    with pytest.raises(a.AnalysisError, match=r"excluded\[0\]"):
+        a.fit(data, a.Selection.pixel(0, 0), isotopes, settings)
+    axis = [53., 52., 51., 50.]
+    for bad in ["false", 0, 1., None]:
+        for field in ("pixel_mask", "detected_pixels"):
+            with pytest.raises(a.AnalysisError, match=field + r"\[0\]\[1\]"):
+                a.Dataset(cube, energies_ev=axis, unweighted=True, **{field: [[False, bad]]})
+        for mode, mask in [("fit", [bad] * 4), ("map", [[[bad, False]]] * 4)]:
+            with pytest.raises(a.AnalysisError, match=r"excluded\[0\]"):
+                prepare(mode, "transmission", cube, None, None, excluded=mask)
+    for mask in ([[False, np.bool_(True)]], np.array([[False, True]])):
+        data = a.Dataset(cube, energies_ev=axis, unweighted=True, pixel_mask=mask)
+        np.testing.assert_array_equal(data.pixel_mask, [[False, True]])
