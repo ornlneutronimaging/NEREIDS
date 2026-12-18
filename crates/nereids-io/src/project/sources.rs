@@ -17,6 +17,17 @@ pub struct Sources {
     pub fit_pulse: Option<Arc<Source>>,
     #[serde(default)]
     pub map_pulse: Option<Arc<Source>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<Arc<ReferenceSources>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReferenceSources {
+    sample: Option<Arc<Source>>,
+    beam: Option<Arc<Source>>,
+    spectrum: Option<Arc<Source>>,
+    uncertainty: Option<Arc<Source>>,
+    pub pulse: Option<Arc<Source>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -109,6 +120,18 @@ impl Source {
     }
 }
 
+impl From<&Sources> for ReferenceSources {
+    fn from(s: &Sources) -> Self {
+        Self {
+            sample: s.sample.clone(),
+            beam: s.beam.clone(),
+            spectrum: s.spectrum.clone(),
+            uncertainty: s.uncertainty.clone(),
+            pulse: s.pulse.clone(),
+        }
+    }
+}
+
 impl Sources {
     pub(super) fn with_baselines(s: &ProjectSnapshot) -> Self {
         let mut sources = s.sources.clone();
@@ -159,6 +182,13 @@ impl Sources {
             .into_iter()
             .filter(|_| linked)
             .chain([&self.pulse, &self.fit_pulse, &self.map_pulse])
+            .chain(self.reference.iter().map(|r| &r.pulse))
+            .chain(
+                self.reference
+                    .iter()
+                    .filter(|_| linked)
+                    .flat_map(|r| [&r.sample, &r.beam, &r.spectrum, &r.uncertainty]),
+            )
             .flatten()
         {
             match Source::read(&source.path, false) {

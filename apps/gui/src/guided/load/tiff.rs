@@ -598,6 +598,7 @@ pub(super) fn continue_reload(state: &mut AppState) {
     next.tiff.uncertainty.clear();
     next.keep_settings(state);
     next.sources.pulse = state.sources.pulse.clone();
+    next.sources.reference = state.sources.reference.clone();
     next.kind_override = state.kind_override;
     let mut history = std::mem::take(&mut state.provenance_log);
     history.append(&mut next.provenance_log);

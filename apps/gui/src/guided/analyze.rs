@@ -437,33 +437,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     )
     .clicked()
     {
-        crate::jobs::start(state, crate::notice::Operation::Calibrate, |state| {
-            if state.input_mode == InputMode::TransmissionTiff {
-                super::normalize::prepare_transmission(state);
-            }
-            match calibrate_pixel(state) {
-                Ok((c, quality)) => {
-                    state.before_calibration.get_or_insert(state.geometry);
-                    state.geometry.time_zero_us = Some(c.energy_scale.t0_us);
-                    state.geometry.flight_path_m = Some(c.energy_scale.flight_path_m);
-                    state.calibration = Some(c);
-                    super::normalize::beamline_changed(state);
-                    let (label, value) = match quality.statistic {
-                        nereids_analysis::Statistic::ChiSquare(v) => (q::CHI_SQUARE, v),
-                        nereids_analysis::Statistic::Deviance(v) => (q::DEVIANCE, v),
-                    };
-                    state.notices.info(format!(
-                        "Reference calibration applied with {label} {} for {} degrees of freedom.",
-                        q::QUALITY.value(value),
-                        quality.degrees_of_freedom
-                    ));
-                    state.calibration_report = Some(quality);
-                }
-                Err(e) => state
-                    .notices
-                    .analysis(crate::notice::Operation::Calibrate, e),
-            }
-        });
+        calibrate_reference(state);
     }
     if state.job.is_some() {
         ui.label("Wait for the current job before calibrating.");
@@ -537,6 +511,37 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             super::normalize::beamline_changed(state);
         }
     }
+}
+
+pub(crate) fn calibrate_reference(state: &mut AppState) {
+    crate::jobs::start(state, crate::notice::Operation::Calibrate, |state| {
+        if state.input_mode == InputMode::TransmissionTiff {
+            super::normalize::prepare_transmission(state);
+        }
+        match calibrate_pixel(state) {
+            Ok((c, quality)) => {
+                state.record_reference();
+                state.before_calibration.get_or_insert(state.geometry);
+                state.geometry.time_zero_us = Some(c.energy_scale.t0_us);
+                state.geometry.flight_path_m = Some(c.energy_scale.flight_path_m);
+                state.calibration = Some(c);
+                super::normalize::beamline_changed(state);
+                let (label, value) = match quality.statistic {
+                    nereids_analysis::Statistic::ChiSquare(v) => (q::CHI_SQUARE, v),
+                    nereids_analysis::Statistic::Deviance(v) => (q::DEVIANCE, v),
+                };
+                state.notices.info(format!(
+                    "Reference calibration applied with {label} {} for {} degrees of freedom.",
+                    q::QUALITY.value(value),
+                    quality.degrees_of_freedom
+                ));
+                state.calibration_report = Some(quality);
+            }
+            Err(e) => state
+                .notices
+                .analysis(crate::notice::Operation::Calibrate, e),
+        }
+    });
 }
 
 fn display_as_counts(state: &AppState) -> bool {
