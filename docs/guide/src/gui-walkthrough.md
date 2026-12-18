@@ -349,6 +349,10 @@ The fit and settings JSON exports and the MCP workflow summary carry
 reading the results. The Markdown report lists both. TIFF labels remain
 a key-to-label dictionary and the image planes contain only data.
 
+If a saved temperature start falls outside the recorded limits or the
+chosen fit contradicts the recorded comparison, the project opens with a
+warning. The map values remain available without the suspect retry details.
+
 When a declared two-dimensional pixel mask has the wrong shape, the GUI shows both
 dimensions and opens a read-only view. Expand **Fit settings**, **Fit
 report**, **Map report** or **Calibration report** to inspect the saved
