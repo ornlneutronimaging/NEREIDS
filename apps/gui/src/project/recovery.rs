@@ -24,6 +24,28 @@ pub(super) fn quantity(name: &str) -> q::Quantity {
     }
 }
 
+fn from_region(map: &nereids_analysis::MapReport, name: &str) -> bool {
+    use nereids_analysis::{EstimateRole as E, FitParameter::Free};
+    if map.held_bound_parameters.iter().any(|held| held == name) {
+        return true;
+    }
+    let settings = &map.provenance.settings;
+    let Some(r) = &settings.region_nuisance else {
+        return false;
+    };
+    let selected = |terms: &[nereids_analysis::FitParameter], role: fn(usize) -> E<'static>| {
+        terms
+            .iter()
+            .enumerate()
+            .any(|(i, t)| matches!(t, Free { .. }) && role(i).name() == name)
+    };
+    (r.temperature
+        && name == E::Temperature.name()
+        && matches!(settings.spectrum.temperature, Some(Free { .. })))
+        || (r.normalization && selected(&settings.spectrum.normalization, E::Normalization))
+        || (r.background && selected(&settings.background, E::Background))
+}
+
 pub(crate) struct Recovery {
     reason: String,
     saved: ProjectReview,
@@ -116,6 +138,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                         for line in nereids_analysis::presentation::map(map).cautions {
                             ui.label(line);
                         }
+                        if let Some(note) = crate::guided::result_widgets::map_bound_note(map) {
+                            ui.label(note);
+                        }
                         for note in nereids_analysis::map_error_summary(map).lines {
                             ui.label(note);
                         }
@@ -151,6 +176,10 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                                         2 => {
                                             format!("{} (upper limit)", quantity(name).value(value))
                                         }
+                                        3 if from_region(map, name) => format!(
+                                            "{} (held from region)",
+                                            quantity(name).value(value)
+                                        ),
                                         3 => format!("{} (fixed)", quantity(name).value(value)),
                                         _ => quantity(name).estimate(
                                             value,
@@ -163,6 +192,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut AppState) -> bool {
                                 }
                             } else {
                                 ui.label("No fitted values at this pixel.");
+                                if let Some(reason) = map.failure_messages.get(&review.pixel) {
+                                    ui.label(reason);
+                                }
                             }
                         }
                     });

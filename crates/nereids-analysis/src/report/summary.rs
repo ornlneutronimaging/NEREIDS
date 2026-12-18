@@ -87,6 +87,8 @@ fn missing_scale(map: &MapReport, p: (usize, usize)) -> bool {
             || !(map.statistic[p].is_finite() && map.statistic[p] > 0.))
 }
 
+const CONDITIONAL: &str = "The remaining errors assume that terms at a limit stay there.";
+
 pub fn saved_pixel_notes(map: &MapReport, (row, col): (usize, usize)) -> Vec<String> {
     match map.pixel(row, col) {
         Some(Ok(estimates)) => {
@@ -94,8 +96,8 @@ pub fn saved_pixel_notes(map: &MapReport, (row, col): (usize, usize)) -> Vec<Str
                 error_notes(map.checks(row, col), &estimates),
                 missing_scale(map, (row, col)),
             );
-            if let Some(count) = map.checks(row, col).and_then(|c| c.weight_counts) {
-                notes.push(weights::warning(count));
+            if let Some(note) = weights::replay(map, (row, col)) {
+                notes.push(note);
             }
             if estimates
                 .iter()
@@ -104,7 +106,7 @@ pub fn saved_pixel_notes(map: &MapReport, (row, col): (usize, usize)) -> Vec<Str
                     .iter()
                     .any(|e| e.standard_error.is_some_and(|s| s > 0.))
             {
-                notes.push("The remaining errors assume that terms at a limit stay there.".into());
+                notes.push(CONDITIONAL.into());
             }
             notes
         }
@@ -194,6 +196,7 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
     let mut missing = 0;
     let mut reasons = BTreeMap::<String, BTreeMap<String, usize>>::new();
     let mut shapes = BTreeMap::<String, usize>::new();
+    let mut conditional = false;
     let mut tested_limits = false;
     let mut retry = BTreeMap::<String, usize>::new();
     for (p, &s) in map.status.indexed_iter() {
@@ -220,12 +223,14 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
             Some(RetryStatus::Attempted(_)) => "retained",
         };
         *retry.entry(status.into()).or_default() += 1;
+        let mut limited = false;
+        let mut usable = false;
         for (i, name) in map.names.iter().enumerate() {
             let m = &map.estimates[name];
             if m.bound[p] == 3 && name != "temperature" && !name.starts_with("density of ") {
                 continue;
             }
-            tested_limits |= checks.is_some() && matches!(m.bound[p], 1 | 2);
+            limited |= matches!(m.bound[p], 1 | 2);
             let row = out.counts.entry(name.clone()).or_default();
             let effects = checks.map_or(&[][..], |c| c.bound_effects.as_slice());
             for effect in effects.iter().filter(|e| e.target == i) {
@@ -250,6 +255,7 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
                     .or_default() += 1;
             }
             let available = m.standard_error[p].is_finite() && m.standard_error[p] > 0.;
+            usable |= m.bound[p] == 0 && available;
             if let Some(c) = checks
                 .and_then(|c| c.shape.as_ref())
                 .and_then(|s| s.iter().find(|c| c.target == i))
@@ -293,6 +299,11 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
                 *row.entry("without usable error".into()).or_default() += usize::from(!available);
             }
         }
+        conditional |= limited && usable;
+        tested_limits |= limited && checks.is_some();
+    }
+    if conditional {
+        out.lines.push(CONDITIONAL.into());
     }
     if !retry.is_empty() {
         out.counts.insert("temperature starts".into(), retry);

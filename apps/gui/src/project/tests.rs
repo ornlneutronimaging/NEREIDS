@@ -390,6 +390,7 @@ fn test_declared_mask_must_match_data() {
     gui.run_steps(2);
     assert_eq!(gui.state().state.temperature_k, Some(342.));
     assert!(!crate::jobs::busy(&mut gui.state_mut().state));
+    replacement::map_recovery(&mut project, &dir.path().join("regional.h5"));
     let old = source.with_file_name("project-v1.h5");
     gui.state_mut().state.recovery = Some(Box::new(
         super::recovery::Recovery::read(&old, error).unwrap(),

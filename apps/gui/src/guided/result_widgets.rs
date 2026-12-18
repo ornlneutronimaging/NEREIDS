@@ -666,7 +666,7 @@ pub(crate) fn export_hdf5(
     Ok(())
 }
 
-fn map_bound_note(map: &nereids_analysis::MapReport) -> Option<String> {
+pub(crate) fn map_bound_note(map: &nereids_analysis::MapReport) -> Option<String> {
     let mut notes = Vec::new();
     for name in &map.held_bound_parameters {
         let limit = if map.held_default_bound_parameters.contains(name) {

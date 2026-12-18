@@ -88,6 +88,47 @@ pub(super) fn plot_counts(state: &AppState) -> bool {
     display_as_counts(state)
 }
 
+fn fitted_segments(x: &[f64], y: impl Iterator<Item = Option<f64>>) -> Vec<Vec<[f64; 2]>> {
+    let mut segments = Vec::new();
+    let mut current = Vec::new();
+    for (&x, v) in x.iter().zip(y) {
+        if let Some(point) = v.and_then(|y| nereids_analysis::plot_point(x, y)) {
+            current.push(point);
+        } else if !current.is_empty() {
+            segments.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    segments
+}
+
+#[cfg(test)]
+pub(super) fn check_gaps() {
+    let segments = fitted_segments(
+        &[0., 1., 2., 3., 4., f64::NAN, 6.],
+        [
+            Some(1.),
+            Some(0.),
+            None,
+            Some(2.),
+            Some(3.),
+            Some(4.),
+            Some(5.),
+        ]
+        .into_iter(),
+    );
+    assert_eq!(
+        segments,
+        vec![
+            vec![[0., 1.], [1., 0.]],
+            vec![[3., 2.], [4., 3.]],
+            vec![[6., 5.]]
+        ]
+    );
+}
+
 pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let selection = active_spectrum_selection(state);
 
@@ -370,38 +411,22 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         None
     };
 
-    let fit_line = if show_counts {
-        report
-            .and_then(|r| r.counts.as_ref().map(|fit| (r, fit)))
-            .map(|(r, fit)| {
-                Line::new(
-                    q::Series::Fit.name(),
-                    x_values
-                        .iter()
-                        .zip(&fit.expected_sample)
-                        .zip(&r.residuals.values)
-                        .filter_map(|((&x, &s), r)| nereids_analysis::plot_point(x, r.map(|_| s)?))
-                        .collect::<PlotPoints>(),
-                )
-                .color(palette.fit)
-                .width(1.8_f32)
-            })
-    } else if let Some(view) = &view {
-        let points = x_values
-            .iter()
-            .zip(&view.predicted)
-            .filter_map(|(&x, &v)| nereids_analysis::plot_point(x, v?))
-            .collect::<PlotPoints>();
-        Some(
-            Line::new(q::Series::Fit.name(), points)
-                .color(palette.fit)
-                .width(1.8_f32),
-        )
-    } else {
-        fit_result_for_overlay
-            .as_ref()
-            .and_then(|result| design::build_fit_line(palette.fit, result, &x_values, n_plot))
-    };
+    let segments = report.map_or_else(Vec::new, |r| {
+        let values = if show_counts {
+            r.counts.as_ref().map(|fit| fit.expected_sample.as_slice())
+        } else {
+            Some(r.predicted.as_slice())
+        };
+        let fitted = r.residuals.values.iter().enumerate().map(|(i, residual)| {
+            residual.as_ref()?;
+            if let Some(view) = &view {
+                view.predicted.get(i).copied().flatten()
+            } else {
+                values?.get(i).copied()
+            }
+        });
+        fitted_segments(&x_values[..n_plot], fitted)
+    });
 
     let tof_marker_x = x_values
         .get(state.analyze_tof_slice_index.min(n_plot.saturating_sub(1)))
@@ -475,7 +500,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             ui.separator();
         }
         design::key(ui, palette.measured, q::Series::Measured);
-        if fit_line.is_some() {
+        if !segments.is_empty() {
             design::key(ui, palette.fit, q::Series::Fit);
         }
         if ob_line.is_some() {
@@ -503,8 +528,15 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 if let Some(ob) = ob_line {
                     plot_ui.line(ob);
                 }
-                if let Some(fit) = fit_line {
-                    plot_ui.line(fit);
+                for points in segments {
+                    let name = q::Series::Fit.name();
+                    if points.len() == 1 {
+                        plot_ui
+                            .points(Points::new(name, points).color(palette.fit).radius(1.8_f32));
+                    } else {
+                        let width: f32 = if show_counts || ratios { 1.8 } else { 1.25 };
+                        plot_ui.line(Line::new(name, points).color(palette.fit).width(width));
+                    }
                 }
 
                 if let Some(xv) = tof_marker_x {

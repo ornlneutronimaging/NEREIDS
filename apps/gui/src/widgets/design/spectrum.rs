@@ -112,26 +112,6 @@ pub(crate) fn resonance_energy_to_axis(
     }
 }
 
-pub(crate) fn build_fit_line(
-    color: Color32,
-    result: &crate::fit_display::SpectrumDisplay,
-    x_values: &[f64],
-    n_plot: usize,
-) -> Option<Line<'static>> {
-    let fitted = &result.report.as_ref()?.predicted;
-    let fit_points = x_values
-        .iter()
-        .zip(fitted)
-        .take(n_plot)
-        .filter_map(|(&x, &y)| nereids_analysis::plot_point(x, y))
-        .collect::<PlotPoints>();
-    Some(
-        Line::new(q::Series::Fit.name(), fit_points)
-            .width(1.25_f32)
-            .color(color),
-    )
-}
-
 /// Build an `Option<Resolution>` from the current resolution settings.
 ///
 /// Returns `Ok(None)` if resolution is disabled, `Ok(Some(..))` on success,

@@ -13,6 +13,7 @@ pub(super) fn fit(gui: &mut Gui) {
     );
     let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
     let f = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
+    f.degrees_of_freedom = 1;
     f.residuals.values = vec![Some(0.), None, Some(0.)];
     f.counts = Some(
         nereids_analysis::CountSpectra {
@@ -23,19 +24,28 @@ pub(super) fn fit(gui: &mut Gui) {
             expected_sample: vec![0.5, 3., 0.],
             densities: vec![],
             half_deviance: 8.,
-            degrees_of_freedom: 8,
+            degrees_of_freedom: 1,
             iterations: 1,
             observed_transmission: vec![],
             scaled_open: vec![],
         }
         .into(),
     );
+    let pair = f.counts.as_ref().unwrap();
+    let support = pair
+        .sample
+        .iter()
+        .zip(&pair.open)
+        .zip(&f.residuals.values)
+        .filter(|&((&s, &o), r)| r.is_some() && s + o > 0)
+        .count();
+    assert_eq!(f.degrees_of_freedom, support);
+    assert_eq!(pair.degrees_of_freedom, support);
     gui.run_steps(2);
-    gui.get_by_label_contains("High deviance. Deviance per degree of freedom is 2.00.");
+    gui.get_by_label_contains("High deviance. Deviance per degree of freedom is 16.00.");
     gui.get_by_label_contains("conditional mean 1.21, SD 1.152 · 12.84 SD above");
     let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
     let f = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
-    f.degrees_of_freedom = 1;
     let saved = f.termination.clone();
     for stop in [nereids_analysis::ROUNDOFF, nereids_analysis::SEARCH_STOP] {
         f.termination = stop.into();
@@ -54,7 +64,6 @@ pub(super) fn fit(gui: &mut Gui) {
         text.contains("conditional mean") && !text.contains("zero spread"),
         "{text}"
     );
-    f.degrees_of_freedom = 8;
     let s = &mut std::sync::Arc::make_mut(&mut f.provenance).settings;
     s.background_shapes[0] = Some(vec![1.; 3]);
     s.background_scales[0] = nereids_analysis::FitParameter::Fixed(1.);
@@ -73,6 +82,7 @@ pub(super) fn fit(gui: &mut Gui) {
     ] {
         let fit = gui.state_mut().state.pixel_fit_result.as_mut().unwrap();
         let report = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
+        report.degrees_of_freedom = 8;
         report.statistic = nereids_analysis::Statistic::ChiSquare(value);
         gui.run_steps(2);
         if value == 24. {
