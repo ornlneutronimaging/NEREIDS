@@ -49,7 +49,7 @@ use nereids_io::spectrum::SpectrumFormat;
 #[derive(Clone, Default)]
 pub(crate) struct Inputs {
     pub(crate) pending: Option<PathBuf>,
-    pub(crate) interrupted: Option<super::angles::Prompt>,
+    pub(crate) interrupted: Option<(super::angles::Prompt, Option<crate::jobs::PendingInput>)>,
     pub(crate) axis: Option<(PathBuf, nereids_io::spectrum::SpectrumUnit)>,
     pub(crate) format: Option<SpectrumFormat>,
     reload: bool,
@@ -67,6 +67,12 @@ impl Inputs {
         }
     }
 
+    pub(crate) fn show_question(&mut self, q: Self) {
+        self.pending = q.pending;
+        self.axis = q.axis;
+        self.reload = q.reload;
+    }
+
     pub(crate) fn choosing(&self) -> bool {
         self.pending.is_some() || self.axis.is_some() || self.reload
     }
@@ -80,8 +86,9 @@ fn start_choice(
     if crate::jobs::busy(state) {
         return;
     }
-    crate::jobs::start(state, op, load);
+    crate::jobs::resume_input(state, op, load);
     if state.job.is_some() {
+        state.pending_input = None;
         state.tiff.pending = None;
         state.tiff.axis = None;
         state.tiff.reload = false;
@@ -109,8 +116,12 @@ pub(super) fn choose_kind(ui: &mut egui::Ui, state: &mut AppState) -> bool {
         }
     }
     if ui.button("Cancel").clicked() {
+        state.pending_input = None;
         state.tiff.pending = None;
-        state.angles.prompt = state.tiff.interrupted.take();
+        if let Some((angle, pending)) = state.tiff.interrupted.take() {
+            state.angles.prompt = Some(angle);
+            state.pending_input = pending;
+        }
     }
     true
 }
@@ -187,6 +198,7 @@ pub(super) fn choose_format(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         if state.tiff.choosing() && ui.button("Cancel spectrum change").clicked() {
+            state.pending_input = None;
             state.tiff.axis = None;
             state.tiff.reload = false;
         }

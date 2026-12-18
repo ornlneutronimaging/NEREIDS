@@ -67,16 +67,7 @@ pub(super) fn ask(ui: &mut egui::Ui, s: &mut AppState) -> bool {
         }
     });
     if ui.button("Cancel").clicked() {
-        let beam = p.beam;
-        if !p.reload && !p.beam && !s.has_results() && s.sample_data.is_none() {
-            s.paused = Some(Operation::Nexus);
-        }
-        if beam && s.open_beam_data.is_none() {
-            s.hdf5_ob_path = None;
-            s.sources.beam = None;
-            s.angles.beam = Default::default();
-            s.units.clear_beam();
-        }
+        s.pending_input = None;
         s.angles.prompt = None;
         s.notices.info("Angle selection cancelled.".into());
         return true;
@@ -89,7 +80,7 @@ pub(super) fn ask(ui: &mut egui::Ui, s: &mut AppState) -> bool {
         } else {
             Operation::Nexus
         };
-        crate::jobs::start(s, op, move |state| {
+        crate::jobs::resume_input(s, op, move |state| {
             let Some(prompt) = state.angles.prompt.take() else {
                 return;
             };
