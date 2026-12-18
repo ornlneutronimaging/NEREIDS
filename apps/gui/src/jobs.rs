@@ -242,7 +242,7 @@ pub(crate) fn snapshot(s: &AppState) -> impl FnOnce() -> AppState + Send + 'stat
             let AppState {
                 $($field: _,)*
                 $($tool: _,)*
-                recovery: _, pending_changed: _, preview_spectrum: _, show_history_window: _,
+                recovery: _, pending_input: _, pending_changed: _, preview_spectrum: _, show_history_window: _,
                 show_analyze_fit_info: _, show_isotope_track_picker: _,
                 hidden_isotope_tracks: _, map_pixel_cache: _, expert: _, recent: _,
                 tool_origin: _, theme_preference: _, display: _, about: _,
@@ -300,7 +300,7 @@ fn commit(
         };
     }
     let destination = w.guided_step;
-    let notices = w.notices;
+    let notices = std::mem::take(&mut w.notices);
     let failed = notices.active.iter().any(|n| n.severity == Severity::Error);
     let partial = match op {
         Map => w.spatial_result.as_ref().is_some_and(|m| {
@@ -314,32 +314,26 @@ fn commit(
         Fetch => true,
         _ => false,
     };
-    if !failed && matches!(op, Nexus | Tiff) && w.units.defer_sample(w.hdf5_path.clone(), &w.angles)
+    if !failed
+        && matches!(op, Tiff | Beam | Nexus | Axis | Events)
+        && (w.units.asking() || w.angles.prompt.is_some() || w.tiff.question(op))
     {
+        let question = w.units.question(w.hdf5_path.as_deref());
+        let angle = w.angles.prompt.clone();
+        let tiff = w.tiff.clone();
+        let pending = PendingInput::capture(&w);
         return Box::new(move |s| {
-            s.units.defer_from(w.units);
-            s.angles.prompt = None;
-        });
-    }
-    let ask_angle = !failed && matches!(op, Tiff | Beam | Nexus);
-    if let Some(prompt) = w.angles.prompt.take_if(|_| ask_angle) {
-        return Box::new(move |s| {
-            s.angles.prompt = Some(prompt);
-            s.notices.route(notices.latest);
-        });
-    }
-    if !failed && matches!(op, Beam) && w.units.pending_beam.is_some() {
-        return Box::new(move |s| {
-            s.angles.prompt = None;
-            s.units = w.units;
-        });
-    }
-    if !failed && w.tiff.question(op) {
-        return Box::new(move |s| {
-            if op == Tiff && w.tiff.pending.is_some() && s.angles.prompt.is_some() {
-                w.tiff.interrupted = s.angles.prompt.take();
+            s.units.show_question(question);
+            if tiff.pending.is_some() && s.angles.prompt.is_some() {
+                s.tiff.interrupted = s.angles.prompt.take().map(|a| (a, s.pending_input.take()));
+            } else {
+                s.angles.prompt = angle;
             }
-            s.tiff = w.tiff;
+            s.tiff.show_question(tiff);
+            if s.angles.prompt.is_some() {
+                s.notices.route(notices.latest);
+            }
+            s.pending_input = Some(pending);
         });
     }
     let publish = !failed || partial;
@@ -491,6 +485,7 @@ fn commit(
                 if matches!(s.paused, Some(Tiff | Nexus | Axis | Beam | Events)) && !s.load_error {
                     s.paused = None;
                 }
+                s.pending_input = None;
                 s.history = Default::default();
                 s.cached_session = None;
                 s.unsaved = op != Open;
@@ -713,6 +708,8 @@ pub(crate) fn cancel(s: &mut AppState) -> bool {
     true
 }
 
+mod input;
+pub(crate) use input::{PendingInput, resume_input};
 mod fetch;
 pub(crate) use fetch::fetch;
 #[cfg(test)]

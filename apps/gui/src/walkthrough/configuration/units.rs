@@ -231,3 +231,24 @@ pub(super) fn invalid_start(gui: &mut Gui) {
     );
     assert_eq!(gui.state().state.event_tof_min_us, Some(2.));
 }
+
+pub(super) fn unlabelled_angles(path: &std::path::Path) {
+    let group = hdf5::File::create(path)
+        .unwrap()
+        .create_group("entry/histogram")
+        .unwrap();
+    group
+        .new_dataset::<f64>()
+        .shape([2, 2, 2, 2])
+        .create("counts")
+        .unwrap()
+        .write_raw(&[
+            10., 11., 10., 10., 10., 10., 10., 10., 9., 12., 20., 20., 20., 20., 20., 20.,
+        ])
+        .unwrap();
+    group
+        .new_dataset_builder()
+        .with_data(&[1., 3., 9.])
+        .create("time_of_flight")
+        .unwrap();
+}

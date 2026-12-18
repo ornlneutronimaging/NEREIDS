@@ -8,7 +8,7 @@ pub(crate) struct Choices {
     pub(crate) answers: [Option<nereids_io::project::SuppliedUnit>; 2],
     prompt: Option<(bool, Option<EventBinningParams>)>,
     pub(crate) pending_beam: Option<PathBuf>,
-    pending_sample: Option<(PathBuf, nereids_io::nexus::MultiAngleMode)>,
+    pending_sample: Option<PathBuf>,
     reload: bool,
 }
 
@@ -33,13 +33,7 @@ pub(super) fn ask(ui: &mut egui::Ui, state: &mut AppState) -> bool {
         .units
         .pending_beam
         .as_deref()
-        .or_else(|| {
-            state
-                .units
-                .pending_sample
-                .as_ref()
-                .map(|(p, _)| p.as_path())
-        })
+        .or_else(|| state.units.pending_sample.as_ref().map(PathBuf::as_path))
         .or_else(|| input(state, beam))
         .and_then(|p| state.units.answer(p, beam, params.is_some()))
     {
@@ -57,19 +51,8 @@ pub(super) fn ask(ui: &mut egui::Ui, state: &mut AppState) -> bool {
             }
         }
         if ui.button("Cancel").clicked() {
-            let changing = state.units.pending_sample.is_some()
-                || state.units.pending_beam.is_some()
-                || input(state, beam)
-                    .is_some_and(|p| state.units.answer(p, beam, params.is_some()).is_some());
+            state.pending_input = None;
             state.units.reset_prompt();
-            if beam && state.open_beam_data.is_none() {
-                state.hdf5_ob_path = None;
-                state.sources.beam = None;
-                state.angles.beam = Default::default();
-                state.units.clear_beam();
-            } else if !changing {
-                state.load_error = true;
-            }
         }
     });
     true
@@ -164,21 +147,25 @@ impl Choices {
         })
     }
 
-    pub(crate) fn defer_from(&mut self, next: Self) {
-        self.reset_prompt();
-        self.pending_sample = next.pending_sample;
-        self.prompt = next.prompt;
+    pub(crate) fn asking(&self) -> bool {
+        self.prompt.is_some()
     }
-    pub(crate) fn defer_sample(
-        &mut self,
-        path: Option<PathBuf>,
-        angles: &super::angles::Choices,
-    ) -> bool {
-        if matches!(self.prompt, Some((false, None))) && !self.reload {
-            self.pending_sample = path.map(|p| (p, angles.sample));
+
+    pub(crate) fn question(&self, sample: Option<&std::path::Path>) -> Self {
+        let mut q = self.clone();
+        if matches!(q.prompt, Some((false, None))) && !q.reload {
+            q.pending_sample = sample.map(|p| p.to_owned());
         }
-        self.pending_sample.is_some()
+        q
     }
+
+    pub(crate) fn show_question(&mut self, q: Self) {
+        self.prompt = q.prompt;
+        self.reload = q.reload;
+        self.pending_sample = q.pending_sample;
+        self.pending_beam = q.pending_beam;
+    }
+
     pub(crate) fn reset_prompt(&mut self) {
         self.pending_sample = None;
         self.pending_beam = None;
@@ -243,7 +230,7 @@ fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, u
         .units
         .pending_beam
         .clone()
-        .or_else(|| state.units.pending_sample.as_ref().map(|(p, _)| p.clone()))
+        .or_else(|| state.units.pending_sample.clone())
         .or_else(|| input(state, beam).map(std::path::Path::to_owned))
     else {
         return;
@@ -262,8 +249,8 @@ fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, u
     } else {
         Operation::Nexus
     };
-    crate::jobs::start(state, op, move |s| {
-        let replacement = s.units.pending_sample.take();
+    let replacement = state.units.pending_sample.clone();
+    crate::jobs::resume_input(state, op, move |s| {
         s.units.reset_prompt();
         let slot = beam as usize;
         s.units.answers[slot] = Some(nereids_io::project::SuppliedUnit {
@@ -285,8 +272,8 @@ fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, u
             Operation::Beam => super::on_hdf5_ob_picked(s, path, params.as_ref()),
             Operation::Events => crate::guided::bin::histogram_events(s),
             _ => {
-                if let Some((path, mode)) = replacement {
-                    super::angles::load_sample(s, path, mode);
+                if let Some(path) = replacement {
+                    super::angles::load_sample(s, path, s.angles.sample);
                 } else {
                     super::load_hdf5_histogram(s)
                 }

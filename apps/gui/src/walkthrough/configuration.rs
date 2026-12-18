@@ -373,7 +373,7 @@ pub(crate) fn replace_beam(dir: &std::path::Path) {
     let beam = dir.join("beam.h5");
     let other = dir.join("other.h5");
     std::fs::copy(&sample, &beam).unwrap();
-    std::fs::copy(&sample, &other).unwrap();
+    units::unlabelled_angles(&other);
     let mut gui = start();
     pick(&mut gui, "Open data", &sample);
     press(&mut gui, "Sum all angles");
@@ -395,8 +395,14 @@ pub(crate) fn replace_beam(dir: &std::path::Path) {
     dispatch(&mut gui, Role::Button, "Replace");
     number(&mut gui, "Angle index", 1.);
     dispatch(&mut gui, Role::Button, "Use this angle");
+    let pending = &gui.state().state;
+    assert_eq!(pending.hdf5_ob_path.as_ref(), Some(&beam));
+    assert_eq!(pending.angles.beam, nereids_io::nexus::MultiAngleMode::Sum);
+    assert!(pending.normalized.is_some());
+    dispatch(&mut gui, Role::Button, "µs");
     let s = &mut gui.state_mut().state;
     assert_eq!(s.hdf5_ob_path.as_ref(), Some(&other));
+    assert_eq!(s.open_beam_data.as_ref().unwrap().sum(), 141.);
     assert_eq!(s.open_beam_data.as_ref().unwrap()[[0, 0, 0]], 9.);
     assert_eq!(s.open_beam_tof_axis.as_deref().unwrap(), &[1., 3., 9.]);
     assert!(
