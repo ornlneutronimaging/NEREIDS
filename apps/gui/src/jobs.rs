@@ -433,7 +433,12 @@ fn commit(
                 crate::edits::checkpoint(s);
             }
             let stale = (s.fm_stale, s.detect_stale);
+            let prior = matches!(op, Nexus | Tiff | Beam | Events | Axis)
+                .then(|| crate::guided::load::Previous::read(s));
             update(s);
+            if let Some(previous) = prior {
+                previous.check_exposure(s);
+            }
             if matches!(op, Fetch | Normalize | Calibrate | Pulse) {
                 s.fm_stale |= stale.0;
                 s.detect_stale |= stale.1;

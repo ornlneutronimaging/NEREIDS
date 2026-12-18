@@ -91,13 +91,17 @@ pub(super) fn ask(ui: &mut egui::Ui, s: &mut AppState) -> bool {
                 state.angles.sample = mode;
             }
             match op {
-                Operation::Tiff => super::tiff::reload(state),
+                Operation::Tiff => super::tiff::continue_reload(state),
                 Operation::Beam => {
                     super::on_hdf5_ob_picked(state, prompt.path, None);
                 }
                 _ => load_sample(state, prompt.path, mode),
             }
         });
+        if s.job.is_some() {
+            s.angles.prompt = None;
+            s.pending_input = None;
+        }
     }
     true
 }
