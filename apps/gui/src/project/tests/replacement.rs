@@ -184,3 +184,40 @@ fn save_as(current: &Path) {
     assert!(s.confirm.is_none());
     assert_eq!(load_project(&new).unwrap().data_mode, "embedded");
 }
+
+pub(super) fn map_recovery(project: &mut ProjectSnapshot, path: &Path) {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use nereids_analysis::{counts_by_status, pixel_status};
+    let detail = "First start — iteration limit. Second start — iteration limit.";
+    let mut labels = vec![];
+    for failed in [false, true] {
+        let map = Arc::make_mut(project.reports.map.as_mut().unwrap());
+        map.held_bound_parameters = vec!["normalization coefficient 1".into()];
+        map.held_default_bound_parameters = map.held_bound_parameters.clone();
+        if failed {
+            map.status[[0, 0]] = pixel_status::CONVERGENCE;
+            map.status_counts = counts_by_status(&map.status).unwrap();
+            map.failure_messages.insert(0, detail.into());
+        }
+        save_project(path, project).unwrap();
+        let mut gui = Harness::builder()
+            .with_size([1024., 1200.])
+            .build_eframe(|cc| crate::app::NereidsApp::new(&cc.egui_ctx, None));
+        gui.state_mut().state.recovery = Some(Box::new(
+            recovery::Recovery::read(path, "Mask unavailable".into()).unwrap(),
+        ));
+        gui.run_steps(2);
+        gui.get_by_label("Map report").click_accesskit();
+        gui.run_steps(5);
+        if failed {
+            labels.push(gui.query_by_label_contains("Second start").is_some());
+        } else {
+            labels.push(
+                gui.query_by_label_contains("region fit reached a default limit")
+                    .is_some(),
+            );
+            labels.push(gui.query_by_label_contains("(held from region)").is_some());
+        }
+    }
+    assert_eq!(labels, [true; 3]);
+}

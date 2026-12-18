@@ -626,6 +626,7 @@ mod fit_input_tests {
 
     #[test]
     fn saved_input_choice_selects_pair_or_normalized_data() {
+        super::spectrum::check_gaps();
         use crate::state::{DataType, FittingType, SessionCache};
         dependence::check();
 

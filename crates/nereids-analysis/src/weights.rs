@@ -116,8 +116,8 @@ pub(crate) fn skipped(p: &Provenance) -> Option<String> {
 }
 
 pub(crate) fn replay(map: &MapReport, p: (usize, usize)) -> Option<String> {
-    map.checks(p.0, p.1)?
-        .weight_counts
+    map.checks(p.0, p.1)
+        .and_then(|c| c.weight_counts)
         .map(warning)
         .or_else(|| skipped(&map.provenance))
 }
@@ -146,9 +146,7 @@ pub(crate) fn map_warning(map: &MapReport) -> Option<String> {
         .collect();
     let n = counts.len();
     if n == 0 {
-        return (!map.pixel_checks.is_empty())
-            .then(|| skipped(&map.provenance))
-            .flatten();
+        return skipped(&map.provenance);
     }
     let (below, middle, _) = counts.select_nth_unstable_by(n / 2, f64::total_cmp);
     let median = if n.is_multiple_of(2) {

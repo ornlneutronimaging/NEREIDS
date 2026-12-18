@@ -208,6 +208,27 @@ pub(super) fn replay(data: &Dataset, isotopes: &Isotopes, map: &mut MapReport) {
             .join(" ")
             .contains("too narrow")
     );
+    let mut old = map.clone();
+    old.pixel_checks.clear();
+    old.weight_warning = None;
+    let p = Arc::make_mut(&mut old.provenance);
+    p.settings.path = FitPath::Transmission;
+    p.exposure = Some(RecordedExposure::Override(1.));
+    let weight = |a: Option<String>| a.is_some_and(|s| s.contains("not checked"));
+    let skipped =
+        weight(weights::replay(&old, (0, 0))) && weight(map_error_summary(&old).low_count_warning);
+    let caution = |m: &MapReport| {
+        map_error_summary(m)
+            .lines
+            .iter()
+            .any(|s| s.contains("stay there"))
+    };
+    assert!(!caution(&old));
+    old.estimates.get_mut("temperature").unwrap().bound[[0, 0]] = 2;
+    let conditional = caution(&old);
+    old.estimates.get_mut(&name).unwrap().standard_error[[0, 0]] = f64::NAN;
+    assert!(!caution(&old));
+    assert_eq!([skipped, conditional], [true, true]);
     map.pixel_checks.clear();
     map.estimates.get_mut(&name).unwrap().standard_error[(0, 0)] = f64::NAN;
     assert_eq!(map_error_summary(map).counts[&name]["unavailable"], 1);
