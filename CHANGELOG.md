@@ -22,9 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Counts calibration can fit a moderator burst or channel width from zero.
   A free width must retain a nonzero interval after restricting it to
-  nonnegative values and squaring. Counts fits reject a positive width start
-  or bound that rounds to zero when squared. A width at a bound has no
-  standard error.
+  nonnegative values and squaring. For a free moderator width, counts fits
+  reject a positive start or bound that rounds to zero when squared.
+  A width at a bound has no standard error.
   Gaussian timing and path widths can move away from zero in point
   transmission fits. Sampling a moderator response as a table keeps the
   delay spacing fixed as burst and channel widths approach zero.
