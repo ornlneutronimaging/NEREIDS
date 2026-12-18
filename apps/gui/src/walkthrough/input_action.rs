@@ -415,3 +415,152 @@ fn open_held_temperature() {
     restored.temperature_k = Some(412.5);
     assert_eq!(restored.unconfirmed_inputs().temperatures[1], None);
 }
+
+#[test]
+#[ignore = "slow: fits changed tabulated pulses through background jobs and project files"]
+fn refit_identity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut gui = fitted(root, false);
+    let s = &mut gui.state_mut().state;
+    let path = root.join("pulse.txt");
+    let write = |v| {
+        std::fs::write(
+            &path,
+            format!("header\n---\n100 0\n0 1\n0.01 {v}\n0.02 1\n"),
+        )
+        .unwrap();
+        Source::baseline(&path).unwrap()
+    };
+    let a = write(1);
+    s.resolution_enabled = true;
+    s.counts_settings.instrument = None;
+    s.transmission_settings.instrument = None;
+    assert!(crate::widgets::design::apply_resolution_file(
+        &mut s.resolution_mode,
+        path.clone(),
+        25.
+    ));
+    if let crate::state::ResolutionMode::Tabulated {
+        data: Some(tab), ..
+    } = &mut s.resolution_mode
+    {
+        std::sync::Arc::make_mut(tab).coverage =
+            nereids_physics::resolution::KernelCoverage::nearest();
+    }
+    let fit = |state: &mut AppState, selection| {
+        state.selected_pixel = Some((0, 0));
+        run(state, selection);
+        jobs::wait(state);
+        assert!(
+            !state.notices.latest.detail.contains("failed"),
+            "{}",
+            state.notices.latest.detail
+        );
+    };
+    fit(s, Selection::Pixel);
+    fit(s, Selection::Map);
+    let original = root.join("original.nrd.h5");
+    let saved = save(s, &original);
+    assert!(saved.sources.pulse.as_ref().unwrap().same_files(&a));
+    let b = write(2);
+    let open = |file: &Path| {
+        let mut state = AppState::default();
+        project::load_project_from_path(&mut state, file);
+        jobs::wait(&mut state);
+        assert!(state.has_results(), "{}", state.notices.latest.detail);
+        state
+    };
+    let mut other = open(&original);
+    other.rois = vec![crate::state::RoiSelection {
+        y_start: 0,
+        y_end: 1,
+        x_start: 0,
+        x_end: 1,
+    }];
+    fit(&mut other, Selection::Region);
+    let region = save(&other, &root.join("region.nrd.h5"));
+    assert!(region.sources.fit_pulse.unwrap().same_files(&b));
+    assert_eq!(
+        region.reports.fit.unwrap().provenance.settings.path,
+        nereids_analysis::FitPath::Counts
+    );
+    let _restore = crate::startup::supplied_transmission(&mut other);
+    fit(&mut other, Selection::Region);
+    fit(&mut other, Selection::Map);
+    let transmission = save(&other, &root.join("transmission.nrd.h5"));
+    assert!(transmission.sources.map_pulse.unwrap().same_files(&b));
+    let fit_record = transmission.reports.fit.unwrap();
+    assert_eq!(
+        fit_record.provenance.settings.path,
+        nereids_analysis::FitPath::Transmission
+    );
+    assert!(matches!(
+        fit_record.selection,
+        nereids_analysis::Selection::Region(_)
+    ));
+    other.reference.temperature_k = Some(300.);
+    other.reference_groups = crate::panel_settings::transmission(&other).spectrum.groups;
+    other.reference.densities = vec![Some(0.4)];
+    other.transmission_settings.spectrum.calibrate_time_zero = true;
+    crate::guided::analyze::calibrate_reference(&mut other);
+    jobs::wait(&mut other);
+    assert!(
+        other.calibration.is_some(),
+        "{}",
+        other.notices.latest.detail
+    );
+    let calibrated = save(&other, &root.join("calibrated.nrd.h5"));
+    assert!(
+        calibrated
+            .sources
+            .reference
+            .as_ref()
+            .unwrap()
+            .pulse
+            .as_ref()
+            .unwrap()
+            .same_files(&b)
+    );
+    assert!(calibrated.reports.calibration.unwrap().provenance.is_some());
+    assert!(
+        calibrated
+            .calibration
+            .unwrap()
+            .bounds
+            .iter()
+            .flatten()
+            .any(|v| v == "Undetermined")
+    );
+    let mut t = open(&original);
+    let no_refit = save(&t, &root.join("no-refit.nrd.h5"));
+    assert!(no_refit.sources.fit_pulse.unwrap().same_files(&a));
+    assert!(no_refit.sources.map_pulse.unwrap().same_files(&a));
+    fit(&mut t, Selection::Pixel);
+    let pixel = save(&t, &root.join("pixel.nrd.h5"));
+    assert!(
+        pixel.sources.fit_pulse.unwrap().same_files(&b),
+        "{}",
+        t.notices.latest.detail
+    );
+    assert!(pixel.sources.map_pulse.unwrap().same_files(&a));
+    fit(&mut t, Selection::Map);
+    let result = root.join("both.nrd.h5");
+    let both = save(&t, &result);
+    assert!(both.sources.map_pulse.unwrap().same_files(&b));
+    assert!(
+        !open(&result)
+            .notices
+            .latest
+            .detail
+            .contains("Source changed")
+    );
+    write(1);
+    assert!(
+        open(&result)
+            .notices
+            .latest
+            .detail
+            .contains("Source changed")
+    );
+}

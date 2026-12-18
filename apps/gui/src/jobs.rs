@@ -294,6 +294,9 @@ fn commit(
             Box::new(move |s:&mut AppState| {$(s.$field=$state.$field;)*}) as Apply
         }}
     }
+    macro_rules! publish_result {
+        ($($field:ident),*) => { apply!(w, sources, $($field),*) };
+    }
     macro_rules! publish_session {
         ($state:ident, [$($field:ident),*], $tools:tt) => {
             apply!($state, $($field),*)
@@ -341,15 +344,9 @@ fn commit(
         Box::new(|_| {})
     } else {
         match op {
-            Pixel | Region => apply!(w, pixel_fit_result, counts_pixel, last_fit_feedback),
+            Pixel | Region => publish_result!(pixel_fit_result, counts_pixel, last_fit_feedback),
             Inspect => apply!(w, map_pixel_cache),
-            Map => apply!(
-                w,
-                map_inputs,
-                map_pixel_cache,
-                spatial_result,
-                counts_spatial
-            ),
+            Map => publish_result!(map_inputs, map_pixel_cache, spatial_result, counts_spatial),
             Forward => apply!(
                 w,
                 fm_spectrum,
@@ -379,8 +376,7 @@ fn commit(
                 fm_resolution_mode,
                 detect_resolution_mode
             ),
-            Normalize | Calibrate => apply!(
-                w,
+            Normalize | Calibrate => publish_result!(
                 fm_stale,
                 detect_stale,
                 normalized,

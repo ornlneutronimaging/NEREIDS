@@ -424,6 +424,9 @@ impl Measurement {
 impl AppState {
     pub(crate) fn linked_sources(&self) -> nereids_io::project::sources::Sources {
         let mut links = self.sources.clone();
+        if self.calibration.is_none() {
+            links.reference = None;
+        }
         if self.pixel_fit_result.is_none() {
             links.fit_pulse = None;
         }
@@ -446,11 +449,28 @@ impl AppState {
         }
     }
 
-    pub(crate) fn fitted_pulse(&mut self, map: bool) {
-        let pulse = match &self.resolution_mode {
+    fn active_pulse(&self) -> Option<Arc<nereids_io::project::sources::Source>> {
+        if self.calibration.is_some() {
+            return self
+                .sources
+                .reference
+                .as_ref()
+                .map_or_else(|| self.sources.pulse.clone(), |r| r.pulse.clone());
+        }
+        match &self.resolution_mode {
             ResolutionMode::Tabulated { source, .. } if self.resolution_enabled => source.clone(),
             _ => None,
-        };
+        }
+    }
+
+    pub(crate) fn record_reference(&mut self) {
+        self.sources.pulse = self.active_pulse();
+        use nereids_io::project::sources::ReferenceSources;
+        self.sources.reference = Some(Arc::new(ReferenceSources::from(&self.sources)));
+    }
+
+    pub(crate) fn fitted_pulse(&mut self, map: bool) {
+        let pulse = self.active_pulse();
         self.sources.pulse = pulse.clone();
         if map {
             self.sources.map_pulse = pulse;

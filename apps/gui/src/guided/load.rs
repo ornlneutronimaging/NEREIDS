@@ -45,6 +45,7 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     state.tiff = Default::default();
     state.sources = nereids_io::project::sources::Sources {
         pulse: state.sources.pulse.clone(),
+        reference: state.sources.reference.clone(),
         ..Default::default()
     };
     state.clear_event_window();

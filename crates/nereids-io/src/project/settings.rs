@@ -320,7 +320,7 @@ fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
             || c.bounds
                 .iter()
                 .flatten()
-                .any(|s| s != "Lower" && s != "Upper")
+                .any(|s| !matches!(s.as_str(), "Lower" | "Upper" | "Undetermined"))
             || c.values.len() != n
             || c.bounds.len() != n
             || c.covariance.len() != n
