@@ -1818,7 +1818,7 @@ source = "Only the declared mask matches restored detector dimensions."
 
 ["nereids-gui::bin/nereids-gui::project::tests::test_declared_mask_must_match_data"]
 kind = "closed-form"
-source = "A declared mask must match the detector dimensions for project restore and normalization."
+source = "A declared mask must match the detector dimensions for project restore and normalization. Recovery distinguishes a regional limit from a fixed value and shows both failure reasons."
 
 ["nereids-gui::bin/nereids-gui::project::tests::independent_panel_settings_and_session_calibration"]
 kind = "closed-form"
