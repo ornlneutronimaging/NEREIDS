@@ -426,9 +426,21 @@ impl<'a> CrossSectionPlan<'a> {
                 }
             }
         }
+        self.append_resolved_poles(&mut lines)?;
+        Ok(lines)
+    }
+
+    /// Return resolved pole energies and natural widths in eV, including poles outside the window.
+    pub fn resolved_poles(&self) -> Result<Vec<(f64, f64)>, CrossSectionError> {
+        let mut lines = Vec::new();
+        self.append_resolved_poles(&mut lines)?;
+        Ok(lines)
+    }
+
+    fn append_resolved_poles(&self, lines: &mut Vec<(f64, f64)>) -> Result<(), CrossSectionError> {
         for range in &self.ranges {
             match &range.formalism {
-                Formalism::Limited(limited) => limited.features(&mut lines)?,
+                Formalism::Limited(limited) => limited.features(lines)?,
                 Formalism::Resolved(_) => {
                     for g in &range.data.l_groups {
                         lines.extend(g.resonances.iter().map(|r| {
@@ -442,7 +454,7 @@ impl<'a> CrossSectionPlan<'a> {
                 _ => {}
             }
         }
-        Ok(lines)
+        Ok(())
     }
 
     /// Evaluate energies in input order and report the first unsupported range.

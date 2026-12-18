@@ -619,7 +619,18 @@ pub(super) fn replay_widths() {
     for value in values {
         assert!((value - (-0.2f64).exp()).abs() < 1e-12);
     }
-    assert!(replay_with_support(&data, &cfg, 0, &[false; 3], &[-0.1, 0.1]).is_err());
+    for v in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let error = replay_with_support(&data, &cfg, 0, &[false; 3], &[v, 0.1]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            if v < 0. {
+                "Check the lengths and values of the transmission inputs."
+            } else {
+                "The estimate for burst width is outside its bounds."
+            }
+        );
+    }
+    replay_with_support(&data, &cfg, 0, &[false; 3], &[0., 0.]).unwrap();
 }
 
 pub(super) fn zero_point_width() {

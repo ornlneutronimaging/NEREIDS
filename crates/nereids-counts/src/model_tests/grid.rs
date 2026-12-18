@@ -481,6 +481,45 @@ pub(super) fn width_bounds() {
             flight_path_m: Parameter::fixed(25.),
             kernel,
         };
+        d.sample.fill(0);
+        let check = |initial, lower, upper| {
+            let mut trial = reference.clone();
+            let CalibrationKernel::Moderator(ref mut pulse) = trial.kernel else {
+                unreachable!()
+            };
+            pulse.shape[index] = Parameter {
+                initial,
+                lower,
+                upper,
+            };
+            calibrate_counts(&d, &trial, &cfg)
+        };
+        let invalid = "invalid parameter start or bounds";
+        let collapsed = "free width bounds must span a nonzero interval after squaring";
+        for (initial, lower, upper, message) in [
+            (-0.1, -1., 1., "widths must be nonnegative"),
+            (-0.1, 0., 1., invalid),
+            (f64::NAN, 0., 1., invalid),
+            (f64::INFINITY, 0., f64::INFINITY, invalid),
+            (f64::NEG_INFINITY, f64::NEG_INFINITY, 1., invalid),
+            (0., f64::NAN, 1., invalid),
+            (0., 0., f64::NAN, invalid),
+            (0., -1., 0., collapsed),
+            (0., 0., 1e-200, collapsed),
+        ] {
+            assert_eq!(
+                check(initial, lower, upper).unwrap_err().to_string(),
+                message
+            );
+        }
+        let held = check(0., 0., 0.).unwrap().0;
+        assert!(
+            held.values.is_empty()
+                && held.covariance_roles.is_empty()
+                && held.active_bounds.is_empty()
+        );
+        let varied = check(0., 0., f64::INFINITY).unwrap().0;
+        assert_eq!(varied.covariance_roles.len(), 1);
         for (sample, bound) in [
             (0, CalibrationBound::Lower),
             (10000, CalibrationBound::Upper),

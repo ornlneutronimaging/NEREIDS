@@ -10,6 +10,36 @@ fn reference() -> Vec<f64> {
 #[test]
 fn resonant_point_quadrature() {
     let res = Resolution::Gaussian(GaussianParams::new(25., 2.5, 0., 0.).unwrap());
+    for e in [-1., 0., 1., 2., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let err = working_grid(&[e, 1., 2.], &res, &[], 0).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "energies must be finite, positive and strictly increasing"
+        );
+        let err = FlightTimeGrid::new(&[2., e], 2, 0., 0.).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            if e.is_finite() {
+                "detector edges must increase strictly"
+            } else {
+                "detector edges must be finite"
+            }
+        );
+    }
+    let mut table = nereids_testref::fixtures::u238_single_resonance();
+    table.ranges.clear();
+    table.smooth.clear();
+    table.smooth.insert(
+        1,
+        nereids_endf::resonance::Tab1 {
+            boundaries: vec![3],
+            interp_codes: vec![2],
+            points: vec![(1., 10.), (2., 1.), (3., 10.)],
+        },
+    );
+    let plan = crate::xs::CrossSectionPlan::new(&table).unwrap();
+    assert_eq!(plan.features().unwrap(), [(2., 1.)]);
+    assert!(plan.resolved_poles().unwrap().is_empty());
     let energies = [9.92, 10., 10.08];
     let line = [(10., 0.16)];
     let profile = |e: &f64| 1. / (1. + ((e - 10.) / 0.08).powi(2));

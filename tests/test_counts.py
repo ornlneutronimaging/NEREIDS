@@ -15,14 +15,22 @@ def _isotope():
 
 def test_measured_edges_and_reference_only_geometry(tmp_path):
     counts = np.array([10, 20, 30, 40])
+    missing_edges = "Measured detector time-bin edges in microseconds are required."
     for edges in (None, [101, 102, 103, 104]):
-        with pytest.raises(nereids.CountsFitError, match="edges"):
+        with pytest.raises(nereids.CountsFitError) as exc:
             nereids.fit_counts(counts, counts, edges, [])
-    with pytest.raises(nereids.CountsFitError, match="edges"):
+        assert str(exc.value) == missing_edges
+    with pytest.raises(nereids.CountsFitError) as exc:
         nereids.fit_counts(counts, counts, energies=np.arange(4), isotopes=[])
-    with pytest.raises(nereids.CountsFitError, match="calibrate_counts"):
+    assert str(exc.value) == missing_edges
+    with pytest.raises(nereids.CountsFitError) as exc:
         nereids.fit_counts(counts, counts, np.arange(100, 105), [], fit_energy_scale=True)
+    assert str(exc.value) == "Use calibrate_counts to fit the energy scale on a reference sample."
 
+    gaussian_input = ("Supply starting Gaussian widths using delta_t_us (µs), delta_l_m (m) or delta_e_us (µs). "
+                      "At least one must be positive.")
+    moderator_input = ("Supply moderator shape as alpha_sqrt (µs⁻¹ eV⁻½), alpha_constant (µs⁻¹), beta (µs⁻¹), "
+                       "storage_fraction (dimensionless), burst_sigma_us (µs) and channel_fwhm_us (µs), in that order.")
     calibration = nereids.Calibration.from_dict(dict(t0_us=0., flight_path_m=10., gaussian=[0., 0., 0.], covariance_roles=[], values=[], active_bounds=[], covariance=[]))
     spectrum = np.array([100])
     cube = spectrum[:, None, None]
@@ -35,38 +43,43 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
          (nereids.fit_transmission, nereids.calibrate_transmission)),
     ]:
         for family, units, empty, n in [
-            ("gaussian", r"delta_t_us .*µs.*delta_l_m .*m.*delta_e_us .*µs", [], 3),
-            ("moderator", r"alpha_sqrt .*eV⁻½.*alpha_constant .*µs⁻¹.*beta .*µs⁻¹.*storage_fraction .*dimensionless.*burst_sigma_us .*µs.*channel_fwhm_us .*µs", {}, 6),
+            ("gaussian", gaussian_input, [], 3),
+            ("moderator", moderator_input, {}, 6),
         ]:
             for function in functions:
-                with pytest.raises(nereids.AnalysisError, match=units):
+                with pytest.raises(nereids.AnalysisError) as exc:
                     function(*args, family=family, t0_us=0., flight_path_m=10., c=1. if path == "counts" else None)
+                assert str(exc.value) == units
             settings = nereids.analysis.FitSettings(path)
             zeros = [nereids.analysis.Param.fixed(0.)] * n
             for params in [empty, zeros if n == 3 else dict(shape=zeros, energy_bounds=[1., 10.], grid_shape=[2, 32])]:
                 settings.instrument = {family.title(): params}
-                with pytest.raises(nereids.AnalysisError, match=units):
+                with pytest.raises(nereids.AnalysisError) as exc:
                     nereids.analysis.fit(data, nereids.analysis.Selection.pixel(0, 0), [], settings)
+                assert str(exc.value) == units
     for fit, args in [(nereids.fit_counts, (spectrum, spectrum, [100., 101.], [])),
                       (nereids.map_counts, (cube, cube, [100., 101.], [])),
                       (nereids.fit_transmission, ([100.], [1.], [.01], [])),
                       (nereids.map_transmission, ([100.], cube, cube, []))]:
         for conflict in ({"t0_us": 0.}, {"flight_path_m": 10.}, {"delta_t_us": 0.},
                          {"delta_e_us": 0.}, {"delta_l_m": 0.}, {"resolution": object()}):
-            with pytest.raises(ValueError, match="specify a calibration or instrument parameters"):
+            with pytest.raises(ValueError) as exc:
                 fit(*args, calibration=calibration, **conflict)
+            assert str(exc.value) == "specify a calibration or instrument parameters"
     for fit, args in [(nereids.calibrate_counts, (spectrum, spectrum, [100., 101.], [])),
                       (nereids.calibrate_transmission, ([100.], [1.], [.01], []))]:
-        with pytest.raises(ValueError, match="known free-gas effective temperature"):
+        with pytest.raises(ValueError) as exc:
             fit(*args, t0_us=0., flight_path_m=10., fit_temperature=True)
+        assert str(exc.value) == "Reference calibration requires a known free-gas effective temperature."
 
     gaussian = _counts_calibration(flight_path_m=10., delta_t_us=.6, delta_l_m=.01, delta_e_us=.7)
     assert gaussian["gaussian"] == pytest.approx([.6, .01, .7])
     path_only = _counts_calibration(flight_path_m=10., delta_t_us=0., delta_l_m=.01)
     assert path_only["gaussian"] == [0., .01, 0.]
     assert path_only["covariance_roles"] == ["TimeZero"]
-    with pytest.raises(nereids.AnalysisError, match="starting Gaussian"):
+    with pytest.raises(nereids.AnalysisError) as exc:
         _counts_calibration(flight_path_m=10., delta_t_us=(0., 0., 1.), delta_l_m=.01)
+    assert str(exc.value) == "Supply a positive starting Gaussian time width in microseconds."
     import h5py
     project_path = Path(__file__).resolve().parents[1] / "crates/nereids-io/tests/data/project-v21.h5"
     with h5py.File(project_path) as project:
@@ -93,10 +106,12 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     explicit, _ = nereids.calibrate_transmission(times, reference.predicted, sigma, shape=(1., 0.), **pulse)
     assert table_fit.covariance_roles == ["time origin", "flight path", "width scale", "width exponent"]
     assert table_fit.as_dict() == explicit.as_dict()
-    with pytest.raises(nereids.AnalysisError, match="starting Gaussian"):
+    with pytest.raises(nereids.AnalysisError) as exc:
         _counts_calibration(flight_path_m=10., family="gaussian")
-    with pytest.raises(nereids.AnalysisError, match="Free at least one"):
+    assert str(exc.value) == gaussian_input
+    with pytest.raises(nereids.AnalysisError) as exc:
         _counts_calibration(flight_path_m=10., t0_us=(0.,)*3)
+    assert str(exc.value) == "Free at least one geometry or pulse parameter for calibration."
 
 
 def _counts_calibration(t0_us=(0., -.2, .2), **instrument):
@@ -115,6 +130,52 @@ def test_moderator_roles():
         flight_path_m=10., family="moderator", grid=(1., 200., 2, 400), normalization=(1.,0.,0.),
         shape=[(.2, .1, .3), 1., .25, .25, 0., 0.])
     assert fitted["covariance_roles"] == ["TimeZero", "AlphaSqrt"]
+
+    edges = np.arange(100., 105.01, .5)
+    isotopes = [(_isotope(), .00015)]
+    settings = dict(family="moderator", temperature_k=0., flight_path_m=10.,
+                    grid=(5., 300., 2, 32), c=1., nodes_per_bin=8, pre_origin_limit=1e-10)
+    shape = [.48, .27, .2, 0., 0., 0.]
+    opened, sample = nereids.predict_counts(edges, 1e9 * np.diff(edges), isotopes,
+                                             fix_densities=True, shape=shape, t0_us=0., **settings)
+
+    def fit(width):
+        shape[4] = width
+        cal, _ = nereids.calibrate_counts(np.floor(sample), np.floor(opened), edges, isotopes,
+                                           t0_us=(.001, -.1, .1), shape=shape, **settings)
+        return cal.as_dict()
+
+    assert fit(0.)["covariance_roles"] == ["TimeZero"]
+    for upper in [1., np.inf]:
+        record = fit((0., 0., upper))
+        assert record["covariance_roles"] == ["TimeZero", "BurstSigma"]
+        assert len(record["values"]) == len(record["active_bounds"]) == len(record["covariance"]) == 2
+    finite = "Supply finite numbers and valid analysis fields."
+    for width, message in [
+        ((-.1, -1., 1.), "Choose nonnegative moderator widths."),
+        ((-.1, 0., 1.), "Choose finite starts inside the bounds for instrument parameters."),
+        ((np.nan, 0., 1.), finite), ((np.inf, 0., np.inf), finite), ((-np.inf, -np.inf, 1.), finite),
+        ((0., np.nan, 1.), finite), ((0., 0., np.nan), finite),
+    ]:
+        with pytest.raises(nereids.AnalysisError) as exc:
+            fit(width)
+        assert str(exc.value) == message
+    for width in [(0., -1., 0.), (0., 0., 1e-200)]:
+        with pytest.raises(nereids.AnalysisError) as exc:
+            fit(width)
+        assert exc.value.summary == "Check the counts and fit settings."
+        assert exc.value.detail == "free width bounds must span a nonzero interval after squaring"
+
+    for edge in [-1., 0., np.nan, np.inf, -np.inf, 99., 100., 103.]:
+        with pytest.raises(nereids.AnalysisError) as exc:
+            nereids.predict_counts([100., edge, 102.], [100., 100.], isotopes, fix_densities=True,
+                                    t0_us=0., flight_path_m=10., c=1., family="none", temperature_k=0.)
+        if edge in (99., 100., 103.):
+            assert exc.value.summary == "Check the counts and fit settings."
+            assert exc.value.detail == "included detector times must be positive and increasing"
+        else:
+            message = "The fit window contains no usable bins. Widen the fit window." if np.isfinite(edge) else finite
+            assert str(exc.value) == message
 
 
 def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):

@@ -500,6 +500,12 @@ fn fit_reference(
             p.initial = p.initial.powi(2);
             p.lower = p.lower.max(0.).powi(2);
             p.upper = p.upper.powi(2);
+            p.validate()?;
+            if !p.free() {
+                return Err(CountsError::InvalidInput(
+                    "free width bounds must span a nonzero interval after squaring",
+                ));
+            }
         }
     }
     let mut start: Vec<_> = geometry.iter().map(|p| p.initial).collect();
