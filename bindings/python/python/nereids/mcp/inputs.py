@@ -1,9 +1,30 @@
 import numpy as np
 
+from ..analysis import _boolean_mask
+
+
+def masks_from_inputs(meta, arrays, options, used):
+    key = meta.get("mask_key", "dead_pixels" if "dead_pixels" in arrays else "pixel_mask")
+    masks = [_boolean_mask(section[name], f"{owner}.{name}") for owner, section, name in (
+        ("data", meta, "dead_pixels"), ("data", meta, "pixel_mask"), ("fit", options, "dead_pixels")
+    ) if name in section]
+    if len(masks) + ("mask_key" in meta) > 1:
+        raise ValueError("Choose one of data.mask_key, data.dead_pixels, data.pixel_mask or fit.dead_pixels.")
+    if not masks and key in arrays:
+        used["mask_key"] = key
+        masks.append(_boolean_mask(arrays[key], key))
+    options["dead_pixels"] = masks[0] if masks else None
+    for name in ("excluded", "region_mask", "detected_pixels"):
+        if name in options:
+            options[name] = _boolean_mask(options[name], f"fit.{name}")
+    if "detected_pixels" not in options:
+        detected = meta.get("detected_dead_pixels", arrays.get("detected_dead_pixels"))
+        options["detected_pixels"] = _boolean_mask(detected, "data.detected_dead_pixels")
+
 
 def declared_mask(sample, beam, inline):
     masks = [sample.dead_pixels, beam.dead_pixels, inline]
-    masks = [np.asarray(m, dtype=bool) for m in masks if m is not None]
+    masks = [_boolean_mask(m, "data.dead_pixels") for m in masks if m is not None]
     if any(m.shape != sample.counts.shape[1:] for m in masks):
         raise ValueError("Pixel masks must match the detector dimensions.")
     return np.logical_or.reduce(masks) if masks else None
@@ -29,6 +50,12 @@ def text_columns(table, meta, used):
 
 
 def count_roles(meta, arrays, options):
+    if "proton_charges" in options:
+        pair = options["proton_charges"]
+        if (not isinstance(pair, (list, tuple)) or len(pair) != 2
+                or any(type(v) not in (float, int) or not 0 < v <= np.finfo(float).max for v in pair)):
+            raise ValueError("Supply two positive finite numbers in fit.proton_charges, sample then open beam.")
+        options["proton_charges"] = tuple(pair)
     ratios = []
     for source, key in [(meta, "pc_ratio"), (arrays, "pc_ratio"), (options, "c")]:
         if source.get(key) is None:

@@ -130,6 +130,8 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
             open_beam_background_shape=None, open_beam_background_scale=None, sample_background_shape=None,
             sample_background_scale=None, unweighted=False, energies_ev=None, proton_charges=None,
             detect_pixels=None, selection=None, nominal_time=None, nominal_path=None, endf_library=None):
+    excluded = a._boolean_mask(excluded, "excluded")
+    dead_pixels = a._boolean_mask(dead_pixels, "dead_pixels")
     counts = path == "counts"
     calibrating = mode == "calibrate"
     if counts and other is None:
@@ -205,9 +207,9 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
     spec.energy_range_ev = fit_energy_range
     if excluded is not None:
         if mode == "map" and np.ndim(excluded) == 3:
-            settings._pixel_exclusions = np.asarray(excluded, dtype=bool)
+            settings._pixel_exclusions = excluded
         else:
-            spec.excluded = np.asarray(excluded, dtype=bool)
+            spec.excluded = excluded
     if background is not None:
         settings.background = [_parameter(v) for v in background]
     settings.background_shapes = [open_beam_background_shape, sample_background_shape]
@@ -229,7 +231,7 @@ def prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, init
         names = ("normalization", "background", "temperature")
         if set(region_parameters) - set(names):
             raise _input("Unknown regional nuisance parameter.")
-        settings.region_nuisance = dict(included=a._mask(region_mask), **{k: k in region_parameters for k in names})
+        settings.region_nuisance = dict(included=a._mask(region_mask, "region_mask"), **{k: k in region_parameters for k in names})
     if selection is None:
         selection = Selection.region([]) if mode == "map" else Selection.pixel(0, 0)
     return data, selection, items, settings, calibration
