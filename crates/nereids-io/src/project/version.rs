@@ -193,6 +193,7 @@ fn known_attr(group: &str, name: &str) -> bool {
             name,
             "sample_path" | "open_beam_path" | "spectrum_path" | "hdf5_path" | "hdf5_ob_path"
         ),
+        "/intermediate" => name == "detect_pixels",
         "/intermediate/detected_dead_pixels" => name == "format_version",
         "/results" => matches!(
             name,
@@ -241,7 +242,10 @@ fn known_dataset(parent: &str, key: &str, rank: usize, version: &str) -> bool {
             "/results/single_fit",
             "densities" | "uncertainties" | "background" | "baseline" | "isotope_labels",
         ) => rank == 1,
-        ("/intermediate", "dead_pixels" | "detected_dead_pixels")
+        (
+            "/intermediate",
+            "dead_pixels" | "sample_dead_pixels" | "beam_dead_pixels" | "detected_dead_pixels",
+        )
         | (
             "/results",
             "chi_squared" | "converged" | "temperature" | "temperature_uncertainty" | "anorm",

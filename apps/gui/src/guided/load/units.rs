@@ -358,6 +358,25 @@ pub(super) fn histogram_units(root: &std::path::Path) {
         assert_eq!(s.axis.values, [1000., 2000., 3000.]);
         assert!(s.open_beam_data.is_some());
     }
+    let labelled = root.join("labelled-beam.h5");
+    std::fs::copy(&path, &labelled).unwrap();
+    hdf5::File::open_rw(&labelled)
+        .unwrap()
+        .dataset("entry/histogram/time_of_flight")
+        .unwrap()
+        .new_attr::<hdf5::types::VarLenUnicode>()
+        .create("units")
+        .unwrap()
+        .write_scalar(&"ns".parse::<hdf5::types::VarLenUnicode>().unwrap())
+        .unwrap();
+    let mut mixed = crate::jobs::snapshot(&pair)();
+    mixed.hdf5_ob_path = Some(labelled);
+    super::tiff::reload(&mut mixed);
+    assert!(
+        !mixed.notices.latest.detail.contains("Clear open beam"),
+        "{}",
+        mixed.notices.latest.detail
+    );
     let cache = crate::state::SessionCache::from_state(&pair).unwrap();
     hdf5::File::open_rw(&path)
         .unwrap()
@@ -456,6 +475,7 @@ impl Choices {
 }
 
 pub(super) fn invalidate_beam(s: &mut AppState) {
+    s.beam_dead_pixels = None;
     s.dead_pixels = s.file_dead_pixels.clone();
     s.detected_dead_pixels = None;
     s.detected_total = None;
@@ -560,12 +580,16 @@ pub(super) fn replacement(root: &std::path::Path) {
 
 pub(super) fn mismatch(s: &mut AppState, error: nereids_io::error::IoError) {
     if matches!(error, nereids_io::error::IoError::EdgeMismatch { .. }) {
+        let mut detail = format!("{error}. {}", s.units.summary(s));
+        if s.input_mode == InputMode::Hdf5Histogram && s.units.answers.iter().all(Option::is_some) {
+            detail.push_str(" To correct both units, select Clear open beam, change the sample unit, then choose the open beam and enter its unit.");
+        }
         s.notices.error(
             Operation::Beam,
             error
                 .summary_for(nereids_io::error::DataSource::OpenBeam)
                 .into(),
-            format!("{error}. {}", s.units.summary(s)),
+            detail,
             Operation::Beam.file_action(),
         );
     } else {

@@ -127,6 +127,7 @@ macro_rules! session {
                 normalized,
                 dead_pixels,
                 file_dead_pixels,
+                beam_dead_pixels,
                 detect_pixels,
                 detected_dead_pixels,
                 detected_total,

@@ -41,6 +41,7 @@ pub(super) fn state_from_snapshot(
     state.axis.values.clear();
     state.dead_pixels = None;
     state.file_dead_pixels = None;
+    state.beam_dead_pixels = None;
     state.detected_dead_pixels = None;
     state.detected_total = None;
     state.fm_spectrum = None;
@@ -464,7 +465,8 @@ pub(super) fn state_from_snapshot(
             detected = None;
         }
     }
-    state.file_dead_pixels = snap.dead_pixels;
+    (state.file_dead_pixels, state.beam_dead_pixels) = (snap.dead_pixels, snap.beam_dead_pixels);
+    state.detect_pixels = snap.detect_pixels.unwrap_or(state.detect_pixels);
     state.set_detected_dead_pixels(detected)?;
 
     let mut detected_count = None;

@@ -298,16 +298,25 @@ pub(super) fn write_intermediate(file: &hdf5::File, snap: &ProjectSnapshot) -> R
             .map_err(|e| hdf5_err("/intermediate/energies", e))?;
     }
 
-    if let Some(ref dp) = snap.dead_pixels {
-        let shape = [dp.shape()[0], dp.shape()[1]];
-        if !shape.contains(&0) {
-            let data: Vec<u8> = dp.iter().map(|&b| u8::from(b)).collect();
+    if let Some(detect) = snap.detect_pixels {
+        write_bool_attr(&inter, "detect_pixels", detect)?;
+    }
+    let sample = snap.dead_pixels.as_ref();
+    let beam = snap.beam_dead_pixels.as_ref();
+    let union = crate::reduce::combine_masks(sample, beam)?;
+    for (name, mask) in [
+        ("dead_pixels", union.as_ref()),
+        ("beam_dead_pixels", beam),
+        ("sample_dead_pixels", beam.and(sample)),
+    ] {
+        if let Some(mask) = mask.filter(|m| !m.is_empty()) {
+            let data: Vec<_> = mask.iter().copied().map(u8::from).collect();
             inter
                 .new_dataset::<u8>()
-                .shape(shape)
-                .create("dead_pixels")
+                .shape(mask.shape())
+                .create(name)
                 .and_then(|ds| ds.write_raw(&data))
-                .map_err(|e| hdf5_err("/intermediate/dead_pixels", e))?;
+                .map_err(|e| hdf5_err(name, e))?;
         }
     }
 

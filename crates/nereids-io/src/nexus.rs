@@ -493,6 +493,12 @@ pub fn load_nexus_events_at_origin(
     }
 
     let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us, origin_us)?;
+    if !origin_us.is_finite() || tof_edges_us[0] <= origin_us {
+        return Err(IoError::InvalidParameter(
+            "The time origin must be finite and earlier than the first corrected event edge."
+                .into(),
+        ));
+    }
     let flight_path_m = read_f64_attr(&neutrons, "flight_path_m")
         .or_else(|| read_f64_attr(&entry, "flight_path_m"));
 
