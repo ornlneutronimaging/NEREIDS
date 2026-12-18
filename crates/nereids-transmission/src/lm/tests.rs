@@ -682,7 +682,7 @@ fn exact_straight_line() {
 }
 
 #[test]
-fn relative_step_uphill_bound() {
+fn component_step_and_statistical_loss_limits() {
     retained_cases();
     curvature::component_steps();
     for jump in [2e-9, 1e-3] {

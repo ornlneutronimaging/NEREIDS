@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 import nereids
-from nereids.analysis import defaults, fit, map as fit_map, spectrum
+from nereids.analysis import SpectrumData, _json, defaults, fit, map as fit_map
 from nereids._adapters import detector_selection, prepare, legacy_fit, legacy_map
 
 from .manifest import (
@@ -302,13 +302,19 @@ def _inputs(base, manifest, spatial, max_pixels=None):
     return args, names, path, input_kind, edges, fit_config, keep, crop
 
 
+def _fit_observations(args, *, spatial=False):
+    data, selection, _, settings, calibration = args
+    energies, observed = data._data.fit_observations(
+        _json(settings), calibration, None if spatial else _json(selection))
+    return np.asarray(energies), None if spatial else SpectrumData(**observed)
+
+
 def _process_single_spectrum(base, manifest, output_dir):
     args, names, data_path, *_ = _inputs(base, manifest, False)
     result = legacy_fit(fit(*args))
+    energies, observed = _fit_observations(args)
     if output_dir is None:
         return {}
-    observed = spectrum(*args[:2])
-    energies = args[0].energies_ev
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
     limit = result._report.provenance.scattering_limit
@@ -316,7 +322,7 @@ def _process_single_spectrum(base, manifest, output_dir):
         result_npz,
         **({"scattering_warning": limit.warning} if limit is not None else {}),
         energies_ev=energies,
-        transmission=observed.values,
+        transmission=np.where(observed.missing, np.nan, observed.values),
         uncertainty=observed.uncertainty,
         fitted_densities=np.asarray(result.densities),
         density_uncertainties=np.asarray(result.uncertainties, dtype=float),
@@ -339,9 +345,9 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
     args, names, path, input_kind, edges, fit_config, keep, crop = _inputs(base, manifest, True, max_pixels)
     data = args[0]
     result = legacy_map(fit_map(*args), keep, data)
+    energies, _ = _fit_observations(args, spatial=True)
     if output_dir is None:
         return {}
-    energies = data.energies_ev
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
     arrays_to_save: dict[str, Any] = {

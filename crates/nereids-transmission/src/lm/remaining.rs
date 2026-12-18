@@ -116,14 +116,9 @@ impl Trial {
         roundoff: f64,
         residuals: &[f64],
     ) -> Option<Termination> {
-        let loss = if step_size {
-            64. * (roundoff + f64::EPSILON * self.cost)
-        } else {
-            self.loss_limit(statistical, roundoff, residuals)
-        };
-        if !(-loss..=roundoff).contains(&self.reduction) {
-            return None;
-        }
+        let accepts = |loss: f64| (-loss..=roundoff).contains(&self.reduction);
+        let step_size = step_size && accepts(64. * (roundoff + f64::EPSILON * self.cost));
+        let statistical = statistical.filter(|&t| accepts(self.loss_limit(t, roundoff, residuals)));
         match (statistical, step_size) {
             (Some(t), true) if t < roundoff => Some(Termination::StepSize),
             (Some(_), _) => Some(Termination::Statistical),
@@ -132,7 +127,7 @@ impl Trial {
         }
     }
 
-    fn loss_limit(&self, statistical: Option<f64>, roundoff: f64, residuals: &[f64]) -> f64 {
+    fn loss_limit(&self, statistical: f64, roundoff: f64, residuals: &[f64]) -> f64 {
         // Only changed rows can lose precision in a difference of squared residuals.
         let changed: f64 = self
             .residuals
@@ -141,7 +136,7 @@ impl Trial {
             .filter(|(a, b)| a != b)
             .map(|(a, _)| a * a)
             .sum();
-        roundoff + statistical.unwrap_or(0.).min(1e-4) + 64. * f64::EPSILON * changed
+        roundoff + statistical.min(1e-4) + 64. * f64::EPSILON * changed
     }
 
     pub(super) fn short_descent(

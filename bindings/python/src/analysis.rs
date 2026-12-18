@@ -386,6 +386,30 @@ impl _Dataset {
         Ok(d)
     }
 
+    fn fit_observations(
+        &self,
+        py: Python<'_>,
+        settings: &str,
+        calibration: Option<PyCalibration>,
+        selection: Option<&str>,
+    ) -> PyResult<Py<PyAny>> {
+        let (energies, data) = analysis::fit_observations(
+            &self.0,
+            &parse(settings)?,
+            calibration.as_ref().map(|c| &c.inner),
+            selection.map(parse).transpose()?.as_ref(),
+        )
+        .map_err(error)?;
+        let observed = if let Some(data) = data {
+            let d = record(py, &data)?;
+            d.set_item("uncertainty", data.uncertainty)?;
+            Some(d)
+        } else {
+            None
+        };
+        (energies, observed).into_py_any(py)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run(
         &self,

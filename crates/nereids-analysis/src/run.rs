@@ -202,26 +202,14 @@ impl<'a> Inputs<'a> {
                 ));
             }
         }
-        let reason = requires_flight_path(dataset, settings)
-            .or(calibration.map(|_| FlightPathReason::Calibration));
-        if let Some(message) = reason.and_then(|r| r.missing(dataset.geometry)) {
-            return Err(AnalysisError::Geometry(message.into()));
-        }
-        let scale = energy_scale(dataset.geometry, reason.is_some())?;
-        let measured = calibration.map_or(scale, |c| c.energy_scale);
+        let (scale, axis) = axis::configured_axis(dataset, settings, calibration)?;
         let axis::FitAxis {
             times,
             edges,
             excluded,
             light_time_note,
             ..
-        } = axis::fit_axis(
-            &dataset.axis,
-            scale,
-            measured,
-            &settings.spectrum.excluded,
-            settings.spectrum.energy_range_ev,
-        )?;
+        } = axis;
         let spec = &settings.spectrum;
         if settings.path == FitPath::Transmission && spec.groups.is_empty() {
             return Err(AnalysisError::Input(

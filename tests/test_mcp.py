@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("fastmcp")
 from nereids.mcp import server
-from scripts.reference_flight import time_at
+from scripts.reference_flight import energy_at, time_at
 
 
 IRON = {"isotope": "Fe-56", "initial_density": 0., "synthetic_resonance": {
@@ -37,6 +37,7 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         with pytest.raises(ValueError, match=r"Be-10 .*JEFF-3.3.*JENDL-5"):
             server.load_endf("Be-10", library="jeff3.3")
     if "transmission" in cases:
+        _check_calibrated_export(tmp_path)
         _check_cube_mean(tmp_path, monkeypatch)
         _check_tiff_frame_order(tmp_path, monkeypatch)
         _check_nexus_flight_path(tmp_path, monkeypatch)
@@ -51,6 +52,58 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         width = dict(kind="gaussian", flight_path_m=10., delta_t_us=.12, delta_l_m=.01)
         broad = server.compute_transmission("Fe-56", .00015, **grid, resolution=width)
         assert not np.allclose(direct["transmission"], broad["transmission"])
+
+
+def _check_calibrated_export(root):
+    calibration = dict(t0_us=.005, flight_path_m=25., gaussian=[0., 0., 0.],
+                       covariance_roles=[], values=[], active_bounds=[], covariance=[])
+    config = dict(isotopes=[IRON], data=dict(kind="counts", path="early.npz", pc_ratio=1.,
+                                            flight_path_m=25., delay_us=0.),
+                  fit=dict(fix_densities=True, temperature_k=0., calibration=calibration,
+                           normalization=[[1., .1, 2.], 0., 0.]))
+    manifest = root / "analysis.json"
+    expected = energy_at(np.array([100.5, 101.5, 102.5]) - .005)
+    for mode, first in [("single_spectrum", np.nan), ("density_map", 80.), ("density_map", np.nan)]:
+        if mode == "density_map" and np.isnan(first):
+            config["data"]["detect_pixels"] = False
+        manifest.write_text(json.dumps(dict(config, mode=mode)))
+        shape = (4,) if mode == "single_spectrum" else (4, 1, 1)
+        sample = np.full(shape, 45.)
+        sample[0] = first
+        np.savez(root / "early.npz", sample_counts=sample, open_beam_counts=np.full(shape, 100),
+                 tof_edges_us=[.086, 100., 101., 102., 103.])
+        before = set(root.glob("output/nereids_fit_*"))
+        validation = server.validate_resonance_dataset(str(manifest))
+        assert validation["valid"], (mode, validation)
+        assert server.process_resonance_dataset(str(manifest), dry_run=True)["success"]
+        assert set(root.glob("output/nereids_fit_*")) == before
+        run = server.process_resonance_dataset(str(manifest))
+        assert run["success"], run
+        saved = json.loads(Path(run["summary_json"]).read_text())["results"]
+        assert "1 detector bin" in saved["provenance"]["light_time_note"]
+        np.testing.assert_allclose(saved["energy_range_ev"], [expected[-1], expected[0]])
+        with np.load(run["results"]["output_npz"]) as archive:
+            np.testing.assert_allclose(archive["energies_ev"], np.r_[np.nan, expected])
+            if mode == "single_spectrum":
+                np.testing.assert_allclose(archive["transmission"], [np.nan, .45, .45, .45])
+                assert np.isposinf(archive["uncertainty"][0])
+                assert np.isfinite(archive["uncertainty"][1:]).all()
+            else:
+                assert saved["n_converged"] == 1
+    del config["data"]["detect_pixels"], config["fit"]["calibration"]
+    config.update(mode="single_spectrum", resolution="none")
+    config["fit"].update(excluded=[False, True, False, False, False], fit_energy_range=[1., 350.])
+    np.savez(root / "early.npz", sample_counts=[np.nan, np.nan, 45., 45., 45.],
+             open_beam_counts=[100] * 5, tof_edges_us=[90., 95., 100., 101., 102., 103.])
+    manifest.write_text(json.dumps(config))
+    result = server.process_resonance_dataset(str(manifest))
+    assert result["success"], result
+    with np.load(result["results"]["output_npz"]) as archive:
+        np.testing.assert_allclose(archive["transmission"], [np.nan, np.nan, .45, .45, .45])
+        assert np.isnan(archive["energies_ev"][:2]).all()
+    del config["fit"]["excluded"]
+    manifest.write_text(json.dumps(config))
+    assert not server.validate_resonance_dataset(str(manifest))["valid"]
 
 
 def _check_publication(root, mode, failure, monkeypatch):
@@ -316,6 +369,7 @@ def _check_manifest(tmp_path, case, monkeypatch):
 
 
 def _check_cube_mean(tmp_path, monkeypatch):
+    from nereids.analysis import spectrum
     from nereids.mcp import workflow
 
     np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.],
@@ -324,7 +378,7 @@ def _check_cube_mean(tmp_path, monkeypatch):
     manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {
         "path": "roi.npz", "kind": "transmission", "flight_path_m": 10.}}}}
     args, *_ = workflow._inputs(tmp_path, manifest, False)
-    observed = workflow.spectrum(*args[:2])
+    observed = spectrum(*args[:2])
     np.testing.assert_allclose(observed.values[:2], [3., 5.])
     np.testing.assert_allclose(observed.uncertainty[:2], [2.5, 7.])
     np.testing.assert_array_equal(observed.missing, [False, False, True])

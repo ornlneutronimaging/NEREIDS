@@ -1,5 +1,9 @@
-use crate::{AnalysisError, Geometry};
+use crate::{
+    AnalysisError, Dataset, FitSettings, FlightPathReason, Geometry, Selection, SpectrumData,
+    requires_flight_path,
+};
 use nereids_core::units::EnergyScale;
+use nereids_physics::calibration::Calibration;
 use serde::{Deserialize, Serialize};
 pub(crate) fn exclusion_mask(
     energies: &[f64],
@@ -102,6 +106,53 @@ pub(crate) struct FitAxis {
     pub edges: Option<Vec<f64>>,
     pub excluded: Vec<bool>,
     pub light_time_note: Option<String>,
+}
+
+pub(crate) fn configured_axis(
+    dataset: &Dataset,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+) -> Result<(EnergyScale, FitAxis), AnalysisError> {
+    let reason = requires_flight_path(dataset, settings)
+        .or(calibration.map(|_| FlightPathReason::Calibration));
+    if let Some(message) = reason.and_then(|r| r.missing(dataset.geometry)) {
+        return Err(AnalysisError::Geometry(message.into()));
+    }
+    let scale = energy_scale(dataset.geometry, reason.is_some())?;
+    let measured = calibration.map_or(scale, |c| c.energy_scale);
+    let axis = fit_axis(
+        &dataset.axis,
+        scale,
+        measured,
+        &settings.spectrum.excluded,
+        settings.spectrum.energy_range_ev,
+    )?;
+    Ok((scale, axis))
+}
+
+/// Return calibrated energies in eV and optional pooled observations in acquisition order.
+///
+/// Excluded bins have NaN energy and missing observations. Omit the selection for a map.
+pub fn fit_observations(
+    dataset: &Dataset,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+    selection: Option<&Selection>,
+) -> Result<(Vec<f64>, Option<SpectrumData>), AnalysisError> {
+    let (_, mut axis) = configured_axis(dataset, settings, calibration)?;
+    let mut data = selection
+        .map(|s| crate::dataset::masked_spectrum(dataset, s, &axis.excluded))
+        .transpose()?;
+    for (i, excluded) in axis.excluded.into_iter().enumerate() {
+        if excluded {
+            axis.energies[i] = f64::NAN;
+            if let Some(d) = &mut data {
+                d.missing[i] = true;
+                d.uncertainty[i] = f64::INFINITY;
+            }
+        }
+    }
+    Ok((axis.energies, data))
 }
 
 pub(crate) fn fit_axis(

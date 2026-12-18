@@ -133,6 +133,30 @@ fn bracketed_width() {
 }
 
 pub(super) fn component_steps() {
+    let overlap = |offset: f64, height: f64| Curve {
+        x: vec![0., 1., 2.],
+        equation: move |i, p: &[f64]| match i {
+            0. => (p[0], vec![1.]),
+            1. => (offset, vec![0.]),
+            _ => {
+                let d = p[0].powi(2) + 1e-32;
+                (
+                    height * p[0].powi(2) / d,
+                    vec![2e-32 * height * p[0] / d.powi(2)],
+                )
+            }
+        },
+    };
+    for (offset, height, reason) in [
+        (1e7, 3e-4, Termination::StepSize),
+        (0., 3e-5, Termination::Statistical),
+    ] {
+        let y = [Some(1e-8), Some(offset + 1.), Some(0.)];
+        let model = overlap(offset, height);
+        let fit = least_squares(&model, &y, &[1.; 3], &[0.], &[OPEN]).unwrap();
+        assert_eq!(fit.termination, reason);
+        assert_eq!(fit.state.parameters, [0.]);
+    }
     let linear = Linearization {
         columns: vec![vec![1.]],
         scales: vec![1.],
