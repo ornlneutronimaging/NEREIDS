@@ -58,6 +58,11 @@ For an already normalized stack, select **Pre-normalized transmission**.
 Supply uncertainties for each observation or explicitly choose an unweighted
 fit. Unweighted fits scale the reported errors by the residual variance.
 
+When you replace a file, finish the questions about that file before
+continuing. If you cancel or the load fails, the previous data and their
+settings stay together. For example, choosing a time unit keeps the angle
+you just selected for that beam.
+
 If a NeXus time axis lacks units, choose the detector time unit separately
 for the sample and open beam. Load displays each entered unit and offers
 **Change** to reload the data with a different unit. The log records the
