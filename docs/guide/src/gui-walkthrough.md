@@ -154,6 +154,13 @@ stored a readable path. Changing components requires new densities.
 A response loaded from a file must cover the energies contributing to
 the spectrum. To allow an extension, select **Use nearest kernel outside
 the table**. The result lists the affected energy ranges.
+Choosing a different pulse removes the reference calibration. Calibrate
+again to apply reference corrections. Cancelling the choice or choosing
+an unreadable file keeps the current pulse and calibration.
+
+After **Resume**, you can save the project before fitting. The project
+keeps the six moderator settings, the chosen energy grid and your choice
+of whether to use the nearest pulse outside the grid.
 
 The simulated pulse uses the **Gaussian** family, a timing width of 1 µs
 and a path width of 0.01 m. Choose the pulse model appropriate to your
