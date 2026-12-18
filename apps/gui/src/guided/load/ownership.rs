@@ -90,9 +90,12 @@ impl AppState {
         {
             self.angles.beam = MultiAngleMode::Error;
         }
-        if self.tiff.format.is_some()
-            && changed(&self.sources.spectrum, self.spectrum_path.as_deref())
+        if let Some(path) = self.spectrum_path.clone()
+            && (changed(&self.sources.spectrum, Some(&path))
+                || self.input_mode == InputMode::TransmissionTiff
+                    && changed(&self.sources.sample, self.sample_path.as_deref()))
         {
+            self.select_spectrum(path);
             self.tiff.format = None;
         }
     }

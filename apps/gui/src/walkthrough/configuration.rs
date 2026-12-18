@@ -374,6 +374,7 @@ pub(crate) fn replace_beam(dir: &std::path::Path) {
     let other = dir.join("other.h5");
     std::fs::copy(&sample, &beam).unwrap();
     units::unlabelled_angles(&other);
+    units::first_beam(&sample, &other);
     let mut gui = start();
     pick(&mut gui, "Open data", &sample);
     press(&mut gui, "Sum all angles");

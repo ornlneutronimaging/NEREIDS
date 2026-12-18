@@ -252,3 +252,42 @@ pub(super) fn unlabelled_angles(path: &std::path::Path) {
         .create("time_of_flight")
         .unwrap();
 }
+
+pub(super) fn first_beam(sample: &std::path::Path, beam: &std::path::Path) {
+    for labelled in [false, true] {
+        if labelled {
+            hdf5::File::open_rw(beam)
+                .unwrap()
+                .dataset("entry/histogram/time_of_flight")
+                .unwrap()
+                .new_attr::<hdf5::types::VarLenUnicode>()
+                .create("units")
+                .unwrap()
+                .write_scalar(&"us".parse::<hdf5::types::VarLenUnicode>().unwrap())
+                .unwrap();
+        }
+        let mut g = start();
+        pick(&mut g, "Open data", sample);
+        press(&mut g, "Sum all angles");
+        pick(&mut g, "Choose open beam", beam);
+        if !labelled {
+            press(&mut g, "Sum all angles");
+            press(&mut g, "Cancel");
+            assert!(g.state().state.angles.prompt.is_none());
+            assert!(g.state().state.open_beam_data.is_none());
+            pick(&mut g, "Choose open beam", beam);
+            press(&mut g, "Sum all angles");
+            press(&mut g, "µs");
+        } else {
+            number(&mut g, "Angle index", 1.);
+            press(&mut g, "Use this angle");
+        }
+        let s = &g.state().state;
+        assert!(s.angles.prompt.is_none() && !s.units.asking());
+        assert_eq!(
+            s.open_beam_data.as_ref().unwrap().sum(),
+            if labelled { 141. } else { 222. }
+        );
+    }
+    unlabelled_angles(beam);
+}

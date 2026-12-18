@@ -50,12 +50,22 @@ use nereids_io::spectrum::SpectrumFormat;
 pub(crate) struct Inputs {
     pub(crate) pending: Option<PathBuf>,
     pub(crate) interrupted: Option<(super::angles::Prompt, Option<crate::jobs::PendingInput>)>,
-    pub(crate) axis: Option<(PathBuf, nereids_io::spectrum::SpectrumUnit)>,
+    pub(crate) axis: Option<(PathBuf, Option<nereids_io::spectrum::SpectrumUnit>)>,
+    pub(super) ask_unit: bool,
     pub(crate) format: Option<SpectrumFormat>,
     reload: bool,
     sample: String,
     pub(super) beam: String,
     pub(super) uncertainty: String,
+}
+
+impl AppState {
+    pub(crate) fn select_spectrum(&mut self, path: PathBuf) {
+        let prior = self.tiff.ask_unit || self.spectrum_path.is_some();
+        let unit =
+            (!prior || self.input_mode != InputMode::TransmissionTiff).then_some(self.axis.unit);
+        self.tiff.axis = Some((path, unit));
+    }
 }
 
 impl Inputs {
@@ -132,19 +142,21 @@ pub(super) fn choose_unit(ui: &mut egui::Ui, state: &mut AppState) {
             || state.tiff.format != Some(nereids_io::spectrum::SpectrumFormat::FrameStartsSeconds))
     {
         use nereids_io::spectrum::SpectrumUnit;
-        let mut unit = state
-            .tiff
-            .axis
-            .as_ref()
-            .map_or(state.axis.unit, |(_, unit)| *unit);
+        let mut unit = state.tiff.axis.as_ref().map_or(
+            (!state.tiff.ask_unit).then_some(state.axis.unit),
+            |(_, unit)| *unit,
+        );
         ui.horizontal(|ui| {
             ui.label("Spectrum units");
-            ui.radio_value(&mut unit, SpectrumUnit::TofMicroseconds, q::TIME_AXIS);
-            ui.radio_value(&mut unit, SpectrumUnit::EnergyEv, q::ENERGY_AXIS);
+            ui.radio_value(&mut unit, Some(SpectrumUnit::TofMicroseconds), q::TIME_AXIS);
+            ui.radio_value(&mut unit, Some(SpectrumUnit::EnergyEv), q::ENERGY_AXIS);
         });
         if let Some((_, pending)) = &mut state.tiff.axis {
             *pending = unit;
-        } else if unit != state.axis.unit {
+        } else if let Some(unit) = unit
+            && (state.tiff.ask_unit || unit != state.axis.unit)
+        {
+            state.tiff.ask_unit = false;
             state.axis.unit = unit;
             state.unsaved = true;
             crate::guided::normalize::beamline_changed(state);
@@ -184,7 +196,15 @@ pub(super) fn choose_format(ui: &mut egui::Ui, state: &mut AppState) {
             SpectrumFormat::AxisValues,
             SpectrumFormat::FrameStartsSeconds,
         ] {
-            if ui.button(label(format)).clicked() {
+            let missing =
+                format == SpectrumFormat::AxisValues && matches!(state.tiff.axis, Some((_, None)));
+            if missing {
+                ui.label("Choose time or energy for this spectrum.");
+            }
+            if ui
+                .add_enabled(!missing, egui::Button::new(label(format)))
+                .clicked()
+            {
                 if state.tiff.axis.is_none()
                     && (!state.tiff.reload || state.tiff.format.is_some())
                     && (state.normalized.is_some() || state.has_results() || !state.rois.is_empty())
@@ -211,16 +231,17 @@ pub(crate) fn confirm_format(state: &mut AppState, format: SpectrumFormat) {
         let reloading = std::mem::take(&mut s.tiff.reload);
         s.tiff.format = Some(format);
         if let Some((path, unit)) = axis {
-            on_spectrum_picked(s, path);
+            s.tiff.ask_unit = false;
+            if !reloading {
+                on_spectrum_picked(s, path);
+            }
             if s.input_mode == InputMode::TransmissionTiff && format == SpectrumFormat::AxisValues {
-                s.axis.unit = unit;
+                s.axis.unit = unit.expect("axis values require a unit");
             }
         }
         if reloading || s.normalized.is_some() || s.has_results() {
             continue_reload(s);
-        } else if s.sample_path.is_some()
-            && (s.input_mode == InputMode::TransmissionTiff || s.open_beam_path.is_some())
-        {
+        } else if s.sample_path.is_some() {
             load_all_data(s);
         }
     });
