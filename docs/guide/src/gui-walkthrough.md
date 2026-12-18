@@ -372,6 +372,12 @@ files before reloading. An older project has no comparison at first.
 The next save records the sources observed on opening, where available.
 Those digests cannot establish which files the original analysis used.
 
+The fitted curve breaks wherever a bin was left out. If a fit reaches a
+limit, the other errors assume that term stays at its limit. In read-only
+recovery, **held from region** identifies a value fitted to the whole
+region and then held for individual pixels. Select a failed pixel to read
+its recorded reason.
+
 Linked and embedded projects keep each fitted pixel’s conditional covariance,
 terms that made an error unavailable and any extra temperature start.
 A report opened without the measurements retains these checks. If a record
