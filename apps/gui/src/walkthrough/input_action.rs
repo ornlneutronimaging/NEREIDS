@@ -275,3 +275,143 @@ fn cancelled_inputs() {
         }));
     }
 }
+#[test]
+#[ignore = "slow: opens and fits both input kinds with distinct panel settings"]
+fn open_uses_destination_panel() {
+    use crate::state::FitInput::{NormalizedTransmission as T, RawCounts as C};
+    use nereids_analysis::FitPath::{Counts, Transmission};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let mut g = fitted(dir, false);
+    let s = &mut g.state_mut().state;
+    let path = dir.join("signal.tif");
+    {
+        let mut file =
+            tiff::encoder::TiffEncoder::new(std::fs::File::create(&path).unwrap()).unwrap();
+        for _ in 0..16 {
+            file.write_image::<tiff::encoder::colortype::Gray32Float>(1, 1, &[0.5])
+                .unwrap();
+        }
+    }
+    let axis = dir.join("time.txt");
+    std::fs::write(
+        &axis,
+        (0..=16)
+            .map(|i| format!("{}\n", 400 + 10 * i))
+            .collect::<String>(),
+    )
+    .unwrap();
+    let geometry = s.geometry;
+    s.transmission_settings.spectrum.groups = s.counts_settings.spectrum.groups.clone();
+    let settings = |s: &AppState| {
+        [Counts, Transmission].map(|p| crate::panel_settings::settings(s, p).unwrap())
+    };
+    for values in [[412.5, 500.], [500., 412.5]] {
+        s.set_fit_input(C);
+        s.temperature_k = Some(values[0]);
+        s.fit_temperature = false;
+        s.counts_max_iterations = 135;
+        s.fit_energy_range = Some((0.01, 1000.));
+        s.set_fit_input(T);
+        s.temperature_k = Some(values[1]);
+        s.fit_temperature = false;
+        s.fit_energy_range = Some((0.02, 1500.));
+        s.transmission_settings.max_iterations = 143;
+        crate::panel_settings::capture(s);
+        let expected = settings(s);
+        for (i, input) in [C, T].into_iter().enumerate() {
+            let counts = i == 0;
+            let source = if counts {
+                dir.join("sample.h5")
+            } else {
+                path.clone()
+            };
+            s.kind_override = Some(if counts {
+                InputMode::Hdf5Histogram
+            } else {
+                InputMode::TransmissionTiff
+            });
+            jobs::start(s, crate::notice::Operation::Nexus, move |w| {
+                crate::guided::load::recognize(w, source)
+            });
+            jobs::wait(s);
+            assert_eq!(s.fit_input, input);
+            if counts {
+                let beam = dir.join("beam.h5");
+                jobs::start(s, crate::notice::Operation::Beam, move |w| {
+                    crate::guided::load::on_hdf5_ob_picked(w, beam, None)
+                });
+                jobs::wait(s);
+                s.set_counts_charge_ratio_override(Some(1.));
+            } else {
+                s.select_spectrum(axis.clone());
+                crate::guided::load::tiff::confirm_format(
+                    s,
+                    nereids_io::spectrum::SpectrumFormat::AxisValues,
+                );
+                jobs::wait(s);
+                s.unweighted = true;
+            }
+            s.geometry = geometry;
+            s.selected_pixel = Some((0, 0));
+            crate::guided::normalize::prepare_transmission(s);
+            assert!(s.normalized.is_some(), "{}", s.notices.latest.detail);
+            run(s, Selection::Pixel);
+            jobs::wait(s);
+            let report = s
+                .pixel_fit_result
+                .as_ref()
+                .unwrap_or_else(|| panic!("{}", s.notices.latest.detail))
+                .report
+                .as_ref()
+                .unwrap();
+            let used = &report.provenance.settings;
+            assert_eq!(used.spectrum.temperature.unwrap().start(), values[i]);
+            assert_eq!(s.temperature_k, Some(values[i]));
+            assert_eq!(used, &expected[i]);
+            assert_eq!(settings(s), expected);
+        }
+    }
+}
+#[test]
+#[ignore = "slow: reopens a histogram from both resumed panels"]
+fn open_after_resume() {
+    use crate::state::{FitInput::*, SessionCache, resume_session};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut g = fitted(tmp.path(), false);
+    let s = &mut g.state_mut().state;
+    s.temperature_k = Some(412.5);
+    s.set_fit_input(NormalizedTransmission);
+    s.temperature_k = Some(500.);
+    let saved = SessionCache::from_state(s).unwrap();
+    for panel in [RawCounts, NormalizedTransmission] {
+        let mut restored = resume_session(&saved);
+        restored.set_fit_input(panel);
+        crate::guided::load::recognize(&mut restored, tmp.path().join("sample.h5"));
+        assert_eq!(restored.temperature_k, Some(412.5));
+        restored.set_fit_input(NormalizedTransmission);
+        assert_eq!(restored.temperature_k, Some(500.));
+    }
+}
+
+#[test]
+#[ignore = "slow: round trips a held panel through a file replacement"]
+fn open_held_temperature() {
+    use crate::state::{FitInput::*, SessionCache, resume_session};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut g = fitted(tmp.path(), false);
+    let s = &mut g.state_mut().state;
+    s.temperature_k = None;
+    s.unconfirmed.temperatures[1] = Some(296.);
+    s.set_fit_input(NormalizedTransmission);
+    s.temperature_k = Some(500.);
+    crate::guided::load::recognize(s, tmp.path().join("sample.h5"));
+    let mut restored = resume_session(&SessionCache::from_state(s).unwrap());
+    assert_eq!(restored.temperature_k, None);
+    assert_eq!(restored.unconfirmed.temperatures[1], Some(296.));
+    restored.set_fit_input(NormalizedTransmission);
+    assert_eq!(restored.temperature_k, Some(500.));
+    restored.set_fit_input(RawCounts);
+    restored.temperature_k = Some(412.5);
+    assert_eq!(restored.unconfirmed_inputs().temperatures[1], None);
+}
