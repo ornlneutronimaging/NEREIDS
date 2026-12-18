@@ -49,6 +49,7 @@ pub(super) fn save_edits() {
     assert!(first.dead_pixels.is_some() && first.open_beam_data.is_some());
     assert_eq!(first.fit_input, "raw_counts");
     s.isotope_entries[0] = entry(73, 181, "Ta-181");
+    save_as(&path);
     let changed = save(&mut s);
     assert_eq!(changed.endf_cache.len(), 1);
     assert_eq!(changed.endf_cache[0].0, "Ta-181");
@@ -125,4 +126,61 @@ fn upgrade(path: &Path) {
         load_project(path).unwrap().schema_version,
         PROJECT_SCHEMA_VERSION
     );
+}
+
+fn save_as(current: &Path) {
+    let s = &mut AppState::default();
+    state_from_snapshot(load_project(current).unwrap(), s, current).unwrap();
+    s.isotope_entries[0] = entry(73, 181, "Ta-181");
+    let target = current.with_file_name("other.nrd.h5");
+    std::fs::copy(current, &target).unwrap();
+    let original = std::fs::read(&target).unwrap();
+    for name in ["other", "other.h5", "other.hdf5"] {
+        let typed = current.with_file_name(name);
+        assert!(!typed.exists());
+        s.file_dialogs.inject(
+            crate::file_dialog::DialogIntent::SaveProjectAs {
+                mode: SaveDataMode::Embedded,
+            },
+            typed.clone(),
+        );
+        crate::file_dialog::dispatch_results(s);
+        crate::jobs::wait(s);
+        assert!(
+            std::fs::read(&target).unwrap() == original,
+            "overwrote {name}"
+        );
+        assert!(!typed.exists());
+        assert_eq!(s.project_file_path.as_deref(), Some(current));
+        let Some(crate::edits::Confirm::Replace(message, _)) = s.confirm.take() else {
+            panic!("missing replacement prompt");
+        };
+        assert!(message.contains(target.to_str().unwrap()) && message.contains("exists"));
+    }
+    execute_save(s, &target, SaveDataMode::Embedded, false);
+    crate::jobs::wait(s);
+    assert!(std::fs::read(&target).unwrap() == original);
+    assert!(s.notices.latest.detail.contains(target.to_str().unwrap()));
+    on_save_project_picked(s, current.with_file_name("other"), SaveDataMode::Embedded);
+    let Some(crate::edits::Confirm::Replace(_, replace)) = s.confirm.take() else {
+        panic!("missing replacement prompt");
+    };
+    replace(s);
+    crate::jobs::wait(s);
+    let saved = load_project(&target).unwrap();
+    assert_eq!(saved.isotope_a, [181]);
+    assert!(saved.sample_data.is_some());
+    assert_eq!(s.project_file_path.as_ref(), Some(&target));
+
+    let new = current.with_file_name("new");
+    on_save_project_picked(s, new.clone(), SaveDataMode::Linked);
+    crate::jobs::wait(s);
+    assert!(s.confirm.is_none());
+    let new = new.with_extension("nrd.h5");
+    assert_eq!(load_project(&new).unwrap().data_mode, "linked");
+    assert_eq!(s.project_file_path.as_ref(), Some(&new));
+    on_save_project_picked(s, new.clone(), SaveDataMode::Embedded);
+    crate::jobs::wait(s);
+    assert!(s.confirm.is_none());
+    assert_eq!(load_project(&new).unwrap().data_mode, "embedded");
 }

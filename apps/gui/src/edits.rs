@@ -57,6 +57,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState, opening: bool) {
         s.confirm = Some(Confirm::Close);
     }
     if s.close_after_save
+        && s.confirm.is_none()
         && !s.is_saving
         && !s.show_save_modal
         && !s.file_dialogs.dialog_in_flight()
