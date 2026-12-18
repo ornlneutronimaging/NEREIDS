@@ -59,8 +59,7 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
         InputMode::TransmissionTiff => DataType::Transmission,
         _ => DataType::PreNormalized,
     });
-    state.fit_input = FitInput::from_source(kind);
-    state.panels_initialized = false;
+    state.set_fit_input(FitInput::from_source(kind));
     state.project_file_path = None;
     state.sample_data = None;
     state.open_beam_data = None;
