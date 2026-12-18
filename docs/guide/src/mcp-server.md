@@ -118,6 +118,11 @@ Workflow tools operate on a dataset directory or a manifest path:
 Transmission predictions report `temperature_k` and instrument provenance.
 Detection requires a peak SNR strictly above `snr_threshold`.
 
+For a failed map pixel, `fit_failures` lists the zero-based detector row and
+column, a short summary and the full reason for each start. The NPZ stores
+these messages in `fit_errors` and `fit_error_details`. Bin numbers in
+messages start at one.
+
 Validation returns `inputs_used` and execution returns `results.inputs_used`.
 Both include `initial_densities` with
 each component's starting density in atoms/barn and whether it is fixed.
