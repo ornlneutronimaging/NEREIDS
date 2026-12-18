@@ -521,6 +521,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         drop(writer);
         dispatch(gui, Role::Button, "Reload files");
         dispatch(gui, Role::Button, "Replace");
+        dispatch(gui, Role::RadioButton, crate::quantity::TIME_AXIS);
         dispatch(gui, Role::Button, "Axis values");
         assert!(
             gui.state()
@@ -533,6 +534,7 @@ fn flow(gui: &mut Gui, kind: InputMode) {
         std::fs::write(&sample, b"invalid TIFF").unwrap();
         dispatch(gui, Role::Button, "Reload files");
         dispatch(gui, Role::Button, "Replace");
+        dispatch(gui, Role::RadioButton, crate::quantity::TIME_AXIS);
         dispatch(gui, Role::Button, "Axis values");
         let state = &gui.state().state;
         assert!(state.notices.latest.operation == Some(crate::notice::Operation::Tiff));

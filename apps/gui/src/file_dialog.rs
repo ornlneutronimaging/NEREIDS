@@ -684,12 +684,7 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
                 }
                 TiffOpenBeam => load::on_tiff_open_beam_picked(state, path),
                 SpectrumFile => {
-                    let unit = if state.spectrum_path.is_none() {
-                        state.axis.unit
-                    } else {
-                        nereids_io::spectrum::SpectrumUnit::TofMicroseconds
-                    };
-                    state.tiff.axis = Some((path, unit));
+                    state.select_spectrum(path);
                 }
                 Hdf5OpenBeam { event_params } => {
                     state.angles.beam = Default::default();
@@ -700,7 +695,6 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
             }
             if op == Op::Beam
                 && state.sample_path.is_some()
-                && state.spectrum_path.is_some()
                 && (state.input_mode == InputMode::TransmissionTiff
                     || state.open_beam_path.is_some())
             {

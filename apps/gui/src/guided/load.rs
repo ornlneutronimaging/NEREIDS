@@ -111,7 +111,9 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
             state.guided_step = GuidedStep::Load;
             return;
         };
+        let replacing_axis = kind == InputMode::TransmissionTiff && state.spectrum_path.is_some();
         select_kind(state, kind);
+        state.tiff.ask_unit = replacing_axis;
         state.spectrum_path = None;
         on_tiff_sample_picked(state, path);
         load_all_data(state);
