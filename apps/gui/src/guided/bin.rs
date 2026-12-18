@@ -95,11 +95,21 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
             energy_range(ui, state);
             let complete = state.draft_binning().is_some();
             let valid_range = complete && positive_start(state);
+            let bin = |s: &mut AppState| {
+                crate::edits::replace(s, "bin the events".into(), |s| {
+                    crate::jobs::start(s, crate::notice::Operation::Events, histogram_events)
+                });
+            };
+            if complete
+                && !valid_range
+                && offset_us(state).is_some()
+                && ui.button("Check the file offset again and bin").clicked()
+            {
+                bin(state);
+            }
             crate::theme::enabled_ui(ui, valid_range, |ui| {
                 if ui.button("Bin events").clicked() {
-                    crate::edits::replace(state, "bin the events".into(), |s| {
-                        crate::jobs::start(s, crate::notice::Operation::Events, histogram_events)
-                    });
+                    bin(state);
                 }
                 if !complete {
                     ui.label(
@@ -187,6 +197,17 @@ pub(crate) fn histogram_events(state: &mut AppState) {
         None => return,
     };
 
+    match nereids_io::nexus::probe_nexus(&path) {
+        Ok(meta) => {
+            state.nexus_metadata = Some(meta);
+            state.nexus_probe_error = None;
+            state.hdf5_tree = nereids_io::nexus::list_hdf5_tree(&path, 3).ok();
+        }
+        Err(e) => {
+            state.notices.io(crate::notice::Operation::Events, e);
+            return;
+        }
+    }
     if !positive_start(state) {
         state.notices.io(
             crate::notice::Operation::Events,
@@ -264,19 +285,17 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
             state.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
 
-            if state.calibration.is_none() && state.project_file_path.is_none() {
-                if let Some(fp) = data.flight_path_m
-                    && fp.is_finite()
-                    && fp > 0.0
-                    && (state.geometry.flight_path_m.is_none()
-                        || state.geometry.flight_path_m == state.file_geometry.flight_path_m)
+            if state.calibration.is_none() {
+                if state.geometry.flight_path_m.is_none()
+                    || state.geometry.flight_path_m == state.file_geometry.flight_path_m
                 {
-                    state.geometry.flight_path_m = Some(fp);
-                    state.file_geometry.flight_path_m = Some(fp);
+                    state.geometry.flight_path_m =
+                        data.flight_path_m.filter(|p| p.is_finite() && *p > 0.);
+                    state.file_geometry.flight_path_m = state.geometry.flight_path_m;
                 }
-
                 if state.geometry.time_zero_us.is_none()
-                    || state.geometry.time_zero_us == state.file_geometry.time_zero_us
+                    || state.geometry.time_zero_us == Some(0.)
+                        && state.geometry.time_zero_us == state.file_geometry.time_zero_us
                 {
                     state.geometry.time_zero_us =
                         nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
