@@ -4,7 +4,7 @@
 | Counts response weighting | Measured open rate, pooled across mapped pixels | — |
 | Iteration limit | Transmission 500, counts 200 | — |
 | Counts convergence | Fisher-scaled score norm ≤ 1e-4. A full step at deviance round-off before this test passes returns `roundoff`. | — |
-| Transmission convergence | Predicted reduction within 1e-8 times local residual variance or scaled relative step ≤ √ε. Both tests also check the actual reduction. | — |
+| Transmission convergence | The statistical test requires a predicted change in chi-square within 1e-8 times local residual variance. Its loss limit is the smaller of that threshold and 1e-4 in chi-square (5e-5 in half chi-square), plus rounding. A larger overshoot requires a shorter downhill trial with gain within rounding. The small-step test requires each free displacement ≤ √ε × max(1, absolute parameter value), absolute predicted change ≤ 5e-5 in half chi-square and loss within 64 times the sum of the rounding estimate and machine epsilon times trial cost. Each test must satisfy its own loss limit. | — |
 | Stalled search | Both paths can return `roundoff` with estimates and covariance when the remaining gain is at most 5e-5 in half the statistic and the trial passes the validity and loss checks. This does not count as convergence. | — |
 | Free-gas effective temperature | supply a value in K, fixed unless varied, with free bounds [1 K, none] | 296 K fixed in 0.3.0, 293.6 K fixed in pre-release builds |
 | Density | free, start 1e-3 atoms/barn, bounds [none, none]. Negative estimates can reflect noise near zero or a poor fit. Select ≥ 0 in Analyze with Expert enabled to impose a zero lower bound. | lower 0 |

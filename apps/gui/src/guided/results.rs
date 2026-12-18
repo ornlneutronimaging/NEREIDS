@@ -183,11 +183,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                     q::NUMBER.value(rms)
                 ));
             }
-            let source = &report.provenance;
-            let Some(energies) = nereids_analysis::energy_scale(source.geometry, false)
-                .ok()
-                .and_then(|scale| source.axis.energies(scale).ok())
-            else {
+            let Ok(energies) = nereids_analysis::result_energies(&report.provenance) else {
                 ui.label(q::AXIS_UNAVAILABLE);
                 return;
             };

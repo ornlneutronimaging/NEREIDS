@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Each MCP fit creates a new `nereids_fit_N` folder. Use the returned paths
   instead of the former fixed paths. Earlier results stay in place.
 
+- Transmission fits check each parameter separately before reporting a
+  small step. A precisely determined time offset can no longer hide an
+  unfinished background fit.
+
+- Time-of-flight fits omit bins starting at or before the arrival of light,
+  including the bin spanning that time. The report records the number
+  omitted in `provenance.light_time_note`.
+
+- MCP exports use the fit energy scale from the calibration or, without
+  one, the measurement geometry. Excluded bins have NaN energy in single
+  spectra, counts maps and transmission maps. In transmission maps, a bin
+  used by any selected pixel keeps its energy. The reported energy range
+  spans retained bins. In single-spectrum exports, excluded observations
+  also have NaN transmission and infinite uncertainty.
+
 - Python and MCP offer `sample_temperature` to convert a free-gas effective
   temperature for a Debye solid and report weak-binding ratios per resonance.
 - Compare cached library cross sections for the isotopes and retained

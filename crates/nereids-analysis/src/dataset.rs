@@ -104,6 +104,14 @@ fn selected(
 }
 
 pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData, AnalysisError> {
+    masked_spectrum(dataset, selection, &[])
+}
+
+pub(crate) fn masked_spectrum(
+    dataset: &Dataset,
+    selection: &Selection,
+    excluded: &[bool],
+) -> Result<SpectrumData, AnalysisError> {
     match &dataset.measurement {
         Measurement::Transmission {
             values,
@@ -134,8 +142,8 @@ pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData
                 ));
             }
             let arms = [
-                reduce::pool_signal(sample.view(), &pixels)?,
-                reduce::pool_signal(open_beam.view(), &pixels)?,
+                reduce::pool_signal_masked(sample.view(), &pixels, excluded)?,
+                reduce::pool_signal_masked(open_beam.view(), &pixels, excluded)?,
             ];
             let (values, uncertainty, missing) = reduce::normalize_pooled(&arms, exposure.ratio())?;
             Ok(SpectrumData {

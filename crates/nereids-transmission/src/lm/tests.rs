@@ -428,6 +428,15 @@ fn nearly_parallel_columns() {
         assert_eq!(fit.state.iterations, 0);
     }
 
+    let cliff = Curve {
+        x: vec![1., 0.],
+        equation: |x, p: &[f64]| (x * if p[0] > 0. { p[0] - 2. } else { p[0] }, vec![x]),
+    };
+    assert!(matches!(
+        least_squares(&cliff, &data, &[1.; 2], &[0.], &[(0., 1.)]),
+        Err(LmError::NoProgress(..))
+    ));
+
     let ridge = Curve {
         x: vec![0., 1., 2.],
         equation: |x, p: &[f64]| {
@@ -673,8 +682,9 @@ fn exact_straight_line() {
 }
 
 #[test]
-fn relative_step_uphill_bound() {
+fn component_step_and_statistical_loss_limits() {
     retained_cases();
+    curvature::component_steps();
     for jump in [2e-9, 1e-3] {
         let model = Curve {
             x: vec![0.; 2],
@@ -682,11 +692,11 @@ fn relative_step_uphill_bound() {
         };
         let fit = least_squares(&model, &[Some(1. + 1e-9); 2], &[1.; 2], &[1.], &[OPEN]);
         if jump == 2e-9 {
-            let fit = fit.unwrap();
-            assert_eq!(fit.termination, Termination::StepSize);
-            assert_eq!(fit.state.iterations, 0);
+            let stopped = fit.unwrap();
+            assert_eq!(stopped.termination, Termination::Roundoff);
+            assert_eq!(stopped.state.parameters, [1.]);
         } else {
-            assert!(matches!(fit, Err(LmError::NoProgress(_, _))));
+            assert!(matches!(fit, Err(LmError::NoProgress(..))));
         }
     }
 }
