@@ -159,6 +159,7 @@ def check_exclusions(tmp_path, iron):
             np.testing.assert_allclose(archive["normalization_map"][0, 0, [col, 1 - col]], [.8, .65])
             assert "expected_open" not in archive
     assert len(hashes) == 2
+    check_failed_starts(tmp_path, iron)
 
 
 def check_nexus_flight_path(tmp_path, monkeypatch, IRON):
@@ -253,3 +254,28 @@ def check_boolean_inputs(root, config, cube):
     for mask in ([[False, np.bool_(True)]], np.array([[False, True]])):
         data = a.Dataset(cube, energies_ev=axis, unweighted=True, pixel_mask=mask)
         np.testing.assert_array_equal(data.pixel_mask, [[False, True]])
+
+def check_failed_starts(root, iron):
+    from nereids._adapters import legacy_map
+    from nereids.analysis import map as fit_map
+    fit = dict(fit_temperature=True, temperature_k=400., temperature_bounds=[100., 600.],
+               normalization=[(1., .001, 4.), 0., 0.], max_iter=1)
+    config = dict(mode="density_map", fit=fit, isotopes=[dict(iron, initial_density=.002)], resolution="none",
+                  data=dict(kind="transmission", path="stops.npz"))
+    manifest = {"frontmatter": {"analysis": config}}
+    values = np.full((16, 1, 2), .65)
+    sigma = np.full_like(values, .01)
+    sigma[7, 0, 1] = 0.
+    np.savez(root / "stops.npz", transmission=values, uncertainty=sigma, energies_ev=np.linspace(53., 47., 16))
+    args = workflow._inputs(root, manifest, True)[0]
+    mapped = legacy_map(fit_map(*args), False, args[0])
+    result = workflow._process_density_map(root, manifest, root, None)
+    with np.load(result["output_npz"]) as archive:
+        assert mapped.errors[0, 1].count("bin 8") == 2, mapped.errors
+        for col in [0, 1]:
+            detail = mapped.error_details[0, col]
+            assert "First start" in detail and "Second start" in detail
+            assert archive["fit_errors"][0, col] == mapped.errors[0, col]
+            assert archive["fit_error_details"][0, col] == detail
+            assert result["fit_failures"][col] == dict(row=0, column=col, summary=mapped.errors[0, col], detail=detail)
+        assert mapped.errors[0, 0] != mapped.error_details[0, 0]

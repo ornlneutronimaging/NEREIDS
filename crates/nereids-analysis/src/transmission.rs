@@ -114,7 +114,7 @@ pub fn predict(
 pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
     use TransmissionError::*;
     if let BothStarts(first, second) = error {
-        return analysis_error(*first).both_starts(second);
+        return analysis_error(*first).both_starts(analysis_error(*second).detail());
     }
     if let PreOriginLimit(e) = error {
         return crate::error::pre_origin(e, FitPath::Transmission);

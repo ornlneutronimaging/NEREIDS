@@ -217,7 +217,7 @@ impl CountsStop {
 #[derive(Clone, Debug, thiserror::Error, PartialEq)]
 pub enum CountsError {
     #[error("First start — {0} Second start — {1}")]
-    BothStarts(Box<Self>, String),
+    BothStarts(Box<Self>, Box<Self>),
     #[error(transparent)]
     WorkerStopped(#[from] nereids_core::solver::PixelWorkerStopped),
     #[error("measured detector time-bin edges in microseconds are required")]
