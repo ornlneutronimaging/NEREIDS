@@ -197,8 +197,9 @@ def calibrate_transmission(times_us, transmission, sigma, isotopes=None, *, max_
 def predict_binned_transmission(bin_edges_us, isotopes=None, *, refinement_level=0, **kwargs):
     """Predict the mean transmission in each detector bin at the supplied geometry.
 
-    Grid levels range from zero through five. Incident flux, when supplied, weights the
-    transmission within each bin.
+    Every excluded bin returns NaN, including bins starting at or before light arrival,
+    bins outside the fit window and manually flagged bins. Grid levels range from zero
+    through five. Supplied incident flux weights transmission within each bin.
     """
     bins = np.ones(len(bin_edges_us) - 1)
     return run("predict", "transmission", bins, bins, None, isotopes,

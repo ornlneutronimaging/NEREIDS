@@ -186,6 +186,8 @@ Pass `t0_us` in microseconds and `flight_path_m` in metres, or supply a
 
 `predict_binned_transmission(bin_edges_us, isotopes, *, refinement_level=0, ...)`
 returns a length-N array of dimensionless mean transmissions in input order.
+Every excluded bin has a NaN prediction. This includes bins starting at or
+before light arrival, bins outside the fit window and manually flagged bins.
 Edges may increase or decrease. The default weighting is uniform in time.
 Pass `incident_flux=[(time_us, rate), ...]` for a linearly interpolated
 relative rate on the detector clock. Quadrature levels range from 0 to 5.

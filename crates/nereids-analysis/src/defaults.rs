@@ -381,7 +381,7 @@ pub fn markdown() -> String {
         ),
         (
             "Transmission convergence",
-            "Predicted reduction within 1e-8 times local residual variance, or each displacement ≤ √ε × max(1, absolute parameter value) with absolute predicted change ≤ 5e-5 in half chi-square. A statistical stop limits loss to its threshold or 5e-5 in half chi-square, whichever is smaller, plus rounding. A larger overshoot requires a shorter downhill trial with gain within rounding.".into(),
+            "The statistical test requires a predicted change in chi-square within 1e-8 times local residual variance. Its loss limit is the smaller of that threshold and 1e-4 in chi-square (5e-5 in half chi-square), plus rounding. A larger overshoot requires a shorter downhill trial with gain within rounding. The small-step test requires each free displacement ≤ √ε × max(1, absolute parameter value), absolute predicted change ≤ 5e-5 in half chi-square and loss within 64 times the sum of the rounding estimate and machine epsilon times trial cost. Each test must satisfy its own loss limit.".into(),
             "—",
         ),
         (
