@@ -1482,7 +1482,7 @@ source = "Poisson deviance is nonnegative at every valid fitted pixel. Server su
 ["nereids-counts::model_tests::thermal_jacobian_and_resonance_window"]
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
-generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us. For bins at an absorption minimum the narrowest pulse favors complete absorption and the broadest favors unit transmission. A free physical width needs distinct squared endpoints on the nonnegative half-line. The intervals [−1, 0] and [0, 1e−200] both reduce to zero extent in binary64."
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us. For bins at an absorption minimum the narrowest pulse favors complete absorption and the broadest favors unit transmission. A free physical width needs distinct squared endpoints on the nonnegative half-line. Restricting [−1, 0] to nonnegative values leaves only zero. In binary64, squaring 1e−200 gives zero, while squaring 1e200 gives infinity and permits every finite variance."
 version = "CPython 3.12.12, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization. In twelve 0.16 µs bins the moderator columns and Poisson score use central differences with a 1e-5 step on two grid levels."
 source = "Central differences of resonant bin means and Poisson half deviance on two grid levels check storage fraction, storage rate and burst width on 1.92 and 20 microsecond windows. Summed bin probabilities check the fixed omission set across a threshold on one and eleven bins."
 
@@ -1572,7 +1572,7 @@ source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated w
 
 ["tests/test_counts.py::test_moderator_roles"]
 kind = "closed-form"
-source = "Only the time origin varies for a held Ikeda-Carpenter pulse with storage rate 0.25 per microsecond. The fitted pulse also frees the square-root energy coefficient. A fixed zero has no covariance role. A free zero start with a positive, representable squared upper limit or no upper limit retains its role. A nonfinite start is invalid."
+source = "Only the time origin varies for a held Ikeda-Carpenter pulse with storage rate 0.25 per microsecond. The fitted pulse also frees the square-root energy coefficient. A fixed zero has no covariance role. A free zero start retains its role with upper limit 1, 1e200 or infinity. A nonfinite start is invalid. Positive width starts and bounds must remain positive when squared."
 
 ["tests/test_nereids.py::test_weak_density_maps"]
 tier = "slow"

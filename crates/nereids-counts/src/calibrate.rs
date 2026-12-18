@@ -497,9 +497,14 @@ fn fit_reference(
             if p.initial < 0. {
                 return Err(CountsError::InvalidInput("widths must be nonnegative"));
             }
-            p.initial = p.initial.powi(2);
-            p.lower = p.lower.max(0.).powi(2);
-            p.upper = p.upper.powi(2);
+            let underflow = "positive width start or bound underflows when squared";
+            let square = |w: f64| match w.powi(2) {
+                0. if w > 0. => Err(CountsError::InvalidInput(underflow)),
+                variance => Ok(variance),
+            };
+            p.initial = square(p.initial)?;
+            p.lower = square(p.lower.max(0.))?;
+            p.upper = square(p.upper)?;
             p.validate()?;
             if !p.free() {
                 return Err(CountsError::InvalidInput(

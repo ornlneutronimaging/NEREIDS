@@ -146,7 +146,7 @@ def test_moderator_roles():
         return cal.as_dict()
 
     assert fit(0.)["covariance_roles"] == ["TimeZero"]
-    for upper in [1., np.inf]:
+    for upper in [1., 1e200, np.inf]:
         record = fit((0., 0., upper))
         assert record["covariance_roles"] == ["TimeZero", "BurstSigma"]
         assert len(record["values"]) == len(record["active_bounds"]) == len(record["covariance"]) == 2
@@ -160,11 +160,18 @@ def test_moderator_roles():
         with pytest.raises(nereids.AnalysisError) as exc:
             fit(width)
         assert str(exc.value) == message
-    for width in [(0., -1., 0.), (0., 0., 1e-200)]:
+    underflow = "positive width start or bound underflows when squared"
+    for width, detail in [
+        ((0., -1., 0.), "free width bounds must span a nonzero interval after squaring"),
+        ((1e-200, 1e-200, .5), underflow),
+        ((1e-200, 0., .5), underflow),
+        ((.1, 1e-200, .5), underflow),
+        ((0., 0., 1e-200), underflow),
+    ]:
         with pytest.raises(nereids.AnalysisError) as exc:
             fit(width)
         assert exc.value.summary == "Check the counts and fit settings."
-        assert exc.value.detail == "free width bounds must span a nonzero interval after squaring"
+        assert exc.value.detail == detail
 
     for edge in [-1., 0., np.nan, np.inf, -np.inf, 99., 100., 103.]:
         with pytest.raises(nereids.AnalysisError) as exc:

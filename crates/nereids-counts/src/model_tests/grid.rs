@@ -496,6 +496,7 @@ pub(super) fn width_bounds() {
         };
         let invalid = "invalid parameter start or bounds";
         let collapsed = "free width bounds must span a nonzero interval after squaring";
+        let underflow = "positive width start or bound underflows when squared";
         for (initial, lower, upper, message) in [
             (-0.1, -1., 1., "widths must be nonnegative"),
             (-0.1, 0., 1., invalid),
@@ -505,7 +506,10 @@ pub(super) fn width_bounds() {
             (0., f64::NAN, 1., invalid),
             (0., 0., f64::NAN, invalid),
             (0., -1., 0., collapsed),
-            (0., 0., 1e-200, collapsed),
+            (1e-200, 1e-200, 0.5, underflow),
+            (1e-200, 0., 0.5, underflow),
+            (0.1, 1e-200, 0.5, underflow),
+            (0., 0., 1e-200, underflow),
         ] {
             assert_eq!(
                 check(initial, lower, upper).unwrap_err().to_string(),
@@ -520,6 +524,11 @@ pub(super) fn width_bounds() {
         );
         let varied = check(0., 0., f64::INFINITY).unwrap().0;
         assert_eq!(varied.covariance_roles.len(), 1);
+        let large = check(0., 0., 1e200).unwrap().0;
+        assert_eq!(large.values, varied.values);
+        assert_eq!(large.active_bounds, varied.active_bounds);
+        assert_eq!(large.covariance_roles, varied.covariance_roles);
+        assert_eq!(large.covariance, varied.covariance);
         for (sample, bound) in [
             (0, CalibrationBound::Lower),
             (10000, CalibrationBound::Upper),
