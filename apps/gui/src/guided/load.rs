@@ -43,8 +43,13 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     state.units.reset_prompt();
     state.units.clear_loaded();
     state.tiff = Default::default();
-    state.sources = Default::default();
+    state.sources = nereids_io::project::sources::Sources {
+        pulse: state.sources.pulse.clone(),
+        ..Default::default()
+    };
     state.clear_event_window();
+    state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+    state.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
     state.invalidate_results();
     state.target = super::analyze::Selection::Pixel;
     state.input_mode = kind;
@@ -67,7 +72,9 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     state.uncertainty_is_estimated = false;
     state.load_error = false;
     if matches!(kind, InputMode::TiffPair | InputMode::TransmissionTiff) {
-        if state.hdf5_path.is_some() && state.calibration.is_none() {
+        if state.calibration.is_none() {
+            state.file_geometry = Default::default();
+            state.offset_subtracted = Some(false);
             state.geometry.flight_path_m = None;
             state.geometry.time_zero_us = None;
         }
@@ -427,6 +434,8 @@ fn clear_beam(state: &mut AppState) {
     state.sources.beam = None;
     state.angles.beam = Default::default();
     state.units.clear_beam();
+    state.proton_charge_ob = None;
+    state.counts_charge_ratio_override = None;
     state.open_beam_path = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
@@ -620,6 +629,8 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
 }
 
 pub(crate) mod angles;
+mod ownership;
+pub(crate) use ownership::Previous;
 pub(crate) mod tiff;
 pub(crate) mod units;
 pub(crate) use tiff::load_all_data;
@@ -655,10 +666,7 @@ pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathB
 
     match nereids_io::nexus::probe_nexus(&file) {
         Ok(meta) => {
-            if let Some(shape) = meta.histogram_shape {
-                state.event_height = shape[1];
-                state.event_width = shape[2];
-            }
+            state.detector_for(&meta);
             state.nexus_metadata = Some(meta);
             state.notices.info("NeXus file probed".into());
         }

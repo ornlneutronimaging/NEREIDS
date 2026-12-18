@@ -390,6 +390,7 @@ pub(crate) fn replace_beam(dir: &std::path::Path) {
     std::fs::copy(data.join("bad_time.h5"), &beam).unwrap();
     dispatch(&mut gui, Role::Button, "Reload files");
     dispatch(&mut gui, Role::Button, "Replace");
+    dispatch(&mut gui, Role::Button, "Sum all angles");
     gui.get_by_label("Keep current data");
     pick_path(&mut gui, "Choose another beam", &other);
     dispatch(&mut gui, Role::Button, "Replace");
@@ -413,6 +414,8 @@ pub(crate) fn replace_beam(dir: &std::path::Path) {
             .contains("Open beam (rotation angle index 1")
     );
     assert!(s.normalized.is_none());
+    assert!(s.counts_charge_ratio_override.is_none());
+    s.counts_charge_ratio_override = Some(1.);
     crate::guided::normalize::prepare_transmission(s);
     assert_eq!(
         s.normalized.as_ref().unwrap().transmission[[0, 0, 0]],

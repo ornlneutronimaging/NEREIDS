@@ -5,7 +5,11 @@ use std::sync::Arc;
 pub(crate) struct PendingInput(Arc<dyn Fn(&mut AppState) + Send + Sync>);
 
 impl PendingInput {
-    pub(super) fn capture(w: &AppState) -> Self {
+    pub(crate) fn install(&self, state: &mut AppState) {
+        (self.0)(state)
+    }
+
+    pub(crate) fn capture(w: &AppState) -> Self {
         // Only the input is suspended. Edits to other panels remain live.
         macro_rules! keep {
             ($($field:ident),+ $(,)?) => {{
@@ -51,6 +55,7 @@ impl PendingInput {
             proton_charge_ob,
             counts_charge_ratio_override,
             provenance_log,
+            load_error,
         )
     }
 }
@@ -64,7 +69,7 @@ pub(crate) fn resume_input(
     let axis = state.tiff.axis.clone();
     super::start(state, op, move |next| {
         if let Some(input) = pending {
-            (input.0)(next);
+            input.install(next);
             next.tiff.axis = axis;
         }
         run(next);

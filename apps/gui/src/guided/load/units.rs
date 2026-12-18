@@ -268,7 +268,7 @@ fn apply(state: &mut AppState, beam: bool, params: Option<EventBinningParams>, u
             ),
         );
         match op {
-            Operation::Tiff => super::tiff::reload(s),
+            Operation::Tiff => super::tiff::continue_reload(s),
             Operation::Beam => super::on_hdf5_ob_picked(s, path, params.as_ref()),
             Operation::Events => crate::guided::bin::histogram_events(s),
             _ => {

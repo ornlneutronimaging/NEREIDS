@@ -84,9 +84,13 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
                     ("Sample charge", &mut state.proton_charge_sample),
                     ("Open beam charge", &mut state.proton_charge_ob),
                 ] {
-                    design::field(ui, name, "", "", |ui| {
-                        design::optional_number(ui, charge, 0.01, q::NUMBER, q::CHARGE_RANGE)
-                    });
+                    design::field(
+                        ui,
+                        name,
+                        "",
+                        if charge.is_some() { "entered" } else { "" },
+                        |ui| design::optional_number(ui, charge, 0.01, q::NUMBER, q::CHARGE_RANGE),
+                    );
                 }
             });
             ui.horizontal_wrapped(|ui| {

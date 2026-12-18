@@ -17,6 +17,14 @@ fn load_beam(gui: &mut Gui, directory: &Path, open: &str) {
     configuration::axis(gui, &directory.join("edges.txt"));
     if gui.state().state.isotope_entries.is_empty() {
         configure(gui);
+    } else if gui.state().state.calibration.is_none() {
+        let s = &gui.state().state;
+        assert_eq!(s.geometry.flight_path_m, None);
+        assert_eq!(s.geometry.time_zero_us, None);
+        assert!(crate::guided::blocked(s, GuidedStep::Normalize).is_some());
+        step(gui, GuidedStep::Configure);
+        number(gui, "Flight path", fixture::PATH_M);
+        number(gui, "Time origin", fixture::T0_US);
     }
     let s = &gui.state().state;
     assert!(

@@ -217,7 +217,7 @@ pub(crate) fn confirm_format(state: &mut AppState, format: SpectrumFormat) {
             }
         }
         if reloading || s.normalized.is_some() || s.has_results() {
-            reload(s);
+            continue_reload(s);
         } else if s.sample_path.is_some()
             && (s.input_mode == InputMode::TransmissionTiff || s.open_beam_path.is_some())
         {
@@ -442,6 +442,11 @@ fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf) {
 }
 
 pub(super) fn reload(state: &mut AppState) {
+    state.check_choices();
+    continue_reload(state);
+}
+
+pub(super) fn continue_reload(state: &mut AppState) {
     if let Some((path, error)) = [
         &state.sample_path,
         &state.open_beam_path,
@@ -479,6 +484,14 @@ pub(super) fn reload(state: &mut AppState) {
     next.notices.source = state.notices.source;
     next.progress = state.progress.clone();
     if state.input_mode == InputMode::Hdf5Histogram {
+        if let Some(path) = state.hdf5_path.clone() {
+            super::on_hdf5_sample_picked(&mut next, path);
+            if next.nexus_metadata.is_none() {
+                state.notices = next.notices;
+                return;
+            }
+            next.hdf5_ob_path = state.hdf5_ob_path.clone();
+        }
         super::load_hdf5_histogram(&mut next);
         if state.units.retry_reload(&mut next.units) {
             return;
@@ -560,18 +573,14 @@ pub(super) fn reload(state: &mut AppState) {
     }
     state.load_error = false;
     next.tiff.uncertainty.clear();
-    state.sources = next.sources;
-    state.tiff = next.tiff;
-    state.units = next.units;
-    state.sample_data = next.sample_data;
+    next.keep_settings(state);
+    next.sources.pulse = state.sources.pulse.clone();
+    next.kind_override = state.kind_override;
+    let mut history = std::mem::take(&mut state.provenance_log);
+    history.append(&mut next.provenance_log);
+    next.provenance_log = history;
+    crate::jobs::PendingInput::capture(&next).install(state);
     state.sample_loaded();
-    state.open_beam_data = next.open_beam_data;
-    state.open_beam_tof_axis = next.open_beam_tof_axis;
-    state.axis = next.axis;
-    state.preview_image = next.preview_image;
-    state.file_dead_pixels = next.file_dead_pixels;
-    state.dead_pixels = next.dead_pixels;
-    state.provenance_log.extend(next.provenance_log);
     state.notices = next.notices;
 }
 

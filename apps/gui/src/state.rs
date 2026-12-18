@@ -554,6 +554,8 @@ impl AppState {
     }
 }
 
+pub(crate) const DEFAULT_DETECTOR_SIZE: usize = 512;
+
 impl Default for AppState {
     fn default() -> Self {
         Self {
@@ -692,8 +694,8 @@ impl Default for AppState {
             event_n_bins: None,
             event_tof_min_us: None,
             event_tof_max_us: None,
-            event_height: 512,
-            event_width: 512,
+            event_height: DEFAULT_DETECTOR_SIZE,
+            event_width: DEFAULT_DETECTOR_SIZE,
 
             fit_input: FitInput::default(),
             normalize_spectrum_source: SpectrumDataSource::FullImage,
