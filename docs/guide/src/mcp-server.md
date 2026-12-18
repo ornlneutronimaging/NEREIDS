@@ -257,11 +257,11 @@ For `density_map` or `spatial_map`, it writes:
 
 The NPZ array `energies_ev` uses the fit energy scale in acquisition order.
 The calibration sets this scale when supplied. Otherwise the measurement
-geometry sets it. A transmission map records NaN energy for a bin excluded
-at every selected pixel. A bin used by even one pixel keeps its energy.
-The JSON field `results.energy_range_ev` spans only retained bins.
-In a pooled spectrum, excluded bins have NaN `transmission` and infinite
-`uncertainty`.
+geometry sets it. Excluded bins have NaN energy in single spectra, counts
+maps and transmission maps. In transmission maps, a bin used by any selected
+pixel keeps its energy. The JSON field `results.energy_range_ev` spans
+retained bins. In single-spectrum exports, excluded observations also have
+NaN `transmission` and infinite `uncertainty`.
 
 Use `statistic_map` for the raw per-pixel chi-square (transmission) or Poisson deviance (counts).
 Divide by `degrees_of_freedom_map` where it is positive to obtain the reduced statistic.
