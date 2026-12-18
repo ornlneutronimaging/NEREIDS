@@ -2252,3 +2252,8 @@ source = "Opening counts after resuming either panel selects 412.5 K and leaves 
 tier = "slow"
 kind = "closed-form"
 source = "A held 296 K is unconfirmed until counts temperature is entered, independently of a fixed 500 K in transmission."
+
+["nereids-gui::bin/nereids-gui::walkthrough::input_action::refit_identity"]
+tier = "slow"
+kind = "closed-form"
+source = "One tabulated pulse weight changes from 1 to 2. Each accepted result identifies the bytes used for that result. A single reference energy leaves both table width parameters undetermined."

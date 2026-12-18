@@ -374,6 +374,11 @@ when one was entered.
 To inspect a weighted transmission map pixel without a matching uncertainty
 revision, fit the map again.
 
+A new fit records the pulse table it used. If you refit a spectrum and keep
+an earlier map, each keeps its own table fingerprint. A changed source can
+therefore still be reported for the map. A reference calibration keeps the
+sources of the reference measurement when you open another sample.
+
 ## Regenerate the figures
 
 From the repository root, run the headless gallery with a graphics adapter
