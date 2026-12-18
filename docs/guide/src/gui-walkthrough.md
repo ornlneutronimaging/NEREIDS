@@ -63,7 +63,9 @@ fit. Unweighted fits scale the reported errors by the residual variance.
 When you replace a file, finish the questions about that file before
 continuing. If you cancel or the load fails, the previous data and their
 settings stay together. For example, choosing a time unit keeps the angle
-you just selected for that beam.
+you just selected for that beam. When reloading or binning both files,
+**Replace** starts the change. Cancelling at either question keeps both
+original files, the normalization and the results together.
 
 If a NeXus time axis lacks units, choose the detector time unit separately
 for the sample and open beam. Load displays each entered unit and offers
@@ -103,7 +105,8 @@ choosing the open beam. The times are in microseconds. Check the detector
 size. Without a histogram shape in the file the starting size is 512 × 512.
 Use **Expert** to change the width or height. Enter the **Flight
 path** in metres to check the energy range before choosing **Bin events**.
-The preview subtracts any recorded time offset and labels a nominal zero
+If the event file changed and its earlier offset blocks the start, choose
+**Check the file offset again and bin**. The preview subtracts any recorded time offset and labels a nominal zero
 time origin before binning if the origin is unknown. After binning a
 file with an offset, check the recorded correction and the time origin.
 Choose a start later than the file offset plus the displayed origin.
