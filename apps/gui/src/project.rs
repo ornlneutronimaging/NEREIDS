@@ -49,7 +49,7 @@ pub(crate) fn save_project_quick(state: &mut AppState) {
         } else {
             state.last_save_mode
         };
-        execute_save(state, path, mode);
+        execute_save(state, path, mode, true);
     } else {
         save_project_dialog(state);
     }
@@ -224,8 +224,22 @@ fn execute_save_with_dialog(state: &mut AppState) {
 
 /// Save the selected project with the requested embedding mode.
 pub(crate) fn on_save_project_picked(state: &mut AppState, path: PathBuf, mode: SaveDataMode) {
-    let path = ensure_extension(path);
-    execute_save(state, &path, mode);
+    let target = ensure_extension(path.clone());
+    if target == path {
+        execute_save(state, &target, mode, true);
+    } else if target.symlink_metadata().is_ok() {
+        crate::edits::request(
+            state,
+            true,
+            format!(
+                "{} already exists. Replace it or cancel and choose another name.",
+                target.display()
+            ),
+            move |s| execute_save(s, &target, mode, true),
+        );
+    } else {
+        execute_save(state, &target, mode, false);
+    }
 }
 
 fn saved_observations(state: &AppState, snap: &mut ProjectSnapshot) -> Option<String> {
@@ -252,7 +266,7 @@ fn saved_observations(state: &AppState, snap: &mut ProjectSnapshot) -> Option<St
 }
 
 /// Write the project on a background thread.
-fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
+fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode, replace: bool) {
     if state.is_saving {
         state.notices.refuse(
             state.guided_step,
@@ -293,6 +307,18 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
             } else {
                 nereids_io::project::save_project(&file, &snap)
             }?;
+            if !replace {
+                // Another writer can claim the normalized name while the project is staged.
+                state.progress.publish().map_err(IoError::WriteError)?;
+                return tempfile::TempPath::try_from_path(file)
+                    .and_then(|p| p.persist_noclobber(&path).map_err(|e| e.error))
+                    .map_err(|e| {
+                        FileError::Destination(std::io::Error::new(
+                            e.kind(),
+                            format!("{}: {e}", path.display()),
+                        ))
+                    });
+            }
             #[cfg(unix)]
             match std::fs::metadata(&path) {
                 Ok(meta) => std::fs::set_permissions(&file, meta.permissions())
