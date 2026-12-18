@@ -36,7 +36,9 @@ present, choose **Cancel** to keep it or **Replace** to reload the data.
 
 When a replacement needs a unit or angle, the current data stay in use until
 you finish the choice. Replacing the open beam clears the normalization,
-detected pixels, fit and map. The declared detector mask stays with the sample.
+detected pixels, fit and map. Each file keeps its own detector mask. A pixel marked unusable in
+either file stays out of the fit even with automatic detection off. Clearing
+the beam removes only its mask.
 
 **Input kind** applies to one TIFF sample. Choose again for another TIFF.
 A subsequent NeXus file can open as a histogram or as events.
@@ -62,7 +64,9 @@ For an already normalized stack, select **Pre-normalized transmission**.
 When replacing that stack or its spectrum, choose time or energy for the new
 axis before accepting **Axis values**. Frame starts always use seconds.
 Supply uncertainties for each observation or explicitly choose an unweighted
-fit. Unweighted fits scale the reported errors by the residual variance.
+fit. **Reload files** clears the uncertainty data. It keeps an unweighted
+choice only for the same stack and axis. For a fresh input, choose again.
+Unweighted fits scale the reported errors by the residual variance.
 
 When you replace a file, finish the questions about that file before
 continuing. If you cancel or the load fails, the previous data and their
@@ -153,7 +157,8 @@ stored a readable path. Changing components requires new densities.
 
 A response loaded from a file must cover the energies contributing to
 the spectrum. To allow an extension, select **Use nearest kernel outside
-the table**. The result lists the affected energy ranges.
+the table**. When restoring settings alone, choose the table file again.
+A linked project keeps the path. The result lists the affected energy ranges.
 Choosing a different pulse removes the reference calibration. Calibrate
 again to apply reference corrections. Cancelling the choice or choosing
 an unreadable file keeps the current pulse and calibration.
