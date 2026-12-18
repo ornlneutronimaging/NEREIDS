@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn links(dir: &std::path::Path, path: &std::path::Path) {
+    resumed_grid(dir);
     let file = dir.join("pulse.txt");
     let write = |v| {
         std::fs::write(
@@ -46,4 +47,46 @@ pub(super) fn links(dir: &std::path::Path, path: &std::path::Path) {
             .warning(true)
             .is_none()
     );
+}
+
+fn resumed_grid(dir: &Path) {
+    use crate::state::{SessionCache, resume_session};
+    for (kind, nearest) in [
+        (InputMode::TiffPair, true),
+        (InputMode::TransmissionTiff, true),
+        (InputMode::TransmissionTiff, false),
+    ] {
+        let mut initial = AppState {
+            fitting_type: Some(FittingType::Single),
+            data_type: Some(DataType::PreNormalized),
+            input_mode: kind,
+            resolution_enabled: true,
+            resolution_mode: ResolutionMode::Moderator {
+                shape: [0.48, 0.27, 0.1, 0.13, 0., 0.].map(Some),
+                grid: (0.001, 1., 64, 600),
+                automatic: false,
+                nearest,
+            },
+            ..Default::default()
+        };
+        initial.geometry.flight_path_m = Some(10.);
+        initial.set_fit_input(FitInput::from_source(kind));
+        initial.transmission_settings.instrument = initial.resolution_mode.instrument();
+        initial.counts_settings.instrument = initial.resolution_mode.instrument();
+        let mut resumed = resume_session(&SessionCache::from_state(&initial).unwrap());
+        assert_eq!(resumed.resolution_mode, initial.resolution_mode);
+        let file = dir.join(format!("resumed-{kind:?}-{nearest}.nrd.h5"));
+        on_save_project_picked(&mut resumed, file.clone(), SaveDataMode::Linked);
+        crate::jobs::wait(&mut resumed);
+        assert!(file.exists(), "{}", resumed.notices.latest.detail);
+        let mut reopened = AppState::default();
+        load_project_from_path(&mut reopened, &file);
+        crate::jobs::wait(&mut reopened);
+        assert_eq!(reopened.resolution_mode, initial.resolution_mode);
+        for panel in [&reopened.counts_settings, &reopened.transmission_settings] {
+            assert_eq!(panel.instrument, initial.resolution_mode.instrument());
+            assert!(!panel.automatic_moderator_grid);
+            assert_eq!(panel.extend_response_nearest, nearest);
+        }
+    }
 }

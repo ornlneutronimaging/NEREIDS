@@ -185,6 +185,7 @@ fn dispatch_spectrum_clears_derived_data() {
 
 #[test]
 fn dispatch_resolution_file_bad_file_sets_error() {
+    replaced_table();
     let mut state = AppState::default();
     let tmp = tempfile::NamedTempFile::new().expect("tempfile");
     for target in [
@@ -226,6 +227,159 @@ fn dispatch_resolution_file_bad_file_sets_error() {
         ResolutionMode::Gaussian { .. }
     ));
     assert!(state.notices.latest.severity == crate::notice::Severity::Error);
+}
+
+fn replaced_table() {
+    use crate::guided::analyze::{Selection, run};
+    use crate::{jobs, project, walkthrough::fixture};
+    use nereids_physics::resolution::KernelCoverage;
+    use std::path::Path;
+    use std::sync::Arc;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let open = |path: &Path| {
+        let mut state = AppState::default();
+        project::load_project_from_path(&mut state, path);
+        jobs::wait(&mut state);
+        assert!(state.recovery.is_none(), "{}", state.notices.latest.detail);
+        state
+    };
+    let s = &mut open(&crate::walkthrough::copy_fixture(dir, "single-pixel.h5"));
+    s.set_counts_charge_ratio_override(Some(1.));
+    s.selected_pixel = Some((0, 0));
+    let a = dir.join("a.dat");
+    let b = dir.join("b.dat");
+    std::fs::write(&a, "header\n---\n1 0\n-1 0\n0 1\n1 0\n").unwrap();
+    std::fs::write(&b, "header\n---\n1 0\n-20 0\n0 1\n20 0\n").unwrap();
+    let mut iron = fixture::material(26, 56);
+    iron.ranges[0].l_groups[0].resonances[0].energy = 2.3;
+    s.isotope_entries[0].resonance_data = Some(Arc::new(iron));
+    s.isotope_entries[0].initial_density = 0.00001;
+    s.resolution_enabled = true;
+    let select = |s: &mut AppState, path: &Path| {
+        s.file_dialogs.inject(
+            DialogIntent::ResolutionFile(ResolutionTarget::Configure),
+            path.into(),
+        );
+        dispatch_results(s);
+    };
+    let opt_in = |s: &mut AppState| {
+        let ResolutionMode::Tabulated { data: Some(t), .. } = &mut s.resolution_mode else {
+            panic!()
+        };
+        Arc::make_mut(t).coverage = KernelCoverage::nearest();
+    };
+    let report = |s: &AppState| {
+        let result = s
+            .pixel_fit_result
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}", s.notices.latest.detail));
+        result.report.as_ref().unwrap().clone()
+    };
+    let fit = |s: &mut AppState| {
+        s.pixel_fit_result = None;
+        run(s, Selection::Pixel);
+        jobs::wait(s);
+        report(s)
+    };
+    on_resolution_file_picked(s, ResolutionTarget::Configure, a);
+    opt_in(s);
+    let settings = crate::panel_settings::settings(s, nereids_analysis::FitPath::Counts).unwrap();
+    s.reference.temperature_k = Some(0.);
+    s.reference_groups = settings.spectrum.groups;
+    s.reference.densities = vec![Some(0.000005)];
+    s.counts_settings.spectrum.calibrate_time_zero = true;
+    s.counts_settings.instrument = settings.instrument;
+    crate::panel_settings::sync_geometry(&mut s.counts_settings, true, s.geometry);
+    crate::guided::analyze::calibrate_reference(s);
+    jobs::wait(s);
+    assert!(
+        s.calibration_report.is_some(),
+        "{}",
+        s.notices.latest.detail
+    );
+    s.counts_settings.time_zero_us = None;
+    s.counts_settings.flight_path_m = None;
+    let original = fit(s);
+    assert_eq!(s.pixel_changed, Ok(false));
+    let mut fresh = jobs::snapshot(s)();
+    fresh.clear_calibration("the pulse");
+    on_resolution_file_picked(&mut fresh, ResolutionTarget::Configure, b.clone());
+    opt_in(&mut fresh);
+    let expected = fit(&mut fresh);
+
+    for cancel in [true, false] {
+        let mut branch = jobs::snapshot(s)();
+        let missing = dir.join("missing.dat");
+        select(&mut branch, if cancel { &b } else { &missing });
+        if cancel {
+            assert!(branch.job.is_some() && jobs::cancel(&mut branch));
+        } else {
+            jobs::wait(&mut branch);
+            assert!(branch.notices.latest.severity == crate::notice::Severity::Error);
+        }
+        assert_eq!(branch.resolution_mode, s.resolution_mode);
+        assert!(
+            branch.calibration.is_some()
+                && branch.before_calibration.is_some()
+                && branch.calibration_report.is_some()
+        );
+        assert_eq!(branch.counts_settings, s.counts_settings);
+        assert_eq!(branch.transmission_settings, s.transmission_settings);
+        assert_eq!(branch.pixel_changed, s.pixel_changed);
+        assert!(Arc::ptr_eq(&report(&branch), &original));
+        assert_eq!(branch.before_calibration, s.before_calibration);
+        assert_eq!(branch.linked_sources().warning(false), None);
+    }
+    select(s, &b);
+    jobs::wait(s);
+    assert!(
+        s.notices
+            .latest
+            .summary
+            .contains("Reference calibration removed")
+    );
+    let changed = s.pixel_changed.clone();
+    assert!(matches!(&s.resolution_mode,ResolutionMode::Tabulated {path,..} if path == &b));
+    opt_in(s);
+    let actual = fit(s);
+    let path = dir.join("replaced.nrd.h5");
+    project::on_save_project_picked(s, path.clone(), SaveDataMode::Embedded);
+    jobs::wait(s);
+    assert!(path.exists(), "{}", s.notices.latest.detail);
+    let restored = open(&path);
+    let saved = report(&restored);
+    let density = |r: &nereids_analysis::FitReport| r.estimates[0].value;
+    assert_ne!(density(&original), density(&expected));
+    assert_ne!(original.predicted, expected.predicted);
+    assert_eq!(actual.predicted, expected.predicted);
+    assert_eq!(changed, Ok(true));
+    assert_eq!(density(&actual), density(&expected));
+    assert_eq!(density(&saved), density(&expected));
+    assert!(
+        s.calibration.is_none() && s.before_calibration.is_none() && s.calibration_report.is_none()
+    );
+    assert!(restored.calibration.is_none() && restored.calibration_report.is_none());
+    assert!(actual.provenance.calibration.is_none() && saved.provenance.calibration.is_none());
+    assert!(s.counts_settings.instrument.is_none() && s.transmission_settings.instrument.is_none());
+    assert!(
+        restored
+            .sources
+            .fit_pulse
+            .as_ref()
+            .unwrap()
+            .same_files(&nereids_io::project::sources::Source::baseline(&b).unwrap())
+    );
+    assert!(restored.sources.warning(false).is_none());
+    assert_eq!(restored.pixel_changed, Ok(false));
+    assert_eq!(
+        actual.provenance.settings.instrument,
+        expected.provenance.settings.instrument
+    );
+    assert_eq!(
+        saved.provenance.settings.instrument,
+        expected.provenance.settings.instrument
+    );
 }
 
 /// Minimal fitted result for SaveTilePng dispatch tests: one 2x2

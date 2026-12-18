@@ -373,6 +373,12 @@ fn commit(
                 detect_stale,
                 resolution_mode,
                 transmission_settings,
+                counts_settings,
+                calibration,
+                calibration_report,
+                before_calibration,
+                pixel_changed,
+                map_changed,
                 fm_resolution_mode,
                 detect_resolution_mode
             ),

@@ -430,10 +430,6 @@ impl SessionCache {
             nereids_io::endf::EndfLibrary::from_name(&self.endf_library_name).unwrap_or_default();
 
         state.resolution_enabled = self.resolution_enabled;
-        state.transmission_settings.instrument = (!self.resolution_enabled
-            && self.resolution_kind == "no_broadening")
-            .then_some(nereids_analysis::TransmissionInstrument::NoBroadening);
-        state.counts_settings.instrument = state.transmission_settings.instrument.clone();
         let dt = self.resolution_delta_t_us;
         let dl = self.resolution_delta_l_m;
         let unset = self.widths_unset.unwrap_or([dt == 0. && dl == 0.; 2]);
@@ -465,6 +461,14 @@ impl SessionCache {
             },
         };
 
+        let instrument = if self.resolution_enabled {
+            state.resolution_mode.instrument()
+        } else {
+            (self.resolution_kind == "no_broadening")
+                .then_some(nereids_analysis::TransmissionInstrument::NoBroadening)
+        };
+        state.transmission_settings.instrument = instrument.clone();
+        state.counts_settings.instrument = instrument;
         state.rebin_factor = self.rebin_factor;
         state.rebin_applied = self.rebin_applied;
 
