@@ -532,6 +532,8 @@ pub(super) fn continue_reload(state: &mut AppState) {
     if next.load_error || needs_beam && next.open_beam_data.is_none() {
         if state.input_mode == InputMode::Hdf5Histogram
             && state.hdf5_ob_path.is_some()
+            && next.units.answers[0].is_some()
+            && state.units.answers[1].is_some()
             && next.notices.latest.operation == Some(Operation::Beam)
         {
             let mut note = next.notices.latest.clone();

@@ -72,6 +72,32 @@ fn events(path: &Path) {
 
 pub(super) fn compare(root: &Path) {
     orders(root);
+    let p = root.join("offset.h5");
+    events(&p);
+    hdf5::File::open_rw(&p)
+        .unwrap()
+        .group("entry")
+        .unwrap()
+        .new_attr::<f64>()
+        .create("tof_offset_ns")
+        .unwrap()
+        .write_scalar(&2000.)
+        .unwrap();
+    let mut state = AppState::default();
+    pick(&mut state, &p, false);
+    events(&p);
+    state.event_tof_min_us = Some(2.);
+    state.event_tof_max_us = Some(8.);
+    state.event_n_bins = Some(2.);
+    state.geometry.time_zero_us = Some(0.);
+    start(
+        &mut state,
+        Operation::Events,
+        crate::guided::bin::histogram_events,
+    );
+    wait(&mut state);
+    assert_eq!(state.axis.values, [2., 5., 8.]);
+    assert_eq!(state.nexus_metadata.unwrap().tof_offset_ns, None);
     let file = root.join("flight.h5");
     for offset in [1000., 2000.] {
         histogram(&file, 25., 1000.);
@@ -212,6 +238,8 @@ fn orders(root: &Path) {
             assert_eq!(a.axis, b.axis);
             assert_eq!(a.geometry, b.geometry, "{mode:?}");
             assert_eq!(a.file_geometry, b.file_geometry);
+            let path = |s: &AppState| s.nexus_metadata.as_ref().and_then(|m| m.flight_path_m);
+            assert_eq!(path(a), path(b));
             assert_eq!(a.dead_pixels, b.dead_pixels);
             assert_eq!(a.applied_event_params, b.applied_event_params);
             assert_eq!(
