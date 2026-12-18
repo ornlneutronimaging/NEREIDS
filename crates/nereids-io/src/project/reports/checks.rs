@@ -61,14 +61,31 @@ fn valid(c: &PixelChecks, terms: &[Estimate]) -> bool {
     }) {
         return false;
     }
+    true
+}
+
+pub(super) fn retry(p: &Provenance, c: &PixelChecks, terms: &[Estimate]) -> bool {
+    use crate::settings::FitParameter;
     let varied = terms
         .iter()
         .any(|e| e.name == "temperature" && e.bound != Bound::Fixed);
     match &c.temperature {
+        RetryStatus::Unavailable => true,
         RetryStatus::Held => !varied,
         RetryStatus::TooNarrow => varied,
         RetryStatus::Attempted(t) => {
+            let within = match p.settings.spectrum.temperature {
+                Some(FitParameter::Free { lower, upper, .. }) => {
+                    lower.is_none_or(|v| v <= t.effective_k)
+                        && upper.is_none_or(|v| t.effective_k <= v)
+                }
+                Some(FitParameter::Fixed(_)) => false,
+                None => true,
+            };
             varied
+                && within
+                && t.selected_second()
+                    .is_none_or(|second| second == t.replaced)
                 && !t.skipped
                 && t.effective_k.is_finite()
                 && t.effective_k >= 0.
@@ -93,7 +110,10 @@ pub(super) fn weight(p: &Provenance, unweighted: bool, c: &PixelChecks) -> bool 
 }
 
 pub(super) fn fit(f: &FitReport, c: &PixelChecks) -> bool {
-    if !weight(&f.provenance, f.errors_scaled_by_residual_variance, c) || !valid(c, &f.estimates) {
+    if !weight(&f.provenance, f.errors_scaled_by_residual_variance, c)
+        || !valid(c, &f.estimates)
+        || !retry(&f.provenance, c, &f.estimates)
+    {
         return false;
     }
     if f.covariance.is_empty() && f.covariance_names.is_empty() {
@@ -126,6 +146,7 @@ pub(super) fn map(m: &MapReport, i: usize, c: &PixelChecks) -> bool {
     };
     weight(&m.provenance, m.unweighted, c)
         && valid(c, &terms)
+        && retry(&m.provenance, c, &terms)
         && c.interior
             .iter()
             .all(|&j| m.estimates[&m.names[j]].determined[p] == 1)

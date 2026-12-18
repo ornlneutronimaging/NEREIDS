@@ -141,6 +141,9 @@ fn error_notes(checks: Option<&PixelChecks>, estimates: &[Estimate]) -> Vec<Stri
     } else {
         notes.push("Likelihood shape not evaluated.".into());
     }
+    if matches!(checks.temperature, RetryStatus::Unavailable) {
+        notes.push("Second temperature start not evaluated.".into());
+    }
     if matches!(checks.temperature, RetryStatus::TooNarrow) {
         notes.push("Temperature range too narrow for a second start.".into());
     }
@@ -203,7 +206,7 @@ pub fn map_error_summary(map: &MapReport) -> ErrorSummary {
             *retry.entry("attempted".into()).or_default() += 1;
         }
         let status = match checks.map(|c| &c.temperature) {
-            None => "not evaluated",
+            None | Some(RetryStatus::Unavailable) => "not evaluated",
             Some(RetryStatus::Held) => "held",
             Some(RetryStatus::TooNarrow) => "skipped",
             Some(RetryStatus::Attempted(r)) if r.first.is_err() => "recovered",

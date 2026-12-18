@@ -11,7 +11,6 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
     damaged_checks(path);
     let copy = path.with_file_name("reports.h5");
     std::fs::copy(path, &copy).unwrap();
-    super::parsed::parsed_evaluation_reports_round_trip();
     hdf5::File::open_rw(&copy)
         .unwrap()
         .unlink("results/map_report/status_counts")
