@@ -13,6 +13,8 @@ fn escape_md_cell(s: &str) -> String {
 }
 
 /// Write areal density in atoms/barn as a float32 TIFF image.
+///
+/// An existing `{label}_density.tiff` in `path` is replaced.
 pub fn export_density_tiff(path: &Path, data: &Array2<f64>, label: &str) -> Result<(), IoError> {
     export_map_tiff(path, data, &format!("{label}_density"))
 }
@@ -20,6 +22,7 @@ pub fn export_density_tiff(path: &Path, data: &Array2<f64>, label: &str) -> Resu
 /// Export a single 2D map as a 32-bit float TIFF file.
 ///
 /// The file is named `{name}.tiff` inside `path`.
+/// An existing file at that destination is replaced.
 pub fn export_map_tiff(path: &Path, data: &Array2<f64>, name: &str) -> Result<(), IoError> {
     let filename = path.join(format!("{name}.tiff"));
     let file = std::fs::File::create(&filename)
@@ -78,6 +81,7 @@ pub fn density_tiff_keys(labels: &[String]) -> Vec<String> {
 /// Density and uncertainty datasets carry a `label` attribute. Unsafe or
 /// colliding names use numbered keys. Convergence is stored as zero or one.
 /// Optional free-gas effective temperatures are in kelvin.
+/// An existing file at `path` is replaced.
 #[cfg(feature = "hdf5")]
 pub fn export_fit_maps_hdf5(
     path: &Path,
@@ -100,6 +104,8 @@ pub fn export_fit_maps_hdf5(
 }
 
 /// Write maps with the temperature model recorded by the fit.
+///
+/// An existing file at `path` is replaced.
 #[cfg(feature = "hdf5")]
 pub fn export_labeled_maps_hdf5(
     path: &Path,
@@ -200,6 +206,8 @@ pub fn export_labeled_maps_hdf5(
 }
 
 /// Export a Markdown summary report of the spatial mapping results.
+///
+/// An existing file at `path` is replaced.
 pub fn export_markdown_report(
     path: &Path,
     labels: &[String],
@@ -300,6 +308,8 @@ fn check_shapes<'a>(
 }
 
 /// Write pixel outcomes and density statistics to a Markdown report.
+///
+/// An existing file at `path` is replaced.
 pub fn export_markdown_summary(
     path: &Path,
     labels: &[String],
