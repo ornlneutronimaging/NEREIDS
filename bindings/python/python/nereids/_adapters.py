@@ -401,7 +401,7 @@ class _Map:
         return np.stack([self._plane(f"{role}({i})", field) for i in range(size)])
 
     def __getattr__(self, name):
-        if name not in ("fits", "errors") or "_report" not in vars(self):
+        if name not in ("fits", "errors", "error_details") or "_report" not in vars(self):
             raise AttributeError(name)
         status = self._report.status
         values = np.full(status.shape, None, dtype=object)
@@ -409,10 +409,14 @@ class _Map:
             for p in zip(*np.nonzero(self._report.fitted)):
                 values[p] = legacy_fit(self._report.pixel(*p, dataset=vars(self).get("_dataset")), self._keep)
         else:
+            self.errors = values
+            self.error_details = np.full(status.shape, None, dtype=object)
             for p in zip(*np.nonzero(self._report.failed)):
                 try:
                     self._report.pixel(*p)
                 except AnalysisError as exc:
                     values[p] = str(exc)
+                    self.error_details[p] = exc.detail
+            return vars(self)[name]
         setattr(self, name, values)
         return values

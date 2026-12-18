@@ -376,12 +376,14 @@ pub fn visit_transmission_pixels_scaled<'a, V: AsRef<[f64]> + Send, M: AsRef<[bo
                 } else {
                     Some(1.)
                 };
-                let first = match (first, &second) {
-                    (Err(e), Some((_, Err(other)))) => Err(TransmissionError::BothStarts(
-                        Box::new(e),
-                        other.to_string(),
-                    )),
-                    (first, _) => first,
+                let (first, second) = match (first, second) {
+                    (Err(a), Some((_, Err(b)))) => {
+                        return Ok((
+                            values,
+                            Err(TransmissionError::BothStarts(Box::new(a), Box::new(b))),
+                        ));
+                    }
+                    attempts => attempts,
                 };
                 TemperatureRetry::choose(
                     first,

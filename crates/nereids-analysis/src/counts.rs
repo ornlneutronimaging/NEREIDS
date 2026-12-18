@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 pub(super) fn error(e: CountsError) -> AnalysisError {
     if let CountsError::BothStarts(first, second) = e {
-        return error(*first).both_starts(second);
+        return error(*first).both_starts(error(*second).detail());
     }
     let no_progress = matches!(e, CountsError::NoProgress(_));
     let detail = e.to_string();

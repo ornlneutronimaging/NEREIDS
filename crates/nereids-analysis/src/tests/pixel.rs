@@ -316,6 +316,8 @@ pub(super) fn start_diagnostics() {
         ..transmission()
     };
     project.counts.instrument = Some(TransmissionInstrument::NoBroadening);
+    project.transmission.instrument = Some(TransmissionInstrument::NoBroadening);
+    project.transmission.spectrum.temperature = Some(defaults::temperature(300., true));
     project.reports.map = Some(Arc::new(
         map(
             &d,
@@ -327,6 +329,13 @@ pub(super) fn start_diagnostics() {
         )
         .unwrap(),
     ));
+    invalid_bins(
+        &with_path(&d, &project.transmission),
+        &iso,
+        &project.transmission,
+        &fixture,
+        &path,
+    );
     retry_records(project, &path);
 }
 
@@ -423,4 +432,55 @@ fn retry_records(mut data: nereids_io::project::ProjectSnapshot, path: &std::pat
         }
     }
     assert_eq!(rejected, [true; 6]);
+}
+fn invalid_bins(
+    dataset: &Dataset,
+    iso: &Isotopes,
+    settings: &FitSettings,
+    fixture: &std::path::Path,
+    path: &std::path::Path,
+) {
+    use nereids_io::project::{read_project_review, save_project};
+    let mut project = load_project(fixture).unwrap();
+    for index in [7, 0] {
+        let mut d = dataset.clone();
+        let Measurement::Transmission {
+            uncertainty: Uncertainty::Supplied(sigma),
+            ..
+        } = &mut d.measurement
+        else {
+            panic!()
+        };
+        Arc::make_mut(sigma)[[index, 0, 0]] = 0.;
+        let m = map(
+            &d,
+            &ndarray::arr2(&[[true]]),
+            iso,
+            settings,
+            None,
+            &|_, _, _| false,
+        )
+        .unwrap();
+        let before = project.reports.map.replace(Arc::new(m));
+        save_project(path, &project).unwrap();
+        let normal = load_project(path).unwrap().reports;
+        let review = read_project_review(path, |p| defaults::fit(vec![], p))
+            .unwrap()
+            .reports;
+        let fresh = std::mem::replace(&mut project.reports.map, before);
+        for m in [fresh, normal.map, review.map] {
+            let m = m.unwrap();
+            let nereids_core::records::SolverFailure::Model(context, _) = &m.solver_failures[&0]
+            else {
+                panic!()
+            };
+            assert_eq!(context.bin, Some(index));
+            let reason = &m.failure_messages[&0];
+            assert_eq!(
+                reason.matches(&format!("bin {}", index + 1)).count(),
+                2,
+                "{reason}"
+            );
+        }
+    }
 }

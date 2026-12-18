@@ -608,6 +608,9 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         return choices
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
+    def messages(values):
+        return np.asarray([v or "" for v in values.flat], dtype=str).reshape(values.shape)
+
     arrays_to_save: dict[str, Any] = {
         "input_kind": input_kind,
         "statistic_map": result.statistic_map,
@@ -617,7 +620,8 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
         "converged_map": np.asarray(result.converged_map),
         "refinement_level_map": result.refinement_level_map,
         "max_grid_shift_map": result.max_grid_shift_map,
-        "fit_errors": np.asarray([str(e) if e is not None else "" for e in result.errors.flat]).reshape(result.errors.shape),
+        "fit_errors": messages(result.errors),
+        "fit_error_details": messages(result.error_details),
         "isotope_names": np.asarray(names),
         "temperature_model": result._report.provenance.temperature_model,
     }
@@ -704,6 +708,8 @@ def _process_density_map(base, manifest, output_dir, max_pixels, *, crop_to_max_
 
     summary: dict[str, Any] = {
         "mode": "density_map",
+        "fit_failures": [dict(row=int(y), column=int(x), summary=result.errors[y, x], detail=result.error_details[y, x])
+                         for y, x in zip(*np.nonzero(result._report.failed))],
         **choices,
         "detected_count": result.detected_count,
         "exposure_source": result.exposure_source,
