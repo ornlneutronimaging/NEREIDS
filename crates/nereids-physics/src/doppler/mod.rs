@@ -77,9 +77,13 @@ fn cross_sections(values: &[f64]) -> CrossSections {
 ///
 /// # Errors
 ///
-/// An unresolved slope fails the entire call, including values. At 0 K the
-/// stencil must resolve the slope. Narrow quadrature requires residual convergence
-/// and, for kT/A < 32 ε E, evidence of constant support.
+/// Invalid energies, temperatures, mass ratios or unsupported cross sections
+/// cause an error. An unresolved derivative fails the entire call, including
+/// values. At 0 K the stencil must resolve the slope.
+///
+/// Narrow quadrature requires a resolvable width and converged residual.
+/// For kT/A < 32 ε E, constant linear or histogram segments must cover
+/// the integration interval without jumps or overlapping resonance ranges.
 pub fn broaden(
     plan: &CrossSectionPlan<'_>,
     energies: &[f64],
