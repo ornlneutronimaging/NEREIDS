@@ -74,6 +74,11 @@ fn cross_sections(values: &[f64]) -> CrossSections {
 ///
 /// At zero kelvin the value is the unbroadened cross section. The right
 /// temperature derivative requires a locally smooth velocity-weighted cross section.
+///
+/// # Errors
+///
+/// Returns an error if the slope cannot be resolved at 0 K or the thermal
+/// moment is too small to resolve a varying cross section by quadrature.
 pub fn broaden(
     plan: &CrossSectionPlan<'_>,
     energies: &[f64],

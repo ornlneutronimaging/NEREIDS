@@ -128,8 +128,14 @@ to round-off. With speed coordinate v = √E and spacing h, each channel must
 pass at least one check. The round-off allowance 32 ε |σ| / h² must be at most
 10⁻⁵ of the largest absolute slope seen during refinement before thermal scaling,
 or 32 ε v² / h² must be at most 10⁻⁵. Here ε is binary64 machine epsilon.
-An unresolved slope uses quadrature at positive temperature. At 0 K the
-derivative request fails. Use `CrossSectionPlan::evaluate` for cold values
+This estimate assumes sufficiently accurate cross sections at the stencil
+points. At positive temperature, an unresolved slope uses quadrature.
+For a narrow kernel, integrate the constant cross section σ(E) analytically
+and apply the derivative weights to the remainder. With u² = kT/A and
+A the target-to-neutron mass ratio, the constant contribution is
+kσ(E)/(2AE) to binary64 precision. If u² < 32 ε E and the sampled cross
+sections vary, the quadrature reports an unresolved derivative.
+At 0 K an unresolved derivative request fails. Use `CrossSectionPlan::evaluate` for cold values
 alone. Fixed 0 K fits do not need the temperature derivative.
 
 ### Sample temperature of a Debye solid
