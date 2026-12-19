@@ -371,7 +371,6 @@ fn resolution_rejects_unsorted_energies() {
     assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
 }
 
-#[test]
 fn narrow_step_slope() {
     let mut data = u238_single_resonance();
     data.ranges.clear();
@@ -403,7 +402,6 @@ fn narrow_step_slope() {
     assert!((panel.moments[2 * CHANNELS] - 2e-12 / 3.).abs() < limit[0]);
 }
 
-#[test]
 fn narrow_linear_slope() {
     let mut data = u238_single_resonance();
     data.ranges.clear();
@@ -431,7 +429,6 @@ fn narrow_linear_slope() {
     );
 }
 
-#[test]
 fn narrow_rounded_samples() {
     let mut data = u238_single_resonance();
     data.ranges.clear();
@@ -458,6 +455,9 @@ fn narrow_rounded_samples() {
 
 #[test]
 fn narrow_free_gas_moments() {
+    narrow_step_slope();
+    narrow_linear_slope();
+    narrow_rounded_samples();
     let mut data = u238_single_resonance();
     data.ranges.clear();
     data.smooth.insert(

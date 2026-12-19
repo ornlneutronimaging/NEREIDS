@@ -233,7 +233,7 @@ fn plain(
                 x / temperature_k
                     + center[i] * BOLTZMANN_EV_PER_K / (2. * plan.material.awr * energy)
             };
-            let limit = |s: f64| 1e-15 + 1e-8 * s.abs();
+            let limit = |s: f64| 1e-12 + 1e-8 * s.abs();
             let mut tolerance = [f64::INFINITY; CHANNELS];
             for i in 0..CHANNELS {
                 let allowed = limit(slope(i, residual[i]));
