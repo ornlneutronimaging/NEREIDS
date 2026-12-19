@@ -77,9 +77,9 @@ fn cross_sections(values: &[f64]) -> CrossSections {
 ///
 /// # Errors
 ///
-/// Invalid energies, temperatures, mass ratios or unsupported cross sections
-/// cause an error. An unresolved derivative fails the entire call, including
-/// values. At 0 K the stencil must resolve the slope.
+/// Invalid energies, temperatures or mass ratios, unsupported cross sections,
+/// non-converged or non-finite integrals and unresolved derivatives fail the
+/// entire call, including values. At 0 K the stencil must resolve the slope.
 ///
 /// Narrow quadrature requires a resolvable width and converged residual.
 /// For kT/A < 32 ε E, constant linear or histogram segments must cover

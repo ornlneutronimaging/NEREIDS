@@ -6,6 +6,7 @@ pub(super) fn local_interpolation() {
     narrow_local_law();
     narrow_power_law();
     narrow_discontinuity();
+    narrow_offset_jump();
 }
 
 fn narrow_cusp(mt: u32) {
@@ -125,5 +126,54 @@ fn narrow_discontinuity() {
         };
         assert_eq!(change(0.001).total, 1.);
         assert_eq!(change(-0.001).total, 0.);
+    }
+}
+
+fn narrow_offset_jump() {
+    let mut data = u238_single_resonance();
+    data.ranges.clear();
+    let u = 2f64.powi(-16);
+    let t = u * u * data.awr / BOLTZMANN_EV_PER_K;
+    assert!(u <= 1. / NARROW_WIDTH_DIVISOR as f64);
+    assert!((1e-5..1.).contains(&(32. * f64::EPSILON / (u * u))));
+    for a in [-0.5, 0.5] {
+        let knot = (1. + a * u).powi(2);
+        // Gaussian moments above x = (√E_knot − 1)/u.
+        let tail = 0.5 * libm::erfc(a);
+        let edge = 0.5 * (-a * a).exp() / PI.sqrt();
+        let rising =
+            (edge * (a + u * (2. * a * a + 1.) + u * u * a * (a * a + 1.)) + u * u * tail / 2.) / t;
+        for (left, right, expected) in [(0., 1., rising), (1., 0., u * u / (2. * t) - rising)] {
+            data.smooth.insert(
+                2,
+                Tab1 {
+                    boundaries: vec![4],
+                    interp_codes: vec![2],
+                    points: vec![(0.5, left), (knot, left), (knot, right), (2., right)],
+                },
+            );
+            let plan = CrossSectionPlan::new(&data).unwrap();
+            assert!(
+                narrow_kernel(
+                    &plan,
+                    1.,
+                    t,
+                    u,
+                    plan.evaluate_one(1.).unwrap(),
+                    &integration_knots(&plan)
+                )
+                .unwrap()
+                .is_none()
+            );
+            assert!(matches!(
+                plan.linear_increments(1., (1. - 12. * u).powi(2), (1. + 12. * u).powi(2)),
+                Some(LocalBackground::Piecewise(_))
+            ));
+            let slope = broaden(&plan, &[1.], t).unwrap().dsigma_dt[0].total;
+            assert!(
+                (slope - expected).abs() <= 1e-12 + 1e-8 * expected.abs(),
+                "{slope:e} vs {expected:e}"
+            );
+        }
     }
 }
