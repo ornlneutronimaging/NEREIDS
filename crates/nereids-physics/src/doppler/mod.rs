@@ -181,15 +181,16 @@ fn plain(
                 } else {
                     (x * x - 0.5) * difference - image
                 };
-                let mut value = xs[i % CHANNELS];
-                if subtract && i >= CHANNELS {
-                    value -= center[i - CHANNELS];
-                }
+                let value = if i < 2 * CHANNELS {
+                    xs[i % CHANNELS]
+                } else {
+                    xs[i - 2 * CHANNELS] - center[i - 2 * CHANNELS]
+                };
                 weight * (kernel * (w / v)) * value
             }))
         };
         let mut a = lower;
-        let mut integral = [0.0; 2 * CHANNELS];
+        let mut integral = [0.0; 3 * CHANNELS];
         let first = knots.partition_point(|w| *w <= u.mul_add(lower, v));
         for b in knots[first..]
             .iter()
@@ -205,19 +206,22 @@ fn plain(
                 a = b;
             }
         }
-        for (d, c) in integral[CHANNELS..].iter_mut().zip(center) {
-            *d /= temperature_k;
+        let (moments, residual) = integral.split_at_mut(2 * CHANNELS);
+        for (i, d) in moments[CHANNELS..].iter_mut().enumerate() {
             if subtract {
-                *d += c * BOLTZMANN_EV_PER_K / (2. * plan.material.awr * energy);
+                *d = residual[i] / temperature_k
+                    + center[i] * BOLTZMANN_EV_PER_K / (2. * plan.material.awr * energy);
+            } else {
+                *d /= temperature_k;
             }
         }
-        if !integral.iter().all(|x| x.is_finite()) {
+        if !moments.iter().all(|x| x.is_finite()) {
             return Err(CrossSectionError::InvalidData(
                 "non-finite Doppler integral",
             ));
         }
-        sigma.push(cross_sections(&integral[..CHANNELS]));
-        dsigma_dt.push(cross_sections(&integral[CHANNELS..]));
+        sigma.push(cross_sections(&moments[..CHANNELS]));
+        dsigma_dt.push(cross_sections(&moments[CHANNELS..]));
     }
     Ok(Broadened { sigma, dsigma_dt })
 }

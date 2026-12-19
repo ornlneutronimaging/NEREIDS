@@ -29,11 +29,11 @@ const GAUSS: [f64; 4] = [
 ];
 
 pub(super) fn integrate(
-    f: &impl Fn(f64) -> Result<[f64; 2 * CHANNELS], CrossSectionError>,
+    f: &impl Fn(f64) -> Result<[f64; 3 * CHANNELS], CrossSectionError>,
     a: f64,
     b: f64,
     depth: u32,
-) -> Result<[f64; 2 * CHANNELS], CrossSectionError> {
+) -> Result<[f64; 3 * CHANNELS], CrossSectionError> {
     let mid = (a + b) * 0.5;
     let half = (b - a) * 0.5;
     let center = f(mid)?;
@@ -42,7 +42,7 @@ pub(super) fn integrate(
     for n in 1..8 {
         let left = f(mid - half * NODES[n])?;
         let right = f(mid + half * NODES[n])?;
-        for i in 0..2 * CHANNELS {
+        for i in 0..3 * CHANNELS {
             let sum = left[i] + right[i];
             fine[i] += KRONROD[n] * sum;
             if n % 2 == 0 {
@@ -50,6 +50,7 @@ pub(super) fn integrate(
             }
         }
     }
+    // Full moments determine the panels. Subtracting the constant term can change their error estimates.
     if (0..2 * CHANNELS).all(|i| {
         (fine[i] - coarse[i]).abs() * half
             <= 1e-11 + 2e-8 * half * (fine[i].abs() + fine[i % CHANNELS].abs())
