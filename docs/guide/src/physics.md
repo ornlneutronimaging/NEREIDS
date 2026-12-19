@@ -137,6 +137,7 @@ kσ(E)/(2AE) to binary64 precision. The sum of absolute differences between
 the 7-point and 15-point residual integrals, divided by T, must be at most
 10⁻¹⁵ b/K plus 10⁻⁸ times the absolute channel slope. If needed, the residual
 is refined separately to depth 16, leaving the value panels unchanged.
+The final test includes the error from every panel, even at the depth limit.
 
 When 32 ε E / u² exceeds 10⁻⁵, a linear background covering the integration
 interval can supply increments directly from the tabulated slope. For
