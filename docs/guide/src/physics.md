@@ -133,10 +133,21 @@ points. At positive temperature, an unresolved slope uses quadrature.
 For a narrow kernel, integrate the constant cross section σ(E) analytically
 and apply the derivative weights to the remainder. With u² = kT/A and
 A the target-to-neutron mass ratio, the constant contribution is
-kσ(E)/(2AE) to binary64 precision. If u² < 32 ε E and the sampled cross
-sections vary, the quadrature reports an unresolved derivative.
-At 0 K an unresolved derivative request fails. Use `CrossSectionPlan::evaluate` for cold values
-alone. Fixed 0 K fits do not need the temperature derivative.
+kσ(E)/(2AE) to binary64 precision. The sum of absolute differences between
+the 7-point and 15-point residual integrals, divided by T, must be at most
+10⁻¹⁵ b/K plus 10⁻⁸ times the absolute channel slope. If needed, the residual
+is refined separately to depth 16, leaving the value panels unchanged.
+
+When 32 ε E / u² exceeds 10⁻⁵, a linear background covering the integration
+interval can supply increments directly from the tabulated slope. For
+u² < 32 ε E, narrow quadrature requires constant support. Each contributing
+table must use linear interpolation with equal endpoint values across
+the sampled interval from v − 12u to v + 12u, with no overlapping resonance
+range. Agreement of rounded samples alone is insufficient.
+
+If the slope is unresolved, including at 0 K, `broaden` returns an error
+without cross-section values. Use `CrossSectionPlan::evaluate` for cold
+values alone. Fixed 0 K fits do not need the temperature derivative.
 
 ### Sample temperature of a Debye solid
 

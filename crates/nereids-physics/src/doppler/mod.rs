@@ -77,8 +77,9 @@ fn cross_sections(values: &[f64]) -> CrossSections {
 ///
 /// # Errors
 ///
-/// Returns an error if the slope cannot be resolved at 0 K or the thermal
-/// moment is too small to resolve a varying cross section by quadrature.
+/// An unresolved slope fails the entire call, including values. At 0 K the
+/// stencil must resolve the slope. Narrow quadrature requires residual convergence
+/// and, for kT/A < 32 ε E, evidence of constant support.
 pub fn broaden(
     plan: &CrossSectionPlan<'_>,
     energies: &[f64],

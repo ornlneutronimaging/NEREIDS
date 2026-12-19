@@ -8,9 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 - Near a resonance or table knot, an unresolved Doppler slope triggers
-  quadrature at positive temperature. An unresolved derivative at zero
-  kelvin or a thermal moment too small to resolve a varying cross section
-  gives an error. Cold cross sections remain available separately.
+  quadrature at positive temperature. The derivative has a separate error
+  check. If the slope remains unresolved at any temperature, broadening
+  returns an error without values. Cold cross sections remain available
+  separately.
 
 - Narrow energy cells retain exponential-tail moments. The inverse-wavelength
   pulse law uses the neutron wavelength from CODATA 2018. An empty counts
