@@ -135,7 +135,7 @@ and apply the derivative weights to the remainder. With u² = kT/A and
 A the target-to-neutron mass ratio, the constant contribution is
 kσ(E)/(2AE) to binary64 precision. The sum of absolute differences between
 the 7-point and 15-point residual integrals, divided by T, must be at most
-10⁻¹⁵ b/K plus 10⁻⁸ times the absolute channel slope. If needed, the residual
+10⁻¹² b/K plus 10⁻⁸ times the absolute channel slope. If needed, the residual
 is refined separately to depth 16, leaving the value panels unchanged.
 The final test includes the error from every panel, even at the depth limit.
 
