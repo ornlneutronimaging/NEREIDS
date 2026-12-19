@@ -934,7 +934,7 @@ source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7 in the zero-temperature limit gi
 
 ["nereids-physics::doppler::tests::narrow_free_gas_moments"]
 kind = "closed-form"
-source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: for constant sigma near E and small kT/AE the slope tends to k sigma/(2AE)."
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: for constant sigma near E and small kT/AE the slope tends to k sigma/(2AE). At 0.10001 eV the narrow stencil cannot resolve this slope at 0 K. The stencil declines both 1e-20 and 1e-8 K. For 1 b, k = 8.617333262e-5 eV/K and A = 236.006, the derivative k/(2AE) is 1.8254772367733268e-6 b/K. The nearest knot lies over 250 Gaussian widths away even at 1e-8 K. The derivative check uses 1e-10 relative tolerance. A varying table at 1e-20 K tests refusal of an unresolved moment. For a unit step at E the positive half of the Gaussian gives (r/(2 sqrt(pi)) + r²/4)/T with r² = kT/(AE). At 10 keV, 296 K and A = 236.006 this is 9.908642188811412e-8 b/K. A residual of 1e-12 on (1/3, 1] has integral 2e-12/3. Its depth-limited panel contributes less than 1e-15 to the summed error. With sigma = (10/11)(1+E), the second and fourth Gaussian moments give (10/11)(k/A)(1/(2E) + 3 + 3kT/(2AE)). The last term contributes less than 1e-12 relatively at 0.10001 eV and 1e-6 K. The log-linear alternative checks the residual refinement limit. For sigma = 1 + (E−1)/128 at E = 1 eV, the velocity-weighted second derivative gives 133k/(256A) at zero temperature. At 1e-25 K the variation rounds away at the sampled energies. The nonconstant segment fails the support check. At E = 1 eV a cusp of 1024 + 2^-25 |E−1| adds 2^-25 (u + 6u³)/(T sqrt(pi)) to the constant slope, from the absolute odd Gaussian moments with u² = kT/A. For sigma = E² at 1 eV, the sixth Gaussian moment gives (k/A)(7.5 + 22.5u² + 45u⁴/8). A histogram step and a repeated energy have the same half-Gaussian derivative. For a jump at (1 + au)² eV with a = ±1/2 and u = 2^-16, the rising step integrates (1+ux)² (x²−1/2) exp(−x²)/(T sqrt(pi)) from a to infinity. The falling step gives the complementary moment. A histogram beyond the integration interval leaves the local 1 b result unchanged."
 
 ["nereids-physics::doppler::tests::unsupported_interval_inside_kernel"]
 kind = "closed-form"
@@ -942,7 +942,7 @@ source = "The positive free-gas integration weight at 6.674 eV overlaps the unsu
 
 ["nereids-physics::doppler::tests::cold_resonance_capture_slope"]
 kind = "closed-form"
-source = "Single s-wave capture with Γn proportional to sqrt(E). The Gaussian heat equation gives k/(4Av²) times the second velocity derivative of v²σ. scripts/doppler_reference.py, mpmath 1.4.1."
+source = "Single s-wave capture with Γn proportional to sqrt(E). The Gaussian heat equation gives k/(4Av²) times the second velocity derivative of v²σ. The 9999 eV slope is checked inside a 20 keV range and refused near the 10 keV limit. scripts/doppler_reference.py, mpmath 1.4.1."
 
 ["nereids-physics::doppler::tests::cold_multichannel_capture_slope"]
 kind = "closed-form"
@@ -2133,7 +2133,7 @@ source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 636413
 ["nereids-gui::doppler_speed::moderator_window_calibration"]
 tier = "slow"
 kind = "consistency"
-source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows use measured and uniform weighting from R=0. Both 2773-bin paths fit R and a free burst width starting at 0.2 µs with bounds [0,2] µs. The narrow-window reference uses a sinusoidal beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1. The 2773-bin prompt-only cases use R=0, either a free slope starting at 0.504 or a free flight path starting at 25.003 m."
+source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. At delay d from the high-energy boundary, the bin-averaged tail is R (α/(α−β))³ exp(−βd) (1−exp(−0.16β))/(0.16β) times (sinh(z)/z)² for z = β FWHM/2, with unit factor at zero. Here α is evaluated at 300 eV and d exceeds 90 µs, so the prompt exponential is negligible. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K. Both counts windows use measured and uniform weighting from R=0. Both 2773-bin paths fit R and a free burst width starting at 0.2 µs with bounds [0,2] µs. The narrow-window reference uses a sinusoidal beam, free constant normalization, t0=0.872 µs, L=25.052 m and prompt starts 0.3 and 0.1. The 2773-bin prompt-only cases use R=0, either a free slope starting at 0.504 or a free flight path starting at 25.003 m."
 
 ["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
 tier = "slow"

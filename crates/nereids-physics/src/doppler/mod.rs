@@ -1,4 +1,4 @@
-use crate::xs::{CrossSectionError, CrossSectionPlan, CrossSections};
+use crate::xs::{CrossSectionError, CrossSectionPlan, CrossSections, LocalBackground};
 use nereids_core::units::BOLTZMANN_EV_PER_K;
 use std::f64::consts::PI;
 
@@ -74,6 +74,16 @@ fn cross_sections(values: &[f64]) -> CrossSections {
 ///
 /// At zero kelvin the value is the unbroadened cross section. The right
 /// temperature derivative requires a locally smooth velocity-weighted cross section.
+///
+/// # Errors
+///
+/// Invalid energies, temperatures or mass ratios, unsupported cross sections,
+/// non-converged or non-finite integrals and unresolved derivatives fail the
+/// entire call, including values. At 0 K the stencil must resolve the slope.
+///
+/// Narrow quadrature requires a resolvable width and converged residual.
+/// For kT/A < 32 ε E, constant linear or histogram segments must cover
+/// the integration interval without jumps or overlapping resonance ranges.
 pub fn broaden(
     plan: &CrossSectionPlan<'_>,
     energies: &[f64],
@@ -149,14 +159,41 @@ fn plain(
             }
         }
         let z = v / u;
+        // The constant part has an analytic second moment. The reflected term underflows here.
+        let subtract = z >= NARROW_WIDTH_DIVISOR as f64;
+        let center = channels(cold);
         let lower = (-z).max(-12.0);
         let upper = 12.0;
+        let roundoff = 32. * f64::EPSILON * z * z;
+        let linear = if roundoff > 1e-5 {
+            plan.linear_increments(
+                energy,
+                (v - 12. * u).powi(2).next_down(),
+                (v + 12. * u).powi(2).next_up(),
+            )
+        } else {
+            None
+        };
+        if roundoff > 1. && !matches!(linear, Some(LocalBackground::Constant)) {
+            return Err(CrossSectionError::Derivative(format!(
+                "unresolved Doppler derivative for {energy} eV at {temperature_k} K: round-off exceeds the thermal moment"
+            )));
+        }
         let integrand = |x: f64| {
             let w = u.mul_add(x, v);
             let xs = channels(
                 plan.evaluate_one(w * w)
                     .map_err(|err| node_error(err, energy, temperature_k))?,
             );
+            // Factoring w² − v² preserves a small energy increment across knots.
+            let change = match &linear {
+                Some(LocalBackground::Constant) => [0.; CHANNELS],
+                Some(LocalBackground::Linear(d)) => {
+                    channels(*d).map(|m| m * (u * x) * (2. * v + u * x))
+                }
+                Some(LocalBackground::Piecewise(f)) => channels(f((u * x) * (2. * v + u * x))),
+                None => std::array::from_fn(|j| xs[j] - center[j]),
+            };
             let q = 4.0 * z * (w / u);
             let difference = -(-q).exp_m1();
             let image = if q.is_infinite() { 0.0 } else { q * (-q).exp() };
@@ -168,45 +205,89 @@ fn plain(
                 } else {
                     (x * x - 0.5) * difference - image
                 };
-                weight * (kernel * (w / v)) * xs[i % CHANNELS]
+                let value = if i < 2 * CHANNELS {
+                    xs[i % CHANNELS]
+                } else {
+                    change[i - 2 * CHANNELS]
+                };
+                weight * (kernel * (w / v)) * value
             }))
         };
-        let mut a = lower;
-        let mut integral = [0.0; 2 * CHANNELS];
-        let first = knots.partition_point(|w| *w <= u.mul_add(lower, v));
-        for b in knots[first..]
-            .iter()
-            .map(|w| (w - v) / u)
-            .take_while(|&x| x < upper)
-            .chain([upper])
-        {
-            if b > a {
-                let panel = quadrature::integrate(&integrand, a, b, 0)?;
-                for (sum, term) in integral.iter_mut().zip(panel) {
-                    *sum += term;
+        let integrate = |tolerance: Option<&[f64; CHANNELS]>| -> Result<_, CrossSectionError> {
+            let mut a = lower;
+            let mut integral = [0.0; 3 * CHANNELS];
+            let mut error = [0.; CHANNELS];
+            let first = knots.partition_point(|w| *w <= u.mul_add(lower, v));
+            for b in knots[first..]
+                .iter()
+                .map(|w| (w - v) / u)
+                .take_while(|&x| x < upper)
+                .chain([upper])
+            {
+                if b > a {
+                    let panel = quadrature::integrate(&integrand, a, b, 0, tolerance)?;
+                    for (sum, term) in integral.iter_mut().zip(panel.moments) {
+                        *sum += term;
+                    }
+                    for (sum, term) in error.iter_mut().zip(panel.error) {
+                        *sum += term;
+                    }
+                    a = b;
                 }
-                a = b;
+            }
+            Ok((integral, error))
+        };
+        let (mut integral, error) = integrate(None)?;
+        let (moments, residual) = integral.split_at_mut(2 * CHANNELS);
+        if subtract {
+            let slope = |i: usize, x: f64| {
+                x / temperature_k
+                    + center[i] * BOLTZMANN_EV_PER_K / (2. * plan.material.awr * energy)
+            };
+            let limit = |s: f64| 1e-12 + 1e-8 * s.abs();
+            let mut tolerance = [f64::INFINITY; CHANNELS];
+            for i in 0..CHANNELS {
+                let allowed = limit(slope(i, residual[i]));
+                if error[i] / temperature_k > allowed {
+                    tolerance[i] = allowed * temperature_k / (upper - lower);
+                }
+            }
+            if tolerance.iter().any(|x| x.is_finite()) {
+                let (refined, error) = integrate(Some(&tolerance))?;
+                for i in 0..CHANNELS {
+                    if tolerance[i].is_finite() {
+                        residual[i] = refined[2 * CHANNELS + i];
+                        if error[i] / temperature_k > limit(slope(i, residual[i])) {
+                            return Err(CrossSectionError::Derivative(
+                                "unresolved Doppler derivative: residual quadrature exceeds tolerance".into(),
+                            ));
+                        }
+                    }
+                }
+            }
+            for (i, d) in moments[CHANNELS..].iter_mut().enumerate() {
+                *d = slope(i, residual[i]);
+            }
+        } else {
+            for d in &mut moments[CHANNELS..] {
+                *d /= temperature_k;
             }
         }
-        for d in &mut integral[CHANNELS..] {
-            *d /= temperature_k;
-        }
-        if !integral.iter().all(|x| x.is_finite()) {
+        if !moments.iter().all(|x| x.is_finite()) {
             return Err(CrossSectionError::InvalidData(
                 "non-finite Doppler integral",
             ));
         }
-        sigma.push(cross_sections(&integral[..CHANNELS]));
-        dsigma_dt.push(cross_sections(&integral[CHANNELS..]));
+        sigma.push(cross_sections(&moments[..CHANNELS]));
+        dsigma_dt.push(cross_sections(&moments[CHANNELS..]));
     }
     Ok(Broadened { sigma, dsigma_dt })
 }
 
 fn integration_knots(plan: &CrossSectionPlan<'_>) -> Vec<f64> {
     let data = plan.material;
-    let mut points = Vec::new();
+    let mut points = plan.integration_breaks();
     for r in &data.ranges {
-        points.extend([r.energy_low, r.energy_high]);
         for group in &r.l_groups {
             if group.lrx == 1 && group.awr > 0.0 {
                 points.push(-group.qx * (group.awr + 1.0) / group.awr);
@@ -235,20 +316,6 @@ fn integration_knots(plan: &CrossSectionPlan<'_>) -> Vec<f64> {
                 }
             }
         }
-        if let Some(urr) = &r.urr {
-            for g in &urr.l_groups {
-                for spin in &g.j_groups {
-                    points.extend(&spin.energies);
-                }
-            }
-        }
-    }
-    for tab in data
-        .smooth
-        .values()
-        .chain(data.ranges.iter().filter_map(|r| r.ap_table.as_ref()))
-    {
-        points.extend(tab.points.iter().map(|p| p.0));
     }
     points.retain(|e| *e > 0.0 && e.is_finite());
     for e in &mut points {
@@ -299,6 +366,7 @@ fn narrow_kernel(
             ((right[i] - center[i]) + (left[i] - center[i])) / h / h
         }))
     };
+    let mut peak = [0.0_f64; CHANNELS];
     let mut coarse = curvature(h)?;
     let mut previous: Option<[f64; CHANNELS]> = None;
     for _ in 0..16 {
@@ -316,12 +384,24 @@ fn narrow_kernel(
         let fourth_u2: [f64; CHANNELS] =
             std::array::from_fn(|i| 4.0 * (coarse[i] - fine[i]) * (u / h).powi(2));
         let slope = std::array::from_fn(|i| second[i] + fourth_u2[i] / 4.0);
+        for i in 0..CHANNELS {
+            peak[i] = peak[i].max(slope[i].abs());
+        }
+        let roundoff = center.map(|x| 32.0 * f64::EPSILON * x.abs() / h / h);
         if previous.is_some_and(|last| {
-            (0..CHANNELS).all(|i| {
-                let roundoff = 32.0 * f64::EPSILON * center[i].abs() / h / h;
-                (slope[i] - last[i]).abs() <= 1e-5 * slope[i].abs() + roundoff
-            })
+            (0..CHANNELS).all(|i| (slope[i] - last[i]).abs() <= 1e-5 * slope[i].abs() + roundoff[i])
         }) {
+            if 32. * f64::EPSILON * v * v / h / h > 1e-5
+                && (0..CHANNELS).any(|i| roundoff[i] > 1e-5 * peak[i])
+            {
+                return if temperature_k > 0. {
+                    Ok(None)
+                } else {
+                    Err(CrossSectionError::Derivative(format!(
+                        "unresolved narrow-kernel derivative for {energy} eV at 0 K: round-off exceeds tolerance"
+                    )))
+                };
+            }
             let factor = BOLTZMANN_EV_PER_K / (4.0 * plan.material.awr);
             let derivative = slope.map(|d| d * factor);
             let value: [f64; CHANNELS] = std::array::from_fn(|i| {
@@ -333,6 +413,9 @@ fn narrow_kernel(
         }
         previous = Some(slope);
         coarse = fine;
+    }
+    if temperature_k > 0. {
+        return Ok(None);
     }
     Err(failure(
         v + h,

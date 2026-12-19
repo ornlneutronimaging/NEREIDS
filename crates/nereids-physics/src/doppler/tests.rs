@@ -1,3 +1,5 @@
+mod increments;
+
 use super::*;
 use nereids_endf::resonance::Tab1;
 use nereids_testref::fixtures::{
@@ -371,8 +373,94 @@ fn resolution_rejects_unsorted_energies() {
     assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
 }
 
+fn narrow_step_slope() {
+    let mut data = u238_single_resonance();
+    data.ranges.clear();
+    data.smooth.insert(
+        2,
+        Tab1 {
+            boundaries: vec![3],
+            interp_codes: vec![1],
+            points: vec![(2500., 0.), (10000., 1.), (40000., 1.)],
+        },
+    );
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let result = broaden(&plan, &[10000.], 296.).unwrap();
+    let r = (BOLTZMANN_EV_PER_K * 296. / (data.awr * 10000.)).sqrt();
+    let exact = (r / (2. * PI.sqrt()) + r * r / 4.) / 296.;
+    let slope = result.dsigma_dt[0].total;
+    assert!((slope / exact - 1.).abs() < 1e-8, "{slope:e} vs {exact:e}");
+
+    let step = |x: f64| {
+        let mut terms = [0.; 3 * CHANNELS];
+        if x > 1. / 3. {
+            terms[2 * CHANNELS] = 1e-12;
+        }
+        Ok(terms)
+    };
+    let limit = [1e-15; CHANNELS];
+    let panel = quadrature::integrate(&step, 0., 1., 0, Some(&limit)).unwrap();
+    assert!(panel.error[0] <= limit[0]);
+    assert!((panel.moments[2 * CHANNELS] - 2e-12 / 3.).abs() < limit[0]);
+}
+
+fn narrow_linear_slope() {
+    let mut data = u238_single_resonance();
+    data.ranges.clear();
+    data.smooth.insert(
+        2,
+        Tab1 {
+            boundaries: vec![2],
+            interp_codes: vec![2],
+            points: vec![(0.1, 1.), (10., 10.)],
+        },
+    );
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let result = broaden(&plan, &[0.10001], 1e-6).unwrap();
+    let exact = (BOLTZMANN_EV_PER_K / data.awr) * (10. / 11.) * (0.5 / 0.10001 + 3.);
+    let slope = result.dsigma_dt[0].total;
+    assert!((slope / exact - 1.).abs() < 1e-8, "{slope:e} vs {exact:e}");
+    data.smooth.get_mut(&2).unwrap().interp_codes[0] = 4;
+    let curved = CrossSectionPlan::new(&data).unwrap();
+    assert_eq!(
+        broaden(&curved, &[0.10001], 1e-6)
+            .err()
+            .unwrap()
+            .to_string(),
+        "unresolved Doppler derivative: residual quadrature exceeds tolerance"
+    );
+}
+
+fn narrow_rounded_samples() {
+    let mut data = u238_single_resonance();
+    data.ranges.clear();
+    let (h, y) = (2f64.powi(-14), 2f64.powi(-21));
+    data.smooth.insert(
+        2,
+        Tab1 {
+            boundaries: vec![2],
+            interp_codes: vec![2],
+            points: vec![(1. - h, 1. - y), (1. + h, 1. + y)],
+        },
+    );
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let expected = 133. * BOLTZMANN_EV_PER_K / (256. * data.awr);
+    let error = match broaden(&plan, &[1.], 1e-25) {
+        Ok(result) => panic!("{} vs {expected:e}", result.dsigma_dt[0].total),
+        Err(err) => err,
+    };
+    assert_eq!(
+        error.to_string(),
+        "unresolved Doppler derivative for 1 eV at 0.0000000000000000000000001 K: round-off exceeds the thermal moment"
+    );
+}
+
 #[test]
 fn narrow_free_gas_moments() {
+    narrow_step_slope();
+    narrow_linear_slope();
+    narrow_rounded_samples();
+    increments::local_interpolation();
     let mut data = u238_single_resonance();
     data.ranges.clear();
     data.smooth.insert(
@@ -397,7 +485,64 @@ fn narrow_free_gas_moments() {
             1. + t * expected
         );
     }
+    let near = 0.10001;
+    assert_eq!(plan.evaluate_one(near).unwrap().total, 1.);
+    let err = broaden(&plan, &[near], 0.).err().unwrap();
+    assert_eq!(
+        err.to_string(),
+        "unresolved narrow-kernel derivative for 0.10001 eV at 0 K: round-off exceeds tolerance"
+    );
+    for v in [-1., 0., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            broaden(&plan, &[v], 0.).err().unwrap().to_string(),
+            format!("expected a positive finite neutron energy, got {v} eV")
+        );
+        let result = broaden(&plan, &[1.], v);
+        if v == 0. {
+            assert_eq!(result.unwrap().sigma[0].total, 1.);
+        } else {
+            assert_eq!(
+                result.err().unwrap().to_string(),
+                "temperature must be non-negative and finite"
+            );
+        }
+    }
+    let cold = plan.evaluate_one(near).unwrap();
+    let knots = integration_knots(&plan);
+    for t in [1e-20, 1e-8] {
+        let u = doppler_width(1., data.awr, t).unwrap() / 2.;
+        assert!(
+            narrow_kernel(&plan, near, t, u, cold, &knots)
+                .unwrap()
+                .is_none()
+        );
+        let hot = broaden(&plan, &[near], t).unwrap();
+        assert!((hot.sigma[0].total - (1. + t * expected / near)).abs() < 1e-12);
+        let slope = hot.dsigma_dt[0].total;
+        assert!(
+            (slope / 1.8254772367733268e-6 - 1.).abs() < 1e-10,
+            "{t} K: {slope}"
+        );
+    }
+    let mut linear = data.clone();
+    linear.smooth.get_mut(&2).unwrap().points[1].1 = 10.;
+    let sloped = CrossSectionPlan::new(&linear).unwrap();
+    assert_eq!(
+        broaden(&sloped, &[near], 1e-20).err().unwrap().to_string(),
+        "unresolved Doppler derivative for 0.10001 eV at 0.00000000000000000001 K: round-off exceeds the thermal moment"
+    );
     let resonance = u238_single_resonance();
+    let ge = nereids_endf::parser::parse_endf(include_str!(
+        "../../../../tests/data/endf/Ge-76-urr.endf"
+    ))
+    .unwrap();
+    let mesh = CrossSectionPlan::new(&ge).unwrap();
+    let speeds = integration_knots(&mesh);
+    assert!(
+        mesh.integration_breaks()
+            .iter()
+            .all(|e| speeds.contains(&e.sqrt()))
+    );
     let resonant_plan = CrossSectionPlan::new(&resonance).unwrap();
     let e = 6.67;
     let threshold = handover * e;
@@ -507,7 +652,17 @@ fn unsupported_interval_inside_kernel() {
 
 #[test]
 fn cold_resonance_capture_slope() {
-    let data = u238_single_resonance();
+    let mut data = u238_single_resonance();
+    let bounded = std::sync::Arc::new(CrossSectionPlan::new(&data).unwrap());
+    let cold = bounded.evaluate_one(9999.).unwrap();
+    assert_eq!(
+        broaden(&bounded, &[9999.], 0.).err().unwrap().to_string(),
+        "unresolved narrow-kernel derivative for 9999 eV at 0 K: round-off exceeds tolerance"
+    );
+    let source = SourceSpectrum::new(bounded, 0., 0, [0., 0.]).unwrap();
+    let [value, _] = source.at(9999.).unwrap();
+    assert!((value / cold.total - 1.).abs() < 1e-8);
+    data.ranges[0].energy_high = 2e4;
     let plan = CrossSectionPlan::new(&data).unwrap();
     for (energy, capture, slope) in [
         (0.0253, 1.241074587752997, 2.0602652777929535e-7),

@@ -235,6 +235,16 @@ fn seeded_multilevel_detector_timing() {
     assert!(overruns.is_empty(), "timing targets exceeded: {overruns:?}");
 }
 
+fn storage_tail(delay: f64, channel: f64) -> f64 {
+    let alpha = 0.48 * 300_f64.sqrt() + 0.27;
+    let z = 0.1 * channel / 2.;
+    let triangular = if z == 0. { 1. } else { (z.sinh() / z).powi(2) };
+    0.13 * (alpha / (alpha - 0.1)).powi(3)
+        * (-0.1 * delay).exp()
+        * (-(-0.016_f64).exp_m1() / 0.016)
+        * triangular
+}
+
 #[test]
 #[ignore = "slow"]
 fn moderator_window_calibration() {
@@ -276,6 +286,19 @@ fn moderator_window_calibration() {
         let resolution = resolver.resolution(&truth, 25.).unwrap();
 
         let edges = &all[2773 - size..];
+        if size == 2773 {
+            let delay = edges[0] - scale.tof_us(2500.);
+            let start = scale.light_time_us() + delay;
+            let early = resolution
+                .detector_window(&[start, start + 0.16], 1e-6)
+                .unwrap_err();
+            let expected = storage_tail(delay, channel);
+            assert!(
+                matches!(early, nereids_physics::resolution::ResolutionError::PreOrigin { fraction, .. }
+                if (fraction / expected - 1.).abs() < 1e-10),
+                "{early}"
+            );
+        }
         let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
         let q = timed(
             &mut overruns,

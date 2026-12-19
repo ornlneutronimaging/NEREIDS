@@ -123,6 +123,40 @@ derivatives. Python callers use `doppler_broaden(energies, data, temperature_k,
 channel="total")` for one channel in barns. The kernel is given in the SAMMY
 manual, Eq. III B1.7.
 
+Near a resonance or table knot a narrow velocity stencil can lose the slope
+to round-off. With speed coordinate v = √E and spacing h, each channel must
+pass at least one check. The round-off allowance 32 ε |σ| / h² must be at most
+10⁻⁵ of the largest absolute slope seen during refinement before thermal scaling,
+or 32 ε v² / h² must be at most 10⁻⁵. Here ε is binary64 machine epsilon.
+This estimate assumes sufficiently accurate cross sections at the stencil
+points. At positive temperature an unresolved narrow stencil falls back
+to quadrature. In this fallback, the derivative of the constant part
+σ(E) is kσ(E)/(2AE) to binary64 precision, where A is the target-to-neutron
+mass ratio. With u² = kT/A, the integration interval in speed runs from
+v − 12u to v + 12u.
+
+The narrow fallback estimates the residual slope error by summing absolute
+differences between the 7-point and 15-point residual integrals and dividing
+by T. The estimate must be at most 10⁻¹² b/K plus 10⁻⁸ times the absolute
+channel slope. Separate refinement to depth 16 leaves the value panels
+unchanged. The final test includes the error from every panel.
+
+This estimate assumes that the sampled differences survive rounding. When
+32 ε E / u² exceeds 10⁻⁵, the fallback can compute increments from local
+linear or histogram segments, including jumps, before combining reaction
+channels. Each contributing table must cover the interval with these laws
+and no resonance range may overlap it. Laws outside the interval do not
+matter. Other cases use differences of sampled cross sections.
+
+For u² < 32 ε E the fallback requires the local segments above and a
+constant value throughout each table’s support in the interval. Equal
+rounded samples alone cannot establish constancy. A thermal increment
+too small to change v also fails.
+
+If the slope is unresolved, including at 0 K, `broaden` returns an error
+without cross-section values. Use `CrossSectionPlan::evaluate` for cold
+values alone. Fixed 0 K fits do not need the temperature derivative.
+
 ### Sample temperature of a Debye solid
 
 A separate conversion requires a material-specific Debye temperature and the
