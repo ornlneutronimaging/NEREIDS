@@ -409,12 +409,41 @@ impl<'a> CrossSectionPlan<'a> {
         breaks
     }
 
-    /// Return resolved resonance centres and total natural widths in eV, including out-of-window poles.
+    /// Return integration features as energy and scale in eV.
+    ///
+    /// Resolved poles, including those outside the window, use natural widths.
+    /// Tabulated extrema use the smaller adjacent knot spacing.
     pub fn features(&self) -> Result<Vec<(f64, f64)>, CrossSectionError> {
         let mut lines = Vec::new();
+        for table in self.material.smooth.values() {
+            for w in table.points.windows(3) {
+                let [(lo, a), (e, b), (hi, c)] = [w[0], w[1], w[2]];
+                // A half-height crossing on either adjacent interval marks a sparsely sampled extremum.
+                if (b > a && b > c && a.min(c) <= b * 0.5)
+                    || (b < a && b < c && b <= a.max(c) * 0.5)
+                {
+                    let width = (e - lo).min(hi - e);
+                    if width > 0. {
+                        lines.push((e, width));
+                    }
+                }
+            }
+        }
+        self.append_resolved_poles(&mut lines)?;
+        Ok(lines)
+    }
+
+    /// Return resolved pole energies and natural widths in eV, including poles outside the window.
+    pub fn resolved_poles(&self) -> Result<Vec<(f64, f64)>, CrossSectionError> {
+        let mut lines = Vec::new();
+        self.append_resolved_poles(&mut lines)?;
+        Ok(lines)
+    }
+
+    fn append_resolved_poles(&self, lines: &mut Vec<(f64, f64)>) -> Result<(), CrossSectionError> {
         for range in &self.ranges {
             match &range.formalism {
-                Formalism::Limited(limited) => limited.features(&mut lines)?,
+                Formalism::Limited(limited) => limited.features(lines)?,
                 Formalism::Resolved(_) => {
                     for g in &range.data.l_groups {
                         lines.extend(g.resonances.iter().map(|r| {
@@ -428,7 +457,7 @@ impl<'a> CrossSectionPlan<'a> {
                 _ => {}
             }
         }
-        Ok(lines)
+        Ok(())
     }
 
     /// Evaluate energies in input order and report the first unsupported range.

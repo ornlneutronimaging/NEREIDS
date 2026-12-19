@@ -138,7 +138,7 @@ def test_weighted_normalization_and_fit_window():
     assert saturated.degrees_of_freedom == 0 and saturated._report.estimates[i].standard_error is None
     assert np.isnan(constrained.covariance[i + 1]).all()
     assert _fit_result_summary(constrained, ["Fe"])["bound_parameters"] == [slope]
-    assert diagnostic.reference_energy_ev == fit.reference_energy_ev
+    assert diagnostic.reference_energy_ev == pytest.approx(np.sqrt(energy_at(times[0], 10.) * energy_at(times[3], 10.)))
     assert fit.reference_energy_ev == pytest.approx(np.sqrt(energy_at(times[0], 10.) * energy_at(times[2], 10.)))
 
     isotope, times, values, sigma = _reference()
@@ -576,12 +576,10 @@ def _moderator_calibration(counts_path, index, truth, *, precise=True):
         args = (np.floor(sample), np.floor(opened), edges, isotopes)
         calibrate = nereids.calibrate_counts
     else:
-        dummy = np.full(len(edges)-1, 500_000_000)
-        sigma = np.full(len(dummy), .001)
+        data = nereids.predict_binned_transmission(edges, isotopes, shape=shape, t0_us=0.,
+                                                    refinement_level=0, **common)
         common["bin_edges_us"] = edges
-        data = nereids.fit_transmission(None, dummy, sigma, isotopes,
-                                        fix_densities=True, shape=shape, t0_us=0., **common)
-        args = (None, data.predicted, sigma, isotopes)
+        args = (None, data, np.full(len(data), .001), isotopes)
         calibrate = nereids.calibrate_transmission
 
     def recover(start, bound):
@@ -605,7 +603,7 @@ def _moderator_calibration(counts_path, index, truth, *, precise=True):
 def test_moderator_width_recovery(index, counts_path):
     recover = _moderator_calibration(counts_path, index, .05)
     recover(.2, "free")
-    recover(0., "undetermined" if counts_path else "free")
+    recover(0., "free")
     if counts_path:
         _moderator_calibration(True, index, .05, precise=False)(.2, "free")
 

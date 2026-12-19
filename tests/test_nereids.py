@@ -240,7 +240,7 @@ def _check_subset(folder):
         with warnings.catch_warnings():
             warnings.simplefilter("error", UserWarning)
             assert nr.analysis.fit(low, pixel, [group], settings).provenance.scattering_limit.minimum_ev == 1.
-        from _evaluations import check_support, check_windows, check_spread
+        from _evaluations import check_support, check_windows, check_spread, check_cold_dip
         check_support(group, settings, expected, options)
         other = folder.parent / "JENDL-5"
         other.mkdir(exist_ok=True)
@@ -258,6 +258,7 @@ def _check_subset(folder):
         assert diff["points"] == 3 and diff["total"]["second_minus_first_b"] == 4.
         assert diff["capture"]["absolute_difference_b"] == 0.
         assert diff["total"]["energy_ev"] == pytest.approx(53.)
+        check_cold_dip(folder / "Fe-54.endf", alt, group, row)
         check_spread(alt, fit, row, data)
         line = (DATA / "synthetic/mf3_mt91_decreasing.endf").read_text().splitlines()[:6]
         alt.write_text("\n".join(line).replace("7.217800+4", "2.605400+4"))
@@ -385,15 +386,24 @@ def test_weak_density_maps(iron):
 
 
 def test_imperfect_counts_calibration():
+    _check_imperfect_counts(.9893, 15.9153, .005, .868)
+
+
+@pytest.mark.skipif(os.getenv("NEREIDS_FOIL_WIDTH") != "1", reason="slow: joint Gaussian calibration from a broad pulse")
+def test_broad_pulse_counts_calibration():
+    _check_imperfect_counts(0., 16., .7, 1.8)
+
+
+def _check_imperfect_counts(origin, length, timing, lifetime):
     levels = [(47., .5, .12, .40), (53., .5, .10, .35)]
     material = nr.create_resonance_data(26, 56, 55., 1e-5, levels, formalism="slbw")
     edges, sample, beam = _moderator_counts(
         .48, .27, .1, .13, edges=np.linspace(150., 178., 13), rate=5e8*12/28, levels=levels)
     isotopes = [(material, .00015)]
     cal, stats = nr.calibrate_counts(
-        sample, beam, edges, isotopes, c=1., temperature_k=0., t0_us=(.9893, -4., 4.),
-        flight_path_m=(15.9153, 15., 17.), family="gaussian",
-        shape=[(.005, 0., 4.), 0., (.868, 0., 10.)], normalization=[(1., .8, 1.2), 0., 0.])
+        sample, beam, edges, isotopes, c=1., temperature_k=0., t0_us=(origin, -4., 4.),
+        flight_path_m=(length, 15., 17.), family="gaussian",
+        shape=[(timing, 0., 4.), 0., (lifetime, 0., 10.)], normalization=[(1., .8, 1.2), 0., 0.])
     t0, path, width, decay = cal.as_dict()["values"]
     assert width == 0. and stats["degrees_of_freedom"] == 7
 
@@ -548,6 +558,12 @@ def test_beer_lambert():
 
 def test_resolution_broaden():
     np.testing.assert_array_equal(nr.resolution_broaden(E, np.array([2., 4., 8.]), 10., 0., 0.), [2, 4, 8])
+    for energy in [-1., 0., np.nan, np.inf, -np.inf, 1., 2.]:
+        with pytest.raises(ValueError) as exc:
+            nr.resolution_broaden(np.array([energy, 1., 2.]), np.ones(3), 10., 1., 0.)
+        message = ("energies must be sorted in strictly ascending order" if energy in (1., 2.)
+                   else "energies must be finite and positive")
+        assert str(exc.value) == message
 
 
 @pytest.fixture
@@ -589,8 +605,13 @@ def test_trace_detectability(iron):
     for inputs in [(0., .9, 0.), (.09, .9, 10.1), (1_000_001., 1e12, .01)]:
         assert len(detect(*inputs)) == 1
     for n in (0, 1):
-        with pytest.raises(nr.AnalysisError, match="at least two"):
+        with pytest.raises(nr.AnalysisError) as exc:
             nr.analysis.energy_grid(1., 100., n)
+        assert str(exc.value) == "Enter at least two energy points."
+    for low in [-1., 0., 2., 3., np.nan, np.inf, -np.inf]:
+        with pytest.raises(nr.AnalysisError) as exc:
+            nr.analysis.energy_grid(low, 2., 10)
+        assert str(exc.value) == "Enter finite, positive energy limits in increasing order."
     for n in (2, 10, 99, 50_001):
         assert len(nr.analysis.energy_grid(1., 100., n)) == n
 

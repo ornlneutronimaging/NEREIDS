@@ -437,6 +437,7 @@ fn scipy_sloped_beam_and_reference_calibration() {
 
 #[test]
 fn thermal_jacobian_and_resonance_window() {
+    grid::width_bounds();
     grid::moderator_columns(255.64, 0.16, 12);
     let mut d = data(8);
     d.bin_edges_us = (98..=106).map(f64::from).collect();
@@ -505,6 +506,7 @@ fn thermal_jacobian_and_resonance_window() {
 
 #[test]
 fn pooled_rates_and_model_domains() {
+    grid::masked_beam();
     let mut cfg = config();
     let c = calibration();
     let mut isotope = group(0.);

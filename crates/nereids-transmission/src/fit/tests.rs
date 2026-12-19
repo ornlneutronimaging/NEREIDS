@@ -170,6 +170,7 @@ fn mapped_spectra_and_cancellation() {
     assert!(!partial.complete);
     assert_eq!(partial.pixels.len(), 2);
     let control = FitControl {
+        relative_weights: false,
         threads: Some(3),
         max_iterations: 500,
         progress: &|_, _, _| panic!("unexpected pixel iteration"),
@@ -330,7 +331,6 @@ fn gaussian_calibration() {
     let Resolution::Gaussian(g) = c.resolution else {
         panic!()
     };
-    eprintln!("calibration {:?}, width {}", c.energy_scale, g.delta_t_us());
     assert!((c.energy_scale.t0_us - scale.t0_us).abs() < 0.1);
     assert!((c.energy_scale.flight_path_m - scale.flight_path_m).abs() < 0.005);
     assert!((g.delta_t_us() - width).abs() < 0.15);
@@ -623,13 +623,13 @@ fn errors_identify_physical_inputs() {
 
 #[test]
 fn prompt_moderator_reference() {
-    use nereids_physics::resolution::ikeda_carpenter::SynthesisGrid;
+    observations::replay_widths();
     let scale = EnergyScale::nominal(25.);
     let foil = material(
-        (0..2801)
+        (0..=1400)
             .rev()
             .map(|i| {
-                let t = 70. + f64::from(i) * 0.03;
+                let t = 70. + f64::from(i) * 0.06;
                 let deficit = 0.6 * (-((t - 106.) / 1.7).powi(2)).exp()
                     + 0.4 * (-((t - 123.) / 2.2).powi(2)).exp();
                 (scale.energy_ev(t), -(-deficit).ln_1p())
@@ -655,7 +655,7 @@ fn prompt_moderator_reference() {
         upper: 26.,
     };
     l.instrument = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
-        SynthesisGrid {
+        nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
             e_min_ev: scale.energy_ev(160.),
             e_max_ev: scale.energy_ev(65.),
             n_energies: 2,
@@ -718,6 +718,7 @@ fn prompt_moderator_reference() {
 
 #[test]
 fn independent_geometry_calibration() {
+    observations::zero_point_width();
     let m = material(vec![(0.01, 0.01), (100., 100.)]);
     let t: Vec<f64> = (0..30).map(|i| 400. + 7. * f64::from(i)).collect();
     let y: Vec<_> = t

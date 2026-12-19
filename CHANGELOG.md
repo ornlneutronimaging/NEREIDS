@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Narrow energy cells retain exponential-tail moments. The inverse-wavelength
+  pulse law uses the neutron wavelength from CODATA 2018. An empty counts
+  bin that gains a small predicted population can pass the grid check when
+  that change is below the noise threshold.
+
+- A missing transmission point splits the response grid in maps just as in a
+  single fit. Pixel-specific missing data leave the default normalization
+  energy unchanged. Counts replay keeps the fitted energy when masking bins.
+
+- Point transmission fits fold normalization and background with the sample
+  response, as binned fits do. With a sloped baseline this can change fitted
+  densities.
+
+- Counts calibration can fit a moderator burst or channel width from zero.
+  A free width must retain a nonzero interval after restricting it to
+  nonnegative values and squaring. For a free moderator width, counts fits
+  reject a positive start or bound that rounds to zero when squared.
+  A width at a bound has no standard error.
+  Gaussian timing and path widths can move away from zero in point
+  transmission fits. Sampling a moderator response as a table keeps the
+  delay spacing fixed as burst and channel widths approach zero.
+
+- Replaying transmission fits with free burst or channel widths accepts
+  physical widths throughout the fitted interval.
+
+- Rust counts maps use the mean open rate per contributing pixel when
+  masks differ between pixels. This assumes equal open exposures. GUI
+  and Python analysis results were unaffected by this masking error.
+
+- Fits refine the integration grid when a predicted bin changes by more than
+  0.1 of its noise and 0.00001 in transmission. Refinement includes narrow
+  tabulated features and uses the fitted noise for unweighted spectra.
+
 - Each MCP fit creates a new `nereids_fit_N` folder. Use the returned paths
   instead of the former fixed paths. Earlier results stay in place.
 

@@ -111,16 +111,10 @@ impl Sampling {
             Self::Bins(b) => &b.energies,
         }
     }
-    fn broaden<'a>(&self, values: &'a [f64]) -> Result<Cow<'a, [f64]>, ModelError> {
+    fn fold(&self, values: Vec<f64>) -> Result<Vec<f64>, ModelError> {
         match self {
-            Self::Points(grid, r) => Ok(Cow::Owned(r.broaden(grid, values)?)),
-            Self::Bins(_) => Ok(Cow::Borrowed(values)),
-        }
-    }
-    fn observations(&self, values: Vec<f64>) -> Vec<f64> {
-        match self {
-            Self::Points(_, _) => values,
-            Self::Bins(b) => b.average(&values),
+            Self::Points(grid, r) => Ok(r.broaden(grid, &values)?),
+            Self::Bins(b) => Ok(b.average(&values)),
         }
     }
 }
@@ -285,7 +279,12 @@ impl<'a> TransmissionModel<'a> {
                     Some(shared) => Arc::clone(&shared[k][members.len()].0),
                     None => Arc::new(CrossSectionPlan::new(data)?),
                 };
-                if edges.is_some() {
+                if edges.is_some()
+                    || matches!(
+                        layout.instrument,
+                        Instrument::Moderator(_) | Instrument::Fixed(Resolution::IkedaCarpenter(_))
+                    )
+                {
                     source_breaks.extend(plan.integration_breaks());
                 }
                 for (centre, natural) in plan.features()? {
@@ -454,8 +453,10 @@ impl<'a> TransmissionModel<'a> {
             match &base.sampling {
                 Sampling::Points(grid, _) => {
                     let mut grid = grid.clone();
-                    for e in &mut grid.energies {
-                        *e = v.scale.energy_ev(base.scale.tof_us(*e));
+                    if v.scale != base.scale {
+                        for e in &mut grid.energies {
+                            *e = v.scale.energy_ev(base.scale.tof_us(*e));
+                        }
                     }
                     Sampling::Points(grid, resolution)
                 }
@@ -482,15 +483,11 @@ impl<'a> TransmissionModel<'a> {
             let smooth_gaussian = self.features.is_empty()
                 && matches!(&resolution, Resolution::Gaussian(g) if g.delta_e_us() == 0.);
             let level = self.level + usize::from(smooth_gaussian);
-            Sampling::Points(
-                working_grid(&energies, &resolution, &self.features, level)?,
-                resolution,
-            )
+            let mut grid = working_grid(&energies, &resolution, &self.features, level)?;
+            grid.insert_breaks(&self.source_breaks);
+            Sampling::Points(grid, resolution)
         };
-        let basis_energies = match &sampling {
-            Sampling::Points(_, _) => energies.as_slice(),
-            Sampling::Bins(b) => &b.energies,
-        };
+        let basis_energies = sampling.energies();
         let basis = basis_energies
             .iter()
             .map(|e| ((e / self.layout.normalization.reference_ev).ln(), e.sqrt()))
@@ -636,16 +633,6 @@ impl<'a> TransmissionModel<'a> {
         for depth in &mut bare {
             *depth = (-*depth).exp();
         }
-        let convolved = if !derivatives
-            || self
-                .columns
-                .iter()
-                .any(|c| matches!(c.role, Role::Normalization(_)))
-        {
-            g.sampling.broaden(&bare)?
-        } else {
-            Cow::Borrowed(&[][..])
-        };
         let mut out = if derivatives {
             vec![0.0; self.times_us.len() * p.len()]
         } else {
@@ -676,15 +663,12 @@ impl<'a> TransmissionModel<'a> {
                     _ => None,
                 };
                 if let Some(mut values) = physical {
-                    if let Cow::Owned(blurred) = g.sampling.broaden(&values)? {
-                        values = blurred;
-                    }
                     if !unit_norm {
                         for (x, &(norm, _)) in values.iter_mut().zip(baseline.iter()) {
                             *x *= norm;
                         }
                     }
-                    for (i, d) in g.sampling.observations(values).into_iter().enumerate() {
+                    for (i, d) in g.sampling.fold(values)?.into_iter().enumerate() {
                         out[self.row(i) * p.len() + j] = d;
                     }
                     continue;
@@ -703,7 +687,7 @@ impl<'a> TransmissionModel<'a> {
                     .iter()
                     .enumerate()
                     .map(|(i, &(z, root))| match c.role {
-                        Role::Normalization(k) => [1.0, z, z * z][k] * convolved[i],
+                        Role::Normalization(k) => [1.0, z, z * z][k] * bare[i],
                         Role::Background(k) => {
                             nereids_physics::calibration::transmission_background(
                                 root,
@@ -714,21 +698,18 @@ impl<'a> TransmissionModel<'a> {
                         _ => unreachable!(),
                     })
                     .collect();
-                for (i, d) in g.sampling.observations(values).into_iter().enumerate() {
+                for (i, d) in g.sampling.fold(values)?.into_iter().enumerate() {
                     out[self.row(i) * p.len() + j] = d;
                 }
             }
         } else {
-            let mut values = match convolved {
-                Cow::Owned(blurred) => blurred,
-                Cow::Borrowed(_) => bare,
-            };
+            let mut values = bare;
             if !unit_norm || v.background[..4] != [0.; 4] {
                 for (x, &(n, b)) in values.iter_mut().zip(baseline.iter()) {
                     *x = n * *x + b;
                 }
             }
-            for (i, y) in g.sampling.observations(values).into_iter().enumerate() {
+            for (i, y) in g.sampling.fold(values)?.into_iter().enumerate() {
                 out[self.row(i)] = y;
             }
         }

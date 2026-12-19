@@ -39,6 +39,7 @@ fn error_function_values() {
 
 #[test]
 fn emission_area_and_mean() {
+    refinement::zero_width_folds();
     let (alpha, beta, r) = (1.0, 0.25, 0.25);
     let h = 0.005;
     let mut area = 0.0;
@@ -64,6 +65,10 @@ fn emission_area_and_mean() {
 
 #[test]
 fn rates_on_emission_clock() {
+    let lambda =
+        6.626_070_15e-34 * 1e10 / (2. * 1.674_927_498_04e-27_f64 * 1.602_176_634e-19).sqrt();
+    let rate = EnergyLaw::InverseLambda { a0: 0., a1: 1. };
+    assert!((rate.eval(4.) * lambda - 2.).abs() < 1e-14);
     let grid = SynthesisGrid {
         e_min_ev: 1.0,
         e_max_ev: 10.0,
@@ -763,6 +768,7 @@ fn broaden_uses_current_grid_and_kernel() {
 
 #[test]
 fn gaussian_quadratic_moment() {
+    refinement::short_cells();
     let res = Resolution::Gaussian(GaussianParams::new(25., 1.2, 0., 0.).unwrap());
     let energies = [9.85, 9.92, 10., 10.09, 10.18];
     let grid = working_grid(&energies, &res, &[], 1).unwrap();

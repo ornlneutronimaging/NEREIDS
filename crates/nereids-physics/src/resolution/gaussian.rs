@@ -139,6 +139,30 @@ pub(super) fn complementary_error(x: f64) -> f64 {
     libm::erfc(x)
 }
 
+// Three Gauss nodes integrate a cubic density times the quadratic cell basis exactly.
+fn short_cell(
+    start: f64,
+    width: f64,
+    fraction: f64,
+    quadratic: bool,
+    density: impl Fn(f64) -> f64,
+) -> (f64, f64, f64) {
+    let mut mass = 0.;
+    let mut upper = 0.;
+    let mut curve = 0.;
+    let offset = 0.5 * 0.6_f64.sqrt();
+    for (x, weight) in [(0.5 - offset, 5.), (0.5, 8.), (0.5 + offset, 5.)] {
+        let u = fraction + (1. - fraction) * x;
+        let w = width * (weight / 18.) * density(start + width * x);
+        mass += w;
+        upper += u * w;
+        if quadratic {
+            curve += 0.5 * u * (1. - u) * w;
+        }
+    }
+    (mass, upper, curve)
+}
+
 impl Gaussian {
     fn new(width: f64, decay: f64) -> Self {
         let mut mode = 0.0;
@@ -252,6 +276,21 @@ impl Gaussian {
                 let (a, na, ea, ta) = left;
                 let (b, nb, eb, tb) = right;
                 left = right;
+                let width = (energies[j + 1] - energies[j]) / jacobian;
+                // The second-moment recurrence subtracts terms of order τ² to recover a cell-width squared.
+                if self.decay > 0.
+                    && (width <= 0.01 * self.width
+                        || (a > 8. * self.width && width <= 0.01 * self.decay))
+                {
+                    let c = 0.5 * self.width / self.decay;
+                    let (mass, upper, curve) = short_cell(a, width, 0., quadratic, |t| {
+                        0.5 * scaled_tail(t / self.width, c, t / self.decay) / self.decay
+                    });
+                    if mass > 0. {
+                        visit(j, mass, upper, curve);
+                    }
+                    continue;
+                }
                 let normal = if a >= 0. {
                     na - nb
                 } else if b <= 0. {
@@ -263,7 +302,6 @@ impl Gaussian {
                 if mass == 0. {
                     continue;
                 }
-                let width = (energies[j + 1] - energies[j]) / jacobian;
                 let g1 = half * (ea - eb) - a * normal;
                 let m1 = g1 + self.decay * mass - width * tb;
                 let upper = (m1 / width).clamp(0., mass);
@@ -282,12 +320,26 @@ impl Gaussian {
         for j in start..end {
             let a = (energies[j] - center) / jacobian;
             let b = (energies[j + 1] - center) / jacobian;
+            let t = a.max(0.);
+            let width = (energies[j + 1] - energies[j]) / jacobian;
+            if b <= 0. {
+                continue;
+            }
+            let span = if a < 0. { b } else { width };
+            if span <= 0.01 * self.decay {
+                let (mass, upper, curve) =
+                    short_cell(t, span, (t - a) / width, quadratic, |time| {
+                        (-time / self.decay).exp() / self.decay
+                    });
+                if mass > 0. {
+                    visit(j, mass, upper, curve);
+                }
+                continue;
+            }
             let mass = self.probability(a, b);
             if mass <= 0. {
                 continue;
             }
-            let t = a.max(0.);
-            let width = b - a;
             let end_mass = (-b / self.decay).exp();
             let m1 = (t - a) * mass + self.decay * mass - (b - t) * end_mass;
             let upper = (m1 / width).clamp(0., mass);

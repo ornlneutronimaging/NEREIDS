@@ -75,7 +75,9 @@ pub(super) fn infinite_sigma_per_pixel() {
         map.pixels[2],
         Err(TransmissionError::InsufficientPoints { included: 0, .. })
     ));
-    assert_eq!(PREPARED_BUILDS.get() - builds, 2);
+    // Two levels for each singleton and one preparation for the empty spectrum.
+    assert_eq!(PREPARED_BUILDS.get() - builds, 5);
+    point_gap();
     let builds = PREPARED_BUILDS.get();
     let ranged = TransmissionCube {
         columns: 4,
@@ -329,6 +331,50 @@ pub(super) fn zero_trace_and_pinned_grid_shift() {
     };
     let fit = fit_transmission(&spectrum(&[400., 410.], &[1.2; 2], &[0.1; 2]), &cfg).unwrap();
     assert_eq!(fit.max_grid_shift, None);
+    assert_eq!(fit.refinement_level, 1);
+    let scale = EnergyScale::nominal(25.);
+    let foil = material(vec![
+        (0.01, 2.),
+        (scale.energy_ev(400.005), 2.),
+        (scale.energy_ev(400.), 202.),
+        (scale.energy_ev(399.995), 2.),
+        (2000., 2.),
+    ]);
+    let groups = [vec![(&foil, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
+    cfg.layout.densities[0] = Fixed(0.01);
+    let prediction =
+        predict_sampled_transmission(&[400.], Some(&[399.5, 400.5]), None, &cfg).unwrap();
+    // Integrate the two linear ramps in time. Energy curvature changes each ramp by less than 4e-5.
+    let expected = (-0.02_f64).exp() * (0.99 + 0.005 * (1. - (-2_f64).exp()));
+    assert!((prediction[0] - expected).abs() < 1e-6);
+
+    let m = flat(1.);
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
+    cfg.layout.normalization.coefficients[1] = Fixed(0.1);
+    let edges = [100., 500., 600., 700., 800.];
+    let times = [300., 550., 650., 750.];
+    let mut values = [0.; 4];
+    for (i, cell) in edges.windows(2).enumerate() {
+        let mean = (0..4096)
+            .map(|j| {
+                let t = cell[0] + (j as f64 + 0.5) * (cell[1] - cell[0]) / 4096.;
+                1. + 0.1 * (geometry::reference_energy(25., t) / 10.).ln()
+            })
+            .sum::<f64>()
+            / 4096.;
+        values[i] = mean * (-0.1f64).exp() + [0., 1e-5, -1e-5, 0.][i];
+    }
+    let mut data = spectrum(&times, &values, &[1.; 4]);
+    data.bin_edges_us = Some(&edges);
+    let unweighted = FitControl {
+        relative_weights: true,
+        ..FitControl::new(500)
+    };
+    let fit = fit_transmission_with_control(&data, &cfg, &unweighted).unwrap();
+    assert!(fit.refinement_level > 0);
+    assert!((fit.parameters[0].value - 0.1).abs() < 1e-5);
 }
 
 pub(super) fn resolved_bin_jacobian() {
@@ -546,4 +592,140 @@ pub(super) fn worker_failure() {
             assert_eq!(result, Err(PixelWorkerStopped { pixel: i }));
         }
     }
+}
+
+pub(super) fn replay_widths() {
+    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
+    let m = flat(2.);
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
+    cfg.layout.densities[0] = Fixed(0.1);
+    let grid = SynthesisGrid {
+        e_min_ev: 1.,
+        e_max_ev: 100.,
+        n_energies: 2,
+        n_tau: 32,
+    };
+    let mut shape = [0., 0.5, 0.35, 0., 0., 0.].map(Fixed);
+    shape[4..].fill(Free {
+        start: 0.5,
+        lower: 0.,
+        upper: 0.8,
+    });
+    cfg.layout.instrument = Instrument::Moderator(Moderator::new(grid, shape));
+    let times = [390., 400., 410.];
+    let data = spectrum(&times, &[1.; 3], &[0.01; 3]);
+    let (values, _) = replay_with_support(&data, &cfg, 1, &[false; 3], &[0.70, 0.75]).unwrap();
+    for value in values {
+        assert!((value - (-0.2f64).exp()).abs() < 1e-12);
+    }
+    for v in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let error = replay_with_support(&data, &cfg, 0, &[false; 3], &[v, 0.1]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            if v < 0. {
+                "Check the lengths and values of the transmission inputs."
+            } else {
+                "The estimate for burst width is outside its bounds."
+            }
+        );
+    }
+    replay_with_support(&data, &cfg, 0, &[false; 3], &[0., 0.]).unwrap();
+}
+
+pub(super) fn zero_point_width() {
+    let scale = EnergyScale::nominal(25.);
+    let width = 0.4;
+    let line = |e: f64, blur: f64| {
+        let combined = f64::hypot(0.06, blur);
+        1. - 0.6 * 0.06 / combined * (-((e - 10.) / combined).powi(2)).exp()
+    };
+    let m = material(
+        (0..=2000)
+            .map(|i| {
+                let e = 9. + f64::from(i) * 0.001;
+                (e, -line(e, 0.).ln())
+            })
+            .collect(),
+    );
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, layout());
+    cfg.layout.densities[0] = Fixed(1.);
+    cfg.layout.instrument = Instrument::Gaussian([
+        Free {
+            start: 0.,
+            lower: 0.,
+            upper: 3.,
+        },
+        Fixed(0.),
+        Fixed(0.),
+    ]);
+    let (t, y): (Vec<_>, Vec<_>) = (0..200)
+        .map(|i| {
+            let e = 9.6 + 0.004 * f64::from(i);
+            (scale.tof_us(e), line(e, scale.energy_slope(e) * width))
+        })
+        .unzip();
+    let sigma = 0.001 / 2_f64.sqrt();
+    let fit =
+        fit_transmission_with_control(&spectrum(&t, &y, &[sigma; 200]), &cfg, &FitControl::new(20))
+            .unwrap();
+    let timing = fit
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::Resolution(0))
+        .unwrap();
+    let information = t
+        .iter()
+        .zip(y)
+        .map(|(&time, value)| {
+            let e = scale.energy_ev(time);
+            let slope = scale.energy_slope(e);
+            let variance = 0.06_f64.powi(2) + (slope * width).powi(2);
+            let gradient =
+                (1. - value) * (1. - 2. * (e - 10.).powi(2) / variance) * slope.powi(2) * width
+                    / variance;
+            (gradient / sigma).powi(2)
+        })
+        .sum::<f64>();
+    assert!((timing.value - width).abs() < 1. / information.sqrt());
+    assert!((timing.standard_error.unwrap() * information.sqrt() - 1.).abs() < 0.01);
+}
+
+fn point_gap() {
+    let m = resonance();
+    let center = m.ranges[0].l_groups[0].resonances[0].energy;
+    let times = (0..21)
+        .map(|i| EnergyScale::nominal(25.).tof_us(center + (i as f64 - 10.) * 0.02))
+        .collect::<Vec<_>>();
+    let mut l = layout();
+    l.instrument = Instrument::Gaussian([Fixed(1.), Fixed(0.), Fixed(0.)]);
+    l.densities[0] = Parameter::density(0.0001);
+    let groups = [vec![(&m, 1.)]];
+    let cfg = TransmissionConfig::new(&groups, l);
+    let mut sigma = [0.01; 42];
+    sigma[10] = f64::INFINITY;
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 2,
+        times_us: &times,
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &[0.6; 42],
+        sigma: &sigma,
+        excluded: None,
+    };
+    let mapped = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    let single = fit_transmission(&spectrum(&times, &[0.6; 21], &sigma[..21]), &cfg).unwrap();
+    assert_eq!(
+        mapped.pixels[0].as_ref().unwrap().parameters[0].value,
+        single.parameters[0].value
+    );
 }

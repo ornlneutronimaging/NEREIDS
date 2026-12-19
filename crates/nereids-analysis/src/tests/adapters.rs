@@ -91,6 +91,7 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
 
 pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
     super::pooled::light_time(d, isotopes, t, c);
+    super::pooled::pixel_reference(d, isotopes, t, c);
     for path in [FitPath::Transmission, FitPath::Counts] {
         let mut base = defaults::fit(vec![], path);
         let missing = Inputs::new(d, isotopes, &base, None);
@@ -507,6 +508,15 @@ pub(super) fn exposure() {
 }
 
 pub(super) fn error_details() {
+    for index in [4, 5] {
+        let mut shape = [0.48, 0.27, 0.2, 0., 0., 0.];
+        assert!(calibration::moderator(10., shape, [5., 300.], [2, 32]).is_ok());
+        for width in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.] {
+            shape[index] = width;
+            let error = calibration::moderator(10., shape, [5., 300.], [2, 32]).unwrap_err();
+            assert_eq!(error.to_string(), "Choose nonnegative moderator widths.");
+        }
+    }
     for (sample, beam) in [(0.0009, 1_000_001.), (2e12, 3e12)] {
         let exposure = resolve_exposure(Some((sample, beam)), None).unwrap();
         assert_eq!(exposure.ratio(), sample / beam);
@@ -516,8 +526,17 @@ pub(super) fn error_details() {
         assert!(error.to_string().contains("proton charge ratio"));
     }
     for spacing in [Spacing::Linear, Spacing::Log] {
-        for n in [0, 1, 2, 10, 99, 100, 50_000, 50_001] {
-            assert_eq!(energy_grid(1., 2., n, spacing).is_ok(), n >= 2);
+        for n in [2, 10, 99, 100, 50_000, 50_001] {
+            assert_eq!(energy_grid(1., 2., n, spacing).unwrap().len(), n);
+        }
+        for n in [0, 1] {
+            let error = energy_grid(1., 2., n, spacing).unwrap_err();
+            assert_eq!(error.to_string(), "Enter at least two energy points.");
+        }
+        let message = "Enter finite, positive energy limits in increasing order.";
+        for low in [-1., 0., 2., 3., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let error = energy_grid(low, 2., 10, spacing).unwrap_err();
+            assert_eq!(error.detail(), message);
         }
     }
     use nereids_counts::CountsError;
@@ -612,10 +631,6 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
             T::IterationLimit(last(1)),
             T::IterationLimit(last(0)),
             T::NoProgress(last(2)),
-            T::GridNotConverged {
-                level: 3,
-                max_grid_shift: Some(0.2),
-            },
             T::Model(M::InvalidConfiguration("normalization reference energy")),
             T::Model(M::OutsideBounds(role.to_string())),
             T::Model(M::InvalidTimes),
@@ -664,9 +679,6 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
                 parameter: role.to_string(),
                 reason: "panicked",
             },
-            C::GridNotConverged {
-                max_grid_shift: 0.2,
-            },
             C::IterationLimit(last(2)),
             C::IterationLimit(last(1)),
             C::IterationLimit(last(0)),
@@ -677,6 +689,22 @@ pub(super) fn solver_errors(cases: &mut Vec<AnalysisError>) {
         .into_iter()
         .map(crate::counts::error),
     );
+    let transmission = crate::transmission::analysis_error(T::GridNotConverged {
+        level: 3,
+        max_grid_shift: Some(0.2),
+    });
+    let counts = crate::counts::error(C::GridNotConverged {
+        max_grid_shift: 0.2,
+    });
+    assert_eq!(
+        transmission.detail(),
+        "Narrow the fit window or refine the pulse grid beyond level 3. The largest normalized grid change is 2.000e-1 (limit 0.1)."
+    );
+    assert_eq!(
+        counts.detail(),
+        "The largest normalized grid change is 0.2 (limit 0.1)."
+    );
+    cases.extend([transmission, counts]);
 }
 
 pub(super) fn parallel_maps(

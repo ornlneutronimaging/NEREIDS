@@ -44,7 +44,7 @@ impl Reference {
         p
     }
     fn variance(&self, i: usize) -> bool {
-        matches!(&self.kernel, CalibrationKernel::Moderator(m) if (6..8).contains(&i) && m.shape[i-2].free() && m.shape[i-2].initial>0.)
+        matches!(&self.kernel, CalibrationKernel::Moderator(m) if (6..8).contains(&i) && m.shape[i-2].free())
     }
     fn calibration(&self, p: &[f64]) -> Result<Calibration, CountsError> {
         let path = p[1];
@@ -229,10 +229,6 @@ impl CalibrationModel<'_> {
             return Err(self.unidentified(i));
         }
         let is_shape = i >= 2 && matches!(self.reference.kernel, CalibrationKernel::Moderator(_));
-        if is_shape && i >= 6 && !self.reference.variance(i) && p[i] == 0. {
-            return Ok(vec![0.; self.data.open.len()]);
-        }
-
         let feasible = |v: &mut [f64]| {
             if v[i] == p[i] {
                 return Ok(Ok(values.to_vec()));
@@ -498,9 +494,23 @@ fn fit_reference(
     for (i, p) in geometry.iter_mut().enumerate() {
         p.validate()?;
         if reference.variance(i) {
-            p.initial = p.initial.powi(2);
-            p.lower = p.lower.max(0.).powi(2);
-            p.upper = p.upper.powi(2);
+            if p.initial < 0. {
+                return Err(CountsError::InvalidInput("widths must be nonnegative"));
+            }
+            let underflow = "positive width start or bound underflows when squared";
+            let square = |w: f64| match w.powi(2) {
+                0. if w > 0. => Err(CountsError::InvalidInput(underflow)),
+                variance => Ok(variance),
+            };
+            p.initial = square(p.initial)?;
+            p.lower = square(p.lower.max(0.))?;
+            p.upper = square(p.upper)?;
+            p.validate()?;
+            if !p.free() {
+                return Err(CountsError::InvalidInput(
+                    "free width bounds must span a nonzero interval after squaring",
+                ));
+            }
         }
     }
     let mut start: Vec<_> = geometry.iter().map(|p| p.initial).collect();
@@ -622,13 +632,12 @@ fn fit_reference(
             layout: Default::default(),
             ..model.clone()
         };
-        let Some(shift) = crate::fit::grid_shift(&model, &fine, &observed, &fit)? else {
-            break (fit, None, fraction);
-        };
-        if shift <= 0.1 {
-            break (fit, Some(shift), fraction);
+        let shift = crate::fit::grid_shift(&model, &fine, &observed, &fit, data.exposure_ratio)?;
+        if shift.is_some_and(|s| s <= 0.1) || (model.level > 0 && shift.is_none()) {
+            break (fit, shift, fraction);
         }
         if model.level == 3 {
+            let shift = shift.unwrap();
             return Err(CountsError::GridNotConverged {
                 max_grid_shift: shift,
             });
@@ -664,12 +673,6 @@ fn fit_reference(
     result.active_bounds = indices
         .iter()
         .map(|&i| match fit.active_bounds[i] {
-            _ if matches!(reference.kernel, CalibrationKernel::Moderator(_))
-                && i >= 6
-                && model.geometry[i].initial == 0. =>
-            {
-                Some(CalibrationBound::Undetermined)
-            }
             Some(crate::ActiveBound::Lower) => Some(CalibrationBound::Lower),
             Some(crate::ActiveBound::Upper) => Some(CalibrationBound::Upper),
             _ => None,

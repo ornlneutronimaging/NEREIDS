@@ -78,3 +78,29 @@ def check_spread(alt, fit, row, data):
     result = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [synthetic], settings)
     unknown, = nr.analysis.compare_libraries(result)["members"]
     assert any("no recorded digest" in text for text in unknown["warnings"])
+
+
+def check_cold_dip(source, alternate, group, row):
+    def table(middle):
+        return (row(" 1451", 26054, 54, 0, 0, 0, 0) + row(" 3  1", 26054, 54, 0, 0, 0, 0)
+                + row(" 3  1", 0, 0, 0, 0, 1, 3) + row(" 3  1", 3, 2)
+                + row(" 3  1", 1, 10, 2, middle, 3, 10))
+
+    data = nr.analysis.Dataset.transmission([.9] * 3, [.01] * 3, energies_ev=[1., 2., 3.])
+    settings = nr.analysis.defaults.fit(data, [(group, .1)])
+    settings.instrument = "None"
+    settings.spectrum.temperature = nr.analysis.Param.fixed(0.)
+    settings.spectrum.normalization = [nr.analysis.Param.fixed(v) for v in (1., 0., 0.)]
+    with pytest.warns(UserWarning):
+        fit = nr.analysis.fit(data, nr.analysis.Selection.pixel(0, 0), [group], settings)
+    original = source.read_bytes(), alternate.read_bytes()
+    try:
+        source.write_text(table(10))
+        alternate.write_text(table(1))
+        with pytest.warns(UserWarning):
+            pair, = nr.analysis.compare_libraries(fit)["members"][0]["comparisons"]
+        assert pair["doppler_at_centres"]["total"]["absolute_difference_b"] == pytest.approx(9.)
+        assert pair["cold_peaks"] is pair["cold_wings"] is None
+    finally:
+        source.write_bytes(original[0])
+        alternate.write_bytes(original[1])

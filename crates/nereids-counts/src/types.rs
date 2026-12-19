@@ -125,7 +125,7 @@ pub struct CountsFit {
     pub residuals: Vec<f64>,
     pub transmission: Vec<f64>,
     pub refinement_level: usize,
-    /// Maximum shift in standard errors, or None in the absence of an interior parameter.
+    /// Largest normalized parameter or spectrum change, or None without an interior parameter.
     pub max_grid_shift: Option<f64>,
     pub expected_open: Vec<f64>,
     pub expected_sample: Vec<f64>,
@@ -242,7 +242,7 @@ pub enum CountsError {
     },
     #[error("The likelihood or its information matrix exceeded the floating-point range.")]
     NumericalRange,
-    #[error("grid refinement shifts a parameter by {max_grid_shift} standard errors")]
+    #[error("The largest normalized grid change is {max_grid_shift} (limit 0.1).")]
     GridNotConverged { max_grid_shift: f64 },
     #[error(transparent)]
     Resolution(nereids_physics::resolution::ResolutionError),

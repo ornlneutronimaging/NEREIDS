@@ -210,7 +210,7 @@ pub fn moderator(
     grid_shape: [usize; 2],
 ) -> Result<Resolution, AnalysisError> {
     let [a, b, beta, storage, burst, channel] = values;
-    if burst < 0. || channel < 0. {
+    if !burst.is_finite() || !channel.is_finite() || burst < 0. || channel < 0. {
         return Err(AnalysisError::Input(
             "Choose nonnegative moderator widths.".into(),
         ));

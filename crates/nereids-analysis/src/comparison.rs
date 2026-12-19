@@ -169,7 +169,7 @@ impl Member {
         let mut wings = vec![];
         let inside = |e: f64| ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&e));
         for (name, rd) in &data {
-            match CrossSectionPlan::new(rd).and_then(|p| Ok((p.features()?, p))) {
+            match CrossSectionPlan::new(rd).and_then(|p| Ok((p.resolved_poles()?, p))) {
                 Ok((lines, plan)) => {
                     for (e, w) in lines {
                         if w > 0. && inside(e) {

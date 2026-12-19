@@ -1,3 +1,4 @@
+mod baseline;
 mod moderator;
 use super::*;
 use Parameter::{Fixed, Free};
@@ -49,6 +50,7 @@ fn times(e: &[f64]) -> Vec<f64> {
 
 #[test]
 fn beer_lambert_group_and_baseline() {
+    baseline::point_response();
     let make = |s| material(vec![(0.1, s), (100., s)]);
     let a = make(2.);
     let b = make(6.);
@@ -341,6 +343,21 @@ fn time_origin_stencil_at_bounds() {
             let expected = -scale.energy_slope(e) / (2. * e.sqrt());
             assert!((d / expected - 1.0).abs() < 5e-6);
         }
+    }
+    let ramp = material(vec![(1., 1.), (20., 20.)]);
+    for index in [0, 1] {
+        let mut l = layout();
+        l.densities[0] = Fixed(0.1);
+        let mut widths = [Fixed(0.); 3];
+        widths[index] = Free {
+            start: 0.,
+            lower: 0.,
+            upper: 2.,
+        };
+        l.instrument = Instrument::Gaussian(widths);
+        let m =
+            TransmissionModel::new(&times(&[9.99, 10., 10.01]), &[vec![(&ramp, 1.)]], l).unwrap();
+        assert_eq!(m.jacobian(&[0.]).unwrap(), [0.; 3]);
     }
 }
 

@@ -421,3 +421,128 @@ pub(super) fn empty_arm_density() {
         0.
     );
 }
+
+pub(super) fn masked_beam() {
+    let mut cfg = config();
+    cfg.groups = vec![material(26, 56, 55., 48., 0.0001)];
+    let mut first = data(13);
+    first.bin_edges_us = (0..=13).map(|i| 254. + i as f64).collect();
+    first.exposure_ratio = 1.;
+    first.open.fill(100000);
+    first.sample.fill(98000);
+    first.sample[6] = 70000;
+    let mut second = first.clone();
+    second.exposure_ratio = 2.;
+    second.sample.iter_mut().for_each(|s| *s *= 2);
+    second.excluded = Some((0..13).map(|i| i == 6).collect());
+    let cal = Calibration::new(
+        EnergyScale::nominal(25.),
+        Resolution::Gaussian(GaussianParams::new(25., 0.8, 0., 0.).unwrap()),
+    );
+    let cube = CountsCube {
+        regions: vec![first, second],
+    };
+    let mapped = map_counts(&cube, &cal, &cfg, &|_, _| false).unwrap();
+    cfg.incident_flux = Some(vec![(254., 100000.), (267., 100000.)].into());
+    for (d, fit) in cube.regions.iter().zip(mapped.fits) {
+        let uniform = fit_counts(d, &cal, &cfg).unwrap();
+        close(fit.unwrap().densities[0], uniform.densities[0], 1e-12);
+    }
+}
+
+pub(super) fn width_bounds() {
+    let mut d = data(3);
+    d.bin_edges_us = vec![255.85, 255.95, 256.05, 256.15].into();
+    d.exposure_ratio = 1.;
+    d.open.fill(10000);
+    let mut cfg = config();
+    cfg.groups = vec![material(
+        26,
+        56,
+        55.,
+        EnergyScale::nominal(25.).energy_ev(256.),
+        0.00015,
+    )];
+    cfg.groups[0].density = Parameter::fixed(0.00015);
+    for index in [4, 5] {
+        let free = Parameter {
+            initial: 0.,
+            lower: 0.,
+            upper: 0.5,
+        };
+        let zero = Parameter::fixed(0.);
+        let mut shape = [0.48, 0.27, 0.8, 0., 0., 0.].map(Parameter::fixed);
+        shape[index] = free;
+        let kernel = CalibrationKernel::Moderator(Moderator::new(moderator_grid(), shape));
+        let reference = Reference {
+            composition: cfg.groups.clone(),
+            temperature_k: 0.,
+            t0_us: zero,
+            flight_path_m: Parameter::fixed(25.),
+            kernel,
+        };
+        d.sample.fill(0);
+        let check = |initial, lower, upper| {
+            let mut trial = reference.clone();
+            let CalibrationKernel::Moderator(ref mut pulse) = trial.kernel else {
+                unreachable!()
+            };
+            pulse.shape[index] = Parameter {
+                initial,
+                lower,
+                upper,
+            };
+            calibrate_counts(&d, &trial, &cfg)
+        };
+        let invalid = "invalid parameter start or bounds";
+        let collapsed = "free width bounds must span a nonzero interval after squaring";
+        let underflow = "positive width start or bound underflows when squared";
+        for (initial, lower, upper, message) in [
+            (-0.1, -1., 1., "widths must be nonnegative"),
+            (-0.1, 0., 1., invalid),
+            (f64::NAN, 0., 1., invalid),
+            (f64::INFINITY, 0., f64::INFINITY, invalid),
+            (f64::NEG_INFINITY, f64::NEG_INFINITY, 1., invalid),
+            (0., f64::NAN, 1., invalid),
+            (0., 0., f64::NAN, invalid),
+            (0., -1., 0., collapsed),
+            (1e-200, 1e-200, 0.5, underflow),
+            (1e-200, 0., 0.5, underflow),
+            (0.1, 1e-200, 0.5, underflow),
+            (0., 0., 1e-200, underflow),
+        ] {
+            assert_eq!(
+                check(initial, lower, upper).unwrap_err().to_string(),
+                message
+            );
+        }
+        let held = check(0., 0., 0.).unwrap().0;
+        assert!(
+            held.values.is_empty()
+                && held.covariance_roles.is_empty()
+                && held.active_bounds.is_empty()
+        );
+        let varied = check(0., 0., f64::INFINITY).unwrap().0;
+        assert_eq!(varied.covariance_roles.len(), 1);
+        let large = check(0., 0., 1e200).unwrap().0;
+        assert_eq!(large.values, varied.values);
+        assert_eq!(large.active_bounds, varied.active_bounds);
+        assert_eq!(large.covariance_roles, varied.covariance_roles);
+        assert_eq!(large.covariance, varied.covariance);
+        for (sample, bound) in [
+            (0, CalibrationBound::Lower),
+            (10000, CalibrationBound::Upper),
+        ] {
+            d.sample.fill(sample);
+            let (fit, stats) = calibrate_counts(&d, &reference, &cfg).unwrap();
+            assert_eq!(
+                fit.active_bounds,
+                [Some(bound)],
+                "{index} {sample} {:?}",
+                fit.values
+            );
+            assert_eq!(stats.bound_parameters.len(), 1);
+            assert_eq!(fit.covariance[0][0], None);
+        }
+    }
+}
