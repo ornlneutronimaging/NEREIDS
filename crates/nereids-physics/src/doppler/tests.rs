@@ -389,6 +389,18 @@ fn narrow_step_slope() {
     let exact = (r / (2. * PI.sqrt()) + r * r / 4.) / 296.;
     let slope = result.dsigma_dt[0].total;
     assert!((slope / exact - 1.).abs() < 1e-8, "{slope:e} vs {exact:e}");
+
+    let step = |x: f64| {
+        let mut terms = [0.; 3 * CHANNELS];
+        if x > 1. / 3. {
+            terms[2 * CHANNELS] = 1e-12;
+        }
+        Ok(terms)
+    };
+    let limit = [1e-15; CHANNELS];
+    let panel = quadrature::integrate(&step, 0., 1., 0, Some(&limit)).unwrap();
+    assert!(panel.error[0] <= limit[0]);
+    assert!((panel.moments[2 * CHANNELS] - 2e-12 / 3.).abs() < limit[0]);
 }
 
 #[test]

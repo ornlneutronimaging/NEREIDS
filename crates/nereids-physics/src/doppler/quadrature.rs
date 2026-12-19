@@ -29,8 +29,8 @@ const GAUSS: [f64; 4] = [
 ];
 
 pub(super) struct Panel {
-    pub moments: [f64; 3 * CHANNELS],
-    pub error: [f64; CHANNELS],
+    pub(super) moments: [f64; 3 * CHANNELS],
+    pub(super) error: [f64; CHANNELS],
 }
 
 pub(super) fn integrate(
@@ -68,16 +68,12 @@ pub(super) fn integrate(
                 <= 1e-11 + 2e-8 * half * (fine[i].abs() + fine[i % CHANNELS].abs())
         })
     };
-    if resolved {
+    // The final slope check uses the sum of panel errors, including depth-limited panels.
+    if resolved || tolerance.is_some() && (depth == 16 || mid == a || mid == b) {
         return Ok(Panel {
             moments: fine.map(|v| v * half),
             error,
         });
-    }
-    if tolerance.is_some() && (depth == 16 || mid == a || mid == b) {
-        return Err(CrossSectionError::Derivative(
-            "unresolved Doppler derivative: residual quadrature exceeds tolerance".into(),
-        ));
     }
     if depth == 40 || mid == a || mid == b {
         return Err(CrossSectionError::InvalidData(
