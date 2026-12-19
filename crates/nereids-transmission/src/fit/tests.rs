@@ -370,7 +370,6 @@ fn gaussian_calibration() {
         ("timing width", ActiveBound::Lower, None)
     );
     assert!(!fit.undetermined.contains(&timing.role));
-    observations::zero_point_width();
 }
 
 #[test]
@@ -627,10 +626,10 @@ fn prompt_moderator_reference() {
     observations::replay_widths();
     let scale = EnergyScale::nominal(25.);
     let foil = material(
-        (0..2801)
+        (0..=1400)
             .rev()
             .map(|i| {
-                let t = 70. + f64::from(i) * 0.03;
+                let t = 70. + f64::from(i) * 0.06;
                 let deficit = 0.6 * (-((t - 106.) / 1.7).powi(2)).exp()
                     + 0.4 * (-((t - 123.) / 2.2).powi(2)).exp();
                 (scale.energy_ev(t), -(-deficit).ln_1p())
@@ -719,6 +718,7 @@ fn prompt_moderator_reference() {
 
 #[test]
 fn independent_geometry_calibration() {
+    observations::zero_point_width();
     let m = material(vec![(0.01, 0.01), (100., 100.)]);
     let t: Vec<f64> = (0..30).map(|i| 400. + 7. * f64::from(i)).collect();
     let y: Vec<_> = t

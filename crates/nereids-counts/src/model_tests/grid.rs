@@ -471,7 +471,7 @@ pub(super) fn width_bounds() {
             upper: 0.5,
         };
         let zero = Parameter::fixed(0.);
-        let mut shape = [0.48, 0.27, 0.8, 0.13, 0., 0.].map(Parameter::fixed);
+        let mut shape = [0.48, 0.27, 0.8, 0., 0., 0.].map(Parameter::fixed);
         shape[index] = free;
         let kernel = CalibrationKernel::Moderator(Moderator::new(moderator_grid(), shape));
         let reference = Reference {

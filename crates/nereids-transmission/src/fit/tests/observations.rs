@@ -660,14 +660,15 @@ pub(super) fn zero_point_width() {
         Fixed(0.),
         Fixed(0.),
     ]);
-    let (t, y): (Vec<_>, Vec<_>) = (0..400)
+    let (t, y): (Vec<_>, Vec<_>) = (0..200)
         .map(|i| {
-            let e = 9.6 + 0.002 * f64::from(i);
+            let e = 9.6 + 0.004 * f64::from(i);
             (scale.tof_us(e), line(e, scale.energy_slope(e) * width))
         })
         .unzip();
+    let sigma = 0.001 / 2_f64.sqrt();
     let fit =
-        fit_transmission_with_control(&spectrum(&t, &y, &[0.001; 400]), &cfg, &FitControl::new(20))
+        fit_transmission_with_control(&spectrum(&t, &y, &[sigma; 200]), &cfg, &FitControl::new(20))
             .unwrap();
     let timing = fit
         .parameters
@@ -684,7 +685,7 @@ pub(super) fn zero_point_width() {
             let gradient =
                 (1. - value) * (1. - 2. * (e - 10.).powi(2) / variance) * slope.powi(2) * width
                     / variance;
-            (gradient / 0.001).powi(2)
+            (gradient / sigma).powi(2)
         })
         .sum::<f64>();
     assert!((timing.value - width).abs() < 1. / information.sqrt());
