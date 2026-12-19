@@ -149,6 +149,9 @@ fn plain(
             }
         }
         let z = v / u;
+        // The constant part has an analytic second moment. The reflected term underflows here.
+        let subtract = z >= NARROW_WIDTH_DIVISOR as f64;
+        let center = channels(cold);
         let lower = (-z).max(-12.0);
         let upper = 12.0;
         let integrand = |x: f64| {
@@ -157,6 +160,11 @@ fn plain(
                 plan.evaluate_one(w * w)
                     .map_err(|err| node_error(err, energy, temperature_k))?,
             );
+            if 32. * f64::EPSILON * z * z > 1. && xs != center {
+                return Err(CrossSectionError::Derivative(format!(
+                    "unresolved Doppler derivative for {energy} eV at {temperature_k} K: round-off exceeds the thermal moment"
+                )));
+            }
             let q = 4.0 * z * (w / u);
             let difference = -(-q).exp_m1();
             let image = if q.is_infinite() { 0.0 } else { q * (-q).exp() };
@@ -168,7 +176,11 @@ fn plain(
                 } else {
                     (x * x - 0.5) * difference - image
                 };
-                weight * (kernel * (w / v)) * xs[i % CHANNELS]
+                let mut value = xs[i % CHANNELS];
+                if subtract && i >= CHANNELS {
+                    value -= center[i - CHANNELS];
+                }
+                weight * (kernel * (w / v)) * value
             }))
         };
         let mut a = lower;
@@ -188,8 +200,11 @@ fn plain(
                 a = b;
             }
         }
-        for d in &mut integral[CHANNELS..] {
+        for (d, c) in integral[CHANNELS..].iter_mut().zip(center) {
             *d /= temperature_k;
+            if subtract {
+                *d += c * BOLTZMANN_EV_PER_K / (2. * plan.material.awr * energy);
+            }
         }
         if !integral.iter().all(|x| x.is_finite()) {
             return Err(CrossSectionError::InvalidData(

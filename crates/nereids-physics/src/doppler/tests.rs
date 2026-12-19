@@ -400,12 +400,49 @@ fn narrow_free_gas_moments() {
     let near = 0.10001;
     assert_eq!(plan.evaluate_one(near).unwrap().total, 1.);
     let err = broaden(&plan, &[near], 0.).err().unwrap();
-    assert!(matches!(err, CrossSectionError::Derivative(ref message)
-        if message.contains("for 0.10001 eV at 0 K") && message.contains("round-off")));
-    let t = 1e-8;
-    let hot = broaden(&plan, &[near], t).unwrap();
-    assert!((hot.sigma[0].total - (1. + t * expected / near)).abs() < 1e-12);
-    assert!((hot.dsigma_dt[0].total - expected / near).abs() < 1e-7);
+    assert_eq!(
+        err.to_string(),
+        "unresolved narrow-kernel derivative for 0.10001 eV at 0 K: round-off exceeds tolerance"
+    );
+    for v in [-1., 0., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            broaden(&plan, &[v], 0.).err().unwrap().to_string(),
+            format!("expected a positive finite neutron energy, got {v} eV")
+        );
+        let result = broaden(&plan, &[1.], v);
+        if v == 0. {
+            assert_eq!(result.unwrap().sigma[0].total, 1.);
+        } else {
+            assert_eq!(
+                result.err().unwrap().to_string(),
+                "temperature must be non-negative and finite"
+            );
+        }
+    }
+    let cold = plan.evaluate_one(near).unwrap();
+    let knots = integration_knots(&plan);
+    for t in [1e-20, 1e-8] {
+        let u = doppler_width(1., data.awr, t).unwrap() / 2.;
+        assert!(
+            narrow_kernel(&plan, near, t, u, cold, &knots)
+                .unwrap()
+                .is_none()
+        );
+        let hot = broaden(&plan, &[near], t).unwrap();
+        assert!((hot.sigma[0].total - (1. + t * expected / near)).abs() < 1e-12);
+        let slope = hot.dsigma_dt[0].total;
+        assert!(
+            (slope / 1.8254772367733268e-6 - 1.).abs() < 1e-10,
+            "{t} K: {slope}"
+        );
+    }
+    let mut linear = data.clone();
+    linear.smooth.get_mut(&2).unwrap().points[1].1 = 10.;
+    let sloped = CrossSectionPlan::new(&linear).unwrap();
+    assert_eq!(
+        broaden(&sloped, &[near], 1e-20).err().unwrap().to_string(),
+        "unresolved Doppler derivative for 0.10001 eV at 0.00000000000000000001 K: round-off exceeds the thermal moment"
+    );
     let resonance = u238_single_resonance();
     let ge = nereids_endf::parser::parse_endf(include_str!(
         "../../../../tests/data/endf/Ge-76-urr.endf"
@@ -530,10 +567,10 @@ fn cold_resonance_capture_slope() {
     let mut data = u238_single_resonance();
     let bounded = std::sync::Arc::new(CrossSectionPlan::new(&data).unwrap());
     let cold = bounded.evaluate_one(9999.).unwrap();
-    assert!(matches!(
-        broaden(&bounded, &[9999.], 0.),
-        Err(CrossSectionError::Derivative(_))
-    ));
+    assert_eq!(
+        broaden(&bounded, &[9999.], 0.).err().unwrap().to_string(),
+        "unresolved narrow-kernel derivative for 9999 eV at 0 K: round-off exceeds tolerance"
+    );
     let source = SourceSpectrum::new(bounded, 0., 0, [0., 0.]).unwrap();
     let [value, _] = source.at(9999.).unwrap();
     assert!((value / cold.total - 1.).abs() < 1e-8);
