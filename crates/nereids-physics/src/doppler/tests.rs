@@ -372,6 +372,79 @@ fn resolution_rejects_unsorted_energies() {
 }
 
 #[test]
+fn narrow_step_slope() {
+    let mut data = u238_single_resonance();
+    data.ranges.clear();
+    data.smooth.insert(
+        2,
+        Tab1 {
+            boundaries: vec![3],
+            interp_codes: vec![1],
+            points: vec![(2500., 0.), (10000., 1.), (40000., 1.)],
+        },
+    );
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let result = broaden(&plan, &[10000.], 296.).unwrap();
+    let r = (BOLTZMANN_EV_PER_K * 296. / (data.awr * 10000.)).sqrt();
+    let exact = (r / (2. * PI.sqrt()) + r * r / 4.) / 296.;
+    let slope = result.dsigma_dt[0].total;
+    assert!((slope / exact - 1.).abs() < 1e-8, "{slope:e} vs {exact:e}");
+}
+
+#[test]
+fn narrow_linear_slope() {
+    let mut data = u238_single_resonance();
+    data.ranges.clear();
+    data.smooth.insert(
+        2,
+        Tab1 {
+            boundaries: vec![2],
+            interp_codes: vec![2],
+            points: vec![(0.1, 1.), (10., 10.)],
+        },
+    );
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let result = broaden(&plan, &[0.10001], 1e-6).unwrap();
+    let exact = (BOLTZMANN_EV_PER_K / data.awr) * (10. / 11.) * (0.5 / 0.10001 + 3.);
+    let slope = result.dsigma_dt[0].total;
+    assert!((slope / exact - 1.).abs() < 1e-8, "{slope:e} vs {exact:e}");
+    data.smooth.get_mut(&2).unwrap().interp_codes[0] = 4;
+    let curved = CrossSectionPlan::new(&data).unwrap();
+    assert_eq!(
+        broaden(&curved, &[0.10001], 1e-6)
+            .err()
+            .unwrap()
+            .to_string(),
+        "unresolved Doppler derivative: residual quadrature exceeds tolerance"
+    );
+}
+
+#[test]
+fn narrow_rounded_samples() {
+    let mut data = u238_single_resonance();
+    data.ranges.clear();
+    let (h, y) = (2f64.powi(-14), 2f64.powi(-21));
+    data.smooth.insert(
+        2,
+        Tab1 {
+            boundaries: vec![2],
+            interp_codes: vec![2],
+            points: vec![(1. - h, 1. - y), (1. + h, 1. + y)],
+        },
+    );
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    let expected = 133. * BOLTZMANN_EV_PER_K / (256. * data.awr);
+    let error = match broaden(&plan, &[1.], 1e-25) {
+        Ok(result) => panic!("{} vs {expected:e}", result.dsigma_dt[0].total),
+        Err(err) => err,
+    };
+    assert_eq!(
+        error.to_string(),
+        "unresolved Doppler derivative for 1 eV at 0.0000000000000000000000001 K: round-off exceeds the thermal moment"
+    );
+}
+
+#[test]
 fn narrow_free_gas_moments() {
     let mut data = u238_single_resonance();
     data.ranges.clear();

@@ -159,17 +159,27 @@ fn plain(
         let center = channels(cold);
         let lower = (-z).max(-12.0);
         let upper = 12.0;
+        let roundoff = 32. * f64::EPSILON * z * z;
+        let linear = if roundoff > 1e-5 {
+            plan.linear_slopes(
+                (v - 12. * u).powi(2).next_down(),
+                (v + 12. * u).powi(2).next_up(),
+            )
+            .map(channels)
+        } else {
+            None
+        };
+        if roundoff > 1. && linear != Some([0.; CHANNELS]) {
+            return Err(CrossSectionError::Derivative(format!(
+                "unresolved Doppler derivative for {energy} eV at {temperature_k} K: round-off exceeds the thermal moment"
+            )));
+        }
         let integrand = |x: f64| {
             let w = u.mul_add(x, v);
             let xs = channels(
                 plan.evaluate_one(w * w)
                     .map_err(|err| node_error(err, energy, temperature_k))?,
             );
-            if 32. * f64::EPSILON * z * z > 1. && xs != center {
-                return Err(CrossSectionError::Derivative(format!(
-                    "unresolved Doppler derivative for {energy} eV at {temperature_k} K: round-off exceeds the thermal moment"
-                )));
-            }
             let q = 4.0 * z * (w / u);
             let difference = -(-q).exp_m1();
             let image = if q.is_infinite() { 0.0 } else { q * (-q).exp() };
@@ -184,34 +194,70 @@ fn plain(
                 let value = if i < 2 * CHANNELS {
                     xs[i % CHANNELS]
                 } else {
-                    xs[i - 2 * CHANNELS] - center[i - 2 * CHANNELS]
+                    let j = i - 2 * CHANNELS;
+                    // Factoring w² − v² preserves a small linear increment.
+                    linear.map_or(xs[j] - center[j], |d| d[j] * (u * x) * (2. * v + u * x))
                 };
                 weight * (kernel * (w / v)) * value
             }))
         };
-        let mut a = lower;
-        let mut integral = [0.0; 3 * CHANNELS];
-        let first = knots.partition_point(|w| *w <= u.mul_add(lower, v));
-        for b in knots[first..]
-            .iter()
-            .map(|w| (w - v) / u)
-            .take_while(|&x| x < upper)
-            .chain([upper])
-        {
-            if b > a {
-                let panel = quadrature::integrate(&integrand, a, b, 0)?;
-                for (sum, term) in integral.iter_mut().zip(panel) {
-                    *sum += term;
+        let integrate = |tolerance: Option<&[f64; CHANNELS]>| -> Result<_, CrossSectionError> {
+            let mut a = lower;
+            let mut integral = [0.0; 3 * CHANNELS];
+            let mut error = [0.; CHANNELS];
+            let first = knots.partition_point(|w| *w <= u.mul_add(lower, v));
+            for b in knots[first..]
+                .iter()
+                .map(|w| (w - v) / u)
+                .take_while(|&x| x < upper)
+                .chain([upper])
+            {
+                if b > a {
+                    let panel = quadrature::integrate(&integrand, a, b, 0, tolerance)?;
+                    for (sum, term) in integral.iter_mut().zip(panel.moments) {
+                        *sum += term;
+                    }
+                    for (sum, term) in error.iter_mut().zip(panel.error) {
+                        *sum += term;
+                    }
+                    a = b;
                 }
-                a = b;
             }
-        }
+            Ok((integral, error))
+        };
+        let (mut integral, error) = integrate(None)?;
         let (moments, residual) = integral.split_at_mut(2 * CHANNELS);
-        for (i, d) in moments[CHANNELS..].iter_mut().enumerate() {
-            if subtract {
-                *d = residual[i] / temperature_k
-                    + center[i] * BOLTZMANN_EV_PER_K / (2. * plan.material.awr * energy);
-            } else {
+        if subtract {
+            let slope = |i: usize, x: f64| {
+                x / temperature_k
+                    + center[i] * BOLTZMANN_EV_PER_K / (2. * plan.material.awr * energy)
+            };
+            let limit = |s: f64| 1e-15 + 1e-8 * s.abs();
+            let mut tolerance = [f64::INFINITY; CHANNELS];
+            for i in 0..CHANNELS {
+                let allowed = limit(slope(i, residual[i]));
+                if error[i] / temperature_k > allowed {
+                    tolerance[i] = allowed * temperature_k / (upper - lower);
+                }
+            }
+            if tolerance.iter().any(|x| x.is_finite()) {
+                let (refined, error) = integrate(Some(&tolerance))?;
+                for i in 0..CHANNELS {
+                    if tolerance[i].is_finite() {
+                        residual[i] = refined[2 * CHANNELS + i];
+                        if error[i] / temperature_k > limit(slope(i, residual[i])) {
+                            return Err(CrossSectionError::Derivative(
+                                "unresolved Doppler derivative: residual quadrature exceeds tolerance".into(),
+                            ));
+                        }
+                    }
+                }
+            }
+            for (i, d) in moments[CHANNELS..].iter_mut().enumerate() {
+                *d = slope(i, residual[i]);
+            }
+        } else {
+            for d in &mut moments[CHANNELS..] {
                 *d /= temperature_k;
             }
         }

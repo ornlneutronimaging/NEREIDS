@@ -468,17 +468,7 @@ impl<'a> CrossSectionPlan<'a> {
             .collect()
     }
 
-    /// Combine File 2 and File 3 at a positive laboratory energy in eV.
-    pub fn evaluate_one(&self, energy_ev: f64) -> Result<CrossSections, CrossSectionError> {
-        if !energy_ev.is_finite() || energy_ev <= 0.0 {
-            return Err(CrossSectionError::InvalidEnergy(energy_ev));
-        }
-        let smooth = |mt| {
-            self.material
-                .smooth
-                .get(&mt)
-                .and_then(|tab| tab.evaluate(energy_ev).ok())
-        };
+    fn background(mut smooth: impl FnMut(u32) -> Option<f64>) -> (CrossSections, bool) {
         let file_total = smooth(1);
         let file_elastic = smooth(2);
         let file_capture = smooth(102);
@@ -498,7 +488,7 @@ impl<'a> CrossSectionPlan<'a> {
         let fission = file_fission.unwrap_or_default();
         let total = file_total.unwrap_or_else(|| elastic + nonelastic.unwrap_or(capture + fission));
         let reaction = nonelastic.unwrap_or(total - elastic);
-        let mut xs = CrossSections {
+        let xs = CrossSections {
             total,
             elastic,
             capture,
@@ -510,6 +500,54 @@ impl<'a> CrossSectionPlan<'a> {
                 0.0
             },
         };
+        (xs, has_smooth)
+    }
+
+    pub(crate) fn linear_slopes(&self, low: f64, high: f64) -> Option<CrossSections> {
+        if self
+            .material
+            .ranges
+            .iter()
+            .any(|r| r.energy_low <= high && r.energy_high >= low)
+        {
+            return None;
+        }
+        let mut linear = true;
+        let (slopes, present) = Self::background(|mt| {
+            let table = self.material.smooth.get(&mt)?;
+            let points = &table.points;
+            if points[0].0 > high || points.last()?.0 < low {
+                return None;
+            }
+            let i = points.partition_point(|p| p.0 < low);
+            if i == 0
+                || i == points.len()
+                || points[i].0 <= high
+                || table.interp_codes.iter().any(|&code| code != 2)
+            {
+                linear = false;
+                return None;
+            }
+            let (a, b) = (points[i - 1], points[i]);
+            let slope = (b.1 - a.1) / (b.0 - a.0);
+            linear &= slope.is_finite() && (slope != 0. || a.1 == b.1);
+            Some(slope)
+        });
+        (linear && present).then_some(slopes)
+    }
+
+    /// Combine File 2 and File 3 at a positive laboratory energy in eV.
+    pub fn evaluate_one(&self, energy_ev: f64) -> Result<CrossSections, CrossSectionError> {
+        if !energy_ev.is_finite() || energy_ev <= 0.0 {
+            return Err(CrossSectionError::InvalidEnergy(energy_ev));
+        }
+        let smooth = |mt| {
+            self.material
+                .smooth
+                .get(&mt)
+                .and_then(|tab| tab.evaluate(energy_ev).ok())
+        };
+        let (mut xs, has_smooth) = Self::background(smooth);
         for (range_index, plan) in self.ranges.iter().enumerate() {
             let r = plan.data;
             if energy_ev < r.energy_low
