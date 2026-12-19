@@ -1,4 +1,4 @@
-use crate::xs::{CrossSectionError, CrossSectionPlan, CrossSections};
+use crate::xs::{CrossSectionError, CrossSectionPlan, CrossSections, LocalBackground};
 use nereids_core::units::BOLTZMANN_EV_PER_K;
 use std::f64::consts::PI;
 
@@ -162,15 +162,15 @@ fn plain(
         let upper = 12.0;
         let roundoff = 32. * f64::EPSILON * z * z;
         let linear = if roundoff > 1e-5 {
-            plan.linear_slopes(
+            plan.linear_increments(
+                energy,
                 (v - 12. * u).powi(2).next_down(),
                 (v + 12. * u).powi(2).next_up(),
             )
-            .map(channels)
         } else {
             None
         };
-        if roundoff > 1. && linear != Some([0.; CHANNELS]) {
+        if roundoff > 1. && !matches!(linear, Some(LocalBackground::Constant)) {
             return Err(CrossSectionError::Derivative(format!(
                 "unresolved Doppler derivative for {energy} eV at {temperature_k} K: round-off exceeds the thermal moment"
             )));
@@ -181,6 +181,15 @@ fn plain(
                 plan.evaluate_one(w * w)
                     .map_err(|err| node_error(err, energy, temperature_k))?,
             );
+            // Factoring w² − v² preserves a small energy increment across knots.
+            let change = match &linear {
+                Some(LocalBackground::Constant) => [0.; CHANNELS],
+                Some(LocalBackground::Linear(d)) => {
+                    channels(*d).map(|m| m * (u * x) * (2. * v + u * x))
+                }
+                Some(LocalBackground::Piecewise(f)) => channels(f((u * x) * (2. * v + u * x))),
+                None => std::array::from_fn(|j| xs[j] - center[j]),
+            };
             let q = 4.0 * z * (w / u);
             let difference = -(-q).exp_m1();
             let image = if q.is_infinite() { 0.0 } else { q * (-q).exp() };
@@ -195,9 +204,7 @@ fn plain(
                 let value = if i < 2 * CHANNELS {
                     xs[i % CHANNELS]
                 } else {
-                    let j = i - 2 * CHANNELS;
-                    // Factoring w² − v² preserves a small linear increment.
-                    linear.map_or(xs[j] - center[j], |d| d[j] * (u * x) * (2. * v + u * x))
+                    change[i - 2 * CHANNELS]
                 };
                 weight * (kernel * (w / v)) * value
             }))

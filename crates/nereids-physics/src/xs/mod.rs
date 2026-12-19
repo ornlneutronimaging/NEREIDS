@@ -28,6 +28,12 @@ pub struct CrossSections {
     pub other_reactions: f64,
 }
 
+pub(crate) enum LocalBackground<F> {
+    Constant,
+    Linear(CrossSections),
+    Piecewise(F),
+}
+
 type Components = (f64, f64, f64, f64);
 
 #[derive(Clone, Debug)]
@@ -503,7 +509,12 @@ impl<'a> CrossSectionPlan<'a> {
         (xs, has_smooth)
     }
 
-    pub(crate) fn linear_slopes(&self, low: f64, high: f64) -> Option<CrossSections> {
+    pub(crate) fn linear_increments(
+        &self,
+        energy: f64,
+        low: f64,
+        high: f64,
+    ) -> Option<LocalBackground<impl Fn(f64) -> CrossSections>> {
         if self
             .material
             .ranges
@@ -512,28 +523,96 @@ impl<'a> CrossSectionPlan<'a> {
         {
             return None;
         }
-        let mut linear = true;
-        let (slopes, present) = Self::background(|mt| {
-            let table = self.material.smooth.get(&mt)?;
-            let points = &table.points;
-            if points[0].0 > high || points.last()?.0 < low {
+        struct Segment {
+            start: f64,
+            end: f64,
+            left: f64,
+            right: f64,
+            slope: f64,
+        }
+        let mut tables = Vec::new();
+        let mut constant = true;
+        for mt in [1, 2, 102, 18, 3] {
+            let Some(table) = self.material.smooth.get(&mt) else {
+                continue;
+            };
+            let pts = &table.points;
+            if pts.first()?.0 > high || pts.last()?.0 < low {
+                continue;
+            }
+            let first = pts.partition_point(|p| p.0 <= low).checked_sub(1)?;
+            let last = pts.partition_point(|p| p.0 < high);
+            if last >= pts.len() {
                 return None;
             }
-            let i = points.partition_point(|p| p.0 < low);
-            if i == 0
-                || i == points.len()
-                || points[i].0 <= high
-                || table.interp_codes.iter().any(|&code| code != 2)
-            {
-                linear = false;
-                return None;
+            let mut segments = Vec::new();
+            for i in first..last {
+                let ((a, left), (b, y)) = (pts[i], pts[i + 1]);
+                if a == b {
+                    continue;
+                }
+                // ENDF-102 §0.5 numbers interval endpoints from one.
+                let j = table.boundaries.partition_point(|&n| n < i + 2);
+                let right = match table
+                    .interp_codes
+                    .get(j)
+                    .or(table.interp_codes.last())
+                    .copied()
+                    .unwrap_or(2)
+                {
+                    1 => left,
+                    2 => y,
+                    _ => return None,
+                };
+                let slope = (right - left) / (b - a);
+                if !slope.is_finite() || (slope == 0. && left != right) {
+                    return None;
+                }
+                constant &= left == right && left == pts[first].1;
+                segments.push(Segment {
+                    start: a - energy,
+                    end: b - energy,
+                    left,
+                    right,
+                    slope,
+                });
             }
-            let (a, b) = (points[i - 1], points[i]);
-            let slope = (b.1 - a.1) / (b.0 - a.0);
-            linear &= slope.is_finite() && (slope != 0. || a.1 == b.1);
-            Some(slope)
-        });
-        (linear && present).then_some(slopes)
+            let center = segments.partition_point(|s| s.end <= 0.);
+            segments.get(center)?;
+            tables.push((mt, center, segments));
+        }
+        if tables.is_empty() {
+            return None;
+        }
+        if constant {
+            return Some(LocalBackground::Constant);
+        }
+        if tables.iter().all(|(_, _, segments)| segments.len() == 1) {
+            let (slopes, _) =
+                Self::background(|mt| Some(tables.iter().find(|t| t.0 == mt)?.2[0].slope));
+            return Some(LocalBackground::Linear(slopes));
+        }
+        Some(LocalBackground::Piecewise(move |delta| {
+            Self::background(|mt| {
+                let (_, center, segments) = tables.iter().find(|t| t.0 == mt)?;
+                let i = segments
+                    .partition_point(|s| s.end <= delta)
+                    .min(segments.len() - 1);
+                let a = &segments[*center];
+                let b = &segments[i];
+                // Facing endpoints retain jumps without subtracting rounded samples.
+                Some(match i.cmp(center) {
+                    std::cmp::Ordering::Less => {
+                        (b.right - a.left) + a.slope * a.start + b.slope * (delta - b.end)
+                    }
+                    std::cmp::Ordering::Greater => {
+                        (b.left - a.right) + a.slope * a.end + b.slope * (delta - b.start)
+                    }
+                    std::cmp::Ordering::Equal => a.slope * delta,
+                })
+            })
+            .0
+        }))
     }
 
     /// Combine File 2 and File 3 at a positive laboratory energy in eV.

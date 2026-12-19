@@ -1,3 +1,5 @@
+mod increments;
+
 use super::*;
 use nereids_endf::resonance::Tab1;
 use nereids_testref::fixtures::{
@@ -458,6 +460,7 @@ fn narrow_free_gas_moments() {
     narrow_step_slope();
     narrow_linear_slope();
     narrow_rounded_samples();
+    increments::local_interpolation();
     let mut data = u238_single_resonance();
     data.ranges.clear();
     data.smooth.insert(
