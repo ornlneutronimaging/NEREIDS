@@ -5,7 +5,6 @@ from pathlib import Path
 SCOPE = re.compile(r"(?:crates/[^/]+/(?:src|tests)|apps/gui/src|bindings/python|tests)/.+\.(?:rs|pyi?)$")
 ROOTS = ["crates", "apps/gui/src", "bindings/python", "tests"]
 LEGACY = Path("ci/legacy.txt")
-DATA_TABLES = {Path("crates/endf-mat/src/mat/tendl.rs")}
 
 
 def git(*args):
@@ -42,7 +41,7 @@ def check():
         if path not in prior or not path.is_file():
             raise SystemExit(f"{path}: new or missing legacy path")
     for path in sources():
-        if path not in DATA_TABLES and len(path.read_bytes().splitlines()) > 800:
+        if len(path.read_bytes().splitlines()) > 800:
             raise SystemExit(f"{path}: exceeds 800 lines")
 
 

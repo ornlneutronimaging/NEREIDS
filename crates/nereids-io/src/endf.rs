@@ -365,20 +365,15 @@ impl Default for EndfRetriever {
     }
 }
 
-fn lookup(table: &[(u32, u32, u32)], isotope: &Isotope) -> Option<u32> {
-    table
-        .binary_search_by_key(&(isotope.z(), isotope.a()), |&(z, a, _)| (z, a))
-        .ok()
-        .map(|i| table[i].2)
-}
-
-fn masses(table: &[(u32, u32, u32)], z: u32) -> Vec<u32> {
-    let start = table.partition_point(|&(tz, _, _)| tz < z);
-    table[start..]
-        .iter()
-        .take_while(|&&(tz, _, _)| tz == z)
-        .map(|&(_, a, _)| a)
-        .collect()
+fn table(library: EndfLibrary) -> &'static [(u32, u32, u32)] {
+    match library {
+        EndfLibrary::Tendl2023 => endf_mat::TENDL_2023_MAT_TABLE,
+        EndfLibrary::Cendl3_2 => endf_mat::CENDL_3_2_MAT_TABLE,
+        EndfLibrary::EndfB8_0 => endf_mat::ENDF_MAT_TABLE,
+        EndfLibrary::EndfB8_1 => endf_mat::ENDFB81,
+        EndfLibrary::Jeff3_3 => endf_mat::JEFF33,
+        EndfLibrary::Jendl5 => endf_mat::JENDL5,
+    }
 }
 
 pub fn unavailable(isotope: &Isotope, library: EndfLibrary) -> EndfRetrievalError {
@@ -401,38 +396,17 @@ pub fn unavailable(isotope: &Isotope, library: EndfLibrary) -> EndfRetrievalErro
 
 /// Return the ground-state material number in the selected library.
 pub fn mat_number(isotope: &Isotope, library: EndfLibrary) -> Option<u32> {
-    match library {
-        EndfLibrary::Tendl2023 => endf_mat::mat_number_tendl(isotope.z(), isotope.a()),
-        EndfLibrary::Cendl3_2 => endf_mat::mat_number_cendl(isotope.z(), isotope.a()),
-        EndfLibrary::EndfB8_0 => endf_mat::mat_number(isotope.z(), isotope.a()),
-        EndfLibrary::EndfB8_1 => lookup(endf_mat::ENDFB81, isotope),
-        EndfLibrary::Jeff3_3 => lookup(endf_mat::JEFF33, isotope),
-        EndfLibrary::Jendl5 => lookup(endf_mat::JENDL5, isotope),
-    }
+    endf_mat::lookup(table(library), isotope.z(), isotope.a())
 }
 
 /// Return mass numbers with a listed evaluation for this element and library.
 pub fn known_isotopes_for(z: u32, library: EndfLibrary) -> Vec<u32> {
-    match library {
-        EndfLibrary::Tendl2023 => endf_mat::known_isotopes_tendl(z),
-        EndfLibrary::Cendl3_2 => endf_mat::known_isotopes_cendl(z),
-        EndfLibrary::EndfB8_0 => endf_mat::known_isotopes(z),
-        EndfLibrary::EndfB8_1 => masses(endf_mat::ENDFB81, z),
-        EndfLibrary::Jeff3_3 => masses(endf_mat::JEFF33, z),
-        EndfLibrary::Jendl5 => masses(endf_mat::JENDL5, z),
-    }
+    endf_mat::masses(table(library), z)
 }
 
 /// Check whether the library lists this isotope.
 pub fn has_endf_evaluation_for(z: u32, a: u32, library: EndfLibrary) -> bool {
-    match library {
-        EndfLibrary::Tendl2023 => endf_mat::has_endf_evaluation_tendl(z, a),
-        EndfLibrary::Cendl3_2 => endf_mat::has_endf_evaluation_cendl(z, a),
-        EndfLibrary::EndfB8_0 => endf_mat::has_endf_evaluation(z, a),
-        EndfLibrary::EndfB8_1 | EndfLibrary::Jeff3_3 | EndfLibrary::Jendl5 => {
-            Isotope::new(z, a).is_ok_and(|iso| mat_number(&iso, library).is_some())
-        }
-    }
+    endf_mat::lookup(table(library), z, a).is_some()
 }
 
 /// Errors from ENDF access, decoding, or isotope validation.

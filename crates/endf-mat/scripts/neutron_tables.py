@@ -27,7 +27,25 @@ def materials(path, expected):
     return sorted((*key, mat) for key, mat in table.items())
 
 
+def table(name, rows):
+    runs = []
+    for z, a, mat in rows:
+        if runs:
+            prev, start, first, count = runs[-1]
+            if (z, a, mat) == (prev, start + count, first + 3 * count):
+                runs[-1] = (prev, start, first, count + 1)
+                continue
+        runs.append((z, a, mat, 1))
+    return ("#[rustfmt::skip]\n"
+            f"pub static {name}: &[(u32, u32, u32)] = &super::expand::<{len(rows)}>(&[\n"
+            + "".join(f"    {run},\n" for run in runs) + "]);\n")
+
+
 def main():
+    import sys
+    if sys.argv[1:] in (["CENDL_3_2_MAT_TABLE"], ["TENDL_2023_MAT_TABLE"]):
+        print(table(sys.argv[1], [tuple(map(int, line.split())) for line in sys.stdin]), end="")
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Directory containing <library>.html listings")
     args = parser.parse_args()
@@ -37,10 +55,12 @@ def main():
         ("JENDL-5", "jendl5", 795),
     ]:
         rows = materials(args.directory / f"{library}.html", expected)
-        dest = Path(__file__).resolve().parents[1] / "src" / "mat" / f"{module}.rs"
-        dest.write_text("#[rustfmt::skip]\n"
-                        f"pub static {module.upper()}: &[(u32, u32, u32)] = &[\n"
-                        + "".join(f"    {row},\n" for row in rows) + "];\n")
+        directory = Path(__file__).resolve().parents[1] / "src" / "mat"
+        if module == "endfb81":
+            if table("ENDF_MAT_TABLE", rows) != (directory / "endfb.rs").read_text():
+                raise ValueError("VIII.1 differs from VIII.0 and requires a separate table")
+        else:
+            (directory / f"{module}.rs").write_text(table(module.upper(), rows))
         print(library, len(rows))
 
 
