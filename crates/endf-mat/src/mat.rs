@@ -1,17 +1,53 @@
 //! Material identifiers for ground-state neutron evaluations.
 
-mod endfb81;
 mod jeff33;
 mod jendl5;
-pub use endfb81::ENDFB81;
+pub use endfb::ENDF_MAT_TABLE as ENDFB81;
 pub use jeff33::JEFF33;
 pub use jendl5::JENDL5;
 mod endfb;
-use endfb::ENDF_MAT_TABLE;
+pub use endfb::ENDF_MAT_TABLE;
 mod tendl;
-use tendl::TENDL_2023_MAT_TABLE;
+pub use tendl::TENDL_2023_MAT_TABLE;
 mod cendl;
-use cendl::CENDL_3_2_MAT_TABLE;
+pub use cendl::CENDL_3_2_MAT_TABLE;
+
+// Consecutive ground states within a run advance by three MAT numbers.
+const fn expand<const N: usize>(runs: &[(u32, u32, u32, u32)]) -> [(u32, u32, u32); N] {
+    let mut rows = [(0, 0, 0); N];
+    let mut n = 0;
+    let mut r = 0;
+    while r < runs.len() {
+        let (z, a, mat, count) = runs[r];
+        let mut i = 0;
+        while i < count {
+            rows[n] = (z, a + i, mat + 3 * i);
+            i += 1;
+            n += 1;
+        }
+        r += 1;
+    }
+    assert!(n == N);
+    rows
+}
+
+/// Find a material number in a library sorted by (Z, A).
+pub fn lookup(table: &[(u32, u32, u32)], z: u32, a: u32) -> Option<u32> {
+    table
+        .binary_search_by_key(&(z, a), |&(z, a, _)| (z, a))
+        .ok()
+        .map(|i| table[i].2)
+}
+
+/// List mass numbers in a library sorted by (Z, A).
+pub fn masses(table: &[(u32, u32, u32)], z: u32) -> Vec<u32> {
+    let start = table.partition_point(|&(tz, _, _)| tz < z);
+    table[start..]
+        .iter()
+        .take_while(|&&(tz, _, _)| tz == z)
+        .map(|&(_, a, _)| a)
+        .collect()
+}
 
 /// Look up the ENDF MAT number for a ground-state isotope (Z, A).
 ///
@@ -24,10 +60,7 @@ use cendl::CENDL_3_2_MAT_TABLE;
 /// assert_eq!(endf_mat::mat_number(26, 56), Some(2631));
 /// ```
 pub fn mat_number(z: u32, a: u32) -> Option<u32> {
-    ENDF_MAT_TABLE
-        .binary_search_by(|&(tz, ta, _)| (tz, ta).cmp(&(z, a)))
-        .ok()
-        .map(|idx| ENDF_MAT_TABLE[idx].2)
+    lookup(ENDF_MAT_TABLE, z, a)
 }
 
 /// Reverse lookup: MAT number → (Z, A).
@@ -61,12 +94,7 @@ pub fn isotope_from_mat(mat: u32) -> Option<(u32, u32)> {
 /// assert_eq!(tc, vec![98, 99]);
 /// ```
 pub fn known_isotopes(z: u32) -> Vec<u32> {
-    let start = ENDF_MAT_TABLE.partition_point(|&(tz, _, _)| tz < z);
-    ENDF_MAT_TABLE[start..]
-        .iter()
-        .take_while(|&&(tz, _, _)| tz == z)
-        .map(|&(_, a, _)| a)
-        .collect()
+    masses(ENDF_MAT_TABLE, z)
 }
 
 /// Whether the ENDF/B-VIII.0 neutrons sublibrary has an evaluation for (Z, A).
@@ -89,12 +117,7 @@ pub fn has_endf_evaluation(z: u32, a: u32) -> bool {
 /// assert!(!endf_mat::known_isotopes(100).contains(&247));
 /// ```
 pub fn known_isotopes_tendl(z: u32) -> Vec<u32> {
-    let start = TENDL_2023_MAT_TABLE.partition_point(|&(tz, _, _)| tz < z);
-    TENDL_2023_MAT_TABLE[start..]
-        .iter()
-        .take_while(|&&(tz, _, _)| tz == z)
-        .map(|&(_, a, _)| a)
-        .collect()
+    masses(TENDL_2023_MAT_TABLE, z)
 }
 
 /// Whether the TENDL-2023 neutrons sublibrary has an evaluation for (Z, A).
@@ -119,12 +142,7 @@ pub fn has_endf_evaluation_tendl(z: u32, a: u32) -> bool {
 /// assert!(br.is_empty());
 /// ```
 pub fn known_isotopes_cendl(z: u32) -> Vec<u32> {
-    let start = CENDL_3_2_MAT_TABLE.partition_point(|&(tz, _, _)| tz < z);
-    CENDL_3_2_MAT_TABLE[start..]
-        .iter()
-        .take_while(|&&(tz, _, _)| tz == z)
-        .map(|&(_, a, _)| a)
-        .collect()
+    masses(CENDL_3_2_MAT_TABLE, z)
 }
 
 /// Whether the CENDL-3.2 neutrons sublibrary has an evaluation for (Z, A).
@@ -149,10 +167,7 @@ pub fn has_endf_evaluation_cendl(z: u32, a: u32) -> bool {
 /// assert_eq!(endf_mat::mat_number_tendl(100, 247), Some(9928));
 /// ```
 pub fn mat_number_tendl(z: u32, a: u32) -> Option<u32> {
-    TENDL_2023_MAT_TABLE
-        .binary_search_by(|&(tz, ta, _)| (tz, ta).cmp(&(z, a)))
-        .ok()
-        .map(|idx| TENDL_2023_MAT_TABLE[idx].2)
+    lookup(TENDL_2023_MAT_TABLE, z, a)
 }
 
 /// Return the CENDL-3.2 MAT number for a ground-state isotope.
@@ -166,10 +181,7 @@ pub fn mat_number_tendl(z: u32, a: u32) -> Option<u32> {
 /// assert_eq!(endf_mat::mat_number_cendl(35, 79), None);
 /// ```
 pub fn mat_number_cendl(z: u32, a: u32) -> Option<u32> {
-    CENDL_3_2_MAT_TABLE
-        .binary_search_by(|&(tz, ta, _)| (tz, ta).cmp(&(z, a)))
-        .ok()
-        .map(|idx| CENDL_3_2_MAT_TABLE[idx].2)
+    lookup(CENDL_3_2_MAT_TABLE, z, a)
 }
 
 #[cfg(test)]

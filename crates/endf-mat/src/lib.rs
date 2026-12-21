@@ -24,9 +24,10 @@ mod za;
 pub use elements::{element_name, element_symbol, symbol_to_z};
 
 pub use mat::{
-    ENDFB81, JEFF33, JENDL5, has_endf_evaluation, has_endf_evaluation_cendl,
-    has_endf_evaluation_tendl, isotope_from_mat, known_isotopes, known_isotopes_cendl,
-    known_isotopes_tendl, mat_number, mat_number_cendl, mat_number_tendl,
+    CENDL_3_2_MAT_TABLE, ENDF_MAT_TABLE, ENDFB81, JEFF33, JENDL5, TENDL_2023_MAT_TABLE,
+    has_endf_evaluation, has_endf_evaluation_cendl, has_endf_evaluation_tendl, isotope_from_mat,
+    known_isotopes, known_isotopes_cendl, known_isotopes_tendl, lookup, masses, mat_number,
+    mat_number_cendl, mat_number_tendl,
 };
 
 pub use abundances::{natural_abundance, natural_isotopes};
