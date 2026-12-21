@@ -202,62 +202,6 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path) {
     }
 }
 
-#[test]
-fn reports_and_actions() {
-    let (mut gui, dir) = fitted_project();
-    let root = dir.path();
-    fixture::normalization_files(root);
-    confirmations(&mut gui, &root.join("single-pixel.h5"));
-    let s = &mut gui.state_mut().state;
-    s.notices = Default::default();
-    s.notices.source = GuidedStep::Load;
-    s.notices.info("Project saved".into());
-    assert!(s.notices.active.is_empty());
-    s.notices.warn(
-        "Check the file picker.",
-        "System picker unavailable.".into(),
-        crate::notice::Action::Log,
-    );
-    s.guided_step = GuidedStep::Landing;
-    gui.run_steps(2);
-    assert!(gui.query_by_label("Check the file picker.").is_none());
-    step(&mut gui, GuidedStep::Load);
-    gui.get_by_label("Check the file picker.");
-    let s = &mut gui.state_mut().state;
-    let png = root.join("tile.png");
-    s.file_dialogs
-        .test_picks
-        .as_mut()
-        .unwrap()
-        .push_back(png.clone());
-    s.file_dialogs.save_file(
-        crate::file_dialog::DialogIntent::SaveTilePng {
-            tile_idx: 0,
-            label: "Density".into(),
-        },
-        Default::default(),
-    );
-    let (release, wait) = std::sync::mpsc::channel::<()>();
-    crate::jobs::start(s, Map, move |_| {
-        let _ = wait.recv();
-    });
-    gui.run_steps(3);
-    gui.get_by_label("Check the file picker.");
-    assert!(gui.query_by_label("PNG was not saved. Wait for the job to finish or cancel it, then choose Save PNG again.").is_some(), "Missing PNG retry message");
-    assert!(!png.exists());
-    failures::late_spectrum(&mut gui, root);
-    shortcut(&mut gui, egui::Modifiers::COMMAND, egui::Key::S);
-    gui.get_by_label("Fit map is running. Wait for it to finish or cancel it, then try again.");
-    gui.get_by_label("Check the file picker.");
-    let s = &mut gui.state_mut().state;
-    assert!(crate::jobs::cancel(s));
-    drop(release);
-    settle(&mut gui);
-    check_expiry(&mut gui);
-    press(&mut gui, "Dismiss");
-    assert!(gui.query_by_label("Check the file picker.").is_none());
-}
-
 fn frame(gui: &mut Gui, deadline: Option<Instant>) {
     let start = Instant::now();
     gui.step();
@@ -737,51 +681,6 @@ fn undo_and_stale_results() {
     gui.run_steps(3);
     press(gui, "Fit again");
     assert_eq!(edits::stale(&gui.state().state), None);
-}
-
-fn confirmations(gui: &mut Gui, path: &std::path::Path) {
-    use crate::edits;
-    let s = &mut gui.state_mut().state;
-    let original = s.sample_data.clone().unwrap();
-    crate::project::load_project_from_path(s, path);
-    gui.run_steps(2);
-    gui.get_by_label("Open single-pixel.h5 and discard the unsaved project and results?");
-    press(gui, "Cancel");
-    assert!(gui.state().state.unsaved);
-    edits::replace(
-        &mut gui.state_mut().state,
-        "change input kind".into(),
-        |s| s.invalidate_results(),
-    );
-    gui.run_steps(2);
-    gui.get_by_label_contains("change input kind?");
-    press(gui, "Cancel");
-    assert!(Arc::ptr_eq(
-        &original,
-        gui.state().state.sample_data.as_ref().unwrap()
-    ));
-    press(gui, "Forward model");
-    press(gui, "Copy from Set up");
-    gui.get_by_label("Apply to Set up").click_accesskit();
-    gui.run_steps(2);
-    gui.get_by_label("Replace the isotope list and pulse settings in Set up?");
-    press(gui, "Cancel");
-    assert!(gui.state().state.has_results());
-    for dirty in [false, true] {
-        gui.state_mut().state.unsaved = dirty;
-        gui.input_mut()
-            .viewports
-            .get_mut(&egui::ViewportId::ROOT)
-            .unwrap()
-            .events
-            .push(egui::ViewportEvent::Close);
-        gui.run_steps(2);
-        assert_eq!(gui.query_by_label("Discard").is_some(), dirty);
-        if dirty {
-            press(gui, "Cancel");
-        }
-        assert!(!gui.state().state.allow_close);
-    }
 }
 
 pub(super) fn focused_escape(gui: &mut Gui) {

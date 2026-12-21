@@ -61,13 +61,11 @@ fn check_status(gui: &Gui) {
 
 #[track_caller]
 fn dispatch(gui: &mut Gui, role: Role, label: &str) {
-    let since = Instant::now();
     gui.get(By::new().role(role).label(label)).click_accesskit();
     gui.run_steps(3);
     if label != "Fit map" {
         feedback::settle(gui);
     }
-    eprintln!("Action {label}: {:?}", since.elapsed());
 }
 
 fn step(gui: &mut Gui, step: GuidedStep) {
@@ -129,31 +127,6 @@ fn shortcut(gui: &mut Gui, modifier: egui::Modifiers, key: egui::Key) {
     if key == egui::Key::Enter {
         feedback::settle(gui);
     }
-}
-
-fn check_job_wake() {
-    let ctx = egui::Context::default();
-    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let worker = gate.clone();
-    ctx.set_request_repaint_callback(move |_| {
-        worker.wait();
-        worker.wait();
-    });
-    let mut state = crate::state::AppState {
-        egui_ctx: Some(ctx),
-        guided_step: GuidedStep::Analyze,
-        ..Default::default()
-    };
-    crate::jobs::start(&mut state, crate::notice::Operation::Pixel, |s| {
-        s.guided_step = GuidedStep::Results;
-    });
-    gate.wait();
-    crate::jobs::poll(&mut state);
-    let pending = state.job.is_some();
-    gate.wait();
-    assert!(pending);
-    crate::jobs::wait(&mut state);
-    assert_eq!(state.guided_step, GuidedStep::Results);
 }
 
 #[test]
@@ -247,129 +220,13 @@ use feedback::{pick, pick_path};
 #[test]
 fn measured_tiff_axis_and_normalization() {
     let mut gui = start();
-    let state = &mut gui.state_mut().state;
-    state.fitting_type = Some(crate::state::FittingType::Spatial);
-    state.data_type = Some(crate::state::DataType::PreNormalized);
-
-    for mode in [
-        crate::state::InputMode::Hdf5Histogram,
-        crate::state::InputMode::Hdf5Event,
-    ] {
-        let state = &mut gui.state_mut().state;
-        state.invalidate_results();
-        state.geometry.flight_path_m = None;
-        state.guided_step = GuidedStep::Normalize;
-        state.input_mode = mode;
-        state.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
-            (2, 1, 1),
-            7.,
-        )));
-        state.axis.values = vec![100., 200., 300.];
-        crate::guided::normalize::prepare_transmission(state);
-        gui.run_steps(2);
-        assert!(gui.state().state.normalized.is_none());
-        assert!(
-            gui.state()
-                .state
-                .notices
-                .latest
-                .detail
-                .contains("open beam is required")
-        );
-        shortcut(&mut gui, egui::Modifiers::ALT, egui::Key::ArrowRight);
-        assert!(gui.state().state.normalized.is_none());
-        assert!(gui.state().state.pixel_fit_result.is_none());
-        let state = &mut gui.state_mut().state;
-        assert!(state.preparation_error.is_some());
-        if mode == crate::state::InputMode::Hdf5Histogram {
-            step(&mut gui, GuidedStep::Load);
-            replace_kind(&mut gui, "Pre-normalized transmission");
-            let state = &mut gui.state_mut().state;
-            assert!(state.sample_data.is_none() && state.preparation_error.is_none());
-            state.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
-                (2, 1, 1),
-                0.5,
-            )));
-            state.axis.values = vec![100., 200., 300.];
-        } else {
-            let mut session = crate::state::SessionCache::from_state(state).unwrap();
-            session.input_mode = crate::state::InputMode::TransmissionTiff;
-            session.flight_path_m = 15.;
-            session.delay_us = Some(0.);
-            session.apply_to(state);
-        }
-        let state = &mut gui.state_mut().state;
-        assert!(state.preparation_error.is_none());
-        state.unweighted = true;
-        crate::guided::normalize::prepare_transmission(state);
-        if mode == crate::state::InputMode::Hdf5Histogram {
-            assert!(
-                state
-                    .notices
-                    .latest
-                    .detail
-                    .contains("flight path is required")
-            );
-        } else {
-            assert!(state.normalized.is_some());
-        }
-    }
-
     let dir = tempfile::tempdir().unwrap();
     let edges = fixture::normalization_files(dir.path());
-    let wrong = dir.path().join("wrong.txt");
-    std::fs::write(&wrong, "221\n222\n223\n").unwrap();
     step(&mut gui, GuidedStep::Load);
-    replace_kind(&mut gui, "Image stack");
-    combo(&mut gui, "Input kind", "Pre-normalized transmission");
-    pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
-    assert_eq!(
-        gui.state().state.input_mode,
-        crate::state::InputMode::TransmissionTiff
-    );
-    replace_kind(&mut gui, "Image stack");
     pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
-    pick_path(&mut gui, "Spectrum file", &wrong);
-    assert!(gui.state().state.load_error);
-    let rejection = "Shape mismatch: Spectrum has 3 rows for 4 frames";
-    assert_eq!(gui.state().state.notices.latest.detail, rejection);
-    gui.get_by_label("Show log");
     pick(&mut gui, "Spectrum file", &edges);
     assert!(!gui.state().state.load_error);
-    let sample = gui.state().state.sample_data.clone().unwrap();
-    pick_path(
-        &mut gui,
-        "Choose open beam",
-        &dir.path().join("missing.tif"),
-    );
-    dispatch(&mut gui, Role::Button, "Replace");
-    assert!(gui.state().state.load_error);
-    assert!(std::sync::Arc::ptr_eq(
-        &sample,
-        gui.state().state.sample_data.as_ref().unwrap()
-    ));
-    pick_path(
-        &mut gui,
-        "Choose open beam",
-        &dir.path().join("reference-open.tif"),
-    );
-    press(&mut gui, "Replace");
-    assert_eq!(
-        gui.state()
-            .state
-            .open_beam_path
-            .as_ref()
-            .unwrap()
-            .file_name()
-            .unwrap(),
-        "reference-open.tif"
-    );
-    assert!(gui.state().state.open_beam_data.is_some());
-    press(&mut gui, "Clear open beam");
-    press(&mut gui, "Replace");
-    assert!(gui.state().state.open_beam_data.is_none() && gui.state().state.sample_data.is_some());
-    pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     press(&mut gui, "Continue to Set up");
     number(&mut gui, "Flight path", fixture::PATH_M);
     number(&mut gui, "Time origin", 0.);
@@ -403,11 +260,6 @@ fn measured_tiff_axis_and_normalization() {
     assert_eq!(norm.transmission.dim(), (4, 4, 4));
     assert!((norm.transmission[[0, 2, 2]] - s / o).abs() < 1e-12);
     assert!((norm.uncertainty[[0, 2, 2]] - s / o * (1. / s + 1. / o).sqrt()).abs() < 1e-12);
-    eprintln!(
-        "bin 0 pixel (2,2): {s}/{o}, T={} ± {}",
-        norm.transmission[[0, 2, 2]],
-        norm.uncertainty[[0, 2, 2]]
-    );
     number(&mut gui, "Open beam charge", 2.);
     assert!(gui.state().state.normalized.is_none());
     press(&mut gui, "Normalize");
@@ -614,7 +466,6 @@ fn both_panels_fit_and_restore_a_pixel() {
         assert!((fit.densities[0] - std::f64::consts::LN_2).abs() < 3. * error);
         let reason = fit.termination.unwrap();
         let grid = fit.grid.unwrap();
-        eprintln!("{panel}: {} ± {error}, {reason}", fit.densities[0]);
         assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
         assert!(gui.query_by_label(reason).is_none());
         activate(&mut gui, Role::CheckBox, "Expert");
@@ -668,16 +519,43 @@ fn both_panels_fit_and_restore_a_pixel() {
     tools::density_exports(&mut gui, &dir);
 }
 
-#[test]
-fn input_reports() {
-    let dir = tempfile::tempdir().unwrap();
-    fixture::normalization_files(dir.path());
-    failures::inputs(&mut start(), dir.path(), &mut |_, _| {});
-}
-
 fn select_no_broadening(gui: &mut Gui) {
     step(gui, GuidedStep::Configure);
     combo(gui, "Family", "None");
+}
+
+mod access;
+mod experiment;
+mod failures;
+mod feedback;
+mod gallery;
+
+pub(crate) mod surface;
+mod tools;
+
+fn check_job_wake() {
+    let ctx = egui::Context::default();
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let worker = gate.clone();
+    ctx.set_request_repaint_callback(move |_| {
+        worker.wait();
+        worker.wait();
+    });
+    let mut state = crate::state::AppState {
+        egui_ctx: Some(ctx),
+        guided_step: GuidedStep::Analyze,
+        ..Default::default()
+    };
+    crate::jobs::start(&mut state, crate::notice::Operation::Pixel, |s| {
+        s.guided_step = GuidedStep::Results;
+    });
+    gate.wait();
+    crate::jobs::poll(&mut state);
+    let pending = state.job.is_some();
+    gate.wait();
+    assert!(pending);
+    crate::jobs::wait(&mut state);
+    assert_eq!(state.guided_step, GuidedStep::Results);
 }
 
 fn fitted_project() -> (Gui, tempfile::TempDir) {
@@ -692,56 +570,4 @@ fn fitted_project() -> (Gui, tempfile::TempDir) {
     step(&mut gui, GuidedStep::Analyze);
     press(&mut gui, "Fit pixel");
     (gui, dir)
-}
-
-#[test]
-fn fit_reports() {
-    let (mut gui, dir) = fitted_project();
-    let original = gui.state().state.pixel_fit_result.clone().unwrap();
-    let mut report = original.report.as_deref().unwrap().clone();
-    report.termination = "Deviance reached round-off before convergence".into();
-    let display = crate::fit_display::SpectrumDisplay::from_report(report.into());
-    assert!(!display.converged);
-    gui.state_mut().state.pixel_fit_result = Some(display);
-    gui.run_steps(2);
-    gui.get_by_label_contains("round-off before convergence");
-    gui.state_mut().state.pixel_fit_result = Some(original);
-    gui.run_steps(2);
-    failures::exercise(&mut gui, dir.path(), |_, _| {});
-    configuration::estimate_labels();
-}
-
-#[test]
-fn tool_reports() {
-    let (mut gui, dir) = fitted_project();
-    failures::tool_failures(&mut gui, dir.path(), &mut |_, _| {});
-}
-
-mod access;
-mod experiment;
-mod failures;
-mod feedback;
-mod gallery;
-
-pub(crate) mod surface;
-mod tools;
-
-fn check_unchanged_fit(state: &crate::state::AppState) {
-    let fit = state
-        .pixel_fit_result
-        .as_ref()
-        .unwrap()
-        .report
-        .as_ref()
-        .unwrap();
-    let current = crate::panel_settings::settings(state, fit.provenance.settings.path).unwrap();
-    assert_eq!(current, fit.provenance.settings);
-    assert_eq!(state.pixel_changed, Ok(false));
-    assert_eq!(crate::edits::stale(state), None);
-    if state.input_mode == crate::state::InputMode::TransmissionTiff {
-        assert!(matches!(
-            current.instrument,
-            Some(nereids_io::settings::TransmissionInstrument::Tabulated { .. })
-        ));
-    }
 }

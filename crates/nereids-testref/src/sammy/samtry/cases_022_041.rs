@@ -1,14 +1,70 @@
 use super::*;
 
+const T029A: Deck = [
+    "tr029_ni58_transmission_abundance_var",
+    "t029a.inp",
+    "t029a.par",
+    "raa.plt",
+];
+const T030A: Deck = [
+    "tr030_ni58_transmission_spin_removal",
+    "t030a.inp",
+    "t030a.par",
+    "raa.plt",
+];
+const T028A: Deck = [
+    "tr028_pu241_total_xs_no_broadening",
+    "t028a.inp",
+    "t028a.par",
+    "raa.plt",
+];
+const T034C: Deck = [
+    "tr034_cu_transmission_dual_isotope",
+    "t034c.inp",
+    "t034c.par",
+    "rcc.plt",
+];
+const T024A: Deck = [
+    "tr024_natfe_transmission_multi_isotope",
+    "t024a.inp",
+    "t024a.par",
+    "raa.plt",
+];
+const T022A: Deck = [
+    "tr022_fe56_transmission_exp_tail",
+    "t022a.inp",
+    "t022a.par",
+    "raa.plt",
+];
+const T025CTD: Deck = [
+    "tr025_fe56_transmission_mlbw_compare",
+    "t025ctd.inp",
+    "t025a.par",
+    "rctd.plt",
+];
+const T037X06: Deck = [
+    "tr037_ni60_transmission_reconstruct",
+    "t037x06.inp",
+    "t006a.par",
+    "r06.plt",
+];
+const T040A: Deck = [
+    "tr040_fe54_transmission_gaussian",
+    "t040a.inp",
+    "t040a.par",
+    "raa.plt",
+];
+const T041A: Deck = [
+    "tr041_ni58_transmission_ipq",
+    "t041a.inp",
+    "t041a.par",
+    "raa.plt",
+];
+
 #[test]
 #[ignore = "slow"]
 fn test_tr029_ni58_parse() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr029_ni58_transmission_abundance_var",
-        "t029a.inp",
-        "t029a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T029A);
     assert!(par.resonances.len() >= 100, "expected many resonances");
     assert!(!plt.is_empty());
     assert_eq!(inp.isotope_symbol, "58NI");
@@ -18,24 +74,14 @@ fn test_tr029_ni58_parse() {
 #[test]
 #[ignore = "open: 18 u water component cannot be represented as a nuclide"]
 fn test_tr029_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr029_ni58_transmission_abundance_var",
-        "t029a.inp",
-        "t029a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T029A);
     validate_curve(&inp, &par, &plt, false, 0.01, f64::INFINITY);
 }
 
 #[test]
 #[ignore = "slow"]
 fn test_tr030_ni58_parse() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr030_ni58_transmission_spin_removal",
-        "t030a.inp",
-        "t030a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T030A);
     assert!(!par.resonances.is_empty(), "expected resonances");
     assert!(!plt.is_empty());
     assert_eq!(inp.isotope_symbol, "58NI");
@@ -45,24 +91,14 @@ fn test_tr030_ni58_parse() {
 #[test]
 #[ignore = "open: transmission exceeds the exponential-tail budget"]
 fn test_tr030_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr030_ni58_transmission_spin_removal",
-        "t030a.inp",
-        "t030a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T030A);
     validate_curve(&inp, &par, &plt, false, 0.04, f64::INFINITY);
 }
 
 #[test]
 #[ignore = "slow"]
 fn test_tr028_pu241_parse() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr028_pu241_total_xs_no_broadening",
-        "t028a.inp",
-        "t028a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T028A);
     assert!(!par.resonances.is_empty(), "expected resonances");
     assert!(!plt.is_empty());
     assert_eq!(inp.isotope_symbol, "PU241");
@@ -72,24 +108,14 @@ fn test_tr028_pu241_parse() {
 #[test]
 #[ignore = "open: above-cutoff broadened curve exceeds listing precision"]
 fn test_tr028_pu241_broadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr028_pu241_total_xs_no_broadening",
-        "t028a.inp",
-        "t028a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T028A);
     validate_curve(&inp, &par, &plt, false, 0.0005, 0.002);
 }
 
 #[test]
 #[ignore = "slow"]
 fn test_tr034_cu_parse() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr034_cu_transmission_dual_isotope",
-        "t034c.inp",
-        "t034c.par",
-        "rcc.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T034C);
 
     assert_eq!(inp.spin_groups.len(), 4);
     assert_eq!(par.resonances.len(), 6);
@@ -159,12 +185,7 @@ fn test_tr034_cu_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr034_cu_unbroadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr034_cu_transmission_dual_isotope",
-        "t034c.inp",
-        "t034c.par",
-        "rcc.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T034C);
 
     validate_curve(&inp, &par, &plt, false, 0.0002, f64::INFINITY);
 }
@@ -172,12 +193,7 @@ fn test_tr034_cu_unbroadened() {
 #[test]
 #[ignore = "slow"]
 fn test_tr024_natfe_parse() {
-    let (inp, par, _) = load_samtry_case(
-        "tr024_natfe_transmission_multi_isotope",
-        "t024a.inp",
-        "t024a.par",
-        "raa.plt",
-    );
+    let (inp, par, _) = load_samtry_case(T024A);
 
     assert_eq!(inp.spin_groups.len(), 11);
     assert!(!inp.no_broadening);
@@ -213,12 +229,7 @@ fn test_tr024_natfe_parse() {
 #[test]
 #[ignore = "open: natural Fe transmission exceeds listing precision"]
 fn test_tr024_natfe_broadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr024_natfe_transmission_multi_isotope",
-        "t024a.inp",
-        "t024a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T024A);
 
     validate_curve(&inp, &par, &plt, false, 0.0001, f64::INFINITY);
 }
@@ -226,12 +237,7 @@ fn test_tr024_natfe_broadened() {
 #[test]
 #[ignore = "slow"]
 fn test_tr022_fe56_parse() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr022_fe56_transmission_exp_tail",
-        "t022a.inp",
-        "t022a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T022A);
     assert!(par.resonances.len() >= 3, "expected >=3 resonances");
     assert!(!plt.is_empty());
     assert_eq!(inp.isotope_symbol, "FE56");
@@ -242,24 +248,14 @@ fn test_tr022_fe56_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr022_fe56_broadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr022_fe56_transmission_exp_tail",
-        "t022a.inp",
-        "t022a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T022A);
     validate_curve(&inp, &par, &plt, false, 0.02, f64::INFINITY);
 }
 
 #[test]
 #[ignore = "slow"]
 fn test_tr025_fe56_parse() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr025_fe56_transmission_mlbw_compare",
-        "t025ctd.inp",
-        "t025a.par",
-        "rctd.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T025CTD);
     assert!(par.resonances.len() >= 3, "expected >=3 resonances");
     assert!(!plt.is_empty());
     assert_eq!(inp.isotope_symbol, "FE56");
@@ -270,24 +266,14 @@ fn test_tr025_fe56_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr025_fe56_broadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr025_fe56_transmission_mlbw_compare",
-        "t025ctd.inp",
-        "t025a.par",
-        "rctd.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T025CTD);
     validate_curve(&inp, &par, &plt, false, 0.02, f64::INFINITY);
 }
 
 #[test]
 #[ignore = "slow"]
 fn test_tr037_ni60_parse() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr037_ni60_transmission_reconstruct",
-        "t037x06.inp",
-        "t006a.par",
-        "r06.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T037X06);
     assert!(par.resonances.len() >= 200, "expected >=200 resonances");
     assert!(!plt.is_empty());
     assert_eq!(inp.isotope_symbol, "60NI");
@@ -297,12 +283,7 @@ fn test_tr037_ni60_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr037_ni60_unbroadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr037_ni60_transmission_reconstruct",
-        "t037x06.inp",
-        "t006a.par",
-        "r06.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T037X06);
     let mut reconstructed = plt;
     for row in &mut reconstructed {
         row.theory_initial = row.data;
@@ -313,12 +294,7 @@ fn test_tr037_ni60_unbroadened() {
 #[test]
 #[ignore = "slow"]
 fn test_tr040_fe54_parse() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr040_fe54_transmission_gaussian",
-        "t040a.inp",
-        "t040a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T040A);
     assert!(par.resonances.len() >= 200, "expected >=200 resonances");
     assert!(!plt.is_empty());
     assert_eq!(inp.isotope_symbol, "54FE");
@@ -336,24 +312,14 @@ fn test_tr040_fe54_parse() {
 #[test]
 #[ignore = "open: Fe-group mixture differs beyond listing precision"]
 fn test_tr040_fe54_broadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr040_fe54_transmission_gaussian",
-        "t040a.inp",
-        "t040a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T040A);
     validate_curve(&inp, &par, &plt, false, 0.02, f64::INFINITY);
 }
 
 #[test]
 #[ignore = "slow"]
 fn test_tr041_ni58_parse() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr041_ni58_transmission_ipq",
-        "t041a.inp",
-        "t041a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T041A);
     assert!(par.resonances.len() >= 10, "expected >=10 resonances");
     assert!(!plt.is_empty());
     assert_eq!(inp.isotope_symbol, "58NI");
@@ -364,11 +330,6 @@ fn test_tr041_ni58_parse() {
 #[test]
 #[ignore = "open: broadened transmission exceeds listing precision"]
 fn test_tr041_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr041_ni58_transmission_ipq",
-        "t041a.inp",
-        "t041a.par",
-        "raa.plt",
-    );
+    let (inp, par, plt) = load_samtry_case(T041A);
     validate_curve(&inp, &par, &plt, false, 0.001, f64::INFINITY);
 }

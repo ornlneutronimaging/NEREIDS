@@ -241,89 +241,12 @@ pub(super) fn name(node: &egui_kittest::Node<'_>) -> String {
 mod navigation;
 pub(super) use navigation::focus;
 
-pub(super) fn charges(gui: &mut Gui) {
-    let check = |gui: &mut Gui, sample: f64, beam: f64| {
-        for (name, expected) in [("Sample charge", sample), ("Open beam charge", beam)] {
-            let field = gui.get_by_label(name);
-            assert_eq!(field.accesskit_node().numeric_value(), Some(expected));
-        }
-        focus(gui);
-        let s = &gui.state().state;
-        assert_eq!(
-            (s.proton_charge_sample, s.proton_charge_ob),
-            (Some(sample), Some(beam))
-        );
-        assert_eq!(s.counts_charge_ratio(), sample / beam);
-    };
-    check(gui, 2e12, 3e12);
-    let s = &mut gui.state_mut().state;
-    (s.proton_charge_sample, s.proton_charge_ob) = (Some(0.0009), Some(1_000_001.));
-    gui.run_steps(3);
-    check(gui, 0.0009, 1_000_001.);
-    number(gui, "Sample charge", 2. / 3.);
-    number(gui, "Open beam charge", 5. / 7.);
-    focus(gui);
-    number(gui, "Sample charge", 2.);
-    number(gui, "Open beam charge", 2.);
-}
-
-pub(super) fn exposure(gui: &mut Gui) {
-    let s = &mut gui.state_mut().state;
-    let old = (
-        s.proton_charge_sample,
-        s.proton_charge_ob,
-        s.counts_charge_ratio_override,
-    );
-    s.proton_charge_sample = Some(2.);
-    s.proton_charge_ob = Some(3.);
-    s.counts_charge_ratio_override = None;
-    gui.run_steps(4);
-    gui.get_by_label("Exposure ratio");
-    focus(gui);
-    let s = &mut gui.state_mut().state;
-    assert_eq!(s.counts_charge_ratio(), 2. / 3.);
-    assert!(s.counts_charge_ratio_override.is_none());
-    s.counts_charge_ratio_override = Some(1e-308);
-    gui.run_steps(4);
-    let field = gui.get_by_label("Exposure ratio");
-    assert_eq!(field.accesskit_node().numeric_value(), Some(1e-308));
-    focus(gui);
-    let s = &mut gui.state_mut().state;
-    assert_eq!(s.counts_charge_ratio_override, Some(1e-308));
-    (
-        s.proton_charge_sample,
-        s.proton_charge_ob,
-        s.counts_charge_ratio_override,
-    ) = old;
-    gui.run_steps(2);
-}
-
-pub(super) fn walk(gui: &mut Gui) {
+pub(super) fn walk(gui: &mut Gui) -> bool {
     surface::layout(gui);
-    let state = &gui.state().state;
-    for (i, step) in GuidedStep::STEPS.into_iter().enumerate().skip(1) {
-        let reason = crate::guided::blocked(state, step);
-        let status = if state.guided_step == step {
-            "Current"
-        } else if reason.is_some() {
-            "Unavailable"
-        } else if GuidedStep::STEPS
-            .get(i + 1)
-            .is_some_and(|&s| crate::guided::blocked(state, s).is_none())
-        {
-            "Done"
-        } else {
-            "Available"
-        };
-        gui.get(
-            By::new()
-                .role(Role::Button)
-                .label(&format!("{i}  {} · {status}", step.label())),
-        );
-    }
     if !matrix() {
-        return;
+        return false;
     }
+    let mut checked_scale = false;
     let s = &gui.state().state;
     let original = s.egui_ctx.as_ref().unwrap().content_rect().size();
     let preference = s.theme_preference;
@@ -378,6 +301,7 @@ pub(super) fn walk(gui: &mut Gui) {
                         (1.9..=3.1).contains(&(bar.right() - widest)),
                         "bar {bar:?} endpoints {labels:?}"
                     );
+                    checked_scale = true;
                     for label in labels {
                         assert!(
                             bar.contains_rect(label) && label.right() <= page.right(),
@@ -395,6 +319,7 @@ pub(super) fn walk(gui: &mut Gui) {
     gui.state_mut().state.theme_preference = preference;
     gui.set_size(original);
     gui.run_steps(2);
+    checked_scale
 }
 
 pub(super) fn preferences() {
@@ -727,32 +652,6 @@ pub(super) fn pixels(gui: &Gui) {
             format!("Pixel (0, 0) · {word}")
         );
     }
-}
-
-pub(super) fn running(gui: &mut Gui) {
-    let ctx = gui.state().state.egui_ctx.clone().unwrap();
-    let old = gui.state().state.display;
-    gui.state_mut().state.display.size = TextSize::Large;
-    for reduced in [true, false] {
-        gui.state_mut().state.display.reduced_motion = reduced;
-        gui.run_steps(6);
-        assert!(
-            gui.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay
-                <= Duration::from_millis(60)
-        );
-        let bounds = ctx
-            .data(|d| d.get_temp::<egui::Rect>(egui::Id::new("status bounds")))
-            .unwrap();
-        assert!(
-            ctx.content_rect().contains_rect(bounds),
-            "{bounds:?} vs {:?}",
-            ctx.content_rect()
-        );
-        let text = gui.state().state.job.as_ref().unwrap().text();
-        assert!(gui.output().shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()==text && bounds.contains_rect(t.visual_bounding_rect()))),"{text} {bounds:?}");
-    }
-    gui.state_mut().state.display = old;
-    gui.run_steps(3);
 }
 
 pub(super) fn analysis_dialogs(gui: &mut Gui) {

@@ -63,33 +63,45 @@ fn narrow_local_law() {
     }
 }
 
-fn narrow_power_law() {
-    let mut data = u238_single_resonance();
-    data.ranges.clear();
+fn install(data: &mut nereids_endf::resonance::ResonanceData, law: u32, points: Vec<(f64, f64)>) {
     data.smooth.insert(
         2,
         Tab1 {
-            boundaries: vec![3],
-            interp_codes: vec![5],
-            points: vec![(0.5, 0.25), (1.001, 1.001_f64.powi(2)), (2., 4.)],
+            boundaries: vec![points.len()],
+            interp_codes: vec![law],
+            points,
         },
+    );
+}
+
+fn reject_narrow(plan: &CrossSectionPlan<'_>, t: f64, u: f64) {
+    assert!(
+        narrow_kernel(
+            plan,
+            1.,
+            t,
+            u,
+            plan.evaluate_one(1.).unwrap(),
+            &integration_knots(plan)
+        )
+        .unwrap()
+        .is_none()
+    );
+}
+
+fn narrow_power_law() {
+    let mut data = u238_single_resonance();
+    data.ranges.clear();
+    install(
+        &mut data,
+        5,
+        vec![(0.5, 0.25), (1.001, 1.001_f64.powi(2)), (2., 4.)],
     );
     let plan = CrossSectionPlan::new(&data).unwrap();
     let t = 0.02;
     let k = BOLTZMANN_EV_PER_K / data.awr;
     let u = (k * t).sqrt();
-    assert!(
-        narrow_kernel(
-            &plan,
-            1.,
-            t,
-            u,
-            plan.evaluate_one(1.).unwrap(),
-            &integration_knots(&plan)
-        )
-        .unwrap()
-        .is_none()
-    );
+    reject_narrow(&plan, t, u);
     let slope = broaden(&plan, &[1.], t).unwrap().dsigma_dt[0].total;
     let exact = k * (7.5 + 22.5 * k * t + 45. / 8. * (k * t).powi(2));
     assert!((slope - exact).abs() < 1e-12, "{slope:e} vs {exact:e}");
@@ -103,14 +115,7 @@ fn narrow_discontinuity() {
         if law == 2 {
             points.insert(1, (1., 0.));
         }
-        data.smooth.insert(
-            2,
-            Tab1 {
-                boundaries: vec![points.len()],
-                interp_codes: vec![law],
-                points,
-            },
-        );
+        install(&mut data, law, points);
         let plan = CrossSectionPlan::new(&data).unwrap();
         let t = 0.02;
         let u = (BOLTZMANN_EV_PER_K * t / data.awr).sqrt();
@@ -144,27 +149,13 @@ fn narrow_offset_jump() {
         let rising =
             (edge * (a + u * (2. * a * a + 1.) + u * u * a * (a * a + 1.)) + u * u * tail / 2.) / t;
         for (left, right, expected) in [(0., 1., rising), (1., 0., u * u / (2. * t) - rising)] {
-            data.smooth.insert(
+            install(
+                &mut data,
                 2,
-                Tab1 {
-                    boundaries: vec![4],
-                    interp_codes: vec![2],
-                    points: vec![(0.5, left), (knot, left), (knot, right), (2., right)],
-                },
+                vec![(0.5, left), (knot, left), (knot, right), (2., right)],
             );
             let plan = CrossSectionPlan::new(&data).unwrap();
-            assert!(
-                narrow_kernel(
-                    &plan,
-                    1.,
-                    t,
-                    u,
-                    plan.evaluate_one(1.).unwrap(),
-                    &integration_knots(&plan)
-                )
-                .unwrap()
-                .is_none()
-            );
+            reject_narrow(&plan, t, u);
             assert!(matches!(
                 plan.linear_increments(1., (1. - 12. * u).powi(2), (1. + 12. * u).powi(2)),
                 Some(LocalBackground::Piecewise(_))

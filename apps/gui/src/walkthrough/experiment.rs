@@ -85,29 +85,14 @@ fn fit(gui: &mut Gui, button: &str, truth: [f64; 2], limit: Duration) {
         state.notices.latest.detail
     );
     assert_eq!(fit.densities.len(), 2);
-    eprintln!(
-        "densities {:?}, uncertainties {:?}, {}",
-        fit.densities, fit.uncertainties, state.notices.latest.detail
-    );
     let reason = fit.termination.unwrap();
     let grid = fit.grid.unwrap();
-    eprintln!("Prediction grid {grid:?}");
-    let temperature = fit.temperature_k.zip(fit.temperature_k_unc);
-    if let Some((t, e)) = temperature {
-        eprintln!("Temperature {t} ± {e} K");
-    }
     for ((&density, &error), expected) in fit
         .densities
         .iter()
         .zip(fit.uncertainties.as_ref().unwrap())
         .zip(truth)
     {
-        eprintln!(
-            "{:?}, {button}: {density} ± {error} vs {expected}, {:?}, {:?}",
-            state.fit_input,
-            fit.termination,
-            start.elapsed()
-        );
         assert!(error.is_finite() && error > 0.);
         assert!((density - expected).abs() <= 3. * error);
     }
@@ -127,7 +112,6 @@ pub(super) fn check_grid(gui: &Gui, grid: crate::fit_display::GridDiagnostics) {
 }
 
 pub(super) fn region(gui: &mut Gui) {
-    let start = Instant::now();
     let label = match gui.state().state.fit_input {
         FitInput::RawCounts => "Sample counts at the selected time bin",
         FitInput::NormalizedTransmission => "Transmission at the selected time bin",
@@ -158,7 +142,6 @@ pub(super) fn region(gui: &mut Gui) {
     }
     gui.input_mut().modifiers = egui::Modifiers::NONE;
     gui.step();
-    eprintln!("Region selection: {:?}", start.elapsed());
     let roi = gui.state().state.rois.last().unwrap();
     assert!(roi.x_end <= 8 && roi.x_start < roi.x_end && roi.y_start < roi.y_end);
 }
@@ -254,7 +237,6 @@ fn map(gui: &mut Gui, cancel: bool) {
         assert!(!gui.state().state.is_fitting);
         launch_map(gui);
     }
-    let since = Instant::now();
     feedback::settle_for(gui, Duration::from_secs(20));
     let state = &gui.state().state;
     let results = state
@@ -291,20 +273,7 @@ fn map(gui: &mut Gui, cancel: bool) {
     };
     assert!(!Arc::ptr_eq(&single, &replay));
     assert!(Arc::ptr_eq(&displayed(gui), &replay));
-    eprintln!(
-        "Map elapsed {:?}, levels {:?}..{:?}, largest shift {:?}",
-        since.elapsed(),
-        results.grid.iter().flatten().map(|g| g.level).min(),
-        results.grid.iter().flatten().map(|g| g.level).max(),
-        results
-            .grid
-            .iter()
-            .flatten()
-            .filter_map(|g| g.max_shift)
-            .reduce(f64::max)
-    );
     let grid = results.grid[selected].unwrap();
-    eprintln!("Selected map pixel grid {grid:?}");
     let selected_reason = crate::guided::analyze::selected_pixel_fit_result_for_overlay(
         state, selected.0, selected.1,
     )
@@ -338,24 +307,17 @@ fn map(gui: &mut Gui, cancel: bool) {
             }
         }
     }
-    eprintln!(
-        "{:?} map: {} fits, max absolute standardized error {worst}",
-        state.fit_input, results.n_total
-    );
-    eprintln!("Outliers {outliers:?}, worst pixel (x,y,isotope,value,error) {worst_pixel:?}");
     let moments = pulls.map(|p| {
         let n = p.len() as f64;
         let mean = p.iter().sum::<f64>() / n;
         let sd = (p.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.)).sqrt();
         (mean, sd)
     });
-    eprintln!("Per-isotope (mean,sample SD): {moments:?}");
     let expected_means = match state.fit_input {
         // Count ratios correlate with inverse variances computed from the same counts.
         FitInput::NormalizedTransmission => fixture::transmission_mean_pulls(),
         FitInput::RawCounts => [0.; 2],
     };
-    eprintln!("Predicted mean pulls: {expected_means:?}");
     let densities = (0..results.density_count())
         .map(|i| results.density_plane(i, false).unwrap().clone())
         .collect::<Vec<_>>();
@@ -406,7 +368,7 @@ fn map(gui: &mut Gui, cancel: bool) {
     }
     assert!(
         worst <= 5.,
-        "five-sigma guard against an extreme individual error: {worst}"
+        "five-sigma guard against an extreme individual error: {worst} at {worst_pixel:?}"
     );
 }
 
@@ -473,10 +435,6 @@ fn region_temperature(gui: &mut Gui) {
     let fit = gui.state().state.pixel_fit_result.as_ref().unwrap();
     let value = fit.temperature_k.unwrap();
     let error = fit.temperature_k_unc.unwrap();
-    eprintln!(
-        "region temperature {value} ± {error} K vs {}",
-        fixture::TEMPERATURE_K
-    );
     assert!(
         error.is_finite() && error > 0. && (value - fixture::TEMPERATURE_K).abs() <= 3. * error
     );
@@ -523,7 +481,6 @@ fn reference_calibration_in_both_panels() {
             .unwrap();
         let error = calibration.covariance[index][index].unwrap().sqrt();
         let estimate = calibration.values[index];
-        eprintln!("{role:?}: {estimate} ± {error} vs {truth}");
         assert!(
             error.is_finite() && error > 0. && (estimate - truth).abs() <= 3. * error,
             "{role:?} gave {estimate} ± {error} for truth {truth}. Three standard errors cover about 99.7% of Gaussian draws."

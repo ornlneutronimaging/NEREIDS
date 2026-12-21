@@ -17,11 +17,10 @@ fn samtry_data_dir() -> PathBuf {
     dir
 }
 
+type Deck = [&'static str; 4];
+
 fn load_samtry_case(
-    test_id: &str,
-    inp_name: &str,
-    par_name: &str,
-    plt_name: &str,
+    [test_id, inp_name, par_name, plt_name]: Deck,
 ) -> (SammyInpConfig, SammyParFile, Vec<SammyPltRecord>) {
     let dir = samtry_data_dir().join(test_id);
 
@@ -346,10 +345,7 @@ fn validate_curve(
 }
 
 fn load_samtry_endf_case(
-    test_id: &str,
-    inp_name: &str,
-    endf_name: &str,
-    plt_name: &str,
+    [test_id, inp_name, endf_name, plt_name]: Deck,
 ) -> (SammyInpConfig, ResonanceData, Vec<SammyPltRecord>) {
     let dir = samtry_data_dir().join(test_id);
 
