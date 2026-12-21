@@ -36,10 +36,7 @@ jobs:
       - uses: taiki-e/install-action@4684b8405694ae9dd42c9f39ba901a70ae83f4a3
         with:
           tool: nextest
-      - id: python-tests
-        run: echo "needed=$(python3 scripts/branch_tests.py needs-python)" >> "$GITHUB_OUTPUT"
-      - if: steps.python-tests.outputs.needed == 'true'
-        run: python3 -m pip install --config-settings='maturin.build-args=--profile dev' '.[mcp]' pytest pytest-timeout h5py tifffile
+      - run: python3 -m pip install --config-settings='maturin.build-args=--profile dev' '.[mcp]' 'pytest>=8.3' pytest-timeout h5py tifffile
       - run: python3 scripts/branch_tests.py lean
 
   source-and-reachability:
@@ -132,6 +129,7 @@ jobs:
   build:
     if: github.event_name != 'pull_request' || github.base_ref == 'next'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:

@@ -53,6 +53,10 @@ module-name = "nereids"
 features = ["pyo3/extension-module"]
 include = [{ path = "LICENSE", format = "sdist" }]
 
+[tool.pytest.ini_options]
+markers = ["server(tier, reason): required slow test or open comparison"]
+addopts = "-m 'not server'"
+
 [tool.pixi.workspace]
 channels = ["conda-forge"]
 platforms = ["osx-arm64", "linux-64"]
@@ -66,6 +70,7 @@ matplotlib = ">=3.10.8,<4"
 jupyter = ">=1.0"
 jupyterlab = ">=4.5.4,<5"
 pytest = ">=9.0.2,<10"
+pytest-timeout = ">=2"
 tifffile = ">=2024.1"
 h5py = ">=3.15.1,<4"
 pandas = ">=3.0.1,<4"
@@ -100,5 +105,3 @@ doc-python = { cmd = "pdoc -o target/book/python --no-show-source nereids", depe
 doc-build = { cmd = "cp -r target/doc target/book/api", depends-on = ["doc-guide", "doc-api", "doc-python"], description = "Build full docs site (mdBook + rustdoc + Python API)" }
 doc = { cmd = "python -m http.server 8000", cwd = "target/book", depends-on = ["doc-build"], description = "Build and serve docs locally at http://localhost:8000" }
 bump-version = { cmd = "bash scripts/bump-version.sh", description = "Bump version across workspace: pixi run bump-version 0.2.0 [--dry-run]" }
-gh-issues = { cmd = "python scripts/gh_issues.py", description = "Query GitHub issues/PRs consistently" }
-copilot-reviews = { cmd = "python scripts/fetch_copilot_reviews.py", description = "Fetch Copilot PR review comments" }

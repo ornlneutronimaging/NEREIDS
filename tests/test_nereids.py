@@ -1,4 +1,3 @@
-import os
 import hashlib
 import sys
 from pathlib import Path
@@ -341,8 +340,7 @@ def test_structured_beam_floor(iron):
     np.testing.assert_allclose(predicted, c * beam * (.93 * bare + additive.mean(axis=1)) + 17., rtol=1.e-6)
 
 
-@pytest.mark.skipif(os.getenv("NEREIDS_DENSITY_BIAS") != "1",
-                    reason="slow: 10000 paired Poisson pixels per spectral grid on both fit paths")
+@pytest.mark.server(tier="slow", reason="10000 paired Poisson pixels per spectral grid on both fit paths")
 def test_weak_density_maps(iron):
     truth = 1e-6
     options = dict(isotopes=[(iron, truth)], family="none", flight_path_m=10., t0_us=0., temperature_k=0.,
@@ -389,7 +387,7 @@ def test_imperfect_counts_calibration():
     _check_imperfect_counts(.9893, 15.9153, .005, .868)
 
 
-@pytest.mark.skipif(os.getenv("NEREIDS_FOIL_WIDTH") != "1", reason="slow: joint Gaussian calibration from a broad pulse")
+@pytest.mark.server(tier="slow", reason="joint Gaussian calibration from a broad pulse")
 def test_broad_pulse_counts_calibration():
     _check_imperfect_counts(0., 16., .7, 1.8)
 

@@ -1,40 +1,50 @@
+import ast
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 import tomllib
-from pathlib import Path
 
 from check_graph import metadata
 from check_sources import sources
-from test_tiers import python_tier_files, rust_annotations, tier, workspace_files
 
 MANIFEST = Path("tests/references.toml")
+WORKSPACE = ["--workspace", "--exclude", "nereids-python"]
+PROFILE = ["--profile", "lean", "--build-jobs", "2", *WORKSPACE]
 
 
-def python_files(files):
-    return [str(f) for f in files if f.suffix == ".py" and
-            (f.name.startswith("test_") or f.name.endswith("_test.py"))]
+def tier(reason):
+    if isinstance(reason, str):
+        if reason.startswith("slow"):
+            return "slow"
+        if reason.startswith("open:") and reason[5:].strip():
+            return "open"
+    raise ValueError(f"expected slow or open: <reason>, got {reason!r}")
 
 
-def python_cases(files, reasons):
-    if not files:
-        return []
-    cmd = [sys.executable, "-m", "pytest", "--collect-only", "--rootdir=.", "-q", *files]
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "tiers.json"
-        cmd.extend(["-p", "scripts.pytest_tiers", "--tier-pass=collect", f"--tier-json={path}"])
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, text=True)
-        if path.exists():
-            reasons.update(json.loads(path.read_text()))
-    if result.returncode not in (0, 5):
-        raise SystemExit(result.stdout or f"pytest collection failed ({result.returncode})")
-    cases = [s for s in result.stdout.splitlines() if "::" in s and s.split("::")[0] in files]
-    if result.returncode == 0 and not cases:
-        raise SystemExit("pytest returned no usable node IDs")
-    return cases
+def rust_annotations(files):
+    result = {}
+    start = re.compile(r"#\s*\[\s*ignore\b")
+    attribute = re.compile(r'\s*=\s*("(?:[^"\\]|\\.)*")\s*\]\s*'
+                           r'(?:#\s*\[[^\]]*\]\s*|//[^\n]*\n\s*)*(?:async\s+)?fn\s+(\w+)')
+    for path in files:
+        if path.suffix != ".rs":
+            continue
+        source = path.read_text()
+        for match in start.finditer(source):
+            tail = attribute.match(source, match.end())
+            if not tail:
+                raise SystemExit(f"{path}:{source.count(chr(10), 0, match.end()) + 1}: "
+                                 "expected an ignore reason on a test function")
+            reason = json.loads(tail[1])
+            try:
+                tier(reason)
+            except ValueError as error:
+                raise SystemExit(f"{path}::{tail[2]}: {error}") from error
+            result[path, tail[2]] = reason
+    return result
 
 
 def owner(entry, name):
@@ -49,14 +59,6 @@ def owner(entry, name):
     return source
 
 
-def package_args(names):
-    args = [arg for name in names for arg in ("-p", name)]
-    for name in ("nereids-io", "nereids-analysis"):
-        if name in names:
-            args.extend(["--features", f"{name}/hdf5"])
-    return args
-
-
 def suite_target(targets, suite):
     name = suite["binary-name"].replace("-", "_")
     kind = suite["kind"]
@@ -65,36 +67,56 @@ def suite_target(targets, suite):
     return target["name"], Path(target["src_path"]).relative_to(Path.cwd())
 
 
-def rust_cases(files, annotations, reasons):
-    marked_files = {path for path, _ in annotations}
-    packages = {}
-    for p in metadata():
-        root = Path(p["manifest_path"]).parent.relative_to(Path.cwd())
-        if any(f.suffix == ".rs" and f.is_relative_to(root) for f in files | marked_files):
-            packages[p["id"]] = p
-    if not packages:
-        return {}
-    args = package_args([p["name"] for p in packages.values()])
-    listing = subprocess.check_output(["cargo", "nextest", "list", "--build-jobs", "2", *args,
-                                       "--message-format", "json"], text=True)
-    cases = {}
-    seen = set()
-    for binary, suite in json.loads(listing)["rust-suites"].items():
-        targets = packages[suite["package-id"]]["targets"]
-        _, entry = suite_target(targets, suite)
+def suites(args):
+    listing = subprocess.check_output(["cargo", "nextest", "list", *args, "--message-format", "json"])
+    return json.loads(listing)["rust-suites"]
+
+
+def rust_cases(args):
+    targets = {p["id"]: p["targets"] for p in metadata()}
+    annotations = rust_annotations(sources())
+    for binary, suite in suites(args).items():
+        target, entry = suite_target(targets[suite["package-id"]], suite)
         for name, case in suite["testcases"].items():
-            source = owner(entry, name)
-            key = source, name.split("::")[-1]
-            case_id = f"{binary}::{name}"
+            reason = None
             if case["ignored"]:
-                if key not in annotations:
-                    raise SystemExit(f"{case_id}: cannot locate ignore reason in {source}")
-                reasons[case_id] = annotations[key]
-                seen.add(key)
-            if source in files:
-                cases[case_id] = (binary, name, suite["kind"] in ("lib", "bin") and not case["ignored"])
-    for path, name in annotations.keys() - seen:
-        raise SystemExit(f"{path}::{name}: ignored test was not collected")
+                key = owner(entry, name), name.split("::")[-1]
+                reason = annotations.pop(key, None)
+                if not reason:
+                    raise SystemExit(f"{binary}::{name}: missing ignore reason")
+            yield binary, suite, target, name, reason
+    if annotations and "--workspace" in args:
+        raise SystemExit(f"Uncollected ignored tests: {list(annotations)}")
+
+
+def python_cases():
+    import pytest
+
+    sys.path.insert(0, str(Path.cwd()))
+    files = [str(p) for p in sources() if p.suffix == ".py" and
+             (p.name.startswith("test_") or p.name.endswith("_test.py"))]
+    for file in files:
+        for node in ast.walk(ast.parse(Path(file).read_text())):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "pytest.skip":
+                raise SystemExit(f"{file}:{node.lineno}: use a server marker")
+    cases = {}
+
+    class Collector:
+        def pytest_collection_finish(self, session):
+            for item in session.items:
+                marks = list(item.iter_markers("server"))
+                if len(marks) > 1 or any(item.iter_markers("skip")) or any(item.iter_markers("skipif")):
+                    raise pytest.UsageError(f"{item.nodeid}: use a single server marker")
+                reason = None
+                if marks:
+                    options = marks[0].kwargs
+                    if options.get("tier") not in ("slow", "open") or not options.get("reason", "").strip():
+                        raise pytest.UsageError(f"{item.nodeid}: invalid server marker")
+                    reason = "{tier}: {reason}".format(**options)
+                cases[item.nodeid] = reason
+
+    if pytest.main(["--collect-only", "-qq", "-m", "", *files], plugins=[Collector()]):
+        raise SystemExit("Python test collection failed")
     return cases
 
 
@@ -118,40 +140,22 @@ def references(names, reasons):
             raise SystemExit(f"{name}: missing repository fixture")
 
 
-def run(rust, python):
-    selected = [(b, n) for b, n, lean in rust.values() if lean]
-    count = len(selected) + len(python)
-    if count > 475:
-        raise SystemExit(f"{count} lean cases exceed the 475-case budget")
-    print(f"{count} lean cases", flush=True)
-    if selected:
-        filters = []
-        for binary, name in selected:
-            pattern = re.escape(name).replace("/", r"\/")
-            filters.append(f"(binary_id(={binary}) & test(/^{pattern}$/))")
-        packages = sorted({binary.split(":")[0] for binary, _ in selected})
-        args = package_args(packages)
-        subprocess.run(["cargo", "nextest", "run", "--profile", "lean", "--build-jobs", "2", "-j", "2",
-                        *args, "-E", " | ".join(filters)], check=True)
-    if python:
-        subprocess.run([sys.executable, "-m", "pytest", "--rootdir=.", "--timeout=2", "-v", *python], check=True)
-
-
 if __name__ == "__main__":
-    files = set(sources())
-    workspace = workspace_files()
-    python = python_files(workspace)
-    if sys.argv[1:] == ["needs-python"]:
-        print("true" if python else "false")
+    python = python_cases()
+    if sys.argv[1:] == ["references"]:
+        cases = {f"{binary}::{name}": reason for binary, _, _, name, reason in rust_cases(WORKSPACE)}
+        cases.update(python)
+        references(set(cases), {name: reason for name, reason in cases.items() if reason})
+    elif sys.argv[1:] == ["lean"]:
+        count = sum(case["filter-match"]["status"] == "matches"
+                    for suite in suites(PROFILE).values() for case in suite["testcases"].values())
+        selected = [name for name, reason in python.items() if not reason]
+        count += len(selected)
+        if count > 475:
+            raise SystemExit(f"{count} lean cases exceed the 475-case budget")
+        print(f"{count} lean cases", flush=True)
+        subprocess.run(["cargo", "nextest", "run", *PROFILE], check=True)
+        if selected:
+            subprocess.run([sys.executable, "-m", "pytest", "--timeout=2", *selected], check=True)
     else:
-        reasons = {}
-        rust = rust_cases(files, rust_annotations(workspace), reasons)
-        python_tier_files(workspace)
-        cases = python_cases(python, reasons)
-        if sys.argv[1:] == ["references"]:
-            registered = set(python_files(files))
-            references(rust.keys() | {c for c in cases if c.split("::")[0] in registered}, reasons)
-        elif sys.argv[1:] == ["lean"]:
-            run(rust, [c for c in cases if c not in reasons])
-        else:
-            raise SystemExit("expected references, lean or needs-python")
+        raise SystemExit("expected references or lean")

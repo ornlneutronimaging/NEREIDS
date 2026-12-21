@@ -1,91 +1,42 @@
 import argparse
 import json
+import sys
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import tomllib
 from pathlib import Path
 
-from branch_tests import MANIFEST, owner, suite_target
-from check_graph import metadata
+from branch_tests import MANIFEST, WORKSPACE, rust_cases, tier
 from check_gui import check_gui
-from test_tiers import rust_annotations, tier, workspace_files
 
 
 def run(command, **kwargs):
     return subprocess.run(command, text=True, **kwargs)
 
 
-def nextest_suites(scope):
-    listing = subprocess.check_output(["cargo", "nextest", "list", "--build-jobs", "2", *scope,
-                                       "--message-format", "json"], text=True)
-    targets = {p["id"]: p["targets"] for p in metadata()}
-    for binary, suite in json.loads(listing)["rust-suites"].items():
-        name, entry = suite_target(targets[suite["package-id"]], suite)
-        kind = suite["kind"]
-        selector = ["--lib"] if kind == "lib" else [f"--{kind}", name]
-        ignored = [case for case, data in suite["testcases"].items() if data["ignored"]]
-        yield binary, suite["package-name"], selector, entry, ignored
-
-
-def libtest_suites(scope):
-    packages = {p["id"]: p["name"] for p in metadata()}
-    artifacts = subprocess.check_output(["cargo", "test", "-j", "2", *scope, "--no-run",
-                                         "--message-format=json-render-diagnostics"], text=True)
-    for line in artifacts.splitlines():
-        artifact = json.loads(line)
-        if (artifact["reason"] != "compiler-artifact" or not artifact["profile"]["test"]
-                or not artifact["executable"]):
-            continue
-        package = packages[artifact["package_id"]]
-        target = artifact["target"]
-        name = target["name"]
-        kind = target["kind"][0]
-        if kind in ("lib", "rlib", "cdylib", "dylib", "staticlib", "proc-macro"):
-            binary, selector = package, ["--lib"]
-        else:
-            binary = f"{package}::{name}" if kind == "test" else f"{package}::{kind}/{name}"
-            selector = [f"--{kind}", name]
-        listing = subprocess.check_output([artifact["executable"], "--list", "--ignored", "--format", "terse"],
-                                          cwd=Path(artifact["manifest_path"]).parent, text=True)
-        ignored = []
-        for row in listing.splitlines():
-            case, sep, label = row.rpartition(": ")
-            if not sep or label not in ("test", "benchmark"):
-                raise SystemExit(f"{binary}: unexpected libtest listing row {row!r}")
-            ignored.append(case)
-        yield binary, package, selector, Path(target["src_path"]).relative_to(Path.cwd()), ignored
-
-
 def rust_suites(packages, pattern):
     if not packages or "nereids-gui" in packages:
         check_gui()
-    scope = [arg for p in packages for arg in ("-p", p)] if packages else ["--workspace", "--exclude", "nereids-python"]
-    discover = nextest_suites if shutil.which("cargo-nextest") else libtest_suites
-    annotations = rust_annotations(workspace_files())
+    scope = [arg for p in packages for arg in ("-p", p)] if packages else WORKSPACE
     manifest = tomllib.loads(MANIFEST.read_text())
-    groups = []
-    for binary, package, selector, entry, ignored in discover(scope):
-        slow = []
-        opened = {}
-        for case in ignored:
-            if pattern not in case:
-                continue
-            reason = annotations.get((owner(entry, case), case.split("::")[-1]))
-            key = f"{binary}::{case}"
-            if tier(reason) != manifest.get(key, {}).get("tier"):
-                raise SystemExit(f"{key}: source and reference tiers disagree")
-            if tier(reason) == "slow":
-                slow.append(case)
-            else:
-                opened[case] = reason
-        if slow or opened:
-            command = ["cargo", "test", "-j", "2", "-p", package, *selector]
-            groups.append((binary, command, slow, opened))
-
-    return scope, groups
+    groups = {}
+    for binary, suite, target, name, reason in rust_cases(scope):
+        if not reason or pattern not in name:
+            continue
+        key = f"{binary}::{name}"
+        if tier(reason) != manifest.get(key, {}).get("tier"):
+            raise SystemExit(f"{key}: source and reference tiers disagree")
+        kind = suite["kind"]
+        selector = ["--lib"] if kind == "lib" else [f"--{kind}", target]
+        command = ["cargo", "test", "-j", "2", "-p", suite["package-name"], *selector]
+        _, _, slow, opened = groups.setdefault(binary, (binary, command, [], {}))
+        if tier(reason) == "slow":
+            slow.append(name)
+        else:
+            opened[name] = reason
+    return scope, list(groups.values())
 
 
 def rust_tests(scope, pattern, groups):
@@ -112,15 +63,32 @@ def open_rust(groups, report):
             passed = result.returncode == 0 and "test result: ok. 1 passed;" in result.stdout
             metrics = re.search(r"^curve-relative (\d+) (\S+) (\S+)$", result.stdout, re.MULTILINE)
             summary = metrics.groups() if metrics else ("0", "—", "—")
-            report.append((f"{binary}::{name}", reason, "pass" if passed else "fail", *summary))
-            if not passed and "test result: FAILED. 0 passed; 1 failed;" not in result.stdout:
+            failed = "test result: FAILED. 0 passed; 1 failed;" in result.stdout
+            outcome = "pass" if passed else "fail" if failed else "not run"
+            report.append((f"{binary}::{name}", reason, outcome, *summary))
+            if outcome == "not run":
                 print(result.stdout, flush=True)
 
 
-def python_pass(phase, output):
-    cmd = ["pixi", "run", "python", "-m", "pytest", "-p", "scripts.pytest_tiers",
-           f"--tier-pass={phase}", f"--tier-json={output}", "tests/"]
-    return run(cmd).returncode
+def open_python(output):
+    import pytest
+
+    sys.path.insert(0, str(Path.cwd()))
+    results = {}
+
+    class Comparisons:
+        def pytest_collection_finish(self, session):
+            for item in session.items:
+                marker = item.get_closest_marker("server")
+                results[item.nodeid] = [marker.kwargs["reason"], "not run"]
+
+        def pytest_runtest_logreport(self, report):
+            if report.when == "call" and not report.skipped:
+                results[report.nodeid][1] = "pass" if report.passed else "fail"
+
+    status = pytest.main(["-m", "server(tier='open')", "tests/", "crates/"], plugins=[Comparisons()])
+    output.write_text(json.dumps(results))
+    return status
 
 
 def main():
@@ -147,21 +115,23 @@ def main():
             for command in foil:
                 status = run(command, env={**os.environ, "PYTHON": foil_python}).returncode
                 gate = gate or status
-        json_file = Path(tmp) / "pytest.json"
+        pytest = ["pixi", "run", "python", "-m", "pytest"]
         if not args.package:
             setup = run(["pixi", "run", "python", "-c", "import fastmcp, h5py, tifffile"]).returncode
-            python_gate = setup or python_pass("gate", json_file)
-            gate = gate or python_gate
+            required = run([*pytest, "-m", "not server(tier='open')", "tests/", "crates/"]).returncode
+            gate = gate or setup or required
         print("Open comparisons", flush=True)
         open_rust(groups, report)
-        if not args.package and not setup:
-            json_file.unlink(missing_ok=True)
-            status = python_pass("open", json_file)
-            if json_file.exists():
-                for name, (reason, passed) in json.loads(json_file.read_text()).items():
-                    report.append((name, reason, "pass" if passed else "fail", "—", "—", "—"))
-            if status not in (0, 1, 5) or not json_file.exists():
-                print(f"Open Python comparisons could not complete (pytest exit {status}).")
+        if not args.package:
+            output = Path(tmp) / "open.json"
+            status = run(["pixi", "run", "python", __file__, "--open-python", str(output)])
+            results = json.loads(output.read_text()) if output.exists() else {}
+            for name, ref in tomllib.loads(MANIFEST.read_text()).items():
+                if ".py::" in name and ref.get("tier") == "open":
+                    reason, outcome = results.get(name, ("marker unavailable", "not run"))
+                    report.append((name, reason, outcome, "—", "—", "—"))
+            if status.returncode not in (0, 1) or not output.exists():
+                print(f"Open Python comparisons incomplete (pytest exit {status.returncode}).")
     print("| Test | Ignore reason | Result | Paired rows | Largest relative difference | Mean relative difference |")
     print("|---|---|---|---:|---:|---:|")
     for row in sorted(report):
@@ -170,4 +140,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--open-python"]:
+        raise SystemExit(open_python(Path(sys.argv[2])))
     raise SystemExit(main())
