@@ -19,12 +19,10 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
     assert_eq!(gui.state().state.geometry.flight_path_m, Some(flight));
     assert_eq!(crate::edits::stale(&gui.state().state), None);
-    visit(gui, "after-undo");
     access::opener(gui, "✓ Ready");
     gui.get_by_label("✓ Ready").click_accesskit();
     gui.run_steps(3);
     assert!(gui.state().state.notices.details.is_some());
-    visit(gui, "status-detail");
     access::dialog(gui);
     access::dismiss(gui, "Close", "✓ Ready");
     access::opener(gui, "Home");
@@ -33,7 +31,6 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     gui.run_steps(3);
     gui.get_by_label("Open single-pixel.h5 and discard the unsaved project and results?");
     assert!(gui.get_by_label("Cancel").is_focused());
-    visit(gui, "replace-confirmation");
     access::dialog(gui);
     access::dismiss(gui, "Cancel", "Home");
     access::opener(gui, "Expert");
@@ -45,7 +42,6 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
         .push(egui::ViewportEvent::Close);
     gui.run_steps(3);
     gui.get_by_label("Discard");
-    visit(gui, "close-unsaved");
     access::dialog(gui);
     access::dismiss(gui, "Cancel", "Expert");
     let s = &mut gui.state_mut().state;
