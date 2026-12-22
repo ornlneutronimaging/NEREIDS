@@ -72,7 +72,9 @@ A moderator calibration shares its pulse parameters and delay bounds across geom
 
 ## Calibrate on a reference
 
-Pass measured detector times, a known reference composition and its free-gas effective temperature. Supply the starting time offset and flight path with bounds. For the Gaussian family the three shape parameters are the timing width in microseconds, path width in metres and decay time in microseconds.
+Supply measured detector times, a known reference composition and its free-gas effective temperature.
+
+When all geometry and pulse starts were scalars, calibration chose bounds automatically. Keep the geometry bounds from `a.defaults.calibration` (time origin ±10 µs, flight path ±5%). For a Gaussian, free the timing width over [0, 20] µs and hold the path width (m) and decay time (µs) fixed. A 1 µs start becomes `a.Param.free(1., 0., 20.)`.
 
 ```python
 from nereids import analysis as a
@@ -81,14 +83,20 @@ reference = [(hf, known_density)]
 data = a.Dataset.transmission(ref_transmission, ref_sigma, times_us=times_us, t0_us=0., flight_path_m=25.)
 settings = a.defaults.calibration(data, reference)
 settings.reference.temperature_k = 300.
-settings.time_zero_us = a.Param.free(0., -5., 5.)
-settings.flight_path_m = a.Param.free(25., 24., 26.)
-settings.instrument = {"Gaussian": [a.Param.free(1., 0., 5.), a.Param.fixed(.001), a.Param.fixed(0.)]}
+settings.instrument = {"Gaussian": [a.Param.free(1., 0., 20.), a.Param.fixed(.001), a.Param.fixed(0.)]}
 report = a.calibrate(data, a.Selection.pixel(0, 0), reference, settings)
 calibration = report.calibration
 ```
 
-For paired counts, construct `a.Dataset.counts` with measured bin edges and exposure. Both paths support Gaussian widths, tabulated kernels and moderator pulses. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. The six parameters of the moderator shape follow this order.
+For counts, use `a.Dataset.counts` with measured bin edges and exposure. Both paths accept the same instruments. Use `settings.instrument = a.measured_response(table)` to hold a kernel fixed. To fit its width at 70 eV with the former scale and exponent bounds, replace the Gaussian before calling `a.calibrate`.
+
+```python
+kernel = a.measured_response(table)["Measured"]["Tabulated"]
+settings.instrument = {"Tabulated": dict(kernel, reference_ev=70.,
+    width=[a.Param.free(1., .1, 10.), a.Param.free(0., -1., 1.)])}
+```
+
+A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. The six parameters of the moderator shape follow this order.
 
 | Entry | Meaning | Unit |
 |---|---|---|
@@ -99,8 +107,11 @@ For paired counts, construct `a.Dataset.counts` with measured bin edges and expo
 | `burst_sigma_us` | Gaussian burst standard deviation | µs |
 | `channel_fwhm_us` | Triangular channel FWHM | µs |
 
-Use `settings.instrument = a.measured_response(table)` to hold a tabulated kernel fixed.
-To fit the moderator storage fraction, supply six `Param` entries and keep the prompt rate positive on the synthesis grid.
+Scalar starts freed all six moderator parameters. Use [0, 1] for the storage fraction. The others have no upper bound. The lower bounds are zero for both widths and `sys.float_info.min` for β.
+
+For nonnegative slope `m` and intercept `b`, set both lower bounds to zero, then raise the first positive coefficient’s lower bound to `min(start, sys.float_info.min)`. For a negative coefficient, use its start as its lower bound. For the other, take the next float above `-m * sqrt(E_max)` if `m < 0` or `-b / sqrt(E_min)` if `b < 0`, capped at its start.
+
+To vary only the storage fraction in the pulse, keep the prompt rate positive across the grid and fix the other five parameters.
 
 ```python
 grid = a.defaults.moderator_grid

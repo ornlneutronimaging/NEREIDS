@@ -227,7 +227,15 @@ spectrum, fit, calibration or map report explains that low-count bias cannot
 be checked. On a transmission map,
 `region_fit.region_warning` carries the same warning when a regional fit is used.
 
-For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length, exposure_ratio=ratio)` or supply `proton_charges=(sample_charge, open_beam_charge)` instead of `exposure_ratio`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance.
+For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length, exposure_ratio=ratio)` or supply `proton_charges=(sample_charge, open_beam_charge)` instead of `exposure_ratio`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. A pixel inclusion mask alone gives independent fits in `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance.
+
+To reproduce the former regional defaults on a transmission map, fit normalization and background over the region first. Pixel errors omit the uncertainty of these shared estimates.
+
+```python
+settings.region_nuisance = dict(included=a.Selection.map(mask).Map,
+                                normalization=True, background=True, temperature=False)
+report = a.map(data, mask, materials, settings)
+```
 
 For either fit path, set `settings.spectrum.excluded` to a shared bin mask. For transmission maps, pass `a.map(data, mask, materials, settings, excluded=excluded)` to skip individual observations. Each true entry excludes one (bin, row, column). Supply the same cube again after restoring settings. Counts fits accept only the shared mask.
 
@@ -238,6 +246,8 @@ Use `settings.as_dict()` and `report.as_dict()` to list public record fields. Ac
 | Fit | Each entry in `estimates` has a `name`, `value`, `standard_error` and `bound`. Use `parameter_names` for the ordered labels and `termination_code` for the short stop label. Read `residuals.values` and, for counts, `counts.expected_open` and `counts.expected_sample`. |
 | Map | Look up `estimates` by name for the `value`, `standard_error` and `determined` planes. Use `fitted`, `converged` and `failed` to select pixels. Read `region_fit` and `held_nuisance` for the regional fit. |
 | Fit or calibration | Read `statistic` and `statistic_kind`, `degrees_of_freedom`, `iterations` and `termination`. The `grid` record gives `level`, `max_shift`, `max_pre_origin_fraction` and `uniform_fallback_bins`. |
+
+The map total is `report.fitted.sum() + report.failed.sum()`. Integer planes retain values outside `report.fitted` where the old arrays had NaN. Use `np.where(report.fitted, report.degrees_of_freedom, np.nan)` to restore that convention. `report.unweighted` indicates residual-variance scaling.
 
 Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. Set `settings.reference.temperature_k` and supply one known density per component in `settings.reference.densities`. Explicit `(isotope, density)` pairs populate the corresponding entries. Calibration holds these values fixed independently of the sample settings. The resulting calibration dictionary uses the project record keys.
 
