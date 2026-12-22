@@ -42,37 +42,9 @@ Important properties:
 | `scattering_radius` | `float` | Effective scattering radius in fm. |
 | `l_values` | `list[int]` | Orbital angular momentum values present in the data. |
 
-### `TransmissionFit`
-
-`fit_transmission` returns densities in atoms/barn, temperature in kelvin, the three normalization coefficients and reference energy in eV. `undetermined` lists free parameter roles with vanishing derivatives. `dropped_infinite_sigma` counts bins excluded for infinite uncertainty. It also returns predicted transmission, chi-square, degrees of freedom, parameter roles, active bounds and covariance.
-
-Supply measured `bin_edges_us` for transmission obtained by dividing sample counts by open-beam counts. Use N+1 edges in the same order as the N observations. Passing `times_us=None` takes the bin midpoints. With edges, `fit.bin_averaged` is true. Without edges the model evaluates each supplied time as a point.
-
-The default incident flux is constant per microsecond of flight time. Supply `incident_flux=[(time_us, rate), ...]` to weight the detector-bin average by the incident spectrum. Times are on the detector clock before broadening. Rates are linearly interpolated, with constant endpoint values. The overall rate scale cancels in the ratio.
-
-For the two-resonance, 296 K example below, point-mode bias on noise-free bin-integrated data increases with bin width. Values depend on the line shapes, instrument and fit weights.
-
-| Bin width (µs) | Temperature bias (K) | Fe-56 density bias | F-19 density bias |
-|---:|---:|---:|---:|
-| 0.125 | +0.84 | -0.010% | -0.035% |
-| 0.25 | +3.03 | -0.043% | -0.120% |
-| 2 | +207.13 | -2.769% | -6.331% |
-
-A counts map returns a usable fit for a pixel that stops at round-off, but counts that pixel in neither `n_converged` nor `n_failed`.
-
-For both fitting paths, `bound_parameters` lists the names of free parameters that ended at a lower or upper bound. They have no standard error. When `errors_conditional` is true, the other errors assume those parameters are held at the reported values. These fields also appear on replayed pixels, analysis reports and in calibration statistics.
-
-`degrees_of_freedom` subtracts every declared free parameter from the included bin count, including parameters at bounds or with zero sensitivity. The minimum is zero. Counts use one observation per informative sample and open-beam pair. Without detector background templates, pairs with both counts zero contribute no information.
-
-Unweighted transmission scales covariance by chi-square divided by the reported `degrees_of_freedom`. Standard errors use the square root of that factor. With zero degrees of freedom, scaled errors and standardized residuals are unavailable.
-
-### `TransmissionMap`
-
-`map_transmission` returns density and uncertainty maps in detector coordinates, per-pixel fits and errors, and a completion flag.
-
 ### `Calibration`
 
-`calibrate_transmission` and `calibrate_counts` return a pair of a calibration and a fit-statistics dictionary. Pass the calibration through the `calibration` keyword. Use `as_dict()` for JSON and `Calibration.from_dict()` to restore it.
+Use `report.calibration` from `analysis.calibrate` for later fits and maps. The calibration supports `as_dict()` and `Calibration.from_dict(record)`.
 
 ### `NexusData`
 
@@ -85,7 +57,7 @@ Returned by `load_nexus_histogram(...)` and `load_nexus_events(...)`.
 | `tof_edges_us` | `NDArray[float64] or None` | Measured TOF edges in microseconds, length `n_tof + 1`. |
 | `tof_centers_us` | `NDArray[float64] or None` | Measured TOF centers in microseconds, length `n_tof`. |
 | `flight_path_m` | `float or None` | Flight path from NeXus metadata when available. |
-| `dead_pixels` | `NDArray[bool_] or None` | Dead-pixel mask, `True` means dead. |
+| `pixel_mask` | `NDArray[bool_] or None` | Dead-pixel mask, `True` means dead. |
 | `n_rotation_angles` | `int` | Number of rotation angles in histogram input. |
 | `event_total`, `event_kept` | `int or None` | Event loader statistics. |
 
@@ -175,32 +147,21 @@ from the input group.
 
 ### Predictions on measured time bins
 
-Both predictors require a response. Supply Gaussian widths, a resolution object,
-a calibration or `family="none"` for no broadening.
-Both predictors evaluate the supplied parameters without fitting. For N bins,
-pass N+1 detector times in microseconds as `bin_edges_us`. Supply either
-`isotopes=[(ResonanceData, density), ...]` or `groups=[(IsotopeGroup, density), ...]`.
-Use areal densities in atoms/barn and supply `temperature_k` in kelvin for both predictors.
-Pass `t0_us` in microseconds and `flight_path_m` in metres, or supply a
-`calibration` containing the geometry and resolution.
+`analysis.predict_bins(dataset, isotopes, settings, expected_open=None, level=0)` evaluates the supplied parameters on measured time bins. Supply N+1 detector times in microseconds for N bins. Set the instrument and temperature on the settings or supply the instrument through `calibration`.
 
-`predict_binned_transmission(bin_edges_us, isotopes, *, refinement_level=0, ...)`
-returns a length-N array of dimensionless mean transmissions in input order.
+For transmission, the function returns a length-N array of dimensionless mean transmissions in input order.
 Every excluded bin has a NaN prediction. This includes bins starting at or
 before light arrival, bins outside the fit window and manually flagged bins.
 Edges may increase or decrease. The default weighting is uniform in time.
 Pass `incident_flux=[(time_us, rate), ...]` for a linearly interpolated
 relative rate on the detector clock. Quadrature levels range from 0 to 5.
 
-`predict_counts(bin_edges_us, expected_open, isotopes, *, refinement_level=0, ...)`
-requires increasing edges and returns expected counts in a `(2, N)` array,
+For counts the function requires increasing edges and returns expected counts in a `(2, N)` array,
 open beam first and sample second. Supply one nonnegative expected open count per bin before background.
 These expected counts also supply the default response weights. Quadrature levels range from 0 to 3.
 
-Supply the sample-to-open exposure ratio `c` or both `proton_charges=(sample_charge, open_beam_charge)`. Use `background` for a floor proportional to the beam. Add beam-independent backgrounds
-with `open_beam_background_shape` and `sample_background_shape` in counts
-per bin. Their respective multipliers, `open_beam_background_scale` and
-`sample_background_scale`, default to one.
+Supply the sample-to-open `exposure_ratio` or both `proton_charges=(sample_charge, open_beam_charge)` on the dataset. Set `settings.background` for a floor proportional to the beam.
+Supply beam-independent backgrounds in counts per bin through `settings.background_shapes`. The two multipliers in `settings.background_scales` default to one.
 
 ### Estimate a sample temperature
 
@@ -228,9 +189,9 @@ effective temperature.
 
 Temperature inputs, bounds, fitted values and map uncertainties use the
 [free-gas effective temperature](physics.md#doppler-broadening) in kelvin.
-The estimate key `temperature`, fields `temperature_k` and `temperature_map`,
-and their uncertainties share this definition. Reports record it in
-`provenance.temperature_model`. Older projects use the same kernel.
+The estimate key `temperature` and its standard error share this definition.
+Reports record it in
+`provenance.temperature_model`.
 
 Use `nereids.analysis` to keep selection, settings and the report together. Consult the [defaults](defaults.md) before migrating scripts. Supply measured geometry and set `settings.spectrum.temperature` explicitly. The example uses a time origin of zero and a 25 m path.
 
@@ -265,17 +226,13 @@ spectrum, fit, calibration or map report explains that low-count bias cannot
 be checked. On a transmission map,
 `region_fit.region_warning` carries the same warning when a regional fit is used.
 
-For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length, exposure_ratio=ratio)` or supply `proton_charges=(sample_charge, open_beam_charge)` instead of `exposure_ratio`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance. Compatibility maps materialize pixel fits on access. Their `errors` entries contain strings for failed pixels.
+For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length, exposure_ratio=ratio)` or supply `proton_charges=(sample_charge, open_beam_charge)` instead of `exposure_ratio`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. Pass a boolean inclusion mask to `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance.
 
 Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. Set `settings.reference.temperature_k` and supply one known density per component in `settings.reference.densities`. Explicit `(isotope, density)` pairs populate the corresponding entries. Calibration holds these values fixed independently of the sample settings. The resulting calibration dictionary uses the project record keys.
 
-Every fit, map and calibration requires an instrument response. Supply a calibration for a sample fit or map, specify a pulse, or choose `family="none"` for no broadening. In `nereids.analysis`, set `settings.instrument = "None"` for this choice. The report records it in `provenance.settings.instrument`. Selecting `family="gaussian"` requires at least one positive width among `delta_t_us` (µs), `delta_l_m` (m) and `delta_e_us` (µs), or the equivalent three entries in `shape`.
+Set `settings.instrument = a.measured_response(table)` to hold a measured kernel fixed. Set `settings.instrument = "None"` for no broadening. A Gaussian response takes three parameters for timing (µs), flight path (m) and decay (µs). For [reference calibration](resolution-calibration.md), vary at least one geometry or pulse parameter.
 
-During reference calibration, scalar values are starting points. Time origin varies by ±10 µs and flight path by ±5%. To fit Gaussian timing, supply a positive starting width through `delta_t_us` or `shape=(time, path, decay)`, with or without `family="gaussian"`. Time width varies from 0 to 20 µs. Path width and decay stay fixed unless given explicit bounds. A held time width may be zero when another Gaussian width is positive. For `family="tabulated"`, supply a table. The default `shape=(1, 0)` starts from the measured table. Scale varies from 0.1 to 10 and exponent from −1 to 1.
-
-A bare `resolution=` object or `family="fixed"` holds the kernel. In `a.calibrate`, an existing calibration supplies the held kernel and the energy selection scale. Time origin and flight path start from the dataset. Any explicit geometry or pulse triple `(start, lower, upper)` holds all companion scalars. Three equal values pin that parameter. At least one geometry or pulse parameter must vary. Both paths accept `family="moderator"` with six starting values for the [moderator pulse](resolution-calibration.md#ikeda-carpenter-analytical-moderator-model). Optional `grid` sets the energy bounds and synthesis counts.
-
-`map_counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset or map call to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source` (`explicit` or `charges`). Counts fits, calibrations and maps require both proton charges or an explicit `c` ratio, which takes precedence. Use `c=1.` for equal exposures. Pre-normalized transmission requires neither. When used, invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
+`Dataset.counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source`. Supply both proton charges or an explicit `exposure_ratio`, which takes precedence. Use `exposure_ratio=1.` for equal exposures. Invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
 
 The module also exposes `predict`, `detectability` and `energy_grid`.
 
@@ -318,53 +275,6 @@ retained detector centres. Bins use their time midpoints. The comparison
 does not average over bins, fold the instrument response or refit the data.
 It leaves the original report and its uncertainty estimates unchanged.
 
-## Single-Spectrum Fitting
-
-### Transmission Data
-
-```python
-fit = nereids.fit_transmission(times_us, transmission, sigma, [(isotope, 0.001)],
-                              family="none", t0_us=0., flight_path_m=25., temperature_k=300.)
-```
-
-`times_us` contains measured detector times. Supply a positive finite standard deviation for every included observation. Pass `excluded` to mask observations. For ordinary fits scalar parameters are fixed. A triple gives the initial value, lower bound and upper bound for a varied coefficient.
-
-### Raw Counts
-
-```python
-result = nereids.fit_counts(
-    sample_counts, open_beam_counts, bin_edges_us, [(u238, 0.0005)],
-    family="none", temperature_k=293.6, flight_path_m=flight_path_m, t0_us=t0_us, c=sample_charge / open_beam_charge,
-)
-```
-
-Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Each bin has an independent incident count profiled from both arms. The response average includes the normalized transmission and the additive floor. `CountsFit.background` holds the five floor coefficients and `fitted_background` holds the open and sample count-template multipliers.
-
-Check `CountsFit.termination` or the counts calibration statistics key `termination`.
-A stationary score gives `"stationary"`. A stop at deviance round-off before score convergence gives `"roundoff"` and retains the estimates.
-For a map, `fits[row, column]` retains that result, `converged_map` is false and `errors` has no entry for it.
-The analysis fit report describes this stop as “Deviance reached round-off before convergence”.
-Transmission fits that converge report `"statistical"` or `"step_size"`.
-
-When neither search can find an improving step, a fit or calibration can return `"roundoff"` with the current estimates and covariance. The optional `stop_message` says “Search stopped before convergence” and reports the estimated distance to the optimum in standard errors. It takes the larger of the bounded Fisher or Gauss–Newton estimate and a secant estimate from the slopes at both ends of that step. A step that rounds to zero or fails to reduce its downhill slope leaves the search error in place. The estimate is local and can miss a flat region with a much better fit farther away. The limit is 0.01 standard errors, equivalent to a predicted gain of 5e-5 in half the statistic. A valid trial must limit loss to both 5e-5 and the predicted gain plus a rounding allowance. If the full step overshoots, its loss can instead be covered by the reversed endpoint slope plus rounding, provided the initial downhill slope is at most 5e-5 and a shorter trial at the secant minimum passes both loss limits. A singular matrix, a missing sensitivity or a statistic above 5e-5 divided by machine epsilon leaves the search error in place. A retained map pixel counts toward `n_total` and contributes to neither `n_converged` nor `n_failed`.
-
-`CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. On both paths, sample fit uncertainties exclude uncertainty in the calibration used for the fit. The `roles` field gives the row and column order of the full covariance matrix. Rows and columns without estimated uncertainty contain NaN. Roles use one-based parameter numbers and both fits label bounds as `free`, `fixed`, `lower`, or `upper`. Per-pixel failures are exception objects. Both fits report `statistic` and `degrees_of_freedom`. The statistic is the Poisson deviance (twice `half_deviance`) for counts and raw χ² for transmission. Maps expose `statistic_map` and `degrees_of_freedom_map`. Transmission’s `chi_squared_map` contains raw χ². Configuration and fit failures raise `CountsFitError`.
-
-| Option | Meaning |
-|--------|---------|
-| `groups`, `initial_densities` | Fit one density per isotope group with fixed member fractions. |
-| `density_bounds`, `density_free` | Bounds and fit flags in component order. |
-| `temperature_k` | Required temperature in kelvin. Use 0 explicitly for no Doppler broadening. |
-| `fit_temperature` | Fit temperature from the supplied `temperature_k` start. |
-| `incident_flux` | Optional detector-clock pairs of time in microseconds and nonnegative relative rate. |
-| `uniform_flux=True` | Use a flat rate for the response average. Omit `incident_flux` with this option. |
-| `background` | Five [transmission background coefficients](physics.md#poisson-kl-divergence) in order. Each is a fixed value or (initial, lower, upper). All default to fixed zero. |
-| `open_beam_background_shape`, `sample_background_shape` | Additive background counts per measured bin for each arm. |
-| `open_beam_background_scale`, `sample_background_scale` | A fixed multiplier or (initial, lower, upper) for the corresponding template. Both default to one. |
-| `fit_b0`, `baseline` | Fit sample normalization and configure the quadratic baseline in log energy. |
-| `excluded` | One boolean per detector bin. True excludes both arms. |
-| `flight_path_m`, `t0_us`, `resolution` | Fixed instrument calibration. A resolution object supplies its own flight path. |
-
 ### Pre-origin limits
 
 For each measured bin, `pre_origin_limit` bounds the fraction of the response
@@ -384,10 +294,8 @@ report `max_pre_origin_fraction`.
 
 Counts and transmission fits and maps leave density unbounded by default.
 A negative estimate can be consistent with zero or indicate a poor fit.
-For a single component, pass `density_bounds=[(0., None)]` to impose a zero
-lower bound. For multiple components, supply one pair per component and use
-`(None, None)` to leave a component unbounded. A zero lower bound can raise
-the mean of a weak component by collecting negative fluctuations at zero.
+Set `settings.spectrum.groups[i].density = a.Param.free(start, 0., None)` to impose a zero lower bound on component `i`.
+A zero lower bound can raise the mean of a weak component by collecting negative fluctuations at zero.
 
 With no open counts in any included bin, a density without a lower bound
 has no finite estimate. With no sample counts and a nonnegative additive
@@ -396,7 +304,7 @@ nonnegative constant normalization and nonnegative background also require
 some positive transmission for an unbounded upper density. These fits fail
 and maps leave the estimate missing. Individual empty bins are allowed.
 
-When pixel uncertainties come from the observed sample and open counts, downward transmission fluctuations receive more weight. The resulting upward density bias can be of order √(bins / open counts per bin) standard errors per pixel. Use `map_counts` on the raw counts to avoid this bias in low-count maps and in averages over many pixels.
+When pixel uncertainties come from the observed sample and open counts, downward transmission fluctuations receive more weight. The resulting upward density bias can be of order √(bins / open counts per bin) standard errors per pixel. Use `analysis.map` on the raw counts to avoid this bias in low-count maps and in averages over many pixels.
 
 Mean density pull (sample SD) across 256 pixels, with 240 bins, seed 1947 and both densities free. Each pair of fits uses the same ratios. Pull is fitted minus true density, divided by the reported standard error.
 
@@ -406,76 +314,12 @@ Mean density pull (sample SD) across 256 pixels, with 240 bins, seed 1947 and bo
 | 16,000 | +0.121 (1.083) | −0.075 (1.086) | +0.202 (0.986) | +0.048 (0.983) |
 | 64,000 | +0.066 (0.959) | −0.030 (0.957) | +0.052 (1.064) | −0.026 (1.065) |
 
-### Pre-Normalized Transmission Cubes
-
-```python
-result = nereids.map_transmission(times_us, transmission_cube, sigma_cube, [(isotope, 0.001)],
-                                 family="none", temperature_k=293.6, t0_us=0., flight_path_m=25., dead_pixels=dead)
-```
-
-### Raw Count Cubes
-
-```python
-result = nereids.map_counts(
-    sample_counts_3d, open_beam_counts_3d, bin_edges_us,
-    [(u238, 0.0005)], family="none", temperature_k=293.6, flight_path_m=flight_path_m, t0_us=t0_us, c=charge_ratio,
-)
-```
-
-`CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. Each pixel profiles its own beam. Response weights use the summed open counts from included pixels at each time, divided by bin width. A single fit or calibration uses its own open counts by default. The rate is interpolated linearly between included bin midpoints on the detector clock and held constant at the ends. The observed beam is already broadened. This weighting is exact when the beam is smooth across a resolution width.
-
-`flux_weighting` reports `open`, `pooled_open`, `explicit` or `uniform`. A bin with zero integrated weight uses a uniform response average and stays in the likelihood. See `uniform_fallback_bins` or `uniform_fallback_bins_map`. Each included bin contributes one signed square root of deviance to `residuals`. Degrees of freedom count included bins with positive combined counts (all included bins with a count template on either arm) minus all free parameters after profiling. At a few counts per bin, deviance per degree of freedom need not be near one.
-
-Grid refinement compares predictions on adjacent grids. The normalized
-prediction change uses the largest retained bin difference in noise units,
-with an absolute tolerance floor. A bin passes at 0.1 noise standard
-deviations or an absolute transmission change of 0.00001. For Poisson
-counts, use twice the absolute difference of the square roots of the
-expected counts. Scale the absolute tolerance by the predicted open beam
-and, for the sample, by the exposure ratio.
-
-`max_grid_shift` reports the larger of the normalized prediction change and
-the estimated parameter shift in standard errors. The parameter term is a
-local linear estimate for identified interior parameters. Unweighted
-transmission fits use the square root of reduced χ² as the noise scale
-when residual degrees of freedom are positive. Otherwise the scale is one.
-A zero residual scale leaves only the absolute bin test.
-
-The limit is 0.1. Without an identified interior parameter the spectrum
-check still runs, but a successful fit reports `None`. If every varied
-parameter reaches a bound, the fit runs on at least one finer grid.
-
-Map replay without observations returns predicted transmission. Supply the dataset to recover expected counts and residuals.
-
-Single fits and calibrations accept `max_iter` and `progress(done, total, statistic)`. The [defaults table](defaults.md) gives the iteration limits. The budget covers all grid levels. At the initial estimate, `done` is zero. Each subsequent report gives the cumulative iteration count, the iteration limit and the current chi-square or Poisson deviance. Returning true cancels the fit. Callback exceptions propagate to the caller.
-
 Catch `FitDidNotConverge` to inspect a stopped fit. Its subclasses `CountsDidNotConverge` and `TransmissionDidNotConverge` inherit `summary` and `detail` from `AnalysisError`. Its `parameters`, `parameter_names`, and `active_bounds` use the same parameter order. The exception also carries `statistic`, `iterations`, `moving` (names of parameters that changed in the last accepted step), and `cancelled`. A true `no_progress` means the solver exhausted its feasible descent steps. The `refinement_level` identifies the quadrature at the returned point. Transmission stops also list parameters with zero sensitivity in `insensitive` when descent fails. A counts error involving an invalid bin carries `arm`, `bin` (zero-based), `time_us` (measured midpoint), `quantity`, and `value`.
-
-For an iteration budget $M$ and $p$ free parameters, the following bounds include grid checks and evaluations at the starting and final estimates.
-
-| Path | Predictions | Jacobians |
-|---|---:|---:|
-| Transmission | $(42+p)(M+6)+30$ | $(1+p)(M+6)+12$ |
-| Counts fitting | $224(M+4)+13$ | $112(M+4)+8$ |
-| Counts calibration | $128(M+4)+13$ | $113(M+4)+8$ |
-
-Transmission can refine through six grid levels and counts through four. Counts calibration tries up to sixteen trust-region predictions before the line search. For $g$ free instrument parameters, a transmission Jacobian adds at most $3g$ prediction sweeps per included segment and a counts calibration Jacobian adds at most $4g$. The cost of each sweep depends on the material and grid.
-
-For maps and counts calibration, `threads` (`settings.threads` in `nereids.analysis`) overrides `RAYON_NUM_THREADS`. With both unset, the worker limit is one fewer than the available logical CPUs, clamped to 1–4. Numerical results are identical for any worker count.
-
-Maps use at most one worker per selected pixel and per available logical CPU. Counts calibration uses one worker below 1,024 bins. Larger spectra use up to four workers, limited by the number of free geometry and pulse parameters. Read `threads_used` on map and calibration reports or in the statistics dictionary returned by `calibrate_counts`.
-
-In `nereids.analysis`, set `settings.max_iterations` on the fit settings and pass the callback to `fit` or `calibrate`. Maps apply the budget to each fit. For a failed pixel, `map_counts` and `map_transmission` provide a message in `errors[row, column]`. Call `report.pixel(row, column)` on an analysis map to inspect the exception. For a saved map without the last iterate, a convergence failure raises `FitDidNotConverge` with `statistic=None`.
-
-Map fits have empty predicted spectra by default. Pass `keep_map_spectra=True` to retain `expected_open` and `expected_sample` per pixel.
-For maps, `progress(done, total, statistic)` receives completed and total pixels with `statistic=None`. Returning true cancels before the next pixel. The convenience map functions also accept two-argument callbacks. Partial maps have `complete=False` and retain completed pixels.
-
-Shape contract:
-
+In `nereids.analysis`, set `settings.max_iterations` on the fit settings and pass the callback to `fit` or `calibrate`. Maps apply the budget to each fit. Call `report.pixel(row, column)` on an analysis map to inspect the exception. For a saved map without the last iterate, a convergence failure raises `FitDidNotConverge` with `statistic=None`.
 - `sample_counts_3d`, `open_beam_counts_3d`, `transmission_3d`, and
   `uncertainty_3d` use shape `(n_energy, height, width)`.
 - `times_us` has one entry per transmission plane. Counts require one more time-bin edge than the number of count planes.
-- `dead_pixels`, when supplied, uses shape `(height, width)` with `True`
+- `pixel_mask`, when supplied, uses shape `(height, width)` with `True`
   marking pixels to skip.
 
 ## Pixel Masks
@@ -487,7 +331,7 @@ handle them), and coverage/thickness inhomogeneity is a model concern, not a
 masking concern.  Downstream, a masked pixel is hard-excluded — never
 fitted, `NaN` in the result maps.  Masks are `(height, width)` boolean
 arrays, `True` = exclude, and feed directly into
-`map_transmission(dead_pixels=...)` or `map_counts(dead_pixels=...)`.
+`Dataset.counts` or `Dataset.transmission` as `pixel_mask`.
 
 ```python
 # Recommended entry point: dead ∪ hot over sample AND open beam.
@@ -498,8 +342,11 @@ dead = nereids.detect_dead_pixels(sample)             # exactly zero in every TO
 hot  = nereids.detect_hot_pixels(sample, k_mad=6.0)   # railed/hot point defects
 gone = nereids.detect_dead_pixels_chunked([chunk_a, chunk_b])  # intermittent deadness
 
-result = nereids.map_transmission(times_us, cube, uncertainty, isotopes,
-                                  temperature_k=293.6, calibration=calibration, dead_pixels=mask)
+data = a.Dataset.transmission(cube, uncertainty, times_us=times_us, pixel_mask=mask,
+                              t0_us=calibration.t0_us, flight_path_m=calibration.flight_path_m)
+settings = a.defaults.fit(data, isotopes)
+settings.spectrum.temperature = a.Param.fixed(293.6)
+result = a.map(data, a.Selection.region([]), isotopes, settings, calibration=calibration)
 ```
 
 ### `detect_bad_pixels(sample, open_beam=None, hot_k_mad=6.0)`
@@ -686,3 +533,9 @@ reference and any affected sections of this curated page should be reviewed
 in the same PR.
 
 This page does not execute notebooks or compile-test Python snippets.
+
+### Existing result objects
+
+`CountsFit`, `CountsMap`, `TransmissionFit` and `TransmissionMap` remain
+importable from `nereids` for code that constructs or checks existing results.
+New calls to `analysis.fit` and `analysis.map` return `FitReport` and `MapReport`.

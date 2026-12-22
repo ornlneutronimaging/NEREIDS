@@ -188,12 +188,15 @@ transmission = nereids.forward_model(
 trans_3d = transmission[:, None, None] * np.ones((1, 4, 4))  # (n_e, ny, nx)
 sigma_3d = np.full_like(trans_3d, 0.01)
 times_us = [nereids.energy_to_tof(e, 25.) for e in energies]
-result = nereids.map_transmission(
-    times_us, trans_3d, sigma_3d, [(u238, 0.005), (fe56, 0.01)],
-    family="none", t0_us=0., flight_path_m=25., temperature_k=293.6,
-)
+from nereids import analysis as a
 
-print(f"Converged: {result.n_converged}/{result.n_total} pixels")
+data = a.Dataset.transmission(trans_3d, sigma_3d, times_us=times_us, t0_us=0., flight_path_m=25.)
+materials = [(u238, 0.005), (fe56, 0.01)]
+settings = a.defaults.fit(data, materials)
+settings.instrument = "None"
+settings.spectrum.temperature = a.Param.fixed(293.6)
+result = a.map(data, a.Selection.region([]), materials, settings)
+print(result.status_counts.as_dict())
 ```
 
 See the [examples/notebooks/](examples/notebooks/) directory for 19 tutorial

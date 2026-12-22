@@ -528,6 +528,30 @@ def calibrate(dataset, selection, reference, settings=None, progress=None, *, ca
                              detected_count=dataset.detected_count, exposure_source=dataset.exposure_source)
 
 
+def measured_response(resolution):
+    """Use a tabulated or moderator response without varying its shape."""
+    return {"Measured": _native._resolution(resolution)}
+
+
+def predict_bins(dataset, isotopes, settings=None, expected_open=None, *, level=0, calibration=None):
+    """Predict binned transmission or paired open and sample counts in acquisition order.
+
+    Supply expected open counts before background for counts predictions. Grid levels range from
+    zero to three for counts and zero to five for transmission. Excluded bins return NaN.
+    """
+    if settings is None:
+        isotopes = list(isotopes)
+        settings = defaults.fit(dataset, isotopes)
+    counts = (settings.get("path") if isinstance(settings, dict) else settings.path) == "Counts"
+    if counts and expected_open is None:
+        raise _input("Supply expected open counts before background.")
+    prediction = ([] if expected_open is None else expected_open, level)
+    values, provenance = _run("predict", dataset, Selection.pixel(0, 0), isotopes,
+                              settings, calibration, None, prediction)
+    result = _restore_prediction(np.asarray(values), provenance)
+    return result.reshape(2, -1) if counts else result
+
+
 def predict(energies, isotopes=None, **kwargs):
     groups = []
     if kwargs.get("groups") is not None:

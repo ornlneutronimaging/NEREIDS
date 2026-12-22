@@ -8,6 +8,7 @@ import json
 
 import numpy as np
 import nereids as nr
+from nereids import analysis as a
 
 beam = nr.load_nexus_histogram("beam.h5")
 ref = nr.load_nexus_histogram("reference.h5")
@@ -17,41 +18,49 @@ for run in [ref, sample]:
     nr.require_matching_edges(edges, run.tof_edges_us)
 ```
 
-Every fit, map and calibration needs a response. This synthetic iron example explicitly chooses no broadening for the reference and uses the resulting calibration for both maps. For measured data, load the material evaluation with `nr.load_endf_file` or `nr.load_endf`. Supply each reference density in atoms/barn and the reference temperature in kelvin. Both are required and held fixed during calibration. Sample fit starting values are independent. Scalar geometry starts a calibration with the [shared bounds](defaults.md). An explicit triple sets a start, lower bound and upper bound and holds companion scalars constant.
+Every fit, map and calibration needs a response. This synthetic iron example explicitly chooses no broadening for the reference and uses the resulting calibration for both maps. For measured data, load the material evaluation with `nr.load_endf_file` or `nr.load_endf`. Supply each reference density in atoms/barn and the reference temperature in kelvin. Both are required and held fixed during calibration. Sample fit starting values are independent.
 
 ```python
 iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
 reference = [(iron, .00015)]
-cal, statistics = nr.calibrate_counts(
-    ref.counts.sum(axis=(1, 2)), beam.counts.sum(axis=(1, 2)), edges, reference,
-    flight_path_m=beam.flight_path_m, t0_us=(.02, -.25, .25), temperature_k=0., c=1., family="none",
-)
+data = a.Dataset.counts(ref.counts.sum(axis=(1, 2)), beam.counts.sum(axis=(1, 2)), edges,
+                        flight_path_m=beam.flight_path_m, t0_us=.02, exposure_ratio=1.)
+settings = a.defaults.calibration(data, reference)
+settings.reference.temperature_k = 0.
+settings.spectrum.temperature = a.Param.fixed(0.)
+settings.instrument = "None"
+settings.time_zero_us = a.Param.free(.02, -.25, .25)
+settings.flight_path_m = a.Param.fixed(beam.flight_path_m)
+cal = a.calibrate(data, a.Selection.pixel(0, 0), reference, settings).calibration
 Path("calibration.json").write_text(json.dumps(cal.as_dict(), allow_nan=False))
 geometry = nr.Calibration.from_dict(json.loads(Path("calibration.json").read_text()))
 ```
 
-Both fitting paths accept this calibration. Supply the free-gas effective temperature in kelvin for each map, even when using a calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `background` for beam that bypasses the sample. The five coefficient planes in `counts_map.background_maps` have shape (5, row, column). Raw counts remain in increasing detector-time order with shape (bin, row, column). Supply the sample-to-beam exposure ratio `c` for each pair, here `1.` for equal exposures, or pass `proton_charges=(sample_charge, beam_charge)`. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
+Both fitting paths accept this calibration. Supply the free-gas effective temperature in kelvin for each map, even when using a calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `background` for beam that bypasses the sample. The five coefficient planes in `counts_map.estimates` have shape (5, row, column). Raw counts remain in increasing detector-time order with shape (bin, row, column). Supply the sample-to-beam exposure ratio `exposure_ratio` for each pair, here `1.` for equal exposures, or pass `proton_charges=(sample_charge, beam_charge)`. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `a.fit`.
 
 ```python
 material = [(iron, .00012)]
-counts_map = nr.map_counts(sample.counts, beam.counts, edges, material, calibration=geometry,
-                           temperature_k=0., c=1.)
+def density_map(data):
+    settings = a.defaults.fit(data, material)
+    settings.spectrum.temperature = a.Param.fixed(0.)
+    return a.map(data, a.Selection.region([]), material, settings, calibration=geometry)
+
+axis = dict(flight_path_m=geometry.flight_path_m, t0_us=geometry.t0_us)
+counts_map = density_map(a.Dataset.counts(sample.counts, beam.counts, edges, exposure_ratio=1., **axis))
 ```
 
-For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use the bin-center times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `calibrate_transmission`.
+For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use the bin-center times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `a.calibrate`.
 
 ```python
 transmission, sigma = nr.normalize(sample.counts, beam.counts, 1., 1.)
 times = (edges[1:] + edges[:-1]) / 2
-transmission_map = nr.map_transmission(times, transmission, sigma, material,
-                                        calibration=geometry, temperature_k=0.)
+transmission_map = density_map(a.Dataset.transmission(transmission, sigma, times_us=times, **axis))
 
 for result in [counts_map, transmission_map]:
-    for y, x in np.ndindex(result.converged_map.shape):
-        if result.converged_map[y, x]:
-            print(y, x, result.density_maps[0, y, x], result.uncertainty_maps[0, y, x])
+    density = result.estimates["density of Fe-56"]
+    for y, x in np.ndindex(result.status.shape):
+        if result.fitted[y, x]:
+            print(y, x, density.value[y, x], density.standard_error[y, x])
         else:
-            print(y, x, result.errors[y, x])
+            print(y, x, result.status[y, x])
 ```
-
-The first map index selects the isotope or group. Densities and their one-standard-deviation uncertainties are in atoms/barn. Inspect the convergence mask before using either value. Masked pixels have no fit.

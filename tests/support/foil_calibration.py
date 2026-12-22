@@ -6,6 +6,7 @@ from functools import lru_cache
 
 import numpy as np
 import nereids
+from nereids import analysis as a
 from scipy.optimize import least_squares
 
 
@@ -19,7 +20,7 @@ class Objective:
         self.sigma = np.sqrt(self.ratio * (1 + self.ratio) / self.open)
         levels = list(map(tuple, data["levels"]))
         material = nereids.create_resonance_data(73, 181, 179.4, 7.64, levels)
-        self.common = dict(isotopes=[(material, 0.000704)], fix_densities=True, temperature_k=296.)
+        self.materials = [(material, 0.000704)]
         self.observed = np.r_[self.open, self.sample].astype(float)
         self.start = np.array(data["start"], dtype=float)
         self.lower, self.upper = map(np.array, data["bounds"])
@@ -31,15 +32,22 @@ class Objective:
     @lru_cache(maxsize=8)
     def evaluate(self, point):
         t0, path, width, decay = point[:4]
-        geometry = dict(t0_us=t0, flight_path_m=path, delta_t_us=width, delta_e_us=decay)
+        geometry = dict(t0_us=t0, flight_path_m=path)
+        if self.paired:
+            flux = list(zip((self.edges[1:] + self.edges[:-1]) / 2, self.open / np.diff(self.edges)))
+            data = a.Dataset.counts(self.sample, self.open, self.edges, incident_flux=flux,
+                                    exposure_ratio=1., **geometry)
+        else:
+            data = a.Dataset.transmission(self.ratio, self.sigma, bin_edges_us=self.edges, **geometry)
+        settings = a.defaults.fit(data, self.materials)
+        settings.spectrum.groups[0].density = a.Param.fixed(self.materials[0][1])
+        settings.spectrum.temperature = a.Param.fixed(296.)
+        settings.instrument = {"Gaussian": [a.Param.fixed(v) for v in (width, 0., decay)]}
         if not self.paired:
-            mu = nereids.predict_binned_transmission(self.edges, refinement_level=self.level,
-                                                    **self.common, **geometry)
+            mu = a.predict_bins(data, self.materials, settings, level=self.level)
             return (self.ratio - mu) / self.sigma
-        _, r = nereids.predict_counts(self.edges, np.ones_like(self.open), c=1.0, refinement_level=self.level,
-                                      incident_flux=list(zip((self.edges[1:] + self.edges[:-1]) / 2,
-                                                             self.open / np.diff(self.edges))),
-                                      normalization=(point[-1], 0., 0.), **self.common, **geometry)
+        settings.spectrum.normalization = [a.Param.fixed(v) for v in (point[-1], 0., 0.)]
+        _, r = a.predict_bins(data, self.materials, settings, np.ones_like(self.open), level=self.level)
         beam = (self.open + self.sample) / (1 + r)
         mu = np.r_[beam, r * beam]
         occupied = self.observed > 0

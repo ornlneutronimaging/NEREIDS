@@ -587,23 +587,6 @@ def apply_resolution(
 def beer_lambert(cross_sections: NDArray[np.float64], thickness: float) -> NDArray[np.float64]:
     """Beer-Lambert transmission: T = exp(-thickness * sigma)."""
     ...
-def calibrate_counts(
-    sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, *, t0_us: float | tuple[float, float, float],
-    flight_path_m: float | tuple[float, float, float] | None=None, family: str | None=None, shape=None,
-    grid: tuple[float, float, int, int] | None=None, width_reference_ev: float=1.0, background: list[float | tuple[float, float, float]] | None=None,
-    open_beam_background_shape: ArrayLike | None=None,
-    open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
-    sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, int, float], bool] | None=None, threads: int | None=None, **kwargs: Any,
-) -> tuple[Calibration, dict[str, Any]]:
-    """Fit an instrument to reference counts on measured time-bin edges."""
-    ...
-def calibrate_transmission(
-    times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
-) -> tuple[Calibration, dict[str, Any]]:
-    """Fit energy scale and resolution to a reference of known density and free-gas effective temperature."""
-    ...
 def create_resonance_data(
     z: int, a: int, awr: float, scattering_radius: float, resonances: list[tuple[float, float, float, float]],
     target_spin: float = 0.0, l_groups: list[tuple[int, list[tuple[float, float, float, float]]]] | None = None,
@@ -641,29 +624,6 @@ def element_symbol(z: int) -> str | None:
     ...
 def energy_to_tof(energy_ev: float, flight_path_m: float) -> float:
     """Convert energy (eV) to time-of-flight (μs)."""
-    ...
-def predict_counts(bin_edges_us, expected_open, isotopes=None, *, refinement_level=0,
-                   background=None, open_beam_background_shape=None, open_beam_background_scale=1.,
-                   sample_background_shape=None, sample_background_scale=1., **kwargs) -> np.ndarray:
-    """Predict the open and sample count spectra at the supplied beam and geometry."""
-    ...
-def predict_binned_transmission(bin_edges_us, isotopes=None, *, refinement_level=0, **kwargs) -> np.ndarray:
-    """Predict the mean transmission in each detector bin at the supplied geometry."""
-    ...
-def fit_counts(
-    sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, *, background: list[float | tuple[float, float, float]] | None=None,
-    open_beam_background_shape: ArrayLike | None=None,
-    open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
-    sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
-) -> CountsFit:
-    """Fit paired one-dimensional count spectra in increasing detector-time order."""
-    ...
-def fit_transmission(
-    times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, float], bool] | None=None, **kwargs: Any,
-) -> TransmissionFit:
-    """Fit a transmission spectrum with its measured standard deviations."""
     ...
 def forward_model(
     energies: NDArray[np.float64], isotopes: list[tuple[ResonanceData, float]] | None = None,
@@ -713,22 +673,6 @@ def load_tiff_folder(
     ...
 def load_tiff_stack(path: str, pixel_policy: str = 'reject') -> NDArray[np.float64]:
     """Load a multi-frame TIFF file in (frame, row, column) order."""
-    ...
-def map_counts(
-    sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, *, dead_pixels: ArrayLike | None=None, progress: Callable[[int, int, None], bool] | Callable[[int, int], bool] | None=None, keep_map_spectra: bool=False,
-    background: list[float | tuple[float, float, float]] | None=None,
-    open_beam_background_shape: ArrayLike | None=None,
-    open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
-    sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, **kwargs: Any,
-) -> CountsMap:
-    """Fit paired cubes with axes (time bin, row, column)."""
-    ...
-def map_transmission(
-    times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike | None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, int, None], bool] | Callable[[int, int], bool] | None=None, **kwargs: Any,
-) -> TransmissionMap:
-    """Fit a (time, row, column) cube with optional progress and cancellation."""
     ...
 def natural_abundance(z: int, a: int) -> float | None:
     """Get the natural isotopic abundance for a specific isotope."""

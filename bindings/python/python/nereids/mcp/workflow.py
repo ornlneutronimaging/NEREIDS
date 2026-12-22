@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import nereids
 from nereids.analysis import SpectrumData, _json, defaults, fit, map as fit_map
-from nereids._adapters import detector_selection, prepare, legacy_fit, legacy_map
+from .settings import detector_selection, inputs, _role, _policy
 
 from .manifest import (
     _array_stats,
@@ -161,20 +161,19 @@ def _safe_npz_key(name: str) -> str:
 
 
 def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
-    densities = np.asarray(result.densities, dtype=float)
-    uncertainties = np.asarray(result.uncertainties, dtype=float)
+    groups = result.provenance.settings.spectrum.groups
+    estimates = {_role(e.name, groups): e.value for e in result.estimates}
+    termination = _policy["termination"][result.termination]
     entries = []
     for i, name in enumerate(names):
         entries.append(
             {
                 "isotope": name,
-                "density_atoms_per_barn": _finite_float_or_none(densities[i]),
-                "uncertainty_atoms_per_barn": _finite_float_or_none(uncertainties[i])
-                if i < len(uncertainties)
-                else None,
+                "density_atoms_per_barn": _finite_float_or_none(result.estimates[i].value),
+                "uncertainty_atoms_per_barn": result.estimates[i].standard_error,
             }
         )
-    provenance = result._report.provenance.as_dict()
+    provenance = result.provenance.as_dict()
     summary: dict[str, Any] = {
         "density_fits": entries,
         "bound_parameters": result.bound_parameters,
@@ -182,30 +181,30 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         "provenance": provenance,
         "scattering_limit": provenance["scattering_limit"],
         **({"stop_message": result.stop_message} if getattr(result, "stop_message", None) else {}),
-        "termination": result.termination,
-        "converged": result.termination != "roundoff",
+        "termination": termination,
+        "converged": termination != "roundoff",
         "iterations": int(result.iterations),
-        "refinement_level": result.refinement_level,
-        "max_grid_shift": result.max_grid_shift,
-        "temperature_k": None
-        if result.temperature_k is None
-        else _finite_float_or_none(result.temperature_k),
+        "refinement_level": result.grid.level,
+        "max_grid_shift": result.grid.max_shift,
+        "temperature_k": _finite_float_or_none(estimates["Temperature"]),
     }
     summary.update(exposure_source=result.exposure_source, detected_count=result.detected_count,
                    errors_scaled_by_residual_variance=getattr(result, "errors_scaled_by_residual_variance", False),
-                   statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
-                   reference_energy_ev=result.reference_energy_ev, background=result.background)
-    if hasattr(result, "half_deviance"):
-        summary["provenance"]["flux_weighting"] = result.flux_weighting
-        summary.update(flux_weighting=result.flux_weighting, uniform_fallback_bins=result.uniform_fallback_bins,
-                       half_deviance=result.half_deviance, fitted_background=result.fitted_background)
+                   statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=[estimates[f"Normalization({i})"] for i in range(3)],
+                   reference_energy_ev=result.reference_energy_ev, background=[estimates[f"Background({i})"] for i in range(5)])
+    if result.counts is not None:
+        summary["provenance"]["flux_weighting"] = result.provenance.flux_weighting
+        summary.update(flux_weighting=result.provenance.flux_weighting, uniform_fallback_bins=result.grid.uniform_fallback_bins,
+                       half_deviance=result.counts.half_deviance,
+                       fitted_background=[estimates.get(k) for k in ("OpenBackground", "SampleBackground")])
     else:
         if result.region_warning:
             summary["region_warning"] = result.region_warning
-        summary.update(undetermined=result.undetermined, dropped_infinite_sigma=result.dropped_infinite_sigma,
-                       bin_averaged=result.bin_averaged, chi_square=result.chi_square,
-                       reduced_chi_squared=result._report._reduced,
-                       t0_us=result.t0_us, flight_path_m=result.flight_path_m)
+        summary.update(undetermined=[k for e, k in zip(result.estimates, result.parameter_names or [e.name for e in result.estimates]) if e.name in result.undetermined],
+                       dropped_infinite_sigma=result.dropped_bins,
+                       bin_averaged=result.grid.bin_averaged, chi_square=result.statistic,
+                       reduced_chi_squared=result._reduced,
+                       t0_us=estimates["TimeZero"], flight_path_m=estimates["FlightPath"])
     return summary
 
 
@@ -297,8 +296,8 @@ def _inputs(base, manifest, spatial, max_pixels=None):
     options.setdefault("detected_pixels", meta.get("detected_dead_pixels", arrays.get("detected_dead_pixels")))
     selection, crop = detector_selection(values.shape, meta.get("roi") or config.get("roi"), max_pixels)
     components, names = _components(config, _get_isotope_entries(config, manifest["frontmatter"]), base)
-    args = prepare("map" if spatial else "fit", input_kind, values, other,
-                   edges if input_kind == "counts" else None, selection=selection, **(components | options))
+    args = inputs("map" if spatial else "fit", input_kind, values, other,
+                   edges if input_kind == "counts" else None, components | options, selection)
     return args, names, path, input_kind, edges, fit_config, keep, crop
 
 
@@ -311,21 +310,22 @@ def _fit_observations(args, *, spatial=False):
 
 def _process_single_spectrum(base, manifest, output_dir):
     args, names, data_path, *_ = _inputs(base, manifest, False)
-    result = legacy_fit(fit(*args))
+    result = fit(*args)
+    densities = result.estimates[:len(names)]
     energies, observed = _fit_observations(args)
     if output_dir is None:
         return {}
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
-    limit = result._report.provenance.scattering_limit
+    limit = result.provenance.scattering_limit
     np.savez_compressed(
         result_npz,
         **({"scattering_warning": limit.warning} if limit is not None else {}),
         energies_ev=energies,
         transmission=np.where(observed.missing, np.nan, observed.values),
         uncertainty=observed.uncertainty,
-        fitted_densities=np.asarray(result.densities),
-        density_uncertainties=np.asarray(result.uncertainties, dtype=float),
+        fitted_densities=np.asarray([e.value for e in densities]),
+        density_uncertainties=np.asarray([e.standard_error for e in densities], dtype=float),
         isotope_names=np.asarray(names),
     )
     summary = _fit_result_summary(result, names)
@@ -344,48 +344,68 @@ def _process_single_spectrum(base, manifest, output_dir):
 def _process_density_map(base, manifest, output_dir, max_pixels):
     args, names, path, input_kind, edges, fit_config, keep, crop = _inputs(base, manifest, True, max_pixels)
     data = args[0]
-    result = legacy_map(fit_map(*args), keep, data)
+    result = fit_map(*args)
     energies, _ = _fit_observations(args, spatial=True)
-    excluded = result._report.domain_excluded
+    excluded = result.domain_excluded
     if excluded.size and excluded.shape == energies.shape:
         energies[excluded] = np.nan
     if output_dir is None:
         return {}
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
+    groups = result.provenance.settings.spectrum.groups
+    planes = {_role(name, groups): plane for name, plane in result.estimates.items()}
+    converged = result.fitted & (result.termination != _policy["roundoff_code"])
+    errors = np.full(result.status.shape, "", dtype=object)
+    for pixel in zip(*np.nonzero(result.failed)):
+        try:
+            result.pixel(*pixel)
+        except nereids.AnalysisError as exc:
+            errors[pixel] = str(exc)
+
+    def estimate(role, field="value"):
+        if role not in planes:
+            return np.full(result.status.shape, np.nan)
+        return getattr(planes[role], field)
+
+    def stack(role, size, field="value"):
+        return [estimate(f"{role}({i})", field) for i in range(size)]
+
     arrays_to_save: dict[str, Any] = {
-        "statistic_map": result.statistic_map,
-        "status": result._report.status,
-        "degrees_of_freedom_map": result.degrees_of_freedom_map,
+        "statistic_map": result.statistic,
+        "status": result.status,
+        "degrees_of_freedom_map": np.where(result.fitted, result.degrees_of_freedom, np.nan),
         "energies_ev": energies,
-        "converged_map": np.asarray(result.converged_map),
-        "refinement_level_map": result.refinement_level_map,
-        "max_grid_shift_map": result.max_grid_shift_map,
-        "fit_errors": np.asarray([str(e) if e is not None else "" for e in result.errors.flat]).reshape(result.errors.shape),
+        "converged_map": converged,
+        "refinement_level_map": np.where(result.fitted, result.refinement_level, np.nan),
+        "max_grid_shift_map": result.max_shift,
+        "fit_errors": errors.astype(str),
         "isotope_names": np.asarray(names),
-        "temperature_model": result._report.provenance.temperature_model,
+        "temperature_model": result.provenance.temperature_model,
     }
-    if result._report.provenance.scattering_limit is not None:
-        arrays_to_save["scattering_warning"] = result._report.provenance.scattering_limit.warning
+    if result.provenance.scattering_limit is not None:
+        arrays_to_save["scattering_warning"] = result.provenance.scattering_limit.warning
     if input_kind == "transmission":
         arrays_to_save["bin_averaged"] = edges is not None
         if arrays_to_save["bin_averaged"]:
             arrays_to_save["bin_edges_us"] = edges
     if input_kind == "counts":
-        arrays_to_save.update(bin_edges_us=edges, half_deviance_map=result.half_deviance_map,
-                              uniform_fallback_bins_map=result.uniform_fallback_bins_map, flux_weighting=result.flux_weighting)
+        arrays_to_save.update(bin_edges_us=edges, half_deviance_map=result.half_deviance,
+                              uniform_fallback_bins_map=result.uniform_fallback_bins, flux_weighting=result.provenance.flux_weighting)
         if keep:
             for field in ("expected_open", "expected_sample"):
                 cube = np.full(data.values.shape, np.nan)
-                for y, x in zip(*np.nonzero(result._report.fitted)):
-                    cube[:, y, x] = getattr(result.fits[y, x], field)
+                for y, x in zip(*np.nonzero(result.fitted)):
+                    cube[:, y, x] = getattr(result.pixel(y, x, data).counts, field)
                 arrays_to_save[field] = cube
         if fit_config.get("fit_temperature"):
-            arrays_to_save.update(temperature_map=result.temperature_map,
-                                  temperature_uncertainty_map=result.temperature_uncertainty_map)
+            arrays_to_save.update(temperature_map=estimate("Temperature"),
+                                  temperature_uncertainty_map=estimate("Temperature", "standard_error"))
     else:
-        arrays_to_save["dropped_infinite_sigma_map"] = result.dropped_infinite_sigma_map
-        roles = result.undetermined_map
+        arrays_to_save["dropped_infinite_sigma_map"] = np.where(result.fitted, result.dropped_bins, np.nan)
+        roles = np.full(result.status.shape, None, dtype=object)
+        for p in zip(*np.nonzero(result.fitted)):
+            roles[p] = [k for k, v in planes.items() if not v.determined[p]]
         arrays_to_save["undetermined_map"] = np.array([json.dumps(v) for v in roles.flat]).reshape(roles.shape)
     region = args[1].Region[0]
     def crop_plane(plane):
@@ -396,7 +416,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
             arrays_to_save[key] = crop_plane(plane)
     density_stats = []
     for name, density_map, uncertainty_map in zip(
-        names, result.density_maps, result.uncertainty_maps
+        names, stack("Density", len(groups)), stack("Density", len(groups), "standard_error")
     ):
         key = _safe_npz_key(name)
         density_arr = crop_plane(density_map)
@@ -413,22 +433,23 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
 
     fit_param_stats = {}
     if input_kind == "counts" and "background" in fit_config:
-        arrays_to_save["background_map"] = crop_plane(result.background_maps)
+        arrays_to_save["background_map"] = crop_plane(np.stack(stack("Background", 5)))
         fit_param_stats["background"] = _array_stats(arrays_to_save["background_map"])
     if input_kind == "transmission":
         for key in ("background", "normalization", "temperature_k", "t0_us", "flight_path_m"):
             if key not in fit_config and not (key == "temperature_k" and fit_config.get("fit_temperature")) and not (key in ("t0_us", "flight_path_m") and fit_config.get("fit_energy_scale")):
                 continue
             size = {"background": 5, "normalization": 3}.get(key)
-            array = crop_plane(result._field(key, size))
+            role = {"temperature_k": "Temperature", "t0_us": "TimeZero", "flight_path_m": "FlightPath"}.get(key)
+            array = crop_plane(np.stack(stack(key.title(), size)) if size else estimate(role))
             arrays_to_save[key + "_map"] = array
             fit_param_stats[key] = _array_stats(array)
     status = arrays_to_save["status"]
-    counts = result._report.status_counts.as_dict()
-    counts["masked"] -= result._report.status.size - status.size
+    counts = result.status_counts.as_dict()
+    counts["masked"] -= result.status.size - status.size
     np.savez_compressed(result_npz, **arrays_to_save)
 
-    provenance = result._report.provenance.as_dict()
+    provenance = result.provenance.as_dict()
     summary: dict[str, Any] = {
         "mode": "density_map",
         "provenance": provenance,
@@ -437,7 +458,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         "exposure_source": result.exposure_source,
         "complete": result.complete,
         "threads_used": result.threads_used,
-        "errors_scaled_by_residual_variance": result._report.unweighted,
+        "errors_scaled_by_residual_variance": result.unweighted,
         "status_counts": counts,
         "input_kind": input_kind,
         "data_path": None if path is None else str(path),
@@ -445,15 +466,15 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         "energy_range_ev": [float(np.nanmin(energies)), float(np.nanmax(energies))],
         "n_energy": int(energies.size),
         "map_shape": list(status.shape),
-        "n_converged": int(result.n_converged),
-        "n_total": int(result.n_total),
-        "n_failed": int(result.n_failed),
+        "n_converged": int(converged.sum()),
+        "n_total": int(result.fitted.sum() + result.failed.sum()),
+        "n_failed": int(result.failed.sum()),
         "density_maps": density_stats,
         "crop": crop,
     }
     if input_kind == "counts":
-        summary["provenance"]["flux_weighting"] = result.flux_weighting
-        summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins_map))
+        summary["provenance"]["flux_weighting"] = result.provenance.flux_weighting
+        summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins))
     if fit_param_stats:
         summary["fit_param_stats"] = fit_param_stats
     return summary

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Removed the keyword Python fitting, mapping, calibration and binned prediction API, including `fit_transmission` and `fit_counts`. Use `nereids.analysis` with a dataset, selection and settings. Read fitted parameters from `report.estimates`.
+
 - Near a resonance or table knot, an unresolved Doppler slope triggers
   quadrature at positive temperature. The derivative has a separate error
   check. If the slope remains unresolved at any temperature, broadening

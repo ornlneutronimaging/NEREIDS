@@ -12,8 +12,7 @@ NEREIDS uses the spectral axis first:
 ```
 
 This applies to TIFF stacks, NeXus counts, normalized transmission cubes,
-uncertainty cubes, and the cubes passed to `map_counts(...)` and
-`map_transmission(...)`.
+uncertainty cubes and the inputs of `nereids.analysis.map`.
 
 For single spectra, use 1D arrays with shape `(n_energy,)`.
 
@@ -180,7 +179,7 @@ T = (C_sample / C_open_beam) * (PC_open_beam / PC_sample)
 `sample_counts` and `open_beam_counts` must have identical shape. Optional
 `dark_current` is a 2D `(height, width)` array.
 
-Use `fit_counts` for one raw spectrum and `map_counts` for paired cubes. Both require measured detector time-bin edges in microseconds.
+Use `analysis.fit` for one spectrum and `analysis.map` for cubes. Raw counts require measured time-bin edges in microseconds.
 
 ## NeXus Histogram Loading
 
@@ -298,10 +297,15 @@ energies = nereids.tof_to_energy_centers(
 Pass raw NeXus counts in increasing time order with their measured edges.
 
 ```python
-result = nereids.map_counts(
-    sample.counts, open_beam.counts, sample.tof_edges_us,
-    [(u238, 0.0005)], family="none", temperature_k=293.6, t0_us=0., flight_path_m=flight_path_m, c=charge_ratio,
-)
+from nereids import analysis as a
+
+data = a.Dataset.counts(sample.counts, open_beam.counts, sample.tof_edges_us,
+                        t0_us=0., flight_path_m=flight_path_m, exposure_ratio=charge_ratio)
+materials = [(u238, .0005)]
+settings = a.defaults.fit(data, materials)
+settings.instrument = "None"
+settings.spectrum.temperature = a.Param.fixed(293.6)
+result = a.map(data, a.Selection.region([]), materials, settings)
 ```
 
 If you construct an energy grid yourself, make sure the grid and every
@@ -310,30 +314,4 @@ first array dimension.
 
 ## Counts vs Transmission Fitting
 
-Use counts APIs when you have raw sample and open-beam counts:
-
-```python
-fit = nereids.fit_counts(
-    sample_counts_1d,
-    open_beam_counts_1d,
-    bin_edges_us,
-    [(u238, 0.0005)],
-    family="none", temperature_k=293.6, t0_us=0., flight_path_m=flight_path_m, c=charge_ratio,
-)
-```
-
-Use transmission APIs when your data is already normalized:
-
-```python
-fit = nereids.fit_transmission(
-    times_us, transmission_1d, uncertainty_1d,
-    [(u238, 0.0005)], family="none", temperature_k=293.6, t0_us=0., flight_path_m=flight_path_m,
-)
-```
-
-Fit raw count cubes with `map_counts`. Pass transmission cubes to `map_transmission`.
-
-```python
-mapped = nereids.map_transmission(times_us, transmission_3d, uncertainty_3d, [(u238, 0.0005)],
-                                  family="none", temperature_k=293.6, t0_us=0., flight_path_m=flight_path_m)
-```
+See the [worked mapping example](isotopic-density-mapping.md) for fits on raw counts and normalized transmission.

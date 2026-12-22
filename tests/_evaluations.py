@@ -2,6 +2,8 @@ import numpy as np
 import pytest
 
 import nereids as nr
+from nereids import analysis as engine
+import _spectra as cases
 from scripts.reference_flight import time_at
 
 
@@ -23,8 +25,8 @@ def check_support(group, settings, expected, options):
         for energy in (1., 5.):
             end = origin + nr.energy_to_tof(energy, 10.)
             bins = [end - 1., end]
-            for result in (nr.predict_binned_transmission(bins, **shifted),
-                           nr.predict_counts(bins, [100.], c=1., **shifted)):
+            for result in (cases.bins(bins, **shifted),
+                           cases.bins(bins, c=1., **shifted, beam=[100.])):
                 limit = result.provenance.get("scattering_limit")
                 if energy == 1.:
                     assert limit["minimum_ev"] == 1.

@@ -75,16 +75,20 @@ A moderator calibration shares its pulse parameters and delay bounds across geom
 Pass measured detector times, a known reference composition and its free-gas effective temperature. Supply the starting time offset and flight path with bounds. For the Gaussian family the three shape parameters are the timing width in microseconds, path width in metres and decay time in microseconds.
 
 ```python
-calibration, statistics = nereids.calibrate_transmission(
-    times_us, ref_transmission, ref_sigma, [(hf, known_density)], temperature_k=300.,
-    t0_us=(0., -5., 5.), flight_path_m=(25., 24., 26.),
-    shape=[(1., 0., 5.), 0.001, 0.],
-)
-sample = nereids.fit_transmission(times_us, transmission, sigma, [(hf, 5e-5)],
-                                 temperature_k=293.6, fit_temperature=True, calibration=calibration)
+from nereids import analysis as a
+
+reference = [(hf, known_density)]
+data = a.Dataset.transmission(ref_transmission, ref_sigma, times_us=times_us, t0_us=0., flight_path_m=25.)
+settings = a.defaults.calibration(data, reference)
+settings.reference.temperature_k = 300.
+settings.time_zero_us = a.Param.free(0., -5., 5.)
+settings.flight_path_m = a.Param.free(25., 24., 26.)
+settings.instrument = {"Gaussian": [a.Param.free(1., 0., 5.), a.Param.fixed(.001), a.Param.fixed(0.)]}
+report = a.calibrate(data, a.Selection.pixel(0, 0), reference, settings)
+calibration = report.calibration
 ```
 
-For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. A fit holds scalar entries fixed. Calibration fits scalar starts within the [default bounds](defaults.md). Supply `grid` to override the default synthesis grid. Any explicit geometry or pulse triple `(initial, lower, upper)` uses inclusive bounds and holds the remaining scalars fixed. Three equal entries pin a parameter.
+For paired counts, construct `a.Dataset.counts` with measured bin edges and exposure. Both paths support Gaussian widths, tabulated kernels and moderator pulses. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. The six parameters of the moderator shape follow this order.
 
 | Entry | Meaning | Unit |
 |---|---|---|
