@@ -85,6 +85,8 @@ def open_python(output):
         def pytest_runtest_logreport(self, report):
             result = results[report.nodeid]
             if report.when == "call" and report.passed and result[1] != "fail":
+                result[1] = "incomplete"
+            elif report.when == "teardown" and report.passed and result[1] == "incomplete":
                 result[1] = "pass"
             elif report.when != "setup" and report.failed:
                 result[1] = "fail"

@@ -35,9 +35,9 @@ lean run allows 475 cases and two seconds per case. Mark a required server test 
 comparison with `open:` followed by its specific limitation. In Python use
 `@pytest.mark.server(tier="slow", reason="...")` or the `open` tier. Record its tier in
 `tests/references.toml` so the server can gate ordinary and slow tests.
-Use `python -m pytest -m server` with a server test ID or keyword filter.
+Use `pixi run python -m pytest -m server` with a server test ID or keyword filter.
 Without the marker override, pytest deselects server tests even by ID.
-Use `python -m pytest -m ''` to include every tier.
+Use `pixi run python -m pytest -m ''` to include every tier.
 
 Before each milestone merge and release candidate, attach the open-comparison table
 printed by `scripts/test_all.sh` to the milestone pull request. Implement and test the readable version

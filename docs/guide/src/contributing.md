@@ -74,9 +74,10 @@ cd docs/guide && mdbook build && mdbook serve
 ```
 
 Pytest excludes server tests by default, even with a test ID or keyword.
-Run `python -m pytest -m server tests/test_counts.py::test_joint_density_temperature_coverage`
-or `python -m pytest -m server -k joint_density_temperature_coverage`.
-Use `python -m pytest -m ''` to include all tiers, including open comparisons
+From the repository root, run
+`pixi run python -m pytest -m server tests/test_counts.py::test_joint_density_temperature_coverage`
+or `pixi run python -m pytest -m server -k joint_density_temperature_coverage`.
+Use `pixi run python -m pytest -m ''` to include all tiers, including open comparisons
 that require external fixtures.
 
 ## Documentation and Release Checklist

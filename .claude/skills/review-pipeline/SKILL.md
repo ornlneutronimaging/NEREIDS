@@ -282,7 +282,7 @@ Present a concise summary table:
 
 ## Step 8: Merge & Post-Merge
 
-After the user approves:
+Unless the user has approved the merge and Phase B is complete for every PR, stop and report the status.
 
 1. Merge PRs in `mergeOrder` using `gh pr merge --squash --delete-branch`.
 2. Clean up worktrees: `git worktree remove {path} --force` per merged branch.
