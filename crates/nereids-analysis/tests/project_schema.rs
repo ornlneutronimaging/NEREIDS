@@ -59,25 +59,14 @@ fn settings_calibration_and_edges() {
     assert_eq!(saved.calibration, source.calibration);
     assert_eq!(saved.measured_edges_us, source.measured_edges_us);
     assert_eq!(saved.schema_version, "2.1");
-    for version in ["v1", "v2", "v2-beam"] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("../nereids-io/tests/data/project-{version}.h5"));
-        let old = load_project(&path).unwrap();
-        if version == "v2" {
-            assert_eq!(old.transmission.spectrum.reference_ev, Some(4.));
-            assert_eq!(
-                old.calibration.as_ref().unwrap().covariance,
-                vec![vec![Some(0.125)]]
-            );
-        }
-        let migrated = dir.path().join(format!("{version}.h5"));
-        save_project(&migrated, &old).unwrap();
-        let reloaded = load_project(&migrated).unwrap();
-        assert_eq!(reloaded.schema_version, "2.1");
-        assert_eq!(reloaded.transmission, old.transmission);
-        assert_eq!(reloaded.counts, old.counts);
-        assert_eq!(reloaded.calibration, old.calibration);
-        let file = hdf5::File::open(&migrated).unwrap();
+    let truncated = dir.path().join("truncated.h5");
+    std::fs::write(&truncated, &std::fs::read(&path).unwrap()[..64]).unwrap();
+    assert!(matches!(
+        load_project(&truncated),
+        Err(AnalysisError::Io(_))
+    ));
+    {
+        let file = hdf5::File::open(&path).unwrap();
         assert_eq!(
             file.attr("temperature_model")
                 .unwrap()
@@ -139,102 +128,6 @@ fn settings_calibration_and_edges() {
             t != 315.
         );
     }
-}
-
-#[test]
-fn legacy_project_and_truncation() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../nereids-io/tests/data/project-v1.h5");
-    let snap = load_project(&path).unwrap();
-    assert_eq!(snap.temperature_k, Some(321.));
-    assert_eq!(
-        snap.counts.spectrum.temperature,
-        Some(FitParameter::Fixed(321.))
-    );
-    assert_eq!(snap.counts.max_iterations, 125);
-    assert_eq!(
-        snap.load_notice.as_deref(),
-        Some(
-            "Ignored retired settings: solver_method, lm_background_enabled, kl_background_enabled, kl_c_ratio, kl_enable_polish_override"
-        )
-    );
-    assert_eq!(snap.counts_charge_ratio_override, None);
-    let dir = tempfile::tempdir().unwrap();
-    let preset = dir.path().join("preset.h5");
-    std::fs::copy(&path, &preset).unwrap();
-    hdf5::File::open_rw(&preset)
-        .unwrap()
-        .group("config/solver")
-        .unwrap()
-        .attr("temperature_k")
-        .unwrap()
-        .write_scalar(&296.0_f64)
-        .unwrap();
-    let migrated = load_project(&preset).unwrap();
-    assert_eq!(migrated.temperature_k, None);
-    assert!(
-        migrated.counts.spectrum.temperature.is_none()
-            && migrated.transmission.spectrum.temperature.is_none()
-    );
-    assert!(migrated.load_notice.unwrap().contains("296 K"));
-    let truncated = dir.path().join("truncated.h5");
-    std::fs::write(&truncated, &std::fs::read(&path).unwrap()[..64]).unwrap();
-    assert!(matches!(
-        load_project(&truncated),
-        Err(AnalysisError::Io(_))
-    ));
-    let legacy = dir.path().join("legacy.h5");
-    std::fs::copy(&path, &legacy).unwrap();
-    let path = legacy;
-    {
-        let file = hdf5::File::open_rw(&path).unwrap();
-        let group = file.create_group("config/isotope_groups").unwrap();
-        group
-            .new_dataset_builder()
-            .with_data(&[26u32])
-            .create("z")
-            .unwrap();
-        group
-            .new_dataset_builder()
-            .with_data(&[1u8])
-            .create("enabled")
-            .unwrap();
-        group
-            .new_dataset_builder()
-            .with_data(&[0.01f64])
-            .create("density")
-            .unwrap();
-        for (name, text) in [
-            ("names", "Fe"),
-            (
-                "members_json",
-                r#"[{"a":54,"symbol":"Fe","ratio":0.2499999},{"a":56,"symbol":"Fe","ratio":0.75}]"#,
-            ),
-        ] {
-            group
-                .new_dataset_builder()
-                .with_data(&[text.parse::<hdf5::types::VarLenUnicode>().unwrap()])
-                .create(name)
-                .unwrap();
-        }
-    }
-    let loaded = load_project(&path).unwrap();
-    let sum: f64 = loaded.transmission.spectrum.groups[0]
-        .members
-        .iter()
-        .map(|m| m.2)
-        .sum();
-    assert!((sum - 1.).abs() < 1e-14);
-    {
-        let file = hdf5::File::open_rw(&path).unwrap();
-        file.group("config/solver")
-            .unwrap()
-            .attr("temperature_k")
-            .unwrap()
-            .write_scalar(&f64::NAN)
-            .unwrap();
-    }
-    assert!(load_project(&path).is_err());
 }
 
 #[test]

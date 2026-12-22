@@ -3,9 +3,13 @@ pub mod calibration;
 mod dataset;
 pub mod defaults;
 #[cfg(any(feature = "hdf5", test))]
-mod project;
-#[cfg(any(feature = "hdf5", test))]
-pub use project::load_project;
+pub fn load_project(
+    path: &std::path::Path,
+) -> Result<nereids_io::project::ProjectSnapshot, AnalysisError> {
+    Ok(nereids_io::project::read_project(path, |path| {
+        defaults::fit(Vec::new(), path)
+    })?)
+}
 mod error;
 pub use error::{AnalysisError, Diagnostic, IoFailure, Remedy, map_failure};
 pub use nereids_core::records::*;

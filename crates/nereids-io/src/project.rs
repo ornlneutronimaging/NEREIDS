@@ -545,42 +545,29 @@ fn optional_attr<T>(
 /// Load a project snapshot from an HDF5 file at `path`.
 pub fn read_project(
     path: &Path,
-    migration_settings: impl Fn(FitPath) -> FitSettings,
+    _migration_settings: impl Fn(FitPath) -> FitSettings,
 ) -> Result<ProjectSnapshot, IoError> {
     std::fs::File::open(path).map_err(|e| IoError::FileNotFound(path.display().to_string(), e))?;
     let file = hdf5::File::open(path).map_err(|e| IoError::Hdf5Error(format!("open: {e}")))?;
 
     let mut snap = read_meta(&file)?;
-    if !matches!(
-        snap.schema_version.as_str(),
-        "1.0" | "2.0" | PROJECT_SCHEMA_VERSION
-    ) {
-        return Err(hdf5_err("unsupported project schema", &snap.schema_version));
-    }
     if snap.schema_version != PROJECT_SCHEMA_VERSION {
-        snap.transmission = migration_settings(FitPath::Transmission);
-        snap.counts = migration_settings(FitPath::Counts);
+        return Err(hdf5_err("unsupported project schema", &snap.schema_version));
     }
     read_config(&file, &mut snap)?;
     snap.isotope_compositions()?;
     read_data_links(&file, &mut snap)?;
-    if snap.schema_version == "1.0" {
-        settings::migrate(&file, &mut snap)?;
-    } else {
-        settings::read_analysis(&file, &mut snap)?;
-        if file.link_exists("config/view") {
-            controls::read_controls(
-                &file.group("config").map_err(|e| hdf5_err("config", e))?,
-                &mut snap,
-            )?;
-        }
+    settings::read_analysis(&file, &mut snap)?;
+    if file.link_exists("config/view") {
+        controls::read_controls(
+            &file.group("config").map_err(|e| hdf5_err("config", e))?,
+            &mut snap,
+        )?;
     }
     settings::restore_temperature(&file, &mut snap)?;
     read_intermediate(&file, &mut snap)?;
     read_results(&file, &mut snap)?;
-    if snap.schema_version == PROJECT_SCHEMA_VERSION {
-        snap.reports = reports::load(&file, &mut snap.load_notice);
-    }
+    snap.reports = reports::load(&file, &mut snap.load_notice);
     if file
         .attr_names()
         .map_err(|e| hdf5_err("temperature_model", e))?

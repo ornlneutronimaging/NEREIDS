@@ -35,11 +35,7 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
             .group("beamline")
             .map_err(|e| hdf5_err("open /config/beamline", e))?;
         snap.flight_path_m = read_attr::<f64>(&bl, "flight_path_m")?;
-        snap.delay_us = if snap.schema_version == "2.1" {
-            optional_attr(&bl, "delay_us", read_attr::<f64>)?.unwrap_or(f64::NAN)
-        } else {
-            read_attr::<f64>(&bl, "delay_us")?
-        };
+        snap.delay_us = optional_attr(&bl, "delay_us", read_attr::<f64>)?.unwrap_or(f64::NAN);
         snap.proton_charge_sample = read_attr::<f64>(&bl, "proton_charge_sample")?;
         snap.proton_charge_ob = read_attr::<f64>(&bl, "proton_charge_ob")?;
     }
@@ -89,33 +85,12 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
         snap.isotope_enabled = en_raw.iter().map(|&v| v != 0).collect();
     }
 
-    let path = if snap.schema_version == "1.0" {
-        "solver"
-    } else {
-        "analysis"
-    };
     let solver = config
-        .group(path)
+        .group("analysis")
         .map_err(|e| hdf5_err("open fit controls", e))?;
     snap.fit_input = optional_attr(&solver, "fit_input", read_str_attr)?.unwrap_or_default();
     snap.fit_energy_scale = optional_attr(&solver, "fit_energy_scale", read_bool_attr)?;
     snap.unweighted = optional_attr(&solver, "unweighted", read_bool_attr)?.unwrap_or(false);
-    if snap.schema_version != "2.1" {
-        snap.max_iter = read_attr::<u32>(&solver, "max_iter")?;
-        snap.temperature_k = Some(read_attr::<f64>(&solver, "temperature_k")?);
-        snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;
-
-        snap.fit_energy_range = match (
-            optional_attr(&solver, "fit_energy_range_min_ev", read_attr::<f64>)?,
-            optional_attr(&solver, "fit_energy_range_max_ev", read_attr::<f64>)?,
-        ) {
-            (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min < max => {
-                Some((min, max))
-            }
-            (None, None) => None,
-            _ => return Err(hdf5_err("energy range", "invalid or incomplete bounds")),
-        };
-    }
     snap.uncertainty_is_estimated =
         optional_attr(&solver, "uncertainty_is_estimated", read_bool_attr)?;
     snap.baseline_enabled = optional_attr(&solver, "baseline_enabled", read_bool_attr)?;

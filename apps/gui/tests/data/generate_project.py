@@ -1,7 +1,6 @@
-"""Generate the single-pixel schema 2.0 fit fixture with h5py 3.16.0 and NumPy 2.5.5."""
+"""Generate synthetic detector inputs and a single-pixel schema 2.1 project."""
 
 import json
-import shutil
 from pathlib import Path
 
 import h5py
@@ -10,14 +9,18 @@ import numpy as np
 
 def generate():
     directory = Path(__file__).parent
-    schema = directory.parents[3] / "crates/nereids-io/tests/data/project-v2.h5"
     project = directory / "single-pixel.h5"
-    shutil.copyfile(schema, project)
-    with h5py.File(project, "r+") as f:
-        del f["calibration"]
+    with h5py.File(project, "w") as f:
+        for group in ("meta", "config/beamline", "config/analysis", "config/isotopes",
+                      "data/links", "endf_cache", "intermediate", "results", "provenance"):
+            f.create_group(group)
+        f["meta"].attrs.update(version="2.1", software_version="", created_utc="")
+        f["config"].attrs.update(analysis_mode="roi_single", endf_library="")
+        f["config/beamline"].attrs["delay_us"] = 0.
+        f["config"].create_group("resolution").attrs.update(enabled=np.uint8(0), kind="")
+        f["data"].attrs["rebin_applied"] = np.uint8(0)
         bins = 16
         edges = np.linspace(400.0, 560.0, bins + 1)
-        del f["data/bin_edges_us"]
         f["data/bin_edges_us"] = edges
         f["data"].attrs.update(
             mode="embedded", spectrum_kind="bin_edges", spectrum_unit="tof_us", rebin_factor=np.uint32(1)
@@ -46,9 +49,13 @@ def generate():
         f["endf_cache"].create_group("Fe-56")["resonance_data"] = json.dumps(
             {"isotope": isotope, "za": 26056, "awr": 55.5, "ranges": [], "smooth": smooth}
         )
-        for panel in ("counts", "transmission"):
-            attrs = f["config/" + panel].attrs
-            settings = json.loads(attrs["settings"])
+        panels = []
+        for path, limit in [("Transmission", 500), ("Counts", 200)]:
+            settings = dict(path=path, region_nuisance=None, spectrum={}, instrument=None,
+                            time_zero_us=None, flight_path_m=None, background=[{"Fixed": 0.}] * 5,
+                            background_shapes=[None, None], background_scales=[{"Fixed": 1.}] * 2,
+                            uniform_flux=False, nodes_per_bin=4, max_iterations=limit, threads=None,
+                            pre_origin_limit=1e-6)
             settings["spectrum"].update(
                 groups=[{
                     "name": "Fe-56",
@@ -56,13 +63,14 @@ def generate():
                     "density": {"Free": {"start": 0.4, "lower": 0.0, "upper": 2.0}},
                 }],
                 temperature={"Fixed": 0.0},
+                normalization=[{"Fixed": v} for v in (1., 0., 0.)],
+                reference_ev=4. if path == "Transmission" else None, energy_range_ev=None,
                 excluded=[],
                 calibrate_time_zero=False,
                 calibrate_flight_path=False,
             )
-            if panel == "transmission":
-                settings["instrument"] = None
-            attrs["settings"] = json.dumps(settings)
+            panels.append(settings)
+        f["config"].create_group("fit").attrs["settings"] = json.dumps(panels)
 
 
 def generate_offset_histogram():

@@ -3,7 +3,7 @@ use hdf5::types::VarLenUnicode;
 use ndarray::{Array2, Array3};
 
 pub(super) fn load_project(path: &std::path::Path) -> Result<ProjectSnapshot, IoError> {
-    read_project(path, FitSettings::empty)
+    read_project(path, |_| unreachable!())
 }
 
 fn minimal_snapshot() -> ProjectSnapshot {
@@ -719,18 +719,23 @@ fn test_load_missing_version() {
 }
 
 #[test]
-fn test_load_future_version() {
+fn test_reject_unsupported_versions() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("future.nrd.h5");
+    let path = dir.path().join("unsupported.nrd.h5");
     save_project(&path, &minimal_snapshot()).unwrap();
-    {
-        let file = hdf5::File::open_rw(&path).unwrap();
-        let version = file.group("meta").unwrap().attr("version").unwrap();
-        version
-            .write_scalar(&"99.0".parse::<VarLenUnicode>().unwrap())
-            .unwrap();
+    for schema in ["1.0", "2.0", "99.0"] {
+        {
+            let file = hdf5::File::open_rw(&path).unwrap();
+            let version = file.group("meta").unwrap().attr("version").unwrap();
+            version
+                .write_scalar(&schema.parse::<VarLenUnicode>().unwrap())
+                .unwrap();
+        }
+        assert!(matches!(
+            read_project(&path, |_| unreachable!()),
+            Err(IoError::Hdf5Error(message)) if message == format!("unsupported project schema: {schema}")
+        ));
     }
-    assert!(matches!(load_project(&path), Err(IoError::Hdf5Error(_))));
 }
 
 #[test]

@@ -127,75 +127,32 @@ fn validate_edges(edges: &[f64]) -> Result<(), IoError> {
 }
 
 pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoError> {
-    if snap.schema_version == "2.0" {
-        let t: TransmissionSettings = read(file, "config/transmission")?;
-        let c: CountsSettings = read(file, "config/counts")?;
-        let panel = &mut snap.transmission;
-        panel.spectrum = t.spectrum;
-        panel.instrument = t.instrument;
-        panel.time_zero_us = t.time_zero_us;
-        panel.flight_path_m = t.flight_path_m;
-        panel.background = t.background;
-        let panel = &mut snap.counts;
-        panel.spectrum = c.spectrum;
-        panel.background_shapes = c.background;
-        panel.background_scales = c.background_scales;
-        panel.nodes_per_bin = c.nodes_per_bin;
-        panel.max_iterations = c.max_iterations;
-    } else {
-        let [t, c]: [FitSettings; 2] = read(file, "config/fit")?;
-        if t.path != FitPath::Transmission || c.path != FitPath::Counts {
-            return Err(hdf5_err(
-                "config/fit",
-                "expected transmission and counts settings",
-            ));
-        }
-        snap.transmission = t;
-        snap.counts = c;
-        let active = if snap.fit_input == "raw_counts" {
-            &snap.counts.spectrum
-        } else {
-            &snap.transmission.spectrum
-        };
-        snap.max_iter = u32::try_from(snap.counts.max_iterations)
-            .map_err(|e| hdf5_err("iteration limit", e))?;
-        snap.temperature_k = active.temperature.map(FitParameter::start);
-        snap.fit_temperature = matches!(active.temperature, Some(FitParameter::Free { .. }));
-        snap.fit_energy_range = active.energy_range_ev;
-        snap.baseline_enabled = Some(
-            active.normalization[1..]
-                .iter()
-                .any(|p| matches!(p, FitParameter::Free { .. })),
-        );
+    let [t, c]: [FitSettings; 2] = read(file, "config/fit")?;
+    if t.path != FitPath::Transmission || c.path != FitPath::Counts {
+        return Err(hdf5_err(
+            "config/fit",
+            "expected transmission and counts settings",
+        ));
     }
+    snap.transmission = t;
+    snap.counts = c;
+    let active = if snap.fit_input == "raw_counts" {
+        &snap.counts.spectrum
+    } else {
+        &snap.transmission.spectrum
+    };
+    snap.max_iter =
+        u32::try_from(snap.counts.max_iterations).map_err(|e| hdf5_err("iteration limit", e))?;
+    snap.temperature_k = active.temperature.map(FitParameter::start);
+    snap.fit_temperature = matches!(active.temperature, Some(FitParameter::Free { .. }));
+    snap.fit_energy_range = active.energy_range_ev;
+    snap.baseline_enabled = Some(
+        active.normalization[1..]
+            .iter()
+            .any(|p| matches!(p, FitParameter::Free { .. })),
+    );
     if file.link_exists("calibration") {
-        let cal: SavedCalibration = if snap.schema_version == "2.0" {
-            #[derive(serde::Deserialize)]
-            struct LegacyCalibration {
-                time_zero_us: f64,
-                flight_path_m: f64,
-                resolution_path_m: f64,
-                resolution: SavedResolution,
-                roles: Vec<String>,
-                values: Vec<f64>,
-                bounds: Vec<Option<String>>,
-                covariance: Vec<Vec<Option<f64>>>,
-            }
-            let c: LegacyCalibration = read(file, "calibration")?;
-            SavedCalibration {
-                time_zero_us: c.time_zero_us,
-                flight_path_m: c.flight_path_m,
-                resolution_path_m: c.resolution_path_m,
-                resolution: c.resolution,
-                roles: c.roles,
-                values: c.values,
-                bounds: c.bounds,
-                covariance: c.covariance,
-            }
-        } else {
-            read(file, "calibration")?
-        };
-        snap.calibration = Some(cal);
+        snap.calibration = Some(read(file, "calibration")?);
     }
     if file.link_exists("data/bin_edges_us") {
         let ds = file
@@ -208,31 +165,6 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
         validate_edges(&edges)?;
         snap.measured_edges_us = Some(edges);
     }
-    validate(snap)
-}
-
-pub(super) fn migrate(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoError> {
-    let group = file
-        .group("config/solver")
-        .map_err(|e| hdf5_err("config/solver", e))?;
-    let attrs = group
-        .attr_names()
-        .map_err(|e| hdf5_err("config/solver", e))?;
-    let dropped: Vec<_> = [
-        ("method", "solver_method"),
-        ("lm_background_enabled", "lm_background_enabled"),
-        ("kl_background_enabled", "kl_background_enabled"),
-        ("kl_c_ratio", "kl_c_ratio"),
-        ("kl_polish_override", "kl_enable_polish_override"),
-    ]
-    .into_iter()
-    .filter(|(key, name)| attrs.iter().any(|a| a == key || a == name))
-    .map(|(_, name)| name)
-    .collect();
-    if !dropped.is_empty() {
-        snap.load_notice = Some(format!("Ignored retired settings: {}", dropped.join(", ")));
-    }
-
     validate(snap)
 }
 
@@ -306,22 +238,4 @@ fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
         }
     }
     Ok(())
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
-struct TransmissionSettings {
-    instrument: Option<TransmissionInstrument>,
-    spectrum: SpectrumSettings,
-    background: [FitParameter; 5],
-    time_zero_us: Option<FitParameter>,
-    flight_path_m: Option<FitParameter>,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
-struct CountsSettings {
-    spectrum: SpectrumSettings,
-    background_scales: [FitParameter; 2],
-    background: [Option<Vec<f64>>; 2],
-    nodes_per_bin: usize,
-    max_iterations: usize,
 }
