@@ -1,4 +1,4 @@
-"""Fit raw counts on measured detector time bins.
+"""Result types for paired count fits and maps.
 
 All temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
 """

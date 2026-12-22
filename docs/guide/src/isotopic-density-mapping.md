@@ -49,7 +49,7 @@ axis = dict(flight_path_m=geometry.flight_path_m, t0_us=geometry.t0_us)
 counts_map = density_map(a.Dataset.counts(sample.counts, beam.counts, edges, exposure_ratio=1., **axis))
 ```
 
-`counts_map.estimates` is a dictionary. Each of the five background coefficients has a named entry. For example, `first = counts_map.estimates["background coefficient 1"]` gives two arrays, `first.value` and `first.standard_error`, each with shape (row, column).
+`counts_map.estimates` is a dictionary. Each of the five background coefficients has a named entry. For example, `first = counts_map.estimates["background coefficient 1"]` gives four arrays of shape (row, column) — `first.value`, `first.standard_error`, `first.bound` and `first.determined`.
 
 For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use the bin-center times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `a.calibrate`.
 

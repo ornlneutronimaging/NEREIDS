@@ -24,15 +24,23 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
         settings = engine.defaults.fit(data, groups, path="transmission")
         settings.instrument = "None"
         settings.spectrum.temperature = engine.Param.fixed(0.)
+        settings.spectrum.excluded = np.arange(n) == 1
         prediction = engine.predict_bins(data, groups, settings)
         assert prediction.shape == (n,)
+        assert np.isnan(prediction[1]) and np.isfinite(prediction[0])
         np.testing.assert_array_equal(prediction, engine.predict_bins(data, groups, settings, beam))
         with pytest.raises(nereids.AnalysisError, match="expected open counts"):
             engine.predict_bins(data, groups)
         settings = engine.defaults.fit(data, groups)
         settings.instrument = "None"
         settings.spectrum.temperature = engine.Param.fixed(0.)
-        assert engine.predict_bins(data, groups, settings, beam).shape == (2, n)
+        settings.spectrum.excluded = np.arange(n) == 1
+        settings.background_shapes = [np.ones(n), np.ones(n)]
+        settings.background_scales = [engine.Param.free(2., 0., 3.), engine.Param.free(3., 0., 4.)]
+        counts = engine.predict_bins(data, groups, settings, beam)
+        assert counts.shape == (2, n)
+        np.testing.assert_array_equal(counts[:, 1], [0., 0.])
+        assert counts[0, 0] == 102. and counts[1, 0] > 3.
 
     fits = np.array([[nereids.TransmissionFit()]], dtype=object)
     errors = np.array([[None]], dtype=object)

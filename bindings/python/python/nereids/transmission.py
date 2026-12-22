@@ -1,4 +1,4 @@
-"""Fit transmission spectra on detector time axes in microseconds.
+"""Result types for transmission fits and maps.
 
 All temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
 """

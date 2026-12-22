@@ -84,7 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Paired counts require both proton charges or an explicit sample-to-open-beam exposure ratio. Enter 1 for equal exposures. Pre-normalized transmission needs neither.
 - Fits, maps and calibrations require an instrument response. The GUI starts
-  with no selection. Choose **None** or pass `family="none"` in Python to
+  with no selection. Choose **None** or set `settings.instrument = "None"` in Python to
   record an explicit choice of no broadening.
 - Predictions and detectability calculations require an instrument response.
   Select None to calculate without instrument broadening.
@@ -95,7 +95,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   errors are unavailable.
 - Counts and transmission fits and maps retain negative density estimates by
   default. They can reflect noise near zero or a poor fit. To impose a zero
-  lower bound, select ≥ 0 in Expert mode or supply `density_bounds` in Python.
+  lower bound, select ≥ 0 in Expert mode or set
+  `settings.spectrum.groups[i].density = a.Param.free(start, 0., None)`
+  with `from nereids import analysis as a`.
 - Fits, maps and predictions on measured bins require a free-gas effective temperature in kelvin.
   Enter a starting value when fitting temperature. The GUI starts with a blank field.
 - Calibration requires the reference free-gas effective temperature and a known density for each

@@ -548,8 +548,7 @@ fn sampled_resolution(
 /// - `flight_path_m` — Flight path length in meters (source to detector).
 ///
 /// # Returns
-///     TabulatedResolution object for use with ``forward_model()`` or
-///     ``fit_spectrum()``.
+///     A TabulatedResolution for ``forward_model`` or ``analysis.measured_response``.
 #[pyfunction]
 fn load_resolution(path: &str, flight_path_m: f64) -> PyResult<PyTabulatedResolution> {
     if !flight_path_m.is_finite() || flight_path_m <= 0.0 {

@@ -188,9 +188,10 @@ def _isotopes(items):
 class FitSettings(_Record):
     """Editable fit settings with the project record field names.
 
-    Calibration fits scalar geometry and widths unless triples hold companion scalars.
-    Gaussian timing fits require a positive start. Tables start as measured.
-    Resolution objects stay constant. At least one geometry or pulse parameter must vary.
+    Use Param objects for geometry and pulse parameters. For a tabulated kernel,
+    set instrument to measured_response(table). A Moderator record takes six
+    Param entries in its shape.
+    Calibration requires at least one free geometry or pulse parameter.
     """
 
     def __init__(self, path, **fields):
@@ -537,7 +538,8 @@ def predict_bins(dataset, isotopes, settings=None, expected_open=None, *, level=
     """Predict binned transmission or paired open and sample counts in acquisition order.
 
     Supply expected open counts before background for counts predictions. Grid levels range from
-    zero to three for counts and zero to five for transmission. Excluded bins return NaN.
+    zero to three for counts and zero to five for transmission. In excluded bins, counts
+    are zero in both rows and transmission is NaN.
     """
     if settings is None:
         isotopes = list(isotopes)

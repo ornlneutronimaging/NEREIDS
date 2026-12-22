@@ -147,7 +147,7 @@ from the input group.
 
 ### Predictions on measured time bins
 
-`analysis.predict_bins(dataset, isotopes, settings=None, expected_open=None, *, level=0, calibration=None)` evaluates the supplied parameters on measured time bins. Supply N+1 detector times in microseconds for N bins. Set the instrument and temperature on the settings or supply the instrument through `calibration`.
+`analysis.predict_bins(dataset, isotopes, settings=None, expected_open=None, *, level=0, calibration=None)` evaluates the supplied parameters on measured time bins. For N bin means, supply N+1 edges in microseconds as `bin_edges_us` when constructing the dataset. Set the instrument and temperature on the settings or supply the instrument through `calibration`.
 
 For transmission, the function returns a length-N array of dimensionless mean transmissions in input order.
 Every excluded bin has a NaN prediction. This includes bins starting at or
@@ -158,7 +158,7 @@ For a linearly interpolated relative rate on the detector clock, pass
 Quadrature levels range from 0 to 5.
 
 For counts the function requires increasing edges and returns expected counts in a `(2, N)` array,
-open beam first and sample second. Supply one nonnegative expected open count per bin before background.
+open beam first and sample second. Both rows are zero in excluded bins. Supply one nonnegative expected open count per bin before background.
 These expected counts also supply the default response weights. Quadrature levels range from 0 to 3.
 
 Supply the sample-to-open `exposure_ratio` or both `proton_charges=(sample_charge, open_beam_charge)` on the dataset. Set `settings.background` for a floor proportional to the beam.
@@ -288,8 +288,8 @@ or calibration from reaching its optimum, the counts solver raises
 Both exceptions inherit from `AnalysisError`. Compare `fraction` with
 `pre_origin_limit` and inspect `time_us` and `bin_end_us` for the limiting
 bin edges in microseconds after time zero. Narrow the pulse or exclude bins
-starting before `cutoff_us`. Successful fits and calibration statistics
-report `max_pre_origin_fraction`.
+starting before `cutoff_us`. On both fit and calibration reports, read
+`report.grid.max_pre_origin_fraction`.
 
 ## Spatial Mapping
 
@@ -317,9 +317,8 @@ Mean density pull (sample SD) across 256 pixels, with 240 bins, seed 1947 and bo
 
 Catch `FitDidNotConverge` to inspect a stopped fit. Its subclasses `CountsDidNotConverge` and `TransmissionDidNotConverge` inherit `summary` and `detail` from `AnalysisError`. Its `parameters`, `parameter_names`, and `active_bounds` use the same parameter order. The exception also carries `statistic`, `iterations`, `moving` (names of parameters that changed in the last accepted step), and `cancelled`. A true `no_progress` means the solver exhausted its feasible descent steps. The `refinement_level` identifies the quadrature at the returned point. Transmission stops also list parameters with zero sensitivity in `insensitive` when descent fails. A counts error involving an invalid bin carries `arm`, `bin` (zero-based), `time_us` (measured midpoint), `quantity`, and `value`.
 In `nereids.analysis`, set `settings.max_iterations` on the fit settings and pass the callback to `fit` or `calibrate`. Maps apply the budget to each fit. Call `report.pixel(row, column)` on an analysis map to inspect the exception. For a saved map without the last iterate, a convergence failure raises `FitDidNotConverge` with `statistic=None`.
-- `sample_counts_3d`, `open_beam_counts_3d`, `transmission_3d`, and
-  `uncertainty_3d` use shape `(n_energy, height, width)`.
-- `times_us` has one entry per transmission plane. Counts require one more time-bin edge than the number of count planes.
+- Sample counts, open-beam counts, transmission and uncertainty cubes use shape `(bin, row, column)`.
+- For N transmission samples, pass N centers as `times_us`. For counts or binned transmission means, pass N+1 edges as `bin_edges_us` on the dataset.
 - `pixel_mask`, when supplied, uses shape `(height, width)` with `True`
   marking pixels to skip.
 
