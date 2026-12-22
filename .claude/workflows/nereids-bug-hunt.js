@@ -3,7 +3,7 @@ export const meta = {
   description:
     'Multi-agent bug hunt: Claude + Codex finders per domain, cross-LLM-family adversarial verification, consolidated P0/P1 report',
   whenToUse:
-    'Broad defect sweep of the NEREIDS workspace ahead of a release / paper. RUN FROM THE MAIN REPO ROOT (not a .claude/worktrees/ session) so SAMMY primary sources resolve and subagents are not sandboxed away from them. Complements /review-pipeline (which is per-PR-diff + fix + merge gates); this workflow is whole-crate DETECTION only — it finds and locates defects, cross-verifies them across two LLM families, and reports. It does NOT fix anything.',
+    'Broad defect sweep of the NEREIDS workspace ahead of a release / paper. RUN FROM THE MAIN REPO ROOT (not a .claude/worktrees/ session) so SAMMY primary sources resolve and subagents are not sandboxed away from them. Complements /review-pipeline (which is per-PR-diff + fix + pre-merge checkpoint); this workflow is whole-crate DETECTION only — it finds and locates defects, cross-verifies them across two LLM families, and reports. It does NOT fix anything.',
   phases: [
     { title: 'Preflight', detail: 'resolve repo root, codex + SAMMY availability, scope' },
     { title: 'Find', detail: 'Claude + Codex finder per domain (up to 2N agents)' },

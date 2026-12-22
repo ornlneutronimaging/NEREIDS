@@ -302,7 +302,7 @@ query($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
 
 ## Step 9: Pre-Merge Checkpoint
 
-**MANDATORY: End your turn here and wait for user approval.**
+**MANDATORY: End your turn here.**
 
 Present the user with a concise summary table:
 
@@ -317,22 +317,19 @@ Present the user with a concise summary table:
 **Review rounds**: Phase A: {N} round(s), Phase B: {N} distinct review finding(s)
 **Findings resolved**: {X} P1s fixed, {Y} P2s fixed, {Z} P2s deferred
 **Tests on branches**: {N} Rust tests — all pass
-
-Ready to merge? (User must explicitly approve.)
 ```
 
-**Do NOT run `gh pr merge` until the user responds with explicit approval.**
+**The user merges each pull request on GitHub. Never run `gh pr merge`.**
 
 ---
 
-## Step 10: Merge & Post-Merge
+## Step 10: Post-Merge
 
-Unless the user has approved the merge and Phase B is complete for every PR, stop and report the status.
+Wait until GitHub shows the pull request as merged.
 
-1. In the recommended order, repeat the Phase B query immediately before each merge and run `gh pr merge --squash --delete-branch --match-head-commit <reviewed SHA>` only if `headRefOid` still matches the SHA covered by the review.
-2. Clean up worktrees: `git worktree remove {path} --force` for each merged branch
-3. Delete local branches: `git branch -D {branch}` for each
-4. Run `/post-merge` which handles: pull next, `cargo clean && pixi run build`,
+1. Remove its worktree with `git worktree remove {path} --force`.
+2. Delete its local branch with `git branch -D {branch}`.
+3. Run `/post-merge` which handles: pull next, `cargo clean && pixi run build`,
    workspace tests, Python tests, issue verification, memory updates
 
 **IMPORTANT**: `pixi run build` must run first after `cargo clean`. It catches

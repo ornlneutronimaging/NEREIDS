@@ -59,8 +59,7 @@ The user MUST have the opportunity to review and intervene at these points.
 1. **After creating PRs**: show PR URLs + summary of changes per PR.
    STOP here. Do NOT proceed to reviews until the user responds.
 2. **After review pipeline completes**: present the review summary table.
-   STOP here. Do NOT merge until the user explicitly says "merge" or
-   "proceed".
+   STOP here. The user merges each pull request on GitHub.
 3. **After post-merge gate**: report results before closing issues/epics.
    STOP here. Do NOT close issues until the user confirms.
 
@@ -138,7 +137,7 @@ when working single-threaded on one feature branch.
 
 - **origin**: `ornlneutronimaging/NEREIDS` — primary repo, issues, releases,
   and pull requests.
-- Branch features from `next` and merge their PRs into `next`.
+- Branch features from `next` and target `next` with their PRs.
 - Fast-forward `qa` to `next` and push a lightweight RC tag. On acceptance,
   fast-forward `main` to that same commit and push a lightweight stable tag.
   Both `qa` and `main` advance by fast-forward only and never receive merges.

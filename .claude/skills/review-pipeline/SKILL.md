@@ -22,7 +22,7 @@ two-LLM-family review → consolidate** — is the `review-core` **Workflow**
 (`.claude/workflows/review-core.js`), which runs the shared
 `dual-family-review` engine. This skill is the **orchestrator**: it invokes
 `review-core` once per round and owns everything interactive or
-state-changing (the user gates, fixes, pushes, GitHub review, merges,
+state-changing (the user gates, fixes, pushes, GitHub review,
 and issue-filing).
 
 Why this split — and why the gates live here, not in the workflow:
@@ -38,7 +38,7 @@ Why this split — and why the gates live here, not in the workflow:
   (Step 9 can no longer be "forgotten").
 - **A Workflow cannot pause for user input.** It runs unattended to
   completion. So every mandatory STOP gate must fall on a workflow boundary —
-  which is exactly why fix/push/merge and the three gates stay in this skill,
+  which is exactly why fixes, pushes and the three gates stay in this skill,
   with `review-core` invoked between them.
 
 Invoking `review-core` from this skill is the sanctioned Workflow opt-in
@@ -259,7 +259,7 @@ query($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
 
 ## Step 7: Pre-Merge Checkpoint
 
-**MANDATORY: End your turn here and wait for user approval.**
+**MANDATORY: End your turn here.**
 
 Present a concise summary table:
 
@@ -276,18 +276,17 @@ Present a concise summary table:
 **Tests on branches**: {N} Rust tests — all pass
 ```
 
-**Do NOT run `gh pr merge` until the user responds with explicit approval.**
+**The user merges each pull request on GitHub. Never run `gh pr merge`.**
 
 ---
 
-## Step 8: Merge & Post-Merge
+## Step 8: Post-Merge
 
-Unless the user has approved the merge and Phase B is complete for every PR, stop and report the status.
+Wait until GitHub shows the pull request as merged.
 
-1. In `mergeOrder`, repeat the Phase B query immediately before each merge and run `gh pr merge --squash --delete-branch --match-head-commit <reviewed SHA>` only if `headRefOid` still matches the SHA covered by the review.
-2. Clean up worktrees: `git worktree remove {path} --force` per merged branch.
-3. Delete local branches: `git branch -D {branch}` per branch.
-4. Run `/post-merge` (pulls next, `cargo clean && pixi run build`, workspace
+1. Remove its worktree with `git worktree remove {path} --force`.
+2. Delete its local branch with `git branch -D {branch}`.
+3. Run `/post-merge` (pulls next, `cargo clean && pixi run build`, workspace
    tests, Python tests, issue verification, memory updates).
 
 **IMPORTANT**: `pixi run build` must run first after `cargo clean` — it catches
