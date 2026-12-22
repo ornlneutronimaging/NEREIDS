@@ -208,7 +208,8 @@ pub(crate) fn pre_origin(
 impl From<nereids_physics::resolution::ResolutionError> for AnalysisError {
     fn from(error: nereids_physics::resolution::ResolutionError) -> Self {
         use nereids_physics::resolution::ResolutionError::*;
-        match error {
+        let mut context = ModelContext::default();
+        let summary = match error {
             PreOrigin {
                 low,
                 high,
@@ -217,43 +218,39 @@ impl From<nereids_physics::resolution::ResolutionError> for AnalysisError {
                 limit,
                 cutoff,
                 ..
-            } => Self::Model {
-                message: Diagnostic::explained(
-                    "Too much of the pulse arrives before the time origin. Narrow the pulse or change the fit window.",
-                    error,
-                ),
-                context: Box::new(ModelContext {
-                    time_us: Some(low),
-                    bin_end_us: Some(high),
-                    energy_ev: Some(energy),
-                    fraction: Some(fraction),
-                    pre_origin_limit: Some(limit),
-                    cutoff_us: Some(cutoff),
-                    ..Default::default()
-                }),
-            },
-            ResponseSize { needed, limit } => Self::Model {
-                message: Diagnostic::explained(
-                    "The detector response is too large. Narrow the time window or use a coarser grid.",
-                    error,
-                ),
-                context: Box::new(ModelContext {
-                    needed: Some(needed),
-                    limit: Some(limit),
-                    ..Default::default()
-                }),
-            },
-            InvalidFlightPath => {
-                AnalysisError::Geometry("Supply a finite positive flight path.".into())
+            } => {
+                context.time_us = Some(low);
+                context.bin_end_us = Some(high);
+                context.energy_ev = Some(energy);
+                context.fraction = Some(fraction);
+                context.pre_origin_limit = Some(limit);
+                context.cutoff_us = Some(cutoff);
+                "Too much of the pulse arrives before the time origin. Narrow the pulse or change the fit window."
             }
-            InvalidTime | FlightGrid(_) => AnalysisError::Geometry(Diagnostic::explained(
-                "Check the detector times and bin edges.",
-                error,
-            )),
-            _ => AnalysisError::Input(Diagnostic::explained(
-                "Check the pulse shape and resolution grid.",
-                error,
-            )),
+            ResponseSize { needed, limit } => {
+                context.needed = Some(needed);
+                context.limit = Some(limit);
+                "The detector response is too large. Narrow the time window or use a coarser grid."
+            }
+            InvalidFlightPath => {
+                return Self::Geometry("Supply a finite positive flight path.".into());
+            }
+            InvalidTime | FlightGrid(_) => {
+                return Self::Geometry(Diagnostic::explained(
+                    "Check the detector times and bin edges.",
+                    error,
+                ));
+            }
+            _ => {
+                return Self::Input(Diagnostic::explained(
+                    "Check the pulse shape and resolution grid.",
+                    error,
+                ));
+            }
+        };
+        Self::Model {
+            message: Diagnostic::explained(summary, error),
+            context: Box::new(context),
         }
     }
 }

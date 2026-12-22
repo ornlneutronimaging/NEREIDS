@@ -90,7 +90,7 @@ fn seeded_multilevel_detector_timing() {
         groups: &groups,
         layout,
     };
-    let y = predict_sampled_transmission(&times, Some(&edges), None, &config).unwrap();
+    let y = predict_transmission_at_level(&times, Some(&edges), None, &config, 0).unwrap();
     let errors = vec![0.003; times.len()];
     let observed = TransmissionData {
         times_us: &times,
@@ -331,7 +331,7 @@ fn moderator_window_calibration() {
             layout,
             pre_origin_limit: 1e-6,
         };
-        let y = predict_sampled_transmission(&times, Some(edges), None, &config).unwrap();
+        let y = predict_transmission_at_level(&times, Some(edges), None, &config, 0).unwrap();
         let err = vec![0.003; size];
         if size == 2773 && channel == 0. {
             for fraction in [0., 7e-11, truth[3]] {
@@ -342,7 +342,8 @@ fn moderator_window_calibration() {
                     config.layout.instrument =
                         Instrument::Fixed(resolver.resolution(&shape, 25.).unwrap());
                     let predicted =
-                        predict_sampled_transmission(&times, Some(edges), None, &config).unwrap();
+                        predict_transmission_at_level(&times, Some(edges), None, &config, 0)
+                            .unwrap();
                     *cost = predicted
                         .iter()
                         .zip(&y)

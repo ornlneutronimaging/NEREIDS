@@ -73,7 +73,7 @@ pub(super) fn write_controls(g: &hdf5::Group, s: &ProjectSnapshot) -> Result<(),
         ("path_width_m", length, s.delta_l_m),
     ] {
         if panel != edit {
-            write_f64_attr(&g, attr, edit.unwrap_or(f64::NAN))?;
+            write_attr::<f64>(&g, attr, edit.unwrap_or(f64::NAN))?;
         }
     }
     if let Some(path) = &s.tabulated_path {
@@ -91,7 +91,7 @@ pub(super) fn read_controls(g: &hdf5::Group, s: &mut ProjectSnapshot) -> Result<
         optional_attr(&g, "instrument_enabled", read_bool_attr)?.unwrap_or(enabled);
     let width = |name, fallback| {
         Ok::<_, IoError>(
-            optional_attr(&g, name, read_f64_attr)?
+            optional_attr(&g, name, read_attr::<f64>)?
                 .or(fallback)
                 .filter(|v| v.is_finite()),
         )

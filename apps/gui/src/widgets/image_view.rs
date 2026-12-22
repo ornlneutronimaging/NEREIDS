@@ -119,7 +119,7 @@ pub(crate) fn show_colormapped_image_with_roi(
         ));
     }
     for roi in rois {
-        draw_roi_overlay(&painter, image_rect, (height, width), roi);
+        draw_roi_overlay(&painter, image_rect, (height, width), roi, false);
     }
     if let Some((py, px)) = selected_pixel {
         draw_pixel_marker(&painter, image_rect, (height, width), py, px);
@@ -229,7 +229,7 @@ pub(crate) fn show_image_with_roi_editor(
             match mode {
                 RoiDragMode::DrawNew { origin_y, origin_x } => {
                     let draft = make_roi(origin_y, origin_x, cy, cx, dims);
-                    draw_roi_draft_overlay(&painter, image_rect, dims, &draft);
+                    draw_roi_overlay(&painter, image_rect, dims, &draft, false);
                 }
                 RoiDragMode::MoveExisting {
                     orig,
@@ -238,7 +238,7 @@ pub(crate) fn show_image_with_roi_editor(
                     index,
                 } => {
                     let moved = move_roi(&orig, grab_y, grab_x, cy, cx, dims);
-                    draw_roi_draft_overlay(&painter, image_rect, dims, &moved);
+                    draw_roi_overlay(&painter, image_rect, dims, &moved, false);
                     if moved.y_end > moved.y_start && moved.x_end > moved.x_start {
                         result = RoiEditorResult::Moving {
                             index,
@@ -308,30 +308,18 @@ pub(crate) fn show_image_with_roi_editor(
         };
     }
 
-    if !is_dragging {
-        for (i, roi) in rois.iter().enumerate() {
-            if Some(i) == selected_roi {
-                draw_roi_selected_overlay(&painter, image_rect, dims, roi);
-            } else {
-                draw_roi_overlay(&painter, image_rect, dims, roi);
-            }
-        }
-    } else {
-        let dragged_idx = ui
-            .data(|d| d.get_temp::<RoiDragMode>(drag_id))
+    let dragged = if is_dragging {
+        ui.data(|d| d.get_temp::<RoiDragMode>(drag_id))
             .and_then(|m| match m {
                 RoiDragMode::MoveExisting { index, .. } => Some(index),
                 _ => Option::None,
-            });
-        for (i, roi) in rois.iter().enumerate() {
-            if Some(i) == dragged_idx {
-                continue;
-            }
-            if Some(i) == selected_roi {
-                draw_roi_selected_overlay(&painter, image_rect, dims, roi);
-            } else {
-                draw_roi_overlay(&painter, image_rect, dims, roi);
-            }
+            })
+    } else {
+        None
+    };
+    for (i, roi) in rois.iter().enumerate() {
+        if Some(i) != dragged {
+            draw_roi_overlay(&painter, image_rect, dims, roi, Some(i) == selected_roi);
         }
     }
 
@@ -522,43 +510,6 @@ fn make_roi(
     }
 }
 
-/// Draw a white semi-transparent rectangle for the in-progress ROI draft.
-fn draw_roi_draft_overlay(
-    painter: &egui::Painter,
-    image_rect: egui::Rect,
-    image_dims: (usize, usize),
-    roi: &RoiSelection,
-) {
-    let (height, width) = image_dims;
-    if width == 0 || height == 0 {
-        return;
-    }
-    if roi.x_start >= roi.x_end || roi.y_start >= roi.y_end {
-        return;
-    }
-
-    let x0 = image_rect.left() + (roi.x_start as f32 / width as f32) * image_rect.width();
-    let x1 = image_rect.left() + (roi.x_end as f32 / width as f32) * image_rect.width();
-    let y0 = image_rect.top() + (roi.y_start as f32 / height as f32) * image_rect.height();
-    let y1 = image_rect.top() + (roi.y_end as f32 / height as f32) * image_rect.height();
-
-    let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
-
-    painter.rect_filled(roi_rect, 0.0, crate::theme::OVERLAY[1].gamma_multiply(0.14));
-    painter.rect_stroke(
-        roi_rect,
-        0.,
-        egui::Stroke::new(2.0_f32, crate::theme::OVERLAY[0]),
-        egui::StrokeKind::Inside,
-    );
-    painter.rect_stroke(
-        roi_rect,
-        0.0,
-        egui::Stroke::new(1.5_f32, crate::theme::OVERLAY[1]),
-        egui::StrokeKind::Outside,
-    );
-}
-
 /// Compute the (min, max) of finite values in a 2D array.
 ///
 /// Returns `(0.0, 0.0)` when no finite values exist (empty or all-NaN).
@@ -629,6 +580,7 @@ fn draw_roi_overlay(
     image_rect: egui::Rect,
     image_dims: (usize, usize),
     roi: &RoiSelection,
+    selected: bool,
 ) {
     let (height, width) = image_dims;
     if width == 0 || height == 0 {
@@ -645,6 +597,10 @@ fn draw_roi_overlay(
 
     let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
 
+    if selected {
+        painter.circle_filled(roi_rect.left_top(), 6., crate::theme::OVERLAY[0]);
+        painter.circle_filled(roi_rect.left_top(), 4., crate::theme::OVERLAY[1]);
+    }
     painter.rect_filled(roi_rect, 0.0, crate::theme::OVERLAY[1].gamma_multiply(0.14));
     painter.rect_stroke(
         roi_rect,
@@ -655,46 +611,10 @@ fn draw_roi_overlay(
     painter.rect_stroke(
         roi_rect,
         0.0,
-        egui::Stroke::new(1.5_f32, crate::theme::OVERLAY[1]),
-        egui::StrokeKind::Outside,
-    );
-}
-
-/// Distinguish the selected region with an outlined dot and a double border.
-fn draw_roi_selected_overlay(
-    painter: &egui::Painter,
-    image_rect: egui::Rect,
-    image_dims: (usize, usize),
-    roi: &RoiSelection,
-) {
-    let (height, width) = image_dims;
-    if width == 0 || height == 0 {
-        return;
-    }
-    if roi.x_start >= roi.x_end || roi.y_start >= roi.y_end {
-        return;
-    }
-
-    let x0 = image_rect.left() + (roi.x_start as f32 / width as f32) * image_rect.width();
-    let x1 = image_rect.left() + (roi.x_end as f32 / width as f32) * image_rect.width();
-    let y0 = image_rect.top() + (roi.y_start as f32 / height as f32) * image_rect.height();
-    let y1 = image_rect.top() + (roi.y_end as f32 / height as f32) * image_rect.height();
-
-    let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
-
-    painter.circle_filled(roi_rect.left_top(), 6., crate::theme::OVERLAY[0]);
-    painter.circle_filled(roi_rect.left_top(), 4., crate::theme::OVERLAY[1]);
-    painter.rect_filled(roi_rect, 0.0, crate::theme::OVERLAY[1].gamma_multiply(0.14));
-    painter.rect_stroke(
-        roi_rect,
-        0.,
-        egui::Stroke::new(2.0_f32, crate::theme::OVERLAY[0]),
-        egui::StrokeKind::Inside,
-    );
-    painter.rect_stroke(
-        roi_rect,
-        0.0,
-        egui::Stroke::new(2.0_f32, crate::theme::OVERLAY[1]),
+        egui::Stroke::new(
+            if selected { 2.0_f32 } else { 1.5 },
+            crate::theme::OVERLAY[1],
+        ),
         egui::StrokeKind::Outside,
     );
 }

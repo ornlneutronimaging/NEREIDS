@@ -34,14 +34,14 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
         let bl = config
             .group("beamline")
             .map_err(|e| hdf5_err("open /config/beamline", e))?;
-        snap.flight_path_m = read_f64_attr(&bl, "flight_path_m")?;
+        snap.flight_path_m = read_attr::<f64>(&bl, "flight_path_m")?;
         snap.delay_us = if snap.schema_version == "2.1" {
-            optional_attr(&bl, "delay_us", read_f64_attr)?.unwrap_or(f64::NAN)
+            optional_attr(&bl, "delay_us", read_attr::<f64>)?.unwrap_or(f64::NAN)
         } else {
-            read_f64_attr(&bl, "delay_us")?
+            read_attr::<f64>(&bl, "delay_us")?
         };
-        snap.proton_charge_sample = read_f64_attr(&bl, "proton_charge_sample")?;
-        snap.proton_charge_ob = read_f64_attr(&bl, "proton_charge_ob")?;
+        snap.proton_charge_sample = read_attr::<f64>(&bl, "proton_charge_sample")?;
+        snap.proton_charge_ob = read_attr::<f64>(&bl, "proton_charge_ob")?;
     }
     let iso = config
         .group("isotopes")
@@ -101,13 +101,13 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
     snap.fit_energy_scale = optional_attr(&solver, "fit_energy_scale", read_bool_attr)?;
     snap.unweighted = optional_attr(&solver, "unweighted", read_bool_attr)?.unwrap_or(false);
     if snap.schema_version != "2.1" {
-        snap.max_iter = read_u32_attr(&solver, "max_iter")?;
-        snap.temperature_k = Some(read_f64_attr(&solver, "temperature_k")?);
+        snap.max_iter = read_attr::<u32>(&solver, "max_iter")?;
+        snap.temperature_k = Some(read_attr::<f64>(&solver, "temperature_k")?);
         snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;
 
         snap.fit_energy_range = match (
-            optional_attr(&solver, "fit_energy_range_min_ev", read_f64_attr)?,
-            optional_attr(&solver, "fit_energy_range_max_ev", read_f64_attr)?,
+            optional_attr(&solver, "fit_energy_range_min_ev", read_attr::<f64>)?,
+            optional_attr(&solver, "fit_energy_range_max_ev", read_attr::<f64>)?,
         ) {
             (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min < max => {
                 Some((min, max))
@@ -121,15 +121,15 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
     snap.baseline_enabled = optional_attr(&solver, "baseline_enabled", read_bool_attr)?;
     if !native_acquisition {
         snap.counts_charge_ratio_override =
-            optional_attr(&solver, "counts_charge_ratio_override", read_f64_attr)?;
+            optional_attr(&solver, "counts_charge_ratio_override", read_attr::<f64>)?;
 
         let res = config
             .group("resolution")
             .map_err(|e| hdf5_err("open /config/resolution", e))?;
         snap.resolution_enabled = read_bool_attr(&res, "enabled")?;
         snap.resolution_kind = read_str_attr(&res, "kind")?;
-        snap.delta_t_us = optional_attr(&res, "delta_t_us", read_f64_attr)?;
-        snap.delta_l_m = optional_attr(&res, "delta_l_m", read_f64_attr)?;
+        snap.delta_t_us = optional_attr(&res, "delta_t_us", read_attr::<f64>)?;
+        snap.delta_l_m = optional_attr(&res, "delta_l_m", read_attr::<f64>)?;
         snap.tabulated_path = optional_attr(&res, "tabulated_path", read_str_attr)?;
     }
     if config.link_exists("rois") {
@@ -193,11 +193,11 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
         let ep = config
             .group("event_params")
             .map_err(|e| hdf5_err("event_params", e))?;
-        snap.event_n_bins = read_u32_attr(&ep, "n_bins")?;
-        snap.event_tof_min_us = read_f64_attr(&ep, "tof_min_us")?;
-        snap.event_tof_max_us = read_f64_attr(&ep, "tof_max_us")?;
-        snap.event_height = read_u32_attr(&ep, "height")?;
-        snap.event_width = read_u32_attr(&ep, "width")?;
+        snap.event_n_bins = read_attr::<u32>(&ep, "n_bins")?;
+        snap.event_tof_min_us = read_attr::<f64>(&ep, "tof_min_us")?;
+        snap.event_tof_max_us = read_attr::<f64>(&ep, "tof_max_us")?;
+        snap.event_height = read_attr::<u32>(&ep, "height")?;
+        snap.event_width = read_attr::<u32>(&ep, "width")?;
     }
 
     snap.endf_library = read_str_attr(&config, "endf_library")?;

@@ -1,4 +1,19 @@
 use super::*;
+
+fn plane(group: &hdf5::Group, name: &str, path: &str, open: &str) -> Result<Array2<f64>, IoError> {
+    let ds = group.dataset(name).map_err(|e| hdf5_err(open, e))?;
+    let shape = ds.shape();
+    let [rows, columns] = shape[..] else {
+        return Err(hdf5_err(
+            "project dataset",
+            format!("unexpected shape {}", format_shape(&shape)),
+        ));
+    };
+    let data = ds.read_raw().map_err(|e| hdf5_err(path, e))?;
+    Array2::from_shape_vec((rows, columns), data)
+        .map_err(|e| hdf5_err(&format!("{path} reshape"), e))
+}
+
 pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoError> {
     let results = file
         .group("results")
@@ -15,128 +30,38 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         snap.result_isotope_labels = Some(labels);
     }
 
-    if results.link_exists("density") {
-        let density_grp = results
-            .group("density")
-            .map_err(|e| hdf5_err("density", e))?;
-        let names = density_grp
+    for (key, slot) in [
+        ("density", &mut snap.density_maps),
+        ("uncertainty", &mut snap.uncertainty_maps),
+    ] {
+        if !results.link_exists(key) {
+            continue;
+        }
+        let group = results.group(key).map_err(|e| hdf5_err(key, e))?;
+        let mut names = group
             .member_names()
-            .map_err(|e| hdf5_err("/results/density member_names", e))?;
-
-        let ordered: Vec<String> = if let Some(ref labels) = snap.result_isotope_labels {
-            let mut ordered: Vec<String> = labels
-                .iter()
-                .filter(|l| names.contains(l))
-                .cloned()
-                .collect();
-            let mut remaining: Vec<String> =
-                names.into_iter().filter(|n| !labels.contains(n)).collect();
-            remaining.sort();
-            ordered.extend(remaining);
-            ordered
-        } else {
-            let mut sorted = names;
-            sorted.sort();
-            sorted
-        };
-
+            .map_err(|e| hdf5_err(&format!("/results/{key} member_names"), e))?;
+        let labels = snap.result_isotope_labels.as_deref().unwrap_or_default();
+        let mut ordered: Vec<_> = labels
+            .iter()
+            .filter(|name| names.contains(name))
+            .cloned()
+            .collect();
+        names.retain(|name| !labels.contains(name));
+        names.sort();
+        ordered.extend(names);
         let mut maps = Vec::with_capacity(ordered.len());
-        for name in &ordered {
-            let ds = density_grp
-                .dataset(name)
-                .map_err(|e| hdf5_err(&format!("/results/density/{name}"), e))?;
-            let shape = ds.shape();
-            if shape.len() == 2 {
-                let data: Vec<f64> = ds
-                    .read_raw()
-                    .map_err(|e| hdf5_err(&format!("/results/density/{name}"), e))?;
-                maps.push(
-                    Array2::from_shape_vec((shape[0], shape[1]), data)
-                        .map_err(|e| hdf5_err(&format!("/results/density/{name} reshape"), e))?,
-                );
-            } else {
-                return Err(hdf5_err(
-                    "project dataset",
-                    format!("unexpected shape {}", format_shape(&shape)),
-                ));
-            }
+        for name in ordered {
+            let path = format!("/results/{key}/{name}");
+            maps.push(plane(&group, &name, &path, &path)?);
         }
         if !maps.is_empty() {
-            snap.density_maps = Some(maps);
+            *slot = Some(maps);
         }
     }
-
-    if results.link_exists("uncertainty") {
-        let unc_grp = results
-            .group("uncertainty")
-            .map_err(|e| hdf5_err("uncertainty", e))?;
-        let names = unc_grp
-            .member_names()
-            .map_err(|e| hdf5_err("/results/uncertainty member_names", e))?;
-
-        let ordered: Vec<String> = if let Some(ref labels) = snap.result_isotope_labels {
-            let mut ordered: Vec<String> = labels
-                .iter()
-                .filter(|l| names.contains(l))
-                .cloned()
-                .collect();
-            let mut remaining: Vec<String> =
-                names.into_iter().filter(|n| !labels.contains(n)).collect();
-            remaining.sort();
-            ordered.extend(remaining);
-            ordered
-        } else {
-            let mut sorted = names;
-            sorted.sort();
-            sorted
-        };
-
-        let mut maps = Vec::with_capacity(ordered.len());
-        for name in &ordered {
-            let ds = unc_grp
-                .dataset(name)
-                .map_err(|e| hdf5_err(&format!("/results/uncertainty/{name}"), e))?;
-            let shape = ds.shape();
-            if shape.len() == 2 {
-                let data: Vec<f64> = ds
-                    .read_raw()
-                    .map_err(|e| hdf5_err(&format!("/results/uncertainty/{name}"), e))?;
-                maps.push(
-                    Array2::from_shape_vec((shape[0], shape[1]), data).map_err(|e| {
-                        hdf5_err(&format!("/results/uncertainty/{name} reshape"), e)
-                    })?,
-                );
-            } else {
-                return Err(hdf5_err(
-                    "project dataset",
-                    format!("unexpected shape {}", format_shape(&shape)),
-                ));
-            }
-        }
-        if !maps.is_empty() {
-            snap.uncertainty_maps = Some(maps);
-        }
-    }
-
+    let load = |name: &str| plane(&results, name, &format!("/results/{name}"), name);
     if results.link_exists("chi_squared") {
-        let chi2_ds = results
-            .dataset("chi_squared")
-            .map_err(|e| hdf5_err("chi_squared", e))?;
-        let shape = chi2_ds.shape();
-        if shape.len() == 2 {
-            let data: Vec<f64> = chi2_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/results/chi_squared", e))?;
-            snap.chi_squared_map = Some(
-                Array2::from_shape_vec((shape[0], shape[1]), data)
-                    .map_err(|e| hdf5_err("/results/chi_squared reshape", e))?,
-            );
-        } else {
-            return Err(hdf5_err(
-                "project dataset",
-                format!("unexpected shape {}", format_shape(&shape)),
-            ));
-        }
+        snap.chi_squared_map = Some(load("chi_squared")?);
     }
 
     if results.link_exists("converged") {
@@ -163,65 +88,18 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         }
     }
 
-    if results.link_exists("temperature") {
-        let t_ds = results
-            .dataset("temperature")
-            .map_err(|e| hdf5_err("temperature", e))?;
-        let shape = t_ds.shape();
-        if shape.len() == 2 {
-            let data: Vec<f64> = t_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/results/temperature", e))?;
-            snap.temperature_map = Some(
-                Array2::from_shape_vec((shape[0], shape[1]), data)
-                    .map_err(|e| hdf5_err("/results/temperature reshape", e))?,
-            );
-        } else {
-            return Err(hdf5_err(
-                "project dataset",
-                format!("unexpected shape {}", format_shape(&shape)),
-            ));
+    for (name, slot) in [
+        ("temperature", &mut snap.temperature_map),
+        (
+            "temperature_uncertainty",
+            &mut snap.temperature_uncertainty_map,
+        ),
+        ("anorm", &mut snap.anorm_map),
+    ] {
+        if results.link_exists(name) {
+            *slot = Some(load(name)?);
         }
     }
-
-    if results.link_exists("temperature_uncertainty") {
-        let tu_ds = results
-            .dataset("temperature_uncertainty")
-            .map_err(|e| hdf5_err("temperature_uncertainty", e))?;
-        let shape = tu_ds.shape();
-        if shape.len() == 2 {
-            let data: Vec<f64> = tu_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/results/temperature_uncertainty", e))?;
-            snap.temperature_uncertainty_map = Some(
-                Array2::from_shape_vec((shape[0], shape[1]), data)
-                    .map_err(|e| hdf5_err("/results/temperature_uncertainty reshape", e))?,
-            );
-        } else {
-            return Err(hdf5_err(
-                "project dataset",
-                format!("unexpected shape {}", format_shape(&shape)),
-            ));
-        }
-    }
-
-    if results.link_exists("anorm") {
-        let a_ds = results.dataset("anorm").map_err(|e| hdf5_err("anorm", e))?;
-        let shape = a_ds.shape();
-        if shape.len() == 2 {
-            let data: Vec<f64> = a_ds.read_raw().map_err(|e| hdf5_err("/results/anorm", e))?;
-            snap.anorm_map = Some(
-                Array2::from_shape_vec((shape[0], shape[1]), data)
-                    .map_err(|e| hdf5_err("/results/anorm reshape", e))?,
-            );
-        } else {
-            return Err(hdf5_err(
-                "project dataset",
-                format!("unexpected shape {}", format_shape(&shape)),
-            ));
-        }
-    }
-
     if results.link_exists("background") {
         let bg_grp = results
             .group("background")
@@ -313,7 +191,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
             maps[2].take().unwrap(),
         ]);
     }
-    snap.baseline_e_ref_ev = optional_attr(&results, "baseline_e_ref_ev", read_f64_attr)?;
+    snap.baseline_e_ref_ev = optional_attr(&results, "baseline_e_ref_ev", read_attr::<f64>)?;
 
     if (snap.baseline_global.is_some() || snap.baseline_maps.is_some())
         && snap.baseline_e_ref_ev.is_none()
@@ -326,13 +204,13 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         ));
     }
 
-    if let Some(nc) = optional_attr(&results, "n_converged", read_u64_attr)? {
+    if let Some(nc) = optional_attr(&results, "n_converged", read_attr::<u64>)? {
         snap.n_converged = Some(nc as usize);
     }
-    if let Some(nt) = optional_attr(&results, "n_total", read_u64_attr)? {
+    if let Some(nt) = optional_attr(&results, "n_total", read_attr::<u64>)? {
         snap.n_total = Some(nt as usize);
     }
-    if let Some(nf) = optional_attr(&results, "n_failed", read_u64_attr)? {
+    if let Some(nf) = optional_attr(&results, "n_failed", read_attr::<u64>)? {
         snap.n_failed = Some(nf as usize);
     }
 
@@ -358,13 +236,17 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
                 .map_err(|e| hdf5_err("/results/single_fit/uncertainties", e))?;
             snap.single_fit_uncertainties = Some(data);
         }
-        snap.single_fit_chi_squared = optional_attr(&sf, "chi_squared", read_f64_attr)?;
-        snap.single_fit_temperature = optional_attr(&sf, "temperature_k", read_f64_attr)?;
-        snap.single_fit_temperature_unc = optional_attr(&sf, "temperature_k_unc", read_f64_attr)?;
+        snap.single_fit_chi_squared = optional_attr(&sf, "chi_squared", read_attr::<f64>)?;
+        snap.single_fit_temperature = optional_attr(&sf, "temperature_k", read_attr::<f64>)?;
+        snap.single_fit_temperature_unc =
+            optional_attr(&sf, "temperature_k_unc", read_attr::<f64>)?;
         snap.single_fit_converged = optional_attr(&sf, "converged", read_bool_attr)?;
         snap.single_fit_iterations =
-            optional_attr(&sf, "iterations", read_u32_attr)?.map(|v| v as usize);
-        if let (Ok(py), Ok(px)) = (read_u32_attr(&sf, "pixel_y"), read_u32_attr(&sf, "pixel_x")) {
+            optional_attr(&sf, "iterations", read_attr::<u32>)?.map(|v| v as usize);
+        if let (Ok(py), Ok(px)) = (
+            read_attr::<u32>(&sf, "pixel_y"),
+            read_attr::<u32>(&sf, "pixel_x"),
+        ) {
             snap.single_fit_pixel = Some((py as usize, px as usize));
         }
         if sf.link_exists("isotope_labels") {
@@ -376,7 +258,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
                 .map_err(|e| hdf5_err("/results/single_fit/isotope_labels", e))?;
             snap.single_fit_labels = Some(vlu.iter().map(|v| v.as_str().to_string()).collect());
         }
-        snap.single_fit_anorm = optional_attr(&sf, "anorm", read_f64_attr)?;
+        snap.single_fit_anorm = optional_attr(&sf, "anorm", read_attr::<f64>)?;
         if sf.link_exists("background") {
             let ds = sf
                 .dataset("background")
@@ -405,7 +287,8 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
             }
             snap.single_fit_baseline = Some([data[0], data[1], data[2]]);
         }
-        snap.single_fit_baseline_e_ref_ev = optional_attr(&sf, "baseline_e_ref_ev", read_f64_attr)?;
+        snap.single_fit_baseline_e_ref_ev =
+            optional_attr(&sf, "baseline_e_ref_ev", read_attr::<f64>)?;
         if snap.single_fit_baseline.is_some() && snap.single_fit_baseline_e_ref_ev.is_none() {
             return Err(IoError::Hdf5Error(
                 "/results/single_fit/baseline is present but its baseline_e_ref_ev \

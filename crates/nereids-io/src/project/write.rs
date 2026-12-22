@@ -140,11 +140,11 @@ pub(super) fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<
         let ep = config
             .create_group("event_params")
             .map_err(|e| hdf5_err("create /config/event_params", e))?;
-        write_u32_attr(&ep, "n_bins", snap.event_n_bins)?;
-        write_f64_attr(&ep, "tof_min_us", snap.event_tof_min_us)?;
-        write_f64_attr(&ep, "tof_max_us", snap.event_tof_max_us)?;
-        write_u32_attr(&ep, "height", snap.event_height)?;
-        write_u32_attr(&ep, "width", snap.event_width)?;
+        write_attr::<u32>(&ep, "n_bins", snap.event_n_bins)?;
+        write_attr::<f64>(&ep, "tof_min_us", snap.event_tof_min_us)?;
+        write_attr::<f64>(&ep, "tof_max_us", snap.event_tof_max_us)?;
+        write_attr::<u32>(&ep, "height", snap.event_height)?;
+        write_attr::<u32>(&ep, "width", snap.event_width)?;
     }
 
     let solver = config
@@ -190,7 +190,7 @@ pub(super) fn write_data_links(
     write_str_attr(&data, "mode", mode)?;
     write_str_attr(&data, "spectrum_unit", &snap.spectrum_unit)?;
     write_str_attr(&data, "spectrum_kind", &snap.spectrum_kind)?;
-    write_u32_attr(&data, "rebin_factor", snap.rebin_factor)?;
+    write_attr::<u32>(&data, "rebin_factor", snap.rebin_factor)?;
     write_bool_attr(&data, "rebin_applied", snap.rebin_applied)?;
 
     let links = data
@@ -320,7 +320,7 @@ pub(super) fn write_intermediate(file: &hdf5::File, snap: &ProjectSnapshot) -> R
                 .map_err(|e| hdf5_err("/intermediate/detected_dead_pixels", e))?;
             ds.write_raw(&data)
                 .map_err(|e| hdf5_err("/intermediate/detected_dead_pixels", e))?;
-            write_u32_attr_ds(&ds, "format_version", DETECTED_DEAD_PIXELS_FORMAT_VERSION)?;
+            write_attr::<u32>(&ds, "format_version", DETECTED_DEAD_PIXELS_FORMAT_VERSION)?;
         }
     }
 

@@ -492,45 +492,15 @@ fn write_str_attr(loc: &hdf5::Group, name: &str, value: &str) -> Result<(), IoEr
         .map_err(|e| hdf5_err(name, e))
 }
 
-fn write_f64_attr(loc: &hdf5::Group, name: &str, value: f64) -> Result<(), IoError> {
-    loc.new_attr::<f64>()
+fn write_attr<T: hdf5::H5Type>(loc: &hdf5::Location, name: &str, value: T) -> Result<(), IoError> {
+    loc.new_attr::<T>()
         .shape(())
         .create(name)
         .and_then(|a| a.write_scalar(&value))
         .map_err(|e| hdf5_err(name, e))
 }
-
-fn write_u32_attr(loc: &hdf5::Group, name: &str, value: u32) -> Result<(), IoError> {
-    loc.new_attr::<u32>()
-        .shape(())
-        .create(name)
-        .and_then(|a| a.write_scalar(&value))
-        .map_err(|e| hdf5_err(name, e))
-}
-
 fn write_bool_attr(loc: &hdf5::Group, name: &str, value: bool) -> Result<(), IoError> {
-    let v: u8 = u8::from(value);
-    loc.new_attr::<u8>()
-        .shape(())
-        .create(name)
-        .and_then(|a| a.write_scalar(&v))
-        .map_err(|e| hdf5_err(name, e))
-}
-
-fn write_u64_attr(loc: &hdf5::Group, name: &str, value: u64) -> Result<(), IoError> {
-    loc.new_attr::<u64>()
-        .shape(())
-        .create(name)
-        .and_then(|a| a.write_scalar(&value))
-        .map_err(|e| hdf5_err(name, e))
-}
-
-fn write_u32_attr_ds(ds: &hdf5::Dataset, name: &str, value: u32) -> Result<(), IoError> {
-    ds.new_attr::<u32>()
-        .shape(())
-        .create(name)
-        .and_then(|a| a.write_scalar(&value))
-        .map_err(|e| hdf5_err(name, e))
+    write_attr(loc, name, u8::from(value))
 }
 
 fn read_u32_attr_ds_opt(ds: &hdf5::Dataset, name: &str) -> Option<u32> {
@@ -545,34 +515,18 @@ fn read_str_attr(loc: &hdf5::Group, name: &str) -> Result<String, IoError> {
     Ok(val.as_str().to_string())
 }
 
-fn read_f64_attr(loc: &hdf5::Group, name: &str) -> Result<f64, IoError> {
+fn read_attr<T: hdf5::H5Type>(loc: &hdf5::Group, name: &str) -> Result<T, IoError> {
     loc.attr(name)
         .and_then(|a| a.read_scalar())
         .map_err(|e| hdf5_err(name, e))
 }
-
-fn read_u32_attr(loc: &hdf5::Group, name: &str) -> Result<u32, IoError> {
-    loc.attr(name)
-        .and_then(|a| a.read_scalar())
-        .map_err(|e| hdf5_err(name, e))
-}
-
 fn read_bool_attr(loc: &hdf5::Group, name: &str) -> Result<bool, IoError> {
-    let v: u8 = loc
-        .attr(name)
-        .and_then(|a| a.read_scalar())
-        .map_err(|e| hdf5_err(name, e))?;
+    let v: u8 = read_attr(loc, name)?;
     match v {
         0 => Ok(false),
         1 => Ok(true),
         _ => Err(hdf5_err(name, "invalid boolean")),
     }
-}
-
-fn read_u64_attr(loc: &hdf5::Group, name: &str) -> Result<u64, IoError> {
-    loc.attr(name)
-        .and_then(|a| a.read_scalar())
-        .map_err(|e| hdf5_err(name, e))
 }
 
 fn optional_attr<T>(
