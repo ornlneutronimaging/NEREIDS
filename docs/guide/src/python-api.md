@@ -237,6 +237,8 @@ settings.region_nuisance = dict(included=a.Selection.map(mask).Map,
 report = a.map(data, mask, materials, settings)
 ```
 
+To reproduce `region_mask` alone, keep the regional mask above and pass `a.Selection.region([])` as the second argument to `a.map` to fit every pixel.
+
 For either fit path, set `settings.spectrum.excluded` to a shared bin mask. For transmission maps, pass `a.map(data, mask, materials, settings, excluded=excluded)` to skip individual observations. Each true entry excludes one (bin, row, column). Supply the same cube again after restoring settings. Counts fits accept only the shared mask.
 
 Use `settings.as_dict()` and `report.as_dict()` to list public record fields. Access them as attributes, including nested fields such as `settings.spectrum.normalization`.

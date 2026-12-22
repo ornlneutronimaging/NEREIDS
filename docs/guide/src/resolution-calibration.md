@@ -74,7 +74,7 @@ A moderator calibration shares its pulse parameters and delay bounds across geom
 
 Supply measured detector times, a known reference composition and its free-gas effective temperature.
 
-When all geometry and pulse starts were scalars, calibration chose bounds automatically. Keep the geometry bounds from `a.defaults.calibration` (time origin ±10 µs, flight path ±5%). For a Gaussian, free the timing width over [0, 20] µs and hold the path width (m) and decay time (µs) fixed. A 1 µs start becomes `a.Param.free(1., 0., 20.)`.
+When all geometry and pulse starts were scalars, calibration chose bounds automatically. Keep the geometry bounds from `a.defaults.calibration` (time origin ±10 µs, flight path ±5%). For a Gaussian, free the timing width over [0, 20] µs and hold the path width (m) and decay time (µs) fixed. A 1 µs start becomes `a.Param.free(1., 0., 20.)`. To fit only a bounded pulse parameter as before with scalar geometry, set `settings.time_zero_us = a.Param.fixed(t0_us)` and `settings.flight_path_m = a.Param.fixed(flight_path_m)`.
 
 ```python
 from nereids import analysis as a
