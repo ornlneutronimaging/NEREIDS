@@ -533,6 +533,61 @@ fn responsive_file_jobs() {
         "The worker stopped unexpectedly. Retry the operation or reopen the project."
     );
     assert!(crate::logging::take_crash(dir.path()).is_none());
+    refused_open(Fetch, "1.0", "Retry nuclear data");
+    refused_open(Forward, "2.0", "Run again");
+}
+
+fn refused_open(op: Operation, version: &str, retry: &str) {
+    use crate::state::EndfStatus;
+    let mut gui = start();
+    let dir = tempfile::tempdir().unwrap();
+    let path = copy_fixture(dir.path(), "single-pixel.h5");
+    pick(&mut gui, "Open project", &path);
+    hdf5::File::open_rw(&path)
+        .unwrap()
+        .group("meta")
+        .unwrap()
+        .attr("version")
+        .unwrap()
+        .write_scalar(&version.parse::<hdf5::types::VarLenUnicode>().unwrap())
+        .unwrap();
+    let s = &mut gui.state_mut().state;
+    if op == Fetch {
+        let entry = &mut s.isotope_entries[0];
+        entry.a = 999; // No library lists Fe-999, so retry stays offline.
+        entry.symbol = "Fe-999".into();
+        entry.resonance_data = None;
+        entry.endf_status = EndfStatus::Pending;
+    } else {
+        guided::forward_model::copy_config_to_fm(s);
+        s.fm_resolution_enabled = Some(false);
+    }
+    submit(s, op, dir.path());
+    assert!(crate::jobs::cancel(s));
+    settle(&mut gui);
+    let s = &mut gui.state_mut().state;
+    crate::project::load_project_from_path(s, &path);
+    assert!(crate::jobs::cancel(s));
+    settle(&mut gui);
+    assert_eq!(gui.state().state.paused, Some(op));
+    crate::project::load_project_from_path(&mut gui.state_mut().state, &path);
+    settle(&mut gui);
+    gui.run_steps(6);
+    let s = &gui.state().state;
+    assert!(s.notices.latest.summary.starts_with("An older version"));
+    assert_eq!(s.paused, Some(op));
+    assert!(s.job.is_none() && s.fm_spectrum.is_none());
+    if op == Fetch {
+        assert_eq!(s.isotope_entries[0].endf_status, EndfStatus::Pending);
+    }
+    dispatch(&mut gui, Role::Button, retry);
+    let s = &gui.state().state;
+    assert!(s.paused.is_none());
+    if op == Fetch {
+        assert_eq!(s.isotope_entries[0].endf_status, EndfStatus::Failed);
+    } else {
+        assert!(s.fm_spectrum.is_some());
+    }
 }
 
 #[test]
