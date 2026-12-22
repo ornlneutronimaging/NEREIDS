@@ -329,7 +329,7 @@ Ready to merge? (User must explicitly approve.)
 
 Unless the user has approved the merge and Phase B is complete for every PR, stop and report the status.
 
-1. Merge PRs in recommended order using `gh pr merge --squash --delete-branch`
+1. In the recommended order, repeat the Phase B query immediately before each merge and run `gh pr merge --squash --delete-branch --match-head-commit <reviewed SHA>` only if `headRefOid` still matches the SHA covered by the review.
 2. Clean up worktrees: `git worktree remove {path} --force` for each merged branch
 3. Delete local branches: `git branch -D {branch}` for each
 4. Run `/post-merge` which handles: pull next, `cargo clean && pixi run build`,
