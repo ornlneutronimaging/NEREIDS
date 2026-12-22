@@ -129,7 +129,6 @@ jobs:
   build:
     if: github.event_name != 'pull_request' || github.base_ref == 'next'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
