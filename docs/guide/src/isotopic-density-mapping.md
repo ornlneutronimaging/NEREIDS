@@ -36,7 +36,7 @@ Path("calibration.json").write_text(json.dumps(cal.as_dict(), allow_nan=False))
 geometry = nr.Calibration.from_dict(json.loads(Path("calibration.json").read_text()))
 ```
 
-Both fitting paths accept this calibration. Supply the free-gas effective temperature in kelvin for each map, even when using a calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `background` for beam that bypasses the sample. The five coefficient planes in `counts_map.estimates` have shape (5, row, column). Raw counts remain in increasing detector-time order with shape (bin, row, column). Supply the sample-to-beam exposure ratio `exposure_ratio` for each pair, here `1.` for equal exposures, or pass `proton_charges=(sample_charge, beam_charge)`. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `a.fit`.
+Both fitting paths accept this calibration. Supply the free-gas effective temperature in kelvin for each map, even when using a calibration. Each pixel has its own incident count in every bin. The response average uses open rates summed across the mapped pixels. Use `settings.background` for beam that bypasses the sample. Raw counts remain in increasing detector-time order with shape (bin, row, column). Supply the sample-to-beam exposure ratio `exposure_ratio` for each pair, here `1.` for equal exposures, or pass `proton_charges=(sample_charge, beam_charge)`. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `a.fit`.
 
 ```python
 material = [(iron, .00012)]
@@ -48,6 +48,8 @@ def density_map(data):
 axis = dict(flight_path_m=geometry.flight_path_m, t0_us=geometry.t0_us)
 counts_map = density_map(a.Dataset.counts(sample.counts, beam.counts, edges, exposure_ratio=1., **axis))
 ```
+
+`counts_map.estimates` is a dictionary. Each of the five background coefficients has a named entry. For example, `first = counts_map.estimates["background coefficient 1"]` gives two arrays, `first.value` and `first.standard_error`, each with shape (row, column).
 
 For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use the bin-center times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `a.calibrate`.
 

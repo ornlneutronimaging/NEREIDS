@@ -57,7 +57,7 @@ Returned by `load_nexus_histogram(...)` and `load_nexus_events(...)`.
 | `tof_edges_us` | `NDArray[float64] or None` | Measured TOF edges in microseconds, length `n_tof + 1`. |
 | `tof_centers_us` | `NDArray[float64] or None` | Measured TOF centers in microseconds, length `n_tof`. |
 | `flight_path_m` | `float or None` | Flight path from NeXus metadata when available. |
-| `pixel_mask` | `NDArray[bool_] or None` | Dead-pixel mask, `True` means dead. |
+| `dead_pixels` | `NDArray[bool_] or None` | Dead-pixel mask, `True` means dead. Pass it to `Dataset` as `pixel_mask`. |
 | `n_rotation_angles` | `int` | Number of rotation angles in histogram input. |
 | `event_total`, `event_kept` | `int or None` | Event loader statistics. |
 
@@ -147,14 +147,15 @@ from the input group.
 
 ### Predictions on measured time bins
 
-`analysis.predict_bins(dataset, isotopes, settings, expected_open=None, level=0)` evaluates the supplied parameters on measured time bins. Supply N+1 detector times in microseconds for N bins. Set the instrument and temperature on the settings or supply the instrument through `calibration`.
+`analysis.predict_bins(dataset, isotopes, settings=None, expected_open=None, *, level=0, calibration=None)` evaluates the supplied parameters on measured time bins. Supply N+1 detector times in microseconds for N bins. Set the instrument and temperature on the settings or supply the instrument through `calibration`.
 
 For transmission, the function returns a length-N array of dimensionless mean transmissions in input order.
 Every excluded bin has a NaN prediction. This includes bins starting at or
 before light arrival, bins outside the fit window and manually flagged bins.
 Edges may increase or decrease. The default weighting is uniform in time.
-Pass `incident_flux=[(time_us, rate), ...]` for a linearly interpolated
-relative rate on the detector clock. Quadrature levels range from 0 to 5.
+For a linearly interpolated relative rate on the detector clock, pass
+`incident_flux=[(time_us, rate), ...]` when constructing the dataset.
+Quadrature levels range from 0 to 5.
 
 For counts the function requires increasing edges and returns expected counts in a `(2, N)` array,
 open beam first and sample second. Supply one nonnegative expected open count per bin before background.
@@ -525,7 +526,7 @@ pixi run doc-build   # depends on: doc-guide, doc-api, doc-python
 pixi run doc         # serves target/book/ at http://localhost:8000
 ```
 
-`doc-python` invokes `pdoc -o target/book/python --no-show-source nereids`
+`doc-python` invokes `pdoc -o target/book/python --no-show-source nereids nereids.analysis`
 after `pixi run build` has produced an importable wheel. Whenever
 `bindings/python/python/nereids/__init__.pyi` or PyO3 docstrings in
 `bindings/python/src/` change, both the auto-generated `python/`
