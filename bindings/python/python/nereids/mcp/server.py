@@ -19,6 +19,7 @@ from .manifest import (
     _read_manifest,
 )
 from .output import publish
+from .settings import inputs
 from .workflow import (
     _components,
     _execute,
@@ -81,6 +82,35 @@ def sample_temperature(effective_k: float, debye_k: float, lines: list[tuple[flo
     return nereids.analysis.sample_temperature(effective_k, debye_k, lines).as_dict()
 
 
+def _reference(path, values, other, axis, options):
+    if path == "counts":
+        bound = {"sample_counts", "open_beam_counts", "bin_edges_us", "mode", "path", "values", "other", "axis"}
+        if duplicate := bound.intersection(options):
+            raise TypeError(f"Duplicate calibration arguments {sorted(duplicate)}")
+        if "t0_us" not in options:
+            raise TypeError("Supply t0_us in config.")
+        if "energies" in options:
+            raise nereids.analysis._input("Measured detector time-bin edges in microseconds are required.")
+    progress = options.pop("progress", None)
+    options.pop("keep_map_spectra", None)
+    options.pop("prediction", None)
+    data, selection, items, settings, _ = inputs("calibrate", path, values, other, axis, options)
+    report = nereids.analysis.calibrate(data, selection, items, settings, progress)
+    key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
+    statistics = {"provenance": report.provenance.as_dict(), key: report.statistic,
+        "degrees_of_freedom": report.degrees_of_freedom,
+        "bound_parameters": report.bound_parameters, "errors_conditional": report.errors_conditional,
+        **({"stop_message": report.stop_message} if getattr(report, "stop_message", None) else {}),
+        "termination": report.termination, "iterations": report.iterations, "threads_used": report.threads_used,
+        "flux_weighting": report.flux_weighting, "uniform_fallback_bins": report.grid.uniform_fallback_bins,
+        "max_pre_origin_fraction": report.grid.max_pre_origin_fraction,
+        "refinement_level": report.grid.level, "max_grid_shift": report.grid.max_shift,
+        "reference_energy_ev": report.reference_energy_ev,
+        "errors_scaled_by_residual_variance": report.errors_scaled_by_residual_variance,
+        "exposure_source": report.exposure_source, "detected_count": report.detected_count}
+    return {"calibration": report.calibration.as_dict(), "fit_statistics": statistics}
+
+
 @mcp.tool()
 def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_edges_us: list[float],
                      isotopes: list[dict], config: dict) -> dict:
@@ -89,9 +119,8 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
     Supply initial_density or density in atoms/barn. Fit scalar geometry and widths. Triples hold companion
     scalars. Gaussian timing requires positive starts. Tables start as measured. Resolution objects stay
     constant. Vary a parameter. Moderator calibration is unavailable."""
-    calibration, statistics = nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
-                                   **_reference_options(isotopes, config))
-    return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
+    return _reference("counts", sample_counts, open_beam_counts, bin_edges_us,
+                      _reference_options(isotopes, config))
 
 
 @mcp.tool()
@@ -102,9 +131,8 @@ def calibrate_transmission(times_us: list[float], transmission: list[float], sig
     Supply sigma or config.unweighted=true with null sigma. Supply initial_density or density in atoms/barn.
     Fit scalar geometry and widths. Triples hold companion scalars. Gaussian timing requires positive starts.
     Tables start as measured. Resolution objects stay constant."""
-    calibration, statistics = nereids.calibrate_transmission(times_us, transmission, sigma,
-                                         **_reference_options(isotopes, config))
-    return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
+    return _reference("transmission", transmission, sigma, times_us,
+                      _reference_options(isotopes, config))
 
 
 @mcp.tool()

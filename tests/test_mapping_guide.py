@@ -26,6 +26,6 @@ def test_mapping_guide(tmp_path, monkeypatch):
     assert abs(namespace["geometry"].t0_us) < .001
     for name in ("counts_map", "transmission_map"):
         result = namespace[name]
-        np.testing.assert_array_equal(result.converged_map, [[True, True]])
-        np.testing.assert_allclose(result.density_maps[0], [[.0001, .0002]], rtol=.02)
-        assert np.all(result.uncertainty_maps > 0)
+        np.testing.assert_array_equal(result.converged, [[True, True]])
+        np.testing.assert_allclose(result.estimates["density of Fe-56"].value, [[.0001, .0002]], rtol=.02)
+        assert np.all(result.estimates["density of Fe-56"].standard_error > 0)

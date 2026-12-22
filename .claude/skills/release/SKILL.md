@@ -78,8 +78,8 @@ pixi run doc-build
 
 - `target/book/index.html` — landing page
 - `target/book/api/` — rustdoc renders without missing items
-- `target/book/python/nereids.html` — the package reference documents
-  `fit_transmission`, `map_counts` and `load_endf`
+- `target/book/python/nereids.html` documents `load_endf`
+- `target/book/python/nereids/analysis.html` documents `fit`, `map`, `calibrate` and `predict_bins`
 - The curated `python-api.md` page reflects any new `__init__.pyi` surface
 
 On a supported GUI platform, build both wheels from the same commit.
@@ -96,7 +96,7 @@ pixi run -- maturin build --release -j 2 \
 wheel=$(find "$scratch" -maxdepth 1 -name 'nereids-*.whl')
 "$scratch/venv/bin/python" -m pip install "$wheel"
 "$scratch/venv/bin/python" -m pip install --find-links "$scratch" "${wheel}[gui,mcp]"
-"$scratch/venv/bin/python" -c "from nereids import fit_transmission, fit_counts"
+"$scratch/venv/bin/python" -c "from nereids.analysis import fit, map, calibrate, predict_bins"
 ```
 
 ## Step 5: Push the release preparation branch

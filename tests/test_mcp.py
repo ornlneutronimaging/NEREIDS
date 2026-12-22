@@ -54,12 +54,21 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         assert not np.allclose(direct["transmission"], broad["transmission"])
 
 
+def _check_refusal(path, reason):
+    validation = server.validate_resonance_dataset(str(path))
+    assert not validation["valid"] and reason in validation["errors"][0]
+    assert server.process_resonance_dataset(str(path), dry_run=True) == {
+        "success": False, "dry_run": True, "validation": validation}
+    return validation
+
+
 def _check_calibrated_export(root):
     calibration = dict(t0_us=.005, flight_path_m=25., gaussian=[0., 0., 0.],
                        covariance_roles=[], values=[], active_bounds=[], covariance=[])
     config = dict(isotopes=[IRON], data=dict(kind="counts", path="early.npz", pc_ratio=1.,
                                             flight_path_m=25., delay_us=0.),
                   fit=dict(fix_densities=True, temperature_k=0., calibration=calibration,
+                           bin_edges_us=[201., 202., 203., 204., 205.],
                            normalization=[[1., .1, 2.], 0., 0.]))
     manifest = root / "analysis.json"
     expected = energy_at(np.array([100.5, 101.5, 102.5]) - .005)
@@ -90,7 +99,7 @@ def _check_calibrated_export(root):
                 assert np.isfinite(archive["uncertainty"][1:]).all()
             else:
                 assert saved["n_converged"] == 1
-    del config["data"]["detect_pixels"], config["fit"]["calibration"]
+    del config["data"]["detect_pixels"], config["fit"]["calibration"], config["fit"]["bin_edges_us"]
     config.update(mode="single_spectrum", resolution="none")
     config["fit"].update(excluded=[False, True, False, False, False], fit_energy_range=[1., 350.])
     np.savez(root / "early.npz", sample_counts=[np.nan, np.nan, 45., 45., 45.],
@@ -101,7 +110,11 @@ def _check_calibrated_export(root):
     with np.load(result["results"]["output_npz"]) as archive:
         np.testing.assert_allclose(archive["transmission"], [np.nan, np.nan, .45, .45, .45])
         assert np.isnan(archive["energies_ev"][:2]).all()
-    del config["fit"]["excluded"]
+    config["fit"]["isotopes"] = []
+    manifest.write_text(json.dumps(config))
+    validation = _check_refusal(manifest, "one density")
+    assert server.process_resonance_dataset(str(manifest))["error"] == validation["errors"][0]
+    del config["fit"]["excluded"], config["fit"]["isotopes"]
     manifest.write_text(json.dumps(config))
     assert not server.validate_resonance_dataset(str(manifest))["valid"]
 
@@ -288,6 +301,7 @@ def _check_manifest(tmp_path, case, monkeypatch):
         arrays["transmission"][2] += .02
     if case == "missing_edges":
         del arrays["tof_edges_us"]
+        fit["bin_edges_us"] = edges_us.tolist()
     if case == "mismatched_axis":
         arrays["energies_ev"] = energies + 5.
     if case == "bad_edges":
@@ -322,6 +336,19 @@ def _check_manifest(tmp_path, case, monkeypatch):
         assert validation["mode"] == mode
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
+        if case == "counts_map":
+            fit["isotopes"] = []
+            path.write_text("---\n" + json.dumps(config) + "\n---\n")
+            rejection = _check_refusal(path, "one density")
+            assert server.process_resonance_dataset(str(path))["error"] == rejection["errors"][0]
+        if case == "counts":
+            del config["data"]["flight_path_m"]
+            for key in ("selection", "unknown_setting"):
+                config["fit"] = {key: None, "resolution": "none"}
+                path.write_text("---\n" + json.dumps(config) + "\n---\n")
+                validation = _check_refusal(path, key)
+                assert validation["mode"] == mode and validation["data_kind"] == kind
+                assert validation["data_paths"] and validation["isotopes"] == [IRON]
         if case == "transmission":
             assert result["bin_averaged"]
             del fit["temperature_k"]
@@ -352,8 +379,8 @@ def _check_manifest(tmp_path, case, monkeypatch):
                 from nereids.mcp import workflow
                 fit_map = workflow.fit_map
 
-                def retained(*args):
-                    report = fit_map(*args)
+                def retained(*args, **kwargs):
+                    report = fit_map(*args, **kwargs)
                     report.termination[0, 0] = _policy["roundoff_code"]
                     return report
 
@@ -498,6 +525,27 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
 
 
 def _check_reference_density():
+    edges = [99., 100., 101.]
+    reference = [dict(IRON, initial_density=.00015)]
+    geometry = dict(t0_us=[0., -.2, .2], flight_path_m=10., resolution="none", temperature_k=0.)
+    for tool, args, config in [
+        (server.calibrate_counts, ([100, 100], [100, 100], edges), dict(geometry, c=1.)),
+        (server.calibrate_transmission, ([99.5, 100.5], [1., 1.], [.02, .02]), geometry),
+    ]:
+        expected = tool(*args, reference, config)
+        options = dict(config, selection={"Pixel": [0, 0]}, progress=None, prediction=[], keep_map_spectra=True)
+        assert tool(*args, reference, options) == expected
+        if tool is server.calibrate_counts:
+            for energies in (None, [51., 50.]):
+                with pytest.raises(server.nereids.AnalysisError, match="Measured detector") as exc:
+                    tool(*args, reference, dict(config, energies=energies))
+                assert exc.value.kind == "Input"
+            for extra in (dict(bin_edges_us=edges), dict(bin_edges_us=edges, energies=None)):
+                with pytest.raises(TypeError, match="bin_edges_us"):
+                    tool(*args, reference, config | extra)
+            del config["t0_us"]
+            with pytest.raises(TypeError, match="t0_us"):
+                tool(*args, reference, dict(config, nominal_time=0., flight_path_m=[10., 9., 11.]))
     entry = dict(IRON)
     del entry["initial_density"]
     for tool, args in [(server.calibrate_transmission, ([1.], [1.], [1.])),

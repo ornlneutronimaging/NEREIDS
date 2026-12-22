@@ -17,8 +17,8 @@ For a flight path L and a flight time τ after subtracting the time origin, β =
 
 ## The three resolution models
 
-All three are passed to [`forward_model`](./python-api.md) and the fitters the
-same way; only the kernel *source* differs.
+The examples below pass resolution parameters to [`forward_model`](./python-api.md).
+For fits and calibration, set `settings.instrument` on the analysis settings.
 
 ### Gaussian (analytical)
 
@@ -40,11 +40,11 @@ T = nereids.forward_model(
 **UDR** = *User-Defined Resolution* — SAMMY's term for a numerical resolution
 function supplied as a `(time/energy, weight)` table (SAMMY manual,
 "User-Defined Numerical Resolution Function"). In NEREIDS this is a
-measured/simulated asymmetric kernel, e.g. a VENUS FTS file:
+measured or simulated asymmetric kernel. This example uses the bundled synthetic table.
 
 ```python
-udr = nereids.load_resolution("fts_bl10.txt", flight_path_m=25.0)
-T = nereids.forward_model(energies, [(hf, 5e-5)], temperature_k=300.0, resolution=udr)
+table = nereids.load_resolution("examples/data/venus_resolution_synthetic.txt", flight_path_m=25.0)
+T = nereids.forward_model(energies, [(hf, 5e-5)], temperature_k=300.0, resolution=table)
 ```
 
 ### Ikeda-Carpenter (analytical moderator model)
@@ -72,19 +72,31 @@ A moderator calibration shares its pulse parameters and delay bounds across geom
 
 ## Calibrate on a reference
 
-Pass measured detector times, a known reference composition and its free-gas effective temperature. Supply the starting time offset and flight path with bounds. For the Gaussian family the three shape parameters are the timing width in microseconds, path width in metres and decay time in microseconds.
+Supply measured detector times, a known reference composition and its free-gas effective temperature.
+
+When all geometry and pulse starts were scalars, calibration chose bounds automatically. Keep the geometry bounds from `a.defaults.calibration` (time origin ±10 µs, flight path ±5%). For a Gaussian, free the timing width over [0, 20] µs and hold the path width (m) and decay time (µs) fixed. A 1 µs start becomes `a.Param.free(1., 0., 20.)`. To fit only a bounded pulse parameter as before with scalar geometry, set `settings.time_zero_us = a.Param.fixed(t0_us)` and `settings.flight_path_m = a.Param.fixed(flight_path_m)`.
 
 ```python
-calibration, statistics = nereids.calibrate_transmission(
-    times_us, ref_transmission, ref_sigma, [(hf, known_density)], temperature_k=300.,
-    t0_us=(0., -5., 5.), flight_path_m=(25., 24., 26.),
-    shape=[(1., 0., 5.), 0.001, 0.],
-)
-sample = nereids.fit_transmission(times_us, transmission, sigma, [(hf, 5e-5)],
-                                 temperature_k=293.6, fit_temperature=True, calibration=calibration)
+from nereids import analysis as a
+
+reference = [(hf, known_density)]
+data = a.Dataset.transmission(ref_transmission, ref_sigma, times_us=times_us, t0_us=0., flight_path_m=25.)
+settings = a.defaults.calibration(data, reference)
+settings.reference.temperature_k = 300.
+settings.instrument = {"Gaussian": [a.Param.free(1., 0., 20.), a.Param.fixed(.001), a.Param.fixed(0.)]}
+report = a.calibrate(data, a.Selection.pixel(0, 0), reference, settings)
+calibration = report.calibration
 ```
 
-For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. A fit holds scalar entries fixed. Calibration fits scalar starts within the [default bounds](defaults.md). Supply `grid` to override the default synthesis grid. Any explicit geometry or pulse triple `(initial, lower, upper)` uses inclusive bounds and holds the remaining scalars fixed. Three equal entries pin a parameter.
+For counts, use `a.Dataset.counts` with measured bin edges and exposure. Both paths accept the same instruments. Use `settings.instrument = a.measured_response(table)` to hold a kernel fixed. To fit its width at 70 eV with the former scale and exponent bounds, replace the Gaussian before calling `a.calibrate`.
+
+```python
+kernel = a.measured_response(table)["Measured"]["Tabulated"]
+settings.instrument = {"Tabulated": dict(kernel, reference_ev=70.,
+    width=[a.Param.free(1., .1, 10.), a.Param.free(0., -1., 1.)])}
+```
+
+A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. The six parameters of the moderator shape follow this order.
 
 | Entry | Meaning | Unit |
 |---|---|---|
@@ -95,11 +107,24 @@ For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isot
 | `burst_sigma_us` | Gaussian burst standard deviation | µs |
 | `channel_fwhm_us` | Triangular channel FWHM | µs |
 
-The prompt rate must stay positive on the synthesis grid. For nonnegative starts, the default bounds keep the slope positive unless it starts at zero, in which case the intercept stays positive. If one coefficient starts negative, its start becomes its lower bound and the other coefficient must keep the rate positive at the limiting grid endpoint. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
+Scalar starts freed all six moderator parameters. Use [0, 1] for the storage fraction. The others have no upper bound. The lower bounds are zero for both widths and `sys.float_info.min` for β.
+
+For nonnegative slope `m` and intercept `b`, set both lower bounds to zero, then raise the first positive coefficient’s lower bound to `min(start, sys.float_info.min)`. For a negative coefficient, use its start as its lower bound. For the other, take the next float above `-m * sqrt(E_max)` if `m < 0` or `-b / sqrt(E_min)` if `b < 0`, capped at its start.
+
+To vary only the storage fraction in the pulse, keep the prompt rate positive across the grid and fix the other five parameters.
+
+```python
+grid = a.defaults.moderator_grid
+settings.instrument = {"Moderator": {
+    "energy_bounds": grid[:2], "grid_shape": grid[2:],
+    "shape": [a.Param.fixed(.48), a.Param.fixed(.27), a.Param.fixed(.1),
+              a.Param.free(.13, 0., .3), a.Param.fixed(0.), a.Param.fixed(0.)],
+}}
+```
 
 A symmetric fold changes the response quadratically near zero width. Counts fits use squared burst and channel widths even at zero. For a free moderator width, the nonnegative part of its interval must have distinct endpoints after squaring. Counts fits reject a positive start or bound that underflows to zero when squared. Transmission probes inside the bound for moderator widths starting at zero. The point transmission solver uses squared Gaussian timing and path widths for zero starts. Python calibration requires a positive start for a free Gaussian timing width. An explicit Gaussian pulse in the analysis API requires at least one positive starting width. Both paths report widths and standard errors in physical units. A width at a bound has no standard error. Counts maps take a fixed moderator calibration shared by all pixels. Calibrate a representative spectrum first when the shape is unknown.
 
-For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from flight times at or below the light transit time L/c. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. Fits omit detector points and bins starting at or before the light arrival time, including the bin containing that time. When fitting the time origin or flight path, every retained point and bin edge must satisfy t − t₀ > L/c at the fitted geometry. The GUI shows the omitted indices and plots residuals on the energy scale used for the fit. Python and MCP expose the same note in `provenance.light_time_note`. A saved project retains the note. The flat-flux diagnostic extends the highest-energy moderator or tabulated kernel below L/c. Gaussian path spread uses the absolute flight time there. No neutron energy is assigned to that interval.
+For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from flight times at or below the light transit time L/c. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fit and calibration reports expose `report.grid.max_pre_origin_fraction`. Point-sampled transmission fits report zero. Fits omit detector points and bins starting at or before the light arrival time, including the bin containing that time. When fitting the time origin or flight path, every retained point and bin edge must satisfy t − t₀ > L/c at the fitted geometry. The GUI shows the omitted indices and plots residuals on the energy scale used for the fit. Python and MCP expose the same note in `provenance.light_time_note`. A saved project retains the note. The flat-flux diagnostic extends the highest-energy moderator or tabulated kernel below L/c. Gaussian path spread uses the absolute flight time there. No neutron energy is assigned to that interval.
 
 Early windows that passed a cutoff at time zero can fail this limit. At 25 m with Gaussian timing of 0.3 µs and a path spread of 0.2 m, the 1.00–1.16 µs bin loses 2.13 × 10⁻⁶ of the response below L/c, compared with 3.11 × 10⁻⁷ below zero. This exceeds the default limit of 10⁻⁶.
 

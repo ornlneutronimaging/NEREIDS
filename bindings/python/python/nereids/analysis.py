@@ -188,9 +188,10 @@ def _isotopes(items):
 class FitSettings(_Record):
     """Editable fit settings with the project record field names.
 
-    Calibration fits scalar geometry and widths unless triples hold companion scalars.
-    Gaussian timing fits require a positive start. Tables start as measured.
-    Resolution objects stay constant. At least one geometry or pulse parameter must vary.
+    Use Param objects for geometry and pulse parameters. For a tabulated kernel,
+    set instrument to measured_response(table). A Moderator record takes six
+    Param entries in its shape.
+    Calibration requires at least one free geometry or pulse parameter.
     """
 
     def __init__(self, path, **fields):
@@ -294,6 +295,11 @@ class _Result(_Record):
 
 
 class FitReport(_Result):
+    @property
+    def termination_code(self):
+        """Short termination label used by spectrum exports."""
+        return _policy["termination"][self.termination]
+
     def __init__(self, **fields):
         saved = fields.pop("fitted_calibration", None)
         self.fitted_calibration = Calibration.from_dict(saved) if saved else None
@@ -323,6 +329,11 @@ class MapReport(_Result):
     @property
     def fitted(self):
         return self.status == _policy["fitted"]
+
+    @property
+    def converged(self):
+        """Fitted pixels that reached convergence before round-off."""
+        return self.fitted & (self.termination != _policy["roundoff_code"])
 
     @property
     def failed(self):
@@ -493,7 +504,7 @@ def spectrum(dataset, selection):
                         exposure_source=dataset.exposure_source)
 
 
-def _run(mode, dataset, selection, isotopes, settings, calibration, progress, prediction=None):
+def _run(mode, dataset, selection, isotopes, settings, calibration, progress, prediction=None, excluded=None):
     if isinstance(calibration, dict):
         calibration = Calibration.from_dict(calibration)
     isotopes = list(isotopes)
@@ -507,17 +518,26 @@ def _run(mode, dataset, selection, isotopes, settings, calibration, progress, pr
                        for g in _plain(settings)["spectrum"]["groups"]):
                 raise _input(f"Use the subset mode and isotopes of {group.name} in the fit settings.")
     return dataset._data.run(mode, _json(selection), list(_isotopes(isotopes)), _json(settings), calibration, progress,
-                             getattr(settings, "_pixel_exclusions", None), prediction)
+                             excluded, prediction)
 
 
 def fit(dataset, selection, isotopes, settings=None, calibration=None, progress=None):
     return FitReport(**_run("fit", dataset, selection, isotopes, settings, calibration, progress))
 
 
-def map(dataset, mask, isotopes, settings=None, calibration=None, progress=None):
+def map(dataset, mask, isotopes, settings=None, calibration=None, progress=None, *, excluded=None):
+    """For transmission fits, True in excluded skips that (bin, row, column) observation."""
+    if excluded is not None:
+        message = f"Supply a (bin, row, column) exclusion mask with shape {dataset.values.shape}."
+        try:
+            excluded = np.asarray(excluded, dtype=bool)
+        except (TypeError, ValueError) as exc:
+            raise _input(message) from exc
+        if excluded.shape != dataset.values.shape:
+            raise _input(message)
     if not isinstance(mask, Selection):
         mask = Selection.map(mask)
-    return MapReport(**_run("map", dataset, mask, isotopes, settings, calibration, progress))
+    return MapReport(**_run("map", dataset, mask, isotopes, settings, calibration, progress, excluded=excluded))
 
 
 def calibrate(dataset, selection, reference, settings=None, progress=None, *, calibration=None):
@@ -526,6 +546,31 @@ def calibrate(dataset, selection, reference, settings=None, progress=None, *, ca
     """
     return CalibrationReport(**_run("calibrate", dataset, selection, reference, settings, calibration, progress),
                              detected_count=dataset.detected_count, exposure_source=dataset.exposure_source)
+
+
+def measured_response(resolution):
+    """Use a tabulated or moderator response without varying its shape."""
+    return {"Measured": _native._resolution(resolution)}
+
+
+def predict_bins(dataset, isotopes, settings=None, expected_open=None, *, level=0, calibration=None):
+    """Predict binned transmission or paired open and sample counts in acquisition order.
+
+    Supply expected open counts before background for counts predictions. Grid levels range from
+    zero to three for counts and zero to five for transmission. In excluded bins, counts
+    are zero in both rows and transmission is NaN.
+    """
+    if settings is None:
+        isotopes = list(isotopes)
+        settings = defaults.fit(dataset, isotopes)
+    counts = (settings.get("path") if isinstance(settings, dict) else settings.path) == "Counts"
+    if counts and expected_open is None:
+        raise _input("Supply expected open counts before background.")
+    prediction = ([] if expected_open is None else expected_open, level)
+    values, provenance = _run("predict", dataset, Selection.pixel(0, 0), isotopes,
+                              settings, calibration, None, prediction)
+    result = _restore_prediction(np.asarray(values), provenance)
+    return result.reshape(2, -1) if counts else result
 
 
 def predict(energies, isotopes=None, **kwargs):

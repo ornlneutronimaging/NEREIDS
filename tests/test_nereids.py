@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 
 import nereids as nr
+from nereids import analysis as engine
+import _spectra as cases
 from scripts.reference_flight import energy_at, time_at
 
 
@@ -203,8 +205,8 @@ def _check_subset(folder):
         edges = [100., 101., 102., 103.]
         options = dict(groups=[group], initial_densities=[.1], fix_densities=True, family="none",
                        temperature_k=0., flight_path_m=10., t0_us=0., normalization=[1., 0., 0.])
-        transmission = nr.predict_binned_transmission(edges, **options)
-        counts = nr.predict_counts(edges, [100.] * 3, c=1., **options)
+        transmission = cases.bins(edges, **options)
+        counts = cases.bins(edges, c=1., **options, beam=[100.] * 3)
         np.testing.assert_allclose(transmission, expected)
         np.testing.assert_allclose(counts[1], 100. * expected)
         for array in (transmission, counts):
@@ -319,24 +321,24 @@ def test_structured_beam_floor(iron):
     options = dict(t0_us=0., flight_path_m=10., temperature_k=0., fit_b0=False, c=c, uniform_flux=True, family="none")
     background = [(.05, 0., .2), 0., 0., 0., 0.]
     args = edges, [(iron, .00014)]
-    fit = nr.fit_counts(sample, opened, *args, background=background, **options)
-    i = fit.roles.index("background coefficient 1")
-    assert abs(fit.densities[0] - density) < 2 * fit.uncertainties[0]
-    assert abs(fit.background[0] - floor) < 2 * np.sqrt(fit.covariance[i][i])
+    fit = engine.fit(*cases.counts("fit", sample, opened, *args, background=background, **options))
+    i = fit.parameter_names.index("background coefficient 1")
+    assert abs(fit.estimates[0].value - density) < 2 * fit.estimates[0].standard_error
+    assert abs(fit.estimates[i].value - floor) < 2 * np.sqrt(fit.covariance[i][i])
     assert fit.degrees_of_freedom == 22
-    mapped = nr.map_counts(sample[:, None, None], opened[:, None, None], *args,
-                           background=background, keep_map_spectra=True, **options)
-    np.testing.assert_allclose(mapped.background_maps[:, 0, 0], fit.background)
-    np.testing.assert_allclose(mapped.fits[0, 0].expected_sample, fit.expected_sample)
-    cal, stats = nr.calibrate_counts(sample, opened, edges, [(iron, density)], background=background,
-                                     **(options | dict(t0_us=(.01, -.2, .2))))
+    mapped = engine.map(*(detector := cases.counts("map", sample[:, None, None], opened[:, None, None], *args,
+                           background=background, **options)))
+    np.testing.assert_allclose([p.value[0, 0] for k, p in mapped.estimates.items() if k.startswith("background coefficient")], [e.value for e in fit.estimates if e.name.startswith("background coefficient")])
+    np.testing.assert_allclose(mapped.pixel(0, 0, detector[0]).counts.expected_sample, fit.counts.expected_sample)
+    cal, stats = cases.reference(engine.calibrate(*cases.counts("calibrate", sample, opened, edges, [(iron, density)], background=background,
+                                     **(options | dict(t0_us=(.01, -.2, .2))))))
     assert abs(cal.t0_us) < 3 * np.sqrt(cal.covariance[0][0])
-    assert stats["degrees_of_freedom"] == 22
+    assert stats.degrees_of_freedom == 22
     root = np.sqrt(energy_at(t, 10.))
     additive = floor + .02 / root + .003 * root + .04 * np.exp(-.8 / root)
-    _, predicted = nr.predict_counts(edges, beam, [(iron, density)], background=[floor, .02, .003, .04, .8],
+    _, predicted = cases.bins(edges, [(iron, density)], background=[floor, .02, .003, .04, .8],
                                      normalization=[.93, 0., 0.], sample_background_shape=np.ones(24),
-                                     sample_background_scale=17., **options)
+                                     sample_background_scale=17., **options, beam=beam)
     np.testing.assert_allclose(predicted, c * beam * (.93 * bare + additive.mean(axis=1)) + 17., rtol=1.e-6)
 
 
@@ -366,11 +368,11 @@ def test_weak_density_maps(iron):
             estimates = []
             for bounds in [dict(density_bounds=[(0., None)]), {}]:
                 if path == "counts":
-                    result = nr.map_counts(sample, opened, edges, c=1., **options, **bounds)
+                    result = engine.map(*cases.counts("map", sample, opened, edges, c=1., **options, **bounds))
                 else:
-                    result = nr.map_transmission(None, ratio, sigma, bin_edges_us=edges, **options, **bounds)
-                assert result.n_converged == result.n_total == 10000
-                estimates.append(result.density_maps[0])
+                    result = engine.map(*cases.transmission("map", None, ratio, sigma, bin_edges_us=edges, **options, **bounds))
+                assert result.converged.sum() == (result.fitted | result.failed).sum() == 10000
+                estimates.append(cases.density_plane(result))
             bounded, signed = estimates
             sem = signed.std(ddof=1) / np.sqrt(signed.size)
             bias = (signed - truth - noise) / truth
@@ -398,18 +400,18 @@ def _check_imperfect_counts(origin, length, timing, lifetime):
     edges, sample, beam = _moderator_counts(
         .48, .27, .1, .13, edges=np.linspace(150., 178., 13), rate=5e8*12/28, levels=levels)
     isotopes = [(material, .00015)]
-    cal, stats = nr.calibrate_counts(
+    cal, stats = cases.reference(engine.calibrate(*cases.counts("calibrate",
         sample, beam, edges, isotopes, c=1., temperature_k=0., t0_us=(origin, -4., 4.),
         flight_path_m=(length, 15., 17.), family="gaussian",
-        shape=[(timing, 0., 4.), 0., (lifetime, 0., 10.)], normalization=[(1., .8, 1.2), 0., 0.])
+        shape=[(timing, 0., 4.), 0., (lifetime, 0., 10.)], normalization=[(1., .8, 1.2), 0., 0.])))
     t0, path, width, decay = cal.as_dict()["values"]
-    assert width == 0. and stats["degrees_of_freedom"] == 7
+    assert width == 0. and stats.degrees_of_freedom == 7
 
     def ratio(length):
-        _, y = nr.predict_counts(
-            edges, np.ones(12), isotopes, c=1., fix_densities=True, temperature_k=0., t0_us=t0,
+        _, y = cases.bins(
+            edges, isotopes, c=1., fix_densities=True, temperature_k=0., t0_us=t0,
             flight_path_m=length, delta_e_us=decay, incident_flux=list(zip(
-                (edges[:-1] + edges[1:])/2, beam / np.diff(edges))))
+                (edges[:-1] + edges[1:])/2, beam / np.diff(edges))), beam=np.ones(12))
         return np.asarray(y)
 
     total = sample + beam
@@ -423,7 +425,7 @@ def _check_imperfect_counts(origin, length, timing, lifetime):
     score = np.sum((sample - total*p) * slope/y)
     assert abs(score) * np.sqrt(cal.as_dict()["covariance"][1][1]) < .001
     deviance = 2*np.sum(sample*np.log(sample/(total*p)) + beam*np.log(beam/(total*(1-p))))
-    assert stats["deviance"] == pytest.approx(deviance, abs=1e-5)
+    assert stats.statistic == pytest.approx(deviance, abs=1e-5)
 
 
 def test_counts_moderator_probe_at_rate_boundary(iron):
@@ -433,14 +435,14 @@ def test_counts_moderator_probe_at_rate_boundary(iron):
     edges, sample, beam = _moderator_counts(.48, truth, .1, .13)
 
     def fit(initial, upper, low=.001, lower=-.1, iterations=5):
-        return nr.calibrate_counts(
+        return cases.reference(engine.calibrate(*cases.counts("calibrate",
             sample, beam, edges, [(iron, .00015)], c=1., temperature_k=0., t0_us=0., flight_path_m=16.,
             family="moderator", shape=(.48, (initial, lower, upper), .1, .13, 0., 0.),
-            grid=(low, 1000., 4, 32), normalization=[1., 0., 0.], max_iter=iterations)
+            grid=(low, 1000., 4, 32), normalization=[1., 0., 0.], max_iter=iterations)))
 
     cal, stats = fit(b, .2)
     assert cal.as_dict()["values"] == pytest.approx([truth], abs=.00003)
-    assert stats["deviance"] < .001
+    assert stats.statistic < .001
     capped, _ = fit(b, b)
     assert capped.as_dict()["values"] == [b]
     with pytest.raises(nr.AnalysisError, match="pulse shape"):
@@ -475,12 +477,12 @@ def test_joint_moderator_calibration(iron):
     beta, fraction = .2, .15
     edges, sample, beam = _moderator_counts(.35, .1, beta, fraction)
     sigma = np.sqrt(sample * (1 + sample/beam)) / beam
-    cal, stats = nr.calibrate_transmission(
+    cal, stats = cases.reference(engine.calibrate(*cases.transmission("calibrate",
         None, sample/beam, sigma, [(iron, .00015)], bin_edges_us=edges, temperature_k=0.,
         t0_us=0., flight_path_m=16., family="moderator", shape=(.48, .27, .1, .13, 0., 0.),
-        grid=(.001, 1000., 4, 32))
+        grid=(.001, 1000., 4, 32))))
     t0, path, slope, intercept, rate, storage, *_ = cal.as_dict()["values"]
-    assert stats["chi_square"] < .001
+    assert stats.statistic < .001
     assert abs(t0) < .1 and abs(path - 16) < .01
     assert slope >= 0 and intercept >= 0
     assert slope*np.sqrt(50) + intercept == pytest.approx(.35*np.sqrt(50) + .1, abs=.01)

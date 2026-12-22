@@ -91,8 +91,7 @@ between pixels.
 ### Python Bindings and MCP
 
 The Python bindings expose a high-level API (`load_endf`, `load_endf_file`,
-`forward_model`, `fit_transmission`, `map_transmission`). Raw detector
-histograms use `fit_counts` and `map_counts` through the same analysis layer.
+`forward_model`). Use `nereids.analysis.fit` and `nereids.analysis.map` for transmission and raw detector histograms.
 TIFF/NeXus I/O helpers (`load_tiff_stack`,
 `load_tiff_folder`, `probe_nexus`, `load_nexus_histogram`,
 `load_nexus_events`, `tof_to_energy_centers`) expose the same spectral-axis

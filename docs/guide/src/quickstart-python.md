@@ -48,68 +48,21 @@ plt.tight_layout()
 plt.show()
 ```
 
-## Spatial Mapping
-
-For imaging data (3D transmission arrays), use the typed API:
+## Spectrum fitting and mapping
 
 ```python
-# transmission_3d: shape (n_energies, height, width)
-# uncertainty_3d:  shape (n_energies, height, width)
+from nereids import analysis as a
 
-times_us = [nereids.energy_to_tof(e, 25.) for e in energies]
-result = nereids.map_transmission(
-    times_us, transmission_3d, uncertainty_3d, [(u238, 0.0005)],
-    temperature_k=300.0,
-    t0_us=0., flight_path_m=25.0,
-    delta_t_us=5.0,
-    delta_l_m=0.005,
-)
-
-# result.density_maps[0] is a 2D array of U-238 areal density at each pixel
-# result.converged_map shows which pixels converged
-print(f"Converged: {result.n_converged}/{result.n_total} pixels")
+data = a.Dataset.transmission(transmission, np.full_like(transmission, .01), energies_ev=energies)
+materials = [(u238, .0008)]
+settings = a.defaults.fit(data, materials)
+settings.instrument = "None"
+settings.spectrum.temperature = a.Param.fixed(300.)
+fit = a.fit(data, a.Selection.pixel(0, 0), materials, settings)
+print(fit.estimates[0].value, fit.estimates[0].standard_error)
 ```
 
-For raw count data (Poisson-optimal fitting):
-
-```python
-result = nereids.map_counts(
-    sample_counts_3d, open_beam_counts_3d, bin_edges_us, [(u238, 0.0005)],
-    family="none", temperature_k=293.6, t0_us=0., flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
-)
-```
-
-## Single-Spectrum Fitting
-
-The [shared defaults](defaults.md) vary normalization amplitude. Supply a measured time origin and path. These examples assume zero delay.
-
-Use `fit_transmission(...)` for pre-normalized transmission spectra:
-
-```python
-uncertainty = np.full_like(transmission, 0.01)
-fit = nereids.fit_transmission(
-    times_us, transmission, uncertainty,
-    [(u238, 0.0005)],
-    family="none", temperature_k=300.0, t0_us=0., flight_path_m=25.,
-)
-print(fit.densities, fit.chi_square)
-```
-
-Use `fit_counts(...)` for raw sample/open-beam counts:
-
-```python
-fit = nereids.fit_counts(
-    sample_counts_1d,
-    open_beam_counts_1d,
-    bin_edges_us,
-    [(u238, 0.0005)],
-    family="none", temperature_k=293.6, t0_us=0., flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
-)
-print(fit.densities, fit.half_deviance, fit.degrees_of_freedom)
-```
-
-See the [Python API reference](./python-api.md) for argument details, shape
-contracts, and result objects.
+For detector cubes, pass an inclusion mask to `a.map`. The [density mapping example](isotopic-density-mapping.md) shows how to calibrate a reference and map both paired counts and transmission. See the [analysis API](python-api.md#shared-analysis) for selection, uncertainty and replay.
 
 ## TIFF and NeXus Data
 

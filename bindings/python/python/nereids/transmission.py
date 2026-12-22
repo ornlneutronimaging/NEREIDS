@@ -1,4 +1,4 @@
-"""Fit transmission spectra on detector time axes in microseconds.
+"""Result types for transmission fits and maps.
 
 All temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
 """
@@ -7,10 +7,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ._adapters import _Map, run, legacy_fit
-from .analysis import _policy
-
-_limit = _policy["transmission"]["max_iterations"]
+from ._adapters import _Map, legacy_fit
 
 
 class TransmissionFit:
@@ -155,7 +152,7 @@ class TransmissionMap(_Map):
     @property
     def converged_map(self):
         if hasattr(self, "_report"):
-            return self._report.fitted & (self._report.termination != _policy["roundoff_code"])
+            return self._report.converged
         return np.array([f is not None and getattr(f, "termination", None) != "roundoff" for f in self.fits.flat],
                         dtype=bool).reshape(self.fits.shape)
 
@@ -172,35 +169,3 @@ class TransmissionMap(_Map):
     @property
     def n_total(self):
         return int(self._fitted.sum()) + self.n_failed
-
-
-def fit_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=_limit, progress=None, **kwargs):
-    """Fit a transmission spectrum with its measured standard deviations."""
-    return run("fit", "transmission", transmission, sigma, times_us, isotopes, max_iter=max_iter, progress=progress, **kwargs)
-
-
-def map_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=_limit, progress=None, **kwargs):
-    """Fit a (time, row, column) cube with optional progress and cancellation.
-
-    Bins with infinite uncertainty throughout the cube are excluded from the model.
-    With region_mask, pixel errors omit regional estimation uncertainty.
-    Each held_nuisance entry gives the role, regional bound and whether an interior standard error exists.
-    """
-    return run("map", "transmission", transmission, sigma, times_us, isotopes, max_iter=max_iter, progress=progress, **kwargs)
-
-
-def calibrate_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=_limit, progress=None, **kwargs):
-    """Fit energy scale and resolution to a reference of known density and free-gas effective temperature."""
-    return run("calibrate", "transmission", transmission, sigma, times_us, isotopes, max_iter=max_iter, progress=progress, **kwargs)
-
-
-def predict_binned_transmission(bin_edges_us, isotopes=None, *, refinement_level=0, **kwargs):
-    """Predict the mean transmission in each detector bin at the supplied geometry.
-
-    Every excluded bin returns NaN, including bins starting at or before light arrival,
-    bins outside the fit window and manually flagged bins. Grid levels range from zero
-    through five. Supplied incident flux weights transmission within each bin.
-    """
-    bins = np.ones(len(bin_edges_us) - 1)
-    return run("predict", "transmission", bins, bins, None, isotopes,
-               prediction=([], refinement_level), bin_edges_us=bin_edges_us, **kwargs)
