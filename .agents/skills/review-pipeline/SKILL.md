@@ -309,9 +309,9 @@ Present the user with a concise summary table:
 ```markdown
 ### Pre-Merge Summary — Batch {name}
 
-| PR | Branch | Issue | Key Changes | Review Status |
-|----|--------|-------|-------------|---------------|
-| #{n} | {branch} | #{issue} | {1-line summary} | Phase A ✓ Phase B {complete / missing / older / incomplete} |
+| PR | Branch | Issue | Key Changes | Phase A | Phase B | Reviewed commit SHA |
+|----|--------|-------|-------------|---------|---------|---------------------|
+| #{n} | {branch} | #{issue} | {1-line summary} | ✓ | {complete / missing / older / incomplete} | {full reviewed commit SHA or — if unavailable} |
 
 **Merge order**: {recommendation}
 **Review rounds**: Phase A: {N} round(s), Phase B: {N} distinct review finding(s)
@@ -319,18 +319,22 @@ Present the user with a concise summary table:
 **Tests on branches**: {N} Rust tests — all pass
 ```
 
-**The user merges each pull request on GitHub. Never run `gh pr merge`.**
+**The user merges each pull request on GitHub, only while its head is the reviewed SHA in the table and Phase B is complete. Never run `gh pr merge`.**
 
 ---
 
 ## Step 10: Post-Merge
 
-Wait until GitHub shows the pull request as merged.
+Resume when the user reports the merges.
 
-1. Remove its worktree with `git worktree remove {path} --force`.
-2. Delete its local branch with `git branch -D {branch}`.
-3. Run `/post-merge` which handles: pull next, `cargo clean && pixi run build`,
-   workspace tests, Python tests, issue verification, memory updates
+1. For each PR, verify on GitHub that it merged and that its head at merge
+   time matched the reviewed SHA in the table. Only then remove its worktree
+   with `git worktree remove {path} --force` and delete its local branch with
+   `git branch -D {branch}`.
+2. If a PR was closed without merging or merged with a different head SHA,
+   keep its worktree and local branch and report it to the user.
+3. Run `/post-merge --skip-cleanup` once, only after GitHub shows every PR
+   in the batch as merged.
 
 **IMPORTANT**: `pixi run build` must run first after `cargo clean`. It catches
 cross-PR signature mismatches that per-branch reviews miss.
