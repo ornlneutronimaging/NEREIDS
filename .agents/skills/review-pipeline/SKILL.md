@@ -267,7 +267,7 @@ query($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
       headRefOid
       reviews(last:100) {
         totalCount
-        nodes { author { login } state commit { oid } body }
+        nodes { id author { login } state commit { oid } body }
       }
       reviewThreads(first:100, after:$endCursor) {
         pageInfo { hasNextPage endCursor }
@@ -275,7 +275,7 @@ query($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
           isResolved isOutdated
           comments(first:100) {
             totalCount
-            nodes { id replyTo { id } author { login } path line body }
+            nodes { id replyTo { id } pullRequestReview { id } author { login } path line body }
           }
         }
       }
@@ -285,8 +285,9 @@ query($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
 ```
 
 2. Phase B is complete only with a submitted review of the current
-   `headRefOid`. Count only a reviewer's approval, change request or
-   comment review with a non-empty body; a thread reply is not a review. Report
+   `headRefOid`. Count only an approval, a change request, or a comment
+   review that has a body or starts a thread, from someone other than the PR
+   author. A thread reply alone is not a review. Report
    **missing** for no review or **older** if reviews cover only earlier commits.
    If the query fails or a nested count exceeds the returned list, report
    **incomplete** until you have read all pages. Recheck after each push.
