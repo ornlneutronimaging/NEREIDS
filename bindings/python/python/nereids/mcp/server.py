@@ -83,8 +83,14 @@ def sample_temperature(effective_k: float, debye_k: float, lines: list[tuple[flo
 
 
 def _reference(path, values, other, axis, options):
-    if path == "counts" and ("t0_us" not in options or "bin_edges_us" in options):
-        raise TypeError("Supply t0_us in config and bin_edges_us only as a tool argument.")
+    if path == "counts":
+        bound = {"sample_counts", "open_beam_counts", "bin_edges_us", "mode", "path", "values", "other", "axis"}
+        if duplicate := bound.intersection(options):
+            raise TypeError(f"Duplicate calibration arguments {sorted(duplicate)}")
+        if "t0_us" not in options:
+            raise TypeError("Supply t0_us in config.")
+        if "energies" in options:
+            raise nereids.analysis._input("Measured detector time-bin edges in microseconds are required.")
     progress = options.pop("progress", None)
     options.pop("keep_map_spectra", None)
     options.pop("prediction", None)

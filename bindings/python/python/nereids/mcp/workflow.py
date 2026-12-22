@@ -312,11 +312,11 @@ def _process_single_spectrum(base, manifest, output_dir):
     args, names, data_path, *_ = _inputs(base, manifest, False)
     result = fit(*args)
     energies, observed = _fit_observations(args)
-    if output_dir is None:
-        return {}
     densities = result.estimates[:len(result.provenance.settings.spectrum.groups)]
     if len(densities) != len(names):
         raise ValueError("Supply one density per isotope or group.")
+    if output_dir is None:
+        return {}
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
     limit = result.provenance.scattering_limit
@@ -395,11 +395,12 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         arrays_to_save.update(bin_edges_us=edges, half_deviance_map=result.half_deviance,
                               uniform_fallback_bins_map=result.uniform_fallback_bins, flux_weighting=result.provenance.flux_weighting)
         if keep:
-            for field in ("expected_open", "expected_sample"):
-                cube = np.full(data.values.shape, np.nan)
-                for y, x in zip(*np.nonzero(result.fitted)):
-                    cube[:, y, x] = getattr(result.pixel(y, x, data).counts, field)
-                arrays_to_save[field] = cube
+            arrays_to_save["expected_open"] = np.full(data.values.shape, np.nan)
+            arrays_to_save["expected_sample"] = np.full(data.values.shape, np.nan)
+            for y, x in zip(*np.nonzero(result.fitted)):
+                counts = result.pixel(y, x, data).counts
+                arrays_to_save["expected_open"][:, y, x] = counts.expected_open
+                arrays_to_save["expected_sample"][:, y, x] = counts.expected_sample
         if fit_config.get("fit_temperature"):
             arrays_to_save.update(temperature_map=estimate("Temperature"),
                                   temperature_uncertainty_map=estimate("Temperature", "standard_error"))

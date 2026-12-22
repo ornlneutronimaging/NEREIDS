@@ -110,23 +110,25 @@ def detector_selection(shape, roi, max_pixels):
 
 
 def inputs(mode, path, values, other, axis, config, selection=None):
-    options = dict(config)
-    take = options.pop
+    if selection is not None:
+        return _prepare(mode, path, values, other, axis, selection=selection, **config)
+    return _prepare(mode, path, values, other, axis, **config)
+
+
+def _prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, initial_densities=None,
+             density_bounds=None, density_free=None, fix_densities=False, temperature_k=None,
+             fit_temperature=False, temperature_bounds=None, normalization=None, reference_energy_ev=None,
+             background=None, t0_us=None, flight_path_m=None, resolution=None, family=None, shape=None,
+             grid=None, pre_origin_limit=None, width_reference_ev=defaults.reference_ev, delta_t_us=None, delta_l_m=None,
+             delta_e_us=None, calibration=None, excluded=None, fit_energy_range=None, dead_pixels=None, detected_pixels=None,
+             bin_edges_us=None, incident_flux=None, region_mask=None, region_parameters=None,
+             baseline=False, fit_b0=True, fit_b1=True, fit_b2=True, b0_init=None, b1_init=None, b2_init=None,
+             b0_bounds=None, b1_bounds=None, b2_bounds=None, fit_energy_scale=False, c=None,
+             uniform_flux=None, max_iter=None, threads=None, nodes_per_bin=None,
+             open_beam_background_shape=None, open_beam_background_scale=None, sample_background_shape=None,
+             sample_background_scale=None, unweighted=False, energies_ev=None, proton_charges=None,
+             detect_pixels=_policy["detect_pixels"], selection=None, nominal_time=None, nominal_path=None, endf_library=None):
     counts = path == "counts"
-    isotopes, groups = take("isotopes", None), take("groups", None)
-    c, proton_charges = take("c", None), take("proton_charges", None)
-    initial_densities = take("initial_densities", None)
-    density_bounds, density_free = take("density_bounds", None), take("density_free", None)
-    fix_densities, fit_temperature = take("fix_densities", False), take("fit_temperature", False)
-    temperature_k, normalization = take("temperature_k", None), take("normalization", None)
-    t0_us, flight_path_m = take("t0_us", None), take("flight_path_m", None)
-    resolution, family = take("resolution", None), take("family", None)
-    nominal_time, nominal_path = take("nominal_time", None), take("nominal_path", None)
-    calibration = take("calibration", None)
-    shape, grid = take("shape", None), take("grid", None)
-    bin_edges_us = take("bin_edges_us", None)
-    if selection is None:
-        selection = take("selection", None)
     calibrating = mode == "calibrate"
     if counts and other is None:
         raise _input("Supply paired sample and open-beam counts.")
@@ -134,7 +136,7 @@ def inputs(mode, path, values, other, axis, config, selection=None):
         raise _input("Measured detector time-bin edges in microseconds are required.")
     if not counts and (c is not None or proton_charges is not None):
         raise _input("Supply exposure information with paired counts.")
-    if take("fit_energy_scale", False):
+    if fit_energy_scale:
         raise _input("Use calibrate_counts to fit the energy scale on a reference sample.")
     if (isotopes is None) == (groups is None):
         raise _input("Provide isotopes or groups.")
@@ -142,7 +144,7 @@ def inputs(mode, path, values, other, axis, config, selection=None):
         raise _input("Specify fix_densities or density_free.")
     if calibrating and fit_temperature:
         raise _input("Reference calibration requires a known free-gas effective temperature.")
-    widths = [take(k, None) for k in ("delta_t_us", "delta_l_m", "delta_e_us")]
+    widths = delta_t_us, delta_l_m, delta_e_us
     if calibration is not None:
         if calibrating or any(v is not None for v in (t0_us, flight_path_m, resolution, family, shape, grid, *widths)):
             raise _input("specify a calibration or instrument parameters")
@@ -162,17 +164,17 @@ def inputs(mode, path, values, other, axis, config, selection=None):
         raise _input("A map requires a three-dimensional detector cube.")
     if selection is None and mode != "map" and np.ndim(values) != 1:
         raise _input("Supply a one-dimensional spectrum or select a detector region.")
-    data = a.Dataset(values, times_us=None if counts else axis, energies_ev=take("energies_ev", None),
+    data = a.Dataset(values, times_us=None if counts else axis, energies_ev=energies_ev,
                      bin_edges_us=axis if counts else bin_edges_us, t0_us=nominal_time,
-                     flight_path_m=nominal_path, sigma=None if counts else other, unweighted=take("unweighted", False),
-                     open_beam=other if counts else None, pixel_mask=take("dead_pixels", None), detected_pixels=take("detected_pixels", None), proton_charges=proton_charges,
-                     exposure_ratio=c, incident_flux=take("incident_flux", None), detect_pixels=take("detect_pixels", _policy["detect_pixels"]), endf_library=take("endf_library", None))
+                     flight_path_m=nominal_path, sigma=None if counts else other, unweighted=unweighted,
+                     open_beam=other if counts else None, pixel_mask=dead_pixels, detected_pixels=detected_pixels, proton_charges=proton_charges,
+                     exposure_ratio=c, incident_flux=incident_flux, detect_pixels=detect_pixels, endf_library=endf_library)
     items = list(groups if isotopes is None else isotopes)
     settings = defaults.fit(data, items, path)
     spec = settings.spectrum
     n = len(spec.groups)
-    for field in (density_bounds, density_free, initial_densities):
-        if field is not None and len(field) != n:
+    for options in (density_bounds, density_free, initial_densities):
+        if options is not None and len(options) != n:
             raise _input("Supply one density, bound pair and fit flag per component.")
     if calibrating:
         densities = [item[1] if isinstance(item, tuple) else None for item in items]
@@ -183,44 +185,35 @@ def inputs(mode, path, values, other, axis, config, selection=None):
         vary = density_free[i] if density_free is not None else group.density.vary and not fix_densities
         group.density = _edit(group.density, None if initial_densities is None else initial_densities[i],
                               vary and not calibrating, None if density_bounds is None else density_bounds[i])
-    temperature_bounds = take("temperature_bounds", None)
     if temperature_k is not None:
         base = a._wrap(_policy["free_temperature"]) if fit_temperature else spec.temperature
         spec.temperature = _edit(base, temperature_k, fit_temperature, temperature_bounds)
-    baseline = take("baseline", False)
     if normalization is not None:
         spec.normalization = [_parameter(v) for v in normalization]
-    for i in range(3):
-        vary = take(f"fit_b{i}", True)
-        start, bounds = take(f"b{i}_init", None), take(f"b{i}_bounds", None)
-        if normalization is None:
+    else:
+        for i, (vary, start, bounds) in enumerate(zip((fit_b0, fit_b1, fit_b2), (b0_init, b1_init, b2_init),
+                                                     (b0_bounds, b1_bounds, b2_bounds))):
             base = a._wrap(_policy["baseline"][i]) if baseline else spec.normalization[i]
             spec.normalization[i] = _edit(base, start, vary and base.vary, bounds)
-    spec.reference_ev = take("reference_energy_ev", None)
-    spec.energy_range_ev = take("fit_energy_range", None)
-    excluded = take("excluded", None)
+    spec.reference_ev = reference_energy_ev
+    spec.energy_range_ev = fit_energy_range
     if excluded is not None:
         if mode == "map" and np.ndim(excluded) == 3:
             settings._pixel_exclusions = np.asarray(excluded, dtype=bool)
         else:
             spec.excluded = np.asarray(excluded, dtype=bool)
-    background = take("background", None)
     if background is not None:
         settings.background = [_parameter(v) for v in background]
-    for i, arm in enumerate(("open_beam", "sample")):
-        settings.background_shapes[i] = take(f"{arm}_background_shape", None)
-        scale = take(f"{arm}_background_scale", None)
+    settings.background_shapes = [open_beam_background_shape, sample_background_shape]
+    for i, scale in enumerate((open_beam_background_scale, sample_background_scale)):
         if scale is not None:
             settings.background_scales[i] = _parameter(scale)
-    for field in ("pre_origin_limit", "uniform_flux", "max_iter", "threads", "nodes_per_bin"):
-        value = take(field, None)
+    for field, value in dict(pre_origin_limit=pre_origin_limit, uniform_flux=uniform_flux, max_iterations=max_iter, threads=threads,
+                             nodes_per_bin=nodes_per_bin).items():
         if value is not None:
-            setattr(settings, "max_iterations" if field == "max_iter" else field, value)
+            setattr(settings, field, value)
     _instrument(settings, t0_us, flight_path_m, resolution, family, shape, grid,
-                take("width_reference_ev", defaults.reference_ev), widths, calibrating)
-    region_mask, region_parameters = take("region_mask", None), take("region_parameters", None)
-    if options:
-        raise TypeError(f"Unknown fit settings {sorted(options)}")
+                width_reference_ev, widths, calibrating)
     if region_mask is not None:
         if region_parameters is None:
             region_parameters = _policy["regional"]
