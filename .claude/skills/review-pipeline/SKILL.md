@@ -216,17 +216,44 @@ each round reflects this.
    for each PR separately, with `pr` set to its number.
 
 ```bash
-gh pr view "$pr" --json reviews
-gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" --jq '.[] | [.user.login, .path, .line, .body] | @json'
+gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -F number="$pr" -f query='
+query($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
+  repository(owner:$owner, name:$repo) {
+    pullRequest(number:$number) {
+      author { login }
+      headRefOid
+      reviews(last:100) {
+        totalCount
+        nodes { author { login } state commit { oid } body }
+      }
+      reviewThreads(first:100, after:$endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          isResolved isOutdated
+          comments(first:100) {
+            totalCount
+            nodes { id replyTo { id } author { login } path line body }
+          }
+        }
+      }
+    }
+  }
+}'
 ```
 
-2. Group repeated reports of the same defect within each PR. Count each
-   distinct finding once and exclude replies and resolved duplicates.
-3. Classify the remaining findings as P1 or P2.
-4. **Decision criteria**:
+2. Phase B is complete only with a submitted review of the current
+   `headRefOid`. Exclude author replies, pending and dismissed reviews. Report
+   **missing** for no review or **older** if reviews cover only earlier commits.
+   If the query fails or a nested count exceeds the returned list, report
+   **incomplete** until you have read all pages. Recheck after each push.
+3. Group repeated reports of the same defect within each PR. Count unresolved
+   root comments once, using `replyTo` to distinguish replies and `isResolved`
+   to exclude resolved threads. Include findings in the review body.
+4. Classify the remaining findings as P1 or P2.
+5. **Decision criteria**:
    - 3+ P1s OR P1 ratio > 40% → re-iterate (back to Step 1).
    - Otherwise → fix P2s inline, commit, push.
-5. Explain any inapplicable findings and summarize resolutions for the user.
+6. Explain any inapplicable findings and summarize resolutions for the user.
 
 ---
 
@@ -241,7 +268,7 @@ Present a concise summary table:
 
 | PR | Branch | Issue | Key Changes | Review Status |
 |----|--------|-------|-------------|---------------|
-| #{n} | {branch} | #{issue} | {1-line summary} | Phase A ✓ Phase B ✓ |
+| #{n} | {branch} | #{issue} | {1-line summary} | Phase A ✓ Phase B {complete / missing / older / incomplete} |
 
 **Merge order**: {from review-core's top-level mergeOrder}
 **Review rounds**: Phase A: {N} round(s), Phase B: {N} distinct review finding(s)

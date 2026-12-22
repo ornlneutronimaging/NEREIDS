@@ -75,7 +75,6 @@ def open_python(output):
 
     sys.path.insert(0, str(Path.cwd()))
     results = {}
-    passed_calls = set()
 
     class Comparisons:
         def pytest_collection_finish(self, session):
@@ -84,12 +83,11 @@ def open_python(output):
                 results[item.nodeid] = [marker.kwargs["reason"], "not run"]
 
         def pytest_runtest_logreport(self, report):
-            if report.when == "call" and report.passed:
-                passed_calls.add(report.nodeid)
-            elif report.when == "call" and report.failed:
-                results[report.nodeid][1] = "fail"
-            elif report.when == "teardown" and report.nodeid in passed_calls:
-                results[report.nodeid][1] = "pass" if report.passed else "fail"
+            result = results[report.nodeid]
+            if report.when == "call" and report.passed and result[1] != "fail":
+                result[1] = "pass"
+            elif report.when != "setup" and report.failed:
+                result[1] = "fail"
 
     status = pytest.main(["-m", "server(tier='open')", "tests/", "crates/"], plugins=[Comparisons()])
     output.write_text(json.dumps(results))
