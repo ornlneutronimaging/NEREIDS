@@ -554,6 +554,13 @@ pub fn read_project(
     if snap.schema_version != PROJECT_SCHEMA_VERSION {
         fn version(s: &str) -> Option<(u32, u32)> {
             let (major, minor) = s.split_once('.')?;
+            if !major
+                .bytes()
+                .chain(minor.bytes())
+                .all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
             Some((major.parse().ok()?, minor.parse().ok()?))
         }
         let current = version(PROJECT_SCHEMA_VERSION).unwrap();

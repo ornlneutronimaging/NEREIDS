@@ -730,7 +730,10 @@ fn test_reject_unsupported_versions() {
     for (schema, expected) in [
         ("1.0", older),
         ("2.0", older),
+        ("2.10", newer),
         ("99.0", newer),
+        ("+1.0", damaged),
+        ("2.+2", damaged),
         ("bad", damaged),
     ] {
         {
