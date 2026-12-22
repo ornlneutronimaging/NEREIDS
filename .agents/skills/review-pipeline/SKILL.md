@@ -253,62 +253,90 @@ After pushing, check:
 
 ---
 
-## Step 8: Phase B — Copilot Review (after push)
+## Step 8: Phase B — GitHub review (after push)
 
-After Phase A completes (zero P1s) and branches are pushed:
-
-1. Inform the user that Phase A is complete and branches are pushed.
-   Ask them to trigger Copilot review on GitHub. **STOP and wait.**
-2. When the user says Copilot reviews are in, fetch comments:
+1. Report the pushed branches. Do not request Copilot. Read existing reviews
+   for each PR separately, with `pr` set to its number.
 
 ```bash
-pixi run copilot-reviews {pr_numbers...} --dedup
+gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -F number="$pr" -f query='
+query($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
+  repository(owner:$owner, name:$repo) {
+    pullRequest(number:$number) {
+      author { login }
+      headRefOid
+      reviews(last:100) {
+        totalCount
+        nodes { id author { login } state commit { oid } body }
+      }
+      reviewThreads(first:100, after:$endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          isResolved isOutdated
+          comments(first:100) {
+            totalCount
+            nodes { id replyTo { id } pullRequestReview { id } author { login } path line body }
+          }
+        }
+      }
+    }
+  }
+}'
 ```
 
-3. Classify each Copilot comment as P1 or P2
-4. **Decision criteria**:
+2. Phase B is complete only with a submitted review of the current
+   `headRefOid`. Count only an approval, a change request, or a comment
+   review that has a body or starts a thread, from someone other than the PR
+   author. A thread reply alone is not a review. Report
+   **missing** for no review or **older** if reviews cover only earlier commits.
+   If the query fails or a nested count exceeds the returned list, report
+   **incomplete** until you have read all pages. Recheck after each push.
+3. Group repeated reports of the same defect within each PR. Count unresolved
+   root comments once, using `replyTo` to distinguish replies and `isResolved`
+   to exclude resolved threads. Include findings in the review body.
+4. Classify the remaining findings as P1 or P2.
+5. **Decision criteria**:
    - 3+ P1s OR P1 ratio > 40% → re-iterate (back to Step 2)
    - Otherwise → fix P2s inline, commit, push
-5. Dismiss Copilot comments that rehash already-addressed issues or flag
-   impossible edge cases
-6. Present Copilot resolution summary to the user.
+6. Explain any inapplicable findings and summarize resolutions for the user.
 
 ---
 
 ## Step 9: Pre-Merge Checkpoint
 
-**MANDATORY: End your turn here and wait for user approval.**
+**MANDATORY: End your turn here.**
 
 Present the user with a concise summary table:
 
 ```markdown
 ### Pre-Merge Summary — Batch {name}
 
-| PR | Branch | Issue | Key Changes | Review Status |
-|----|--------|-------|-------------|---------------|
-| #{n} | {branch} | #{issue} | {1-line summary} | Phase A ✓ Phase B ✓ |
+| PR | Branch | Issue | Key Changes | Phase A | Phase B | Reviewed commit SHA |
+|----|--------|-------|-------------|---------|---------|---------------------|
+| #{n} | {branch} | #{issue} | {1-line summary} | ✓ | {complete / missing / older / incomplete} | {full reviewed commit SHA or — if unavailable} |
 
 **Merge order**: {recommendation}
-**Review rounds**: Phase A: {N} round(s), Phase B: {N} Copilot comment(s)
+**Review rounds**: Phase A: {N} round(s), Phase B: {N} distinct review finding(s)
 **Findings resolved**: {X} P1s fixed, {Y} P2s fixed, {Z} P2s deferred
 **Tests on branches**: {N} Rust tests — all pass
-
-Ready to merge? (User must explicitly approve.)
 ```
 
-**Do NOT run `gh pr merge` until the user responds with explicit approval.**
+**The user merges each pull request on GitHub, only while its head is the reviewed SHA in the table and Phase B is complete. Never run `gh pr merge`.**
 
 ---
 
-## Step 10: Merge & Post-Merge
+## Step 10: Post-Merge
 
-After user approves:
+Resume when the user reports the merges.
 
-1. Merge PRs in recommended order using `gh pr merge --squash --delete-branch`
-2. Clean up worktrees: `git worktree remove {path} --force` for each merged branch
-3. Delete local branches: `git branch -D {branch}` for each
-4. Run `/post-merge` which handles: pull next, `cargo clean && pixi run build`,
-   workspace tests, Python tests, issue verification, memory updates
+1. For each PR, verify on GitHub that it merged and that its head at merge
+   time matched the reviewed SHA in the table. Only then remove its worktree
+   with `git worktree remove {path} --force` and delete its local branch with
+   `git branch -D {branch}`.
+2. If a PR was closed without merging or merged with a different head SHA,
+   keep its worktree and local branch and report it to the user.
+3. Run `/post-merge --skip-cleanup` once, only after GitHub shows every PR
+   in the batch as merged.
 
 **IMPORTANT**: `pixi run build` must run first after `cargo clean`. It catches
 cross-PR signature mismatches that per-branch reviews miss.
@@ -331,10 +359,10 @@ during consolidation:
 
 When launching implementation or fix subagents, ALWAYS include:
 
-- **Tooling**: "Use `pixi run build` / `pixi run test-python` — never
+- **Tooling**: "Use `pixi run build` and run `scripts/test_all.sh` on the full-suite server — never
   raw `maturin develop` or `pip install`."
 - **Commits**: "Use `scripts/worktree-commit.sh <worktree-name> '<message>' [files]`
   for all commits."
-- **GitHub issues**: "Use `pixi run gh-issues` for issue/PR queries."
+- **GitHub issues**: "Use `gh issue view` or `gh pr view` for the requested number."
 - **Pattern matching**: "Match patterns already used in the file you're editing."
 - **Pre-commit**: "Run the pre-commit checklist from AGENTS.md."

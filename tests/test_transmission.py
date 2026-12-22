@@ -1,6 +1,5 @@
 import json
 
-import os
 from pathlib import Path
 
 import numpy as np
@@ -311,7 +310,7 @@ def test_density_map_and_cancellation():
     np.testing.assert_allclose(sparse.normalization_maps[0], [[np.nan, 2.], [3., np.nan]])
 
 
-@pytest.mark.skipif(os.getenv("NEREIDS_REGION_COUNTS") != "1", reason="slow: paired Poisson regions")
+@pytest.mark.server(tier="slow", reason="paired Poisson regions")
 def test_regional_poisson_spectra():
     from nereids import analysis as a
     truth, charge = .00035, 1.5
@@ -714,7 +713,7 @@ def test_bin_flux_and_orientation():
         nereids.fit_transmission(centres, y, np.ones(3), isotopes, incident_flux=flux, **args)
 
 
-@pytest.mark.skipif(os.getenv("NEREIDS_BIN_QUADRATURE") != "1", reason="slow: joint thermometry on paired detector arms")
+@pytest.mark.server(tier="slow", reason="joint thermometry on paired detector arms")
 def test_common_bin_integrals():
     _pre_origin_calibration()
     isotopes = [(nereids.create_resonance_data(z, a, mass, 1e-5, [(e, .5, .15, .8)], formalism="slbw"), start)

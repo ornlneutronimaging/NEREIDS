@@ -3,7 +3,7 @@ export const meta = {
   description:
     'Deterministic core of /review-pipeline for ONE review round: discover diverged branches, run the two-LLM-family review engine over each branch diff, consolidate into per-branch findings + suggested disposition + merge order. Detection-only — returns structured data for the skill to gate on; never fixes, pushes, or merges.',
   whenToUse:
-    'Invoked by the /review-pipeline skill once per review round (NOT run directly by a human). It owns the non-interactive fan-out — discover + dual-family review + consolidate — so reviewer output is one schema-forced format across models and the steps cannot be silently skipped. All user gates, fixes, pushes, merges, and issue-filing stay in the skill (a workflow cannot pause for input, so every gate must fall on a workflow boundary).',
+    'Invoked by the /review-pipeline skill once per review round (NOT run directly by a human). It owns the non-interactive fan-out — discover + dual-family review + consolidate — so reviewer output is one schema-forced format across models and the steps cannot be silently skipped. All user gates, fixes, pushes, and issue-filing stay in the skill (a workflow cannot pause for input, so every gate must fall on a workflow boundary).',
   phases: [
     { title: 'Discover', detail: 'enumerate diverged branches, diffs, file-overlap, merge order' },
     { title: 'Find', detail: 'Claude + Codex finder per branch diff (dual-family-review engine)' },
@@ -19,7 +19,7 @@ export const meta = {
 // per round (passing the previous round's findings for RECURRING detection),
 // renders the returned structured payload as a consistent per-branch table at
 // the user gate, then — only after the user approves — drives the fix / push /
-// Copilot / merge steps itself. Those are interactive or state-changing, and a
+// GitHub review steps itself. Those are interactive or state-changing, and a
 // Workflow runs unattended to completion, so they MUST stay in the skill.
 //
 // What this workflow guarantees (the two goals of the refactor):

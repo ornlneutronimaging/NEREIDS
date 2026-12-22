@@ -1,2 +1,4 @@
 [profile.lean]
+default-filter = "kind(lib) | kind(bin)"
+test-threads = 2
 slow-timeout = { period = "2s", terminate-after = 1, grace-period = "0s" }

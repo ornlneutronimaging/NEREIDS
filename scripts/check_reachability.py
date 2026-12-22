@@ -6,7 +6,7 @@ from pathlib import Path
 
 from check_comments import masked_rust
 from check_graph import metadata
-from check_sources import legacy, sources
+from check_sources import sources
 from rust_paths import external_paths, module_path
 
 TEST_ITEM = re.compile(r"#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]")
@@ -56,31 +56,11 @@ def check_api(root, package, crate):
     return names
 
 
-def compiler_checks(package, exempt):
-    flags = ["-p", package["name"], "-j", "2", "--message-format=json"]
-    level = "-W" if exempt else "-D"
-    checks = (
-        (["cargo", "clippy", *flags, "--", level + "dead_code", level + "unreachable_pub"], {}),
-        (["cargo", "doc", *flags, "--no-deps"], {"RUSTDOCFLAGS": level + "warnings"}),
-    )
-    for cmd, env in checks:
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, env={**os.environ, **env})
-        for line in result.stdout.splitlines():
-            row = json.loads(line)
-            if row["reason"] != "compiler-message":
-                continue
-            msg = row["message"]
-            if msg["level"] == "error":
-                print(msg["rendered"])
-            if msg["level"] != "warning" or row["package_id"] != package["id"]:
-                continue
-            lint = (msg["code"] or {}).get("code")
-            if cmd[1] == "clippy" and lint not in {"dead_code", "unreachable_pub"}:
-                continue
-            paths = {Path(s["file_name"]) for s in msg["spans"] if s["is_primary"]}
-            if not paths or paths - exempt:
-                raise SystemExit(msg["rendered"])
-        result.check_returncode()
+def compiler_checks(package):
+    flags = ["-p", package["name"], "-j", "2"]
+    subprocess.run(["cargo", "clippy", *flags, "--", "-Ddead_code", "-Dunreachable_pub"], check=True)
+    subprocess.run(["cargo", "doc", *flags, "--no-deps"], check=True,
+                   env={**os.environ, "RUSTDOCFLAGS": "-Dwarnings"})
 
 
 def check():
@@ -89,9 +69,7 @@ def check():
     libraries = {}
     for p in packages:
         root = Path(p["manifest_path"]).parent.relative_to(Path.cwd())
-        if "test-support" in p["features"] and not (
-            p["name"] in {"nereids-physics", "nereids-endf"} and root / "src/lib.rs" in legacy()
-        ):
+        if "test-support" in p["features"]:
             raise SystemExit(f"{root}: test-support feature")
         if any(x.is_relative_to(root) and x.suffix == ".rs" for x in changed):
             libraries[root] = p
@@ -159,7 +137,7 @@ def check():
                         used = name in api or re.search(rf"\b{re.escape(name)}\b", callers)
                     if not used:
                         raise SystemExit(f"{file}: {name} needs an external caller or PUBLIC_API doctest")
-        compiler_checks(p, {f for f in legacy() if f.is_relative_to(root)})
+        compiler_checks(p)
 
 
 if __name__ == "__main__":

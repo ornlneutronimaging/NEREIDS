@@ -58,14 +58,14 @@ cargo fmt --all
 cargo clippy --workspace --exclude nereids-python --all-targets -j 2 -- -D warnings
 cargo test --workspace --exclude nereids-python -j 2
 cargo check --workspace --exclude nereids-python --examples -j 2
-pixi run test-python
+scripts/test_all.sh  # On the full-suite server
 ```
 
 All five must pass before tagging. If any fails, the release commit
 should NOT be created.
 
 Run `scripts/check.sh` for the public API doctests, Python stub and guide
-checks. Run `scripts/test_all.sh` on the full-suite server before tagging.
+checks. Record open comparisons separately from required test results.
 
 ## Step 4a: Docs build + extras smoke test (mandatory)
 
@@ -99,14 +99,14 @@ wheel=$(find "$scratch" -maxdepth 1 -name 'nereids-*.whl')
 "$scratch/venv/bin/python" -c "from nereids import fit_transmission, fit_counts"
 ```
 
-## Step 5: Merge release preparation into `next`
+## Step 5: Push the release preparation branch
 
 ```sh
 git add Cargo.toml Cargo.lock README.md pyproject.toml apps/gui/pyproject.toml CITATION.cff CHANGELOG.md
 git commit -S -m "Prepare v<NEW>"
 ```
 
-Push the feature branch and merge its reviewed PR into `next`.
+Push the feature branch and wait for the user to merge its reviewed PR into `next` on GitHub.
 
 ## Step 6: Promote and tag
 
