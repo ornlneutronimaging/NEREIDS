@@ -249,7 +249,7 @@ Use `settings.as_dict()` and `report.as_dict()` to list public record fields. Ac
 | Map | Look up `estimates` by name for the `value`, `standard_error` and `determined` planes. Use `fitted`, `converged` and `failed` to select pixels. Read `region_fit` and `held_nuisance` for the regional fit. |
 | Fit or calibration | Read `statistic` and `statistic_kind`, `degrees_of_freedom`, `iterations` and `termination`. The `grid` record gives `level`, `max_shift`, `max_pre_origin_fraction` and `uniform_fallback_bins`. |
 
-The map total is `report.fitted.sum() + report.failed.sum()`. Integer planes retain values outside `report.fitted` where the old arrays had NaN. Use `np.where(report.fitted, report.degrees_of_freedom, np.nan)` to restore that convention. `report.unweighted` indicates residual-variance scaling.
+The former `n_total` is `report.fitted.sum() + report.failed.sum()`. If a callback stops the map early, `report.status_counts.unvisited` counts the pixels not reached. Integer planes retain values outside `report.fitted` where the old arrays had NaN. Use `np.where(report.fitted, report.degrees_of_freedom, np.nan)` to restore that convention. `report.unweighted` indicates residual-variance scaling.
 
 Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. Set `settings.reference.temperature_k` and supply one known density per component in `settings.reference.densities`. Explicit `(isotope, density)` pairs populate the corresponding entries. Calibration holds these values fixed independently of the sample settings. The resulting calibration dictionary uses the project record keys.
 
