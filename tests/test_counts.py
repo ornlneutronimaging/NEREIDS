@@ -202,18 +202,18 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     kwargs["temperature_k"] = 293.6
     fit = engine.fit(*cases.counts("fit", [80], [100], edges, [], **kwargs))
     assert cases.estimate(fit, "normalization coefficient 1").value == pytest.approx(0.4)
-    assert engine._policy["termination"][fit.termination] == "stationary"
+    assert fit.termination_code == "stationary"
 
     sample = np.array([500_000_000, 1_500_000_016])
     beam = np.full(2, 1_000_000_000)
     args = ([100., 101., 102.], [])
     geometry = dict(t0_us=0., flight_path_m=10., c=1., family="none", temperature_k=293.6)
     stopped_fit = engine.fit(*cases.counts("fit", sample, beam, *args, **geometry))
-    assert (engine._policy["termination"][stopped_fit.termination], stopped_fit.iterations, cases.estimate(stopped_fit, "normalization coefficient 1").value) == ("roundoff", 0, 1.)
+    assert (stopped_fit.termination_code, stopped_fit.iterations, cases.estimate(stopped_fit, "normalization coefficient 1").value) == ("roundoff", 0, 1.)
     mapped = engine.map(*(detector := cases.counts("map", sample[:, None, None], beam[:, None, None], *args, **geometry)))
-    assert engine._policy["termination"][mapped.pixel(0, 0).termination] == "roundoff"
-    assert (cases.converged(mapped).sum(), mapped.failed.sum(), (mapped.fitted | mapped.failed).sum()) == (0, 0, 1)
-    assert not mapped.failed[0, 0] and not cases.converged(mapped)[0, 0]
+    assert mapped.pixel(0, 0).termination_code == "roundoff"
+    assert (mapped.converged.sum(), mapped.failed.sum(), (mapped.fitted | mapped.failed).sum()) == (0, 0, 1)
+    assert not mapped.failed[0, 0] and not mapped.converged[0, 0]
     assert fit.counts.half_deviance == pytest.approx(0.0, abs=1e-11)
     assert fit.degrees_of_freedom == 0
     with pytest.raises(nereids.AnalysisError, match="instrument response"):
@@ -262,7 +262,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     assert len(error.active_bounds) == len(error.parameters) == len(error.parameter_names)
     result = engine.map(*cases.counts("map", [[[80, 0]]], [[[100, 0]]], edges, [], **kwargs))
     assert result.statistic[0, 0] == pytest.approx(fit.statistic)
-    assert cases.converged(result).sum() == 1
+    assert result.converged.sum() == 1
     assert result.failed.sum() == 0
     assert result.detected_count == 1 and result.exposure_source == "explicit"
     failed = engine.map(*cases.counts("map", [[[80, 0]]], [[[100, 0]]], edges, [], detect_pixels=False, **kwargs))
@@ -352,7 +352,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     options = dict(c=1., family="none", temperature_k=293.6, t0_us=0., flight_path_m=10.)
     result = engine.map(*cases.counts("map", beam, beam, [100., 101.], [], progress=stop, **options))
     assert seen == [(0, 3), (1, 3)]
-    assert not result.complete and cases.converged(result).sum() == 1 and result.failed.sum() == 0
+    assert not result.complete and result.converged.sum() == 1 and result.failed.sum() == 0
     assert not result.fitted[0, 1]
     seen.clear()
     def finish(done, total, statistic):
@@ -360,7 +360,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
         return done == total
     result = engine.map(*cases.counts("map", beam, beam, [100., 101.], [], progress=finish, **options))
     assert seen == [(0, 3), (1, 3), (2, 3), (3, 3)]
-    assert result.complete and cases.converged(result).sum() == 3
+    assert result.complete and result.converged.sum() == 3
 
     def interrupt(*args):
         raise KeyboardInterrupt
@@ -398,8 +398,8 @@ def test_measured_counts_cube(counts_cube):
     result = engine.map(*cases.counts("map", cube["sample_counts"], cube["open_beam_counts"],
                                     cube["tof_edges_us"], [(isotope, float(cube["density_start"]))],
                                     family="none", temperature_k=293.6, c=float(cube["exposure_ratio"]), t0_us=0., flight_path_m=float(cube["flight_path_m"])))
-    assert cases.converged(result).sum() > 0
-    assert np.all(result.half_deviance[cases.converged(result)] >= 0)
+    assert result.converged.sum() > 0
+    assert np.all(result.half_deviance[result.converged] >= 0)
 
 
 def test_measured_histogram_requires_recorded_edges():
@@ -470,7 +470,10 @@ def test_grouped_fixed_density_has_held_covariance():
     trend = np.arange(-7, 8, 2)
     beam = np.stack((100 + trend, 50 - trend), axis=-1)[:, None, :]
     mapped = engine.map(*(detector := cases.counts("map", beam, beam, edges, **settings)))
-    np.testing.assert_array_equal(cases.converged(mapped), [[True, True]])
+    np.testing.assert_array_equal(mapped.converged, [[True, True]])
+    with pytest.raises(engine.AnalysisError, match="transmission cube") as error:
+        engine.map(*detector, excluded=np.zeros(beam.shape, bool))
+    assert error.value.kind == "Input"
     for pixel in range(2):
         fit = mapped.pixel(0, pixel, detector[0])
         assert cases.densities(fit) == [0.]

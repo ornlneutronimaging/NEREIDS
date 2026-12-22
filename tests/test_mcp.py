@@ -336,6 +336,11 @@ def _check_manifest(tmp_path, case, monkeypatch):
         assert validation["mode"] == mode
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
+        if case == "counts_map":
+            fit["isotopes"] = []
+            path.write_text("---\n" + json.dumps(config) + "\n---\n")
+            rejection = _check_refusal(path, "one density")
+            assert server.process_resonance_dataset(str(path))["error"] == rejection["errors"][0]
         if case == "counts":
             del config["data"]["flight_path_m"]
             for key in ("selection", "unknown_setting"):
@@ -374,8 +379,8 @@ def _check_manifest(tmp_path, case, monkeypatch):
                 from nereids.mcp import workflow
                 fit_map = workflow.fit_map
 
-                def retained(*args):
-                    report = fit_map(*args)
+                def retained(*args, **kwargs):
+                    report = fit_map(*args, **kwargs)
                     report.termination[0, 0] = _policy["roundoff_code"]
                     return report
 

@@ -1,6 +1,6 @@
 import numpy as np
 
-from .analysis import AnalysisError, _policy
+from .analysis import AnalysisError
 
 
 def _role(name, groups):
@@ -65,7 +65,7 @@ def legacy_fit(report, keep=True):
         result.undetermined = [name for e, name in zip(estimates, result.roles) if e.name in report.undetermined]
         result.dropped_infinite_sigma = report.dropped_bins
     result.stop_message = getattr(report, "stop_message", None)
-    result.termination = _policy["termination"][report.termination]
+    result.termination = report.termination_code
     result.active_bounds = [e.bound.lower() for e in estimates]
     result.bound_parameters = report.bound_parameters
     result.errors_conditional = report.errors_conditional

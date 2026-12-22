@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ._adapters import _Map
-from .analysis import _policy
 
 
 class CountsFit:
@@ -61,7 +60,7 @@ class CountsMap(_Map):
         obj.uniform_fallback_bins_map = report.uniform_fallback_bins
         obj.half_deviance_map = report.half_deviance
         fitted = report.fitted
-        obj.converged_map = fitted & (report.termination != _policy["roundoff_code"])
+        obj.converged_map = report.converged
         obj.degrees_of_freedom_map = np.where(fitted, report.degrees_of_freedom, np.nan)
         obj.refinement_level_map = np.where(fitted, report.refinement_level, np.nan)
         obj.max_grid_shift_map = report.max_shift

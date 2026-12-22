@@ -371,7 +371,7 @@ def test_weak_density_maps(iron):
                     result = engine.map(*cases.counts("map", sample, opened, edges, c=1., **options, **bounds))
                 else:
                     result = engine.map(*cases.transmission("map", None, ratio, sigma, bin_edges_us=edges, **options, **bounds))
-                assert cases.converged(result).sum() == (result.fitted | result.failed).sum() == 10000
+                assert result.converged.sum() == (result.fitted | result.failed).sum() == 10000
                 estimates.append(cases.density_plane(result))
             bounded, signed = estimates
             sem = signed.std(ddof=1) / np.sqrt(signed.size)

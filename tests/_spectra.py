@@ -39,10 +39,6 @@ def bins(edges, isotopes=None, beam=None, refinement_level=0, **fields):
     return analysis.predict_bins(data, items, settings, beam, level=refinement_level, calibration=cal)
 
 
-def converged(report):
-    return report.fitted & (report.termination != analysis._policy["roundoff_code"])
-
-
 def estimate(report, name):
     return next(e for e in report.estimates if e.name == name)
 

@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ._adapters import _Map, legacy_fit
-from .analysis import _policy
 
 
 class TransmissionFit:
@@ -153,7 +152,7 @@ class TransmissionMap(_Map):
     @property
     def converged_map(self):
         if hasattr(self, "_report"):
-            return self._report.fitted & (self._report.termination != _policy["roundoff_code"])
+            return self._report.converged
         return np.array([f is not None and getattr(f, "termination", None) != "roundoff" for f in self.fits.flat],
                         dtype=bool).reshape(self.fits.shape)
 

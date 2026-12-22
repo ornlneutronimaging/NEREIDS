@@ -211,7 +211,7 @@ def test_density_map_and_cancellation():
     np.testing.assert_equal(fit.as_dict(), direct.as_dict())
     np.testing.assert_equal(fit.pixel(0, 0).as_dict(), direct.pixel(0, 0).as_dict())
     assert fit.pixel(0, 0).covariance is None
-    assert not fit.complete and cases.converged(fit).sum() == 2 and fit.failed.sum() == 0
+    assert not fit.complete and fit.converged.sum() == 2 and fit.failed.sum() == 0
     np.testing.assert_allclose(cases.density_plane(fit)[0], .00015, rtol=1e-5)
 
     failed = engine.map(*cases.transmission("map", times, values[:, None, None], np.zeros_like(values[:, None, None]), isotope,
@@ -233,7 +233,7 @@ def test_density_map_and_cancellation():
     excluded = np.zeros(pair.shape, bool)
     excluded[2, 0, 0] = True
     partial = engine.map(*cases.transmission("map", times, pair, errors, isotope, family="none", temperature_k=0.,
-                                       t0_us=0., flight_path_m=10., excluded=excluded))
+                                       t0_us=0., flight_path_m=10.), excluded=excluded)
     assert np.isnan(np.asarray(partial.pixel(0, 0).predicted)[[2, -1]]).all()
     with pytest.raises(a.AnalysisError) as failed:
         partial.pixel(0, 1)
@@ -259,10 +259,16 @@ def test_density_map_and_cancellation():
     settings.spectrum.temperature = a.Param.fixed(0.)
     settings.region_nuisance = dict(included=a.Selection.map([[True, True, False]]).Map,
                                     normalization=True, background=False, temperature=False)
-    settings._pixel_exclusions = np.zeros(flat.shape, bool)
-    settings._pixel_exclusions[1, 0, 0] = True
-    settings._pixel_exclusions[2, 0, :] = True
-    mapped = a.map(counts, np.ones((1, 3), bool), isotope, settings)
+    excluded = np.zeros(flat.shape, bool)
+    excluded[1, 0, 0] = True
+    excluded[2, 0, :] = True
+    mask = np.ones((1, 3), bool)
+    mapped = a.map(counts, mask, isotope, settings, excluded=excluded)
+    restored = a.FitSettings.from_dict(settings.as_dict())
+    assert mapped.statistic.tobytes() == a.map(counts, mask, isotope, restored, excluded=excluded).statistic.tobytes()
+    with pytest.raises(a.AnalysisError, match="bin, row, column") as error:
+        a.map(counts, mask, isotope, restored, excluded=excluded[:, :, :1])
+    assert error.value.kind == "Input"
     pooled = mapped.region_fit
     total = np.full(len(times), 9.)
     total[1] = 7.

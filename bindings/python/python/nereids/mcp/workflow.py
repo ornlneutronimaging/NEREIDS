@@ -7,7 +7,8 @@ from typing import Any
 import numpy as np
 import nereids
 from nereids.analysis import SpectrumData, _json, defaults, fit, map as fit_map
-from .settings import detector_selection, inputs, _role, _policy
+from .._adapters import _role
+from .settings import detector_selection, inputs
 
 from .manifest import (
     _array_stats,
@@ -163,7 +164,7 @@ def _safe_npz_key(name: str) -> str:
 def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     groups = result.provenance.settings.spectrum.groups
     estimates = {_role(e.name, groups): e.value for e in result.estimates}
-    termination = _policy["termination"][result.termination]
+    termination = result.termination_code
     entries = []
     for i, name in enumerate(names):
         entries.append(
@@ -296,9 +297,12 @@ def _inputs(base, manifest, spatial, max_pixels=None):
     options.setdefault("detected_pixels", meta.get("detected_dead_pixels", arrays.get("detected_dead_pixels")))
     selection, crop = detector_selection(values.shape, meta.get("roi") or config.get("roi"), max_pixels)
     components, names = _components(config, _get_isotope_entries(config, manifest["frontmatter"]), base)
+    excluded = options.pop("excluded") if spatial and np.ndim(options.get("excluded")) == 3 else None
     args = inputs("map" if spatial else "fit", input_kind, values, other,
                    edges if input_kind == "counts" else None, components | options, selection)
-    return args, names, path, input_kind, edges, fit_config, keep, crop
+    if len(args[2]) != len(names):
+        raise ValueError("Supply one density per isotope or group.")
+    return args, names, path, input_kind, edges, fit_config, keep, crop, excluded
 
 
 def _fit_observations(args, *, spatial=False):
@@ -312,11 +316,9 @@ def _process_single_spectrum(base, manifest, output_dir):
     args, names, data_path, *_ = _inputs(base, manifest, False)
     result = fit(*args)
     energies, observed = _fit_observations(args)
-    densities = result.estimates[:len(result.provenance.settings.spectrum.groups)]
-    if len(densities) != len(names):
-        raise ValueError("Supply one density per isotope or group.")
     if output_dir is None:
         return {}
+    densities = result.estimates[:len(names)]
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
     limit = result.provenance.scattering_limit
@@ -344,20 +346,19 @@ def _process_single_spectrum(base, manifest, output_dir):
 
 
 def _process_density_map(base, manifest, output_dir, max_pixels):
-    args, names, path, input_kind, edges, fit_config, keep, crop = _inputs(base, manifest, True, max_pixels)
+    args, names, path, input_kind, edges, fit_config, keep, crop, excluded = _inputs(base, manifest, True, max_pixels)
     data = args[0]
-    result = fit_map(*args)
+    result = fit_map(*args, excluded=excluded)
     energies, _ = _fit_observations(args, spatial=True)
-    excluded = result.domain_excluded
-    if excluded.size and excluded.shape == energies.shape:
-        energies[excluded] = np.nan
+    if result.domain_excluded.shape == energies.shape:
+        energies[result.domain_excluded] = np.nan
     if output_dir is None:
         return {}
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
     groups = result.provenance.settings.spectrum.groups
     planes = {_role(name, groups): plane for name, plane in result.estimates.items()}
-    converged = result.fitted & (result.termination != _policy["roundoff_code"])
+    converged = result.converged
     errors = np.full(result.status.shape, "", dtype=object)
     for pixel in zip(*np.nonzero(result.failed)):
         try:

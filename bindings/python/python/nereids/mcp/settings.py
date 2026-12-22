@@ -198,10 +198,7 @@ def _prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, ini
     spec.reference_ev = reference_energy_ev
     spec.energy_range_ev = fit_energy_range
     if excluded is not None:
-        if mode == "map" and np.ndim(excluded) == 3:
-            settings._pixel_exclusions = np.asarray(excluded, dtype=bool)
-        else:
-            spec.excluded = np.asarray(excluded, dtype=bool)
+        spec.excluded = np.asarray(excluded, dtype=bool)
     if background is not None:
         settings.background = [_parameter(v) for v in background]
     settings.background_shapes = [open_beam_background_shape, sample_background_shape]
@@ -224,14 +221,3 @@ def _prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, ini
     if selection is None:
         selection = Selection.region([]) if mode == "map" else Selection.pixel(0, 0)
     return data, selection, items, settings, calibration
-
-
-def _role(name, groups):
-    for i, group in enumerate(groups):
-        if name == "density of " + group.name:
-            return f"Density({i})"
-    for prefix, role in (("normalization coefficient", "Normalization"), ("background coefficient", "Background"),
-                         ("resolution parameter", "Resolution")):
-        if name.startswith(prefix):
-            return f"{role}({int(name.split()[-1]) - 1})"
-    return {"time origin": "TimeZero", "flight path": "FlightPath"}.get(name, name.title().replace(" ", ""))
