@@ -375,55 +375,7 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
 }
 
 pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
-    if state.job.is_some() {
-        return;
-    }
-    if state.paused == Some(crate::notice::Operation::Fetch) {
-        return;
-    }
-    use nereids_core::types::Isotope;
-    use nereids_io::endf as retrieval;
-
-    let mut missing = Vec::new();
-    let mut work: Vec<design::EndfWorkItem> = Vec::new();
-    let mut failed_indices: Vec<usize> = Vec::new();
-    for (i, entry) in state.fm_isotope_entries.iter().enumerate() {
-        if entry.enabled && entry.endf_status == EndfStatus::Pending {
-            let isotope = match Isotope::new(entry.z, entry.a) {
-                Ok(iso) => iso,
-                Err(_) => {
-                    missing.push(entry.symbol.clone());
-                    failed_indices.push(i);
-                    continue;
-                }
-            };
-            if retrieval::mat_number(&isotope, state.endf_library).is_none() {
-                missing.push(entry.symbol.clone());
-                failed_indices.push(i);
-                continue;
-            }
-            work.push(design::EndfWorkItem {
-                z: entry.z,
-                a: entry.a,
-                target: FetchTarget::ForwardModel,
-                isotope,
-                symbol: entry.symbol.clone(),
-                library: state.endf_library,
-            });
-        }
-    }
-    for i in failed_indices {
-        state.fm_isotope_entries[i].endf_status = EndfStatus::Failed;
-    }
-
-    tool_groups::enqueue(
-        &mut missing,
-        &mut state.fm_groups,
-        state.endf_library,
-        FetchTarget::ForwardModel,
-        &mut work,
-    );
-    crate::jobs::fetch(state, work, missing);
+    super::tool_groups::fetch(state, FetchTarget::ForwardModel);
 }
 
 pub(crate) fn predict_spectrum(state: &mut AppState) {

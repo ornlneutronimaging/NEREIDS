@@ -1,6 +1,6 @@
 use super::{
-    IoError, hdf5_err, read_bool_attr, read_f64_attr, read_str_attr, read_u64_attr,
-    write_bool_attr, write_f64_attr, write_str_attr, write_u64_attr,
+    IoError, hdf5_err, read_attr, read_bool_attr, read_str_attr, write_attr, write_bool_attr,
+    write_str_attr,
 };
 use hdf5::{Group, H5Type};
 use serde::{Serialize, de::DeserializeOwned};
@@ -115,11 +115,11 @@ fn write_value(parent: &Group, name: &str, v: &Value) -> Result<(), IoError> {
             "string"
         }
         Value::F64(n) => {
-            write_f64_attr(&g, "value", *n)?;
+            write_attr::<f64>(&g, "value", *n)?;
             "number"
         }
         v if let Some(n) = unsigned(v) => {
-            write_u64_attr(&g, "value", n)?;
+            write_attr::<u64>(&g, "value", n)?;
             "uint"
         }
         _ => return Err(hdf5_err(name, "unsupported project field type")),
@@ -169,8 +169,8 @@ fn read_value(parent: &Group, name: &str) -> Result<Value, IoError> {
         "null" => Value::Option(None),
         "bool" => Value::Bool(read_bool_attr(&g, "value")?),
         "string" => Value::String(read_str_attr(&g, "value")?),
-        "uint" => Value::U64(read_u64_attr(&g, "value")?),
-        "number" => Value::F64(read_f64_attr(&g, "value")?),
+        "uint" => Value::U64(read_attr::<u64>(&g, "value")?),
+        "number" => Value::F64(read_attr::<f64>(&g, "value")?),
         _ => return Err(hdf5_err(name, "unknown project field type")),
     })
 }

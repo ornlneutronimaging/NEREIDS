@@ -110,104 +110,8 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         .map(|nd| nd.uncertainty.as_ref().clone())
         .or_else(|| state.uncertainties.as_deref().cloned());
 
-    let (
-        density_maps,
-        uncertainty_maps,
-        chi_squared_map,
-        converged_map,
-        temperature_map,
-        temperature_uncertainty_map,
-        n_converged,
-        n_total,
-        n_failed,
-        result_isotope_labels,
-        anorm_map,
-        background_maps,
-        baseline_global,
-        baseline_e_ref_ev,
-        baseline_maps,
-    ) = if let Some(sr) = state.spatial_result.as_ref().filter(|s| s.report.is_none()) {
-        (
-            Some(sr.density_maps.clone()),
-            Some(sr.uncertainty_maps.clone()),
-            state
-                .counts_spatial
-                .is_none()
-                .then(|| sr.chi_squared_map.clone()),
-            Some(sr.converged_map.clone()),
-            sr.temperature_map.clone(),
-            sr.temperature_uncertainty_map.clone(),
-            Some(sr.n_converged),
-            Some(sr.n_total),
-            Some(sr.n_failed),
-            Some(sr.isotope_labels.clone()),
-            sr.anorm_map.clone(),
-            sr.background_maps.clone(),
-            sr.baseline_global,
-            sr.baseline_e_ref_ev,
-            sr.baseline_maps.clone(),
-        )
-    } else {
-        (
-            None, None, None, None, None, None, None, None, None, None, None, None, None, None,
-            None,
-        )
-    };
-
-    let (
-        single_fit_densities,
-        single_fit_uncertainties,
-        single_fit_chi_squared,
-        single_fit_temperature,
-        single_fit_temperature_unc,
-        single_fit_converged,
-        single_fit_iterations,
-        single_fit_pixel,
-        single_fit_labels,
-        single_fit_anorm,
-        single_fit_background,
-        single_fit_baseline,
-        single_fit_baseline_e_ref_ev,
-    ) = if let Some(pfr) = state
-        .pixel_fit_result
-        .as_ref()
-        .filter(|s| s.report.is_none())
-    {
-        let labels: Vec<String> = match state.last_fit_feedback.as_ref() {
-            Some(fb) if fb.densities.len() == pfr.densities.len() && !fb.densities.is_empty() => {
-                fb.densities.iter().map(|(s, _)| s.clone()).collect()
-            }
-            _ => state
-                .isotope_entries
-                .iter()
-                .filter(|e| e.enabled && e.resonance_data.is_some())
-                .map(|e| e.symbol.clone())
-                .collect(),
-        };
-        (
-            Some(pfr.densities.clone()),
-            pfr.uncertainties.clone(),
-            state
-                .counts_pixel
-                .is_none()
-                .then_some(pfr.reduced_chi_squared),
-            pfr.temperature_k,
-            pfr.temperature_k_unc,
-            Some(pfr.converged),
-            Some(pfr.iterations),
-            state.selected_pixel,
-            Some(labels),
-            Some(pfr.anorm),
-            Some(pfr.background),
-            pfr.baseline,
-            pfr.baseline_e_ref_ev,
-        )
-    } else {
-        (
-            None, None, None, None, None, None, None, None, None, None, None, None, None,
-        )
-    };
-
+    let path =
+        |p: &Option<std::path::PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
     let provenance: Vec<(String, String, String)> = state
         .provenance_log
         .iter()
@@ -315,26 +219,11 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         rois: regions(&state.rois),
         endf_library: endf_library_name,
         data_mode: "linked".into(),
-        sample_path: state
-            .sample_path
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned()),
-        open_beam_path: state
-            .open_beam_path
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned()),
-        spectrum_path: state
-            .spectrum_path
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned()),
-        hdf5_path: state
-            .hdf5_path
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned()),
-        hdf5_ob_path: state
-            .hdf5_ob_path
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned()),
+        sample_path: path(&state.sample_path),
+        open_beam_path: path(&state.open_beam_path),
+        spectrum_path: path(&state.spectrum_path),
+        hdf5_path: path(&state.hdf5_path),
+        hdf5_ob_path: path(&state.hdf5_ob_path),
         spectrum_unit: spectrum_unit.into(),
         spectrum_kind: spectrum_kind.into(),
         rebin_factor: state.rebin_factor.min(u32::MAX as usize) as u32,
@@ -349,38 +238,65 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         dead_pixels: state.file_dead_pixels.clone(),
 
         detected_dead_pixels: state.detected_dead_pixels.clone(),
-        density_maps,
-        uncertainty_maps,
-        chi_squared_map,
-        converged_map,
-        temperature_map,
-        temperature_uncertainty_map,
-        n_converged,
-        n_total,
-        n_failed,
-        result_isotope_labels,
-        anorm_map,
-        background_maps,
-        baseline_global,
-        baseline_e_ref_ev,
-        baseline_maps,
-        single_fit_densities,
-        single_fit_uncertainties,
-        single_fit_chi_squared,
-        single_fit_temperature,
-        single_fit_temperature_unc,
-        single_fit_converged,
-        single_fit_iterations,
-        single_fit_pixel,
-        single_fit_labels,
-        single_fit_anorm,
-        single_fit_background,
-        single_fit_baseline,
-        single_fit_baseline_e_ref_ev,
         endf_cache,
         endf_cache_notices: Vec::new(),
         provenance,
+        ..Default::default()
     };
+    if let Some(sr) = state.spatial_result.as_ref().filter(|s| s.report.is_none()) {
+        snapshot.density_maps = Some(sr.density_maps.clone());
+        snapshot.uncertainty_maps = Some(sr.uncertainty_maps.clone());
+        snapshot.chi_squared_map = state
+            .counts_spatial
+            .is_none()
+            .then(|| sr.chi_squared_map.clone());
+        snapshot.converged_map = Some(sr.converged_map.clone());
+        snapshot.temperature_map = sr.temperature_map.clone();
+        snapshot.temperature_uncertainty_map = sr.temperature_uncertainty_map.clone();
+        snapshot.n_converged = Some(sr.n_converged);
+        snapshot.n_total = Some(sr.n_total);
+        snapshot.n_failed = Some(sr.n_failed);
+        snapshot.result_isotope_labels = Some(sr.isotope_labels.clone());
+        snapshot.anorm_map = sr.anorm_map.clone();
+        snapshot.background_maps = sr.background_maps.clone();
+        snapshot.baseline_global = sr.baseline_global;
+        snapshot.baseline_e_ref_ev = sr.baseline_e_ref_ev;
+        snapshot.baseline_maps = sr.baseline_maps.clone();
+    }
+    if let Some(pfr) = state
+        .pixel_fit_result
+        .as_ref()
+        .filter(|s| s.report.is_none())
+    {
+        let labels: Vec<String> = match state.last_fit_feedback.as_ref() {
+            Some(fb) if fb.densities.len() == pfr.densities.len() && !fb.densities.is_empty() => {
+                fb.densities.iter().map(|(s, _)| s.clone()).collect()
+            }
+            _ => state
+                .isotope_entries
+                .iter()
+                .filter(|e| e.enabled && e.resonance_data.is_some())
+                .map(|e| e.symbol.clone())
+                .collect(),
+        };
+        snapshot.single_fit_densities = Some(pfr.densities.clone());
+        snapshot.single_fit_uncertainties = pfr.uncertainties.clone();
+        snapshot.single_fit_chi_squared = state
+            .counts_pixel
+            .is_none()
+            .then_some(pfr.reduced_chi_squared);
+        snapshot.single_fit_temperature = pfr.temperature_k;
+        snapshot.single_fit_temperature_unc = pfr.temperature_k_unc;
+        snapshot.single_fit_converged = Some(pfr.converged);
+        snapshot.single_fit_iterations = Some(pfr.iterations);
+        snapshot.single_fit_pixel = state.selected_pixel;
+        snapshot.single_fit_labels = Some(labels);
+        snapshot.single_fit_anorm = Some(pfr.anorm);
+        snapshot.single_fit_background = Some(pfr.background);
+        snapshot.single_fit_baseline = pfr.baseline;
+        snapshot.single_fit_baseline_e_ref_ev = pfr.baseline_e_ref_ev;
+    }
+
     let panel = match state.fit_input {
         FitInput::RawCounts => &mut snapshot.counts,
         FitInput::NormalizedTransmission => &mut snapshot.transmission,

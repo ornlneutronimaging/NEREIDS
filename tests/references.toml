@@ -175,50 +175,6 @@ source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 10
 kind = "closed-form"
 source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
 
-["nereids-core::types::tests::test_sample_component_valid"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
-["nereids-core::types::tests::test_sample_component_zero_density"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
-["nereids-core::types::tests::test_sample_component_rejects_negative_density"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
-["nereids-core::types::tests::test_sample_component_rejects_nan_density"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
-["nereids-core::types::tests::test_sample_component_rejects_infinite_density"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
-["nereids-core::types::tests::test_sample_layer_valid"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
-["nereids-core::types::tests::test_sample_layer_rejects_empty_components"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
-["nereids-core::types::tests::test_sample_layer_rejects_nan_temperature"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
-["nereids-core::types::tests::test_sample_layer_rejects_infinite_temperature"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
-["nereids-core::types::tests::test_sample_layer_rejects_negative_temperature"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
-["nereids-core::types::tests::test_sample_layer_zero_temperature_allowed"]
-kind = "closed-form"
-source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
-
 ["nereids-core::types::tests::test_natural_group_w"]
 kind = "closed-form"
 source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0. Fe-54, Fe-57 and Fe-58 retain 0.05845 + 0.02119 + 0.00282 = 0.08246."
@@ -2196,3 +2152,47 @@ source = "egui_kittest 0.34.3 step events with a held worker and identity of the
 kind = "other-implementation"
 source = "egui_kittest 0.34.3 step events, wall clock and pre-cancel session on the Fe-56 and F-19 map from apps/gui/src/walkthrough/fixture.rs generate with seed 1947."
 tier = "slow"
+
+["nereids-core::types::tests::test_sample_component_valid"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_zero_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_rejects_negative_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_rejects_nan_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_rejects_infinite_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_valid"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_empty_components"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_nan_temperature"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_infinite_temperature"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_negative_temperature"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_zero_temperature_allowed"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."

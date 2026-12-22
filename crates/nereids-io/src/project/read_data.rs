@@ -7,7 +7,7 @@ pub(super) fn read_data_links(
     snap.data_mode = read_str_attr(&data, "mode")?;
     snap.spectrum_unit = read_str_attr(&data, "spectrum_unit")?;
     snap.spectrum_kind = read_str_attr(&data, "spectrum_kind")?;
-    snap.rebin_factor = read_u32_attr(&data, "rebin_factor")?;
+    snap.rebin_factor = read_attr::<u32>(&data, "rebin_factor")?;
     snap.rebin_applied = read_bool_attr(&data, "rebin_applied")?;
 
     let links = data
@@ -26,49 +26,35 @@ pub(super) fn read_data_links(
     Ok(())
 }
 
+fn cube(group: &hdf5::Group, name: &str, embedded: bool) -> Result<Array3<f64>, IoError> {
+    let ds = group.dataset(name).map_err(|e| hdf5_err(name, e))?;
+    let path = format!("{}/{name}", group.name());
+    let shape = ds.shape();
+    let [frames, rows, cols] = shape[..] else {
+        return Err(if embedded {
+            hdf5_err(&path, format!("expected 3D, got {}D", shape.len()))
+        } else {
+            hdf5_err(
+                "project dataset",
+                format!("unexpected shape {}", format_shape(&shape)),
+            )
+        });
+    };
+    let data = ds.read_raw().map_err(|e| hdf5_err(&path, e))?;
+    Array3::from_shape_vec((frames, rows, cols), data)
+        .map_err(|e| hdf5_err(&format!("{path} reshape"), e))
+}
+
 fn read_embedded_data(data_group: &hdf5::Group, snap: &mut ProjectSnapshot) -> Result<(), IoError> {
     let embedded = data_group
         .group("embedded")
         .map_err(|e| hdf5_err("open /data/embedded (file claims embedded mode)", e))?;
 
     if embedded.link_exists("sample") {
-        let ds = embedded
-            .dataset("sample")
-            .map_err(|e| hdf5_err("sample", e))?;
-        let shape = ds.shape();
-        if shape.len() != 3 {
-            return Err(hdf5_err(
-                "/data/embedded/sample",
-                format!("expected 3D, got {}D", shape.len()),
-            ));
-        }
-        let data: Vec<f64> = ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/data/embedded/sample", e))?;
-        snap.sample_data = Some(
-            Array3::from_shape_vec((shape[0], shape[1], shape[2]), data)
-                .map_err(|e| hdf5_err("/data/embedded/sample reshape", e))?,
-        );
+        snap.sample_data = Some(cube(&embedded, "sample", true)?);
     }
-
     if embedded.link_exists("open_beam") {
-        let ds = embedded
-            .dataset("open_beam")
-            .map_err(|e| hdf5_err("open_beam", e))?;
-        let shape = ds.shape();
-        if shape.len() != 3 {
-            return Err(hdf5_err(
-                "/data/embedded/open_beam",
-                format!("expected 3D, got {}D", shape.len()),
-            ));
-        }
-        let data: Vec<f64> = ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/data/embedded/open_beam", e))?;
-        snap.open_beam_data = Some(
-            Array3::from_shape_vec((shape[0], shape[1], shape[2]), data)
-                .map_err(|e| hdf5_err("/data/embedded/open_beam reshape", e))?,
-        );
+        snap.open_beam_data = Some(cube(&embedded, "open_beam", true)?);
     }
 
     if embedded.link_exists("spectrum") {
@@ -93,45 +79,10 @@ pub(super) fn read_intermediate(
         .map_err(|e| hdf5_err("open /intermediate", e))?;
 
     if inter.link_exists("normalized") {
-        let norm_ds = inter
-            .dataset("normalized")
-            .map_err(|e| hdf5_err("normalized", e))?;
-        let shape = norm_ds.shape();
-        if shape.len() == 3 {
-            let data: Vec<f64> = norm_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/intermediate/normalized", e))?;
-            snap.normalized = Some(
-                Array3::from_shape_vec((shape[0], shape[1], shape[2]), data)
-                    .map_err(|e| hdf5_err("/intermediate/normalized reshape", e))?,
-            );
-        } else {
-            return Err(hdf5_err(
-                "project dataset",
-                format!("unexpected shape {}", format_shape(&shape)),
-            ));
-        }
+        snap.normalized = Some(cube(&inter, "normalized", false)?);
     }
-
     if inter.link_exists("normalized_uncertainty") {
-        let unc_ds = inter
-            .dataset("normalized_uncertainty")
-            .map_err(|e| hdf5_err("normalized_uncertainty", e))?;
-        let shape = unc_ds.shape();
-        if shape.len() == 3 {
-            let data: Vec<f64> = unc_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/intermediate/normalized_uncertainty", e))?;
-            snap.normalized_uncertainty = Some(
-                Array3::from_shape_vec((shape[0], shape[1], shape[2]), data)
-                    .map_err(|e| hdf5_err("/intermediate/normalized_uncertainty reshape", e))?,
-            );
-        } else {
-            return Err(hdf5_err(
-                "project dataset",
-                format!("unexpected shape {}", format_shape(&shape)),
-            ));
-        }
+        snap.normalized_uncertainty = Some(cube(&inter, "normalized_uncertainty", false)?);
     }
 
     if inter.link_exists("energies") {

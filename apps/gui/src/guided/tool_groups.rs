@@ -2,7 +2,7 @@ use crate::quantity as q;
 use crate::state::{AppState, EndfFetchResult, EndfStatus, FetchTarget, IsotopeGroupEntry};
 use crate::widgets::design::{self, EndfWorkItem};
 use nereids_core::types::Isotope;
-use nereids_io::endf::{self, EndfLibrary};
+use nereids_io::endf;
 
 pub(super) fn copy(groups: &[IsotopeGroupEntry]) -> Vec<IsotopeGroupEntry> {
     let mut result = groups.to_vec();
@@ -53,44 +53,76 @@ pub(super) fn pending(groups: &[IsotopeGroupEntry]) -> bool {
         .any(|m| m.endf_status == EndfStatus::Pending)
 }
 
-pub(super) fn enqueue(
-    missing: &mut Vec<String>,
-    groups: &mut [IsotopeGroupEntry],
-    library: EndfLibrary,
-    target: FetchTarget,
-    work: &mut Vec<EndfWorkItem>,
-) {
-    for member in groups
-        .iter_mut()
-        .filter(|g| g.enabled)
-        .flat_map(|g| &mut g.members)
-        .filter(|m| m.endf_status == EndfStatus::Pending)
-    {
-        let Ok(isotope) = Isotope::new(member.z, member.a) else {
-            member.endf_status = EndfStatus::Failed;
-            missing.push(member.symbol.clone());
-            continue;
-        };
-        if endf::mat_number(&isotope, library).is_none() {
-            member.endf_status = EndfStatus::Failed;
-            missing.push(member.symbol.clone());
-            continue;
+pub(super) fn fetch(state: &mut AppState, target: FetchTarget) {
+    if state.job.is_some() || state.paused == Some(crate::notice::Operation::Fetch) {
+        return;
+    }
+    let library = state.endf_library;
+    let mut missing = Vec::new();
+    let mut work = Vec::<EndfWorkItem>::new();
+    let mut enqueue = |target, z, a, symbol: &str, status: &mut EndfStatus, deduplicate: bool| {
+        if *status != EndfStatus::Pending {
+            return;
         }
-
-        if !work
-            .iter()
-            .any(|e| (e.target, e.z, e.a) == (target, member.z, member.a))
-        {
+        let Some(isotope) = Isotope::new(z, a)
+            .ok()
+            .filter(|iso| endf::mat_number(iso, library).is_some())
+        else {
+            *status = EndfStatus::Failed;
+            missing.push(symbol.to_owned());
+            return;
+        };
+        if !deduplicate || !work.iter().any(|e| (e.target, e.z, e.a) == (target, z, a)) {
             work.push(EndfWorkItem {
-                z: member.z,
-                a: member.a,
+                z,
+                a,
                 isotope,
                 library,
                 target,
-                symbol: member.symbol.clone(),
+                symbol: symbol.to_owned(),
             });
         }
+    };
+    let (entries, groups) = match target {
+        FetchTarget::Configure => (&mut state.isotope_entries, &mut state.isotope_groups),
+        FetchTarget::ForwardModel => (&mut state.fm_isotope_entries, &mut state.fm_groups),
+        FetchTarget::DetectMatrix | FetchTarget::DetectTrace => {
+            (&mut state.detect_matrix_entries, &mut state.detect_groups)
+        }
+    };
+    for e in entries
+        .iter_mut()
+        .filter(|e| target == FetchTarget::DetectMatrix || e.enabled)
+    {
+        enqueue(target, e.z, e.a, &e.symbol, &mut e.endf_status, false);
     }
+    if target == FetchTarget::DetectMatrix {
+        for e in &mut state.detect_trace_entries {
+            enqueue(
+                FetchTarget::DetectTrace,
+                e.z,
+                e.a,
+                &e.symbol,
+                &mut e.endf_status,
+                false,
+            );
+        }
+    }
+    for m in groups
+        .iter_mut()
+        .filter(|g| g.enabled)
+        .flat_map(|g| &mut g.members)
+    {
+        enqueue(
+            target,
+            m.z,
+            m.a,
+            &m.symbol,
+            &mut m.endf_status,
+            target != FetchTarget::Configure,
+        );
+    }
+    crate::jobs::fetch(state, work, missing);
 }
 
 pub(crate) fn receive(groups: &mut [IsotopeGroupEntry], fetch: &EndfFetchResult) {

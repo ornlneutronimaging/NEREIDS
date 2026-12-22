@@ -351,16 +351,8 @@ impl PyIsotopeGroup {
 /// - `ValueError` — The path must be positive and finite. The time must be finite and exceed L/c.
 #[pyfunction]
 fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> PyResult<f64> {
-    if !tof_us.is_finite() || tof_us <= 0.0 {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "tof_us must be positive and finite, got {tof_us}"
-        )));
-    }
-    if !flight_path_m.is_finite() || flight_path_m <= 0.0 {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "flight_path_m must be positive and finite, got {flight_path_m}"
-        )));
-    }
+    positive("tof_us", tof_us)?;
+    positive("flight_path_m", flight_path_m)?;
     let scale = nereids_core::units::EnergyScale::nominal(flight_path_m);
     if tof_us <= scale.light_time_us() {
         return Err(pyo3::exceptions::PyValueError::new_err(format!(
@@ -384,16 +376,8 @@ fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> PyResult<f64> {
 /// - `ValueError` — The inputs must be positive and finite and the time must be representable above L/c.
 #[pyfunction]
 fn energy_to_tof(energy_ev: f64, flight_path_m: f64) -> PyResult<f64> {
-    if !energy_ev.is_finite() || energy_ev <= 0.0 {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "energy_ev must be positive and finite, got {energy_ev}"
-        )));
-    }
-    if !flight_path_m.is_finite() || flight_path_m <= 0.0 {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "flight_path_m must be positive and finite, got {flight_path_m}"
-        )));
-    }
+    positive("energy_ev", energy_ev)?;
+    positive("flight_path_m", flight_path_m)?;
     let scale = nereids_core::units::EnergyScale::nominal(flight_path_m);
     let tof = scale.tof_us(energy_ev);
     if !tof.is_finite() {
@@ -507,30 +491,16 @@ fn create_resonance_data(
             )));
         }
     };
-    let groups = match l_groups {
-        Some(lg) => lg
-            .into_iter()
-            .map(|(l_val, res_list)| LGroup {
-                l: l_val,
-                awr,
-                apl: 0.0,
-                qx: 0.0,
-                lrx: 0,
-                resonances: res_list
-                    .into_iter()
-                    .map(|(energy, j, gn, gg)| Resonance {
-                        energy,
-                        j,
-                        gn,
-                        gg,
-                        gfa: 0.0,
-                        gfb: 0.0,
-                    })
-                    .collect(),
-            })
-            .collect(),
-        None => {
-            let res: Vec<Resonance> = resonances
+    let groups = l_groups
+        .unwrap_or_else(|| vec![(0, resonances)])
+        .into_iter()
+        .map(|(l_val, res_list)| LGroup {
+            l: l_val,
+            awr,
+            apl: 0.0,
+            qx: 0.0,
+            lrx: 0,
+            resonances: res_list
                 .into_iter()
                 .map(|(energy, j, gn, gg)| Resonance {
                     energy,
@@ -540,18 +510,9 @@ fn create_resonance_data(
                     gfa: 0.0,
                     gfb: 0.0,
                 })
-                .collect();
-            vec![LGroup {
-                l: 0,
-                awr,
-                apl: 0.0,
-                qx: 0.0,
-                lrx: 0,
-                resonances: res,
-            }]
-        }
-    };
-
+                .collect(),
+        })
+        .collect();
     Ok(PyResonanceData {
         library: None,
         inner: Arc::new(ResonanceData {
@@ -652,6 +613,16 @@ fn py_natural_isotopes(z: u32) -> Vec<((u32, u32), f64)> {
         .into_iter()
         .map(|(iso, frac)| ((iso.z(), iso.a()), frac))
         .collect()
+}
+
+fn positive(name: &str, value: f64) -> PyResult<()> {
+    if value.is_finite() && value > 0. {
+        Ok(())
+    } else {
+        Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{name} must be positive and finite, got {value}"
+        )))
+    }
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

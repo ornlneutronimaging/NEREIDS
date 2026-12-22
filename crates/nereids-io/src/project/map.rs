@@ -39,7 +39,7 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
         write_str_attr(&g, "region_warning", warning)?;
     }
     if let Some(workers) = m.threads_used {
-        super::write_u64_attr(&g, "threads_used", workers as u64)?;
+        super::write_attr::<u64>(&g, "threads_used", workers as u64)?;
     }
     super::write_bool_attr(&g, "unweighted", m.unweighted)?;
     super::fields::write(&g, "provenance", &m.provenance)?;
@@ -84,7 +84,7 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
     }
     let counts = g.create_group("status_counts").map_err(error)?;
     for (key, &n) in &m.status_counts {
-        super::write_u64_attr(&counts, key, n as u64)?;
+        super::write_attr::<u64>(&counts, key, n as u64)?;
     }
     let params = g.create_group("parameters").map_err(error)?;
     for (i, name) in m.names.iter().enumerate() {
@@ -140,13 +140,13 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
     for k in counts.attr_names().map_err(error)? {
         status_counts.insert(
             k.clone(),
-            usize::try_from(super::read_u64_attr(&counts, &k)?).map_err(error)?,
+            usize::try_from(super::read_attr::<u64>(&counts, &k)?).map_err(error)?,
         );
     }
     Ok(Some(MapReport {
         region_warning: super::optional_attr(&g, "region_warning", read_str_attr)?,
         complete: super::read_bool_attr(&g, "complete")?,
-        threads_used: super::optional_attr(&g, "threads_used", super::read_u64_attr)?
+        threads_used: super::optional_attr(&g, "threads_used", super::read_attr::<u64>)?
             .map(usize::try_from)
             .transpose()
             .map_err(error)?,
