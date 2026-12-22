@@ -242,7 +242,8 @@ query($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
 ```
 
 2. Phase B is complete only with a submitted review of the current
-   `headRefOid`. Exclude author replies, pending and dismissed reviews. Report
+   `headRefOid`. Count only a reviewer's approval, change request or
+   comment review with a non-empty body; a thread reply is not a review. Report
    **missing** for no review or **older** if reviews cover only earlier commits.
    If the query fails or a nested count exceeds the returned list, report
    **incomplete** until you have read all pages. Recheck after each push.
