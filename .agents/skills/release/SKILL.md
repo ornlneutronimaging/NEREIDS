@@ -57,14 +57,14 @@ the lockfile diff changes only their versions.
 cargo fmt --all
 cargo clippy --workspace --exclude nereids-python --all-targets -j 2 -- -D warnings
 cargo test --workspace --exclude nereids-python -j 2
-pixi run test-python
+scripts/test_all.sh  # On the full-suite server
 ```
 
 All four must pass before tagging. If any fails, the release commit
 should NOT be created.
 
 Run `scripts/check.sh` for the public API doctests, Python stub and guide
-checks. Run `scripts/test_all.sh` on the full-suite server before tagging.
+checks. Record open comparisons separately from required test results.
 
 ## Step 5: Merge release preparation into `next`
 

@@ -19,7 +19,7 @@ export const meta = {
 // per round (passing the previous round's findings for RECURRING detection),
 // renders the returned structured payload as a consistent per-branch table at
 // the user gate, then — only after the user approves — drives the fix / push /
-// Copilot / merge steps itself. Those are interactive or state-changing, and a
+// GitHub review / merge steps itself. Those are interactive or state-changing, and a
 // Workflow runs unattended to completion, so they MUST stay in the skill.
 //
 // What this workflow guarantees (the two goals of the refactor):

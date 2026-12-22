@@ -22,7 +22,7 @@ two-LLM-family review → consolidate** — is the `review-core` **Workflow**
 (`.claude/workflows/review-core.js`), which runs the shared
 `dual-family-review` engine. This skill is the **orchestrator**: it invokes
 `review-core` once per round and owns everything interactive or
-state-changing (the user gates, fixes, pushes, the Copilot phase, merges,
+state-changing (the user gates, fixes, pushes, GitHub review, merges,
 and issue-filing).
 
 Why this split — and why the gates live here, not in the workflow:
@@ -167,7 +167,7 @@ the DRY pre-step and no-scope-dodging rules). Each fix agent must:
 4. Run `cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings`.
 5. Run `cargo test --workspace --exclude nereids-python`.
 6. For physics-correctness fixes (SLBW/MLBW/RM/RML, Doppler, resolution,
-   fitting math), also run `pixi run test-python` — `cargo test` cannot catch
+   fitting math), run `scripts/test_all.sh` on the full-suite server to catch
    `pytest.approx` baseline regressions.
 7. Commit with `scripts/worktree-commit.sh <worktree-name> "<msg>" [files]`
    (GPG-signed).
@@ -210,25 +210,23 @@ each round reflects this.
 
 ---
 
-## Step 6: Phase B — Copilot Review (after push)
+## Step 6: Phase B — GitHub review (after push)
 
-After Phase A completes (zero P0s/P1s) and branches are pushed:
+1. Report the pushed branches. Do not request Copilot. Read existing reviews
+   for each PR separately, with `pr` set to its number.
 
-1. Inform the user Phase A is complete and branches are pushed. Ask them to
-   trigger Copilot review on GitHub. **STOP and wait.**
-2. When the user says Copilot reviews are in, fetch comments:
+```bash
+gh pr view "$pr" --json reviews
+gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" --jq '.[] | [.user.login, .path, .line, .body] | @json'
+```
 
-   ```bash
-   pixi run copilot-reviews {pr_numbers...} --dedup
-   ```
-
-3. Classify each Copilot comment as P1 or P2.
+2. Group repeated reports of the same defect within each PR. Count each
+   distinct finding once and exclude replies and resolved duplicates.
+3. Classify the remaining findings as P1 or P2.
 4. **Decision criteria**:
    - 3+ P1s OR P1 ratio > 40% → re-iterate (back to Step 1).
    - Otherwise → fix P2s inline, commit, push.
-5. Dismiss Copilot comments that rehash already-addressed issues or flag
-   impossible edge cases.
-6. Present the Copilot resolution summary to the user.
+5. Explain any inapplicable findings and summarize resolutions for the user.
 
 ---
 
@@ -246,7 +244,7 @@ Present a concise summary table:
 | #{n} | {branch} | #{issue} | {1-line summary} | Phase A ✓ Phase B ✓ |
 
 **Merge order**: {from review-core's top-level mergeOrder}
-**Review rounds**: Phase A: {N} round(s), Phase B: {N} Copilot comment(s)
+**Review rounds**: Phase A: {N} round(s), Phase B: {N} distinct review finding(s)
 **Findings resolved**: {W} P0s fixed, {X} P1s fixed, {Y} P2s fixed, {Z} P2s deferred
 **Tests on branches**: {N} Rust tests — all pass
 ```
@@ -287,11 +285,11 @@ nothing is lost:
 When launching fix subagents, ALWAYS include (and use
 `.claude/templates/fix-subagent-prompt.md`):
 
-- **Tooling**: "Use `pixi run build` / `pixi run test-python` — never raw
+- **Tooling**: "Use `pixi run build` and run `scripts/test_all.sh` on the full-suite server — never raw
   `maturin develop` or `pip install`."
 - **Commits**: "Use `scripts/worktree-commit.sh <worktree-name> '<message>' [files]`
   for all commits."
-- **GitHub issues**: "Use `pixi run gh-issues` for issue/PR queries."
+- **GitHub issues**: "Use `gh issue view` or `gh pr view` for the requested number."
 - **Pattern matching**: "Match patterns already used in the file you're editing."
 - **DRY pre-step**: "ripgrep for existing logic before adding a new helper."
 - **Pre-commit**: "Run the pre-commit checklist from CLAUDE.md."

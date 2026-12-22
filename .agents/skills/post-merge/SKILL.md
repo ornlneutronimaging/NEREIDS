@@ -65,10 +65,10 @@ All tests must pass. If failures occur:
 2. Commit the fix on a feature branch from next
 3. Re-run tests to confirm
 
-## Step 5: Python Tests
+## Step 5: Required and advisory server tests
 
 ```bash
-pixi run test-python
+scripts/test_all.sh  # On the full-suite server
 ```
 
 Common failure mode: Python test `match=` regex patterns don't align with
@@ -127,7 +127,7 @@ Present a summary table:
 |------|--------|
 | `pixi run build` | PASS/FAIL |
 | `cargo test` | PASS — N tests (M ignored) |
-| `pixi run test-python` | PASS — N tests |
+| `scripts/test_all.sh` | Required tests passed, open comparisons reported separately |
 | Issues closed | #X, #Y, #Z |
 | Follow-up fixes | N commits (if any) |
 

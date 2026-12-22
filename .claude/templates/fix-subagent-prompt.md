@@ -72,7 +72,7 @@ verbatim. For refactors, link to the audit finding in
    cargo test --workspace --exclude nereids-python
    # ONLY if touching physics-correctness code (SLBW/MLBW/RM/RML, Doppler,
    # resolution, fitting math): also run
-   pixi run test-python
+   scripts/test_all.sh  # On the full-suite server
    ```
 5. Commit via `./scripts/worktree-commit.sh <worktree-name> "<message>" <files>`
 6. Stop. Report:

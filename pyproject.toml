@@ -55,7 +55,7 @@ include = [{ path = "LICENSE", format = "sdist" }]
 
 [tool.pytest.ini_options]
 markers = ["server(tier, reason): required slow test or open comparison"]
-addopts = "-m 'not server'"
+testpaths = ["tests", "crates"]
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]
@@ -86,7 +86,7 @@ mdbook = ">=0.5,<0.6"
 [tool.pixi.tasks]
 build = { cmd = "env -u VIRTUAL_ENV maturin develop --release --manifest-path bindings/python/Cargo.toml" }
 test-rust = { cmd = "env -u VIRTUAL_ENV cargo test --workspace" }
-test-python = { cmd = "python -m pytest tests/", depends-on = ["build"] }
+test-python = { cmd = "python -m pytest", depends-on = ["build"] }
 test = { depends-on = ["test-rust", "test-python"] }
 fmt = "cargo fmt --all"
 clippy = "cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings"

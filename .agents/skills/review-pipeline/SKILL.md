@@ -253,25 +253,23 @@ After pushing, check:
 
 ---
 
-## Step 8: Phase B — Copilot Review (after push)
+## Step 8: Phase B — GitHub review (after push)
 
-After Phase A completes (zero P1s) and branches are pushed:
-
-1. Inform the user that Phase A is complete and branches are pushed.
-   Ask them to trigger Copilot review on GitHub. **STOP and wait.**
-2. When the user says Copilot reviews are in, fetch comments:
+1. Report the pushed branches. Do not request Copilot. Read existing reviews
+   for each PR separately, with `pr` set to its number.
 
 ```bash
-pixi run copilot-reviews {pr_numbers...} --dedup
+gh pr view "$pr" --json reviews
+gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" --jq '.[] | [.user.login, .path, .line, .body] | @json'
 ```
 
-3. Classify each Copilot comment as P1 or P2
+2. Group repeated reports of the same defect within each PR. Count each
+   distinct finding once and exclude replies and resolved duplicates.
+3. Classify the remaining findings as P1 or P2.
 4. **Decision criteria**:
    - 3+ P1s OR P1 ratio > 40% → re-iterate (back to Step 2)
    - Otherwise → fix P2s inline, commit, push
-5. Dismiss Copilot comments that rehash already-addressed issues or flag
-   impossible edge cases
-6. Present Copilot resolution summary to the user.
+5. Explain any inapplicable findings and summarize resolutions for the user.
 
 ---
 
@@ -289,7 +287,7 @@ Present the user with a concise summary table:
 | #{n} | {branch} | #{issue} | {1-line summary} | Phase A ✓ Phase B ✓ |
 
 **Merge order**: {recommendation}
-**Review rounds**: Phase A: {N} round(s), Phase B: {N} Copilot comment(s)
+**Review rounds**: Phase A: {N} round(s), Phase B: {N} distinct review finding(s)
 **Findings resolved**: {X} P1s fixed, {Y} P2s fixed, {Z} P2s deferred
 **Tests on branches**: {N} Rust tests — all pass
 
@@ -331,10 +329,10 @@ during consolidation:
 
 When launching implementation or fix subagents, ALWAYS include:
 
-- **Tooling**: "Use `pixi run build` / `pixi run test-python` — never
+- **Tooling**: "Use `pixi run build` and run `scripts/test_all.sh` on the full-suite server — never
   raw `maturin develop` or `pip install`."
 - **Commits**: "Use `scripts/worktree-commit.sh <worktree-name> '<message>' [files]`
   for all commits."
-- **GitHub issues**: "Use `pixi run gh-issues` for issue/PR queries."
+- **GitHub issues**: "Use `gh issue view` or `gh pr view` for the requested number."
 - **Pattern matching**: "Match patterns already used in the file you're editing."
 - **Pre-commit**: "Run the pre-commit checklist from AGENTS.md."

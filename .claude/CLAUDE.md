@@ -79,12 +79,12 @@ and `/codex-review` skills have been merged into it.
 **HARD RULE**: When asked to review, ALWAYS invoke `/review-pipeline` via
 the Skill tool. NEVER substitute with ad-hoc review agents or custom
 subagents. The skill contains the full workflow: Claude audit + Codex
-external review + user gates + iteration logic + Copilot phase.
+external review + user gates + iteration logic + GitHub review.
 
 | Phase | What | When |
 |-------|------|------|
 | A | Claude self-audit + Codex CLI (inside `/review-pipeline`) | Before push |
-| B | GitHub Copilot (manual trigger, fetched inside `/review-pipeline`) | After push |
+| B | Existing GitHub reviews only. Do not request Copilot. | After push |
 
 ### Finding disposition: fix ALL by default
 
