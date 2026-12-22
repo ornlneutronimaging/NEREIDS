@@ -311,10 +311,12 @@ def _fit_observations(args, *, spatial=False):
 def _process_single_spectrum(base, manifest, output_dir):
     args, names, data_path, *_ = _inputs(base, manifest, False)
     result = fit(*args)
-    densities = result.estimates[:len(names)]
     energies, observed = _fit_observations(args)
     if output_dir is None:
         return {}
+    densities = result.estimates[:len(result.provenance.settings.spectrum.groups)]
+    if len(densities) != len(names):
+        raise ValueError("Supply one density per isotope or group.")
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
     limit = result.provenance.scattering_limit

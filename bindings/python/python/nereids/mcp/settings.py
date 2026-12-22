@@ -124,6 +124,9 @@ def inputs(mode, path, values, other, axis, config, selection=None):
     nominal_time, nominal_path = take("nominal_time", None), take("nominal_path", None)
     calibration = take("calibration", None)
     shape, grid = take("shape", None), take("grid", None)
+    bin_edges_us = take("bin_edges_us", None)
+    if selection is None:
+        selection = take("selection", None)
     calibrating = mode == "calibrate"
     if counts and other is None:
         raise _input("Supply paired sample and open-beam counts.")
@@ -160,7 +163,7 @@ def inputs(mode, path, values, other, axis, config, selection=None):
     if selection is None and mode != "map" and np.ndim(values) != 1:
         raise _input("Supply a one-dimensional spectrum or select a detector region.")
     data = a.Dataset(values, times_us=None if counts else axis, energies_ev=take("energies_ev", None),
-                     bin_edges_us=axis if counts else take("bin_edges_us", None), t0_us=nominal_time,
+                     bin_edges_us=axis if counts else bin_edges_us, t0_us=nominal_time,
                      flight_path_m=nominal_path, sigma=None if counts else other, unweighted=take("unweighted", False),
                      open_beam=other if counts else None, pixel_mask=take("dead_pixels", None), detected_pixels=take("detected_pixels", None), proton_charges=proton_charges,
                      exposure_ratio=c, incident_flux=take("incident_flux", None), detect_pixels=take("detect_pixels", _policy["detect_pixels"]), endf_library=take("endf_library", None))

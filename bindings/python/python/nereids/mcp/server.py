@@ -83,8 +83,13 @@ def sample_temperature(effective_k: float, debye_k: float, lines: list[tuple[flo
 
 
 def _reference(path, values, other, axis, options):
+    if path == "counts" and ("t0_us" not in options or "bin_edges_us" in options):
+        raise TypeError("Supply t0_us in config and bin_edges_us only as a tool argument.")
+    progress = options.pop("progress", None)
+    options.pop("keep_map_spectra", None)
+    options.pop("prediction", None)
     data, selection, items, settings, _ = inputs("calibrate", path, values, other, axis, options)
-    report = nereids.analysis.calibrate(data, selection, items, settings)
+    report = nereids.analysis.calibrate(data, selection, items, settings, progress)
     key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
     statistics = {"provenance": report.provenance.as_dict(), key: report.statistic,
         "degrees_of_freedom": report.degrees_of_freedom,
