@@ -723,7 +723,16 @@ fn test_reject_unsupported_versions() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("unsupported.nrd.h5");
     save_project(&path, &minimal_snapshot()).unwrap();
-    for schema in ["1.0", "2.0", "99.0"] {
+    use crate::error::DataSource;
+    let older = "An older version of NEREIDS saved this project. This version cannot open it. Open the original data and save a new project, or keep using the version that saved it.";
+    let newer = "A newer version of NEREIDS saved this project. This version cannot open it. Use the version that saved it.";
+    let damaged = "The project archive could not be read. Choose an intact project file.";
+    for (schema, expected) in [
+        ("1.0", older),
+        ("2.0", older),
+        ("99.0", newer),
+        ("bad", damaged),
+    ] {
         {
             let file = hdf5::File::open_rw(&path).unwrap();
             let version = file.group("meta").unwrap().attr("version").unwrap();
@@ -731,10 +740,15 @@ fn test_reject_unsupported_versions() {
                 .write_scalar(&schema.parse::<VarLenUnicode>().unwrap())
                 .unwrap();
         }
-        assert!(matches!(
-            read_project(&path, |_| unreachable!()),
-            Err(IoError::Hdf5Error(message)) if message == format!("unsupported project schema: {schema}")
-        ));
+        let error = read_project(&path, |_| unreachable!()).unwrap_err();
+        assert_eq!(error.summary_for(DataSource::Project), expected);
+        if expected != damaged {
+            assert_eq!(error.summary(), expected);
+            assert_eq!(
+                error.to_string(),
+                format!("Unsupported project version: {schema}")
+            );
+        }
     }
 }
 

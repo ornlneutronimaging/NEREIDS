@@ -552,7 +552,18 @@ pub fn read_project(
 
     let mut snap = read_meta(&file)?;
     if snap.schema_version != PROJECT_SCHEMA_VERSION {
-        return Err(hdf5_err("unsupported project schema", &snap.schema_version));
+        fn version(s: &str) -> Option<(u32, u32)> {
+            let (major, minor) = s.split_once('.')?;
+            Some((major.parse().ok()?, minor.parse().ok()?))
+        }
+        let current = version(PROJECT_SCHEMA_VERSION).unwrap();
+        let found = version(&snap.schema_version)
+            .filter(|v| *v != current)
+            .ok_or_else(|| hdf5_err("invalid project version", &snap.schema_version))?;
+        return Err(IoError::ProjectVersion {
+            version: snap.schema_version,
+            older: found < current,
+        });
     }
     read_config(&file, &mut snap)?;
     snap.isotope_compositions()?;
