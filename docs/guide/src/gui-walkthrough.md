@@ -129,7 +129,7 @@ be unavailable when you reopen it.
 ## Regenerate the figures
 
 From the repository root, run the headless gallery with a graphics adapter
-available. The gallery writes an index and copies the full 1440 × 900 light
+available. The gallery copies the nine 1440 × 900 light
 frames for this chapter into the guide.
 
 ```sh
