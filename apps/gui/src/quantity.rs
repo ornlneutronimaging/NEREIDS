@@ -1,4 +1,4 @@
-use nereids_analysis::{Quality, defaults};
+use nereids_analysis::defaults;
 use std::ops::RangeInclusive;
 
 #[derive(Clone, Copy)]
@@ -283,23 +283,10 @@ pub(crate) fn metric(counts: bool) -> &'static str {
         "χ² per degree of freedom"
     }
 }
-pub(crate) fn judgement(q: Quality) -> &'static str {
-    match q {
-        Quality::Good => "Good",
-        Quality::Caution => "Caution",
-        Quality::Poor => "Poor",
-        Quality::Unknown => "Unknown",
-        Quality::Unweighted => "Unweighted · not judged",
-    }
-}
 pub(crate) fn quality(counts: bool, reduced: Option<f64>, unweighted: bool) -> String {
-    let verdict = judgement(Quality::from_reduced(reduced, unweighted));
-    let value = reduced.map_or_else(|| "—".into(), |x| QUALITY.value(x));
-    format!(
-        "{}   {verdict}   ·   {}   {value}",
-        QUALITY.name,
-        metric(counts)
-    )
+    let value = QUALITY.value(reduced.unwrap_or(f64::NAN));
+    let note = if unweighted { " · Unweighted" } else { "" };
+    format!("{} · {} {value}{note}", QUALITY.name, metric(counts))
 }
 
 pub(crate) fn abundance(fraction: f64) -> String {

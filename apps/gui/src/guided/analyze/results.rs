@@ -421,12 +421,20 @@ pub(super) fn conditional_errors(ui: &mut egui::Ui, names: &str) {
     ui.label(format!("Parameters at a bound ({names}) have no standard error. Other errors assume these values are held constant."));
 }
 
-pub(super) fn calibration_summary(
+pub(crate) fn calibration_summary(
     ui: &mut egui::Ui,
     cal: &nereids_physics::calibration::Calibration,
 ) {
     use nereids_physics::calibration::CalibrationRole;
     let errors = nereids_analysis::calibration::standard_errors(cal);
+    for (role, bound) in cal.covariance_roles.iter().zip(&cal.active_bounds) {
+        if *bound == Some(nereids_physics::calibration::CalibrationBound::Undetermined) {
+            crate::guided::warning_label(
+                ui,
+                &format!("The calibration could not determine the {role}."),
+            );
+        }
+    }
     for (role, label, value, unit) in [
         (
             CalibrationRole::TimeZero,

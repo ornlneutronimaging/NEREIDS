@@ -40,6 +40,14 @@ fn fits_embedded_project_in_both_panels() {
         .as_ref()
         .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
     let transmission = result.report.clone().unwrap();
+    let mut trial = (*transmission).clone();
+    trial.statistic = nereids_analysis::Statistic::ChiSquare(180.);
+    trial.degrees_of_freedom = 100;
+    trial.errors_scaled_by_residual_variance = false;
+    assert_eq!(
+        crate::guided::result_widgets::quality(&trial),
+        "Fit quality · χ² per degree of freedom 1.8 · 100 degrees of freedom"
+    );
     assert!(result.converged, "{result:?}");
     assert!(
         (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
@@ -55,7 +63,7 @@ fn fits_embedded_project_in_both_panels() {
     state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
     state.reference.densities = vec![Some(0.4)];
     let worker = crate::jobs::snapshot(state)();
-    crate::guided::analyze::calibrate_pixel(&worker).unwrap();
+    check_undetermined(worker, temp.path());
     state.transmission_settings.spectrum.calibrate_time_zero = false;
     state.transmission_settings.spectrum.calibrate_flight_path = false;
     let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
@@ -170,6 +178,7 @@ fn fits_embedded_project_in_both_panels() {
     let map = state.spatial_result.as_ref().unwrap();
     assert_eq!(map.rois, [region]);
     let report = map.report.as_ref().unwrap();
+    check_statistics(report);
     assert_eq!(report.threads_used, Some(1));
     assert_eq!(report.provenance.settings.threads, None);
     assert_eq!(crate::edits::stale(state), Some("Nuclear data library"));
@@ -252,6 +261,84 @@ fn fits_embedded_project_in_both_panels() {
     assert_eq!(out.path().read_dir().unwrap().count(), 0);
     state.map_cursor = Some((0, 0));
     assert!(state.export_kind().is_some());
+}
+
+fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path) {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let (cal, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
+    worker.calibration = Some(cal);
+    worker.calibration_report = Some(report);
+    let file = dir.join("reference.nrd.h5");
+    crate::project::on_save_project_picked(
+        &mut worker,
+        file.clone(),
+        crate::state::SaveDataMode::Embedded,
+    );
+    crate::jobs::wait(&mut worker);
+    let mut restored = crate::state::AppState::default();
+    crate::project::load_project_from_path(&mut restored, &file);
+    crate::jobs::wait(&mut restored);
+    let cal = restored.calibration.unwrap();
+    assert_eq!(
+        cal.active_bounds,
+        [Some(
+            nereids_physics::calibration::CalibrationBound::Undetermined
+        )]
+    );
+    assert_eq!(cal.covariance, [[None]]);
+    let mut gui = Harness::builder()
+        .build_ui(move |ui| crate::guided::analyze::results::calibration_summary(ui, &cal));
+    gui.run_steps(2);
+    gui.get_by_label_contains("The calibration could not determine the time origin.");
+    hdf5::File::open_rw(&file)
+        .unwrap()
+        .group("calibration/active_bounds/0")
+        .unwrap()
+        .attr("value")
+        .unwrap()
+        .write_scalar(&"unknown".parse::<hdf5::types::VarLenUnicode>().unwrap())
+        .unwrap();
+    assert!(nereids_analysis::load_project(&file).is_err());
+}
+
+fn check_statistics(report: &nereids_analysis::MapReport) {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use nereids_analysis::FitPath;
+    use std::sync::Arc;
+    for (path, name) in [
+        (FitPath::Counts, "reduced_deviance"),
+        (FitPath::Transmission, "reduced_chi_squared"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut map = report.clone();
+        Arc::make_mut(&mut map.provenance).settings.path = path;
+        map.statistic[[0, 0]] = 54.;
+        map.degrees_of_freedom[[0, 0]] = 30;
+        let (view, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(map));
+        let mut gui = Harness::builder().build_ui(|ui| {
+            crate::guided::result_widgets::summary_card(ui, &view, false, counts.as_ref());
+        });
+        gui.run_steps(2);
+        gui.get_by_label("100% converged");
+        gui.get_by_label_contains("per degree of freedom 1.8");
+        drop(gui);
+        let mut state = crate::state::AppState {
+            spatial_result: Some(Arc::new(view)),
+            counts_spatial: counts,
+            export_directory: Some(dir.path().to_owned()),
+            export_format: crate::state::ExportFormat::Hdf5,
+            ..Default::default()
+        };
+        crate::guided::result_widgets::run_export(&mut state);
+        let output = hdf5::File::open(dir.path().join("nereids_results.hdf5")).unwrap();
+        let first = |name| output.dataset(name).unwrap().read_raw::<f64>().unwrap()[0];
+        assert_eq!(first(name), 1.8);
+        assert_eq!(first("degrees_of_freedom"), 30.);
+        assert!(!output.link_exists("chi_squared"));
+        if path == FitPath::Counts {
+            assert_eq!(first("half_deviance"), 27.);
+        }
+    }
 }
 
 fn confirm_free_temperature(fixture: &std::path::Path) {

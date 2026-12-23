@@ -272,6 +272,7 @@ pub(crate) fn card_with_header(
 /// Badge color variant.
 #[derive(Clone, Copy)]
 pub(crate) enum BadgeVariant {
+    Neutral,
     Green,
     Orange,
     Red,
@@ -281,6 +282,7 @@ pub(crate) enum BadgeVariant {
 pub(crate) fn badge(ui: &mut Ui, text: &str, variant: BadgeVariant) {
     let c = ThemeColors::from_ctx(ui.ctx());
     let fg = match variant {
+        BadgeVariant::Neutral => ui.visuals().text_color(),
         BadgeVariant::Green => c.success,
         BadgeVariant::Orange => c.warning,
         BadgeVariant::Red => c.error,

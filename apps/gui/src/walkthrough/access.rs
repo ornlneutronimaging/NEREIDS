@@ -602,11 +602,11 @@ fn rendered_names() {
         assert_eq!(h.get_by_label("Sample").value().as_deref(), Some(word));
     }
     for (reduced, estimated, word) in [
-        (1., false, "Good"),
-        (3., false, "Caution"),
-        (7., false, "Poor"),
-        (f64::NAN, false, "Unknown"),
-        (1., true, "Unweighted · not judged"),
+        (1., false, "1"),
+        (3., false, "3"),
+        (7., false, "7"),
+        (f64::NAN, false, "—"),
+        (1., true, "1 · Unweighted"),
     ] {
         let mut state = crate::state::AppState::default();
         state.set_fit_input(crate::state::FitInput::NormalizedTransmission);
@@ -620,7 +620,7 @@ fn rendered_names() {
             crate::guided::analyze::results::fit_results_panel(ui, &state, &fit);
         });
         h.run_steps(2);
-        h.get_by_label_contains(&format!("Fit quality   {word}"));
+        h.get_by_label(&format!("Fit quality · χ² per degree of freedom {word}"));
     }
 }
 pub(super) fn pixels(gui: &Gui) {

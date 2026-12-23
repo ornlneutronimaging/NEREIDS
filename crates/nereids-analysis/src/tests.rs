@@ -142,21 +142,18 @@ fn defaults_and_quality() {
         assert_eq!(s.background, [Param::Fixed(0.); 5]);
         assert!(s.instrument.is_none());
     }
-    assert_eq!(Quality::from_reduced(Some(0.01), true), Quality::Unweighted);
     for statistic in [
         Statistic::ChiSquare as fn(f64) -> Statistic,
         Statistic::Deviance,
     ] {
         for (v, dof, expected) in [
-            (1., 0, Quality::Unknown),
-            (3.9, 2, Quality::Good),
-            (4., 2, Quality::Caution),
-            (10., 2, Quality::Poor),
+            (1., 0, None),
+            (3.9, 2, Some(1.95)),
+            (4., 2, Some(2.)),
+            (10., 2, Some(5.)),
+            (180., 100, Some(1.8)),
         ] {
-            assert_eq!(
-                Quality::from_reduced(statistic(v).reduced(dof), false),
-                expected
-            );
+            assert_eq!(statistic(v).reduced(dof), expected);
         }
     }
 }
