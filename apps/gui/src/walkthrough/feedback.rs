@@ -584,6 +584,12 @@ fn refused_open(op: Operation, version: &str, retry: &str) {
     assert!(s.job.is_none() && s.fm_spectrum.is_none());
     if op == Fetch {
         assert_eq!(s.isotope_entries[0].endf_status, EndfStatus::Pending);
+    } else {
+        let settings = crate::state::SessionCache::from_state(s).unwrap();
+        settings.apply_to(&mut gui.state_mut().state);
+        gui.run_steps(6);
+        let s = &gui.state().state;
+        assert!(s.paused.contains(&Forward) && s.job.is_none() && s.fm_spectrum.is_none());
     }
     dispatch(&mut gui, Role::Button, retry);
     let s = &gui.state().state;

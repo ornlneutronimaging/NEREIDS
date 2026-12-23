@@ -290,7 +290,6 @@ impl SessionCache {
 
     /// Apply cached settings to app state (restores pipeline + config).
     pub(crate) fn apply_to(&self, state: &mut AppState) {
-        state.paused.clear();
         state.reference_source = self.reference_source.clone();
         (state.reference, state.reference_groups) = self.reference.clone().unwrap_or_default();
         let reference = (self.reference.is_none()
