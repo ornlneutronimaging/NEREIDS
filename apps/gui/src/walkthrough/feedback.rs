@@ -469,7 +469,7 @@ fn job_fixture() -> (Gui, tempfile::TempDir) {
     guided::normalize::normalize_data(s);
     select_no_broadening(&mut gui);
     step(&mut gui, GuidedStep::Analyze);
-    choose_panel(&mut gui, "Counts");
+    gui.get_by_label(crate::quantity::FIT_PAIRED);
     press(&mut gui, "Fit pixel");
     (gui, dir)
 }

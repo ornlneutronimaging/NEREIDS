@@ -173,10 +173,11 @@ pub(super) fn state_from_snapshot(
         }
     }
 
-    state.fit_input = match snap.fit_input.as_str() {
+    let saved_input = match snap.fit_input.as_str() {
         "normalized_transmission" => FitInput::NormalizedTransmission,
         _ => FitInput::RawCounts,
     };
+    state.fit_input = state.input_mode.fit_input();
     state.counts_max_iterations = snap.max_iter as usize;
     state.temperature_k = snap.temperature_k;
     state.fit_temperature = snap.fit_temperature;
@@ -205,6 +206,9 @@ pub(super) fn state_from_snapshot(
         state.geometry,
     );
     let mut geometry_notices = Vec::new();
+    if saved_input != state.fit_input {
+        geometry_notices.push(state.input_mode.fit_label().into());
+    }
     if missing_reference {
         geometry_notices.push(AppState::REFERENCE_REQUIRED.into());
     }
@@ -520,7 +524,7 @@ pub(super) fn state_from_snapshot(
                 .zip(result.densities.iter().copied())
                 .collect();
             let summary = if result.converged {
-                let counts = state.fit_input == crate::state::FitInput::RawCounts;
+                let counts = saved_input == FitInput::RawCounts;
                 q::quality(
                     false,
                     snap.single_fit_chi_squared,

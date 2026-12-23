@@ -31,10 +31,21 @@ fn load_beam(gui: &mut Gui, directory: &Path, open: &str) {
         "Normalization complete"
     );
     step(gui, GuidedStep::Analyze);
-    for panel in ["Transmission", "Counts"] {
-        choose_panel(gui, panel);
-        set_temperature(gui, fixture::TEMPERATURE_K);
-    }
+    set_temperature(gui, fixture::TEMPERATURE_K);
+}
+
+fn load_transmission(gui: &mut Gui, root: &Path) {
+    gallery::transmission(root, gui);
+    step(gui, GuidedStep::Load);
+    pick(gui, "Choose sample", &root.join("transmission.tif"));
+    press(gui, "Replace");
+    pick(gui, "Spectrum file", &root.join("edges.txt"));
+    pick(gui, "Supply uncertainties", &root.join("uncertainty.tif"));
+    step(gui, GuidedStep::Normalize);
+    press(gui, "Prepare transmission");
+    step(gui, GuidedStep::Analyze);
+    gui.get_by_label(q::FIT_DIRECT);
+    set_temperature(gui, fixture::TEMPERATURE_K);
 }
 
 pub(super) fn set_temperature(gui: &mut Gui, value: f64) {
@@ -146,9 +157,8 @@ pub(super) fn region(gui: &mut Gui) {
 #[test]
 #[ignore = "slow: physical two-isotope region fit and GUI round trip"]
 fn transmission_region_on_measured_edges() {
-    let (mut gui, _dir) = ready();
-    choose_panel(&mut gui, "Transmission");
-    gui.state_mut().state.open_beam_data = None;
+    let (mut gui, dir) = ready();
+    load_transmission(&mut gui, dir.path());
     assert_eq!(
         gui.state().state.fit_input,
         FitInput::NormalizedTransmission
@@ -368,9 +378,8 @@ fn map(gui: &mut Gui, cancel: bool) {
 #[test]
 #[ignore = "slow: 256 transmission fits with map cancellation, restart and project round trip"]
 fn transmission_map_cancel_and_restart() {
-    let (mut gui, _dir) = ready();
-    choose_panel(&mut gui, "Transmission");
-    gui.state_mut().state.open_beam_data = None;
+    let (mut gui, dir) = ready();
+    load_transmission(&mut gui, dir.path());
     fit(
         &mut gui,
         "Fit pixel",
@@ -401,17 +410,15 @@ fn counts_pixel_region_and_map() {
 }
 
 #[test]
-#[ignore = "slow: free-temperature transmission region fit and GUI panel switches"]
+#[ignore = "slow: free-temperature transmission region fit and independent panels"]
 fn panel_settings_and_region_temperature() {
-    let (mut gui, _dir) = ready();
-    choose_panel(&mut gui, "Transmission");
+    let (mut counts, _dir) = ready();
+    let mut gui = open_transmission(&counts);
     advanced(&mut gui);
     activate(&mut gui, Role::CheckBox, q::FIT_TEMPERATURE);
-    choose_panel(&mut gui, "Counts");
-    assert!(!gui.state().state.fit_temperature);
-    choose_panel(&mut gui, "Transmission");
+    advanced(&mut counts);
+    assert!(!counts.state().state.fit_temperature);
     assert!(gui.state().state.fit_temperature);
-    gui.state_mut().state.open_beam_data = None;
     region_temperature(&mut gui);
 }
 
@@ -449,8 +456,7 @@ fn reference_calibration_in_both_panels() {
     use nereids_physics::calibration::CalibrationRole;
     let (mut gui, dir) = ready();
     replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
-    choose_panel(&mut gui, "Transmission");
-    gui.state_mut().state.open_beam_data = None;
+    load_transmission(&mut gui, dir.path());
     reference(&mut gui);
     for (time, role, truth) in [
         (true, CalibrationRole::TimeZero, fixture::T0_US),
@@ -497,26 +503,17 @@ fn reference_calibration_in_both_panels() {
         }
         let calibrated = crate::project_calibration::save(calibration);
         replace_pair(&mut gui, dir.path(), "sample.tif", "open.tif");
-        let beam = gui.state().state.open_beam_data.clone();
-        for name in ["Transmission", "Counts"] {
-            gui.state_mut().state.open_beam_data =
-                if name == "Counts" { beam.clone() } else { None };
-            choose_panel(&mut gui, name);
+        let mut tx = open_transmission(&gui);
+        for gui in [&mut tx, &mut gui] {
             assert_eq!(
                 crate::project_calibration::save(gui.state().state.calibration.as_ref().unwrap()),
                 calibrated
             );
-            fit(
-                &mut gui,
-                "Fit pixel",
-                fixture::THICK,
-                Duration::from_secs(20),
-            );
+            fit(gui, "Fit pixel", fixture::THICK, Duration::from_secs(20));
         }
         if time {
             replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
-            choose_panel(&mut gui, "Transmission");
-            gui.state_mut().state.open_beam_data = None;
+            load_transmission(&mut gui, dir.path());
             reference(&mut gui);
             press(&mut gui, "Clear reference calibration");
             assert_eq!(gui.state().state.geometry, before);
@@ -550,7 +547,7 @@ fn reference_calibration_in_both_panels() {
         "reference.tif",
         "reference-open.tif",
     );
-    choose_panel(&mut fresh, "Counts");
+    fresh.get_by_label(q::FIT_PAIRED);
     reference(&mut fresh);
     press(&mut fresh, "Clear reference calibration");
     checkbox(&mut fresh, "Calibrate time origin", true);
@@ -589,7 +586,6 @@ fn check_calibration_status(gui: &mut Gui, label: &str) {
 
 pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     step(gui, GuidedStep::Analyze);
-    choose_panel(gui, "Transmission");
     let s = &mut gui.state_mut().state;
     s.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
         (16, 1, 2),
@@ -604,7 +600,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
         s.normalized.as_ref().unwrap().uncertainty[[7, 0, 1]],
         f64::INFINITY
     );
-    s.open_beam_data = None;
+    *gui = open_transmission(gui);
     launch_map(gui);
     feedback::settle(gui);
     let maps = gui.state().state.spatial_result.as_ref().unwrap();

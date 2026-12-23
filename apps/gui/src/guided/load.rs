@@ -1,5 +1,5 @@
 use crate::quantity as q;
-use crate::state::{DataType, FitInput, FittingType, GuidedStep};
+use crate::state::{DataType, FittingType, GuidedStep};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -48,11 +48,7 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
         InputMode::TransmissionTiff => DataType::Transmission,
         _ => DataType::PreNormalized,
     });
-    state.fit_input = if kind == InputMode::TransmissionTiff {
-        FitInput::NormalizedTransmission
-    } else {
-        FitInput::RawCounts
-    };
+    state.fit_input = kind.fit_input();
     state.panels_initialized = false;
     state.project_file_path = None;
     state.sample_data = None;

@@ -396,6 +396,7 @@ fn independent_panel_settings_and_session_calibration() {
         counts_only.counts.spectrum.groups[0].density = FitParameter::Fixed(0.4);
         let mut disabled = AppState::default();
         state_from_snapshot(counts_only, &mut disabled, &external).unwrap();
+        disabled.input_mode = InputMode::TransmissionTiff;
         disabled.set_fit_input(FitInput::NormalizedTransmission);
         assert!(!disabled.isotope_groups[0].enabled);
         let path = dir.path().join("disabled.h5");

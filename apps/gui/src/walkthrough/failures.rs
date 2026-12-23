@@ -122,8 +122,9 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
         let e = |t: f64| super::fixture::reference_energy(12.5, t);
         assert!((energies[0] / e(405.) - 1.).abs() < 1e-8);
         step(gui, GuidedStep::Analyze);
-        choose_panel(gui, "Transmission");
-        gui.state_mut().state.open_beam_data = None;
+        let mut transmission = open_transmission(gui);
+        press(&mut transmission, "Fit pixel");
+        assert!(pixel_fit(&transmission).converged);
         press(gui, "Fit pixel");
         assert!(pixel_fit(gui).converged);
     }

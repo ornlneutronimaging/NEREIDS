@@ -368,6 +368,7 @@ impl AppState {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn set_fit_input(&mut self, input: FitInput) {
         if self.fit_input != input {
             crate::panel_settings::initialize(self);

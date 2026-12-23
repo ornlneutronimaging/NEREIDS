@@ -2,7 +2,7 @@ use super::*;
 use std::path::Path;
 use tiff::encoder::{TiffEncoder, colortype::Gray32Float};
 
-fn transmission(root: &Path, gui: &Gui) {
+pub(super) fn transmission(root: &Path, gui: &Gui) {
     let norm = gui.state().state.normalized.as_ref().unwrap();
     for (name, data) in [
         ("transmission.tif", &norm.transmission),

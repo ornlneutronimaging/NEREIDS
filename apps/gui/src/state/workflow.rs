@@ -40,6 +40,23 @@ pub(crate) enum FitInput {
     RawCounts,
 }
 
+impl InputMode {
+    pub(crate) fn fit_label(self) -> &'static str {
+        match self.fit_input() {
+            FitInput::RawCounts => crate::quantity::FIT_PAIRED,
+            FitInput::NormalizedTransmission => crate::quantity::FIT_DIRECT,
+        }
+    }
+
+    pub(crate) fn fit_input(self) -> FitInput {
+        if self == Self::TransmissionTiff {
+            FitInput::NormalizedTransmission
+        } else {
+            FitInput::RawCounts
+        }
+    }
+}
+
 /// Data source for the normalize-preview spectrum plot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpectrumDataSource {

@@ -82,8 +82,9 @@ slider to check another frame. If you supplied transmission directly, use
 
 Choose **Pixel** as the fit target and click a pixel on the detector image.
 The spectrum follows your selection. **Counts** fits the sample and open beam
-together. **Transmission** fits their normalized ratio and also works when
-the original counts are unavailable.
+together. Normalize still shows their ratio. **Transmission** fits only data
+loaded as pre-normalized transmission. Earlier projects keep saved results,
+but new fits use the path for the loaded data.
 
 If a saved input has no entry marker and holds a preset of 296 K or
 293.6 K, the notice identifies the panel and the saved value. Enter that
