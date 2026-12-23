@@ -331,7 +331,7 @@ impl<'a> Prepared<'a> {
         level: usize,
         control: &FitControl,
         offset: usize,
-    ) -> Result<TransmissionFit, TransmissionError> {
+    ) -> Result<(TransmissionFit, f64), TransmissionError> {
         let y: Vec<_> = data
             .transmission
             .iter()
@@ -417,7 +417,7 @@ impl<'a> Prepared<'a> {
             max_pre_origin_fraction = max_pre_origin_fraction.max(fraction);
             minimum_energy_ev = minimum_energy_ev.min(minimum);
         }
-        Ok(TransmissionFit {
+        let result = TransmissionFit {
             remaining_se: fit.remaining_se,
             region_warning: None,
             max_pre_origin_fraction,
@@ -441,7 +441,8 @@ impl<'a> Prepared<'a> {
             chi_square: fit.state.chi_square,
             iterations: fit.state.iterations,
             degrees_of_freedom: fit.degrees_of_freedom,
-        })
+        };
+        Ok((result, noise))
     }
 }
 
@@ -494,14 +495,14 @@ fn checked_fit<'a>(
             }
             levels[level + 1].clone()
         };
-        let fit = coarse.solve(data, &start, &fine, level, control, offset)?;
+        let (fit, noise) = coarse.solve(data, &start, &fine, level, control, offset)?;
         offset = fit.iterations;
         if fit.grid_resolved(!start.is_empty()) {
             if offset < control.max_iterations
-                && let Some(seed) = fit.retry_start(&coarse, control)
+                && let Some(seed) = fit.retry_start(&coarse, noise)
             {
                 match coarse.solve(data, &seed, &fine, level, control, offset) {
-                    Ok(other)
+                    Ok((other, _))
                         if other.termination != Termination::Roundoff
                             && other.grid_resolved(!start.is_empty())
                             && fit.chi_square - other.chi_square > TEMPERATURE_GAIN =>

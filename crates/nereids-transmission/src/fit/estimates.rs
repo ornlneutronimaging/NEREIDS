@@ -6,7 +6,7 @@ impl TransmissionFit {
         !(pinned && self.refinement_level == 0) && self.max_grid_shift.is_none_or(|s| s <= 0.1)
     }
 
-    pub(super) fn retry_start(&self, model: &Prepared, control: &FitControl) -> Option<Vec<f64>> {
+    pub(super) fn retry_start(&self, model: &Prepared, noise: f64) -> Option<Vec<f64>> {
         let free = self
             .parameters
             .iter()
@@ -15,10 +15,7 @@ impl TransmissionFit {
             .clone()
             .enumerate()
             .find(|(_, p)| p.role == Role::Temperature)?;
-        let mut error = t.standard_error;
-        if control.relative_weights {
-            error = error.map(|s| s * (self.chi_square / self.degrees_of_freedom as f64).sqrt());
-        }
+        let error = t.standard_error.map(|s| s * noise);
         let temperature =
             nereids_core::solver::temperature_restart(t.value, error, model.bounds[j])?;
         let mut start = model.start.clone();
