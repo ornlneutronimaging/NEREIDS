@@ -382,32 +382,32 @@ pub(super) fn state_from_snapshot(
     }
 
     let mut mask_notices: Vec<String> = Vec::new();
-    let expected_dims = state.normalized.as_ref().map(|n| {
-        let s = n.transmission.shape();
-        (s[1], s[2])
-    });
+    let cube = state.normalized.as_ref().map(|n| n.transmission.dim());
+    let expected_dims = cube.or_else(|| state.sample_data.as_ref().map(|s| s.dim()));
     let mut restore_mask = |kind: &str, mask: Option<ndarray::Array2<bool>>| {
-        mask.filter(|m| {
-            if let Some(dims) = expected_dims && m.dim() != dims {
-                mask_notices.push(format!(
-                    "restored {kind} pixel mask {} does not match the restored transmission geometry {}; {kind} mask dropped",
-                    q::dimensions(m.shape()), q::dimensions(&[dims.0, dims.1])
-                ));
-                return false;
-            }
-            true
-        })
+        if let (Some((_, h, w)), Some(m)) = (expected_dims, &mask)
+            && m.dim() != (h, w)
+        {
+            mask_notices.push(format!(
+                "restored {kind} pixel mask {} does not match the detector geometry {}; {kind} mask dropped",
+                q::dimensions(m.shape()), q::dimensions(&[h, w])
+            ));
+            return None;
+        }
+        mask
     };
     state.beam_dead_pixels = restore_mask("open-beam", snap.beam_dead_pixels);
     state.file_dead_pixels = restore_mask("sample", snap.sample_dead_pixels);
     let combined = restore_mask("declared", snap.dead_pixels);
     let detected = restore_mask("detected", snap.detected_dead_pixels);
-    if state.beam_dead_pixels.is_none() {
+    let parts = state.declared_pixels().0;
+    if parts.is_none() {
         state.file_dead_pixels = combined;
-    } else if state.declared_pixels().0 != combined {
-        mask_notices.push("File masks disagree. Using the saved combined pixel mask.".into());
+    } else if parts != combined {
+        mask_notices.push("File masks disagree. Keeping all usable pixel exclusions.".into());
         state.beam_dead_pixels = None;
-        state.file_dead_pixels = combined;
+        state.file_dead_pixels =
+            nereids_analysis::effective_pixel_mask(combined.as_ref(), parts.as_ref()).0;
     }
     if let Some(notice) = state.set_detected_dead_pixels(detected) {
         mask_notices.push(notice);
