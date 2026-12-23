@@ -2,6 +2,8 @@
 
 pub mod detectability;
 pub mod fit;
+#[cfg(test)]
+mod fixture;
 mod lm;
 mod model;
 

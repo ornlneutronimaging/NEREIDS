@@ -1,6 +1,7 @@
 use super::*;
 
 mod curvature;
+use curvature::Model;
 mod pulse;
 
 fn fit_poisson(
@@ -235,20 +236,19 @@ fn insufficient_or_singular_information() {
     );
 }
 
-struct ZeroBin;
-
-impl PoissonModel for ZeroBin {
-    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
-        Ok(vec![1.0, p[0].exp()])
-    }
-    fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
-        Ok(vec![vec![0.0], vec![p[0].exp()]])
-    }
-}
-
 #[test]
 fn limit_returns_last_state() {
-    let err = fit_poisson(&ZeroBin, &[Some(1), Some(0)], &[500.0], &[(-600.0, 600.0)]).unwrap_err();
+    let err = fit_poisson(
+        &Model(
+            false,
+            |p: &[f64]| vec![1., p[0].exp()],
+            |p: &[f64]| vec![vec![0.], vec![p[0].exp()]],
+        ),
+        &[Some(1), Some(0)],
+        &[500.0],
+        &[(-600.0, 600.0)],
+    )
+    .unwrap_err();
     let PoissonError::IterationLimit(last) = err else {
         panic!("{err:?}")
     };
@@ -264,21 +264,13 @@ fn limit_returns_last_state() {
     let fit = fit_poisson(&Rate(vec![1., 1.]), &samples, &[rate], &[(1., 2e8)]).unwrap();
     assert_eq!(fit.iterations, 0);
     assert_eq!(fit.parameters, [rate]);
-    struct Offset(f64);
-    impl PoissonModel for Offset {
-        fn trust_region(&self) -> bool {
-            true
-        }
-        fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
-            Ok(vec![1.0002 + (p[0] - 1e5), self.0])
-        }
-        fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
-            Ok(vec![vec![1.], vec![0.]])
-        }
-    }
     for offset in [0., 1e8, 1e20] {
         let fit = fit_poisson(
-            &Offset(offset),
+            &Model(
+                true,
+                |p: &[f64]| vec![1.0002 + (p[0] - 1e5), offset],
+                |_: &[f64]| vec![vec![1.], vec![0.]],
+            ),
             &[Some(1), Some(0)],
             &[1e5],
             &[(1e5 - 1., 1e5 + 1.)],
