@@ -398,7 +398,12 @@ pub(super) fn state_from_snapshot(
             true
         })
     };
-    state.file_dead_pixels = restore_mask("declared", snap.dead_pixels);
+    state.beam_dead_pixels = restore_mask("open-beam", snap.beam_dead_pixels);
+    state.file_dead_pixels = if state.beam_dead_pixels.is_some() {
+        restore_mask("sample", snap.sample_dead_pixels)
+    } else {
+        restore_mask("declared", snap.dead_pixels)
+    };
     let detected = restore_mask("detected", snap.detected_dead_pixels);
     if let Some(notice) = state.set_detected_dead_pixels(detected) {
         mask_notices.push(notice);

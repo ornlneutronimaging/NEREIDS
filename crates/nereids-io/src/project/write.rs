@@ -213,6 +213,8 @@ pub(super) fn write_intermediate(file: &hdf5::File, snap: &ProjectSnapshot) -> R
 
     for (key, mask) in [
         ("dead_pixels", &snap.dead_pixels),
+        ("sample_dead_pixels", &snap.sample_dead_pixels),
+        ("beam_dead_pixels", &snap.beam_dead_pixels),
         ("detected_dead_pixels", &snap.detected_dead_pixels),
     ] {
         let Some(mask) = mask.as_ref().filter(|m| !m.is_empty()) else {

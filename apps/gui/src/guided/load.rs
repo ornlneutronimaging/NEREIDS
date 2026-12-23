@@ -707,16 +707,7 @@ pub(crate) fn on_hdf5_ob_picked(
     } else {
         nereids_io::nexus::load_histogram(&path, nereids_io::nexus::MultiAngleMode::Sum)
     };
-    match result.and_then(|ob| {
-        if let (Some(a), Some(b)) = (&state.file_dead_pixels, &ob.dead_pixels)
-            && a.dim() != b.dim()
-        {
-            return Err(nereids_io::error::IoError::ShapeMismatch(
-                "Check the sample and open-beam mask dimensions".into(),
-            ));
-        }
-        Ok(ob)
-    }) {
+    match result {
         Ok(ob) => {
             let n_rotation_angles = ob.n_rotation_angles;
             state.open_beam_data = Some(Arc::new(ob.counts));
@@ -773,6 +764,13 @@ fn validate_open_beam(state: &mut AppState) {
         .map(Vec::as_slice)
         .unwrap_or_default();
     let result = nereids_io::reduce::require_matching_edges(edges, beam_edges).and_then(|()| {
+        if let (Some(a), Some(b)) = (&state.file_dead_pixels, &state.beam_dead_pixels)
+            && a.dim() != b.dim()
+        {
+            return Err(nereids_io::error::IoError::ShapeMismatch(
+                "Check the sample and open-beam mask dimensions".into(),
+            ));
+        }
         if sample.dim() == beam.dim() {
             Ok(())
         } else {

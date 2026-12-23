@@ -449,12 +449,11 @@ impl AppState {
         self.settings_changed();
     }
 
-    pub(crate) fn declared_pixels(&self) -> Option<Array2<bool>> {
-        nereids_io::reduce::combine_masks(
+    pub(crate) fn declared_pixels(&self) -> (Option<Array2<bool>>, Option<String>) {
+        nereids_analysis::effective_pixel_mask(
             self.file_dead_pixels.as_ref(),
             self.beam_dead_pixels.as_ref(),
         )
-        .expect("paired files have matching detector dimensions")
     }
 
     /// Replace the detection component and merge it with the file mask when shapes agree.
@@ -466,12 +465,13 @@ impl AppState {
         self.preview_spectrum = None;
         self.detected_total = detected.as_ref().map(|m| m.iter().filter(|&&v| v).count());
         self.detected_dead_pixels = detected;
+        let (declared, mismatch) = self.declared_pixels();
         let (mask, notice) = nereids_analysis::effective_pixel_mask(
-            self.declared_pixels().as_ref(),
+            declared.as_ref(),
             self.detected_dead_pixels.as_ref(),
         );
         self.dead_pixels = mask;
-        notice
+        mismatch.or(notice)
     }
 
     pub(crate) fn clear_loaded_results(&mut self) {

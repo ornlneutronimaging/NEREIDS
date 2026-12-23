@@ -319,7 +319,10 @@ def _check_manifest(tmp_path, case, monkeypatch):
     config = dict(mode=("typo" if case == "bad_mode" else mode), isotopes=[IRON], fit=fit, resolution="none",
                   data=dict(kind=kind, path="measurement.npz", flight_path_m=flight_path_m, delay_us=delay_us))
     if is_transmission:
+        config["data"].update(energy_key=None, mask_key=None, sample_key="unused")
         config["library"] = "jeff3.3"
+    else:
+        config["data"].update(energy_key="unused", uncertainty_key="unused", open_beam_key=None)
     if case == "output_file":
         config["output_dir"] = "measurement.npz"
     path = tmp_path / "manifest_intermediate.md"
@@ -469,6 +472,12 @@ def _check_cube_mean(tmp_path, monkeypatch):
     config["data"]["path"] = "roi.npz"
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2
+    clear = [[False] * 3]
+    for key, expected in (("dead_pixels", [[False, False, True]]), ("detected_dead_pixels", [[False, True, False]])):
+        config["data"][key] = clear
+        args, *_ = workflow._inputs(tmp_path, manifest, True)
+        np.testing.assert_array_equal(args[0].pixel_mask, expected)
+        del config["data"][key]
     assert mapped["n_converged"] == 1 and mapped["errors_scaled_by_residual_variance"]
     cropped = workflow._process_density_map(tmp_path, manifest, tmp_path, 1)
     assert cropped["density_maps"][0]["density_atoms_per_barn"]["shape"] == [1, 1]
@@ -531,7 +540,7 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
         workflow._process_density_map(tmp_path, manifest, None, None)
     config = manifest["frontmatter"]["analysis"]
     meta = config["data"]
-    meta.update(flight_path_m=10., delay_us=0., pc_ratio=1., detect_pixels=False)
+    meta.update(flight_path_m=10., delay_us=0., pc_ratio=1., detect_pixels=False, mask_key="unused")
     user = np.array([[0, 0, 1, 0]], dtype=np.uint8)
     np.save(tmp_path / "mask.npy", user)
     for key, value in (("mask_path", "mask.npy"), ("pixel_mask", user.tolist())):
