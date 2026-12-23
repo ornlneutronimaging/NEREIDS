@@ -13,9 +13,9 @@ fn sample() -> Array3<f64> {
     data
 }
 
-fn saved_masks(detected: Array2<bool>) -> AppState {
+fn saved_masks(input_mode: InputMode, detected: Array2<bool>) -> AppState {
     let mut state = AppState {
-        input_mode: InputMode::Hdf5Histogram,
+        input_mode,
         file_dead_pixels: Some(pixel(0, 0)),
         ..Default::default()
     };
@@ -52,7 +52,7 @@ fn recorded(state: &AppState, words: &[&str]) -> bool {
 fn test_snapshot_persists_split_mask_components_no_growth_across_cycles() {
     let declared = pixel(0, 0);
     let detected = pixel(1, 1);
-    let state = saved_masks(detected.clone());
+    let state = saved_masks(InputMode::TiffPair, detected.clone());
     let combined = &declared | &detected;
     assert_eq!(state.dead_pixels.as_ref().unwrap(), &combined);
     let snap = snapshot_from_state(&state);
@@ -77,14 +77,17 @@ fn check_active_mask(state: &AppState) {
     let restored = reopen(&snapshot_from_state(state), state.sample_data.as_deref());
     assert_eq!(restored.sample_data.is_some(), state.sample_data.is_some());
     assert!(state.rois.is_empty() && restored.rois.is_empty());
-    assert_eq!(restored.dead_pixels, state.dead_pixels);
+    assert_eq!(
+        restored.dead_pixels.as_ref().unwrap(),
+        state.dead_pixels.as_ref().unwrap()
+    );
     assert!(!restored.notices.latest.detail.contains("WARNING"));
     assert!(!recorded(&restored, &["drift"]));
 }
 
 #[test]
 fn test_save_restore_refit_active_mask_without_raw_stacks() {
-    check_active_mask(&saved_masks(pixel(1, 1)));
+    check_active_mask(&saved_masks(InputMode::Hdf5Histogram, pixel(1, 1)));
 }
 
 #[test]
@@ -96,8 +99,8 @@ fn test_save_restore_refit_active_mask_with_raw_stacks() {
         Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
     )
     .unwrap();
-    assert!(detected[[1, 1]]);
-    let mut state = saved_masks(detected);
+    assert!(detected[[1, 1]], "fixture must detect the railed pixel");
+    let mut state = saved_masks(InputMode::Hdf5Histogram, detected);
     state.sample_data = Some(Arc::new(data));
     check_active_mask(&state);
 }
@@ -124,7 +127,10 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
     let restored = reopen(&snapshot_from_state(&state), Some(&sample));
     assert!(restored.normalized.is_none());
     assert!(restored.rois.is_empty());
-    assert_eq!(restored.dead_pixels, state.dead_pixels);
+    assert_eq!(
+        restored.dead_pixels.as_ref().unwrap(),
+        state.dead_pixels.as_ref().unwrap()
+    );
     assert_eq!(restored.detected_dead_pixels.unwrap(), stale_detected);
     let detail = &restored.notices.latest.detail;
     assert!(detail.contains("open beam is required"));
@@ -174,7 +180,10 @@ fn test_restore_drops_wrong_geometry_detected_component_with_notice() {
     assert!(restored.detected_dead_pixels.is_none());
     assert_eq!(restored.file_dead_pixels.as_ref().unwrap(), &declared);
     assert!(restored.rois.is_empty());
-    assert_eq!(restored.dead_pixels.as_ref().unwrap(), &declared);
+    let mask = restored.dead_pixels.as_ref().unwrap();
+    assert_eq!(mask, &declared);
+    let shape = restored.normalized.as_ref().unwrap().transmission.shape();
+    assert_eq!(mask.shape(), &shape[1..]);
     let detail = &restored.notices.latest.detail;
     assert!(detail.contains("WARNING") && detail.contains("detected mask"));
     assert!(recorded(&restored, &["detected mask", "dropped"]));
