@@ -3,7 +3,7 @@ use hdf5::types::VarLenUnicode;
 use ndarray::{Array2, Array3};
 
 pub(super) fn load_project(path: &std::path::Path) -> Result<ProjectSnapshot, IoError> {
-    read_project(path, FitSettings::empty)
+    read_project(path, |_| unreachable!())
 }
 
 fn minimal_snapshot() -> ProjectSnapshot {
@@ -719,18 +719,44 @@ fn test_load_missing_version() {
 }
 
 #[test]
-fn test_load_future_version() {
+fn test_reject_unsupported_versions() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("future.nrd.h5");
+    let path = dir.path().join("unsupported.nrd.h5");
     save_project(&path, &minimal_snapshot()).unwrap();
-    {
-        let file = hdf5::File::open_rw(&path).unwrap();
-        let version = file.group("meta").unwrap().attr("version").unwrap();
-        version
-            .write_scalar(&"99.0".parse::<VarLenUnicode>().unwrap())
-            .unwrap();
+    use crate::error::DataSource;
+    let older = "An older version of NEREIDS saved this project. This version cannot open it. Open the original data and save a new project, or keep using the version that saved it.";
+    let newer = "A newer version of NEREIDS saved this project. This version cannot open it. Use the version that saved it.";
+    let damaged = "The project archive could not be read. Choose an intact project file.";
+    for (schema, expected) in [
+        ("1.0", older),
+        ("2.0", older),
+        ("2.10", newer),
+        ("99.0", newer),
+        ("4294967296.0", newer),
+        ("1.1", newer),
+        (".1", damaged),
+        ("2.", damaged),
+        ("+1.0", damaged),
+        ("2.+2", damaged),
+        ("bad", damaged),
+    ] {
+        {
+            let file = hdf5::File::open_rw(&path).unwrap();
+            let version = file.group("meta").unwrap().attr("version").unwrap();
+            version
+                .write_scalar(&schema.parse::<VarLenUnicode>().unwrap())
+                .unwrap();
+        }
+        let error = read_project(&path, |_| unreachable!()).unwrap_err();
+        assert_eq!(error.summary_for(DataSource::Project), expected);
+        if expected != damaged {
+            assert_eq!(error.summary(), expected);
+            assert_eq!(
+                error.to_string(),
+                format!("Unsupported project version: {schema}")
+            );
+        }
     }
-    assert!(matches!(load_project(&path), Err(IoError::Hdf5Error(_))));
 }
 
 #[test]

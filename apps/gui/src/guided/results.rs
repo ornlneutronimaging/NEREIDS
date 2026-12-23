@@ -129,7 +129,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
     use crate::notice::Operation::Inspect;
     if state.inspecting_map()
         && state.job.is_none()
-        && state.paused != Some(Inspect)
+        && !state.paused.contains(&Inspect)
         && let Some((y, x)) = state.display_pixel()
         && state
             .spatial_result
@@ -422,9 +422,7 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
                         ui, data, label, cmap, map, selected, &map.rois,
                     );
                     if let Some(pixel) = pixel {
-                        if state.paused == Some(crate::notice::Operation::Inspect) {
-                            state.paused = None;
-                        }
+                        state.paused.remove(&crate::notice::Operation::Inspect);
                         if state.pixel_fit_result.is_some() {
                             state.map_cursor = Some(pixel);
                         } else {

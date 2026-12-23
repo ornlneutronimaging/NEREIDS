@@ -393,8 +393,7 @@ fn commit(
     };
     Box::new(move |s| {
         if failed {
-            s.close_after_save = false;
-            s.paused = (op != Fetch).then_some(op);
+            interrupted(s, (op != Fetch).then_some(op));
             if matches!(op, Tiff | Nexus | Axis | Beam | Events) {
                 s.load_error = true;
             }
@@ -413,6 +412,7 @@ fn commit(
             if op == Map
                 && let Some(map) = &s.spatial_result
             {
+                s.paused.remove(&Inspect);
                 s.init_tile_display(map.density_count());
             }
             if s.guided_step == source
@@ -457,9 +457,11 @@ fn commit(
                 s.cached_session = None;
                 s.unsaved = op != Open;
                 if op != Open {
+                    s.reset_data_pauses();
                     s.pixel_changed = Ok(false);
                     s.map_changed = Ok(false);
                 } else {
+                    s.paused.clear();
                     s.fm_stale = true;
                     s.detect_stale = true;
                 }
@@ -544,9 +546,7 @@ pub(crate) fn start(
             || (v.operation != Some(op)
                 && !(v.operation.is_none() && v.action == Some(crate::notice::Action::Repeat)))
     });
-    if s.paused == Some(op) {
-        s.paused = None;
-    }
+    s.paused.remove(&op);
     s.is_fitting = matches!(op, Map | Pixel | Region);
     s.is_saving = op == Save;
     s.is_fetching_endf = op == Fetch && source == GuidedStep::Configure;
@@ -604,6 +604,11 @@ pub(crate) fn start(
     }
 }
 
+fn interrupted(s: &mut AppState, pause: Option<Operation>) {
+    s.close_after_save = false;
+    s.paused.extend(pause);
+}
+
 fn reset(s: &mut AppState) {
     if let Some(job) = &s.job {
         s.notices.clear_refusals(job.op);
@@ -634,8 +639,7 @@ pub(crate) fn poll(s: &mut AppState) {
         Err(mpsc::TryRecvError::Empty) => job.elapsed = job.started.elapsed(),
         Err(mpsc::TryRecvError::Disconnected) => {
             reset(s);
-            s.paused = Some(op);
-            s.close_after_save = false;
+            interrupted(s, Some(op));
             s.notices.source = source;
             s.notices.error(
                 op,
@@ -659,13 +663,13 @@ pub(crate) fn cancel(s: &mut AppState) -> bool {
     {
         return false;
     }
-    s.notices.clear_refusals(job.op);
-    s.paused = Some(job.op);
-    s.close_after_save = false;
-    s.notices.info(if job.op == Map {
+    let op = job.op;
+    s.notices.clear_refusals(op);
+    interrupted(s, Some(op));
+    s.notices.info(if op == Map {
         crate::state::MAP_CANCELLED.into()
     } else {
-        format!("{} cancelled", crate::notice::operation_name(job.op))
+        format!("{} cancelled", crate::notice::operation_name(op))
     });
     s.retiring.push(s.job.take().unwrap());
     reset(s);

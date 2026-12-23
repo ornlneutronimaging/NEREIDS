@@ -10,6 +10,9 @@ Launch `nereids-gui` and choose **Open data**. To resume an analysis, use
 **Open project** or select a recent project. **Help** lists the keyboard
 shortcuts and lets you change text size, contrast, motion and theme.
 
+This version opens projects in format 2.1. For 1.0 or 2.0, open the original
+data and save a new project, or keep using the version that saved it.
+
 ![Home with Open data and the recent projects list](images/counts-home-light-1440.png)
 
 ## Load
@@ -62,9 +65,10 @@ instrument. Continue to **Normalize**.
 
 ## Normalize
 
-New projects and sessions preserve charges entered as 1 and 1. Older files
-cannot distinguish this pair from untouched fields. The GUI clears both legacy
-charges and keeps any explicit ratio. Without a ratio it asks for exposure.
+New projects and sessions preserve charges entered as 1 and 1. Earlier 2.1
+projects and older sessions may lack the flag that records an explicit entry.
+In that case the GUI clears the pair and keeps any explicit ratio. Without
+a ratio it asks for exposure.
 
 Enter both proton charges or the sample-to-open-beam **Exposure ratio**.
 The ratio takes precedence. Enter **1** for this equal-exposure example.

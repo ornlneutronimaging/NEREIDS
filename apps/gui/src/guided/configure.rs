@@ -217,10 +217,10 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .any(|m| m.endf_status == EndfStatus::Pending)
             });
         if has_pending
-            && state.paused == Some(crate::notice::Operation::Fetch)
+            && state.paused.contains(&crate::notice::Operation::Fetch)
             && ui.button("Retry nuclear data").clicked()
         {
-            state.paused = None;
+            state.paused.remove(&crate::notice::Operation::Fetch);
         }
         if has_pending && !state.is_fetching_endf {
             fetch_endf_data(state);
@@ -239,7 +239,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         if has_failed && !state.is_fetching_endf {
             ui.add_space(4.0);
             if ui.button("Retry failed").clicked() {
-                state.paused = None;
+                state.paused.remove(&crate::notice::Operation::Fetch);
                 for e in &mut state.isotope_entries {
                     if e.endf_status == EndfStatus::Failed {
                         e.endf_status = EndfStatus::Pending;

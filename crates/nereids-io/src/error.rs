@@ -68,6 +68,9 @@ pub enum IoError {
     #[error("Write error: {0}")]
     WriteError(String),
 
+    #[error("Unsupported project version: {version}")]
+    ProjectVersion { version: String, older: bool },
+
     /// HDF5 format or access error.
     #[error("HDF5 error: {0}")]
     Hdf5Error(String),
@@ -125,6 +128,12 @@ impl IoError {
             }
             Self::TiffEncode(_) | Self::WriteError(_) => {
                 "The file could not be written. Check free space and write access."
+            }
+            Self::ProjectVersion { older: true, .. } => {
+                "An older version of NEREIDS saved this project. This version cannot open it. Open the original data and save a new project, or keep using the version that saved it."
+            }
+            Self::ProjectVersion { older: false, .. } => {
+                "A newer version of NEREIDS saved this project. This version cannot open it. Use the version that saved it."
             }
             Self::Hdf5Error(_) => {
                 "The archive could not be read. Check the selected file and its contents."

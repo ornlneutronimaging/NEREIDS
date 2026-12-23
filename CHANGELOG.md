@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Removed support for opening project files with schema 1.0 or 2.0. The project reader and writer use schema 2.1.
+
 - Removed the keyword Python fitting, mapping, calibration and binned prediction API, including `fit_transmission` and `fit_counts`. Use `nereids.analysis` with a dataset, selection and settings. Read fitted parameters from `report.estimates`.
 
 - Near a resonance or table knot, an unresolved Doppler slope triggers

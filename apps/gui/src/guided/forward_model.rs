@@ -170,7 +170,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
             .iter()
             .any(|e| e.enabled && e.endf_status == EndfStatus::Failed);
         if has_failed && !state.is_fetching_fm_endf && ui.button("Retry failed").clicked() {
-            state.paused = None;
+            state.paused.remove(&crate::notice::Operation::Fetch);
             for e in &mut state.fm_isotope_entries {
                 if e.endf_status == EndfStatus::Failed {
                     e.endf_status = EndfStatus::Pending;
@@ -227,7 +227,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .iter()
             .any(|e| e.enabled && e.endf_status == EndfStatus::Pending)
     {
-        let retry = state.paused == Some(crate::notice::Operation::Forward);
+        let retry = state.paused.contains(&crate::notice::Operation::Forward);
         if state.job.is_none() && (!retry || ui.button("Run again").clicked()) {
             crate::jobs::start(state, crate::notice::Operation::Forward, predict_spectrum);
         }

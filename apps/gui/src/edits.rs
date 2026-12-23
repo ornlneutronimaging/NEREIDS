@@ -325,7 +325,6 @@ pub(crate) fn after(s: &mut AppState, previous: Option<(Inputs, Change)>, drag: 
             }
             s.history.dragging = drag;
             s.unsaved = true;
-            s.paused = None;
             s.history.dismissed = None;
             s.settings_changed();
         }
@@ -483,7 +482,7 @@ pub(crate) fn dismiss(s: &mut AppState, text: String) {
 
 pub(crate) fn refit(s: &mut AppState) {
     if s.guided_step == GuidedStep::ForwardModel {
-        s.paused = None;
+        s.paused.remove(&Operation::Forward);
         return;
     }
     if s.guided_step == GuidedStep::Detectability {

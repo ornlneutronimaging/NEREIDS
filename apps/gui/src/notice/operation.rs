@@ -2,7 +2,7 @@ use super::Action;
 use crate::quantity as q;
 use nereids_analysis::{AnalysisError, Diagnostic, Remedy};
 use nereids_io::error::IoError;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Operation {
     Tiff,
     Nexus,

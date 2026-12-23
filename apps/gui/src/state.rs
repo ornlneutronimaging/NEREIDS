@@ -166,7 +166,7 @@ pub(crate) struct AppState {
     pub(crate) unsaved: bool,
     pub(crate) close_after_save: bool,
     pub(crate) allow_close: bool,
-    pub(crate) paused: Option<crate::notice::Operation>,
+    pub(crate) paused: std::collections::HashSet<crate::notice::Operation>,
     pub(crate) is_fitting: bool,
     pub(crate) is_fetching_endf: bool,
     /// Cloned egui context for background threads to request repaints.
@@ -417,6 +417,16 @@ impl AppState {
         self.pixel_changed = Ok(self.pixel_fit_result.is_some());
         self.map_changed = Ok(self.spatial_result.is_some());
         self.pending_changed = self.is_fitting;
+    }
+
+    pub(crate) fn reset_data_pauses(&mut self) {
+        use crate::notice::Operation::*;
+        self.paused.retain(|op| {
+            !matches!(
+                op,
+                Tiff | Nexus | Rebin | Normalize | Calibrate | Pixel | Region | Map | Inspect
+            )
+        });
     }
 
     pub(crate) fn clear_analyze_downstream(&mut self) {
@@ -678,7 +688,7 @@ impl Default for AppState {
             unsaved: false,
             close_after_save: false,
             allow_close: false,
-            paused: None,
+            paused: Default::default(),
             is_fitting: false,
             is_fetching_endf: false,
             egui_ctx: None,

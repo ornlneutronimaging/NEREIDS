@@ -139,6 +139,7 @@ impl From<nereids_io::error::IoError> for AnalysisError {
             IoError::TiffEncode(detail) | IoError::WriteError(detail) => {
                 format!("Check the destination and write access. {detail}")
             }
+            IoError::ProjectVersion { .. } => error.to_string(),
             IoError::Hdf5Error(detail) => format!("Check the HDF5 archive. {detail}"),
             IoError::NoMatchingFiles { directory, pattern } => {
                 format!("Choose a directory containing files matching {pattern} in {directory}.")
