@@ -1,7 +1,7 @@
 mod remaining;
 pub use remaining::{bounded_quadratic_step, remaining_step, retained_distance};
 
-/// The objective decrease must exceed this threshold to accept a temperature retry.
+/// Without a free moderator term, a temperature retry must lower the objective by more than this.
 pub const TEMPERATURE_GAIN: f64 = 1e-5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

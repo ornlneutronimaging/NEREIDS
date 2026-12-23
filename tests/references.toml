@@ -1430,7 +1430,7 @@ source = "Rounded sample counts from a 20 eV SLBW line at 300 K and 0.00025 atom
 ["tests/test_counts.py::test_temperature_retry_keeps_better_statistic"]
 tier = "slow"
 kind = "consistency"
-source = "At level zero the first repeated iteration marks the start of a retry. Both paths must improve at least one fit. With density and normalization fixed, the 2000 K counts spectrum has deviance below 0.001 near truth on level one."
+source = "At level zero with fixed response, the first repeated iteration marks a retry. Both paths must improve at least one fit. With density and normalization fixed, 2000 K gives deviance below 0.001 on level one. With a free storage fraction the 300 K spectrum improves by over 6800, while the two starts at 8 K differ by less than one deviance unit."
 
 ["tests/test_counts.py::test_joint_density_temperature_coverage"]
 tier = "slow"

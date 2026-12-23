@@ -435,6 +435,50 @@ def test_temperature_retry_keeps_better_statistic():
                 assert result.grid.level == 1 and result.statistic < .001
                 assert cases.estimate(result, "temperature").value == pytest.approx(2000., abs=.2)
     assert won == {"counts", "transmission"}
+    _moderator_temperature_retry(pixel, geometry)
+
+
+def _moderator_temperature_retry(pixel, geometry):
+    isotope = nereids.create_resonance_data(26, 56, 55., .5, [(20., .5, .02, .1)], formalism="slbw")
+    edges = np.arange(140., 182., .8)
+    beam = np.full(len(edges) - 1, 3_000_000)
+    template = engine.Dataset.counts(beam, beam, edges, **geometry)
+    fixed, free = engine.Param.fixed, engine.Param.free
+
+    def settings(density, temperature, fraction):
+        s = engine.defaults.fit(template, [(isotope, density)])
+        s.instrument = dict(Moderator=dict(energy_bounds=[2., 300.], grid_shape=[8, 64],
+            shape=[fixed(.48), fixed(.27), fixed(.2), fraction, fixed(0.), fixed(0.)]))
+        s.spectrum.temperature = temperature
+        s.uniform_flux = True
+        return s
+
+    def fit(data, start, uniform, progress=None):
+        config = settings(start, free(293.6, 1., None), free(0., 0., .3))
+        config.uniform_flux = uniform
+        return engine.fit(data, pixel, [(isotope, start)], config, progress=progress)
+
+    for temperature in (300., 8.):
+        truth = settings(.0001, fixed(temperature), fixed(.13))
+        truth.spectrum.groups[0].density = fixed(.0001)
+        truth.spectrum.normalization[0] = fixed(1.)
+        o, s = engine.predict_bins(template, [(isotope, .0001)], truth, expected_open=beam, level=3)
+        expected = beam * (s / o)
+        if temperature == 300.:
+            sample, incident = np.rint(expected).astype(int), beam
+        else:
+            rng = np.random.default_rng(327903)
+            sample, incident = rng.poisson(expected), rng.poisson(beam)
+        data = engine.Dataset.counts(sample, incident, edges, **geometry)
+        steps = []
+        result = fit(data, .001, temperature == 8., lambda i, *_: steps.append(i))
+        value = cases.estimate(result, "temperature").value
+        if temperature == 300.:
+            assert value == pytest.approx(300., abs=.01) and result.statistic < .001
+        else:
+            warm = fit(data, .0001, True)
+            assert value == 1. and steps[-1] > result.iterations
+            assert 0. < result.statistic - warm.statistic < 1.
 
 
 @pytest.mark.server(tier="slow", reason="160 joint thermometry fits")
