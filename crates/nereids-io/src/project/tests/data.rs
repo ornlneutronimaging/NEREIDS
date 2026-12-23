@@ -1,8 +1,6 @@
 use super::*;
 #[test]
 fn test_roundtrip_embedded_sample_only() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("embed_sample.nrd.h5");
     let snap = minimal_snapshot();
     let sample = Array3::from_shape_fn((5, 3, 4), |(t, y, x)| (t * 12 + y * 4 + x) as f64);
     let spectrum = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
@@ -11,8 +9,7 @@ fn test_roundtrip_embedded_sample_only() {
         open_beam: None,
         spectrum: Some(&spectrum),
     };
-    save_project_with_data(&path, &snap, Some(&emb)).unwrap();
-    let loaded = load_project(&path).unwrap();
+    let loaded = roundtrip(&snap, Some(&emb));
 
     assert_eq!(loaded.data_mode, "embedded");
     let loaded_sample = loaded.sample_data.unwrap();
@@ -24,8 +21,6 @@ fn test_roundtrip_embedded_sample_only() {
 
 #[test]
 fn test_roundtrip_embedded_full() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("embed_full.nrd.h5");
     let snap = minimal_snapshot();
     let sample = Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 + 0.5);
     let ob = Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 * 2.0);
@@ -35,8 +30,7 @@ fn test_roundtrip_embedded_full() {
         open_beam: Some(&ob),
         spectrum: Some(&spectrum),
     };
-    save_project_with_data(&path, &snap, Some(&emb)).unwrap();
-    let loaded = load_project(&path).unwrap();
+    let loaded = roundtrip(&snap, Some(&emb));
 
     assert_eq!(loaded.data_mode, "embedded");
     assert_eq!(loaded.sample_data.unwrap(), sample);
@@ -46,8 +40,6 @@ fn test_roundtrip_embedded_full() {
 
 #[test]
 fn test_roundtrip_embedded_preserves_links() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("embed_links.nrd.h5");
     let snap = minimal_snapshot();
     let sample = Array3::from_elem((2, 2, 2), 1.0);
     let emb = EmbeddedData {
@@ -55,8 +47,7 @@ fn test_roundtrip_embedded_preserves_links() {
         open_beam: None,
         spectrum: None,
     };
-    save_project_with_data(&path, &snap, Some(&emb)).unwrap();
-    let loaded = load_project(&path).unwrap();
+    let loaded = roundtrip(&snap, Some(&emb));
 
     assert_eq!(loaded.sample_path, Some("/data/sample".into()));
     assert_eq!(loaded.open_beam_path, Some("/data/ob".into()));
@@ -132,7 +123,7 @@ fn test_embedded_missing_group_errors() {
             .unwrap();
     }
 
-    let err = load_project(&path);
+    let err = read_project(&path, |_| unreachable!());
     assert!(err.is_err(), "Should error when embedded group is missing");
     let msg = format!("{}", err.unwrap_err());
     assert!(
@@ -169,7 +160,7 @@ fn test_embedded_wrong_dimensionality_errors() {
             .unwrap();
     }
 
-    let err = load_project(&path);
+    let err = read_project(&path, |_| unreachable!());
     assert!(err.is_err(), "Should error on non-3D sample dataset");
     let msg = format!("{}", err.unwrap_err());
     assert!(
@@ -194,7 +185,7 @@ fn test_roundtrip_single_fit() {
     snap.single_fit_labels = Some(vec!["U-238".into(), "Fe-56".into()]);
     save_project(&path, &snap).unwrap();
 
-    let loaded = load_project(&path).unwrap();
+    let loaded = read_project(&path, |_| unreachable!()).unwrap();
     assert_eq!(
         loaded.single_fit_densities.as_deref(),
         Some([0.001, 0.002].as_slice())
@@ -237,7 +228,7 @@ fn test_roundtrip_baseline_fields() {
     };
     save_project(&path, &snap).unwrap();
 
-    let loaded = load_project(&path).unwrap();
+    let loaded = read_project(&path, |_| unreachable!()).unwrap();
     assert_eq!(loaded.baseline_enabled, Some(true));
     assert_eq!(loaded.baseline_global, Some([1.02, -0.03, 0.01]));
     assert!((loaded.baseline_e_ref_ev.unwrap() - 3.3166247903554).abs() < 1e-12);
@@ -251,7 +242,7 @@ fn test_roundtrip_baseline_fields() {
     let path2 = dir.path().join("no_baseline.nrd.h5");
     let snap2 = minimal_snapshot();
     save_project(&path2, &snap2).unwrap();
-    let loaded2 = load_project(&path2).unwrap();
+    let loaded2 = read_project(&path2, |_| unreachable!()).unwrap();
     assert!(loaded2.baseline_global.is_none());
     assert!(loaded2.baseline_e_ref_ev.is_none());
     assert!(loaded2.baseline_maps.is_none());
@@ -276,7 +267,8 @@ fn test_malformed_baseline_fails_closed() {
             .and_then(|ds| ds.write_raw(&[1.0f64; 4]))
             .unwrap();
     }
-    let err = load_project(&path).expect_err("partial baseline group must fail closed");
+    let err = read_project(&path, |_| unreachable!())
+        .expect_err("partial baseline group must fail closed");
     assert!(
         err.to_string().contains("truncated or corrupted"),
         "got: {err}"
@@ -294,7 +286,8 @@ fn test_malformed_baseline_fails_closed() {
             .and_then(|ds| ds.write_raw(&[1.0f64, 0.0]))
             .unwrap();
     }
-    let err = load_project(&path).expect_err("2-element baseline_global must fail closed");
+    let err = read_project(&path, |_| unreachable!())
+        .expect_err("2-element baseline_global must fail closed");
     assert!(
         err.to_string().contains("expected 3 coefficients"),
         "got: {err}"
@@ -312,7 +305,8 @@ fn test_malformed_baseline_fails_closed() {
             .and_then(|ds| ds.write_raw(&[1.02f64, -0.03, 0.01]))
             .unwrap();
     }
-    let err = load_project(&path).expect_err("baseline without E_ref must fail closed");
+    let err = read_project(&path, |_| unreachable!())
+        .expect_err("baseline without E_ref must fail closed");
     assert!(err.to_string().contains("baseline_e_ref_ev"), "got: {err}");
 
     let path = dir.path().join("partial_bg.nrd.h5");
@@ -327,7 +321,8 @@ fn test_malformed_baseline_fails_closed() {
             .and_then(|ds| ds.write_raw(&[0.0f64; 4]))
             .unwrap();
     }
-    let err = load_project(&path).expect_err("partial background group must fail closed");
+    let err = read_project(&path, |_| unreachable!())
+        .expect_err("partial background group must fail closed");
     assert!(
         err.to_string().contains("truncated or corrupted"),
         "got: {err}"
@@ -341,7 +336,7 @@ fn test_roundtrip_no_single_fit() {
     let snap = minimal_snapshot();
     save_project(&path, &snap).unwrap();
 
-    let loaded = load_project(&path).unwrap();
+    let loaded = read_project(&path, |_| unreachable!()).unwrap();
     assert!(loaded.single_fit_densities.is_none());
     assert!(loaded.single_fit_pixel.is_none());
     assert!(loaded.single_fit_labels.is_none());
@@ -349,8 +344,6 @@ fn test_roundtrip_no_single_fit() {
 
 #[test]
 fn test_roundtrip_isotope_groups() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("rt_groups.nrd.h5");
     let mut snap = minimal_snapshot();
 
     snap.isotope_group_z = vec![72, 74];
@@ -363,8 +356,7 @@ fn test_roundtrip_isotope_groups() {
         r#"[{"a":182,"symbol":"W-182","ratio":0.265}]"#.into(),
     ];
 
-    save_project(&path, &snap).unwrap();
-    let loaded = load_project(&path).unwrap();
+    let loaded = roundtrip(&snap, None);
 
     assert_eq!(loaded.isotope_group_z, vec![72, 74]);
     assert_eq!(loaded.isotope_group_names, vec!["Hf (nat)", "W (nat)"]);
@@ -411,7 +403,7 @@ fn test_roundtrip_workflow_mode_and_event_params() {
                 .unwrap();
         }
     }
-    let loaded = load_project(&path).unwrap();
+    let loaded = read_project(&path, |_| unreachable!()).unwrap();
 
     assert_eq!(loaded.input_mode, "hdf5_event");
     assert_eq!(loaded.event_n_bins, 500);

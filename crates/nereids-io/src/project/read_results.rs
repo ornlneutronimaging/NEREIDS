@@ -1,5 +1,21 @@
 use super::*;
 
+fn triple(group: &hdf5::Group, name: &str) -> Result<[f64; 3], IoError> {
+    fields::data(group, name)?
+        .try_into()
+        .map_err(|data: Vec<f64>| {
+            if name == "background" {
+                hdf5_err("single fit background", "expected three coefficients")
+            } else {
+                IoError::Hdf5Error(format!(
+                    "{}/{name}: expected 3 coefficients, got {} (corrupted project file)",
+                    group.name(),
+                    data.len()
+                ))
+            }
+        })
+}
+
 fn plane(group: &hdf5::Group, name: &str, path: &str, open: &str) -> Result<Array2<f64>, IoError> {
     let ds = group.dataset(name).map_err(|e| hdf5_err(open, e))?;
     let shape = ds.shape();
@@ -20,14 +36,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         .map_err(|e| hdf5_err("open /results", e))?;
 
     if results.link_exists("result_isotopes") {
-        let labels_ds = results
-            .dataset("result_isotopes")
-            .map_err(|e| hdf5_err("result_isotopes", e))?;
-        let labels_vlu: Vec<VarLenUnicode> = labels_ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/results/result_isotopes", e))?;
-        let labels: Vec<String> = labels_vlu.iter().map(|v| v.as_str().to_string()).collect();
-        snap.result_isotope_labels = Some(labels);
+        snap.result_isotope_labels = Some(fields::strings(&results, "result_isotopes")?);
     }
 
     for (key, slot) in [
@@ -64,29 +73,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         snap.chi_squared_map = Some(load("chi_squared")?);
     }
 
-    if results.link_exists("converged") {
-        let conv_ds = results
-            .dataset("converged")
-            .map_err(|e| hdf5_err("converged", e))?;
-        let shape = conv_ds.shape();
-        if shape.len() == 2 {
-            let data: Vec<u8> = conv_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/results/converged", e))?;
-            snap.converged_map = Some(
-                Array2::from_shape_vec(
-                    (shape[0], shape[1]),
-                    data.iter().map(|&v| v != 0).collect(),
-                )
-                .map_err(|e| hdf5_err("/results/converged reshape", e))?,
-            );
-        } else {
-            return Err(hdf5_err(
-                "project dataset",
-                format!("unexpected shape {}", format_shape(&shape)),
-            ));
-        }
-    }
+    snap.converged_map = read_data::mask(&results, "converged", None)?;
 
     for (name, slot) in [
         ("temperature", &mut snap.temperature_map),
@@ -100,96 +87,38 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
             *slot = Some(load(name)?);
         }
     }
-    if results.link_exists("background") {
-        let bg_grp = results
-            .group("background")
-            .map_err(|e| hdf5_err("background", e))?;
-        let mut maps: [Option<Array2<f64>>; 3] = [None, None, None];
-        for (i, &label) in ["back_a", "back_b", "back_c"].iter().enumerate() {
-            let ds = bg_grp.dataset(label).map_err(|e| {
-                hdf5_err(
-                    &format!(
-                        "/results/background exists but /results/background/{label} is missing \
-                         (truncated or corrupted project file)"
-                    ),
-                    e,
-                )
-            })?;
+    for (key, labels, slot) in [
+        (
+            "background",
+            ["back_a", "back_b", "back_c"],
+            &mut snap.background_maps,
+        ),
+        ("baseline", ["b0", "b1", "b2"], &mut snap.baseline_maps),
+    ] {
+        if !results.link_exists(key) {
+            continue;
+        }
+        let group = results.group(key).map_err(|e| hdf5_err(key, e))?;
+        let load = |label: &str| {
+            let path = format!("/results/{key}/{label}");
+            let ds = group.dataset(label).map_err(|e| hdf5_err(&format!("/results/{key} exists but {path} is missing (truncated or corrupted project file)"), e))?;
             let shape = ds.shape();
-            if shape.len() != 2 {
+            let [rows, cols] = shape[..] else {
                 return Err(IoError::Hdf5Error(format!(
-                    "/results/background/{label}: expected a 2-D map, got {} dimension(s) \
-                     (corrupted project file)",
+                    "{path}: expected a 2-D map, got {} dimension(s) (corrupted project file)",
                     shape.len()
                 )));
-            }
-            let data: Vec<f64> = ds
-                .read_raw()
-                .map_err(|e| hdf5_err(&format!("/results/background/{label}"), e))?;
-            maps[i] = Some(
-                Array2::from_shape_vec((shape[0], shape[1]), data)
-                    .map_err(|e| hdf5_err(&format!("/results/background/{label} reshape"), e))?,
-            );
-        }
-        snap.background_maps = Some([
-            maps[0].take().unwrap(),
-            maps[1].take().unwrap(),
-            maps[2].take().unwrap(),
-        ]);
+            };
+            let data = ds.read_raw().map_err(|e| hdf5_err(&path, e))?;
+            Array2::from_shape_vec((rows, cols), data)
+                .map_err(|e| hdf5_err(&format!("{path} reshape"), e))
+        };
+        let [a, b, c] = labels;
+        *slot = Some([load(a)?, load(b)?, load(c)?]);
     }
 
     if results.link_exists("baseline_global") {
-        let ds = results
-            .dataset("baseline_global")
-            .map_err(|e| hdf5_err("baseline_global", e))?;
-        let data: Vec<f64> = ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/results/baseline_global", e))?;
-        if data.len() != 3 {
-            return Err(IoError::Hdf5Error(format!(
-                "/results/baseline_global: expected 3 coefficients, got {} \
-                 (corrupted project file)",
-                data.len()
-            )));
-        }
-        snap.baseline_global = Some([data[0], data[1], data[2]]);
-    }
-    if results.link_exists("baseline") {
-        let bl_grp = results
-            .group("baseline")
-            .map_err(|e| hdf5_err("baseline", e))?;
-        let mut maps: [Option<Array2<f64>>; 3] = [None, None, None];
-        for (i, &label) in ["b0", "b1", "b2"].iter().enumerate() {
-            let ds = bl_grp.dataset(label).map_err(|e| {
-                hdf5_err(
-                    &format!(
-                        "/results/baseline exists but /results/baseline/{label} is missing \
-                         (truncated or corrupted project file)"
-                    ),
-                    e,
-                )
-            })?;
-            let shape = ds.shape();
-            if shape.len() != 2 {
-                return Err(IoError::Hdf5Error(format!(
-                    "/results/baseline/{label}: expected a 2-D map, got {} dimension(s) \
-                     (corrupted project file)",
-                    shape.len()
-                )));
-            }
-            let data: Vec<f64> = ds
-                .read_raw()
-                .map_err(|e| hdf5_err(&format!("/results/baseline/{label}"), e))?;
-            maps[i] = Some(
-                Array2::from_shape_vec((shape[0], shape[1]), data)
-                    .map_err(|e| hdf5_err(&format!("/results/baseline/{label} reshape"), e))?,
-            );
-        }
-        snap.baseline_maps = Some([
-            maps[0].take().unwrap(),
-            maps[1].take().unwrap(),
-            maps[2].take().unwrap(),
-        ]);
+        snap.baseline_global = Some(triple(&results, "baseline_global")?);
     }
     snap.baseline_e_ref_ev = optional_attr(&results, "baseline_e_ref_ev", read_attr::<f64>)?;
 
@@ -219,22 +148,10 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
             .group("single_fit")
             .map_err(|e| hdf5_err("single_fit", e))?;
         if sf.link_exists("densities") {
-            let ds = sf
-                .dataset("densities")
-                .map_err(|e| hdf5_err("densities", e))?;
-            let data: Vec<f64> = ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/results/single_fit/densities", e))?;
-            snap.single_fit_densities = Some(data);
+            snap.single_fit_densities = Some(fields::data(&sf, "densities")?);
         }
         if sf.link_exists("uncertainties") {
-            let ds = sf
-                .dataset("uncertainties")
-                .map_err(|e| hdf5_err("uncertainties", e))?;
-            let data: Vec<f64> = ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/results/single_fit/uncertainties", e))?;
-            snap.single_fit_uncertainties = Some(data);
+            snap.single_fit_uncertainties = Some(fields::data(&sf, "uncertainties")?);
         }
         snap.single_fit_chi_squared = optional_attr(&sf, "chi_squared", read_attr::<f64>)?;
         snap.single_fit_temperature = optional_attr(&sf, "temperature_k", read_attr::<f64>)?;
@@ -250,42 +167,14 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
             snap.single_fit_pixel = Some((py as usize, px as usize));
         }
         if sf.link_exists("isotope_labels") {
-            let ds = sf
-                .dataset("isotope_labels")
-                .map_err(|e| hdf5_err("isotope_labels", e))?;
-            let vlu: Vec<VarLenUnicode> = ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/results/single_fit/isotope_labels", e))?;
-            snap.single_fit_labels = Some(vlu.iter().map(|v| v.as_str().to_string()).collect());
+            snap.single_fit_labels = Some(fields::strings(&sf, "isotope_labels")?);
         }
         snap.single_fit_anorm = optional_attr(&sf, "anorm", read_attr::<f64>)?;
         if sf.link_exists("background") {
-            let ds = sf
-                .dataset("background")
-                .map_err(|e| hdf5_err("background", e))?;
-            let data: Vec<f64> = ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/results/single_fit/background", e))?;
-            snap.single_fit_background =
-                Some(data.try_into().map_err(|_| {
-                    hdf5_err("single fit background", "expected three coefficients")
-                })?);
+            snap.single_fit_background = Some(triple(&sf, "background")?);
         }
         if sf.link_exists("baseline") {
-            let ds = sf
-                .dataset("baseline")
-                .map_err(|e| hdf5_err("baseline", e))?;
-            let data: Vec<f64> = ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/results/single_fit/baseline", e))?;
-            if data.len() != 3 {
-                return Err(IoError::Hdf5Error(format!(
-                    "/results/single_fit/baseline: expected 3 coefficients, got {} \
-                     (corrupted project file)",
-                    data.len()
-                )));
-            }
-            snap.single_fit_baseline = Some([data[0], data[1], data[2]]);
+            snap.single_fit_baseline = Some(triple(&sf, "baseline")?);
         }
         snap.single_fit_baseline_e_ref_ev =
             optional_attr(&sf, "baseline_e_ref_ev", read_attr::<f64>)?;

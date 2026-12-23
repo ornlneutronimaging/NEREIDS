@@ -76,12 +76,7 @@ pub(super) fn write_results(file: &hdf5::File, snap: &ProjectSnapshot) -> Result
     }
 
     if let Some(bl) = snap.baseline_global {
-        results
-            .new_dataset::<f64>()
-            .shape([3])
-            .create("baseline_global")
-            .and_then(|ds| ds.write_raw(&bl))
-            .map_err(|e| hdf5_err("/results/baseline_global", e))?;
+        fields::values(&results, "baseline_global", &bl)?;
     }
     if let Some(e_ref) = snap.baseline_e_ref_ev {
         write_attr::<f64>(&results, "baseline_e_ref_ev", e_ref)?;
@@ -104,45 +99,32 @@ pub(super) fn write_results(file: &hdf5::File, snap: &ProjectSnapshot) -> Result
     if let Some(ref labels) = snap.result_isotope_labels
         && !labels.is_empty()
     {
-        let vlu: Vec<VarLenUnicode> = labels
-            .iter()
-            .map(|s| {
-                s.parse()
-                    .map_err(|e| hdf5_err("parse VarLenUnicode label", e))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        results
-            .new_dataset::<VarLenUnicode>()
-            .shape([labels.len()])
-            .create("result_isotopes")
-            .and_then(|ds| ds.write_raw(&vlu))
-            .map_err(|e| hdf5_err("/results/result_isotopes", e))?;
+        fields::write_strings(
+            &results,
+            "result_isotopes",
+            labels.iter(),
+            "parse VarLenUnicode label",
+        )?;
     }
 
     if let Some(ref densities) = snap.single_fit_densities {
         let sf = results
             .create_group("single_fit")
             .map_err(|e| hdf5_err("create /results/single_fit", e))?;
-        sf.new_dataset::<f64>()
-            .shape([densities.len()])
-            .create("densities")
-            .and_then(|ds| ds.write_raw(densities))
-            .map_err(|e| hdf5_err("/results/single_fit/densities", e))?;
-        if let Some(ref unc) = snap.single_fit_uncertainties {
-            sf.new_dataset::<f64>()
-                .shape([unc.len()])
-                .create("uncertainties")
-                .and_then(|ds| ds.write_raw(unc))
-                .map_err(|e| hdf5_err("/results/single_fit/uncertainties", e))?;
+        fields::values(&sf, "densities", densities)?;
+        if let Some(unc) = &snap.single_fit_uncertainties {
+            fields::values(&sf, "uncertainties", unc)?;
         }
-        if let Some(chi2) = snap.single_fit_chi_squared {
-            write_attr::<f64>(&sf, "chi_squared", chi2)?;
-        }
-        if let Some(temp) = snap.single_fit_temperature {
-            write_attr::<f64>(&sf, "temperature_k", temp)?;
-        }
-        if let Some(temp_unc) = snap.single_fit_temperature_unc {
-            write_attr::<f64>(&sf, "temperature_k_unc", temp_unc)?;
+        for (name, value) in [
+            ("chi_squared", snap.single_fit_chi_squared),
+            ("temperature_k", snap.single_fit_temperature),
+            ("temperature_k_unc", snap.single_fit_temperature_unc),
+            ("anorm", snap.single_fit_anorm),
+            ("baseline_e_ref_ev", snap.single_fit_baseline_e_ref_ev),
+        ] {
+            if let Some(value) = value {
+                write_attr(&sf, name, value)?;
+            }
         }
         if let Some(iterations) = snap.single_fit_iterations {
             write_attr::<u32>(&sf, "iterations", iterations as u32)?;
@@ -155,35 +137,18 @@ pub(super) fn write_results(file: &hdf5::File, snap: &ProjectSnapshot) -> Result
             write_attr::<u32>(&sf, "pixel_x", px as u32)?;
         }
         if let Some(ref labels) = snap.single_fit_labels {
-            let vlu: Vec<VarLenUnicode> = labels
-                .iter()
-                .map(|s| s.parse().map_err(|e| hdf5_err("parse single_fit label", e)))
-                .collect::<Result<Vec<_>, _>>()?;
-            sf.new_dataset::<VarLenUnicode>()
-                .shape([labels.len()])
-                .create("isotope_labels")
-                .and_then(|ds| ds.write_raw(&vlu))
-                .map_err(|e| hdf5_err("/results/single_fit/isotope_labels", e))?;
-        }
-        if let Some(anorm) = snap.single_fit_anorm {
-            write_attr::<f64>(&sf, "anorm", anorm)?;
+            fields::write_strings(
+                &sf,
+                "isotope_labels",
+                labels.iter(),
+                "parse single_fit label",
+            )?;
         }
         if let Some(bg) = snap.single_fit_background {
-            sf.new_dataset::<f64>()
-                .shape([3])
-                .create("background")
-                .and_then(|ds| ds.write_raw(&bg))
-                .map_err(|e| hdf5_err("/results/single_fit/background", e))?;
+            fields::values(&sf, "background", &bg)?;
         }
         if let Some(bl) = snap.single_fit_baseline {
-            sf.new_dataset::<f64>()
-                .shape([3])
-                .create("baseline")
-                .and_then(|ds| ds.write_raw(&bl))
-                .map_err(|e| hdf5_err("/results/single_fit/baseline", e))?;
-        }
-        if let Some(e_ref) = snap.single_fit_baseline_e_ref_ev {
-            write_attr::<f64>(&sf, "baseline_e_ref_ev", e_ref)?;
+            fields::values(&sf, "baseline", &bl)?;
         }
     }
 

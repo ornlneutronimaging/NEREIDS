@@ -1,6 +1,6 @@
 //! HDF5 project archives for neutron imaging analyses.
 //!
-//! Fit configurations and calibration use JSON. Full reports are compressed UTF-8 RON datasets under `/results`.
+//! The analysis document uses named HDF5 groups with datasets for arrays.
 //! The optional float64 dataset `/data/bin_edges_us` contains measured detector-time edges in microseconds.
 
 mod controls;
@@ -461,10 +461,9 @@ pub fn save_project_with_data(
     write_meta(&file, snap)?;
     write_config(&file, snap)?;
     write_data_links(&file, snap, embedded)?;
-    settings::write_analysis(&file, snap)?;
     write_intermediate(&file, snap)?;
     write_results(&file, snap)?;
-    reports::save(&file, &snap.reports)?;
+    settings::write_document(&file, snap)?;
     write_endf_cache(&file, snap)?;
     write_provenance(&file, snap)?;
     file.close().map_err(|e| hdf5_err("close project", e))?;

@@ -42,7 +42,6 @@ pub(super) fn save(file: &hdf5::File, m: &MapReport) -> Result<(), IoError> {
         super::write_attr::<u64>(&g, "threads_used", workers as u64)?;
     }
     super::write_bool_attr(&g, "unweighted", m.unweighted)?;
-    super::fields::write(&g, "provenance", &m.provenance)?;
     store(&g, "uniform_fallback_bins", &m.uniform_fallback_bins)?;
     g.new_dataset_builder()
         .with_data(

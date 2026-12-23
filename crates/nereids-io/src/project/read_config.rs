@@ -1,4 +1,13 @@
 use super::*;
+use fields::{data, strings};
+
+fn enabled(g: &hdf5::Group) -> Result<Vec<bool>, IoError> {
+    Ok(data::<u8>(g, "enabled")?
+        .into_iter()
+        .map(|v| v != 0)
+        .collect())
+}
+
 pub(super) fn read_meta(file: &hdf5::File) -> Result<ProjectSnapshot, IoError> {
     let g = file.group("meta").map_err(|_| {
         IoError::Hdf5Error("Not a valid NEREIDS project file: missing schema version".to_string())
@@ -47,42 +56,11 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
         .map_err(|e| hdf5_err("isotopes", e))?
         .is_empty()
     {
-        let z_ds = iso
-            .dataset("z")
-            .map_err(|e| hdf5_err("/config/isotopes/z", e))?;
-        snap.isotope_z = z_ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/config/isotopes/z", e))?;
-
-        let a_ds = iso
-            .dataset("a")
-            .map_err(|e| hdf5_err("/config/isotopes/a", e))?;
-        snap.isotope_a = a_ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/config/isotopes/a", e))?;
-
-        let sym_ds = iso
-            .dataset("symbol")
-            .map_err(|e| hdf5_err("/config/isotopes/symbol", e))?;
-        let symbols: Vec<VarLenUnicode> = sym_ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/config/isotopes/symbol", e))?;
-        snap.isotope_symbol = symbols.iter().map(|v| v.as_str().to_string()).collect();
-
-        let d_ds = iso
-            .dataset("density")
-            .map_err(|e| hdf5_err("/config/isotopes/density", e))?;
-        snap.isotope_density = d_ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/config/isotopes/density", e))?;
-
-        let en_ds = iso
-            .dataset("enabled")
-            .map_err(|e| hdf5_err("/config/isotopes/enabled", e))?;
-        let en_raw: Vec<u8> = en_ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/config/isotopes/enabled", e))?;
-        snap.isotope_enabled = en_raw.iter().map(|&v| v != 0).collect();
+        snap.isotope_z = data(&iso, "z")?;
+        snap.isotope_a = data(&iso, "a")?;
+        snap.isotope_symbol = strings(&iso, "symbol")?;
+        snap.isotope_density = data(&iso, "density")?;
+        snap.isotope_enabled = enabled(&iso)?;
     }
 
     let solver = config
@@ -126,40 +104,19 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
             .group("isotope_groups")
             .map_err(|e| hdf5_err("isotope_groups", e))?;
         if ig.link_exists("z") {
-            let z_ds = ig.dataset("z").map_err(|e| hdf5_err("z", e))?;
-            snap.isotope_group_z = z_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/config/isotope_groups/z", e))?;
+            snap.isotope_group_z = data(&ig, "z")?;
         }
         if ig.link_exists("names") {
-            let names_ds = ig.dataset("names").map_err(|e| hdf5_err("names", e))?;
-            let names_vlu: Vec<VarLenUnicode> = names_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/config/isotope_groups/names", e))?;
-            snap.isotope_group_names = names_vlu.iter().map(|v| v.as_str().to_string()).collect();
+            snap.isotope_group_names = strings(&ig, "names")?;
         }
         if ig.link_exists("members_json") {
-            let mj_ds = ig
-                .dataset("members_json")
-                .map_err(|e| hdf5_err("members_json", e))?;
-            let mj_vlu: Vec<VarLenUnicode> = mj_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/config/isotope_groups/members_json", e))?;
-            snap.isotope_group_members_json =
-                mj_vlu.iter().map(|v| v.as_str().to_string()).collect();
+            snap.isotope_group_members_json = strings(&ig, "members_json")?;
         }
         if ig.link_exists("density") {
-            let d_ds = ig.dataset("density").map_err(|e| hdf5_err("density", e))?;
-            snap.isotope_group_density = d_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/config/isotope_groups/density", e))?;
+            snap.isotope_group_density = data(&ig, "density")?;
         }
         if ig.link_exists("enabled") {
-            let en_ds = ig.dataset("enabled").map_err(|e| hdf5_err("enabled", e))?;
-            let en_raw: Vec<u8> = en_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/config/isotope_groups/enabled", e))?;
-            snap.isotope_group_enabled = en_raw.iter().map(|&v| v != 0).collect();
+            snap.isotope_group_enabled = enabled(&ig)?;
         }
     }
 

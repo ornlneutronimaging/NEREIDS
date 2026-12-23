@@ -2,7 +2,7 @@ use super::*;
 use crate::records::{Geometry, SavedResolution, TransmissionInstrument};
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Acquisition {
+pub(super) struct Acquisition {
     geometry: Geometry,
     proton_charges: [f64; 2],
     exposure_override: Option<f64>,
@@ -10,20 +10,16 @@ struct Acquisition {
     exposure_entered: Option<bool>,
 }
 
-pub(super) fn write_acquisition(g: &hdf5::Group, s: &ProjectSnapshot) -> Result<(), IoError> {
-    fields::write(
-        g,
-        "acquisition",
-        &Acquisition {
-            geometry: Geometry {
-                time_zero_us: s.delay_us.is_finite().then_some(s.delay_us),
-                flight_path_m: (s.flight_path_m > 0.).then_some(s.flight_path_m),
-            },
-            proton_charges: [s.proton_charge_sample, s.proton_charge_ob],
-            exposure_override: s.counts_charge_ratio_override,
-            exposure_entered: s.exposure_entered,
+pub(super) fn acquisition(s: &ProjectSnapshot) -> Acquisition {
+    Acquisition {
+        geometry: Geometry {
+            time_zero_us: s.delay_us.is_finite().then_some(s.delay_us),
+            flight_path_m: (s.flight_path_m > 0.).then_some(s.flight_path_m),
         },
-    )
+        proton_charges: [s.proton_charge_sample, s.proton_charge_ob],
+        exposure_override: s.counts_charge_ratio_override,
+        exposure_entered: s.exposure_entered,
+    }
 }
 
 pub(super) fn read_acquisition(g: &hdf5::Group, s: &mut ProjectSnapshot) -> Result<(), IoError> {

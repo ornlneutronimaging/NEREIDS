@@ -58,13 +58,7 @@ fn read_embedded_data(data_group: &hdf5::Group, snap: &mut ProjectSnapshot) -> R
     }
 
     if embedded.link_exists("spectrum") {
-        let ds = embedded
-            .dataset("spectrum")
-            .map_err(|e| hdf5_err("spectrum", e))?;
-        let data: Vec<f64> = ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/data/embedded/spectrum", e))?;
-        snap.spectrum_values = Some(data);
+        snap.spectrum_values = Some(fields::data(&embedded, "spectrum")?);
     }
 
     Ok(())
@@ -86,62 +80,47 @@ pub(super) fn read_intermediate(
     }
 
     if inter.link_exists("energies") {
-        let e_ds = inter
-            .dataset("energies")
-            .map_err(|e| hdf5_err("energies", e))?;
-        let data: Vec<f64> = e_ds
-            .read_raw()
-            .map_err(|e| hdf5_err("/intermediate/energies", e))?;
-        snap.energies = Some(data);
+        snap.energies = Some(fields::data(&inter, "energies")?);
     }
+    snap.dead_pixels = mask(&inter, "dead_pixels", None)?;
+    snap.detected_dead_pixels = mask(
+        &inter,
+        "detected_dead_pixels",
+        Some(&mut snap.endf_cache_notices),
+    )?;
+    Ok(())
+}
 
-    if inter.link_exists("dead_pixels") {
-        let dp_ds = inter
-            .dataset("dead_pixels")
-            .map_err(|e| hdf5_err("dead_pixels", e))?;
-        let shape = dp_ds.shape();
-        if shape.len() == 2 {
-            let data: Vec<u8> = dp_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/intermediate/dead_pixels", e))?;
-            let bools: Vec<bool> = data.iter().map(|&v| v != 0).collect();
-            snap.dead_pixels = Some(
-                Array2::from_shape_vec((shape[0], shape[1]), bools)
-                    .map_err(|e| hdf5_err("/intermediate/dead_pixels reshape", e))?,
-            );
+pub(super) fn mask(
+    group: &hdf5::Group,
+    name: &str,
+    detected_notices: Option<&mut Vec<String>>,
+) -> Result<Option<Array2<bool>>, IoError> {
+    if !group.link_exists(name) {
+        return Ok(None);
+    }
+    let ds = group.dataset(name).map_err(|e| hdf5_err(name, e))?;
+    let shape = ds.shape();
+    let [rows, cols] = shape[..] else {
+        return Err(if detected_notices.is_some() {
+            hdf5_err(name, "expected a 2-D mask")
         } else {
-            return Err(hdf5_err(
+            hdf5_err(
                 "project dataset",
                 format!("unexpected shape {}", format_shape(&shape)),
-            ));
-        }
+            )
+        });
+    };
+    if let Some(notices) = detected_notices
+        && read_u32_attr_ds_opt(&ds, "format_version") != Some(DETECTED_DEAD_PIXELS_FORMAT_VERSION)
+    {
+        notices.push("Skipped detected pixel mask with an unsupported format version".into());
+        return Ok(None);
     }
-
-    if inter.link_exists("detected_dead_pixels") {
-        let det_ds = inter
-            .dataset("detected_dead_pixels")
-            .map_err(|e| hdf5_err("detected_dead_pixels", e))?;
-        let version = read_u32_attr_ds_opt(&det_ds, "format_version");
-        let shape = det_ds.shape();
-        if shape.len() != 2 {
-            return Err(hdf5_err("detected_dead_pixels", "expected a 2-D mask"));
-        }
-        if version == Some(DETECTED_DEAD_PIXELS_FORMAT_VERSION) {
-            let data: Vec<u8> = det_ds
-                .read_raw()
-                .map_err(|e| hdf5_err("/intermediate/detected_dead_pixels", e))?;
-            let bools: Vec<bool> = data.iter().map(|&v| v != 0).collect();
-            snap.detected_dead_pixels = Some(
-                Array2::from_shape_vec((shape[0], shape[1]), bools)
-                    .map_err(|e| hdf5_err("/intermediate/detected_dead_pixels reshape", e))?,
-            );
-        } else {
-            snap.endf_cache_notices
-                .push("Skipped detected pixel mask with an unsupported format version".into());
-        }
-    }
-
-    Ok(())
+    let data = ds.read_raw::<u8>().map_err(|e| hdf5_err(&ds.name(), e))?;
+    Array2::from_shape_vec((rows, cols), data.into_iter().map(|v| v != 0).collect())
+        .map(Some)
+        .map_err(|e| hdf5_err(&format!("{} reshape", ds.name()), e))
 }
 
 fn has_obsolete_rml(json: &str) -> bool {
@@ -228,21 +207,9 @@ pub(super) fn read_provenance_into(
     {
         return Ok(());
     }
-    let ts_ds = prov
-        .dataset("timestamps")
-        .map_err(|e| hdf5_err("provenance/timestamps", e))?;
-    let timestamps: Vec<VarLenUnicode> = ts_ds
-        .read_raw()
-        .map_err(|e| hdf5_err("/provenance/timestamps", e))?;
-    let kinds: Vec<VarLenUnicode> = prov
-        .dataset("kinds")
-        .and_then(|ds| ds.read_raw())
-        .map_err(|e| hdf5_err("/provenance/kinds", e))?;
-    let messages: Vec<VarLenUnicode> = prov
-        .dataset("messages")
-        .and_then(|ds| ds.read_raw())
-        .map_err(|e| hdf5_err("/provenance/messages", e))?;
-
+    let timestamps = fields::strings(&prov, "timestamps")?;
+    let kinds = fields::strings(&prov, "kinds")?;
+    let messages = fields::strings(&prov, "messages")?;
     if kinds.len() != timestamps.len() || messages.len() != timestamps.len() {
         return Err(hdf5_err("provenance", "inconsistent column lengths"));
     }
@@ -250,7 +217,7 @@ pub(super) fn read_provenance_into(
         .into_iter()
         .zip(kinds)
         .zip(messages)
-        .map(|((ts, k), m)| (ts.as_str().into(), k.as_str().into(), m.as_str().into()))
+        .map(|((ts, k), m)| (ts, k, m))
         .collect();
 
     Ok(())

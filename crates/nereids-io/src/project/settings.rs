@@ -14,8 +14,28 @@ pub fn temperature_notice(value: Option<f64>, panel: &str) -> Option<String> {
     ))
 }
 
-fn store<T: Serialize>(file: &hdf5::File, path: &str, value: &T) -> Result<(), IoError> {
-    super::fields::write(file, path, value)
+/// The names are HDF5 paths so other 2.1 readers can address each record directly.
+#[derive(Serialize)]
+struct Document<'a> {
+    #[serde(rename = "config/acquisition")]
+    acquisition: super::controls::Acquisition,
+    #[serde(rename = "config/fit")]
+    fit: [&'a FitSettings; 2],
+    #[serde(rename = "config/temperature_entered")]
+    entered: [bool; 2],
+    #[serde(rename = "config/temperature_bounds")]
+    bounds: Option<TemperatureBounds>,
+    calibration: Option<&'a SavedCalibration>,
+    #[serde(rename = "results/inputs")]
+    inputs: Option<&'a super::ResultInputs>,
+    #[serde(rename = "results/fit_report")]
+    fit_report: Option<&'a crate::records::FitReport>,
+    #[serde(rename = "results/map_rois")]
+    map_rois: Option<&'a Vec<[u64; 4]>>,
+    #[serde(rename = "results/map_report/provenance")]
+    provenance: Option<&'a crate::records::Provenance>,
+    #[serde(rename = "results/calibration_report")]
+    calibration_report: Option<&'a crate::records::CalibrationReport>,
 }
 
 fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<T, IoError> {
@@ -31,27 +51,37 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<T, IoError
     serde_json::from_str(&read_str_attr(&group, "settings")?).map_err(|e| hdf5_err(path, e))
 }
 
-pub(super) fn write_analysis(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
+pub(super) fn write_document(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
     validate(snap)?;
+    let r = &snap.reports;
+    super::reports::validate(r)?;
     super::write_str_attr(file, "temperature_model", &snap.temperature_model)?;
-    store(file, "config/fit", &[&snap.transmission, &snap.counts])?;
-    store(
-        file,
-        "config/temperature_entered",
-        &[&snap.transmission, &snap.counts].map(|p| p.spectrum.temperature.is_some()),
-    )?;
+    let fit = [&snap.transmission, &snap.counts];
+    let entered = fit.map(|p| p.spectrum.temperature.is_some());
     let mut bounds = snap.temperature_bounds;
-    for (b, p) in bounds.iter_mut().zip([&snap.transmission, &snap.counts]) {
-        if p.spectrum.temperature.is_some() {
+    for (b, present) in bounds.iter_mut().zip(entered) {
+        if present {
             *b = None;
         }
     }
-    if bounds.iter().any(Option::is_some) {
-        store(file, "config/temperature_bounds", &bounds)?;
+    if let Some(map) = &r.map {
+        super::map::save(file, map)?;
     }
-    if let Some(cal) = &snap.calibration {
-        store(file, "calibration", cal)?;
-    }
+    super::fields::write_document(
+        file,
+        &Document {
+            acquisition: super::controls::acquisition(snap),
+            fit,
+            entered,
+            bounds: bounds.iter().any(Option::is_some).then_some(bounds),
+            calibration: snap.calibration.as_ref(),
+            inputs: r.inputs.as_ref(),
+            fit_report: r.fit.as_deref(),
+            map_rois: r.map_rois.as_ref(),
+            provenance: r.map.as_ref().map(|m| m.provenance.as_ref()),
+            calibration_report: r.calibration.as_ref(),
+        },
+    )?;
     if let Some(edges) = &snap.measured_edges_us {
         validate_edges(edges)?;
         file.new_dataset_builder()

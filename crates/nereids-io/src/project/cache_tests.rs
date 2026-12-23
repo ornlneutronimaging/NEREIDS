@@ -1,5 +1,4 @@
-use super::tests::load_project;
-use super::{PROJECT_SCHEMA_VERSION, ProjectSnapshot, save_project};
+use super::{PROJECT_SCHEMA_VERSION, ProjectSnapshot, read_project, save_project};
 use hdf5::types::VarLenUnicode;
 use nereids_endf::parser::parse_endf;
 
@@ -36,7 +35,7 @@ fn obsolete_rml_cache_drops_only_its_isotope() {
             .write_scalar(&json)
             .unwrap();
     }
-    let loaded = load_project(&path).unwrap();
+    let loaded = read_project(&path, |_| unreachable!()).unwrap();
     assert_eq!(loaded.isotope_symbol, project.isotope_symbol);
     assert_eq!(loaded.flight_path_m, project.flight_path_m);
     assert_eq!(

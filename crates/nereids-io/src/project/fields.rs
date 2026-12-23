@@ -6,15 +6,47 @@ use hdf5::{Group, H5Type};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_value::Value;
 
-pub(super) fn write<T: Serialize>(parent: &Group, name: &str, record: &T) -> Result<(), IoError> {
-    let value = serde_value::to_value(record).map_err(|e| hdf5_err(name, e))?;
-    write_value(parent, name, &value)
+/// Store each document field at its schema path, omitting absent top-level records.
+pub(super) fn write_document(file: &hdf5::File, document: &impl Serialize) -> Result<(), IoError> {
+    let Value::Map(records) =
+        serde_value::to_value(document).map_err(|e| hdf5_err("project", e))?
+    else {
+        return Err(hdf5_err("project", "expected named records"));
+    };
+    for (path, value) in records {
+        let Value::String(path) = path else {
+            return Err(hdf5_err("project", "expected a record name"));
+        };
+        if !matches!(value, Value::Option(None)) {
+            write_value(file, &path, &value)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn read<T: DeserializeOwned>(parent: &Group, name: &str) -> Result<T, IoError> {
     read_value(parent, name)?
         .deserialize_into()
         .map_err(|e| hdf5_err(name, e))
+}
+
+pub(super) fn strings(g: &Group, name: &str) -> Result<Vec<String>, IoError> {
+    Ok(data::<super::VarLenUnicode>(g, name)?
+        .iter()
+        .map(|s| s.as_str().into())
+        .collect())
+}
+
+pub(super) fn write_strings<'a>(
+    g: &Group,
+    name: &str,
+    items: impl Iterator<Item = &'a String>,
+    context: &str,
+) -> Result<(), IoError> {
+    let strings: Vec<super::VarLenUnicode> = items
+        .map(|s| s.parse().map_err(|e| hdf5_err(context, e)))
+        .collect::<Result<_, _>>()?;
+    values(g, name, &strings)
 }
 
 fn unsigned(v: &Value) -> Option<u64> {
@@ -27,32 +59,28 @@ fn unsigned(v: &Value) -> Option<u64> {
     }
 }
 
-fn values<T: H5Type>(g: &Group, name: &str, data: &[T]) -> Result<(), IoError> {
+pub(super) fn values<T: H5Type>(g: &Group, name: &str, data: &[T]) -> Result<(), IoError> {
     g.new_dataset_builder()
         .with_data(data)
         .create(name)
-        .map_err(|e| hdf5_err(name, e))?;
+        .map_err(|e| hdf5_err(&format!("{}/{name}", g.name()), e))?;
     Ok(())
 }
 
-fn data<T: H5Type>(g: &Group, name: &str) -> Result<Vec<T>, IoError> {
-    g.dataset(name)
-        .and_then(|ds| ds.read_raw())
-        .map_err(|e| hdf5_err(name, e))
+pub(super) fn data<T: H5Type>(g: &Group, name: &str) -> Result<Vec<T>, IoError> {
+    let ds = g.dataset(name).map_err(|e| hdf5_err(name, e))?;
+    ds.read_raw().map_err(|e| hdf5_err(&ds.name(), e))
 }
 
 fn write_seq(g: &Group, seq: &[Value]) -> Result<&'static str, IoError> {
-    if seq.iter().all(|v| matches!(v, Value::F64(_))) {
-        let data = seq
-            .iter()
-            .filter_map(|v| {
-                if let Value::F64(n) = v {
-                    Some(*n)
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
+    if let Some(data) = seq
+        .iter()
+        .map(|v| match v {
+            Value::F64(n) => Some(*n),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+    {
         values(g, "values", &data)?;
         Ok("floats")
     } else if let Some(data) = seq.iter().map(unsigned).collect::<Option<Vec<_>>>() {
