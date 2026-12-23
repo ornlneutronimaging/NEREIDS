@@ -401,6 +401,7 @@ def test_temperature_retry_keeps_better_statistic():
     geometry = dict(t0_us=0., flight_path_m=10., exposure_ratio=1.)
     items = [(isotope, .0003)]
     pixel = engine.Selection.pixel(0, 0)
+    won = set()
     for temperature in (5., 20., 50., 100., 600., 1000., 2000.):
         for exposure in (50, 300, 10000):
             beam = np.full(100, exposure)
@@ -421,6 +422,19 @@ def test_temperature_retry_keeps_better_statistic():
                     for (i, first), (j, _) in zip(history, history[1:]):
                         if i == j:
                             assert result.statistic <= first + 1e-8
+                            if first - result.statistic > 1e-5:
+                                won.add(path)
+                            break
+            if temperature == 2000. and exposure == 10000:
+                settings = engine.defaults.fit(data, items, path="counts")
+                settings.instrument = "None"
+                settings.spectrum.groups[0].density = engine.Param.fixed(.0003)
+                settings.spectrum.normalization[0] = engine.Param.fixed(1.)
+                settings.spectrum.temperature = engine.Param.free(3., 1., None)
+                result = engine.fit(data, pixel, items, settings)
+                assert result.grid.level == 1 and result.statistic < .001
+                assert cases.estimate(result, "temperature").value == pytest.approx(2000., abs=.2)
+    assert won == {"counts", "transmission"}
 
 
 @pytest.mark.server(tier="slow", reason="160 joint thermometry fits")

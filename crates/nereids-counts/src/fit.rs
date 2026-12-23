@@ -255,45 +255,6 @@ fn solve<'a>(
     keep: bool,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
-    let fit = solve_once(data, calibration, config, levels, keep, control, 0)?;
-    let t = config.temperature;
-    let Some(start) =
-        temperature_restart(fit.temperature_k, fit.temperature_error, (t.lower, t.upper))
-    else {
-        return Ok(fit);
-    };
-    let used = fit.iterations;
-    if used >= control.max_iterations {
-        return Ok(fit);
-    }
-    let mut next = config.clone();
-    next.temperature.initial = start;
-    for (group, &density) in next.groups.iter_mut().zip(&fit.densities) {
-        group.density.initial = density;
-    }
-    let mut fresh = Vec::new();
-    match solve_once(data, calibration, &next, &mut fresh, keep, control, used) {
-        Ok(other)
-            if other.termination == crate::CountsTermination::Stationary
-                && other.refinement_level == fit.refinement_level
-                && 2. * (fit.half_deviance - other.half_deviance) > TEMPERATURE_GAIN =>
-        {
-            Ok(other)
-        }
-        Err(CountsError::IterationLimit(s)) if s.cancelled => Err(CountsError::IterationLimit(s)),
-        _ => Ok(fit),
-    }
-}
-
-fn solve_once<'a>(
-    data: &CountsData,
-    calibration: &Calibration,
-    config: &'a CountsConfig,
-    levels: &mut Vec<Arc<Prepared<'a>>>,
-    keep_spectra: bool,
-    control: &FitControl,
-    mut offset: usize,
-) -> Result<CountsFit, CountsError> {
     let positive = |counts: &[u64]| {
         counts
             .iter()
@@ -323,16 +284,49 @@ fn solve_once<'a>(
     if let Some(m) = &config.moderator
         && m.shape.iter().any(|p| p.free())
     {
+        // Free moderator terms can change the integration nodes even at the same level.
         return crate::calibrate::fit_moderator(
             data,
             calibration.energy_scale,
             config,
             m,
-            keep_spectra,
+            keep,
             control,
-            offset,
         );
     }
+    let fit = solve_once(data, calibration, config, levels, keep, control, None)?;
+    let t = config.temperature;
+    let Some(start) =
+        temperature_restart(fit.temperature_k, fit.temperature_error, (t.lower, t.upper))
+    else {
+        return Ok(fit);
+    };
+    if fit.iterations >= control.max_iterations {
+        return Ok(fit);
+    }
+    let retry = Some((&fit, start));
+    match solve_once(data, calibration, config, levels, keep, control, retry) {
+        Ok(other)
+            if other.termination == crate::CountsTermination::Stationary
+                && other.refinement_level == fit.refinement_level
+                && 2. * (fit.half_deviance - other.half_deviance) > TEMPERATURE_GAIN =>
+        {
+            Ok(other)
+        }
+        Err(CountsError::IterationLimit(s)) if s.cancelled => Err(CountsError::IterationLimit(s)),
+        _ => Ok(fit),
+    }
+}
+
+fn solve_once<'a>(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &'a CountsConfig,
+    levels: &mut Vec<Arc<Prepared<'a>>>,
+    keep_spectra: bool,
+    control: &FitControl,
+    retry: Option<(&CountsFit, f64)>,
+) -> Result<CountsFit, CountsError> {
     let resolved = initial_moderator(config, calibration)?;
     let calibration = resolved.as_ref().unwrap_or(calibration);
     if levels.is_empty() {
@@ -346,7 +340,15 @@ fn solve_once<'a>(
         .iter()
         .map(|p| (p.lower, p.upper))
         .collect();
+    let mut offset = 0;
     let mut level = 0;
+    if let Some((fit, temperature)) = retry {
+        offset = fit.iterations;
+        level = fit.refinement_level;
+        let n = fit.densities.len();
+        start[..n].copy_from_slice(&fit.densities);
+        start[n] = temperature;
+    }
     let observed = &data.observed();
     let (model, fit, max_grid_shift) = loop {
         let model = CountsModel::for_region(data, config, levels[level].clone())?;

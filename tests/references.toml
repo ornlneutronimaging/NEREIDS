@@ -1430,7 +1430,7 @@ source = "Rounded sample counts from a 20 eV SLBW line at 300 K and 0.00025 atom
 ["tests/test_counts.py::test_temperature_retry_keeps_better_statistic"]
 tier = "slow"
 kind = "consistency"
-source = "On one quadrature grid the final statistic cannot exceed the value at the end of the first solve, recorded by the cumulative progress callback."
+source = "At level zero the first repeated iteration marks the start of a retry. Both paths must improve at least one fit. With density and normalization fixed, the 2000 K counts spectrum has deviance below 0.001 near truth on level one."
 
 ["tests/test_counts.py::test_joint_density_temperature_coverage"]
 tier = "slow"
