@@ -281,19 +281,6 @@ fn solve<'a>(
     {
         return Err(CountsError::EmptyDensityArm("sample"));
     }
-    if let Some(m) = &config.moderator
-        && m.shape.iter().any(|p| p.free())
-    {
-        // Free moderator terms can change the integration nodes even at the same level.
-        return crate::calibrate::fit_moderator(
-            data,
-            calibration.energy_scale,
-            config,
-            m,
-            keep,
-            control,
-        );
-    }
     let fit = solve_once(data, calibration, config, levels, keep, control, None)?;
     let t = config.temperature;
     let Some(start) =
@@ -304,17 +291,32 @@ fn solve<'a>(
     if fit.iterations >= control.max_iterations {
         return Ok(fit);
     }
+    // Fitting the moderator can move integration nodes enough to mimic small gains.
+    const MODERATOR_GAIN: f64 = 1.;
+    let threshold = if fit.fitted_calibration.is_some() {
+        MODERATOR_GAIN
+    } else {
+        TEMPERATURE_GAIN
+    };
     let retry = Some((&fit, start));
     match solve_once(data, calibration, config, levels, keep, control, retry) {
         Ok(other)
             if other.termination == crate::CountsTermination::Stationary
                 && other.refinement_level == fit.refinement_level
-                && 2. * (fit.half_deviance - other.half_deviance) > TEMPERATURE_GAIN =>
+                && 2. * (fit.half_deviance - other.half_deviance) > threshold =>
         {
             Ok(other)
         }
         Err(CountsError::IterationLimit(s)) if s.cancelled => Err(CountsError::IterationLimit(s)),
         _ => Ok(fit),
+    }
+}
+
+impl CountsFit {
+    pub(crate) fn seed_temperature(&self, start: &mut [f64], temperature: f64) {
+        let n = self.densities.len();
+        start[..n].copy_from_slice(&self.densities);
+        start[n] = temperature;
     }
 }
 
@@ -327,6 +329,22 @@ fn solve_once<'a>(
     control: &FitControl,
     retry: Option<(&CountsFit, f64)>,
 ) -> Result<CountsFit, CountsError> {
+    if let Some(m) = &config.moderator
+        && m.shape.iter().any(|p| p.free())
+    {
+        let scale = calibration.energy_scale;
+        let reference = crate::Reference {
+            composition: config.groups.clone(),
+            temperature_k: config.temperature.initial,
+            t0_us: crate::Parameter::fixed(scale.t0_us),
+            flight_path_m: crate::Parameter::fixed(scale.flight_path_m),
+            kernel: crate::CalibrationKernel::Moderator(m.clone()),
+        };
+        let keep = Some(keep_spectra);
+        let (_, _, result) =
+            crate::calibrate::fit_reference(data, &reference, config, keep, control, retry)?;
+        return Ok(result.unwrap());
+    }
     let resolved = initial_moderator(config, calibration)?;
     let calibration = resolved.as_ref().unwrap_or(calibration);
     if levels.is_empty() {
@@ -345,9 +363,7 @@ fn solve_once<'a>(
     if let Some((fit, temperature)) = retry {
         offset = fit.iterations;
         level = fit.refinement_level;
-        let n = fit.densities.len();
-        start[..n].copy_from_slice(&fit.densities);
-        start[n] = temperature;
+        fit.seed_temperature(&mut start, temperature);
     }
     let observed = &data.observed();
     let (model, fit, max_grid_shift) = loop {
@@ -381,6 +397,11 @@ fn solve_once<'a>(
         let pinned = shift.is_none() && bounds.iter().any(|(lo, hi)| lo < hi);
         if !(level == 0 && pinned) && shift.is_none_or(|s| s <= 0.1) {
             break (model, fit, shift);
+        }
+        if retry.is_some() {
+            return Err(CountsError::InvalidInput(
+                "temperature retry requires a finer grid",
+            ));
         }
         if level == 3 {
             let shift = shift.unwrap();
