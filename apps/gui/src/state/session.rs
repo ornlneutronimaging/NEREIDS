@@ -174,12 +174,33 @@ pub(crate) struct CachedGroupMember {
     pub(crate) ratio: f64,
 }
 
+impl ResolutionMode {
+    pub(crate) fn project_fields(
+        &self,
+    ) -> (&'static str, Option<f64>, Option<f64>, Option<String>) {
+        match self {
+            Self::Moderator { .. } => ("moderator", None, None, None),
+            Self::Gaussian {
+                delta_t_us,
+                delta_l_m,
+            } => ("gaussian", *delta_t_us, *delta_l_m, None),
+            Self::Tabulated { path, .. } => (
+                "tabulated",
+                None,
+                None,
+                Some(path.to_string_lossy().into_owned()),
+            ),
+        }
+    }
+}
+
 impl SessionCache {
     /// Build a session cache from the current application state.
     pub(crate) fn from_state(state: &AppState) -> Option<Self> {
         if state.fitting_type.is_none() || state.data_type.is_none() {
             return None;
         }
+        let (kind, dt, dl, resolution_path) = state.resolution_mode.project_fields();
         Some(Self {
             fitting_type: state.fitting_type,
             data_type: state.data_type,
@@ -211,37 +232,18 @@ impl SessionCache {
                 ResolutionMode::Moderator { shape, grid } => Some((*shape, *grid)),
                 _ => None,
             },
-            resolution_kind: match &state.resolution_mode {
-                _ if matches!(
-                    state.transmission_settings.instrument,
-                    Some(nereids_analysis::TransmissionInstrument::NoBroadening)
-                ) =>
-                {
-                    "no_broadening".into()
-                }
-                ResolutionMode::Moderator { .. } => "moderator".into(),
-                ResolutionMode::Gaussian { .. } => "gaussian".to_string(),
-                ResolutionMode::Tabulated { .. } => "tabulated".to_string(),
+            resolution_kind: if matches!(
+                state.transmission_settings.instrument,
+                Some(nereids_analysis::TransmissionInstrument::NoBroadening)
+            ) {
+                "no_broadening".into()
+            } else {
+                kind.into()
             },
-            widths_unset: Some(match &state.resolution_mode {
-                ResolutionMode::Gaussian {
-                    delta_t_us,
-                    delta_l_m,
-                } => [delta_t_us.is_none(), delta_l_m.is_none()],
-                _ => [true, true],
-            }),
-            resolution_delta_t_us: match &state.resolution_mode {
-                ResolutionMode::Gaussian { delta_t_us, .. } => delta_t_us.unwrap_or_default(),
-                _ => 0.0,
-            },
-            resolution_delta_l_m: match &state.resolution_mode {
-                ResolutionMode::Gaussian { delta_l_m, .. } => delta_l_m.unwrap_or_default(),
-                _ => 0.0,
-            },
-            resolution_path: match &state.resolution_mode {
-                ResolutionMode::Tabulated { path, .. } => Some(path.to_string_lossy().to_string()),
-                _ => None,
-            },
+            widths_unset: Some([dt.is_none(), dl.is_none()]),
+            resolution_delta_t_us: dt.unwrap_or_default(),
+            resolution_delta_l_m: dl.unwrap_or_default(),
+            resolution_path,
             rebin_factor: state.rebin_factor,
             rebin_applied: state.rebin_applied,
             transmission_background: false,

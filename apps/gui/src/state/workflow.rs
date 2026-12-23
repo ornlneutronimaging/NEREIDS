@@ -127,7 +127,7 @@ impl ProvenanceEvent {
 /// Convert days since Unix epoch to (year, month, day).
 ///
 /// Algorithm from Howard Hinnant's `chrono`-compatible civil date conversion.
-fn days_to_civil(days: u64) -> (i32, u32, u32) {
+pub(crate) fn days_to_civil(days: u64) -> (i32, u32, u32) {
     let z = days as i64 + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
     let doe = (z - era * 146097) as u64;

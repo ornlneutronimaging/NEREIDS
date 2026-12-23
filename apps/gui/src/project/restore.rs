@@ -23,25 +23,11 @@ pub(super) fn state_from_snapshot(
     state.unweighted = snap.unweighted;
 
     state.is_saving = false;
+    state.clear_loaded_results();
 
-    state.counts_spatial = None;
-    state.counts_pixel = None;
-    state.spatial_result = None;
-    state.pixel_fit_result = None;
-    state.last_fit_feedback = None;
-    state.preparation_error = None;
-    state.normalized = None;
-    state.energies = None;
-    state.preview_image = None;
-    state.tile_display.clear();
     state.sample_data = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
-    state.axis.values.clear();
-    state.dead_pixels = None;
-    state.file_dead_pixels = None;
-    state.detected_dead_pixels = None;
-    state.detected_total = None;
     state.fm_spectrum = None;
     state.fm_provenance = None;
     state.fm_per_isotope_spectra.clear();
@@ -64,8 +50,6 @@ pub(super) fn state_from_snapshot(
 
     state.uncertainties = None;
     state.results_tab = 0;
-    state.map_cursor = None;
-    state.selected_pixel = None;
     state.target = crate::guided::analyze::Selection::Pixel;
     state.nexus_metadata = None;
     state.nexus_probe_error = None;
@@ -79,8 +63,6 @@ pub(super) fn state_from_snapshot(
     state.input_mode = if snap.input_mode.is_empty() {
         match (snap.data_type.as_str(), snap.hdf5_path.is_some()) {
             ("events", true) => InputMode::Hdf5Event,
-            ("events", false) => InputMode::TiffPair,
-            ("pre_normalized", _) => InputMode::TiffPair,
             ("transmission", _) => InputMode::TransmissionTiff,
             _ => InputMode::TiffPair,
         }
@@ -127,28 +109,24 @@ pub(super) fn state_from_snapshot(
 
     let endf_cache: HashMap<String, ResonanceData> = snap.endf_cache.into_iter().collect();
 
-    let n_iso = snap
-        .isotope_z
-        .len()
-        .min(snap.isotope_a.len())
-        .min(snap.isotope_symbol.len());
-    state.isotope_entries = (0..n_iso)
-        .map(|i| {
-            let symbol = snap.isotope_symbol[i].clone();
-            let rd = endf_cache.get(&symbol).cloned();
-            let status = if rd.is_some() {
-                EndfStatus::Loaded
-            } else {
-                EndfStatus::Pending
-            };
+    let cached = |symbol: &str| match endf_cache.get(symbol) {
+        Some(data) => (EndfStatus::Loaded, Some(Arc::new(data.clone()))),
+        None => (EndfStatus::Pending, None),
+    };
+    state.isotope_entries = snap
+        .isotope_symbol
+        .into_iter()
+        .enumerate()
+        .map(|(i, symbol)| {
+            let (endf_status, resonance_data) = cached(&symbol);
             IsotopeEntry {
                 z: snap.isotope_z[i],
                 a: snap.isotope_a[i],
                 symbol,
-                initial_density: snap.isotope_density.get(i).copied().unwrap_or(0.0),
-                resonance_data: rd.map(Arc::new),
-                enabled: snap.isotope_enabled.get(i).copied().unwrap_or(true),
-                endf_status: status,
+                initial_density: snap.isotope_density[i],
+                enabled: snap.isotope_enabled[i],
+                resonance_data,
+                endf_status,
             }
         })
         .collect();
@@ -159,18 +137,14 @@ pub(super) fn state_from_snapshot(
         let members = composition
             .into_iter()
             .map(|m: nereids_io::project::ProjectMember| {
-                let rd = endf_cache.get(&m.symbol).cloned();
+                let (endf_status, resonance_data) = cached(&m.symbol);
                 GroupMemberState {
                     z: m.z.unwrap_or(snap.isotope_group_z[i]),
                     a: m.a,
                     symbol: m.symbol,
                     ratio: m.ratio,
-                    endf_status: if rd.is_some() {
-                        EndfStatus::Loaded
-                    } else {
-                        EndfStatus::Pending
-                    },
-                    resonance_data: rd.map(Arc::new),
+                    endf_status,
+                    resonance_data,
                 }
             })
             .collect();
@@ -180,7 +154,7 @@ pub(super) fn state_from_snapshot(
             name: snap.isotope_group_names[i].clone(),
             members,
             initial_density: snap.isotope_group_density[i],
-            enabled: snap.isotope_group_enabled.get(i).copied().unwrap_or(true),
+            enabled: snap.isotope_group_enabled[i],
         });
     }
 
@@ -326,7 +300,6 @@ pub(super) fn state_from_snapshot(
             .collect()
     };
     state.rois = regions(&snap.rois);
-    state.selected_roi = None;
 
     state.axis.unit = match snap.spectrum_unit.as_str() {
         "energy_ev" => SpectrumUnit::EnergyEv,
@@ -345,49 +318,22 @@ pub(super) fn state_from_snapshot(
     state.rebin_applied = snap.rebin_applied;
 
     let mut missing = Vec::new();
-    state.sample_path = snap.sample_path.map(|s| {
-        let p = PathBuf::from(&s);
-        if !p.exists() {
+    let mut linked = |s: String| {
+        let path = PathBuf::from(&s);
+        if !path.exists() {
             missing.push(s);
         }
-        p
-    });
-    state.open_beam_path = snap.open_beam_path.map(|s| {
-        let p = PathBuf::from(&s);
-        if !p.exists() {
-            missing.push(s);
-        }
-        p
-    });
-    state.spectrum_path = snap.spectrum_path.map(|s| {
-        let p = PathBuf::from(&s);
-        if !p.exists() {
-            missing.push(s);
-        }
-        p
-    });
-    state.hdf5_path = snap.hdf5_path.map(|s| {
-        let p = PathBuf::from(&s);
-        if !p.exists() {
-            missing.push(s);
-        }
-        p
-    });
-    state.hdf5_ob_path = snap.hdf5_ob_path.map(|s| {
-        let p = PathBuf::from(&s);
-        if !p.exists() {
-            missing.push(s);
-        }
-        p
-    });
+        path
+    };
+    state.sample_path = snap.sample_path.map(&mut linked);
+    state.open_beam_path = snap.open_beam_path.map(&mut linked);
+    state.spectrum_path = snap.spectrum_path.map(&mut linked);
+    state.hdf5_path = snap.hdf5_path.map(&mut linked);
+    state.hdf5_ob_path = snap.hdf5_ob_path.map(&mut linked);
 
     if snap.data_mode == "embedded" {
-        if let Some(data) = snap.sample_data {
-            state.sample_data = Some(Arc::new(data));
-        }
-        if let Some(data) = snap.open_beam_data {
-            state.open_beam_data = Some(Arc::new(data));
-        }
+        state.sample_data = snap.sample_data.map(Arc::new);
+        state.open_beam_data = snap.open_beam_data.map(Arc::new);
         if let Some(data) = snap.spectrum_values {
             state.axis.values = data;
             if state.open_beam_data.is_some() && state.axis.unit == SpectrumUnit::TofMicroseconds {
@@ -440,36 +386,20 @@ pub(super) fn state_from_snapshot(
         let s = n.transmission.shape();
         (s[1], s[2])
     });
-    let mut declared = snap.dead_pixels;
-    let mut detected = snap.detected_dead_pixels;
-    if let Some(dims) = expected_dims {
-        if let Some(ref m) = declared
-            && m.dim() != dims
-        {
-            mask_notices.push(format!(
-                "restored declared pixel mask {} does not match the \
-                 restored transmission geometry {}; declared mask \
-                 dropped",
-                q::dimensions(m.shape()),
-                q::dimensions(&[dims.0, dims.1])
-            ));
-            declared = None;
-        }
-        if let Some(ref m) = detected
-            && m.dim() != dims
-        {
-            mask_notices.push(format!(
-                "restored detected pixel mask {} does not match the \
-                 restored transmission geometry {}; detected mask \
-                 dropped",
-                q::dimensions(m.shape()),
-                q::dimensions(&[dims.0, dims.1])
-            ));
-            detected = None;
-        }
-    }
-    state.file_dead_pixels = declared;
-
+    let mut restore_mask = |kind: &str, mask: Option<ndarray::Array2<bool>>| {
+        mask.filter(|m| {
+            if let Some(dims) = expected_dims && m.dim() != dims {
+                mask_notices.push(format!(
+                    "restored {kind} pixel mask {} does not match the restored transmission geometry {}; {kind} mask dropped",
+                    q::dimensions(m.shape()), q::dimensions(&[dims.0, dims.1])
+                ));
+                return false;
+            }
+            true
+        })
+    };
+    state.file_dead_pixels = restore_mask("declared", snap.dead_pixels);
+    let detected = restore_mask("detected", snap.detected_dead_pixels);
     if let Some(notice) = state.set_detected_dead_pixels(detected) {
         mask_notices.push(notice);
     }
@@ -533,36 +463,25 @@ pub(super) fn state_from_snapshot(
             .unwrap_or_else(|| ndarray::Array2::from_elem((1, 1), false));
         let result = MapDisplay {
             rois: regions(snap.reports.map_rois.as_deref().unwrap_or(&snap.rois)),
-            report: None,
             density_maps,
             uncertainty_maps,
             chi_squared_map,
             converged_map,
-            grid: Default::default(),
-            termination_map: Default::default(),
             temperature_map: snap.temperature_map,
             temperature_uncertainty_map: snap.temperature_uncertainty_map,
-            isotope_labels: snap.result_isotope_labels.unwrap_or_else(|| {
-                state
-                    .isotope_entries
-                    .iter()
-                    .filter(|e| e.enabled && e.resonance_data.is_some())
-                    .map(|e| e.symbol.clone())
-                    .collect()
-            }),
-
+            isotope_labels: snap
+                .result_isotope_labels
+                .unwrap_or_else(|| loaded_labels(state)),
             anorm_map: snap.anorm_map,
             background_maps: snap.background_maps,
 
-            energy_scale_flight_path_m: None,
-
             baseline_global: snap.baseline_global,
             baseline_e_ref_ev: snap.baseline_e_ref_ev,
-            baseline_maps: snap.baseline_maps.clone(),
-            warnings: Vec::new(),
+            baseline_maps: snap.baseline_maps,
             n_converged: snap.n_converged.unwrap_or(0),
             n_total: snap.n_total.unwrap_or(0),
             n_failed: snap.n_failed.unwrap_or(0),
+            ..Default::default()
         };
         state.init_tile_display(n_maps);
         state.spatial_result = Some(Arc::new(result));
@@ -571,31 +490,25 @@ pub(super) fn state_from_snapshot(
     if let Some(densities) = snap.single_fit_densities {
         let uncertainties = snap.single_fit_uncertainties;
         let result = crate::fit_display::SpectrumDisplay {
-            report: None,
             densities,
             uncertainties,
             reduced_chi_squared: snap.single_fit_chi_squared.unwrap_or(f64::NAN),
             converged: snap.single_fit_converged.unwrap_or(false),
             iterations: snap.single_fit_iterations.unwrap_or(0),
-            grid: None,
-            termination: None,
             temperature_k: snap.single_fit_temperature,
             temperature_k_unc: snap.single_fit_temperature_unc,
             anorm: snap.single_fit_anorm.unwrap_or(1.0),
             background: snap.single_fit_background.unwrap_or([0.0, 0.0, 0.0]),
 
-            energy_scale_flight_path_m: None,
-
             baseline: snap.single_fit_baseline,
             baseline_e_ref_ev: snap.single_fit_baseline_e_ref_ev,
-            warnings: Vec::new(),
+            ..Default::default()
         };
 
-        if let Some(ref labels) = snap.single_fit_labels {
-            let fb_densities: Vec<(String, f64)> = labels
-                .iter()
-                .zip(result.densities.iter())
-                .map(|(s, &d)| (s.clone(), d))
+        if let Some(labels) = snap.single_fit_labels {
+            let fb_densities = labels
+                .into_iter()
+                .zip(result.densities.iter().copied())
                 .collect();
             let summary = if result.converged {
                 let counts = state.fit_input == crate::state::FitInput::RawCounts;

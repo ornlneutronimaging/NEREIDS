@@ -12,20 +12,8 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         Some(DataType::Transmission) => "transmission",
         None => "unknown",
     };
-    let (resolution_kind, delta_t_us, delta_l_m, tabulated_path) = match &state.resolution_mode {
-        ResolutionMode::Moderator { .. } => ("moderator", None, None, None),
-        ResolutionMode::Gaussian {
-            delta_t_us: dt,
-            delta_l_m: dl,
-        } => ("gaussian", *dt, *dl, None),
-        ResolutionMode::Tabulated { path, .. } => (
-            "tabulated",
-            None,
-            None,
-            Some(path.to_string_lossy().into_owned()),
-        ),
-    };
-
+    let (resolution_kind, delta_t_us, delta_l_m, tabulated_path) =
+        state.resolution_mode.project_fields();
     let regions = |rois: &[RoiSelection]| {
         rois.iter()
             .map(|r| {
@@ -38,67 +26,6 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             })
             .collect()
     };
-
-    let n_iso = state.isotope_entries.len();
-    let mut isotope_z = Vec::with_capacity(n_iso);
-    let mut isotope_a = Vec::with_capacity(n_iso);
-    let mut isotope_symbol = Vec::with_capacity(n_iso);
-    let mut isotope_density = Vec::with_capacity(n_iso);
-    let mut isotope_enabled = Vec::with_capacity(n_iso);
-    for entry in &state.isotope_entries {
-        isotope_z.push(entry.z);
-        isotope_a.push(entry.a);
-        isotope_symbol.push(entry.symbol.clone());
-        isotope_density.push(entry.initial_density);
-        isotope_enabled.push(entry.enabled);
-    }
-
-    let isotope_group_z: Vec<u32> = state.isotope_groups.iter().map(|g| g.z).collect();
-    let isotope_group_names: Vec<String> = state
-        .isotope_groups
-        .iter()
-        .map(|g| g.name.clone())
-        .collect();
-    let isotope_group_members_json: Vec<String> = state
-        .isotope_groups
-        .iter()
-        .map(|g| {
-            let mut members: Vec<serde_json::Value> = g
-                .members
-                .iter()
-                .filter(|m| m.ratio.is_finite())
-                .map(|m| serde_json::json!({"z": m.z,"a": m.a, "symbol": m.symbol, "ratio": m.ratio}))
-                .collect();
-            if let (Some(first), Some(subset)) = (members.first_mut(), &g.subset) {
-                first["subset"] = serde_json::json!(subset);
-            }
-            serde_json::to_string(&members).unwrap_or_else(|_| "[]".to_string())
-        })
-        .collect();
-    let isotope_group_density: Vec<f64> = state
-        .isotope_groups
-        .iter()
-        .map(|g| g.initial_density)
-        .collect();
-    let isotope_group_enabled: Vec<bool> = state.isotope_groups.iter().map(|g| g.enabled).collect();
-
-    let mut endf_cache: Vec<(String, nereids_endf::resonance::ResonanceData)> = state
-        .isotope_entries
-        .iter()
-        .filter_map(|e| {
-            e.resonance_data
-                .as_ref()
-                .map(|rd| (e.symbol.clone(), rd.as_ref().clone()))
-        })
-        .collect();
-
-    for group in &state.isotope_groups {
-        for member in &group.members {
-            if let Some(ref rd) = member.resonance_data {
-                endf_cache.push((member.symbol.clone(), rd.as_ref().clone()));
-            }
-        }
-    }
 
     let normalized = state
         .normalized
@@ -123,8 +50,6 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             )
         })
         .collect();
-
-    let endf_library_name = library_name(state.endf_library).to_string();
 
     let spectrum_unit = match state.axis.unit {
         SpectrumUnit::TofMicroseconds => "tof_us",
@@ -162,7 +87,6 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             .then(|| state.spectrum_values().cloned())
             .flatten(),
         temperature_model: state.temperature_model.clone(),
-        load_notice: None,
         schema_version: PROJECT_SCHEMA_VERSION.to_string(),
         created_utc: chrono_utc_now(),
         software_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -173,16 +97,6 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
         proton_charge_ob: state.proton_charge_ob.unwrap_or_default(),
         exposure_entered: Some(state.exposure_entered()),
-        isotope_z,
-        isotope_a,
-        isotope_symbol,
-        isotope_density,
-        isotope_enabled,
-        isotope_group_z,
-        isotope_group_names,
-        isotope_group_members_json,
-        isotope_group_density,
-        isotope_group_enabled,
         input_mode: match state.input_mode {
             InputMode::TiffPair => "tiff_pair",
             InputMode::TransmissionTiff => "transmission_tiff",
@@ -217,7 +131,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         delta_l_m,
         tabulated_path,
         rois: regions(&state.rois),
-        endf_library: endf_library_name,
+        endf_library: library_name(state.endf_library).into(),
         data_mode: "linked".into(),
         sample_path: path(&state.sample_path),
         open_beam_path: path(&state.open_beam_path),
@@ -228,9 +142,6 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         spectrum_kind: spectrum_kind.into(),
         rebin_factor: state.rebin_factor.min(u32::MAX as usize) as u32,
         rebin_applied: state.rebin_applied,
-        sample_data: None,
-        open_beam_data: None,
-        spectrum_values: None,
         normalized,
         normalized_uncertainty,
         energies: state.energies.clone(),
@@ -238,11 +149,46 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         dead_pixels: state.file_dead_pixels.clone(),
 
         detected_dead_pixels: state.detected_dead_pixels.clone(),
-        endf_cache,
-        endf_cache_notices: Vec::new(),
         provenance,
         ..Default::default()
     };
+    let mut cache = |symbol: &String, data: &Option<Arc<ResonanceData>>| {
+        if let Some(data) = data {
+            snapshot
+                .endf_cache
+                .push((symbol.clone(), data.as_ref().clone()));
+        }
+    };
+    for e in &state.isotope_entries {
+        snapshot.isotope_z.push(e.z);
+        snapshot.isotope_a.push(e.a);
+        snapshot.isotope_symbol.push(e.symbol.clone());
+        snapshot.isotope_density.push(e.initial_density);
+        snapshot.isotope_enabled.push(e.enabled);
+        cache(&e.symbol, &e.resonance_data);
+    }
+    for g in &state.isotope_groups {
+        snapshot.isotope_group_z.push(g.z);
+        snapshot.isotope_group_names.push(g.name.clone());
+        snapshot.isotope_group_density.push(g.initial_density);
+        snapshot.isotope_group_enabled.push(g.enabled);
+        let mut members = Vec::new();
+        for m in &g.members {
+            cache(&m.symbol, &m.resonance_data);
+            if m.ratio.is_finite() {
+                members.push(
+                    serde_json::json!({"z": m.z, "a": m.a, "symbol": m.symbol, "ratio": m.ratio}),
+                );
+            }
+        }
+        if let (Some(first), Some(subset)) = (members.first_mut(), &g.subset) {
+            first["subset"] = serde_json::json!(subset);
+        }
+        snapshot
+            .isotope_group_members_json
+            .push(serde_json::to_string(&members).unwrap_or_else(|_| "[]".into()));
+    }
+
     if let Some(sr) = state.spatial_result.as_ref().filter(|s| s.report.is_none()) {
         snapshot.density_maps = Some(sr.density_maps.clone());
         snapshot.uncertainty_maps = Some(sr.uncertainty_maps.clone());
@@ -272,12 +218,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             Some(fb) if fb.densities.len() == pfr.densities.len() && !fb.densities.is_empty() => {
                 fb.densities.iter().map(|(s, _)| s.clone()).collect()
             }
-            _ => state
-                .isotope_entries
-                .iter()
-                .filter(|e| e.enabled && e.resonance_data.is_some())
-                .map(|e| e.symbol.clone())
-                .collect(),
+            _ => loaded_labels(state),
         };
         snapshot.single_fit_densities = Some(pfr.densities.clone());
         snapshot.single_fit_uncertainties = pfr.uncertainties.clone();
