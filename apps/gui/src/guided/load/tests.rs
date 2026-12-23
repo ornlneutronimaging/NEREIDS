@@ -631,6 +631,12 @@ pub(crate) fn acquisition_changes(
             .iter()
             .any(|n| n.summary.contains("calibration cleared"))
     );
+    let mut edit = crate::jobs::snapshot(&transfer)();
+    edit.set_response(Some(false));
+    assert_eq!(
+        edit.notices.latest.summary,
+        "Reference calibration cleared."
+    );
     set_attr("tof_offset_ns", 0.);
     pick(&mut transfer, DialogIntent::OpenData, &histogram);
     assert_eq!(transfer.acquisition_geometry().time_zero_us, Some(0.));

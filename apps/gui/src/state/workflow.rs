@@ -123,13 +123,11 @@ impl AppState {
     pub(crate) fn set_response(&mut self, enabled: Option<bool>) {
         if self.calibration.is_some() {
             self.clear_calibration();
-            if self.normalized.is_none() || self.energies.is_some() {
-                self.notices.warn(
-                    "Reference calibration cleared.",
-                    "Calibrate again to use a reference with this response.".into(),
-                    crate::notice::Action::Review,
-                );
-            }
+            self.notices.warn(
+                "Reference calibration cleared.",
+                "Calibrate again to use a reference with this response.".into(),
+                crate::notice::Action::Review,
+            );
         }
         self.resolution_enabled = enabled == Some(true);
         let instrument = match enabled {
