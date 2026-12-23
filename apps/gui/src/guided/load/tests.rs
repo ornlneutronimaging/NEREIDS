@@ -82,31 +82,17 @@ fn open_beam_grid_in_either_load_order() {
             reopened.notices.latest.detail
         );
         assert_eq!(reopened.dead_pixels, expected);
-        let mut snap = crate::project::snapshot_from_state(&state);
-        let extra = ndarray::arr2(&[[false, false], [false, true]]);
-        for combined in [
-            None,
-            Some(ndarray::Array2::from_elem((1, 1), true)),
-            Some(extra.clone()),
-        ] {
-            let mut union = state.dead_pixels.clone().unwrap();
-            if combined.as_ref() == Some(&extra) {
-                union[[1, 1]] = true;
-            }
-            snap.dead_pixels = combined;
-            nereids_io::project::save_project(&file, &snap).unwrap();
-            crate::project::load_project_from_path(&mut reopened, &file);
-            crate::jobs::wait(&mut reopened);
-            assert_eq!(reopened.dead_pixels, Some(union));
-            assert!(reopened.beam_dead_pixels.is_none());
-            assert!(
-                reopened
-                    .notices
-                    .latest
-                    .detail
-                    .contains("usable pixel exclusions")
-            );
-        }
+        hdf5::File::open_rw(&file)
+            .unwrap()
+            .dataset("intermediate/beam_dead_pixels")
+            .unwrap()
+            .write_raw(&[0u8; 4])
+            .unwrap();
+        crate::project::load_project_from_path(&mut reopened, &file);
+        crate::jobs::wait(&mut reopened);
+        assert_eq!(reopened.dead_pixels, state.dead_pixels);
+        assert_eq!(reopened.file_dead_pixels, state.dead_pixels);
+        assert!(reopened.beam_dead_pixels.is_none());
     }
     let mut session = AppState {
         input_mode: InputMode::Hdf5Histogram,
