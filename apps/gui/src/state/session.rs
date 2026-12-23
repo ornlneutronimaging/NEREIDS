@@ -47,6 +47,8 @@ pub(crate) struct SessionCache {
     pub(crate) proton_charge_ob: f64,
     #[serde(default)]
     exposure_entered: Option<bool>,
+    #[serde(default)]
+    exposure_beam: Option<PathBuf>,
     /// Isotope list: (z, a, symbol, density, enabled).
     pub(crate) isotopes: Vec<CachedIsotope>,
     /// Selected ENDF library name.
@@ -227,6 +229,7 @@ impl SessionCache {
             proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
             proton_charge_ob: state.proton_charge_ob.unwrap_or_default(),
             exposure_entered: Some(state.exposure_entered()),
+            exposure_beam: state.beam_source().cloned(),
             isotopes: state
                 .isotope_entries
                 .iter()
@@ -297,6 +300,7 @@ impl SessionCache {
     /// Apply cached settings to app state (restores pipeline + config).
     pub(crate) fn apply_to(&self, state: &mut AppState) {
         state.reference_source = self.reference_source.clone();
+        state.exposure_beam = self.exposure_beam.clone();
         (state.reference, state.reference_groups) = self.reference.clone().unwrap_or_default();
         let reference = (self.reference.is_none()
             && (!self.isotopes.is_empty() || !self.isotope_groups.is_empty()))

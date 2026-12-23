@@ -38,7 +38,6 @@ pub(crate) fn choose_sample(state: &mut AppState) {
 
 fn select_kind(state: &mut AppState, kind: InputMode) {
     state.cached_session = None;
-    state.clear_exposure();
     state.applied_event_params = None;
     state.invalidate_results();
     state.target = super::analyze::Selection::Pixel;
@@ -98,6 +97,10 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         );
         return;
     }
+    let previous = state
+        .measurement()
+        .or_else(|| state.reference_source.clone());
+    state.exposure_beam = state.beam_source().cloned();
     if tiff {
         let transmission = name.contains("transmission") || name.contains("normalized");
         select_kind(
@@ -134,6 +137,11 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
             load_hdf5_histogram(state);
         }
     }
+    if previous != state.measurement()
+        && state.notices.latest.severity != crate::notice::Severity::Error
+    {
+        state.clear_exposure();
+    }
     state.guided_step = GuidedStep::Load;
 }
 
@@ -159,6 +167,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             let name = KINDS.iter().find(|(k, _)| *k == kind).unwrap().1;
             crate::edits::replace(state, format!("switch to {name}"), move |state| {
                 state.kind_override = Some(kind);
+                state.clear_exposure();
                 select_kind(state, kind);
                 state.reset_data_pauses();
                 state.history = Default::default();
@@ -637,27 +646,29 @@ use tiff::on_tiff_sample_picked;
 pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked};
 
 pub(super) fn record_geometry(state: &mut AppState, data: &nereids_io::nexus::NexusHistogramData) {
-    if state.calibration.is_none() && state.project_file_path.is_none() {
-        if let Some(path) = data.flight_path_m.filter(|v| v.is_finite() && *v > 0.) {
-            state.geometry.flight_path_m = Some(path);
-        }
-        state.geometry.time_zero_us =
-            nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
-        state.file_geometry = state.geometry;
+    if state.project_file_path.is_none() {
+        let baseline = state.before_calibration.unwrap_or(state.geometry);
+        let path = data.flight_path_m.or(baseline.flight_path_m);
+        let origin = nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+        file_geometry(state, path, origin);
     }
 }
 
 fn reset_nexus_flight_path(state: &mut AppState) {
+    let path = state.nexus_metadata.as_ref().and_then(|m| m.flight_path_m);
+    file_geometry(state, path, None);
+}
+
+fn file_geometry(state: &mut AppState, path: Option<f64>, origin: Option<f64>) {
+    state.file_geometry = nereids_analysis::Geometry {
+        flight_path_m: path.filter(|p| p.is_finite() && *p > 0.),
+        time_zero_us: origin,
+    };
     if state.calibration.is_some() {
-        return;
+        state.before_calibration = Some(state.file_geometry);
+    } else {
+        state.geometry = state.file_geometry;
     }
-    state.geometry.time_zero_us = None;
-    state.geometry.flight_path_m = state
-        .nexus_metadata
-        .as_ref()
-        .and_then(|m| m.flight_path_m)
-        .filter(|p| p.is_finite() && *p > 0.);
-    state.file_geometry = state.geometry;
 }
 
 /// Sample NeXus/HDF5 file picked: reset derived state, probe the file,
@@ -795,4 +806,4 @@ fn validate_open_beam(state: &mut AppState) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

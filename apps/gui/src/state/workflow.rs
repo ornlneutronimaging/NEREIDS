@@ -41,13 +41,6 @@ pub(crate) enum FitInput {
 }
 
 impl AppState {
-    pub(crate) fn clear_calibration(&mut self) {
-        self.calibration_report = None;
-        self.calibration = None;
-        self.notices
-            .clear_where(|n| n.action == Some(crate::notice::Action::Calibration));
-    }
-
     pub(crate) fn reference_for(
         &self,
         panel: &nereids_analysis::FitSettings,
@@ -84,16 +77,42 @@ impl AppState {
         }
     }
 
+    pub(crate) fn beam_source(&self) -> Option<&PathBuf> {
+        self.open_beam_path
+            .as_ref()
+            .or(self.hdf5_ob_path.as_ref())
+            .or(self.exposure_beam.as_ref())
+    }
+
     pub(crate) fn clear_exposure(&mut self) {
+        self.exposure_beam = None;
+        if self.exposure_entered() {
+            self.notices.warn(
+                "The sample or open beam changed.",
+                "Enter both proton charges or the exposure ratio again in Normalize.".into(),
+                crate::notice::Action::Inputs,
+            );
+        }
         self.proton_charge_sample = None;
         self.proton_charge_ob = None;
         self.counts_charge_ratio_override = None;
     }
 
-    pub(crate) fn set_response(&mut self, enabled: Option<bool>) {
-        self.before_calibration = None;
+    pub(crate) fn clear_calibration(&mut self) {
+        if let Some(geometry) = self.before_calibration.take() {
+            self.geometry = geometry;
+        }
         self.calibration = None;
         self.calibration_report = None;
+        self.notices
+            .clear_where(|n| n.action == Some(crate::notice::Action::Calibration));
+        crate::guided::normalize::beamline_changed(self);
+    }
+
+    pub(crate) fn set_response(&mut self, enabled: Option<bool>) {
+        if self.calibration.is_some() {
+            self.clear_calibration();
+        }
         self.resolution_enabled = enabled == Some(true);
         let instrument = match enabled {
             Some(true) => self.resolution_mode.instrument(),

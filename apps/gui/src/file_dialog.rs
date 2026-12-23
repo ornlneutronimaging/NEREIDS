@@ -661,9 +661,7 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
     let run = move |s: &mut AppState| {
         crate::jobs::start(s, op, move |state| {
             use crate::guided::load;
-            if op == Op::Beam {
-                state.clear_exposure();
-            }
+            let new_beam = op == Op::Beam && state.beam_source() != Some(&path);
             match intent {
                 OpenData => load::recognize(state, path),
                 Uncertainties => load::uncertainties(state, path),
@@ -696,6 +694,9 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
             {
                 load::load_all_data(state);
             }
+            if new_beam && state.notices.latest.severity != crate::notice::Severity::Error {
+                state.clear_exposure();
+            }
         })
     };
     if replace && op == Op::Uncertainty {
@@ -720,7 +721,11 @@ pub(crate) fn on_resolution_file_picked(
 ) {
     use crate::state::ResolutionMode;
 
-    let Ok(flight_path_m) = state.require_flight_path() else {
+    let geometry = match target {
+        ResolutionTarget::Configure => state.before_calibration.unwrap_or(state.geometry),
+        _ => state.geometry,
+    };
+    let Some(flight_path_m) = geometry.flight_path_m.filter(|p| p.is_finite() && *p > 0.) else {
         state.notices.analysis(
             crate::notice::Operation::Pulse,
             nereids_analysis::AnalysisError::Geometry(

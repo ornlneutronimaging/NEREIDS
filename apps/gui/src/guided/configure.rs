@@ -64,7 +64,6 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         if previous_beamline != state.geometry {
             state.before_calibration = None;
             state.clear_calibration();
-            super::normalize::beamline_changed(state);
         }
     });
     let prev_lib = state.endf_library;

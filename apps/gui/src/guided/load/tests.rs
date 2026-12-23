@@ -201,7 +201,6 @@ fn reference_measurement(dir: &std::path::Path) {
     assert!(!resumed.rebin_applied);
     assert_eq!(resumed.reference, state.reference);
     let mut resumed = crate::state::resume_session(&saved);
-    acquisition_changes(dir, &other);
     on_hdf5_sample_picked(&mut resumed, other);
     load_hdf5_histogram(&mut resumed);
     assert_eq!(resumed.sample_data.as_ref().unwrap().dim().0, 16);
@@ -238,6 +237,40 @@ fn estimator_for_pair(dir: &std::path::Path) {
         crate::panel_settings::initialize(&mut state);
         if value == 100.5 {
             use crate::notice::Operation;
+            let mut switched = crate::jobs::snapshot(&state)();
+            for (beam, free, window) in [
+                ("whole.tif", false, (2., 5.)),
+                ("fraction.tif", true, (1., 4.)),
+            ] {
+                on_tiff_open_beam_picked(
+                    &mut switched,
+                    stack(beam, if free { 100.5 } else { 100. }),
+                );
+                crate::jobs::start(&mut switched, Operation::Beam, load_all_data);
+                crate::jobs::wait(&mut switched);
+                switched.temperature_k = Some(333.);
+                switched.fit_temperature = free;
+                switched.fit_energy_range = Some(window);
+            }
+            let saved = crate::state::SessionCache::from_state(&switched).unwrap();
+            let mut resumed = crate::state::resume_session(&saved);
+            recognize(&mut resumed, dir.join("sample.tif"));
+            on_spectrum_picked(&mut resumed, axis.clone());
+            on_tiff_open_beam_picked(&mut resumed, dir.join("whole.tif"));
+            crate::jobs::start(&mut resumed, Operation::Tiff, load_all_data);
+            crate::jobs::wait(&mut resumed);
+            let counts = crate::panel_settings::counts(&resumed).spectrum;
+            let ratios = crate::panel_settings::transmission(&resumed).spectrum;
+            assert_eq!(
+                counts.temperature,
+                Some(nereids_analysis::Param::Fixed(333.))
+            );
+            assert_eq!(counts.energy_range_ev, Some((2., 5.)));
+            assert!(matches!(
+                ratios.temperature,
+                Some(nereids_analysis::Param::Free { start: 333., .. })
+            ));
+            assert_eq!(ratios.energy_range_ev, Some((1., 4.)));
             state.reference.temperature_k = Some(333.);
             let linked = dir.join("linked.nrd.h5");
             crate::project::on_save_project_picked(
@@ -365,7 +398,12 @@ fn estimator_for_pair(dir: &std::path::Path) {
     }
 }
 
-fn acquisition_changes(dir: &std::path::Path, input: &std::path::Path) {
+pub(crate) fn acquisition_changes(
+    dir: &std::path::Path,
+    calibrated: &AppState,
+    replaced: &AppState,
+) {
+    let input: &std::path::Path = &crate::walkthrough::copy_fixture(dir, "missing-flight-path.h5");
     use crate::file_dialog::DialogIntent;
     let mut state = AppState::default();
     let pick = |s: &mut AppState, intent, path: &std::path::Path| {
@@ -375,7 +413,7 @@ fn acquisition_changes(dir: &std::path::Path, input: &std::path::Path) {
             accept(s);
         }
         crate::jobs::wait(s);
-        assert!(!s.load_error, "{}", s.notices.latest.detail);
+        assert_eq!(s.load_error, !path.exists(), "{}", s.notices.latest.detail);
     };
     pick(&mut state, DialogIntent::OpenData, input);
     let sample = state.sample_data.clone().unwrap();
@@ -392,10 +430,45 @@ fn acquisition_changes(dir: &std::path::Path, input: &std::path::Path) {
         };
         pick(&mut state, beam, &path);
         assert!(state.open_beam_data.is_some() && !state.exposure_entered());
+        assert!(state.notices.latest.detail.contains("proton charges"));
         assert!(Arc::ptr_eq(&sample, state.sample_data.as_ref().unwrap()));
         assert_eq!(state.geometry.flight_path_m, Some(19.));
     }
     state.counts_charge_ratio_override = Some(2.);
+    let beam = state.hdf5_ob_path.clone().unwrap();
+    let attach = |s: &mut AppState| {
+        pick(
+            s,
+            DialogIntent::Hdf5OpenBeam {
+                mode: s.input_mode,
+                event_params: s.draft_binning(),
+            },
+            &beam,
+        )
+    };
+    state.proton_charge_sample = Some(3.);
+    state.proton_charge_ob = Some(2.);
+    attach(&mut state);
+    for resume in [false, true] {
+        if resume {
+            state = crate::state::resume_session(
+                &crate::state::SessionCache::from_state(&state).unwrap(),
+            );
+        }
+        pick(&mut state, DialogIntent::OpenData, input);
+        attach(&mut state);
+        assert_eq!(state.proton_charge_sample, Some(3.));
+        assert_eq!(state.proton_charge_ob, Some(2.));
+        assert_eq!(state.counts_charge_ratio_override, Some(2.));
+    }
+    let missing = DialogIntent::Hdf5OpenBeam {
+        mode: state.input_mode,
+        event_params: state.draft_binning(),
+    };
+    pick(&mut state, missing, &dir.join("missing-beam.h5"));
+    assert!(state.notices.latest.severity == crate::notice::Severity::Error);
+    assert_eq!(state.hdf5_ob_path.as_ref(), Some(&beam));
+    assert_eq!(state.counts_charge_ratio_override, Some(2.));
     clear_beam(&mut state);
     assert!(!state.exposure_entered());
     state.kind_override = Some(InputMode::Hdf5Event);
@@ -416,6 +489,10 @@ fn acquisition_changes(dir: &std::path::Path, input: &std::path::Path) {
                     .unwrap();
             }
         }
+        if length == 20. {
+            state = crate::jobs::snapshot(calibrated)();
+            state.kind_override = Some(InputMode::Hdf5Event);
+        }
         state.counts_charge_ratio_override = Some(2.);
         pick(&mut state, DialogIntent::OpenData, &events);
         assert!(!state.exposure_entered());
@@ -432,6 +509,19 @@ fn acquisition_changes(dir: &std::path::Path, input: &std::path::Path) {
             );
             crate::jobs::wait(&mut state);
             assert_eq!(state.sample_data.as_ref().unwrap().dim().0, bins);
+            if state.calibration.is_some() {
+                assert_eq!(state.geometry, calibrated.geometry);
+                state.clear_calibration();
+                assert_eq!(state.geometry.flight_path_m, Some(20.));
+                state.event_n_bins = 12;
+                crate::jobs::start(
+                    &mut state,
+                    crate::notice::Operation::Events,
+                    crate::guided::bin::histogram_events,
+                );
+                crate::jobs::wait(&mut state);
+                assert_eq!(state.sample_data.as_ref().unwrap().dim().0, 12);
+            }
             assert_eq!(
                 state
                     .geometry
@@ -443,4 +533,65 @@ fn acquisition_changes(dir: &std::path::Path, input: &std::path::Path) {
             state.geometry.time_zero_us = Some(1.5);
         }
     }
+
+    let mut history = crate::jobs::snapshot(replaced)();
+    let pulse = match &history.resolution_mode {
+        crate::state::ResolutionMode::Tabulated { path, .. } => path.clone(),
+        _ => unreachable!(),
+    };
+    let mut fresh = AppState::default();
+    fresh.isotope_entries = replaced.isotope_entries.clone();
+    fresh.counts_fit_anorm = false;
+    fresh.counts_settings.spectrum.groups = replaced.counts_settings.spectrum.groups.clone();
+    for (s, replay) in [(&mut history, true), (&mut fresh, false)] {
+        pick(s, DialogIntent::OpenData, input);
+        attach(s);
+        s.temperature_k = Some(333.);
+        s.fit_temperature = false;
+        s.fit_energy_range = Some((2., 5.));
+        s.geometry.flight_path_m = Some(10.);
+        s.geometry.time_zero_us = Some(0.);
+        s.counts_charge_ratio_override = Some(1.);
+        if replay {
+            let cache = crate::state::SessionCache::from_state(s).unwrap();
+            *s = crate::state::resume_session(&cache);
+            pick(s, DialogIntent::OpenData, input);
+            attach(s);
+            s.geometry.flight_path_m = Some(10.);
+            s.geometry.time_zero_us = Some(0.);
+        }
+        pick(
+            s,
+            DialogIntent::ResolutionFile(crate::file_dialog::ResolutionTarget::Configure),
+            &pulse,
+        );
+        s.rebin_factor = 2;
+        crate::guided::rebin::start(s);
+        crate::jobs::wait(s);
+        assert!(s.rebin_applied);
+        if replay {
+            let path = dir.join("sequence.nrd.h5");
+            crate::project::on_save_project_picked(
+                s,
+                path.clone(),
+                crate::state::SaveDataMode::Embedded,
+            );
+            crate::jobs::wait(s);
+            *s = AppState::default();
+            crate::project::load_project_from_path(s, &path);
+            crate::jobs::wait(s);
+        }
+    }
+    assert_eq!(history.sample_data, fresh.sample_data);
+    assert_eq!(history.open_beam_data, fresh.open_beam_data);
+    assert_eq!(history.axis, fresh.axis);
+    assert_eq!(history.geometry, fresh.geometry);
+    assert_eq!(history.exposure().unwrap(), fresh.exposure().unwrap());
+    assert!(history.calibration.is_none());
+    let resolved =
+        |s| crate::panel_settings::settings(s, nereids_analysis::FitPath::Counts).unwrap();
+    assert_eq!(
+        serde_json::to_value(resolved(&history)).unwrap(),
+        serde_json::to_value(resolved(&fresh)).unwrap()
+    );
 }

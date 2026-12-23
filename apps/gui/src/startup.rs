@@ -66,8 +66,19 @@ fn fits_embedded_project_in_both_panels() {
     let mut worker = crate::jobs::snapshot(state)();
     let (calibration, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
     worker.before_calibration = Some(worker.geometry);
+    worker.geometry.time_zero_us = Some(calibration.energy_scale.t0_us);
+    worker.geometry.flight_path_m = Some(calibration.energy_scale.flight_path_m);
     worker.calibration = Some(calibration);
     worker.calibration_report = Some(report);
+    crate::guided::normalize::beamline_changed(&mut worker);
+    let mut clear = crate::jobs::snapshot(&worker)();
+    clear.clear_calibration();
+    let mut forward = crate::jobs::snapshot(&worker)();
+    forward.fm_resolution_enabled = Some(false);
+    crate::guided::forward_model::push_fm_to_config(&mut forward);
+    assert_eq!(forward.geometry, clear.geometry);
+    assert_eq!(forward.energies, clear.energies);
+    let events = crate::jobs::snapshot(&worker)();
     let table = temp.path().join("replacement.dat");
     std::fs::write(&table, "delay\n----\n1 0\n-1 0\n1 1\n3 0").unwrap();
     use crate::file_dialog::{DialogIntent, ResolutionTarget};
@@ -77,6 +88,9 @@ fn fits_embedded_project_in_both_panels() {
     );
     crate::file_dialog::dispatch_results(&mut worker);
     crate::jobs::wait(&mut worker);
+    assert_eq!(worker.geometry, clear.geometry);
+    assert_eq!(worker.energies, clear.energies);
+    assert_eq!(worker.geometry, state.geometry);
     assert_eq!(
         worker.notices.latest.summary,
         "Reference calibration cleared."
@@ -95,6 +109,7 @@ fn fits_embedded_project_in_both_panels() {
             && worker.counts_settings.instrument.is_none()
             && worker.transmission_settings.instrument.is_none()
     );
+    crate::guided::load::tests::acquisition_changes(temp.path(), &events, &worker);
     state.transmission_settings.spectrum.calibrate_time_zero = false;
     state.transmission_settings.spectrum.calibrate_flight_path = false;
     let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();

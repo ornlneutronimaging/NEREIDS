@@ -15,6 +15,7 @@ pub(super) fn state_from_snapshot(
         .map_err(|e| nereids_io::error::IoError::Hdf5Error(format!("calibration: {e}")))?;
     state.temperature_model = snap.temperature_model;
     state.before_calibration = None;
+    state.exposure_beam = None;
     state.kind_override = None;
     state.map_changed = Ok(false);
     state.pixel_changed = Ok(false);
