@@ -128,13 +128,6 @@ fn validate_calibration(calibration: Option<&CalibrationReport>) -> Result<(), I
     }
     Ok(())
 }
-fn write<T: Serialize>(file: &hdf5::File, path: &str, value: Option<&T>) -> Result<(), IoError> {
-    if let Some(v) = value {
-        super::fields::write(file, path, v)?;
-    }
-    Ok(())
-}
-
 #[derive(serde::Deserialize)]
 #[serde(remote = "FitReport")]
 struct TextFields {
@@ -194,17 +187,10 @@ fn read_with<T: DeserializeOwned>(
     decode(&bytes).map(Some).map_err(|e| hdf5_err(path, e))
 }
 
-pub(super) fn save(file: &hdf5::File, r: &ProjectReports) -> Result<(), IoError> {
+pub(super) fn validate(r: &ProjectReports) -> Result<(), IoError> {
     validate_fit(r.fit.as_deref())?;
     validate_map(r.map.as_deref())?;
-    validate_calibration(r.calibration.as_ref())?;
-    write(file, "results/inputs", r.inputs.as_ref())?;
-    write(file, "results/fit_report", r.fit.as_deref())?;
-    if let Some(map) = &r.map {
-        super::map::save(file, map)?;
-    }
-    write(file, "results/map_rois", r.map_rois.as_ref())?;
-    write(file, "results/calibration_report", r.calibration.as_ref())
+    validate_calibration(r.calibration.as_ref())
 }
 
 fn recover<T>(

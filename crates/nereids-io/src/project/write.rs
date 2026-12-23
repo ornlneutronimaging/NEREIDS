@@ -1,4 +1,10 @@
 use super::*;
+use fields::{values, write_strings};
+
+fn bits(flags: &[bool]) -> Vec<u8> {
+    flags.iter().copied().map(u8::from).collect()
+}
+
 pub(super) fn write_meta(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
     let g = file
         .create_group("meta")
@@ -16,123 +22,41 @@ pub(super) fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<
         .create_group("config")
         .map_err(|e| hdf5_err("create /config", e))?;
 
-    controls::write_acquisition(&config, snap)?;
-
     let iso = config
         .create_group("isotopes")
         .map_err(|e| hdf5_err("create /config/isotopes", e))?;
-    let n = snap.isotope_z.len();
-    if n > 0 {
-        iso.new_dataset::<u32>()
-            .shape([n])
-            .create("z")
-            .and_then(|ds| ds.write_raw(&snap.isotope_z))
-            .map_err(|e| hdf5_err("/config/isotopes/z", e))?;
-
-        iso.new_dataset::<u32>()
-            .shape([n])
-            .create("a")
-            .and_then(|ds| ds.write_raw(&snap.isotope_a))
-            .map_err(|e| hdf5_err("/config/isotopes/a", e))?;
-
-        let symbols: Vec<VarLenUnicode> = snap
-            .isotope_symbol
-            .iter()
-            .map(|s| {
-                s.parse()
-                    .map_err(|e| hdf5_err("parse VarLenUnicode symbol", e))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        iso.new_dataset::<VarLenUnicode>()
-            .shape([n])
-            .create("symbol")
-            .and_then(|ds| ds.write_raw(&symbols))
-            .map_err(|e| hdf5_err("/config/isotopes/symbol", e))?;
-
-        iso.new_dataset::<f64>()
-            .shape([n])
-            .create("density")
-            .and_then(|ds| ds.write_raw(&snap.isotope_density))
-            .map_err(|e| hdf5_err("/config/isotopes/density", e))?;
-
-        let enabled: Vec<u8> = snap.isotope_enabled.iter().map(|&b| u8::from(b)).collect();
-        iso.new_dataset::<u8>()
-            .shape([n])
-            .create("enabled")
-            .and_then(|ds| ds.write_raw(&enabled))
-            .map_err(|e| hdf5_err("/config/isotopes/enabled", e))?;
+    if !snap.isotope_z.is_empty() {
+        values(&iso, "z", &snap.isotope_z)?;
+        values(&iso, "a", &snap.isotope_a)?;
+        write_strings(
+            &iso,
+            "symbol",
+            snap.isotope_symbol.iter(),
+            "parse VarLenUnicode symbol",
+        )?;
+        values(&iso, "density", &snap.isotope_density)?;
+        values(&iso, "enabled", &bits(&snap.isotope_enabled))?;
     }
 
     if !snap.isotope_group_z.is_empty() {
-        let ng = snap.isotope_group_z.len();
-        if snap.isotope_group_names.len() != ng
-            || snap.isotope_group_members_json.len() != ng
-            || snap.isotope_group_density.len() != ng
-            || snap.isotope_group_enabled.len() != ng
-        {
-            return Err(IoError::InvalidParameter(format!(
-                "isotope_group arrays have mismatched lengths: z={ng}, names={}, members={}, density={}, enabled={}",
-                snap.isotope_group_names.len(),
-                snap.isotope_group_members_json.len(),
-                snap.isotope_group_density.len(),
-                snap.isotope_group_enabled.len(),
-            )));
-        }
-
         let ig = config
             .create_group("isotope_groups")
             .map_err(|e| hdf5_err("create /config/isotope_groups", e))?;
-
-        ig.new_dataset::<u32>()
-            .shape([ng])
-            .create("z")
-            .and_then(|ds| ds.write_raw(&snap.isotope_group_z))
-            .map_err(|e| hdf5_err("/config/isotope_groups/z", e))?;
-
-        let names: Vec<VarLenUnicode> = snap
-            .isotope_group_names
-            .iter()
-            .map(|s| {
-                s.parse()
-                    .map_err(|e| hdf5_err("parse VarLenUnicode group name", e))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        ig.new_dataset::<VarLenUnicode>()
-            .shape([ng])
-            .create("names")
-            .and_then(|ds| ds.write_raw(&names))
-            .map_err(|e| hdf5_err("/config/isotope_groups/names", e))?;
-
-        let members_json: Vec<VarLenUnicode> = snap
-            .isotope_group_members_json
-            .iter()
-            .map(|s| {
-                s.parse()
-                    .map_err(|e| hdf5_err("parse VarLenUnicode group members_json", e))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        ig.new_dataset::<VarLenUnicode>()
-            .shape([ng])
-            .create("members_json")
-            .and_then(|ds| ds.write_raw(&members_json))
-            .map_err(|e| hdf5_err("/config/isotope_groups/members_json", e))?;
-
-        ig.new_dataset::<f64>()
-            .shape([ng])
-            .create("density")
-            .and_then(|ds| ds.write_raw(&snap.isotope_group_density))
-            .map_err(|e| hdf5_err("/config/isotope_groups/density", e))?;
-
-        let g_enabled: Vec<u8> = snap
-            .isotope_group_enabled
-            .iter()
-            .map(|&b| u8::from(b))
-            .collect();
-        ig.new_dataset::<u8>()
-            .shape([ng])
-            .create("enabled")
-            .and_then(|ds| ds.write_raw(&g_enabled))
-            .map_err(|e| hdf5_err("/config/isotope_groups/enabled", e))?;
+        values(&ig, "z", &snap.isotope_group_z)?;
+        write_strings(
+            &ig,
+            "names",
+            snap.isotope_group_names.iter(),
+            "parse VarLenUnicode group name",
+        )?;
+        write_strings(
+            &ig,
+            "members_json",
+            snap.isotope_group_members_json.iter(),
+            "parse VarLenUnicode group members_json",
+        )?;
+        values(&ig, "density", &snap.isotope_group_density)?;
+        values(&ig, "enabled", &bits(&snap.isotope_group_enabled))?;
     }
 
     write_str_attr(&config, "input_mode", &snap.input_mode)?;
@@ -196,20 +120,16 @@ pub(super) fn write_data_links(
     let links = data
         .create_group("links")
         .map_err(|e| hdf5_err("create /data/links", e))?;
-    if let Some(ref p) = snap.sample_path {
-        write_str_attr(&links, "sample_path", p)?;
-    }
-    if let Some(ref p) = snap.open_beam_path {
-        write_str_attr(&links, "open_beam_path", p)?;
-    }
-    if let Some(ref p) = snap.spectrum_path {
-        write_str_attr(&links, "spectrum_path", p)?;
-    }
-    if let Some(ref p) = snap.hdf5_path {
-        write_str_attr(&links, "hdf5_path", p)?;
-    }
-    if let Some(ref p) = snap.hdf5_ob_path {
-        write_str_attr(&links, "hdf5_ob_path", p)?;
+    for (name, path) in [
+        ("sample_path", &snap.sample_path),
+        ("open_beam_path", &snap.open_beam_path),
+        ("spectrum_path", &snap.spectrum_path),
+        ("hdf5_path", &snap.hdf5_path),
+        ("hdf5_ob_path", &snap.hdf5_ob_path),
+    ] {
+        if let Some(p) = path {
+            write_str_attr(&links, name, p)?;
+        }
     }
 
     if let Some(emb) = embedded {
@@ -288,39 +208,26 @@ pub(super) fn write_intermediate(file: &hdf5::File, snap: &ProjectSnapshot) -> R
     }
 
     if let Some(ref energies) = snap.energies {
-        inter
-            .new_dataset::<f64>()
-            .shape([energies.len()])
-            .create("energies")
-            .and_then(|ds| ds.write_raw(energies))
-            .map_err(|e| hdf5_err("/intermediate/energies", e))?;
+        values(&inter, "energies", energies)?;
     }
 
-    if let Some(ref dp) = snap.dead_pixels {
-        let shape = [dp.shape()[0], dp.shape()[1]];
-        if !shape.contains(&0) {
-            let data: Vec<u8> = dp.iter().map(|&b| u8::from(b)).collect();
-            inter
-                .new_dataset::<u8>()
-                .shape(shape)
-                .create("dead_pixels")
-                .and_then(|ds| ds.write_raw(&data))
-                .map_err(|e| hdf5_err("/intermediate/dead_pixels", e))?;
-        }
-    }
-
-    if let Some(ref det) = snap.detected_dead_pixels {
-        let shape = [det.shape()[0], det.shape()[1]];
-        if !shape.contains(&0) {
-            let data: Vec<u8> = det.iter().map(|&b| u8::from(b)).collect();
-            let ds = inter
-                .new_dataset::<u8>()
-                .shape(shape)
-                .create("detected_dead_pixels")
-                .map_err(|e| hdf5_err("/intermediate/detected_dead_pixels", e))?;
-            ds.write_raw(&data)
-                .map_err(|e| hdf5_err("/intermediate/detected_dead_pixels", e))?;
-            write_attr::<u32>(&ds, "format_version", DETECTED_DEAD_PIXELS_FORMAT_VERSION)?;
+    for (key, mask) in [
+        ("dead_pixels", &snap.dead_pixels),
+        ("detected_dead_pixels", &snap.detected_dead_pixels),
+    ] {
+        let Some(mask) = mask.as_ref().filter(|m| !m.is_empty()) else {
+            continue;
+        };
+        let data: Vec<_> = mask.iter().copied().map(u8::from).collect();
+        let error = |e| hdf5_err(&format!("/intermediate/{key}"), e);
+        let ds = inter
+            .new_dataset::<u8>()
+            .shape(mask.dim())
+            .create(key)
+            .map_err(error)?;
+        ds.write_raw(&data).map_err(error)?;
+        if key == "detected_dead_pixels" {
+            write_attr(&ds, "format_version", DETECTED_DEAD_PIXELS_FORMAT_VERSION)?;
         }
     }
 
@@ -364,51 +271,25 @@ pub(super) fn write_provenance(file: &hdf5::File, snap: &ProjectSnapshot) -> Res
         return Ok(());
     }
 
-    let n = snap.provenance.len();
-    let timestamps: Vec<VarLenUnicode> = snap
-        .provenance
-        .iter()
-        .map(|(ts, _, _)| {
-            ts.parse()
-                .map_err(|e| hdf5_err("parse VarLenUnicode timestamp", e))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let kinds: Vec<VarLenUnicode> = snap
-        .provenance
-        .iter()
-        .map(|(_, k, _)| {
-            k.parse()
-                .map_err(|e| hdf5_err("parse VarLenUnicode kind", e))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let messages: Vec<VarLenUnicode> = snap
-        .provenance
-        .iter()
-        .map(|(_, _, m)| {
-            m.parse()
-                .map_err(|e| hdf5_err("parse VarLenUnicode message", e))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    prov.new_dataset::<VarLenUnicode>()
-        .shape([n])
-        .create("timestamps")
-        .and_then(|ds| ds.write_raw(&timestamps))
-        .map_err(|e| hdf5_err("/provenance/timestamps", e))?;
-
-    prov.new_dataset::<VarLenUnicode>()
-        .shape([n])
-        .create("kinds")
-        .and_then(|ds| ds.write_raw(&kinds))
-        .map_err(|e| hdf5_err("/provenance/kinds", e))?;
-
-    prov.new_dataset::<VarLenUnicode>()
-        .shape([n])
-        .create("messages")
-        .and_then(|ds| ds.write_raw(&messages))
-        .map_err(|e| hdf5_err("/provenance/messages", e))?;
-
-    Ok(())
+    let rows = &snap.provenance;
+    write_strings(
+        &prov,
+        "timestamps",
+        rows.iter().map(|r| &r.0),
+        "parse VarLenUnicode timestamp",
+    )?;
+    write_strings(
+        &prov,
+        "kinds",
+        rows.iter().map(|r| &r.1),
+        "parse VarLenUnicode kind",
+    )?;
+    write_strings(
+        &prov,
+        "messages",
+        rows.iter().map(|r| &r.2),
+        "parse VarLenUnicode message",
+    )
 }
 
 /// Pick a reasonable chunk shape for a 3D dataset.
