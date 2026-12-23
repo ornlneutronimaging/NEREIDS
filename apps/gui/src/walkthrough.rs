@@ -478,6 +478,17 @@ fn both_panels_fit_and_restore_a_pixel() {
         assert!((fit.densities[0] - std::f64::consts::LN_2).abs() < 3. * error);
         let dof = fit.report.as_ref().unwrap().degrees_of_freedom;
         gui.get_by_label_contains(&format!("· {dof} degrees of freedom"));
+        if panel == "Transmission" {
+            let mut view = fit.clone();
+            let r = std::sync::Arc::make_mut(view.report.as_mut().unwrap());
+            r.degrees_of_freedom = 0;
+            r.errors_scaled_by_residual_variance = true;
+            let mut h = Harness::builder().build_ui(|ui| {
+                crate::guided::analyze::results::fit_results_panel(ui, &gui.state().state, &view);
+            });
+            h.run_steps(2);
+            h.get_by_label("No scaled errors are available with zero degrees of freedom.");
+        }
         let reason = fit.termination.unwrap();
         let grid = fit.grid.unwrap();
         assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
@@ -497,12 +508,28 @@ fn both_panels_fit_and_restore_a_pixel() {
     };
     gui.state_mut().state.uncertainty_is_estimated = true;
     std::fs::write(&saved, b"earlier document").unwrap();
-    for (name, choice) in [("pixel.h5", "Cancel"), ("pixel.hdf5", "Replace")] {
+    for (name, key) in [
+        ("pixel.h5", Some(egui::Key::Enter)),
+        ("pixel.h5", Some(egui::Key::Escape)),
+        ("pixel.hdf5", None),
+    ] {
         let typed = dir.path().join(name);
         pick_save(&mut gui, &typed);
         gui.get_by_label_contains("pixel.nrd.h5?");
         assert_eq!(std::fs::read(&saved).unwrap(), b"earlier document");
-        press(&mut gui, choice);
+        assert!(
+            gui.get(By::new().role(Role::Button).label("Cancel"))
+                .is_focused()
+        );
+        if let Some(key) = key {
+            gui.key_press(key);
+            gui.run_steps(3);
+            assert!(gui.state().state.confirm.is_none());
+            assert!(gui.state().state.job.is_none());
+            assert_eq!(std::fs::read(&saved).unwrap(), b"earlier document");
+        } else {
+            press(&mut gui, "Replace");
+        }
         assert!(!typed.exists());
     }
     let before = pixel_fit(&gui).clone();

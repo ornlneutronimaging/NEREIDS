@@ -278,6 +278,13 @@ fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path)
     let mut restored = crate::state::AppState::default();
     crate::project::load_project_from_path(&mut restored, &file);
     crate::jobs::wait(&mut restored);
+    assert!(
+        restored
+            .notices
+            .latest
+            .summary
+            .contains("could not determine the time origin")
+    );
     let cal = restored.calibration.unwrap();
     assert_eq!(
         cal.active_bounds,
@@ -308,10 +315,12 @@ fn check_statistics(report: &nereids_analysis::MapReport) {
     for (path, name) in [
         (FitPath::Counts, "reduced_deviance"),
         (FitPath::Transmission, "reduced_chi_squared"),
+        (FitPath::Transmission, "residual_variance"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut map = report.clone();
         Arc::make_mut(&mut map.provenance).settings.path = path;
+        map.unweighted = name == "residual_variance";
         map.statistic[[0, 0]] = 54.;
         map.degrees_of_freedom[[0, 0]] = 30;
         let (view, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(map));
@@ -320,7 +329,11 @@ fn check_statistics(report: &nereids_analysis::MapReport) {
         });
         gui.run_steps(2);
         gui.get_by_label("100% converged");
-        gui.get_by_label_contains("per degree of freedom 1.8");
+        gui.get_by_label_contains(if name == "residual_variance" {
+            "residual variance 1.8"
+        } else {
+            "per degree of freedom 1.8"
+        });
         drop(gui);
         let mut state = crate::state::AppState {
             spatial_result: Some(Arc::new(view)),
@@ -332,6 +345,22 @@ fn check_statistics(report: &nereids_analysis::MapReport) {
         crate::guided::result_widgets::run_export(&mut state);
         let output = hdf5::File::open(dir.path().join("nereids_results.hdf5")).unwrap();
         let first = |name| output.dataset(name).unwrap().read_raw::<f64>().unwrap()[0];
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("fit-settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(record["unweighted"], name == "residual_variance");
+        assert_eq!(
+            output
+                .attr("unweighted")
+                .unwrap()
+                .read_scalar::<bool>()
+                .unwrap(),
+            name == "residual_variance"
+        );
+        assert_eq!(
+            output.link_exists("reduced_chi_squared"),
+            name == "reduced_chi_squared"
+        );
         assert_eq!(first(name), 1.8);
         assert_eq!(first("degrees_of_freedom"), 30.);
         assert!(!output.link_exists("chi_squared"));

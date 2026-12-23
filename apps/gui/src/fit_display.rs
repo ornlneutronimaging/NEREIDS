@@ -121,6 +121,10 @@ impl SpectrumDisplay {
 }
 
 impl MapDisplay {
+    pub(crate) fn unweighted(&self, estimated: bool) -> bool {
+        self.report.as_ref().map_or(estimated, |r| r.unweighted)
+    }
+
     pub(crate) fn has_fit(&self, p: (usize, usize)) -> bool {
         match &self.report {
             Some(map) => map.status.get(p) == Some(&nereids_analysis::FITTED),

@@ -620,7 +620,12 @@ fn rendered_names() {
             crate::guided::analyze::results::fit_results_panel(ui, &state, &fit);
         });
         h.run_steps(2);
-        h.get_by_label(&format!("Fit quality · χ² per degree of freedom {word}"));
+        let quantity = if estimated {
+            "residual variance"
+        } else {
+            "χ² per degree of freedom"
+        };
+        h.get_by_label(&format!("Fit quality · {quantity} {word}"));
     }
 }
 pub(super) fn pixels(gui: &Gui) {

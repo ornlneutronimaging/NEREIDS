@@ -276,9 +276,11 @@ pub(crate) fn temperature_input(value: &mut f64) -> egui::DragValue<'_> {
         .speed(0.1)
 }
 
-pub(crate) fn metric(counts: bool) -> &'static str {
+pub(crate) fn metric(counts: bool, unweighted: bool) -> &'static str {
     if counts {
         "deviance per degree of freedom"
+    } else if unweighted {
+        "residual variance"
     } else {
         "χ² per degree of freedom"
     }
@@ -286,7 +288,11 @@ pub(crate) fn metric(counts: bool) -> &'static str {
 pub(crate) fn quality(counts: bool, reduced: Option<f64>, unweighted: bool) -> String {
     let value = QUALITY.value(reduced.unwrap_or(f64::NAN));
     let note = if unweighted { " · Unweighted" } else { "" };
-    format!("{} · {} {value}{note}", QUALITY.name, metric(counts))
+    format!(
+        "{} · {} {value}{note}",
+        QUALITY.name,
+        metric(counts, unweighted)
+    )
 }
 
 pub(crate) fn abundance(fraction: f64) -> String {

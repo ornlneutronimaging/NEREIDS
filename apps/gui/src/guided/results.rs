@@ -402,7 +402,10 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
     if status {
         ui.label("Fit status");
     } else if quality {
-        ui.label(q::metric(state.counts_spatial.is_some()));
+        ui.label(q::metric(
+            state.counts_spatial.is_some(),
+            map.unweighted(state.uncertainty_is_estimated),
+        ));
     } else {
         ui.label(quantity.heading());
     }

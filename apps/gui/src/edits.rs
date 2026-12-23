@@ -115,7 +115,11 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState, opening: bool) {
                     {
                         choice = 3;
                     }
-                    if ui.button("Cancel").clicked() {
+                    let cancel = ui.button("Cancel");
+                    if opening {
+                        cancel.request_focus();
+                    }
+                    if cancel.clicked() {
                         choice = 4;
                     }
                 });

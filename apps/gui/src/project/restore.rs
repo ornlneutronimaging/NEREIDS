@@ -659,6 +659,15 @@ pub(super) fn state_from_snapshot(
         }
     }
     state.file_geometry = state.geometry;
+    let calibration_notice = state
+        .calibration
+        .iter()
+        .flat_map(crate::guided::analyze::results::undetermined)
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !calibration_notice.is_empty() {
+        geometry_notices.push(calibration_notice.clone());
+    }
     let mut status = geometry_notices.join(" ");
     if !status.is_empty() {
         status.push(' ');
@@ -689,7 +698,9 @@ pub(super) fn state_from_snapshot(
         || detected_drift.is_some();
     if warning {
         state.notices.warn(
-            response_notice
+            (!calibration_notice.is_empty())
+                .then_some(calibration_notice.as_str())
+                .or(response_notice)
                 .or(exposure_notice)
                 .unwrap_or(crate::notice::operation::PROJECT_WARNING),
             status,

@@ -148,6 +148,18 @@ pub fn export_labeled_maps_hdf5(
         }
     }
 
+    if let Some((metric, _)) = statistics.iter().find(|(name, _)| {
+        matches!(
+            *name,
+            "reduced_chi_squared" | "residual_variance" | "reduced_deviance"
+        )
+    }) {
+        file.new_attr::<bool>()
+            .shape(())
+            .create("unweighted")
+            .and_then(|attr| attr.write_scalar(&(*metric == "residual_variance")))
+            .map_err(|e| IoError::Hdf5Error(format!("write unweighted: {e}")))?;
+    }
     for &(name, map) in statistics {
         let data: Vec<f64> = map.iter().copied().collect();
         file.new_dataset::<f64>()

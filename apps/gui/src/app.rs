@@ -132,6 +132,7 @@ impl eframe::App for NereidsApp {
         theme::register_isotopes(&ctx, &self.state);
         self.state.notices.source = self.state.guided_step;
         self.memory.refresh(ctx.input(|i| i.time));
+        let opening = self.dialog_focus.is_none() || self.state.confirm.is_none();
         let focus = ctx.memory(|m| m.focused());
         if self.dialog_focus.is_some()
             && focus.is_none()
@@ -194,7 +195,7 @@ impl eframe::App for NereidsApp {
             before,
             ctx.input(|i| i.pointer.primary_down()),
         );
-        crate::edits::prompts(&ctx, &mut self.state, self.dialog_focus.is_none());
+        crate::edits::prompts(&ctx, &mut self.state, opening);
         crate::notice::log_view(&ctx, &mut self.state);
         let s = &self.state;
         let dialog = help.is_some()
