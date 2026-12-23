@@ -145,6 +145,8 @@ pub struct ProjectSnapshot {
     pub energies: Option<Vec<f64>>,
     /// Declared spatial mask with true for unusable pixels.
     pub dead_pixels: Option<Array2<bool>>,
+    pub sample_dead_pixels: Option<Array2<bool>>,
+    pub beam_dead_pixels: Option<Array2<bool>>,
     /// Detected unusable pixels, combined with the declared mask upon restore.
     pub detected_dead_pixels: Option<Array2<bool>>,
 
@@ -342,6 +344,8 @@ impl Default for ProjectSnapshot {
             normalized_uncertainty: None,
             energies: None,
             dead_pixels: None,
+            sample_dead_pixels: None,
+            beam_dead_pixels: None,
             detected_dead_pixels: None,
             density_maps: None,
             uncertainty_maps: None,

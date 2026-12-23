@@ -209,9 +209,30 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     return summary
 
 
+def _pixel_masks(base, meta, arrays, options, files, shape):
+    def mask(*values):
+        masks = [np.asarray(v) for v in values if v is not None]
+        if any(m.shape != shape or m.dtype.kind not in "biu" or ((m != 0) & (m != 1)).any() for m in masks):
+            raise ValueError(f"Supply a pixel mask of shape {shape} with booleans or integers 0 and 1.")
+        if any(not np.array_equal(masks[0], m) for m in masks[1:]):
+            raise ValueError("Conflicting pixel masks. Specify one mask per source.")
+        return masks[0].astype(bool, copy=False) if masks else None
+
+    path = _resolve_path(base, meta.get("mask_path"))
+    user = mask(meta.get("pixel_mask"), meta.get("dead_pixels"), options.get("dead_pixels"),
+                np.load(path, allow_pickle=False) if path else None)
+    if user is None:
+        user = (mask(arrays[meta["mask_key"]]) if "mask_key" in meta else
+                mask(arrays.get("dead_pixels"), arrays.get("pixel_mask")))
+    declared = [m for m in (*files, user) if m is not None]
+    options["dead_pixels"] = np.logical_or.reduce(declared) if declared else None
+    detected = mask(meta.get("detected_dead_pixels"), options.get("detected_pixels"))
+    options["detected_pixels"] = detected if detected is not None else mask(arrays.get("detected_dead_pixels"))
+
+
 def _inputs(base, manifest, spatial, max_pixels=None):
     config = _workflow_config(manifest)
-    meta = _get_data_config(config)
+    meta = {k: v for k, v in _get_data_config(config).items() if v is not None or not k.endswith("_key")}
     path = _resolve_path(base, meta.get("path"))
     kind = _normalise_kind(meta.get("kind"), "transmission_npz" if spatial else "counts_npz")
     arrays = _npz_arrays(path) if path and path.suffix == ".npz" else {}
@@ -224,6 +245,11 @@ def _inputs(base, manifest, spatial, max_pixels=None):
         if table.shape[1] > 2:
             arrays["uncertainty"] = table[:, int(meta.get("uncertainty_column", 2))]
         kind = "transmission"
+    if path and path.suffix == ".npz":
+        keys = ["mask_key"] if kind.startswith("nexus") else ["mask_key", "edges_key"]
+        _require_npz_keys(arrays, [meta[k] for k in keys if k in meta], context="data")
+    else:
+        meta.pop("mask_key", None)
     fit_config = _get_fit_config(config, base)
     options = _resolution_kwargs(base, config) | fit_config
     options.setdefault("endf_library", config.get("endf_library", config.get("library")))
@@ -231,6 +257,7 @@ def _inputs(base, manifest, spatial, max_pixels=None):
     if "fit_energy_range" in options:
         options["fit_energy_range"] = _fit_energy_range(options["fit_energy_range"])
     length = meta.get("flight_path_m")
+    files = ()
     edges = _measured_edges(meta, arrays)
     if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
         input_kind = "counts"
@@ -246,6 +273,7 @@ def _inputs(base, manifest, spatial, max_pixels=None):
             if length is None and not any(k in options for k in ("flight_path_m", "calibration", "resolution")):
                 raise ValueError("Supply flight_path_m in metadata or the manifest.")
             values, other = sample.counts, beam.counts
+            files = sample.dead_pixels, beam.dead_pixels
         else:
             keys = [meta.get("sample_key", "sample_counts"), meta.get("open_beam_key", "open_beam_counts")]
             _require_npz_keys(arrays, keys, context="paired counts")
@@ -267,7 +295,8 @@ def _inputs(base, manifest, spatial, max_pixels=None):
             other = nereids.load_tiff_stack(str(sigma_path), pixel_policy="allow") if sigma_path else None
         else:
             key = meta.get("transmission_key", "transmission")
-            _require_npz_keys(arrays, [key], context="transmission")
+            keys = [key, meta["uncertainty_key"]] if "uncertainty_key" in meta else [key]
+            _require_npz_keys(arrays, keys, context="transmission")
             values = arrays[key]
             other = arrays.get(meta.get("uncertainty_key", "uncertainty"))
         if other is None and "uncertainty" in meta:
@@ -291,10 +320,7 @@ def _inputs(base, manifest, spatial, max_pixels=None):
     else:
         options.setdefault("flight_path_m", length)
         options.setdefault("t0_us", meta.get("delay_us"))
-    mask_key = meta.get("mask_key", "dead_pixels")
-    options.setdefault("dead_pixels", meta.get("dead_pixels", meta.get("pixel_mask",
-                       arrays.get(mask_key, arrays.get("pixel_mask")))))
-    options.setdefault("detected_pixels", meta.get("detected_dead_pixels", arrays.get("detected_dead_pixels")))
+    _pixel_masks(base, meta, arrays, options, files, values.shape[1:] or (1, 1))
     selection, crop = detector_selection(values.shape, meta.get("roi") or config.get("roi"), max_pixels)
     components, names = _components(config, _get_isotope_entries(config, manifest["frontmatter"]), base)
     excluded = options.pop("excluded") if spatial and np.ndim(options.get("excluded")) == 3 else None
@@ -524,7 +550,7 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None):
         mode = _normalise_mode(config.get("mode", config.get("analysis_mode")))
         default = "counts_npz" if mode in {"single_spectrum", "fit_spectrum", "spectrum"} else "transmission_npz"
         paths = []
-        for key in ("path", "sample_path", "open_beam_path", "uncertainty_path"):
+        for key in ("path", "sample_path", "open_beam_path", "uncertainty_path", "mask_path"):
             if path := _resolve_path(Path(manifest["dataset_path"]), data.get(key)):
                 paths.append({"key": key, "path": str(path), "exists": path.exists()})
         result.update(mode=mode, data_kind=_normalise_kind(data.get("kind"), default), data_paths=paths,

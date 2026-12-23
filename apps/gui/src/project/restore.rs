@@ -399,6 +399,15 @@ pub(super) fn state_from_snapshot(
         })
     };
     state.file_dead_pixels = restore_mask("declared", snap.dead_pixels);
+    state.beam_dead_pixels = None;
+    if let Some(beam) = snap.beam_dead_pixels
+        && let (parts, None) =
+            nereids_analysis::effective_pixel_mask(snap.sample_dead_pixels.as_ref(), Some(&beam))
+        && parts == state.file_dead_pixels
+    {
+        state.file_dead_pixels = snap.sample_dead_pixels;
+        state.beam_dead_pixels = Some(beam);
+    }
     let detected = restore_mask("detected", snap.detected_dead_pixels);
     if let Some(notice) = state.set_detected_dead_pixels(detected) {
         mask_notices.push(notice);

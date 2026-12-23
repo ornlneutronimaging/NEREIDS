@@ -83,6 +83,8 @@ pub(super) fn read_intermediate(
         snap.energies = Some(fields::data(&inter, "energies")?);
     }
     snap.dead_pixels = mask(&inter, "dead_pixels", None)?;
+    snap.sample_dead_pixels = mask(&inter, "sample_dead_pixels", None)?;
+    snap.beam_dead_pixels = mask(&inter, "beam_dead_pixels", None)?;
     snap.detected_dead_pixels = mask(
         &inter,
         "detected_dead_pixels",

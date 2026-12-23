@@ -10,6 +10,90 @@ fn open_beam_grid_in_either_load_order() {
         &path,
     )
     .unwrap();
+    let other = dir.path().join("other.h5");
+    std::fs::copy(&path, &other).unwrap();
+    hdf5::File::open_rw(&path)
+        .unwrap()
+        .dataset("entry/pixel_masks/dead")
+        .unwrap()
+        .write_raw(&[1u8, 0, 1, 0])
+        .unwrap();
+    hdf5::File::open_rw(&other)
+        .unwrap()
+        .dataset("entry/pixel_masks/dead")
+        .unwrap()
+        .write_raw(&[1u8, 1, 0, 0])
+        .unwrap();
+    for beam_first in [true, false] {
+        let mut state = AppState {
+            hdf5_path: Some(path.clone()),
+            ..Default::default()
+        };
+        if beam_first {
+            on_hdf5_ob_picked(&mut state, other.clone(), None);
+        }
+        load_hdf5_histogram(&mut state);
+        if !beam_first {
+            on_hdf5_ob_picked(&mut state, other.clone(), None);
+        }
+        let combined = ndarray::arr2(&[[true, true], [true, false]]);
+        assert_eq!(state.dead_pixels.as_ref(), Some(&combined));
+        assert_eq!(
+            crate::project::snapshot_from_state(&state).dead_pixels,
+            Some(combined)
+        );
+        on_hdf5_ob_picked(&mut state, path.clone(), None);
+        assert_eq!(state.dead_pixels, state.file_dead_pixels);
+        on_hdf5_ob_picked(&mut state, other.clone(), None);
+        clear_beam(&mut state);
+        assert_eq!(state.dead_pixels, state.file_dead_pixels);
+    }
+    let clean = dir.path().join("clean.h5");
+    std::fs::copy(&path, &clean).unwrap();
+    hdf5::File::open_rw(&clean)
+        .unwrap()
+        .unlink("entry/pixel_masks/dead")
+        .unwrap();
+    for sample in [&path, &clean] {
+        let mut state = AppState {
+            input_mode: InputMode::Hdf5Histogram,
+            hdf5_path: Some(sample.clone()),
+            ..Default::default()
+        };
+        load_hdf5_histogram(&mut state);
+        let expected = state.file_dead_pixels.clone();
+        on_hdf5_ob_picked(&mut state, other.clone(), None);
+        let file = dir.path().join("pair.nrd.h5");
+        crate::project::on_save_project_picked(
+            &mut state,
+            file.clone(),
+            crate::state::SaveDataMode::Embedded,
+        );
+        crate::jobs::wait(&mut state);
+        let mut reopened = AppState::default();
+        crate::project::load_project_from_path(&mut reopened, &file);
+        crate::jobs::wait(&mut reopened);
+        assert_eq!(reopened.dead_pixels, state.dead_pixels);
+        assert_eq!(reopened.beam_dead_pixels, state.beam_dead_pixels);
+        on_hdf5_ob_picked(&mut reopened, clean.clone(), None);
+        assert!(
+            reopened.open_beam_data.is_some(),
+            "{}",
+            reopened.notices.latest.detail
+        );
+        assert_eq!(reopened.dead_pixels, expected);
+        hdf5::File::open_rw(&file)
+            .unwrap()
+            .dataset("intermediate/beam_dead_pixels")
+            .unwrap()
+            .write_raw(&[0u8; 4])
+            .unwrap();
+        crate::project::load_project_from_path(&mut reopened, &file);
+        crate::jobs::wait(&mut reopened);
+        assert_eq!(reopened.dead_pixels, state.dead_pixels);
+        assert_eq!(reopened.file_dead_pixels, state.dead_pixels);
+        assert!(reopened.beam_dead_pixels.is_none());
+    }
     let mut session = AppState {
         input_mode: InputMode::Hdf5Histogram,
         hdf5_path: Some(path.clone()),

@@ -13,6 +13,13 @@ from nereids import analysis as a
 beam = nr.load_nexus_histogram("beam.h5")
 ref = nr.load_nexus_histogram("reference.h5")
 sample = nr.load_nexus_histogram("sample.h5")
+def excluded(run):
+    mask = np.zeros(run.counts.shape[1:], dtype=bool)
+    for source in (run, beam):
+        if source.dead_pixels is not None:
+            mask |= source.dead_pixels
+    return mask
+
 edges = beam.tof_edges_us
 for run in [ref, sample]:
     nr.require_matching_edges(edges, run.tof_edges_us)
@@ -23,7 +30,8 @@ Every fit, map and calibration needs a response. This synthetic iron example exp
 ```python
 iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
 reference = [(iron, .00015)]
-data = a.Dataset.counts(ref.counts.sum(axis=(1, 2)), beam.counts.sum(axis=(1, 2)), edges,
+valid = ~excluded(ref)
+data = a.Dataset.counts(ref.counts[:, valid].sum(1), beam.counts[:, valid].sum(1), edges,
                         flight_path_m=beam.flight_path_m, t0_us=.02, exposure_ratio=1.)
 settings = a.defaults.calibration(data, reference)
 settings.reference.temperature_k = 0.
@@ -45,7 +53,7 @@ def density_map(data):
     settings.spectrum.temperature = a.Param.fixed(0.)
     return a.map(data, a.Selection.region([]), material, settings, calibration=geometry)
 
-axis = dict(flight_path_m=geometry.flight_path_m, t0_us=geometry.t0_us)
+axis = dict(flight_path_m=geometry.flight_path_m, t0_us=geometry.t0_us, pixel_mask=excluded(sample))
 counts_map = density_map(a.Dataset.counts(sample.counts, beam.counts, edges, exposure_ratio=1., **axis))
 ```
 

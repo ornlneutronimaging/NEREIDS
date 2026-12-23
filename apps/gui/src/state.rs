@@ -62,6 +62,7 @@ pub(crate) struct AppState {
     pub(crate) dead_pixels: Option<Array2<bool>>,
     /// Dead-pixel mask declared by the input file.
     pub(crate) file_dead_pixels: Option<Array2<bool>>,
+    pub(crate) beam_dead_pixels: Option<Array2<bool>>,
     pub(crate) detect_pixels: bool,
     pub(crate) detected_total: Option<usize>,
     /// Dead and hot pixels from the latest detection.
@@ -448,6 +449,13 @@ impl AppState {
         self.settings_changed();
     }
 
+    pub(crate) fn declared_pixels(&self) -> (Option<Array2<bool>>, Option<String>) {
+        nereids_analysis::effective_pixel_mask(
+            self.file_dead_pixels.as_ref(),
+            self.beam_dead_pixels.as_ref(),
+        )
+    }
+
     /// Replace the detection component and merge it with the file mask when shapes agree.
     #[must_use = "declared-mask-drop notice: surface it (provenance/status), never drop it (#646 F1)"]
     pub(crate) fn set_detected_dead_pixels(
@@ -457,12 +465,13 @@ impl AppState {
         self.preview_spectrum = None;
         self.detected_total = detected.as_ref().map(|m| m.iter().filter(|&&v| v).count());
         self.detected_dead_pixels = detected;
+        let (declared, mismatch) = self.declared_pixels();
         let (mask, notice) = nereids_analysis::effective_pixel_mask(
-            self.file_dead_pixels.as_ref(),
+            declared.as_ref(),
             self.detected_dead_pixels.as_ref(),
         );
         self.dead_pixels = mask;
-        notice
+        mismatch.or(notice)
     }
 
     pub(crate) fn clear_loaded_results(&mut self) {
@@ -481,6 +490,7 @@ impl AppState {
         self.normalized = None;
         self.dead_pixels = None;
         self.file_dead_pixels = None;
+        self.beam_dead_pixels = None;
         self.detected_dead_pixels = None;
         self.detected_total = None;
         self.axis.values.clear();
@@ -603,6 +613,7 @@ impl Default for AppState {
             preview_spectrum: None,
             dead_pixels: None,
             file_dead_pixels: None,
+            beam_dead_pixels: None,
             detect_pixels: nereids_analysis::defaults::DETECT_PIXELS,
             detected_dead_pixels: None,
             detected_total: None,
