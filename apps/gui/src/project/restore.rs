@@ -19,7 +19,7 @@ pub(super) fn state_from_snapshot(
     state.kind_override = None;
     state.map_changed = Ok(false);
     state.pixel_changed = Ok(false);
-    state.calibration = calibration;
+    state.calibration = None;
     state.calibration_report = snap.reports.calibration;
     state.unweighted = snap.unweighted;
 
@@ -102,8 +102,13 @@ pub(super) fn state_from_snapshot(
         flight_path_m: (length.is_finite() && length > 0.).then_some(length),
         time_zero_us: time.is_finite().then_some(time),
     };
-    let geometry_changed =
-        length != snap.flight_path_m || time.to_bits() != snap.delay_us.to_bits();
+    if let Some(c) = calibration {
+        state.geometry.flight_path_m = (snap.flight_path_m > 0.).then_some(snap.flight_path_m);
+        state.geometry.time_zero_us = snap.delay_us.is_finite().then_some(snap.delay_us);
+        state.apply_calibration(c);
+    }
+    let geometry_changed = state.calibration.is_none()
+        && (length != snap.flight_path_m || time.to_bits() != snap.delay_us.to_bits());
 
     state.endf_library =
         nereids_io::endf::EndfLibrary::from_name(&snap.endf_library).unwrap_or_default();
@@ -659,7 +664,7 @@ pub(super) fn state_from_snapshot(
             Err(error) => state.nexus_probe_error = Some(format!("Probe failed: {error}")),
         }
     }
-    state.file_geometry = state.geometry;
+    state.file_geometry = state.acquisition_geometry();
     let calibration_notice = state
         .calibration
         .iter()

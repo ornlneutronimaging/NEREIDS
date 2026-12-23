@@ -154,7 +154,7 @@ impl AppState {
                 detail.push_str(&format!(" {}", self.notices.latest.detail));
             }
             self.notices
-                .warn(&summary, detail, crate::notice::Action::Review);
+                .warn(&summary, detail, crate::notice::Action::ReviewFit);
         }
     }
 
@@ -516,7 +516,14 @@ impl AppState {
 
     pub(crate) fn sample_loaded(&mut self, file: Geometry) {
         let source = self.measurement();
+        self.file_geometry = file;
         if source == self.reference_source {
+            let current = self
+                .before_calibration
+                .as_mut()
+                .unwrap_or(&mut self.geometry);
+            current.flight_path_m = current.flight_path_m.or(file.flight_path_m);
+            current.time_zero_us = current.time_zero_us.or(file.time_zero_us);
             return;
         }
         if self.reference_source.is_some() {
@@ -526,7 +533,6 @@ impl AppState {
             self.transmission_settings.reference = None;
         }
         self.reference_source = source;
-        self.file_geometry = file;
         if self.calibration.is_some() {
             self.before_calibration = Some(file);
         } else {

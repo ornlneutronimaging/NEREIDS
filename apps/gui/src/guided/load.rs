@@ -441,6 +441,10 @@ fn confirm_clear_beam(state: &mut AppState) {
     );
 }
 fn clear_beam(state: &mut AppState) {
+    state
+        .notices
+        .active
+        .retain(|n| n.action != Some(crate::notice::Action::ReviewFit));
     state.clear_exposure();
     state.clear_analyze_downstream();
     state.history = Default::default();

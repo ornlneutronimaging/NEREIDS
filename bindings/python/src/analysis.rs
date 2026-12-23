@@ -715,8 +715,12 @@ fn _project_inputs<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDi
         (project.proton_charge_sample, project.proton_charge_ob),
     )?;
     out.set_item("ratio", project.counts_charge_ratio_override)?;
-    out.set_item("time", project.delay_us)?;
-    out.set_item("path", project.flight_path_m)?;
+    let scale = project.calibration.as_ref();
+    out.set_item("time", scale.map_or(project.delay_us, |c| c.time_zero_us))?;
+    out.set_item(
+        "path",
+        scale.map_or(project.flight_path_m, |c| c.flight_path_m),
+    )?;
     Ok(out)
 }
 

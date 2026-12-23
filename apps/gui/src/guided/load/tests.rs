@@ -262,8 +262,19 @@ fn estimator_for_pair(dir: &std::path::Path) {
             }
             let saved = crate::state::SessionCache::from_state(&switched).unwrap();
             let mut resumed = crate::state::resume_session(&saved);
-            recognize(&mut resumed, dir.join("sample.tif"));
-            assert_eq!(resumed.fit_input, NormalizedTransmission);
+            let pick = |s: &mut AppState, intent, file| {
+                s.file_dialogs.inject(intent, file);
+                crate::file_dialog::dispatch_results(s);
+                if let Some(crate::edits::Confirm::Replace(_, accept)) = s.confirm.take() {
+                    accept(s);
+                }
+                crate::jobs::wait(s);
+                assert!(s.panels_initialized);
+                assert_eq!(s.fit_input, path);
+                assert!(!s.notices.latest.detail.contains(q::FIT_PAIRED));
+            };
+            pick(&mut resumed, DialogIntent::OpenData, dir.join("sample.tif"));
+            assert!(resumed.sample_data.is_some() && resumed.open_beam_data.is_none());
             on_spectrum_picked(&mut resumed, axis.clone());
             on_tiff_open_beam_picked(&mut resumed, dir.join("whole.tif"));
             crate::jobs::start(&mut resumed, Operation::Tiff, load_all_data);
@@ -293,6 +304,17 @@ fn estimator_for_pair(dir: &std::path::Path) {
             assert_eq!(resumed.fit_input, NormalizedTransmission);
             assert!(resumed.notices.latest.summary.contains("proton charges"));
             assert!(resumed.notices.latest.summary.contains(resumed.fit_label()));
+            let prior = resumed.notices.latest.summary.clone();
+            assert!(resumed.notices.active.iter().any(|n| n.summary == prior));
+            clear_beam(&mut resumed);
+            assert!(!resumed.notices.active.iter().any(|n| n.summary == prior));
+            assert!(
+                resumed
+                    .notices
+                    .active
+                    .iter()
+                    .any(|n| n.summary.contains("proton charges"))
+            );
             state.reference.temperature_k = Some(333.);
             let linked = dir.join("linked.nrd.h5");
             crate::project::on_save_project_picked(
@@ -308,20 +330,16 @@ fn estimator_for_pair(dir: &std::path::Path) {
             assert_eq!(restored.fit_input, path);
             assert_eq!(restored.reference.temperature_k, Some(333.));
             assert!(!restored.notices.latest.detail.contains(q::FIT_PAIRED));
+            let mut staged = crate::jobs::snapshot(&restored)();
+            pick(&mut staged, DialogIntent::OpenData, dir.join("sample.tif"));
+            assert!(staged.sample_data.is_some() && staged.open_beam_data.is_none());
+            assert_eq!(staged.reference.temperature_k, Some(333.));
             crate::jobs::start(&mut restored, Operation::Tiff, tiff::reload);
             crate::jobs::wait(&mut restored);
+            assert!(has_required_data(&restored));
+            assert_eq!(restored.axis.values, state.axis.values);
             assert_eq!(restored.fit_input, path);
             clear_beam(&mut restored);
-            let pick = |s: &mut AppState, intent, file| {
-                s.file_dialogs.inject(intent, file);
-                crate::file_dialog::dispatch_results(s);
-                if let Some(crate::edits::Confirm::Replace(_, accept)) = s.confirm.take() {
-                    accept(s);
-                }
-                crate::jobs::wait(s);
-                assert_eq!(s.fit_input, path);
-                assert!(!s.notices.latest.detail.contains(q::FIT_PAIRED));
-            };
             pick(&mut restored, DialogIntent::SpectrumFile, axis.clone());
             assert!(restored.fit_label().starts_with("Load the sample"));
             pick(
@@ -428,15 +446,6 @@ pub(crate) fn acquisition_changes(
     let input: &std::path::Path = &crate::walkthrough::copy_fixture(dir, "missing-flight-path.h5");
     use crate::file_dialog::DialogIntent;
     let mut state = AppState::default();
-    let pick = |s: &mut AppState, intent, path: &std::path::Path| {
-        s.file_dialogs.inject(intent, path.to_owned());
-        crate::file_dialog::dispatch_results(s);
-        if let Some(crate::edits::Confirm::Replace(_, accept)) = s.confirm.take() {
-            accept(s);
-        }
-        crate::jobs::wait(s);
-        assert_eq!(s.load_error, !path.exists(), "{}", s.notices.latest.detail);
-    };
     pick(&mut state, DialogIntent::OpenData, input);
     let sample = state.sample_data.clone().unwrap();
     state.geometry.flight_path_m = Some(19.);
@@ -607,6 +616,15 @@ pub(crate) fn acquisition_changes(
     );
     assert!(transfer.calibration.is_some());
     assert!(
+        transfer
+            .notices
+            .latest
+            .detail
+            .contains("Clear the reference calibration"),
+        "{}",
+        transfer.notices.latest.detail
+    );
+    assert!(
         !transfer
             .notices
             .active
@@ -614,6 +632,8 @@ pub(crate) fn acquisition_changes(
             .any(|n| n.summary.contains("calibration cleared"))
     );
     set_attr("tof_offset_ns", 0.);
+    pick(&mut transfer, DialogIntent::OpenData, &histogram);
+    assert_eq!(transfer.acquisition_geometry().time_zero_us, Some(0.));
     tiff(&mut transfer);
     pick(&mut transfer, DialogIntent::OpenData, &histogram);
     assert_eq!(transfer.acquisition_geometry().flight_path_m, Some(20.));
@@ -630,6 +650,13 @@ pub(crate) fn acquisition_changes(
     let cache = crate::state::SessionCache::from_state(&transfer).unwrap();
     let mut resumed = crate::state::resume_session(&cache);
     assert!(resumed.calibration.is_none());
+    assert!(
+        resumed
+            .notices
+            .latest
+            .detail
+            .contains("reference calibration, repeat it")
+    );
     assert_eq!(resumed.geometry, typed);
     pick(&mut resumed, DialogIntent::OpenData, &histogram);
     assert_eq!(resumed.geometry, typed);
@@ -703,4 +730,47 @@ pub(crate) fn acquisition_changes(
         serde_json::to_value(resolved(&history)).unwrap(),
         serde_json::to_value(resolved(&fresh)).unwrap()
     );
+}
+
+fn pick(s: &mut AppState, intent: DialogIntent, path: &std::path::Path) {
+    s.file_dialogs.inject(intent, path.to_owned());
+    crate::file_dialog::dispatch_results(s);
+    if let Some(crate::edits::Confirm::Replace(_, accept)) = s.confirm.take() {
+        accept(s);
+    }
+    crate::jobs::wait(s);
+    assert_eq!(s.load_error, !path.exists(), "{}", s.notices.latest.detail);
+}
+
+pub(crate) fn calibrated_projects(dir: &std::path::Path, calibrated: &AppState) {
+    let mut transfer = crate::jobs::snapshot(calibrated)();
+    let typed = transfer.acquisition_geometry();
+    let sample = transfer.sample_path.clone().unwrap();
+    assert_ne!(typed, transfer.geometry);
+    use crate::state::SaveDataMode::{Embedded, Linked};
+    for (name, mode) in [("linked", Linked), ("embedded", Embedded)] {
+        let path = dir.join(format!("calibrated-{name}.nrd.h5"));
+        crate::project::on_save_project_picked(&mut transfer, path.clone(), mode);
+        crate::jobs::wait(&mut transfer);
+        assert!(path.exists(), "{}", transfer.notices.latest.detail);
+        let snap = nereids_analysis::load_project(&path).unwrap();
+        assert_eq!(snap.flight_path_m, typed.flight_path_m.unwrap());
+        assert_eq!(snap.delay_us, typed.time_zero_us.unwrap());
+        assert_eq!(
+            snap.calibration,
+            transfer
+                .calibration
+                .as_ref()
+                .map(crate::project_calibration::save)
+        );
+        let mut opened = AppState::default();
+        pick(&mut opened, DialogIntent::OpenProject, &path);
+        assert_eq!(opened.sample_data.is_some(), name == "embedded");
+        assert_eq!(opened.geometry, calibrated.geometry);
+        assert_eq!(opened.acquisition_geometry(), typed);
+        pick(&mut opened, DialogIntent::OpenData, &sample);
+        assert_eq!(opened.geometry, calibrated.geometry);
+        opened.clear_calibration();
+        assert_eq!(opened.geometry, typed);
+    }
 }

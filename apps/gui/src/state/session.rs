@@ -423,11 +423,16 @@ impl SessionCache {
             .response_missing()
             .then_some(AppState::RESPONSE_REQUIRED);
         let notices = [response, exposure, temperature, reference, change];
+        let repeat = "If you used a reference calibration, repeat it.";
         if let Some(summary) = notices.into_iter().flatten().next() {
             let detail = notices.into_iter().flatten().collect::<Vec<_>>().join("\n");
-            state
-                .notices
-                .warn(summary, detail, crate::notice::Action::Review);
+            state.notices.warn(
+                summary,
+                format!("{detail}\n{repeat}"),
+                crate::notice::Action::Review,
+            );
+        } else {
+            state.notices.info(repeat.into());
         }
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;

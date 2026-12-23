@@ -725,6 +725,17 @@ pub(crate) fn on_resolution_file_picked(
         ResolutionTarget::Configure => state.acquisition_geometry(),
         _ => state.geometry,
     };
+    if matches!(target, ResolutionTarget::Configure)
+        && state.calibration.is_some()
+        && (geometry.flight_path_m.is_none()
+            || (state.normalized.is_some()
+                && state.axis.unit == nereids_analysis::SpectrumUnit::TofMicroseconds
+                && geometry.time_zero_us.is_none()))
+    {
+        state.notices.analysis(crate::notice::Operation::Pulse, nereids_analysis::AnalysisError::Geometry(
+            "Clear the reference calibration and enter the flight path and time origin before loading the new pulse.".into()));
+        return;
+    }
     let Some(flight_path_m) = geometry.flight_path_m.filter(|p| p.is_finite() && *p > 0.) else {
         state.notices.analysis(
             crate::notice::Operation::Pulse,

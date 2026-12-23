@@ -62,11 +62,11 @@ fn fits_embedded_project_in_both_panels() {
     assert!(missing.to_string().contains("reference density"));
     state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
     state.reference.densities = vec![Some(0.4)];
-    check_undetermined(crate::jobs::snapshot(state)(), temp.path());
     let mut worker = crate::jobs::snapshot(state)();
     let (calibration, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
     worker.apply_calibration(calibration);
     worker.calibration_report = Some(report);
+    check_undetermined(crate::jobs::snapshot(&worker)(), temp.path());
     let mut clear = crate::jobs::snapshot(&worker)();
     clear.clear_calibration();
     let mut forward = crate::jobs::snapshot(&worker)();
@@ -87,12 +87,23 @@ fn fits_embedded_project_in_both_panels() {
     let table = temp.path().join("replacement.dat");
     std::fs::write(&table, "delay\n----\n1 0\n-1 0\n1 1\n3 0").unwrap();
     use crate::file_dialog::{DialogIntent, ResolutionTarget};
+    let warning = crate::notice::Action::Calibration;
+    worker
+        .notices
+        .warn("Old calibration", "Undetermined".into(), warning);
     worker.file_dialogs.inject(
         DialogIntent::ResolutionFile(ResolutionTarget::Configure),
         table,
     );
     crate::file_dialog::dispatch_results(&mut worker);
     crate::jobs::wait(&mut worker);
+    assert!(
+        worker
+            .notices
+            .active
+            .iter()
+            .all(|n| n.action != Some(warning))
+    );
     assert_eq!(worker.geometry, clear.geometry);
     assert_eq!(worker.energies, clear.energies);
     assert_eq!(worker.geometry, state.geometry);
@@ -316,9 +327,6 @@ fn fits_embedded_project_in_both_panels() {
 
 fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path) {
     use egui_kittest::{Harness, kittest::Queryable};
-    let (cal, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
-    worker.calibration = Some(cal);
-    worker.calibration_report = Some(report);
     worker.input_mode = crate::state::InputMode::TiffPair;
     worker.restore_exposure(1., 1., None, Some(false));
     worker.file_dead_pixels = Some(ndarray::Array2::from_elem((2, 2), true));

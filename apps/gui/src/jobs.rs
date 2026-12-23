@@ -420,7 +420,7 @@ fn commit(
             }
             let stale = (s.fm_stale, s.detect_stale);
             update(s);
-            if op == Calibrate {
+            if op == Calibrate || (op == Pulse && s.calibration.is_none()) {
                 s.notices
                     .clear_where(|n| n.action == Some(crate::notice::Action::Calibration));
             }
