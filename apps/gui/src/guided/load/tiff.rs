@@ -393,3 +393,37 @@ pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
         Err(e) => state.notices.io(crate::notice::Operation::Uncertainty, e),
     }
 }
+
+#[cfg(test)]
+pub(super) fn check_panel_change(state: &AppState, transmission: PathBuf) {
+    use crate::state::FitInput::*;
+    if state.fit_input != RawCounts {
+        return;
+    }
+    use nereids_analysis::Param;
+    let notified =
+        |s: &AppState, text: &str| s.notices.active.iter().any(|n| n.detail.contains(text));
+    let mut picked = crate::jobs::snapshot(state)();
+    let time = Some(Param::Fixed(0.));
+    let flight = Some(Param::Free {
+        start: 20.,
+        lower: Some(19.),
+        upper: Some(21.),
+    });
+    picked.transmission_settings.time_zero_us = time;
+    picked.transmission_settings.flight_path_m = flight;
+    recognize(&mut picked, transmission);
+    assert_eq!(picked.fit_input, NormalizedTransmission);
+    assert!(notified(&picked, q::FIT_DIRECT));
+    assert!(picked.geometry.flight_path_m.is_none());
+    recognize(&mut picked, state.sample_path.clone().unwrap());
+    assert_eq!(picked.fit_input, NormalizedTransmission);
+    on_spectrum_picked(&mut picked, state.spectrum_path.clone().unwrap());
+    on_tiff_open_beam_picked(&mut picked, state.open_beam_path.clone().unwrap());
+    crate::jobs::start(&mut picked, crate::notice::Operation::Tiff, load_all_data);
+    crate::jobs::wait(&mut picked);
+    assert_eq!(picked.fit_input, RawCounts);
+    assert!(notified(&picked, q::FIT_PAIRED));
+    assert_eq!(picked.transmission_settings.time_zero_us, time);
+    assert_eq!(picked.transmission_settings.flight_path_m, flight);
+}

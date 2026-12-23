@@ -435,6 +435,7 @@ fn estimator_for_pair(dir: &std::path::Path) {
         let restored = crate::state::resume_session(&settings);
         assert_eq!(restored.fit_input, path);
         assert!(!restored.notices.latest.detail.contains(q::FIT_PAIRED));
+        tiff::check_panel_change(&state, stack("transmission.tif", 0.8));
     }
 }
 

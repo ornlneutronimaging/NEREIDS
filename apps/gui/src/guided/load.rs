@@ -47,14 +47,6 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
         InputMode::TransmissionTiff => DataType::Transmission,
         _ => DataType::PreNormalized,
     });
-    if state.input_mode != kind {
-        state.input_mode = kind;
-        if state.panels_initialized {
-            state.set_fit_input(kind.fit_input());
-        } else {
-            state.fit_input = kind.fit_input();
-        }
-    }
     state.project_file_path = None;
     state.sample_data = None;
     state.open_beam_data = None;
@@ -65,6 +57,14 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     state.unweighted = false;
     state.uncertainty_is_estimated = false;
     state.load_error = false;
+    if state.input_mode != kind {
+        state.input_mode = kind;
+        if state.panels_initialized {
+            state.select_estimator();
+        } else {
+            state.fit_input = kind.fit_input();
+        }
+    }
     if matches!(kind, InputMode::TiffPair | InputMode::TransmissionTiff) {
         state.hdf5_path = None;
         state.nexus_metadata = None;

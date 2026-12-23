@@ -141,9 +141,11 @@ pub(crate) fn initialize(state: &mut AppState) {
 }
 
 pub(crate) fn capture(state: &mut AppState) {
+    let missing = nereids_analysis::FlightPathReason::EnergyScale.missing(state.geometry);
     let bounds = temperature_bounds(state);
     match state.fit_input {
         FitInput::RawCounts => state.counts_settings = counts(state),
+        _ if missing.is_some() => state.transmission_settings = active_transmission(state),
         FitInput::NormalizedTransmission => state.transmission_settings = transmission(state),
     }
     state.temperature_bounds = bounds;
