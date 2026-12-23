@@ -100,7 +100,10 @@ pub fn result_energies(source: &crate::Provenance) -> Result<Vec<f64>, AnalysisE
     calibrated_energies(&source.axis, scale, measured)
 }
 
-/// Recover detector times on the original axis before applying the reference scale.
+/// Calibrated energies in eV, with NaN for bins at or before light arrival.
+///
+/// # Errors
+/// Invalid geometry, an invalid axis or no usable bins.
 pub fn calibrated_energies(
     axis: &crate::Axis,
     scale: EnergyScale,
@@ -172,6 +175,14 @@ pub(crate) fn fit_axis(
     window: Option<(f64, f64)>,
 ) -> Result<FitAxis, AnalysisError> {
     use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
+    if [scale, measured]
+        .iter()
+        .any(|s| !s.t0_us.is_finite() || !s.flight_path_m.is_finite() || s.flight_path_m <= 0.)
+    {
+        return Err(AnalysisError::Geometry(
+            "Enter a time origin and a positive flight path.".into(),
+        ));
+    }
     let tof = axis.unit == SpectrumUnit::TofMicroseconds;
     let edges = if tof {
         (axis.kind == SpectrumValueKind::BinEdges).then(|| axis.values.clone())

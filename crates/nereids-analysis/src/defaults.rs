@@ -544,8 +544,9 @@ pub const INCIDENT_COUNTS: f64 = 100_000.;
 pub const REFERENCE_ENERGY_EV: f64 = 1.;
 
 pub fn full_window(energies: &[f64]) -> Option<(f64, f64)> {
-    let (first, last) = (*energies.first()?, *energies.last()?);
-    Some((first.min(last), first.max(last)))
+    let mut usable = energies.iter().copied().filter(|e| e.is_finite());
+    let first = usable.next()?;
+    Some(usable.fold((first, first), |(lo, hi), e| (lo.min(e), hi.max(e))))
 }
 
 pub fn edited_normalization(old: [Param; 3], amplitude: bool, baseline: bool) -> [Param; 3] {

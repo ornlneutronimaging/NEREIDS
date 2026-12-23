@@ -46,11 +46,9 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
         let shape = norm.transmission.shape();
         let bins = format!("{}", shape[0]);
         let pixels = format!("{}", shape[1] * shape[2]);
-        let mut valid = energies.iter().copied().filter(|e| e.is_finite());
-        let first = valid.next().unwrap_or_default();
-        let last = valid.next_back().unwrap_or(first);
-        let e_min = q::ENERGY.value(first.min(last));
-        let e_max = q::ENERGY.value(first.max(last));
+        let (lo, hi) = nereids_analysis::defaults::full_window(energies).unwrap_or_default();
+        let e_min = q::ENERGY.value(lo);
+        let e_max = q::ENERGY.value(hi);
         design::stat_row(
             ui,
             &[

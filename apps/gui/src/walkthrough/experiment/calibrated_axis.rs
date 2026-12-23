@@ -1,7 +1,7 @@
 use super::*;
 use nereids_core::units::EnergyScale;
 
-fn load(gui: &mut Gui, root: &Path, energy: bool) {
+fn load(gui: &mut Gui, root: &Path, energy: bool, path: f64) {
     let sample = root.join("transmission.tif");
     step(gui, GuidedStep::Load);
     pick(gui, "Choose sample", &sample);
@@ -16,7 +16,7 @@ fn load(gui: &mut Gui, root: &Path, energy: bool) {
         if gui.state().state.calibration.is_some() {
             gui.get_by_label("Geometry used for the file’s energies");
         }
-        number(gui, "Flight path", 24.9);
+        number(gui, "Flight path", path);
         number(gui, "Time origin", fixture::T0_US);
     }
     step(gui, GuidedStep::Normalize);
@@ -27,11 +27,11 @@ fn load(gui: &mut Gui, root: &Path, energy: bool) {
 
 fn measure(energy: bool) -> (f64, Vec<f64>) {
     let (mut gui, dir) = ready();
-    let scale = EnergyScale {
-        flight_path_m: 24.9,
-        t0_us: fixture::T0_US,
-    };
-    let write = |name: &str, gui: &Gui| {
+    let write = |name: &str, gui: &Gui, flight_path_m| {
+        let scale = EnergyScale {
+            flight_path_m,
+            t0_us: fixture::T0_US,
+        };
         let root = dir.path().join(name);
         std::fs::create_dir(&root).unwrap();
         gallery::write_transmission(&root, gui, energy);
@@ -48,10 +48,10 @@ fn measure(energy: bool) -> (f64, Vec<f64>) {
         std::fs::write(root.join("edges.txt"), edges).unwrap();
         root
     };
-    let sample = write("sample", &gui);
+    let sample = write("sample", &gui, 23.1);
     replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
-    let foil = write("foil", &gui);
-    load(&mut gui, &foil, energy);
+    let foil = write("foil", &gui, 24.9);
+    load(&mut gui, &foil, energy, 24.9);
     reference(&mut gui);
     checkbox(&mut gui, "Calibrate time origin", false);
     checkbox(&mut gui, "Calibrate flight path", true);
@@ -63,7 +63,7 @@ fn measure(energy: bool) -> (f64, Vec<f64>) {
         number(&mut gui, "Flight path", 24.9);
         check_calibration_status(&mut gui, "chi-square");
     }
-    load(&mut gui, &sample, energy);
+    load(&mut gui, &sample, energy, 23.1);
     assert_eq!(gui.state().state.geometry.flight_path_m, Some(calibrated));
     let axis = gui.state().state.axis.clone();
     checkbox(&mut gui, "Limit fit window", true);
@@ -142,6 +142,7 @@ pub(super) fn compare() {
     let (path, time) = measure(false);
     let (corrected, energy) = measure(true);
     assert!((path - corrected).abs() < 1e-7, "{path} {corrected}");
+    assert_eq!((time.len(), energy.len()), (2, 2));
     for (a, b) in time.into_iter().zip(energy) {
         assert!((a - b).abs() < a * 1e-6, "{a} {b}");
     }

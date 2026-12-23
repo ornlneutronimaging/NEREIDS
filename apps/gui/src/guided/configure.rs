@@ -81,8 +81,9 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                 state.geometry = geometry;
             }
             if file_scale
-                && state.calibration_source.as_ref()
-                    != state.reference_source.as_ref().map(|(_, p)| p)
+                && let (Some(foil), Some((_, sample))) =
+                    (&state.calibration_source, &state.reference_source)
+                && foil != sample
             {
                 super::normalize::beamline_changed(state);
             } else {

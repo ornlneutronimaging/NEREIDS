@@ -384,7 +384,7 @@ pub(crate) fn predict_spectrum(state: &mut AppState) {
         .collect();
 
     let energies: Vec<f64> = if let Some(ref e) = state.energies {
-        e.clone()
+        e.iter().copied().filter(|v| v.is_finite()).collect()
     } else {
         let n = nereids_analysis::defaults::TOOL_GRID_POINTS;
         let (e_min, e_max) = nereids_analysis::defaults::TOOL_ENERGY_RANGE;
