@@ -389,6 +389,18 @@ fn configured_single_and_natural_group() {
     }
 }
 
+pub(crate) fn undo_rebin(state: &mut crate::state::AppState) {
+    let mut gui = start();
+    std::mem::swap(&mut gui.state_mut().state, state);
+    gui.state_mut().state.expert = true;
+    gui.run_steps(3);
+    press(&mut gui, "Undo");
+    press(&mut gui, "Replace");
+    std::mem::swap(&mut gui.state_mut().state, state);
+    assert!(!state.rebin_applied);
+    assert!(state.sample_data.is_some());
+}
+
 pub(crate) fn transmission_file(
     state: &crate::state::AppState,
     root: &std::path::Path,

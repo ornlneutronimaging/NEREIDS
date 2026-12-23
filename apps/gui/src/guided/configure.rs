@@ -62,7 +62,14 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             state.calibration.is_some(),
         );
         if previous_beamline != state.geometry {
-            state.before_calibration = None;
+            if let Some(typed) = &mut state.before_calibration {
+                if previous_beamline.flight_path_m != state.geometry.flight_path_m {
+                    typed.flight_path_m = state.geometry.flight_path_m;
+                }
+                if previous_beamline.time_zero_us != state.geometry.time_zero_us {
+                    typed.time_zero_us = state.geometry.time_zero_us;
+                }
+            }
             state.clear_calibration();
         }
     });

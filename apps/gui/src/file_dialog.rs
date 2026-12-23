@@ -722,7 +722,7 @@ pub(crate) fn on_resolution_file_picked(
     use crate::state::ResolutionMode;
 
     let geometry = match target {
-        ResolutionTarget::Configure => state.before_calibration.unwrap_or(state.geometry),
+        ResolutionTarget::Configure => state.acquisition_geometry(),
         _ => state.geometry,
     };
     let Some(flight_path_m) = geometry.flight_path_m.filter(|p| p.is_finite() && *p > 0.) else {
@@ -736,13 +736,6 @@ pub(crate) fn on_resolution_file_picked(
     };
     let (mode, invalidate): (&mut ResolutionMode, fn(&mut AppState)) = match target {
         ResolutionTarget::Configure => (&mut state.resolution_mode, |s| {
-            if s.calibration.is_some() {
-                s.notices.warn(
-                    "Reference calibration cleared.",
-                    "Calibrate again to use a reference with this pulse file.".into(),
-                    crate::notice::Action::Review,
-                );
-            }
             s.set_response(Some(true));
             s.settings_changed();
         }),

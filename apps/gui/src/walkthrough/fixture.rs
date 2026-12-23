@@ -148,7 +148,7 @@ pub(super) fn transmission_mean_pulls() -> [f64; 2] {
     std::array::from_fn(|a| (thin[a] + thick[a]) / 2.)
 }
 
-pub(super) fn normalization_files(dir: &Path) -> PathBuf {
+pub(crate) fn normalization_files(dir: &Path) -> PathBuf {
     for (name, counts) in [
         ("sample.tif", 50),
         ("open.tif", 100),

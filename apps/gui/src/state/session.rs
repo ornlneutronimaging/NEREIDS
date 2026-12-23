@@ -208,6 +208,7 @@ impl SessionCache {
             return None;
         }
         let (kind, dt, dl, resolution_path) = state.resolution_mode.project_fields();
+        let geometry = state.acquisition_geometry();
         let panels = [
             crate::panel_settings::transmission(state).spectrum,
             crate::panel_settings::counts(state).spectrum,
@@ -220,8 +221,8 @@ impl SessionCache {
             data_type: state.data_type,
             input_mode: state.input_mode,
             fit_input: state.fit_input,
-            flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
-            delay_us: state.geometry.time_zero_us,
+            flight_path_m: geometry.flight_path_m.unwrap_or_default(),
+            delay_us: geometry.time_zero_us,
             temperature_k: state.temperature_k,
             temperature_entered: Some(state.temperature_k.is_some()),
             reference_source: state.reference_source.clone(),

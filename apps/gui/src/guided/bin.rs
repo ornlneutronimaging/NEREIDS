@@ -101,9 +101,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
             state.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
 
-            if state.applied_event_params.is_none() {
-                super::load::record_geometry(state, &data);
-            }
+            state.sample_loaded(super::load::recorded(&data));
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
@@ -117,7 +115,6 @@ pub(crate) fn histogram_events(state: &mut AppState) {
                 ),
             );
             state.sample_data = Some(Arc::new(data.counts));
-            state.sample_loaded();
             super::load::pair_open_beam(state, Some(&params));
             state.applied_event_params = Some(params);
         }

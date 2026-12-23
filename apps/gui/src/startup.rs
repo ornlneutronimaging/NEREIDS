@@ -65,12 +65,8 @@ fn fits_embedded_project_in_both_panels() {
     check_undetermined(crate::jobs::snapshot(state)(), temp.path());
     let mut worker = crate::jobs::snapshot(state)();
     let (calibration, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
-    worker.before_calibration = Some(worker.geometry);
-    worker.geometry.time_zero_us = Some(calibration.energy_scale.t0_us);
-    worker.geometry.flight_path_m = Some(calibration.energy_scale.flight_path_m);
-    worker.calibration = Some(calibration);
+    worker.apply_calibration(calibration);
     worker.calibration_report = Some(report);
-    crate::guided::normalize::beamline_changed(&mut worker);
     let mut clear = crate::jobs::snapshot(&worker)();
     clear.clear_calibration();
     let mut forward = crate::jobs::snapshot(&worker)();
@@ -78,6 +74,15 @@ fn fits_embedded_project_in_both_panels() {
     crate::guided::forward_model::push_fm_to_config(&mut forward);
     assert_eq!(forward.geometry, clear.geometry);
     assert_eq!(forward.energies, clear.energies);
+    assert_eq!(
+        forward.notices.latest.summary,
+        "Reference calibration cleared."
+    );
+    let mut card = crate::jobs::snapshot(&worker)();
+    card.set_response(Some(false));
+    assert_eq!(card.notices.latest.summary, forward.notices.latest.summary);
+    assert_eq!(card.geometry, clear.geometry);
+    assert_eq!(card.energies, clear.energies);
     let events = crate::jobs::snapshot(&worker)();
     let table = temp.path().join("replacement.dat");
     std::fs::write(&table, "delay\n----\n1 0\n-1 0\n1 1\n3 0").unwrap();

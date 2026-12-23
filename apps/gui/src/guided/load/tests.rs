@@ -248,6 +248,14 @@ fn estimator_for_pair(dir: &std::path::Path) {
                 );
                 crate::jobs::start(&mut switched, Operation::Beam, load_all_data);
                 crate::jobs::wait(&mut switched);
+                assert_eq!(
+                    switched.fit_input,
+                    if free {
+                        NormalizedTransmission
+                    } else {
+                        RawCounts
+                    }
+                );
                 switched.temperature_k = Some(333.);
                 switched.fit_temperature = free;
                 switched.fit_energy_range = Some(window);
@@ -255,10 +263,12 @@ fn estimator_for_pair(dir: &std::path::Path) {
             let saved = crate::state::SessionCache::from_state(&switched).unwrap();
             let mut resumed = crate::state::resume_session(&saved);
             recognize(&mut resumed, dir.join("sample.tif"));
+            assert_eq!(resumed.fit_input, NormalizedTransmission);
             on_spectrum_picked(&mut resumed, axis.clone());
             on_tiff_open_beam_picked(&mut resumed, dir.join("whole.tif"));
             crate::jobs::start(&mut resumed, Operation::Tiff, load_all_data);
             crate::jobs::wait(&mut resumed);
+            assert_eq!(resumed.fit_input, RawCounts);
             let counts = crate::panel_settings::counts(&resumed).spectrum;
             let ratios = crate::panel_settings::transmission(&resumed).spectrum;
             assert_eq!(
@@ -271,6 +281,18 @@ fn estimator_for_pair(dir: &std::path::Path) {
                 Some(nereids_analysis::Param::Free { start: 333., .. })
             ));
             assert_eq!(ratios.energy_range_ev, Some((1., 4.)));
+            resumed.counts_charge_ratio_override = Some(1.);
+            resumed
+                .file_dialogs
+                .inject(DialogIntent::TiffOpenBeam, dir.join("fraction.tif"));
+            crate::file_dialog::dispatch_results(&mut resumed);
+            if let Some(crate::edits::Confirm::Replace(_, accept)) = resumed.confirm.take() {
+                accept(&mut resumed);
+            }
+            crate::jobs::wait(&mut resumed);
+            assert_eq!(resumed.fit_input, NormalizedTransmission);
+            assert!(resumed.notices.latest.summary.contains("proton charges"));
+            assert!(resumed.notices.latest.summary.contains(resumed.fit_label()));
             state.reference.temperature_k = Some(333.);
             let linked = dir.join("linked.nrd.h5");
             crate::project::on_save_project_picked(
@@ -539,6 +561,87 @@ pub(crate) fn acquisition_changes(
         crate::state::ResolutionMode::Tabulated { path, .. } => path.clone(),
         _ => unreachable!(),
     };
+    let edges = crate::walkthrough::fixture::normalization_files(dir);
+    let tiff = |s: &mut AppState| {
+        pick(s, DialogIntent::OpenData, &dir.join("sample.tif"));
+        pick(s, DialogIntent::TiffOpenBeam, &dir.join("open.tif"));
+        pick(s, DialogIntent::SpectrumFile, &edges);
+        assert_eq!(s.fit_input, crate::state::FitInput::RawCounts);
+    };
+    let histogram = dir.join("path.h5");
+    std::fs::copy(input, &histogram).unwrap();
+    let set_attr = |name, value| {
+        hdf5::File::open_rw(&histogram)
+            .unwrap()
+            .group("entry")
+            .unwrap()
+            .new_attr::<f64>()
+            .create(name)
+            .unwrap()
+            .write_scalar(&value)
+            .unwrap();
+    };
+    set_attr("flight_path_m", 20.);
+    let mut transfer = AppState::default();
+    let correct = |s: &mut AppState| {
+        s.geometry.flight_path_m = Some(10.25);
+        s.geometry.time_zero_us = Some(1.5);
+        s.apply_calibration(calibrated.calibration.clone().unwrap());
+    };
+    tiff(&mut transfer);
+    correct(&mut transfer);
+    pick(&mut transfer, DialogIntent::OpenData, &histogram);
+    assert_eq!(transfer.geometry, calibrated.geometry);
+    attach(&mut transfer);
+    transfer.counts_charge_ratio_override = Some(1.);
+    crate::guided::normalize::normalize_data(&mut transfer);
+    assert!(
+        transfer.normalized.is_some(),
+        "{}",
+        transfer.notices.latest.detail
+    );
+    pick(
+        &mut transfer,
+        DialogIntent::ResolutionFile(crate::file_dialog::ResolutionTarget::Configure),
+        &pulse,
+    );
+    assert!(transfer.calibration.is_some());
+    assert!(
+        !transfer
+            .notices
+            .active
+            .iter()
+            .any(|n| n.summary.contains("calibration cleared"))
+    );
+    set_attr("tof_offset_ns", 0.);
+    tiff(&mut transfer);
+    pick(&mut transfer, DialogIntent::OpenData, &histogram);
+    assert_eq!(transfer.acquisition_geometry().flight_path_m, Some(20.));
+    assert_eq!(transfer.acquisition_geometry().time_zero_us, Some(0.));
+    tiff(&mut transfer);
+    transfer.clear_calibration();
+    assert_eq!(transfer.geometry, Default::default());
+
+    pick(&mut transfer, DialogIntent::OpenData, &histogram);
+    attach(&mut transfer);
+    correct(&mut transfer);
+    let typed = transfer.acquisition_geometry();
+    assert_ne!(typed, transfer.geometry);
+    let cache = crate::state::SessionCache::from_state(&transfer).unwrap();
+    let mut resumed = crate::state::resume_session(&cache);
+    assert!(resumed.calibration.is_none());
+    assert_eq!(resumed.geometry, typed);
+    pick(&mut resumed, DialogIntent::OpenData, &histogram);
+    assert_eq!(resumed.geometry, typed);
+    transfer.rebin_factor = 2;
+    crate::guided::rebin::start(&mut transfer);
+    crate::jobs::wait(&mut transfer);
+    assert!(transfer.rebin_applied);
+    crate::walkthrough::undo_rebin(&mut transfer);
+    assert_eq!(transfer.geometry, calibrated.geometry);
+    transfer.clear_calibration();
+    assert_eq!(transfer.geometry, typed);
+
     let mut fresh = AppState::default();
     fresh.isotope_entries = replaced.isotope_entries.clone();
     fresh.counts_fit_anorm = false;
@@ -546,6 +649,8 @@ pub(crate) fn acquisition_changes(
     for (s, replay) in [(&mut history, true), (&mut fresh, false)] {
         pick(s, DialogIntent::OpenData, input);
         attach(s);
+        assert_eq!(s.fit_input, crate::state::FitInput::RawCounts);
+        assert_eq!(s.geometry, Default::default());
         s.temperature_k = Some(333.);
         s.fit_temperature = false;
         s.fit_energy_range = Some((2., 5.));
@@ -557,8 +662,12 @@ pub(crate) fn acquisition_changes(
             *s = crate::state::resume_session(&cache);
             pick(s, DialogIntent::OpenData, input);
             attach(s);
-            s.geometry.flight_path_m = Some(10.);
-            s.geometry.time_zero_us = Some(0.);
+            assert_eq!(s.fit_input, crate::state::FitInput::RawCounts);
+            assert_eq!(s.geometry.flight_path_m, Some(10.));
+            assert_eq!(s.geometry.time_zero_us, Some(0.));
+            assert_eq!(s.temperature_k, Some(333.));
+            assert!(!s.fit_temperature);
+            assert_eq!(s.fit_energy_range, Some((2., 5.)));
         }
         pick(
             s,

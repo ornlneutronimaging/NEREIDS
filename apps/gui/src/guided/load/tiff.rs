@@ -190,7 +190,7 @@ pub(crate) fn load_all_data(state: &mut AppState) {
         }
     }
     if state.sample_data.is_some() && !state.load_error {
-        state.sample_loaded();
+        state.sample_loaded(Default::default());
     }
 }
 
@@ -340,7 +340,7 @@ pub(super) fn reload(state: &mut AppState) {
     }
     state.load_error = false;
     state.sample_data = next.sample_data;
-    state.sample_loaded();
+    state.sample_loaded(next.file_geometry);
     state.open_beam_data = next.open_beam_data;
     state.open_beam_tof_axis = next.open_beam_tof_axis;
     state.axis = next.axis;
