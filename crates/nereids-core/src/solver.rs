@@ -1,6 +1,9 @@
 mod remaining;
 pub use remaining::{bounded_quadratic_step, remaining_step, retained_distance};
 
+/// Minimum improvement in deviance or chi-square to distinguish two temperature minima.
+pub const TEMPERATURE_GAIN: f64 = 1e-5;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("The worker for pixel {pixel} stopped. Retry the map with one thread.")]
 pub struct PixelWorkerStopped {
@@ -17,6 +20,13 @@ pub struct FitControl<'a> {
     pub threads: Option<usize>,
     /// Receives the cumulative iteration, objective and largest fractional parameter change.
     pub progress: &'a dyn Fn(usize, f64, f64) -> bool,
+}
+
+/// Restart near room temperature if the lower limit lies within one standard error.
+pub fn temperature_restart(value: f64, error: Option<f64>, (lo, hi): (f64, f64)) -> Option<f64> {
+    const ROOM_K: f64 = 293.6;
+    let near = value == lo || error.is_some_and(|s| s.is_finite() && value - lo <= s);
+    (lo < hi && near).then(|| ROOM_K.clamp(lo, hi))
 }
 
 impl FitControl<'_> {

@@ -2,6 +2,7 @@ use crate::lm::{LmError, LmState, solve_controlled};
 use crate::model::TransmissionModel;
 use crate::{Layout, Parameter, Role};
 pub use nereids_core::solver::FitControl;
+use nereids_core::solver::TEMPERATURE_GAIN;
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
@@ -494,13 +495,28 @@ fn checked_fit<'a>(
             levels[level + 1].clone()
         };
         let fit = coarse.solve(data, &start, &fine, level, control, offset)?;
-        coarse = fine;
         offset = fit.iterations;
-        let pinned =
-            !start.is_empty() && fit.parameters.iter().all(|p| p.bound != ActiveBound::Free);
-        if !(pinned && level == 0) && fit.max_grid_shift.is_none_or(|shift| shift <= 0.1) {
+        if fit.grid_resolved(!start.is_empty()) {
+            if offset < control.max_iterations
+                && let Some(seed) = fit.retry_start(&coarse, control)
+            {
+                match coarse.solve(data, &seed, &fine, level, control, offset) {
+                    Ok(other)
+                        if other.termination != Termination::Roundoff
+                            && other.grid_resolved(!start.is_empty())
+                            && fit.chi_square - other.chi_square > TEMPERATURE_GAIN =>
+                    {
+                        return Ok(other);
+                    }
+                    Err(TransmissionError::IterationLimit(s)) if s.cancelled => {
+                        return Err(TransmissionError::IterationLimit(s));
+                    }
+                    _ => {}
+                }
+            }
             return Ok(fit);
         }
+        coarse = fine;
         if level == 5 {
             return Err(TransmissionError::GridNotConverged {
                 level,

@@ -1,7 +1,7 @@
 use crate::model::{CountsModel, Prepared};
 use crate::poisson::{PoissonError, PoissonFit, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsFit};
-use nereids_core::solver::FitControl;
+use nereids_core::solver::{FitControl, TEMPERATURE_GAIN, temperature_restart};
 use std::sync::Arc;
 
 impl From<PoissonError> for CountsError {
@@ -158,15 +158,7 @@ pub fn fit_counts_with_control(
 ) -> Result<CountsFit, CountsError> {
     data.validate()?;
     let config = config.with_rates(data)?;
-    solve(
-        data,
-        calibration,
-        &config,
-        &mut Vec::new(),
-        &data.observed(),
-        true,
-        control,
-    )
+    solve(data, calibration, &config, &mut Vec::new(), true, control)
 }
 
 pub(crate) fn grid_shift(
@@ -260,9 +252,47 @@ fn solve<'a>(
     calibration: &Calibration,
     config: &'a CountsConfig,
     levels: &mut Vec<Arc<Prepared<'a>>>,
-    observed: &[Option<u64>],
+    keep: bool,
+    control: &FitControl,
+) -> Result<CountsFit, CountsError> {
+    let fit = solve_once(data, calibration, config, levels, keep, control, 0)?;
+    let t = config.temperature;
+    let Some(start) =
+        temperature_restart(fit.temperature_k, fit.temperature_error, (t.lower, t.upper))
+    else {
+        return Ok(fit);
+    };
+    let used = fit.iterations;
+    if used >= control.max_iterations {
+        return Ok(fit);
+    }
+    let mut next = config.clone();
+    next.temperature.initial = start;
+    for (group, &density) in next.groups.iter_mut().zip(&fit.densities) {
+        group.density.initial = density;
+    }
+    let mut fresh = Vec::new();
+    match solve_once(data, calibration, &next, &mut fresh, keep, control, used) {
+        Ok(other)
+            if other.termination == crate::CountsTermination::Stationary
+                && other.refinement_level == fit.refinement_level
+                && 2. * (fit.half_deviance - other.half_deviance) > TEMPERATURE_GAIN =>
+        {
+            Ok(other)
+        }
+        Err(CountsError::IterationLimit(s)) if s.cancelled => Err(CountsError::IterationLimit(s)),
+        _ => Ok(fit),
+    }
+}
+
+fn solve_once<'a>(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &'a CountsConfig,
+    levels: &mut Vec<Arc<Prepared<'a>>>,
     keep_spectra: bool,
     control: &FitControl,
+    mut offset: usize,
 ) -> Result<CountsFit, CountsError> {
     let positive = |counts: &[u64]| {
         counts
@@ -300,6 +330,7 @@ fn solve<'a>(
             m,
             keep_spectra,
             control,
+            offset,
         );
     }
     let resolved = initial_moderator(config, calibration)?;
@@ -316,7 +347,7 @@ fn solve<'a>(
         .map(|p| (p.lower, p.upper))
         .collect();
     let mut level = 0;
-    let mut offset = 0;
+    let observed = &data.observed();
     let (model, fit, max_grid_shift) = loop {
         let model = CountsModel::for_region(data, config, levels[level].clone())?;
         let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {
@@ -586,7 +617,6 @@ pub fn visit_counts_pixels<
                     calibration,
                     config,
                     &mut cache.levels,
-                    &region.observed(),
                     config.keep_map_spectra,
                     local,
                 )

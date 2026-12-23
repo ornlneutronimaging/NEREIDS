@@ -458,7 +458,7 @@ pub fn calibrate_counts_with_control(
             "reference densities require a fixed value or finite tolerance",
         ));
     }
-    let (cal, stats, _) = fit_reference(data, reference, &config, None, control)?;
+    let (cal, stats, _) = fit_reference(data, reference, &config, None, control, 0)?;
     Ok((cal, stats))
 }
 
@@ -469,6 +469,7 @@ pub(crate) fn fit_moderator(
     moderator: &Moderator<Parameter>,
     keep_spectra: bool,
     control: &FitControl,
+    offset: usize,
 ) -> Result<CountsFit, CountsError> {
     let reference = Reference {
         composition: config.groups.clone(),
@@ -477,7 +478,8 @@ pub(crate) fn fit_moderator(
         flight_path_m: Parameter::fixed(scale.flight_path_m),
         kernel: CalibrationKernel::Moderator(moderator.clone()),
     };
-    let (_, _, result) = fit_reference(data, &reference, config, Some(keep_spectra), control)?;
+    let keep = Some(keep_spectra);
+    let (_, _, result) = fit_reference(data, &reference, config, keep, control, offset)?;
     Ok(result.unwrap())
 }
 
@@ -487,6 +489,7 @@ fn fit_reference(
     config: &CountsConfig,
     keep_spectra: Option<bool>,
     control: &FitControl,
+    mut offset: usize,
 ) -> Result<(Calibration, CalibrationStatistics, Option<CountsFit>), CountsError> {
     let mut geometry = reference.geometry();
     for (i, p) in geometry.iter_mut().enumerate() {
@@ -559,7 +562,6 @@ fn fit_reference(
         || parameter_names.clone(),
     )?;
     model.parameter_names = &parameter_names;
-    let mut offset = 0;
     let mut repeats = 0;
     let (mut fit, max_grid_shift, fraction) = loop {
         let result = fit_poisson(&model, &observed, &start, &bounds, control, offset);

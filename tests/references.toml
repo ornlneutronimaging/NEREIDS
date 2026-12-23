@@ -1423,6 +1423,15 @@ source = "A histogram with K bins has K+1 measured edges. Geometry is fixed in t
 kind = "closed-form"
 source = "With two billion open counts and sixteen excess sample counts, the relative normalization step is 8e-9 and the scaled score is about 2.53e-4. For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region has no transmission information. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains one pixel. Completion reports (3, 3) and callback exceptions propagate to the caller."
 
+["tests/test_counts.py::test_temperature_second_minimum"]
+kind = "consistency"
+source = "Rounded sample counts from a 20 eV SLBW line at 300 K and 0.00025 atoms/barn, averaged in six 0.8 microsecond bins at 10 m. Both objectives are below 0.001 near truth and above 245 at the lower limit."
+
+["tests/test_counts.py::test_temperature_retry_keeps_better_statistic"]
+tier = "slow"
+kind = "consistency"
+source = "On one quadrature grid the final statistic cannot exceed the value at the end of the first solve, recorded by the cumulative progress callback."
+
 ["tests/test_counts.py::test_joint_density_temperature_coverage"]
 tier = "slow"
 kind = "other-implementation"
