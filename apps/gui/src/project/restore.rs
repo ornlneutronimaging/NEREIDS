@@ -233,11 +233,12 @@ pub(super) fn state_from_snapshot(
     let missing_reference = panel.reference.is_none() && !panel.spectrum.groups.is_empty();
     state.reference = panel.reference.take().unwrap_or_default();
     state.reference_groups = panel.spectrum.groups.clone();
+    let geometry = state.fit_geometry();
     state.transmission_settings = snap.transmission;
     crate::panel_settings::sync_geometry(
         &mut state.transmission_settings,
         state.fit_energy_scale,
-        state.geometry,
+        geometry,
     );
     let mut geometry_notices = Vec::new();
     if saved_input != state.fit_input {
@@ -559,7 +560,6 @@ pub(super) fn state_from_snapshot(
     };
     let settings = crate::panel_settings::settings(state, fit_path);
     let exposure = state.exposure();
-    let geometry = state.geometry;
     let library = library_name(state.endf_library);
     let changed = |source: &nereids_analysis::Provenance| -> Result<bool, String> {
         let settings = settings.as_ref().map_err(ToString::to_string)?;

@@ -102,6 +102,14 @@ impl AppState {
         self.before_calibration.unwrap_or(self.geometry)
     }
 
+    pub(crate) fn fit_geometry(&self) -> Geometry {
+        // Detector times must be reconstructed on the scale that produced the file's energies.
+        match self.axis.unit {
+            SpectrumUnit::EnergyEv => self.acquisition_geometry(),
+            SpectrumUnit::TofMicroseconds => self.geometry,
+        }
+    }
+
     pub(crate) fn apply_calibration(&mut self, c: nereids_physics::calibration::Calibration) {
         self.before_calibration.get_or_insert(self.geometry);
         self.geometry.time_zero_us = Some(c.energy_scale.t0_us);

@@ -191,7 +191,7 @@ impl Inputs {
             FitInput::NormalizedTransmission => crate::panel_settings::transmission(s),
         };
         Self {
-            geometry: s.geometry,
+            geometry: s.fit_geometry(),
             calibration: s.calibration.as_ref().map(crate::project_calibration::save),
             library: crate::widgets::design::library_name(s.endf_library).into(),
             detected_count: s.detected_count(),

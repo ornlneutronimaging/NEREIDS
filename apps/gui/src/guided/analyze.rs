@@ -461,7 +461,9 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     };
     ui.checkbox(&mut settings.calibrate_time_zero, q::CALIBRATE_ORIGIN);
     ui.checkbox(&mut settings.calibrate_flight_path, q::CALIBRATE_PATH);
-    if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
+    if let Some(reason) =
+        nereids_analysis::FlightPathReason::Calibration.missing(state.fit_geometry())
+    {
         ui.label(reason);
     }
     if state.missing_pair() {

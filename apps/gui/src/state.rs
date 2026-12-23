@@ -305,7 +305,7 @@ impl AppState {
                 || nereids_analysis::has_broadening(&self.transmission_settings),
             self.fit_energy_scale,
         )
-        .and_then(|reason| reason.missing(self.geometry))
+        .and_then(|reason| reason.missing(self.fit_geometry()))
     }
 
     pub(crate) fn exposure_entered(&self) -> bool {
