@@ -453,8 +453,10 @@ fn both_panels_fit_and_restore_a_pixel() {
     number(&mut gui, "Exposure ratio", 1.);
     press(&mut gui, "Normalize");
     step(&mut gui, GuidedStep::Analyze);
+    let beam = gui.state_mut().state.open_beam_data.take();
     for panel in ["Transmission", "Counts"] {
         if panel == "Counts" {
+            gui.state_mut().state.open_beam_data = beam.clone();
             step(&mut gui, GuidedStep::Analyze);
             choose_panel(&mut gui, panel);
         }
@@ -567,6 +569,7 @@ fn fitted_project() -> (Gui, tempfile::TempDir) {
     number(&mut gui, "Exposure ratio", 1.);
     press(&mut gui, "Normalize");
     step(&mut gui, GuidedStep::Analyze);
+    choose_panel(&mut gui, "Counts");
     press(&mut gui, "Fit pixel");
     (gui, dir)
 }

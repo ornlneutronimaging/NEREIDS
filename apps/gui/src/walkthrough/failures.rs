@@ -123,6 +123,7 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
         assert!((energies[0] / e(405.) - 1.).abs() < 1e-8);
         step(gui, GuidedStep::Analyze);
         choose_panel(gui, "Transmission");
+        gui.state_mut().state.open_beam_data = None;
         press(gui, "Fit pixel");
         assert!(pixel_fit(gui).converged);
     }

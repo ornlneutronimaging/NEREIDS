@@ -263,16 +263,26 @@ def test_density_map_and_cancellation():
     excluded[1, 0, 0] = True
     excluded[2, 0, :] = True
     mask = np.ones((1, 3), bool)
-    mapped = a.map(counts, mask, isotope, settings, excluded=excluded)
-    restored = a.FitSettings.from_dict(settings.as_dict())
-    assert mapped.statistic.tobytes() == a.map(counts, mask, isotope, restored, excluded=excluded).statistic.tobytes()
-    with pytest.raises(a.AnalysisError, match="bin, row, column") as error:
-        a.map(counts, mask, isotope, restored, excluded=excluded[:, :, :1])
-    assert error.value.kind == "Input"
-    pooled = mapped.region_fit
+    for call, selection in ((a.fit, a.Selection.pixel(0, 0)), (a.fit, a.Selection.region([(0, 1, 0, 2)])),
+                            (a.calibrate, a.Selection.pixel(0, 0)), (a.map, mask)):
+        with pytest.raises(a.AnalysisError, match="counts fit") as error:
+            call(counts, selection, isotope, settings)
+        assert error.value.kind == "Input"
     total = np.full(len(times), 9.)
     total[1] = 7.
     weight = 144. / (total + total**2 / 6.)
+    values = np.broadcast_to((total / 12.)[:, None, None], flat.shape).copy()
+    errors = np.broadcast_to(np.sqrt(2. / weight)[:, None, None], flat.shape).copy()
+    values[1, 0, 0] = 20.
+    errors[1, 0, 1] = 1. / np.sqrt(weight[1])
+    data = a.Dataset.transmission(values, errors, times_us=times, t0_us=0., flight_path_m=10.)
+    mapped = a.map(data, mask, isotope, settings, excluded=excluded)
+    restored = a.FitSettings.from_dict(settings.as_dict())
+    assert mapped.statistic.tobytes() == a.map(data, mask, isotope, restored, excluded=excluded).statistic.tobytes()
+    with pytest.raises(a.AnalysisError, match="bin, row, column") as error:
+        a.map(data, mask, isotope, restored, excluded=excluded[:, :, :1])
+    assert error.value.kind == "Input"
+    pooled = mapped.region_fit
     weight[2] = 0.
     expected = np.average(total / 12., weights=weight)
     assert pooled.estimates[2].value == pytest.approx(expected)
@@ -280,8 +290,8 @@ def test_density_map_and_cancellation():
     np.testing.assert_allclose(mapped.estimates["normalization coefficient 1"].value[0, 1:], expected)
     assert np.isnan(pooled.residuals.values[2])
     assert pooled.residuals.values[1] == pytest.approx(7. / 12. - expected)
-    assert pooled.region_warning is None
     warning = region.region_fit.region_warning
+    assert pooled.region_warning == warning
     assert "low-count bias" in warning and "cannot be checked" in warning
     assert region.region_warning == warning
     roi = a.Selection.region([(0, 1, 0, 2)])
@@ -322,6 +332,9 @@ def test_regional_poisson_spectra():
     settings.region_nuisance = dict(included=a.Selection.map(mask).Map, normalization=True,
                                     background=False, temperature=False)
 
+    single = a.FitSettings.from_dict(settings.as_dict())
+    single.region_nuisance = None
+
     def regional(data):
         return a.map(data, mask, isotopes, settings, progress=lambda *_: True).region_fit.estimates[0].value
 
@@ -333,7 +346,9 @@ def test_regional_poisson_spectra():
         for s, o in zip(sample, beam):
             y, sigma = nereids.normalize(s.astype(float), o.astype(float), charge, 1.)
             means.append(regional(a.Dataset.transmission(y, sigma, **axis)))
-            sums.append(regional(a.Dataset(s, open_beam=o, exposure_ratio=charge, **axis)))
+            y, sigma = nereids.normalize(*(v.sum((1, 2), keepdims=True).astype(float) for v in (s, o)), charge, 1.)
+            data = a.Dataset.transmission(y, sigma, **axis)
+            sums.append(a.fit(data, a.Selection.pixel(0, 0), isotopes, single).estimates[0].value)
         s, o = (arm.sum((2, 3)).T[:, None, :].astype(float) for arm in (sample, beam))
         y, sigma = nereids.normalize(s, o, charge, 1.)
         expected = engine.map(*cases.transmission("map", None, y, sigma, isotopes, normalization=(1., 0., 0.),

@@ -26,6 +26,11 @@ fn fits_embedded_project_in_both_panels() {
     state.selected_pixel = Some((0, 0));
     run(state, Selection::Pixel);
     crate::jobs::wait(state);
+    assert!(state.notices.latest.detail.contains("counts fit"));
+    crate::guided::normalize::normalize_data(state);
+    let beam = state.open_beam_data.take();
+    run(state, Selection::Pixel);
+    crate::jobs::wait(state);
     let result = state
         .pixel_fit_result
         .as_ref()
@@ -68,6 +73,7 @@ fn fits_embedded_project_in_both_panels() {
         "Supply a positive normalization reference energy or include an energy bin."
     );
     state.normalization_reference_ev = None;
+    state.open_beam_data = beam;
     state.set_fit_input(FitInput::RawCounts);
     run(state, Selection::Pixel);
     crate::jobs::wait(state);
@@ -277,6 +283,8 @@ fn confirm_free_temperature(fixture: &std::path::Path) {
     s.transmission_settings.instrument =
         Some(nereids_analysis::TransmissionInstrument::NoBroadening);
     s.selected_pixel = Some((0, 0));
+    crate::guided::normalize::normalize_data(s);
+    s.open_beam_data = None;
     run(s, Selection::Pixel);
     crate::jobs::wait(s);
     assert!(

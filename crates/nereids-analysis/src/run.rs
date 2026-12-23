@@ -365,6 +365,17 @@ pub fn predict_bins(
     })
 }
 
+fn check_estimator(dataset: &Dataset, settings: &FitSettings) -> Result<(), AnalysisError> {
+    if settings.path == FitPath::Transmission
+        && matches!(dataset.measurement, Measurement::Counts { .. })
+    {
+        return Err(AnalysisError::Input(
+            "Use the counts fit for paired sample and open-beam counts. For shared parameters, fit the region first, then fix its estimates in the counts map.".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn fit(
     dataset: &Dataset,
     selection: &Selection,
@@ -373,6 +384,7 @@ pub fn fit(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<FitReport, AnalysisError> {
+    check_estimator(dataset, settings)?;
     if settings.region_nuisance.is_some() {
         return Err(AnalysisError::Input(
             "Run a transmission map to hold regional nuisance estimates.".into(),
@@ -420,6 +432,7 @@ pub fn calibrate(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
+    check_estimator(dataset, settings)?;
     if settings.region_nuisance.is_some() {
         return Err(AnalysisError::Input(
             "Run a transmission map to hold regional nuisance estimates.".into(),
@@ -533,6 +546,7 @@ pub fn map_with_region(
     progress: &Progress<'_>,
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<(MapReport, RegionalFit), AnalysisError> {
+    check_estimator(dataset, settings)?;
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     if excluded
         .is_some_and(|m| settings.path != FitPath::Transmission || m.dim() != dataset.shape())

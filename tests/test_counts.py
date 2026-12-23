@@ -530,7 +530,13 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
     for i, path in enumerate(("transmission", "counts")):
         settings = analysis.FitSettings.from_dict(project[path])
         settings.instrument = "None"
-        result = analysis.fit(dataset, pixel, project["isotopes"], settings)
+        data = dataset
+        if path == "transmission":
+            y, sigma = nereids.normalize(project["sample"], project["open"], 1., 1.)
+            data = analysis.Dataset.transmission(y, sigma, bin_edges_us=project["edges"],
+                                                t0_us=project["time"], flight_path_m=project["path"],
+                                                endf_library=project["endf_library"])
+        result = analysis.fit(data, pixel, project["isotopes"], settings)
         assert result.provenance.endf_library == project["endf_library"]
         embedded = result.provenance.evaluations[0].evaluation
         assert embedded.embedded and embedded.source == "Unknown" and embedded.library is None

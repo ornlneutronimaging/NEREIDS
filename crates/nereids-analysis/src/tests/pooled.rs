@@ -2,6 +2,38 @@ use super::*;
 use ndarray::Array3;
 use nereids_core::records::RegionNuisance;
 
+pub(super) fn invalid_sigma(corrupt: &Dataset) -> Dataset {
+    let mut bad_ratio = ratios(corrupt);
+    let Measurement::Transmission {
+        uncertainty: Uncertainty::Supplied(sigma),
+        ..
+    } = &mut bad_ratio.measurement
+    else {
+        unreachable!()
+    };
+    Arc::make_mut(sigma)[[0, 0, 4]] = 0.;
+    bad_ratio
+}
+
+pub(super) fn ratios(d: &Dataset) -> Dataset {
+    let Measurement::Counts {
+        sample,
+        open_beam,
+        exposure,
+    } = &d.measurement
+    else {
+        unreachable!()
+    };
+    let pair = normalize(sample, open_beam, *exposure, false).unwrap().data;
+    Dataset {
+        measurement: Measurement::Transmission {
+            values: Arc::new(pair.transmission),
+            uncertainty: Uncertainty::Supplied(Arc::new(pair.uncertainty)),
+        },
+        ..d.clone()
+    }
+}
+
 pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings) {
     let cube = |bins: [[f64; 4]; 6]| {
         Arc::new(Array3::from_shape_fn((6, 2, 2), |(i, y, x)| {
@@ -62,16 +94,20 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings) {
         omitted[(5, y, x)] = true;
     }
     let mask = Array2::from_elem((2, 2), true);
-    let (_, regional) = map_with_region(
-        &data,
-        &mask,
-        isotopes,
-        &settings,
-        None,
+    // Reconstruct a legacy paired map to check that saved pixels still replay.
+    let input = crate::run::Inputs::new(&data, isotopes, &settings, None).unwrap();
+    let coords = crate::dataset::selected_pixels(&data, &Selection::Map(mask.clone())).unwrap();
+    let mut legacy = crate::report::empty_map(&input, &coords);
+    let regional = crate::transmission::map(
+        &input,
+        &coords,
         &|_, _, _| false,
+        &mut legacy,
         Some(&omitted),
     )
     .unwrap();
+    let replay = predict_pixel(&data, isotopes, &legacy, 0, 0).unwrap();
+    assert!(replay.predicted[2].is_nan());
     let fit = regional.fit.unwrap();
     let norm = fit
         .estimates
@@ -124,7 +160,7 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings) {
 }
 
 pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
-    let mut shifted = d.clone();
+    let mut shifted = ratios(d);
     shifted.geometry = Geometry {
         time_zero_us: Some(0.),
         flight_path_m: Some(25.),
@@ -158,6 +194,11 @@ pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &
     d.axis.values[..3].copy_from_slice(&[-1., 0., limit]);
     let energies = display_energies(&d.axis, energy_scale(d.geometry, true).unwrap()).unwrap();
     assert!(energies[..3].iter().all(|x| x.is_nan()) && energies[3].is_finite());
+    let mut ratios = ratios(&d);
+    let Measurement::Transmission { values, .. } = &mut ratios.measurement else {
+        unreachable!()
+    };
+    Arc::make_mut(values)[[0, 0, 0]] = f64::NAN;
     let Measurement::Counts { sample, .. } = &mut d.measurement else {
         unreachable!()
     };
@@ -166,7 +207,11 @@ pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &
         let mut s = settings.clone();
         let run = |s: &FitSettings| {
             fit(
-                &d,
+                if s.path == FitPath::Counts {
+                    &d
+                } else {
+                    &ratios
+                },
                 &Selection::Pixel(0, 0),
                 isotopes,
                 s,

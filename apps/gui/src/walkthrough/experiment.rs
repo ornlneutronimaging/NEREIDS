@@ -148,6 +148,7 @@ pub(super) fn region(gui: &mut Gui) {
 fn transmission_region_on_measured_edges() {
     let (mut gui, _dir) = ready();
     choose_panel(&mut gui, "Transmission");
+    gui.state_mut().state.open_beam_data = None;
     assert_eq!(
         gui.state().state.fit_input,
         FitInput::NormalizedTransmission
@@ -369,6 +370,7 @@ fn map(gui: &mut Gui, cancel: bool) {
 fn transmission_map_cancel_and_restart() {
     let (mut gui, _dir) = ready();
     choose_panel(&mut gui, "Transmission");
+    gui.state_mut().state.open_beam_data = None;
     fit(
         &mut gui,
         "Fit pixel",
@@ -409,6 +411,7 @@ fn panel_settings_and_region_temperature() {
     assert!(!gui.state().state.fit_temperature);
     choose_panel(&mut gui, "Transmission");
     assert!(gui.state().state.fit_temperature);
+    gui.state_mut().state.open_beam_data = None;
     region_temperature(&mut gui);
 }
 
@@ -447,6 +450,7 @@ fn reference_calibration_in_both_panels() {
     let (mut gui, dir) = ready();
     replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
     choose_panel(&mut gui, "Transmission");
+    gui.state_mut().state.open_beam_data = None;
     reference(&mut gui);
     for (time, role, truth) in [
         (true, CalibrationRole::TimeZero, fixture::T0_US),
@@ -493,7 +497,10 @@ fn reference_calibration_in_both_panels() {
         }
         let calibrated = crate::project_calibration::save(calibration);
         replace_pair(&mut gui, dir.path(), "sample.tif", "open.tif");
+        let beam = gui.state().state.open_beam_data.clone();
         for name in ["Transmission", "Counts"] {
+            gui.state_mut().state.open_beam_data =
+                if name == "Counts" { beam.clone() } else { None };
             choose_panel(&mut gui, name);
             assert_eq!(
                 crate::project_calibration::save(gui.state().state.calibration.as_ref().unwrap()),
@@ -509,6 +516,7 @@ fn reference_calibration_in_both_panels() {
         if time {
             replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
             choose_panel(&mut gui, "Transmission");
+            gui.state_mut().state.open_beam_data = None;
             reference(&mut gui);
             press(&mut gui, "Clear reference calibration");
             assert_eq!(gui.state().state.geometry, before);
@@ -596,6 +604,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
         s.normalized.as_ref().unwrap().uncertainty[[7, 0, 1]],
         f64::INFINITY
     );
+    s.open_beam_data = None;
     launch_map(gui);
     feedback::settle(gui);
     let maps = gui.state().state.spatial_result.as_ref().unwrap();
