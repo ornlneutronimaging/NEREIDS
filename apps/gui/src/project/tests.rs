@@ -124,6 +124,7 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
         uncertainty: Array3::ones(sample.dim()).into(),
     }));
     state.uncertainty_is_estimated = true;
+    assert!(state.rois.is_empty());
     let restored = reopen(&snapshot_from_state(&state), Some(&sample));
     assert!(restored.normalized.is_none());
     assert!(restored.rois.is_empty());
@@ -134,12 +135,16 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
     assert_eq!(restored.detected_dead_pixels.unwrap(), stale_detected);
     let detail = &restored.notices.latest.detail;
     assert!(detail.contains("open beam is required"));
-    assert!(detail.contains("WARNING") && detail.contains("2 pixel(s)"));
+    assert!(
+        detail.contains("WARNING") && detail.contains("2 pixel(s)"),
+        "status must surface the drift: {detail}"
+    );
     assert!(
         restored
             .provenance_log
             .iter()
-            .any(|e| e.message.contains("Detected-mask drift"))
+            .any(|e| e.message.contains("Detected-mask drift")),
+        "provenance must record the drift"
     );
 }
 
@@ -161,10 +166,19 @@ fn test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement
     let restored = reopen(&snap, None);
     assert!(restored.rois.is_empty());
     assert_eq!(restored.dead_pixels.as_ref().unwrap(), &detected);
-    assert!(recorded(&restored, &["4 × 4", "2 × 2"]));
-    assert!(recorded(&restored, &["saved in an earlier session"]));
+    assert!(
+        recorded(&restored, &["4 × 4", "2 × 2"]),
+        "final provenance log must carry the declared-mask drop"
+    );
+    assert!(
+        recorded(&restored, &["saved in an earlier session"]),
+        "snapshot provenance must have replaced the session log"
+    );
     let detail = &restored.notices.latest.detail;
-    assert!(detail.contains("WARNING") && detail.contains("4 × 4") && detail.contains("2 × 2"));
+    assert!(
+        detail.contains("WARNING") && detail.contains("4 × 4") && detail.contains("2 × 2"),
+        "status must surface the drop: {detail}"
+    );
 }
 
 #[test]
@@ -185,8 +199,14 @@ fn test_restore_drops_wrong_geometry_detected_component_with_notice() {
     let shape = restored.normalized.as_ref().unwrap().transmission.shape();
     assert_eq!(mask.shape(), &shape[1..]);
     let detail = &restored.notices.latest.detail;
-    assert!(detail.contains("WARNING") && detail.contains("detected mask"));
-    assert!(recorded(&restored, &["detected mask", "dropped"]));
+    assert!(
+        detail.contains("WARNING") && detail.contains("detected mask"),
+        "status must surface the drop: {detail}"
+    );
+    assert!(
+        recorded(&restored, &["detected mask", "dropped"]),
+        "provenance must record the drop"
+    );
 }
 
 #[test]
