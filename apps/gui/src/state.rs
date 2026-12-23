@@ -419,6 +419,16 @@ impl AppState {
         self.pending_changed = self.is_fitting;
     }
 
+    pub(crate) fn reset_data_pauses(&mut self) {
+        use crate::notice::Operation::*;
+        self.paused.retain(|op| {
+            !matches!(
+                op,
+                Tiff | Nexus | Rebin | Normalize | Calibrate | Pixel | Region | Map | Inspect
+            )
+        });
+    }
+
     pub(crate) fn clear_analyze_downstream(&mut self) {
         self.pending_changed = self.is_fitting;
         self.map_cursor = None;

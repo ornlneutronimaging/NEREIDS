@@ -127,15 +127,19 @@ fn dispatch_tiff_sample_sets_path_and_invalidates() {
 
 #[test]
 fn dispatch_spectrum_clears_derived_data() {
+    use crate::notice::Operation::{Fetch, Forward};
     let mut state = AppState {
         load_error: true,
         ..Default::default()
     };
+    let paused = std::collections::HashSet::from([Fetch, Forward]);
+    state.paused = paused.clone();
     state
         .file_dialogs
         .inject(DialogIntent::SpectrumFile, PathBuf::from("/data/spec.csv"));
     dispatch_results(&mut state);
     crate::jobs::wait(&mut state);
+    assert_eq!(state.paused, paused);
     assert_eq!(state.spectrum_path, Some(PathBuf::from("/data/spec.csv")));
     assert!(state.spectrum_values().is_none());
     assert!(state.energies.is_none());

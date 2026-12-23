@@ -158,7 +158,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             crate::edits::replace(state, format!("switch to {name}"), move |state| {
                 state.kind_override = Some(kind);
                 select_kind(state, kind);
-                state.paused.clear();
+                state.reset_data_pauses();
                 state.history = Default::default();
                 state.unsaved = false;
             });

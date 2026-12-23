@@ -412,6 +412,7 @@ fn commit(
             if op == Map
                 && let Some(map) = &s.spatial_result
             {
+                s.paused.remove(&Inspect);
                 s.init_tile_display(map.density_count());
             }
             if s.guided_step == source
@@ -452,14 +453,15 @@ fn commit(
                 _ => {}
             }
             if matches!(op, Tiff | Nexus | Events | Beam | Axis | Open) {
-                s.paused.clear();
                 s.history = Default::default();
                 s.cached_session = None;
                 s.unsaved = op != Open;
                 if op != Open {
+                    s.reset_data_pauses();
                     s.pixel_changed = Ok(false);
                     s.map_changed = Ok(false);
                 } else {
+                    s.paused.clear();
                     s.fm_stale = true;
                     s.detect_stale = true;
                 }

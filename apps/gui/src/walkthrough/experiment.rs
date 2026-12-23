@@ -214,6 +214,12 @@ fn map(gui: &mut Gui, cancel: bool) {
     if !gui.state().state.rois.is_empty() {
         press(gui, "Clear regions");
     }
+    if cancel {
+        let s = &mut gui.state_mut().state;
+        crate::jobs::start(s, crate::notice::Operation::Inspect, |_| {});
+        assert!(crate::jobs::cancel(s));
+        feedback::settle(gui);
+    }
     launch_map(gui);
     if cancel {
         assert!(gui.state().state.is_fitting);
@@ -248,6 +254,7 @@ fn map(gui: &mut Gui, cancel: bool) {
     assert_eq!(results.n_converged, results.n_total);
     assert!(!results.partial());
     assert!(state.inspecting_map());
+    assert!(!state.paused.contains(&crate::notice::Operation::Inspect));
     assert_eq!(crate::edits::stale(state), None);
     assert!(Arc::ptr_eq(
         &single,
