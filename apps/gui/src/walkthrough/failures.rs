@@ -107,12 +107,7 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
         s.clear_analyze_downstream();
         gui.run_steps(2);
         step(gui, GuidedStep::Configure);
-        assert_eq!(
-            gui.get(By::new().role(Role::SpinButton).label("Flight path"))
-                .value()
-                .as_deref(),
-            Some("Enter value")
-        );
+        empty_number(gui, "Flight path");
         number(gui, "Flight path", 12.5);
         assert!(gui.state().state.geometry.time_zero_us.is_none());
         number(gui, "Time origin", 0.);
@@ -129,13 +124,6 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
         step(gui, GuidedStep::Analyze);
         choose_panel(gui, "Transmission");
         press(gui, "Fit pixel");
-        assert!(
-            gui.state()
-                .state
-                .pixel_fit_result
-                .as_ref()
-                .unwrap()
-                .converged
-        );
+        assert!(pixel_fit(gui).converged);
     }
 }

@@ -291,6 +291,19 @@ fn measured_tiff_axis_and_normalization() {
     experiment::energy_axis_without_path(&mut gui, dir.path());
 }
 
+fn empty_number(gui: &Gui, label: &str) {
+    let field = gui.get(By::new().role(Role::SpinButton).label(label));
+    assert_eq!(field.value().as_deref(), Some("Enter value"), "{label}");
+}
+
+fn pixel_fit(gui: &Gui) -> &crate::fit_display::SpectrumDisplay {
+    let state = &gui.state().state;
+    state
+        .pixel_fit_result
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail))
+}
+
 fn number(gui: &mut Gui, label: &str, value: f64) {
     use egui::accesskit::{Action, ActionData, ActionRequest};
     let (target_node, target_tree) = gui
@@ -308,7 +321,6 @@ fn number(gui: &mut Gui, label: &str, value: f64) {
 
 #[test]
 fn configured_single_and_natural_group() {
-    use crate::state::FitInput;
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = fixture::normalization_files(dir.path());
@@ -329,12 +341,7 @@ fn configured_single_and_natural_group() {
         "Burst σ",
         "Channel FWHM",
     ] {
-        assert_eq!(
-            gui.get(By::new().role(Role::SpinButton).label(label))
-                .value()
-                .as_deref(),
-            Some("Enter value")
-        );
+        empty_number(&gui, label);
     }
     configure(&mut gui);
     gui.set_size(egui::vec2(1024., 700.));
@@ -350,11 +357,7 @@ fn configured_single_and_natural_group() {
     activate(&mut gui, Role::CheckBox, "Expert");
     for expected in [Some(0.), None] {
         activate(&mut gui, Role::CheckBox, "Nonnegative Fe-56 density");
-        let state = &gui.state().state;
-        let panel = match state.fit_input {
-            FitInput::RawCounts => crate::panel_settings::counts(state),
-            FitInput::NormalizedTransmission => crate::panel_settings::transmission(state),
-        };
+        let panel = surface::panel(&gui);
         let nereids_analysis::Param::Free { lower, .. } = panel.spectrum.groups[0].density else {
             panic!()
         };
@@ -456,11 +459,7 @@ fn both_panels_fit_and_restore_a_pixel() {
             choose_panel(&mut gui, panel);
         }
         shortcut(&mut gui, egui::Modifiers::COMMAND, egui::Key::Enter);
-        let s = &gui.state().state;
-        let fit = s
-            .pixel_fit_result
-            .as_ref()
-            .unwrap_or_else(|| panic!("{}", s.notices.latest.detail));
+        let fit = pixel_fit(&gui);
         let error = fit.uncertainties.as_ref().unwrap()[0];
         assert!(error.is_finite() && error > 0.);
         assert!((fit.densities[0] - std::f64::consts::LN_2).abs() < 3. * error);
@@ -483,7 +482,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     };
     gui.state_mut().state.uncertainty_is_estimated = true;
     save(&mut gui, &saved);
-    let before = gui.state().state.pixel_fit_result.as_ref().unwrap().clone();
+    let before = pixel_fit(&gui).clone();
     if gui.query_by_label("Close window").is_some() {
         press(&mut gui, "Close window");
     }
@@ -507,7 +506,7 @@ fn both_panels_fit_and_restore_a_pixel() {
         gui.query_by_label_contains("Unweighted · not judged")
             .is_none()
     );
-    let restored = gui.state().state.pixel_fit_result.as_ref().unwrap();
+    let restored = pixel_fit(&gui);
     assert_eq!(restored.densities, before.densities);
     assert_eq!(restored.uncertainties, before.uncertainties);
     assert_eq!(

@@ -86,12 +86,7 @@ pub(super) fn configure(gui: &mut Gui) {
     number(gui, "Time origin", fixture::T0_US);
     combo(gui, "Family", "Gaussian");
     for name in ["Timing width", "Path width"] {
-        assert_eq!(
-            gui.get(By::new().role(Role::SpinButton).label(name))
-                .value()
-                .as_deref(),
-            Some("Enter value")
-        );
+        empty_number(gui, name);
     }
     shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowRight);
     assert!(

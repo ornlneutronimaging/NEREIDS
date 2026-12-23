@@ -102,15 +102,7 @@ pub(super) fn capture() {
         feedback::settle(&mut gui);
         check_status(&gui);
         assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
-        let values = gui
-            .state()
-            .state
-            .pixel_fit_result
-            .as_ref()
-            .unwrap()
-            .densities
-            .clone();
-        assert_eq!(values.len(), 2);
+        assert_eq!(pixel_fit(&gui).densities.len(), 2);
         visit(&mut gui, "results");
         if access::matrix() {
             access::analysis_dialogs(&mut gui);

@@ -75,10 +75,7 @@ fn fit(gui: &mut Gui, button: &str, truth: [f64; 2], limit: Duration) {
     super::feedback::settle_for(gui, limit);
     assert!(start.elapsed() < limit, "fit {button} exceeded {limit:?}");
     let state = &gui.state().state;
-    let fit = state
-        .pixel_fit_result
-        .as_ref()
-        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
+    let fit = pixel_fit(gui);
     assert!(
         state.last_fit_feedback.as_ref().unwrap().success,
         "{}",
@@ -202,13 +199,7 @@ fn map(gui: &mut Gui, cancel: bool) {
     use crate::guided::analyze::{map_pixel, selected_pixel_fit_result_for_overlay as overlay};
     use std::sync::Arc;
     let initial = &gui.state().state;
-    let single = initial
-        .pixel_fit_result
-        .as_ref()
-        .unwrap()
-        .report
-        .clone()
-        .unwrap();
+    let single = pixel_fit(gui).report.clone().unwrap();
     let counts = initial.counts_pixel.clone();
     let region = !initial.rois.is_empty();
     if !gui.state().state.rois.is_empty() {
@@ -258,13 +249,7 @@ fn map(gui: &mut Gui, cancel: bool) {
     assert_eq!(crate::edits::stale(state), None);
     assert!(Arc::ptr_eq(
         &single,
-        state
-            .pixel_fit_result
-            .as_ref()
-            .unwrap()
-            .report
-            .as_ref()
-            .unwrap()
+        pixel_fit(gui).report.as_ref().unwrap()
     ));
     assert_eq!(state.counts_pixel.is_some(), counts.is_some());
     if let Some(counts) = counts {

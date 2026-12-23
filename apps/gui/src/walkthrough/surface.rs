@@ -74,55 +74,48 @@ pub(super) fn layout(gui: &Gui) {
     }
 }
 pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
-    let before = gui
-        .state()
-        .state
-        .pixel_fit_result
-        .as_ref()
-        .unwrap()
-        .densities
-        .clone();
+    let before = pixel_fit(gui).densities.clone();
     press(gui, "Export");
     pick(gui, "Choose export folder", root);
-    let original = root.join("fit.json");
-    let earlier = std::fs::read(&original).ok();
-    let count = || std::fs::read_dir(root).unwrap().count();
-    let before_export = count();
-    press(gui, "Export results");
-    let file = if let Some(earlier) = earlier {
-        gui.get_by_label("Nothing was exported because fit.json already exists.");
-        access::walk(gui);
-        assert_eq!(std::fs::read(&original).unwrap(), earlier);
-        assert_eq!(count(), before_export);
-        let alternate = if root.join("fit-2.json").exists() {
-            "fit-3.json"
-        } else {
-            "fit-2.json"
-        };
-        press(gui, &format!("Export as {alternate}"));
-        if alternate == "fit-3.json" {
-            assert_eq!(
-                std::fs::read(root.join("fit-2.json")).unwrap(),
-                b"another report"
-            );
-        }
-        assert_eq!(std::fs::read(&original).unwrap(), earlier);
-        root.join(alternate)
-    } else {
-        original
+    let names = ["fit.json", "fit-2.json", "fit-3.json"];
+    let attempts = match gui.state().state.fit_input {
+        FitInput::RawCounts => 0..1,
+        FitInput::NormalizedTransmission => 1..3,
     };
-    assert_eq!(count(), before_export + 1);
-    let exported: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    let fit = gui
-        .state()
-        .state
-        .pixel_fit_result
-        .as_ref()
-        .unwrap()
-        .report
-        .as_ref()
-        .unwrap();
+    let count = || std::fs::read_dir(root).unwrap().count();
+    let read = |name: &str| std::fs::read(root.join(name)).unwrap();
+    for i in attempts {
+        let name = names[i];
+        let prior = || names[..i].iter().map(|n| read(n)).collect::<Vec<_>>();
+        let previous = prior();
+        let before_export = count();
+        assert!(!root.join(name).exists());
+        press(gui, "Export results");
+        if i > 0 {
+            gui.get_by_label("Nothing was exported because fit.json already exists.");
+            access::walk(gui);
+            assert_eq!(count(), before_export);
+            assert_eq!(prior(), previous);
+            press(gui, &format!("Export as {name}"));
+        }
+        assert_eq!(count(), before_export + 1);
+        assert_eq!(prior(), previous);
+        check_export(gui, &read(name));
+    }
+    let saved = root.join("fit.nrd.h5");
+    save(gui, &saved);
+    for _ in 0..5 {
+        shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
+    }
+    press(gui, "fit.nrd.h5");
+    let state = &gui.state().state;
+    assert_eq!(state.guided_step, GuidedStep::Results);
+    assert_eq!(state.pixel_fit_result.as_ref().unwrap().densities, before);
+}
+
+fn check_export(gui: &Gui, bytes: &[u8]) {
+    let exported: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let fit = pixel_fit(gui).report.as_ref().unwrap();
     assert_eq!(
         exported["provenance"]["settings"]["path"],
         match fit.provenance.settings.path {
@@ -157,15 +150,14 @@ pub(super) fn round_trip(gui: &mut Gui, root: &Path) {
             );
         }
     }
-    let saved = root.join("fit.nrd.h5");
-    save(gui, &saved);
-    for _ in 0..5 {
-        shortcut(gui, egui::Modifiers::ALT, egui::Key::ArrowLeft);
-    }
-    press(gui, "fit.nrd.h5");
+}
+
+pub(super) fn panel(gui: &Gui) -> nereids_analysis::FitSettings {
     let state = &gui.state().state;
-    assert_eq!(state.guided_step, GuidedStep::Results);
-    assert_eq!(state.pixel_fit_result.as_ref().unwrap().densities, before);
+    match state.fit_input {
+        FitInput::RawCounts => crate::panel_settings::counts(state),
+        FitInput::NormalizedTransmission => crate::panel_settings::transmission(state),
+    }
 }
 
 pub(super) fn check_defaults(gui: &Gui) {
@@ -173,10 +165,7 @@ pub(super) fn check_defaults(gui: &Gui) {
     let state = &gui.state().state;
     assert!(state.temperature_k.is_none());
     assert!(!state.fit_temperature);
-    let panel = match state.fit_input {
-        FitInput::RawCounts => crate::panel_settings::counts(state),
-        FitInput::NormalizedTransmission => crate::panel_settings::transmission(state),
-    };
+    let panel = panel(gui);
     assert_eq!(
         panel.spectrum.normalization,
         defaults::normalization(true, false)
