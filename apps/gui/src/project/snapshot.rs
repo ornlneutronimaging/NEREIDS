@@ -146,7 +146,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         normalized_uncertainty,
         energies: state.energies.clone(),
 
-        dead_pixels: state.file_dead_pixels.clone(),
+        dead_pixels: state.declared_pixels(),
 
         detected_dead_pixels: state.detected_dead_pixels.clone(),
         provenance,

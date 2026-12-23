@@ -346,6 +346,7 @@ pub(super) fn reload(state: &mut AppState) {
     state.axis = next.axis;
     state.preview_image = next.preview_image;
     state.file_dead_pixels = next.file_dead_pixels;
+    state.beam_dead_pixels = next.beam_dead_pixels;
     state.dead_pixels = next.dead_pixels;
     state.provenance_log.extend(next.provenance_log);
     state.notices = next.notices;

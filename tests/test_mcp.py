@@ -351,6 +351,10 @@ def _check_manifest(tmp_path, case, monkeypatch):
                 assert validation["data_paths"] and validation["isotopes"] == [IRON]
         if case == "transmission":
             assert result["bin_averaged"]
+            for key in ("mask_key", "edges_key", "uncertainty_key", "energy_key"):
+                invalid = dict(config, data=config["data"] | {key: "misspelled"})
+                path.write_text("---\n" + json.dumps(invalid) + "\n---\n")
+                _check_refusal(path, "misspelled")
             del fit["temperature_k"]
             path.write_text("---\n" + json.dumps({"tool": "nereids", "analysis": config}) + "\n---\n")
             assert "temperature" in server.validate_resonance_dataset(str(path))["errors"][0]
@@ -516,12 +520,33 @@ def _check_tiff_frame_order(tmp_path, monkeypatch):
 def _check_nexus_flight_path(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from nereids.mcp import workflow
-    data = SimpleNamespace(counts=np.ones((1, 1, 1)), tof_edges_us=[1., 2.], flight_path_m=None)
-    monkeypatch.setattr(workflow.nereids, "load_nexus_histogram", lambda *a, **kw: data)
+    def load(path, **kwargs):
+        sample = Path(path).name == "sample.h5"
+        return SimpleNamespace(counts=np.full((4, 1, 4), 10), tof_edges_us=np.arange(97., 102.),
+                               dead_pixels=np.array([[sample, not sample, False, False]]), flight_path_m=None)
+    monkeypatch.setattr(workflow.nereids, "load_nexus_histogram", load)
     manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {
         "kind": "nexus", "sample_path": "sample.h5", "open_beam_path": "beam.h5"}}}}
     with pytest.raises(ValueError, match="flight_path_m"):
         workflow._process_density_map(tmp_path, manifest, None, None)
+    config = manifest["frontmatter"]["analysis"]
+    meta = config["data"]
+    meta.update(flight_path_m=10., delay_us=0., pc_ratio=1., detect_pixels=False)
+    user = [[False, False, True, False]]
+    np.save(tmp_path / "mask.npy", user)
+    meta["mask_path"] = "mask.npy"
+    for spatial in (False, True):
+        args, *_ = workflow._inputs(tmp_path, manifest, spatial)
+        np.testing.assert_array_equal(args[0].pixel_mask, [[True, True, True, False]])
+    del meta["mask_path"]
+    for fault in (dict(mask_path="missing-mask.npy"), dict(dead_pixels=user, pixel_mask=[[False] * 4]),
+                  dict(pixel_mask=[["false"] * 4]), dict(detected_dead_pixels=[[0] * 4])):
+        config["data"] = meta | fault
+        path = tmp_path / "analysis.json"
+        path.write_text(json.dumps(dict(config, mode="density_map", resolution="none")))
+        _check_refusal(path, "mask")
+        refused = server.process_resonance_dataset(str(path))
+        assert not refused["success"] and "mask" in refused["error"]
 
 
 def _check_reference_density():

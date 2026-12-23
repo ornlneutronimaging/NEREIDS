@@ -442,6 +442,7 @@ fn clear_beam(state: &mut AppState) {
     state.open_beam_path = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
+    clear_beam_mask(state);
     state.load_error = false;
     state.notices.info("Open beam cleared.".into());
 }
@@ -573,7 +574,9 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
         None => return,
     };
 
+    let beam_mask = state.beam_dead_pixels.take();
     state.invalidate_results();
+    state.beam_dead_pixels = beam_mask;
 
     match nereids_io::nexus::load_histogram(&path, nereids_io::nexus::MultiAngleMode::Sum) {
         Ok(data) => {
@@ -704,7 +707,16 @@ pub(crate) fn on_hdf5_ob_picked(
     } else {
         nereids_io::nexus::load_histogram(&path, nereids_io::nexus::MultiAngleMode::Sum)
     };
-    match result {
+    match result.and_then(|ob| {
+        if let (Some(a), Some(b)) = (&state.file_dead_pixels, &ob.dead_pixels)
+            && a.dim() != b.dim()
+        {
+            return Err(nereids_io::error::IoError::ShapeMismatch(
+                "Check the sample and open-beam mask dimensions".into(),
+            ));
+        }
+        Ok(ob)
+    }) {
         Ok(ob) => {
             let n_rotation_angles = ob.n_rotation_angles;
             state.open_beam_data = Some(Arc::new(ob.counts));
@@ -716,6 +728,7 @@ pub(crate) fn on_hdf5_ob_picked(
                 String::new()
             };
             state.notices.info(format!("Open beam loaded{angle_note}"));
+            state.beam_dead_pixels = ob.dead_pixels;
             validate_open_beam(state);
         }
         Err(e) => {
@@ -723,8 +736,14 @@ pub(crate) fn on_hdf5_ob_picked(
             state.open_beam_data = None;
             state.open_beam_tof_axis = None;
             state.hdf5_ob_path = None;
+            clear_beam_mask(state);
         }
     }
+}
+
+fn clear_beam_mask(state: &mut AppState) {
+    state.beam_dead_pixels = None;
+    let _ = state.set_detected_dead_pixels(None);
 }
 
 pub(super) fn pair_open_beam(
@@ -770,7 +789,9 @@ fn validate_open_beam(state: &mut AppState) {
         state.hdf5_ob_path = None;
         state.invalidate_fit_results();
         state.notices.io(crate::notice::Operation::Beam, error);
+        state.beam_dead_pixels = None;
     }
+    let _ = state.set_detected_dead_pixels(None);
 }
 
 #[cfg(test)]
