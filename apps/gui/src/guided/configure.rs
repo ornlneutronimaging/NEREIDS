@@ -267,16 +267,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.expert,
     );
     if res.changed {
-        state.before_calibration = None;
-        state.clear_calibration();
-        state.resolution_enabled = res.enabled;
-        let instrument = if res.enabled {
-            state.resolution_mode.instrument()
-        } else {
-            Some(nereids_analysis::TransmissionInstrument::NoBroadening)
-        };
-        state.transmission_settings.instrument = instrument.clone();
-        state.counts_settings.instrument = instrument;
+        state.set_response(Some(res.enabled));
         state.settings_changed();
     }
     ui.collapsing("Calibrate from a reference sample", |ui| {

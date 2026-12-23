@@ -201,6 +201,7 @@ fn reference_measurement(dir: &std::path::Path) {
     assert!(!resumed.rebin_applied);
     assert_eq!(resumed.reference, state.reference);
     let mut resumed = crate::state::resume_session(&saved);
+    acquisition_changes(dir, &other);
     on_hdf5_sample_picked(&mut resumed, other);
     load_hdf5_histogram(&mut resumed);
     assert_eq!(resumed.sample_data.as_ref().unwrap().dim().0, 16);
@@ -361,5 +362,85 @@ fn estimator_for_pair(dir: &std::path::Path) {
         let restored = crate::state::resume_session(&settings);
         assert_eq!(restored.fit_input, path);
         assert!(!restored.notices.latest.detail.contains(q::FIT_PAIRED));
+    }
+}
+
+fn acquisition_changes(dir: &std::path::Path, input: &std::path::Path) {
+    use crate::file_dialog::DialogIntent;
+    let mut state = AppState::default();
+    let pick = |s: &mut AppState, intent, path: &std::path::Path| {
+        s.file_dialogs.inject(intent, path.to_owned());
+        crate::file_dialog::dispatch_results(s);
+        if let Some(crate::edits::Confirm::Replace(_, accept)) = s.confirm.take() {
+            accept(s);
+        }
+        crate::jobs::wait(s);
+        assert!(!s.load_error, "{}", s.notices.latest.detail);
+    };
+    pick(&mut state, DialogIntent::OpenData, input);
+    let sample = state.sample_data.clone().unwrap();
+    state.geometry.flight_path_m = Some(19.);
+    for path in [input.to_owned(), dir.join("other-beam.h5")] {
+        if path != input {
+            std::fs::copy(input, &path).unwrap();
+        }
+        state.proton_charge_sample = Some(2.);
+        state.proton_charge_ob = Some(1.);
+        let beam = DialogIntent::Hdf5OpenBeam {
+            mode: state.input_mode,
+            event_params: state.draft_binning(),
+        };
+        pick(&mut state, beam, &path);
+        assert!(state.open_beam_data.is_some() && !state.exposure_entered());
+        assert!(Arc::ptr_eq(&sample, state.sample_data.as_ref().unwrap()));
+        assert_eq!(state.geometry.flight_path_m, Some(19.));
+    }
+    state.counts_charge_ratio_override = Some(2.);
+    clear_beam(&mut state);
+    assert!(!state.exposure_entered());
+    state.kind_override = Some(InputMode::Hdf5Event);
+    for length in [10., 20.] {
+        let events = dir.join(format!("events-{length}.h5"));
+        std::fs::copy(input, &events).unwrap();
+        {
+            let entry = hdf5::File::open_rw(&events)
+                .unwrap()
+                .group("entry")
+                .unwrap();
+            for (name, value) in [("flight_path_m", length), ("tof_offset_ns", 0.)] {
+                entry
+                    .new_attr::<f64>()
+                    .create(name)
+                    .unwrap()
+                    .write_scalar(&value)
+                    .unwrap();
+            }
+        }
+        state.counts_charge_ratio_override = Some(2.);
+        pick(&mut state, DialogIntent::OpenData, &events);
+        assert!(!state.exposure_entered());
+        state.event_height = 1;
+        state.event_width = 1;
+        state.event_tof_min_us = 400.;
+        state.event_tof_max_us = 560.;
+        for (bins, expected) in [(16, (length, 0.)), (8, (10.25, 1.5))] {
+            state.event_n_bins = bins;
+            crate::jobs::start(
+                &mut state,
+                crate::notice::Operation::Events,
+                crate::guided::bin::histogram_events,
+            );
+            crate::jobs::wait(&mut state);
+            assert_eq!(state.sample_data.as_ref().unwrap().dim().0, bins);
+            assert_eq!(
+                state
+                    .geometry
+                    .flight_path_m
+                    .zip(state.geometry.time_zero_us),
+                Some(expected)
+            );
+            state.geometry.flight_path_m = Some(10.25);
+            state.geometry.time_zero_us = Some(1.5);
+        }
     }
 }

@@ -107,8 +107,13 @@ pub(crate) struct SessionCache {
         skip_serializing_if = "Option::is_none"
     )]
     panel_groups: Option<PanelGroups>,
+    #[serde(default)]
+    panel_ranges: Option<[PanelRange; 2]>,
+    #[serde(default)]
+    temperature_bounds: nereids_io::project::settings::TemperatureBounds,
 }
 
+type PanelRange = (Option<nereids_analysis::Param>, Option<(f64, f64)>);
 type PanelGroups = [Vec<nereids_analysis::FitGroup>; 2];
 
 fn read_panels<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PanelGroups>, D::Error> {
@@ -201,6 +206,13 @@ impl SessionCache {
             return None;
         }
         let (kind, dt, dl, resolution_path) = state.resolution_mode.project_fields();
+        let panels = [
+            crate::panel_settings::transmission(state).spectrum,
+            crate::panel_settings::counts(state).spectrum,
+        ];
+        let ranges = panels
+            .each_ref()
+            .map(|p| (p.temperature, p.energy_range_ev));
         Some(Self {
             fitting_type: state.fitting_type,
             data_type: state.data_type,
@@ -255,17 +267,9 @@ impl SessionCache {
             legacy_charge_ratio: None,
             fit_energy_scale: state.fit_energy_scale,
             fit_energy_range: state.fit_energy_range,
-            panel_groups: state.panels_initialized.then(|| {
-                let counts = if state.fit_input == FitInput::RawCounts {
-                    crate::panel_settings::counts(state).spectrum.groups
-                } else {
-                    state.counts_settings.spectrum.groups.clone()
-                };
-                [
-                    crate::panel_settings::transmission(state).spectrum.groups,
-                    counts,
-                ]
-            }),
+            panel_ranges: Some(ranges),
+            temperature_bounds: crate::panel_settings::temperature_bounds(state),
+            panel_groups: state.panels_initialized.then(|| panels.map(|s| s.groups)),
             isotope_groups: state
                 .isotope_groups
                 .iter()
@@ -363,11 +367,6 @@ impl SessionCache {
         let change = (self.fit_input != state.fit_input).then(|| state.panel_notice());
         let change = change.as_deref();
 
-        state.resolution_enabled = self.resolution_enabled;
-        state.transmission_settings.instrument = (!self.resolution_enabled
-            && self.resolution_kind == "no_broadening")
-            .then_some(nereids_analysis::TransmissionInstrument::NoBroadening);
-        state.counts_settings.instrument = state.transmission_settings.instrument.clone();
         let dt = self.resolution_delta_t_us;
         let dl = self.resolution_delta_l_m;
         let unset = self.widths_unset.unwrap_or([dt == 0. && dl == 0.; 2]);
@@ -388,6 +387,10 @@ impl SessionCache {
             },
         };
 
+        state.set_response(
+            (self.resolution_enabled || self.resolution_kind == "no_broadening")
+                .then_some(self.resolution_enabled),
+        );
         state.rebin_factor = self.rebin_factor;
         state.rebin_applied = self.rebin_applied;
 
@@ -431,6 +434,16 @@ impl SessionCache {
                 .groups
                 .clone_from(transmission);
             state.counts_settings.spectrum.groups.clone_from(counts);
+        }
+        if let Some(ranges) = self.panel_ranges
+            && self.temperature_entered.is_some()
+        {
+            state.temperature_bounds = self.temperature_bounds;
+            let panels = [&mut state.transmission_settings, &mut state.counts_settings];
+            for (panel, range) in panels.into_iter().zip(ranges) {
+                (panel.spectrum.temperature, panel.spectrum.energy_range_ev) = range;
+            }
+            crate::panel_settings::apply_range(state);
         }
     }
 

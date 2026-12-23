@@ -661,6 +661,9 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
     let run = move |s: &mut AppState| {
         crate::jobs::start(s, op, move |state| {
             use crate::guided::load;
+            if op == Op::Beam {
+                state.clear_exposure();
+            }
             match intent {
                 OpenData => load::recognize(state, path),
                 Uncertainties => load::uncertainties(state, path),
@@ -728,7 +731,14 @@ pub(crate) fn on_resolution_file_picked(
     };
     let (mode, invalidate): (&mut ResolutionMode, fn(&mut AppState)) = match target {
         ResolutionTarget::Configure => (&mut state.resolution_mode, |s| {
-            s.transmission_settings.instrument = None;
+            if s.calibration.is_some() {
+                s.notices.warn(
+                    "Reference calibration cleared.",
+                    "Calibrate again to use a reference with this pulse file.".into(),
+                    crate::notice::Action::Review,
+                );
+            }
+            s.set_response(Some(true));
             s.settings_changed();
         }),
         ResolutionTarget::ForwardModel => (&mut state.fm_resolution_mode, |s| {
@@ -751,7 +761,6 @@ pub(crate) fn on_resolution_file_picked(
             );
             return;
         }
-        invalidate(state);
         if replaced_gaussian {
             state.notices.info(
                 "Tabulated resolution selected — replaced the Gaussian settings edited \
@@ -759,6 +768,7 @@ pub(crate) fn on_resolution_file_picked(
                     .into(),
             );
         }
+        invalidate(state);
     }
 }
 

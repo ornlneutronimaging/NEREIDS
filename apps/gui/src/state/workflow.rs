@@ -84,6 +84,26 @@ impl AppState {
         }
     }
 
+    pub(crate) fn clear_exposure(&mut self) {
+        self.proton_charge_sample = None;
+        self.proton_charge_ob = None;
+        self.counts_charge_ratio_override = None;
+    }
+
+    pub(crate) fn set_response(&mut self, enabled: Option<bool>) {
+        self.before_calibration = None;
+        self.calibration = None;
+        self.calibration_report = None;
+        self.resolution_enabled = enabled == Some(true);
+        let instrument = match enabled {
+            Some(true) => self.resolution_mode.instrument(),
+            Some(false) => Some(nereids_analysis::TransmissionInstrument::NoBroadening),
+            None => None,
+        };
+        self.transmission_settings.instrument = instrument.clone();
+        self.counts_settings.instrument = instrument;
+    }
+
     pub(crate) fn select_estimator(&mut self) {
         let path = self.estimator();
         if !self.panels_initialized {

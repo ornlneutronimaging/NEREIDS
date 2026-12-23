@@ -62,8 +62,39 @@ fn fits_embedded_project_in_both_panels() {
     assert!(missing.to_string().contains("reference density"));
     state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
     state.reference.densities = vec![Some(0.4)];
-    let worker = crate::jobs::snapshot(state)();
-    check_undetermined(worker, temp.path());
+    check_undetermined(crate::jobs::snapshot(state)(), temp.path());
+    let mut worker = crate::jobs::snapshot(state)();
+    let (calibration, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
+    worker.before_calibration = Some(worker.geometry);
+    worker.calibration = Some(calibration);
+    worker.calibration_report = Some(report);
+    let table = temp.path().join("replacement.dat");
+    std::fs::write(&table, "delay\n----\n1 0\n-1 0\n1 1\n3 0").unwrap();
+    use crate::file_dialog::{DialogIntent, ResolutionTarget};
+    worker.file_dialogs.inject(
+        DialogIntent::ResolutionFile(ResolutionTarget::Configure),
+        table,
+    );
+    crate::file_dialog::dispatch_results(&mut worker);
+    crate::jobs::wait(&mut worker);
+    assert_eq!(
+        worker.notices.latest.summary,
+        "Reference calibration cleared."
+    );
+    assert!(
+        worker.before_calibration.is_none()
+            && worker.calibration.is_none()
+            && worker.calibration_report.is_none()
+    );
+    assert!(matches!(
+        worker.resolution_mode,
+        crate::state::ResolutionMode::Tabulated { data: Some(_), .. }
+    ));
+    assert!(
+        worker.resolution_enabled
+            && worker.counts_settings.instrument.is_none()
+            && worker.transmission_settings.instrument.is_none()
+    );
     state.transmission_settings.spectrum.calibrate_time_zero = false;
     state.transmission_settings.spectrum.calibrate_flight_path = false;
     let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();

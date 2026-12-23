@@ -350,6 +350,13 @@ fn commit(
                 fm_stale,
                 detect_stale,
                 resolution_mode,
+                resolution_enabled,
+                calibration,
+                calibration_report,
+                before_calibration,
+                pixel_changed,
+                map_changed,
+                counts_settings,
                 transmission_settings,
                 fm_resolution_mode,
                 detect_resolution_mode
@@ -478,19 +485,7 @@ fn commit(
                 }
                 s.notices.active.retain(|v| v.operation == Some(Crash));
             }
-            if matches!(
-                op,
-                Calibrate
-                    | Normalize
-                    | Tiff
-                    | Nexus
-                    | Events
-                    | Beam
-                    | Axis
-                    | Open
-                    | Rebin
-                    | Uncertainty
-            ) {
+            if loaded || matches!(op, Calibrate | Normalize | Rebin | Uncertainty) {
                 s.preview_spectrum = None;
             }
         }

@@ -74,11 +74,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         },
         unweighted: state.unweighted,
         transmission: crate::panel_settings::transmission(state),
-        counts: if !state.panels_initialized || state.fit_input == FitInput::RawCounts {
-            crate::panel_settings::counts(state)
-        } else {
-            state.counts_settings.clone()
-        },
+        counts: crate::panel_settings::counts(state),
         calibration: state
             .calibration
             .as_ref()

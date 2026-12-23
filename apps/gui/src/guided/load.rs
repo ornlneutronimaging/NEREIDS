@@ -38,6 +38,7 @@ pub(crate) fn choose_sample(state: &mut AppState) {
 
 fn select_kind(state: &mut AppState, kind: InputMode) {
     state.cached_session = None;
+    state.clear_exposure();
     state.applied_event_params = None;
     state.invalidate_results();
     state.target = super::analyze::Selection::Pixel;
@@ -435,6 +436,7 @@ fn confirm_clear_beam(state: &mut AppState) {
     );
 }
 fn clear_beam(state: &mut AppState) {
+    state.clear_exposure();
     state.clear_analyze_downstream();
     state.history = Default::default();
     state.unsaved = true;
@@ -604,19 +606,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
                 nereids_io::spectrum::SpectrumValueKind::BinCenters
             };
 
-            if state.calibration.is_none() && state.project_file_path.is_none() {
-                if let Some(fp) = data.flight_path_m
-                    && fp.is_finite()
-                    && fp > 0.0
-                {
-                    state.geometry.flight_path_m = Some(fp);
-                }
-
-                state.geometry.time_zero_us =
-                    nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
-                state.file_geometry = state.geometry;
-            }
-
+            record_geometry(state, &data);
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
@@ -645,6 +635,17 @@ mod tiff;
 pub(crate) use tiff::load_all_data;
 use tiff::on_tiff_sample_picked;
 pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked};
+
+pub(super) fn record_geometry(state: &mut AppState, data: &nereids_io::nexus::NexusHistogramData) {
+    if state.calibration.is_none() && state.project_file_path.is_none() {
+        if let Some(path) = data.flight_path_m.filter(|v| v.is_finite() && *v > 0.) {
+            state.geometry.flight_path_m = Some(path);
+        }
+        state.geometry.time_zero_us =
+            nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
+        state.file_geometry = state.geometry;
+    }
+}
 
 fn reset_nexus_flight_path(state: &mut AppState) {
     if state.calibration.is_some() {

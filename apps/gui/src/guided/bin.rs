@@ -101,19 +101,9 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
             state.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
 
-            if state.calibration.is_none() && state.project_file_path.is_none() {
-                if let Some(fp) = data.flight_path_m
-                    && fp.is_finite()
-                    && fp > 0.0
-                {
-                    state.geometry.flight_path_m = Some(fp);
-                }
-
-                state.geometry.time_zero_us =
-                    nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
-                state.file_geometry = state.geometry;
+            if state.applied_event_params.is_none() {
+                super::load::record_geometry(state, &data);
             }
-
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
