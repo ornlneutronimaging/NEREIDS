@@ -212,11 +212,11 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
 def _pixel_masks(base, meta, arrays, options, files, shape):
     def mask(*values):
         masks = [np.asarray(v) for v in values if v is not None]
-        if any(m.dtype != bool or m.shape != shape for m in masks):
-            raise ValueError(f"Supply a pixel mask of shape {shape} with only true or false entries.")
+        if any(m.shape != shape or m.dtype.kind not in "biu" or ((m != 0) & (m != 1)).any() for m in masks):
+            raise ValueError(f"Supply a pixel mask of shape {shape} with booleans or integers 0 and 1.")
         if any(not np.array_equal(masks[0], m) for m in masks[1:]):
             raise ValueError("Conflicting pixel masks. Specify one mask per source.")
-        return masks[0] if masks else None
+        return masks[0].astype(bool, copy=False) if masks else None
 
     path = _resolve_path(base, meta.get("mask_path"))
     user = mask(meta.get("pixel_mask"), meta.get("dead_pixels"), options.get("dead_pixels"),

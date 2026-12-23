@@ -439,7 +439,7 @@ def _check_cube_mean(tmp_path, monkeypatch):
     np.testing.assert_array_equal(observed.missing, [False, False, True])
     values = np.broadcast_to([[[.8, .1, .2]]], (3, 1, 3))
     np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.], transmission=values,
-             dead_pixels=[[False, True, False]], detected_dead_pixels=[[False, False, True]])
+             dead_pixels=np.array([[0, 1, 0]], dtype=np.uint8), detected_dead_pixels=[[False, False, True]])
     config = manifest["frontmatter"]["analysis"]
     config["fit"] = {"fix_densities": True, "temperature_k": 0.}
     with pytest.raises(ValueError, match="unweighted"):
@@ -532,15 +532,17 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
     config = manifest["frontmatter"]["analysis"]
     meta = config["data"]
     meta.update(flight_path_m=10., delay_us=0., pc_ratio=1., detect_pixels=False)
-    user = [[False, False, True, False]]
+    user = np.array([[0, 0, 1, 0]], dtype=np.uint8)
     np.save(tmp_path / "mask.npy", user)
-    meta["mask_path"] = "mask.npy"
-    for spatial in (False, True):
-        args, *_ = workflow._inputs(tmp_path, manifest, spatial)
-        np.testing.assert_array_equal(args[0].pixel_mask, [[True, True, True, False]])
-    del meta["mask_path"]
-    for fault in (dict(mask_path="missing-mask.npy"), dict(dead_pixels=user, pixel_mask=[[False] * 4]),
-                  dict(pixel_mask=[["false"] * 4]), dict(detected_dead_pixels=[[0] * 4])):
+    for key, value in (("mask_path", "mask.npy"), ("pixel_mask", user.tolist())):
+        meta[key] = value
+        for spatial in (False, True):
+            args, *_ = workflow._inputs(tmp_path, manifest, spatial)
+            np.testing.assert_array_equal(args[0].pixel_mask, [[True, True, True, False]])
+        del meta[key]
+    for fault in (dict(mask_path="missing-mask.npy"), dict(dead_pixels=user.tolist(), pixel_mask=[[False] * 4]),
+                  dict(pixel_mask=[["false"] * 4]), dict(detected_dead_pixels=[[2] * 4]),
+                  dict(dead_pixels=[[1.5] * 4]), dict(pixel_mask=[[float("nan")] * 4])):
         config["data"] = meta | fault
         path = tmp_path / "analysis.json"
         path.write_text(json.dumps(dict(config, mode="density_map", resolution="none")))
