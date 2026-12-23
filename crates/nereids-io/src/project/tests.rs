@@ -602,13 +602,35 @@ fn test_roundtrip_isotope_config() {
     let path = dir.path().join("partial.nrd.h5");
     for key in [
         "/config/isotopes/z",
+        "/config/isotopes/a",
+        "/config/isotopes/symbol",
+        "/config/isotopes/density",
+        "/config/isotopes/enabled",
         "/provenance/kinds",
+        "/provenance/messages",
         "provenance/timestamps",
+        "/config/acquisition/proton_charges/values",
+        "/config/fit/0/background_shapes/present",
     ] {
         save_project(&path, &snap).unwrap();
-        hdf5::File::open_rw(&path).unwrap().unlink(key).unwrap();
+        let file = hdf5::File::open_rw(&path).unwrap();
+        file.unlink(key).unwrap();
+        let name = key.rsplit('/').next().unwrap();
+        let expected = if matches!(name, "values" | "present") {
+            file.new_dataset::<VarLenUnicode>()
+                .shape(1)
+                .create(key)
+                .unwrap();
+            name
+        } else {
+            key
+        };
+        drop(file);
         let error = read_project(&path, |_| unreachable!()).unwrap_err();
-        assert!(error.to_string().contains(key), "{error}");
+        assert!(
+            matches!(&error, IoError::Hdf5Error(msg) if msg.starts_with(&format!("{expected}: "))),
+            "{error}"
+        );
     }
 }
 
