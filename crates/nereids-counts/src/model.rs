@@ -769,8 +769,8 @@ impl PoissonModel for CountsModel<'_> {
     fn has_background(&self) -> bool {
         self.data.background.iter().any(Option::is_some)
     }
-    fn bins(&self, _: &[Option<u64>]) -> usize {
-        self.data.informative_bins()
+    fn bins(&self, observed: &[Option<u64>]) -> usize {
+        crate::profile::paired_bins(observed)
     }
     fn singular_information(&self, columns: &[usize]) -> PoissonError {
         let names = crate::fit::counts_parameter_names(self.config, self.data);

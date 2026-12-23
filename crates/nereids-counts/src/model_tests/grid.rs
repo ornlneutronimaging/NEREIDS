@@ -365,7 +365,7 @@ pub(super) fn moderator_columns(start: f64, width: f64, bins: usize) {
         flight_path_m: Parameter::fixed(25.),
         kernel,
     };
-    let observed = d.observed();
+    let observed = d.observed(&cfg);
     let level = 1;
     let (columns, coarse) = crate::calibrate::moderator_columns(&d, &cfg, &reference, level, true);
     let (_, fine) = crate::calibrate::moderator_columns(&d, &cfg, &reference, level + 1, false);
@@ -390,6 +390,35 @@ pub(super) fn moderator_columns(start: f64, width: f64, bins: usize) {
 }
 
 pub(super) fn empty_arm_density() {
+    let mut d = data(6);
+    d.open = vec![10, 10, 0, 10, 0, 10];
+    d.sample = vec![12, 7, 0, 8, 0, 9];
+    let mut cfg = config();
+    let base = fit_counts(&d, &calibration(), &cfg).unwrap();
+    for arm in 0..2 {
+        d.background[arm] = Some(vec![0.; 6].into());
+        let fit = fit_counts(&d, &calibration(), &cfg).unwrap();
+        assert_eq!(fit.degrees_of_freedom, 3);
+        assert_eq!(fit.half_deviance, base.half_deviance);
+        assert_eq!(fit.density_errors, base.density_errors);
+        d.background[arm] = Some(vec![0., 0., 1., 0., 0., 0.].into());
+        cfg.background_scales[arm] = Parameter::fixed(0.);
+        assert_eq!(crate::profile::paired_bins(&d.observed(&cfg)), 4);
+        cfg.background_scales[arm].upper = 5.;
+        assert_eq!(crate::profile::paired_bins(&d.observed(&cfg)), 5);
+        d.background[arm] = None;
+    }
+    d.sample.fill(0);
+    d.open = vec![10, 12, 11, 10, 12, 11];
+    d.background[0] = Some(vec![1.; 6].into());
+    cfg.groups = vec![group(1000.)];
+    cfg.groups[0].density = Parameter::fixed(1.);
+    cfg.background_scales[0].initial = 2.;
+    assert!(matches!(
+        fit_counts(&d, &calibration(), &cfg),
+        Err(CountsError::UnidentifiableParameters(_))
+    ));
+
     let mut empty = data(2);
     empty.exposure_ratio = 1.;
     empty.open = vec![0, 0];

@@ -237,9 +237,10 @@ estimate is the larger root of the likelihood score equation or zero at the boun
 The response average uses the observed, already broadened open-beam rate.
 This weighting is exact when the beam is smooth across a resolution width.
 Each bin contributes one signed square root of the paired Poisson deviance.
-Degrees of freedom equal the number of included bins with positive total
-counts (all included bins with a count template on either arm) minus the
-number of free fit parameters after profiling. At a few counts per bin,
+Degrees of freedom equal the number of supported bins minus the number of
+free fit parameters after profiling. An included bin has support if either
+arm has counts or a positive detector template with a scale that can be
+positive. At a few counts per bin,
 deviance per degree of freedom need not be close to one.
 
 ## ENDF Nuclear Data

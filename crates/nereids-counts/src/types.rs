@@ -346,21 +346,29 @@ impl CountsData {
     pub(crate) fn included(&self, i: usize) -> bool {
         self.excluded.as_ref().is_none_or(|m| !m[i])
     }
-    pub(crate) fn informative_bins(&self) -> usize {
-        let background = self.background.iter().any(Option::is_some);
-        (0..self.open.len())
-            .filter(|&i| self.included(i) && (background || self.open[i] > 0 || self.sample[i] > 0))
-            .count()
-    }
-    pub(crate) fn observed(&self) -> Vec<Option<u64>> {
-        [&self.open, &self.sample]
-            .into_iter()
-            .flat_map(|arm| {
-                arm.iter()
-                    .enumerate()
-                    .map(|(i, &y)| self.included(i).then_some(y))
-            })
-            .collect()
+    pub(crate) fn observed(&self, config: &CountsConfig) -> Vec<Option<u64>> {
+        let n = self.open.len();
+        let mut observed = vec![None; 2 * n];
+        for i in 0..n {
+            if !self.included(i) {
+                continue;
+            }
+            // An empty pair constrains a background only where its mean can be positive.
+            if self.open[i] > 0
+                || self.sample[i] > 0
+                || self
+                    .background
+                    .iter()
+                    .zip(config.background_scales)
+                    .any(|(shape, scale)| {
+                        scale.upper > 0. && shape.as_ref().is_some_and(|v| v[i] > 0.)
+                    })
+            {
+                observed[i] = Some(self.open[i]);
+                observed[n + i] = Some(self.sample[i]);
+            }
+        }
+        observed
     }
 }
 
